@@ -1,0 +1,98 @@
+id: ml-transformer-demo
+code: "AI301"
+semester: "2026 Fall"
+title:
+  en: "Transformer Architecture & LLM Inference Systems"
+  zh: "Transformer 架构与大模型推理系统"
+description:
+  en: "Publication-grade bilingual showcase covering Scaled Dot-Product Attention, Multi-Head & Causal Masking, Positional Encodings, Prefill vs. Decode bottlenecks, KV-Cache sizing, GQA, FlashAttention, and PagedAttention with active-recall clozes and an 8-type mock exam."
+  zh: "聚焦 Transformer 注意力核心机理与现代大模型推理系统优化（Prefill/Decode 瓶颈分化、KV-Cache 显存核算、GQA、FlashAttention 与 PagedAttention）的双语主动回忆讲义与全题型模拟考示范课。"
+defaultLanguageMode: en_zh
+sources:
+  - id: vaswani2017
+    label: "Vaswani et al. (2017) · Attention Is All You Need"
+    url: "https://arxiv.org/abs/1706.03762"
+    description: "Foundational Transformer paper introducing Scaled Dot-Product Attention, Multi-Head Attention, causal masking, and positional encodings (NeurIPS 2017)."
+  - id: dao2022
+    label: "Dao et al. (2022) · FlashAttention"
+    url: "https://arxiv.org/abs/2205.14135"
+    description: "IO-aware exact attention using SRAM tiling and online softmax to reduce HBM memory complexity from O(N^2) to O(N) (NeurIPS 2022)."
+  - id: ainslie2023
+    label: "Ainslie et al. (2023) · GQA"
+    url: "https://arxiv.org/abs/2305.13245"
+    description: "Grouped-Query Attention interpolating between Multi-Head Attention (MHA) and Multi-Query Attention (MQA) to slash KV-cache memory and bandwidth (EMNLP 2023)."
+  - id: kwon2023
+    label: "Kwon et al. (2023) · PagedAttention (vLLM)"
+    url: "https://arxiv.org/abs/2309.06180"
+    description: "Virtual-memory-inspired non-contiguous KV-cache block paging eliminating fragmentation and enabling copy-on-write prefix sharing (SOSP 2023)."
+glossary:
+  - id: scaled-dot-product
+    en: "Scaled Dot-Product Attention"
+    zh: "缩放点积注意力"
+    shortDefEn: "Attention operator that computes softmax(Q K^T / sqrt(d_k)) V, normalizing dot-product variance to prevent softmax saturation."
+    shortDefZh: "计算 softmax(Q K^T / sqrt(d_k)) V 的注意力算子，通过除以 sqrt(d_k) 稳定点积方差以防止 softmax 饱和与梯度消失。"
+    conceptId: attn-scaled-dot
+    moduleId: mod-01-attention
+  - id: multi-head-attention
+    en: "Multi-Head Attention (MHA)"
+    zh: "多头注意力"
+    shortDefEn: "Parallel attention layer projecting Q, K, V into h lower-dimensional subspaces (d_k = d_model / h) so the model attends to distinct syntactic and semantic relations simultaneously."
+    shortDefZh: "将 Q、K、V 线性投影至 h 个低维子空间（d_k = d_model / h）并行执行注意力后再拼接融合，使模型同时捕捉多种语义与句法关系。"
+    conceptId: attn-multi-head
+    moduleId: mod-01-attention
+  - id: causal-mask
+    en: "Causal Attention Mask"
+    zh: "因果注意力掩码"
+    shortDefEn: "Upper-triangular mask adding -inf to future token logits (j > i) prior to softmax so autoregressive decoders cannot attend to unseen future tokens."
+    shortDefZh: "在 softmax 之前向未来位置（j > i）的注意力得分加上 -inf 的上三角掩码，确保自回归解码器严格屏蔽未来信息。"
+    conceptId: attn-causal-mask
+    moduleId: mod-01-attention
+  - id: rope
+    en: "Rotary Position Embedding (RoPE)"
+    zh: "旋转位置编码"
+    shortDefEn: "Position encoding that rotates paired Q and K dimensions by position-dependent angles so their dot product depends strictly on relative distance (m - n)."
+    shortDefZh: "按 token 绝对位置对 Q 与 K 的二维特征对施加旋转变换，使其内积自然仅依赖两者的相对位置差（m - n）。"
+    conceptId: attn-positional
+    moduleId: mod-01-attention
+  - id: kv-cache
+    en: "KV-Cache"
+    zh: "键值缓存"
+    shortDefEn: "Persistent GPU HBM buffer storing previously computed Key and Value tensors across autoregressive decode steps to avoid recomputing past token projections."
+    shortDefZh: "在自回归解码过程中于 GPU HBM 中缓存历史 token 的 Key 与 Value 张量，避免每生成一个新 token 都重复投影全部上文。"
+    conceptId: inf-kv-cache
+    moduleId: mod-02-llm-inference
+  - id: prefill-phase
+    en: "Prefill Phase"
+    zh: "预填充阶段"
+    shortDefEn: "First stage of LLM inference that processes all S prompt tokens in parallel via dense GEMM, populating the initial KV-cache and determining Time to First Token (TTFT)."
+    shortDefZh: "大模型推理的第一阶段，通过密集矩阵乘（GEMM）并行处理全部 S 个提示词 token，构建初始 KV-Cache 并决定首字延迟（TTFT）。"
+    conceptId: inf-prefill-decode
+    moduleId: mod-02-llm-inference
+  - id: decode-phase
+    en: "Decode Phase"
+    zh: "解码生成阶段"
+    shortDefEn: "Second stage of LLM inference generating one token per step via GEMV while streaming model weights and cached K/V tensors from HBM, governing Time Per Output Token (TPOT)."
+    shortDefZh: "大模型推理的第二阶段，每步仅生成 1 个新 token 并从 HBM 搬运全部模型权重与历史 KV-Cache，决定单字生成延迟（TPOT）。"
+    conceptId: inf-prefill-decode
+    moduleId: mod-02-llm-inference
+  - id: gqa
+    en: "Grouped-Query Attention (GQA)"
+    zh: "分组查询注意力"
+    shortDefEn: "Attention variant where G = n_q / n_kv query heads share one Key/Value head pair, reducing KV-cache size and HBM bandwidth by G times while retaining near-MHA quality."
+    shortDefZh: "将全部查询头划分为若干组、每 G = n_q / n_kv 个查询头共享 1 组 K/V 头的注意力变体，将 KV-Cache 显存与带宽压缩 G 倍且精度逼近 MHA。"
+    conceptId: inf-mha-mqa-gqa
+    moduleId: mod-02-llm-inference
+  - id: flash-attention
+    en: "FlashAttention"
+    zh: "FlashAttention（IO 感知精确注意力）"
+    shortDefEn: "IO-aware exact attention algorithm that tiles Q, K, V in fast on-chip SRAM and uses online softmax to eliminate O(N^2) HBM reads and writes."
+    shortDefZh: "面向 GPU 显存层级的精确注意力算法，通过高速片上 SRAM 分块与在线 softmax 消除 O(N^2) 规模的慢速 HBM 读写。"
+    conceptId: inf-flash-attention
+    moduleId: mod-02-llm-inference
+  - id: paged-attention
+    en: "PagedAttention"
+    zh: "分页注意力"
+    shortDefEn: "Virtual-memory-inspired KV-cache manager that partitions sequence KV tensors into fixed-size blocks mapped non-contiguously via a block table, eliminating fragmentation."
+    shortDefZh: "借鉴操作系统虚拟内存分页的 KV-Cache 管理机制，通过块表将序列键值映射至非连续固定大小物理显存块，彻底消除碎片并支持前缀共享。"
+    conceptId: inf-paged-attention
+    moduleId: mod-02-llm-inference

@@ -1,54 +1,263 @@
 # Scholarkit: Agent使用的基于网页实现的笔记与习题制作模板与技能
 
-> **Reusable React + Vite + Tailwind v4 web-based course-notes (`笔记制作` / `课件笔记`), active-recall, FSRS spaced-repetition & interactive mock-exam (`习题制作` / `模拟考卷` / `刷题`) template — bundled with portable AI Agent Skills (`lecture-notes-making` & `course-exam-making`).**
+> **Turn dense lecture slides & PDFs into an interactive, zero-CDN bilingual study workbench (`笔记制作` / `课件笔记` / `双语学习笔记`) and university-grade mock-exam platform (`习题制作` / `模拟卷` / `模拟考卷` / `刷题`) — powered by React 19, Vite 8, Tailwind v4, KaTeX, Shiki, Mermaid, FSRS, and portable AI Agent Skills (`lecture-notes-making` & `course-exam-making`).**
 
 [![CI](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/ci.yml/badge.svg)](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![React 19](https://img.shields.io/badge/React-19-149eca)
 ![Vite 8](https://img.shields.io/badge/Vite-8-646cff)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6)
+![FSRS](https://img.shields.io/badge/Spaced_Repetition-ts--fsrs-10b981)
+![Zero CDN](https://img.shields.io/badge/Offline_Output-Zero--CDN_Single_HTML-f59e0b)
 
 **English** | [简体中文](README.zh-CN.md)
 
 ---
 
-**ScholarKit**（*Scholarkit: Agent使用的基于网页实现的笔记与习题制作模板与技能*）is an open-source, web-based **bilingual study notes (`双语学习笔记` / `课件笔记`)** and **interactive mock-exam (`模拟卷` / `模拟考卷` / `刷题`)** template & **AI Agent Skills** suite built for **lecture-notes** and **mock-exam** workflows powered by **KaTeX**, **Shiki**, **Mermaid**, and **FSRS**.
+<p align="center">
+  <img src="docs/assets/showcase/01-hero-study-split.png" alt="ScholarKit Split Bilingual Study Workbench showing multi-course switcher, KaTeX formulas, active-recall clozes, term hovercards, collapsible proof, and live mastery TOC" width="100%" />
+  <br />
+  <em>Live browser capture of the built-in <code>AI301: Transformer Architecture &amp; LLM Inference Systems</code> showcase — item-aligned Split bilingual concept cards, build-time KaTeX math, interactive clozes, collapsible proofs, and real-time mastery tracking.</em>
+</p>
 
-It compiles clean semantic Markdown (`modules/*.md`) and Zod-validated Exam YAML (`exams/*.yaml`) into two zero-CDN artifacts:
+## Why ScholarKit?
 
-1. **Studio Site (`dist/studio/`)** — a full static multi-course web app ready for local preview or static hosting (GitHub Pages / Cloudflare Pages).
-2. **Portable Single-File HTML (`dist/portable/portable.html`)** — a self-contained offline HTML handbook or standalone exam file that opens directly via `file://` with zero external network requests.
+**ScholarKit** (*Scholarkit: Agent使用的基于网页实现的笔记与习题制作模板与技能*) bridges the gap between raw lecture slides and durable exam mastery. Instead of leaving you with static Markdown dumps or passive PDF readers, ScholarKit pairs a **type-safe web compilation engine** with two battle-tested **AI Agent Skills** (`lecture-notes-making` & `course-exam-making`) designed for **Codex**, **Claude Code**, **Antigravity**, and other coding agents.
 
-Alongside the core engine and sample course (`courses/database-systems`), this repository ships two cross-platform **AI agent skills** under [`skills/`](skills/) so coding agents (Codex, Claude Code, Antigravity, etc.) can turn lecture slides and study materials into validated ScholarKit courses and university-grade mock exams automatically.
+Give your AI Agent a folder of lecture PDFs or course notes, and ScholarKit compiles validated semantic Markdown (`modules/*.md`) and Zod-checked Exam YAML (`exams/*.yaml`) into **two zero-CDN artifacts**:
 
-## Key Features
+1. **Multi-Course Studio Web App (`dist/studio/`)** — Full static interactive site ready for local preview (`pnpm run dev`) or instant static hosting (GitHub Pages / Cloudflare Pages).
+2. **Portable Single-File Offline HTML (`dist/portable/portable.html`)** — Self-contained HTML with inlined KaTeX math fonts, Shiki dual-theme code, Mermaid vector SVGs, and Base64 local diagrams. Double-click via `file://` anywhere with **zero external network requests** — or slice a single module or single mock exam into its own standalone HTML file.
 
-### 1. Bilingual Active-Recall Study Workbench
-- **Zero-Runtime Build-Time Pre-Rendering**: `unified` + `katex@0.19` + `shiki` + `beautiful-mermaid` pre-render math formulas, dual-theme syntax-highlighted code blocks, and vector diagrams at build time; local images (`.png`/`.jpg`/`.webp`/`.gif`/`.svg`) are automatically base64-inlined for offline portability.
-- **4-State Bilingual Lens & Decoupled Reading Modes**: Independently combine **Study / Cram**, **Global Cloze Recall (`Alt+C`)** (`==answer::hint==`), **Language Lens** (`English` / `EN+ZH` / `Split` / `Chinese`), and **Mastery Filtering**. Concept cards render item-aligned side-by-side split rows, while `::::bilingual` section bridges stack cleanly top-to-bottom.
-- **Non-Blocking Resizable Split Zoom Inspector (`对照放大`)**: Click any figure or Mermaid diagram in lecture notes or exams to dock a zoomable (`25%–400%`), draggable viewport in **Top Split**, **Left Split**, or **Fullscreen** mode with a draggable resize handle—inspect fine details while scrolling notes or answering exam questions live.
-- **Structured Pedagogical Blocks**: Step-by-step faded worked examples (`:::example{fade="true"}`), neighbor comparison matrices (`:::compare` with `[!]` key-difference filter), semantic callouts (`:::pitfall`, `:::condition`, `:::intuition`, `:::proof`, `:::note`), term hovercards (`:term[...]{id="..."}`), a slide-over non-disruptive Context Drawer, and an interactive Prerequisite DAG Graph.
-- **OKLCH Dual Themes (Zero FOUC)**: Paper-ink Light and Slate Dark themes defined with OKLCH tokens, dual font stacks, and synchronous `<head>` theme initialization.
+---
 
-### 2. Paper-Style Mock Exam Workbench & Spaced Repetition
-- **Unified Single-Column Exam Flow (`layout: above` default)**: All question media (`image`, `mermaid`, `code`) render cleanly full-width above the question stem (backward-compatible with legacy `layout: side`) and expand on demand into the non-blocking split zoom inspector without interrupting keyboard answering.
-- **8 Question Types**: `single_choice`, `multi_choice`, `true_false`, `roman_combo`, `fill_blank` (single-blank or multi-blank `blanks[]` with per-blank partial credit), `code_trace`, `short_answer`, and `composite` (multi-part big questions mixing auto-graded blanks and rubric-graded sub-parts).
-- **Practice & Timed Exam Modes**: Instant per-option Chinese distractor rationales in Practice mode, gentle countdown & post-exam multi-dimensional diagnostics in Exam mode, auto-saved in-progress drafts with one-click resume, right-click option strikethrough, 3-level confidence tagging (`sure` / `unsure` / `guess`), bilingual checklist rubrics, and full keyboard navigation (`1–4` / `A–D`, `J/K`, `F`, `?`).
-- **FSRS Spaced Repetition & Offline Search**: Built-in `ts-fsrs` flashcard workbench (filterable by module, weak topics, and card type), Error & Low-Confidence Notebook, interleaved practice, offline bilingual `Cmd+K` faceted search (`MiniSearch` + `Intl.Segmenter`), and dual **Dexie IndexedDB + `localStorage`** persistence with JSON & Chromium File System Access API backup.
+## End-to-End 3-Stage Learning Workflow
 
-### 3. Bundled AI Agent Skills
-- [`skills/lecture-notes-making/`](skills/lecture-notes-making/SKILL.md): Converts lecture slides and course notes into ScholarKit Schema v1.0 bilingual handbooks (`course.yaml` + `modules/*.md`), validates them with `course_tools.py check`, and builds Studio + single-file portable HTML. Includes an optional `prepare_lecture.py` OCR bridge when paired with a sibling `pdf-image-reader` skill.
-- [`skills/course-exam-making/`](skills/course-exam-making/SKILL.md): Designs university-style mock exams (`exams/*.yaml`) with separate anti-spoiler blueprints, zero-strawman distractors, bilingual rubrics, and standalone offline exam HTML (`exam_tools.py build`).
-- **Zero-Config Portable Auto-Discovery**: Both Python CLIs automatically locate the ScholarKit engine in order: `--engine-root` -> `SCHOLARKIT_ROOT` -> auto-detected monorepo root -> current working directory.
+ScholarKit structures university-level studying into one continuous, single-source-of-truth pipeline—from raw lecture PDFs to long-term FSRS retention:
+
+```mermaid
+flowchart LR
+  subgraph S1["Stage 1 · Extract Lecture Key Points (提取课件重点)"]
+    A1["Lecture PDFs & Notes"] --> A2["On-Demand OCR & Visual Check<br/>prepare_lecture.py / pdf-image-reader"]
+    A2 --> A3["Textbook Cross-Verification<br/>& Slide Errata Flagging"]
+    A3 --> A4["Atomic Concepts (core/important/bg)<br/>+ Prerequisite DAG Modeling"]
+  end
+
+  subgraph S2["Stage 2 · Author & Study Bilingual Notes (双语笔记精读)"]
+    B1["Schema v1.0 Semantic Markdown<br/>modules/*.md + course.yaml"] --> B2["Zero-Runtime Build Pipeline<br/>KaTeX · Shiki · Mermaid · Base64"]
+    B2 --> B3["4-State Bilingual Lens & Cram<br/>Cloze (Alt+C) · Hovercards · Widgets"]
+  end
+
+  subgraph S3["Stage 3 · Exam Practice & Retention Loop (实战刷题闭环)"]
+    C1["Zod-Validated Exam YAML<br/>8 Question Types + Anti-Spoiler Blueprint"] --> C2["Practice / Timed Exam Workbench<br/>Split Zoom · Strikethrough · Rubrics"]
+    C2 --> C3["Diagnostics & Retention Engine<br/>ts-fsrs · Error Notebook · Cmd+K · DAG"]
+  end
+
+  A4 --> B1
+  B3 -. "conceptIds anchor links & Context Drawer" .-> C1
+  C3 -. "Weak-concept jump & FSRS feedback" .-> B3
+```
+
+---
+
+### Stage 1: Extracting Lecture Key Points (`提取课件重点`)
+
+The bundled [`lecture-notes-making`](skills/lecture-notes-making/SKILL.md) skill turns coding agents into disciplined teaching assistants rather than blind summarizers:
+
+- **On-Demand OCR Without Context Bloat**: When paired with a sibling `pdf-image-reader` skill (and optional `image-detail-inspector`), `scripts/prepare_lecture.py` extracts page-indexed text first (`prepare -> extract`) and only renders/crops specific pages when formulas, diagrams, or dense figures actually need visual inspection. Plain-text/Markdown slides work directly with zero OCR dependencies.
+- **Textbook Cross-Verification & Slide Errata Flagging**: Agents cross-check definitions, edge conditions, and derivations against authoritative textbooks or papers, explicitly flagging slide typos/ambiguities instead of silently echoing slide mistakes.
+- **Atomic Concept Modeling & Priority Stratification**: Every topic is decomposed into standalone `::::concept` cards graded as `core`, `important`, or `background`, with explicit `prereqs` forming a machine-validated **Prerequisite DAG** and zero-boilerplate **Cram synthesis** built into the exact same source file.
+- **Strict English Completeness + Faithful Chinese Parallelism**: Passing the "Hide Chinese" audit guarantees every English block stands alone for English-medium exams while Chinese mirrors every bullet item-for-item for instant side-by-side Split alignment.
+
+<details>
+<summary><strong>Copy-Paste Prompt Examples for Codex / Claude Code / Antigravity</strong></summary>
+
+**1. Build a weekly bilingual handbook from lecture slides:**
+```text
+Use $lecture-notes-making to turn ./slides/week03-transformers.pdf into a ScholarKit bilingual module under ./my-course/outputs.
+Cross-verify attention variance scaling and causal masking against Vaswani et al. (2017), flag any slide errata, model prerequisites across modules, and build both the Studio site and offline portable HTML. Do not generate exam questions yet.
+```
+
+**2. Synthesize a zero-boilerplate exam revision / cram module:**
+```text
+Use $lecture-notes-making in exam-revision mode to consolidate Weeks 1–4 from ./my-course/outputs/modules/ into 99-exam-revision.md.
+Keep only high-yield definitions, formulas, necessary conditions, neighbor comparison matrices, and pitfall alerts—preserve existing errata and slide citations, then run check and build.
+```
+
+**3. Generate a university-grade mock exam from existing notes:**
+```text
+Use $course-exam-making to create a 35-minute standard-difficulty mock exam covering mod-01 and mod-02 in ./my-course/outputs.
+Write the anti-spoiler blueprint separately, include diagrams with layout: above, cover objective + fill-blank + composite rubric questions with zero strawman distractors and per-option Chinese rationales, then validate and export the standalone offline exam HTML.
+```
+
+</details>
+
+---
+
+### Stage 2: Authoring & Studying Structured Bilingual Notes (`制作高质量双语笔记`)
+
+Every compiled module turns into an active-recall learning environment where language density, cognitive scaffolding, and visual comfort are independently controlled:
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-bilingual-recall.gif" alt="Interactive demo of 4-state bilingual lens, Cram mode, Alt+C global cloze recall, and one-click mastery tracking" width="100%" />
+  <br />
+  <em><strong>4-State Bilingual Lens &amp; Active Recall:</strong> Toggle seamlessly between <code>EN+ZH</code>, item-aligned <code>Split</code>, and <code>English</code> only; activate <strong>Cram Mode</strong> to focus on high-yield anchors; press <code>Alt+C</code> for global Cloze testing; and track concept mastery in real time.</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-theme-and-widgets.gif" alt="Interactive demo of comparison key-difference filter, faded step-by-step worked example, bilingual term hovercard, and OKLCH Paper Light to Slate Dark theme & Serif toggle" width="100%" />
+  <br />
+  <em><strong>Interactive Pedagogical Widgets &amp; Reading Ergonomics:</strong> Filter <code>:::compare</code> tables to decisive <code>[!]</code> boundaries, step through faded <code>:::example{fade="true"}</code> numerical traces, preview <code>:term</code> bilingual hovercards, and switch between OKLCH Paper Light / Slate Dark themes and Editorial Serif typography.</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase/03-pedagogical-components.png" alt="Structured pedagogical components showing comparison matrix, faded worked numerical trace example, and pitfall alert callout" width="100%" />
+  <br />
+  <em><strong>Structured Pedagogical Blocks in Action:</strong> Side-by-side comparison matrix, step-by-step faded numerical trace (<code>1 / 4 steps revealed</code>), and high-contrast <code>:::pitfall</code> misconception dissection—all authored in clean semantic Markdown.</em>
+</p>
+
+#### Complete Pedagogical Syntax Reference (Schema v1.0)
+
+| Directive / Syntax | Role in Study Workbench | Automatic Compiler Behavior |
+| :--- | :--- | :--- |
+| `::::concept{id titleEn titleZh priority prereqs src}` | Atomic knowledge card (`core` / `important` / `background`) with `:::en` & `:::zh` blocks | Generates item-aligned Split rows, TOC entry, Mastery state, DAG node, `Cmd+K` index & Context Drawer record |
+| `::::bilingual` | Section bridges & conceptual transitions (`:::en` + `:::zh`) | Stacks cleanly top-to-bottom without divider lines in Split mode; hides automatically in Cram mode |
+| `==answer::hint==` | Inline active-recall cloze target with optional hint | Powers `Alt+C` global/per-card cloze mode AND auto-extracts **FSRS cloze flashcards** |
+| `:term[Label]{id="glossary-id"}` | Inline bilingual term reference | Renders interactive Radix **Hovercard** with EN/ZH definition + jump to defining concept card |
+| `:::compare` + `[!]` prefix | Neighbor concept comparison matrix (GFM table) | Supports 1-click **"Highlight Key Differences (`[!]`)"** filter to isolate decisive exam boundaries |
+| `:::example{fade="true" kind="..."}` | Faded worked example (`worked` / `trace` / `derivation` / `case`) | Splits ordered steps into reveal-one-by-one interactive checkpoints with linked concept pills |
+| `:::pitfall` / `:::condition` / `:::intuition` | Semantic callout blocks for common traps, boundary conditions, and mental models | Styled with semantic OKLCH tokens; preserved in Study & Cram workflows |
+| `:::proof` / `:::note` | Rigorous derivations & supplementary notes | `:::proof` collapses by default to keep scanning clean while staying 1 click away |
+| `$...$` / `$$...$$` | Inline & display LaTeX math | **Build-time `katex@0.19` pre-rendering** — zero runtime math JS & inlined fonts |
+| `` ```lang `` fenced code | Multi-language code & pseudocode listings | **Build-time `shiki` dual-theme highlighting** (Light & Dark) + one-click copy |
+| `` ```mermaid caption="..." `` | Architecture, sequence, and state diagrams | **Build-time `beautiful-mermaid` dual-theme inline SVG** + pan/zoom + Split Zoom |
+| `![Caption](assets/fig.svg)` | Local course or exam figures (`.png`/`.jpg`/`.webp`/`.gif`/`.svg`) | **Automatic Base64 data-URI inlining** + existence check + non-blocking Split Zoom |
+
+---
+
+### Stage 3: Realistic Exam Practice & Retention Loop (`实战刷题与科学巩固闭环`)
+
+When you are ready to test understanding, [`course-exam-making`](skills/course-exam-making/SKILL.md) authors university-grade mock exams (`exams/*.yaml`) backed by separate anti-spoiler blueprints, zero-strawman distractors, and strict Zod mark-sum validation—rendered in a distraction-free paper-style exam workbench:
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-split-zoom-exam.gif" alt="Interactive recording of full-width exam figure expanding into non-blocking Split Zoom inspector while answering with right-click strikethrough, Chinese distractor rationales, and slide-over Context Drawer" width="100%" />
+  <br />
+  <em><strong>Paper-Style Exam Flow + Non-Blocking Split Zoom (<code>对照放大</code>):</strong> Full-width exam diagrams expand into a resizable Top/Left-Right Split Zoom viewport (up to <code>400%</code>) while you strike out distractors, submit answers, read per-option Chinese <code>rationaleZh</code>, and pull out the slide-over Context Drawer without leaving your question.</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/04-exam-split-zoom.png" alt="High-resolution Left-Right Split Zoom at 151% beside a live graded multiple-choice question with per-option Chinese distractor rationales" width="100%" />
+      <br />
+      <strong>Non-Blocking Split Zoom (151%) + Live Distractor Rationales</strong><br />
+      <sub>Inspect fine diagram labels with cursor-anchored zoom &amp; drag pan on the left while reviewing graded options and per-option Chinese misconception breakdowns (<code>rationaleZh</code>) on the right.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/05-exam-rubric-composite.png" alt="Composite multi-part exam question with bilingual reference answer and interactive clickable checklist rubric auto-scoring 4/4 marks" width="100%" />
+      <br />
+      <strong>Composite Multi-Part Questions &amp; Clickable Bilingual Rubrics</strong><br />
+      <sub>Combine auto-graded blanks and written derivations in one <code>composite</code> question, compare against full English + toggleable Chinese reference answers, and tick checklist rubric items for automatic partial-credit scoring (<code>4 / 4</code>).</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/showcase/06-exam-diagnostics.png" alt="Post-exam multi-dimensional diagnostics report showing total score, cognitive-level breakdown, weak-concept ranking with drawer links, and one-click error retry" width="100%" />
+  <br />
+  <em><strong>Post-Exam Multi-Dimensional Diagnostics:</strong> Instant score summary, slowest-question telemetry, cognitive-level breakdown (<code>Understanding</code> / <code>Application</code> / <code>Analysis</code>), clickable weak-concept ranking that opens the Context Drawer directly, and 1-click <strong>Retry Errors &amp; Guesses</strong>.</em>
+</p>
+
+#### Exam Workbench Highlights
+- **All 8 Question Types**: `single_choice`, `multi_choice`, `true_false`, `roman_combo`, `fill_blank` (single blank or multi-blank `blanks[]` with per-blank partial credit), `code_trace`, `short_answer`, and `composite` (multi-part big questions mixing auto-graded blanks and rubric-graded sub-parts).
+- **Practice Mode vs. Timed Exam Mode**: Practice mode gives immediate per-question grading, hints, and per-option Chinese `rationaleZh`; Timed Exam mode runs a gentle countdown, hides answers until submission, and produces full post-exam diagnostics.
+- **Real Test-Taking Ergonomics**: Auto-saved in-progress drafts with 1-click resume, right-click option strikethrough, 3-level confidence tagging (`sure` / `unsure` / `guess`), flag-for-review markers, and full keyboard shortcuts (`1–4` / `A–D` select, `J/K` next/previous, `F` flag, `?` shortcut sheet).
+
+#### Spaced Repetition, Offline Search, Knowledge Graph & Mastery Dashboard
+
+Every wrong answer, low-confidence guess, and cloze blank automatically feeds back into ScholarKit's retention loop:
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-fsrs-search-graph.gif" alt="Interactive recording of Cmd+K bilingual offline search jumping to a concept card, exploring the Interactive Prerequisite DAG, and rating FSRS spaced-repetition flashcards" width="100%" />
+  <br />
+  <em><strong>Closed-Loop Mastery:</strong> Instant <code>Cmd+K</code> offline bilingual search (<code>MiniSearch</code> + <code>Intl.Segmenter</code>) &rarr; jump to card &rarr; inspect dependencies in the Interactive Prerequisite DAG &rarr; schedule active-recall reviews with <code>ts-fsrs</code>.</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/02-dashboard-overview.png" alt="Mastery Dashboard showing concept mastery progress, due FSRS flashcards, unresolved errors and guesses, highest exam score, interleaving practice, and per-module cards" width="100%" />
+      <br />
+      <strong>Mastery Dashboard &amp; Cross-Module Interleaving</strong><br />
+      <sub>Track mastery rate, due FSRS cards, unresolved errors/guesses, and top exam scores at a glance; resume reading where you left off or launch <strong>Interleaving Practice</strong> across modules.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/07-fsrs-flashcards.png" alt="FSRS Spaced Repetition Flashcard workbench with unit and card-type filtering, cloze prompt with hint, revealed reference, and 4-tier interval buttons" width="100%" />
+      <br />
+      <strong><code>ts-fsrs</code> Spaced-Repetition Flashcards</strong><br />
+      <sub>Filter by module, weak concepts, or card type (Core Concept / Cloze Recall / Error Review), reveal hints and full reference context, and rate with 4-tier FSRS intervals (<code>Again</code> / <code>Hard</code> / <code>Good</code> / <code>Easy</code>).</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="Dark Slate OKLCH Theme Interactive Prerequisite DAG displaying 10 cross-module concepts, highlighted dependency chain, minimap, and quick concept drawer preview" width="100%" />
+  <br />
+  <em><strong>Interactive Prerequisite DAG (Slate Dark OKLCH Theme):</strong> Pan/zoom across cross-module dependency layers (<code>10 nodes · 15 edges</code>), filter by mastery state, highlight upstream/downstream chains, navigate via the minimap, and double-click any node to preview its card in the slide-over drawer.</em>
+</p>
+
+---
+
+## Complete Core Feature Matrix
+
+| Category | Capabilities |
+| :--- | :--- |
+| **Bilingual Reading & Recall** | 4-state Language Lens (`English` / `EN+ZH` / `Split` / `Chinese`), decoupled **Study / Cram** mode, Global & Per-Card Cloze (`Alt+C`), Mastery status filter (`Mastered` / `Uncertain` / `Not Mastered` / `Unassessed`), `:term` bilingual Hovercards, slide-over non-disruptive Context Drawer |
+| **Reading Ergonomics & Theme** | Auto-collapsing top toolbar with continuous reading progress bar & pin toggle, **Focus Reading Mode** (distraction-free single pane), **OKLCH Paper Light & Slate Dark** dual themes with synchronous zero-FOUC `<head>` init, **Sans / Editorial Serif** font switcher, print-friendly stylesheet |
+| **Media & Diagrams** | Build-time `katex@0.19` math, `shiki` dual-theme code with copy button, `beautiful-mermaid` dual-theme SVGs, automatic Base64 local image inlining, cursor-anchored pan/zoom (`25%–400%`), **Non-Blocking Resizable Split Zoom (`对照放大`)** in Top / Left-Right / Fullscreen layouts |
+| **Mock Exam Workbench** | Unified single-column `layout: above` paper flow (backward-compatible with `side`), **8 question types** (including multi-blank partial credit & `composite` multi-part big questions), Practice & Timed Exam modes, auto-saved drafts with resume, right-click distractor strikethrough, 3-level confidence (`sure` / `unsure` / `guess`), bilingual checklist Rubrics, full keyboard flow (`1–4`/`A–D`, `J/K`, `F`, `?`), post-exam diagnostics |
+| **Retention & Discovery** | `ts-fsrs` spaced-repetition scheduler (unit, weak-topic & card-type filters), **Error & Low-Confidence Notebook**, **Cross-Module Interleaving Practice**, `Cmd+K` offline bilingual faceted search (`MiniSearch` + `Intl.Segmenter`), Interactive Prerequisite DAG with minimap & Mastery Dashboard |
+| **Persistence & Backup** | Dual **Dexie IndexedDB v2 + `localStorage`** durable persistence, 1-click JSON export/import backup, and **Chromium File System Access API** local file binding sync |
+| **Zero-CDN Outputs** | **Studio** multi-course static site (`dist/studio/`) + **Portable** self-contained single-file offline HTML (`dist/portable/portable.html`) + targeted **single-module** (`module:<id>`) and **single-exam** (`exam:<id>`) offline slices |
+| **AI Agent Skills** | Bundled cross-platform [`lecture-notes-making`](skills/lecture-notes-making/SKILL.md) & [`course-exam-making`](skills/course-exam-making/SKILL.md) skills with zero-config engine auto-discovery (`--engine-root` &rarr; `SCHOLARKIT_ROOT` &rarr; monorepo root &rarr; CWD), optional OCR bridge (`prepare_lecture.py`), and Python `unittest` suites |
+
+---
+
+## Built-in Showcase Courses
+
+Clone the repo and explore **two complete, Zod-validated bilingual courses** out of the box:
+
+| Course Directory | Code & Title | Modules & Cards | Mock Exam | Highlights |
+| :--- | :--- | :--- | :--- | :--- |
+| [`courses/ml-transformer-demo`](courses/ml-transformer-demo/course.yaml) | **`AI301`** · *Transformer Architecture & LLM Inference Systems* | 2 weeks · 10 concepts · 56 clozes · 10 glossary terms | `llm-systems-mock` (9 Qs · 32 marks · 35 min · all 8 types) | **Powers every screenshot & GIF in this README.** Authored end-to-end with the bundled skills; covers Scaled Dot-Product Attention, MHA, Causal Masking, RoPE, Prefill/Decode roofline, KV-Cache sizing, GQA, FlashAttention & PagedAttention. |
+| [`courses/database-systems`](courses/database-systems/course.yaml) | **`COMP3021`** · *Database Systems: Transactions & Concurrency* | 2 weeks · 8 concepts · 48 clozes · 5 glossary terms | `midterm-practice` (9 Qs · 31 marks · 45 min · all 8 types) | Reference CS systems course covering ACID guarantees, Steal/No-Force, WAL recovery timelines, conflict serializability, Strict 2PL, and MVCC snapshot isolation. |
+
+```bash
+# Preview both courses live in the multi-course Studio (http://localhost:5173)
+pnpm run dev
+
+# Export the AI301 showcase course as a single self-contained offline HTML file
+pnpm exec tsx packages/compiler/index.ts portable --target ml-transformer-demo
+pnpm exec vite build --config vite.portable.config.ts
+
+# Or slice a single AI301 module or standalone mock exam (with linked knowledge cards inlined)
+pnpm exec tsx packages/compiler/index.ts portable --target module:mod-01-attention
+pnpm exec vite build --config vite.portable.config.ts
+
+pnpm exec tsx packages/compiler/index.ts portable --target exam:llm-systems-mock
+pnpm exec vite build --config vite.portable.config.ts
+```
+
+---
 
 ## Quick Start
 
 ### Prerequisites
-- **Node.js** `>= 22` (works with Node 22/25)
+- **Node.js** `>= 22` (verified on Node 22+)
 - **pnpm** `10+`
-- **Python** `3.10+` (for running the bundled AI skill CLIs and unit tests)
+- **Python** `3.10+` (for running the bundled AI Agent Skill CLIs and unit tests)
 
-### Install, Check, Develop & Build
+### Install, Validate, Develop & Build
 
 ```bash
 # 1. Clone the repository
@@ -58,45 +267,38 @@ cd ScholarKit-Agent-Notes-Exams
 # 2. Install dependencies
 pnpm install --frozen-lockfile
 
-# 3. Validate all courses, Markdown directives, concept links, and exam rubrics
+# 3. Validate all courses, Markdown directives, local assets, concept links & exam rubrics
 pnpm run check
 
-# 4. Start the local live development studio (http://localhost:5173)
+# 4. Launch the interactive Studio dev server (http://localhost:5173)
 pnpm run dev
 
-# 5. Typecheck and build both Studio (dist/studio/) and Portable (dist/portable/portable.html)
+# 5. Typecheck and produce both Studio (dist/studio/) and Portable (dist/portable/portable.html)
 pnpm run typecheck
 pnpm run build
 ```
 
-### Targeted Single-Module or Single-Exam Export
+---
+
+## Installing & Running the Bundled AI Agent Skills
+
+### Option A: Zero-Config Execution Inside This Repository
+
+After running `pnpm install`, both Python skill CLIs automatically discover the ScholarKit engine root with zero flags:
 
 ```bash
-# Export a single module as a standalone offline HTML file
-pnpm exec tsx packages/compiler/index.ts portable --target module:mod-01-transactions
-pnpm exec vite build --config vite.portable.config.ts
+# Validate both built-in courses and exams via the skill CLIs
+python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/ml-transformer-demo
+python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id llm-systems-mock
 
-# Export a single mock exam (with linked knowledge cards bundled for the context drawer)
-pnpm exec tsx packages/compiler/index.ts portable --target exam:midterm-practice
-pnpm exec vite build --config vite.portable.config.ts
-```
-
-## Using the Bundled AI Agent Skills
-
-### Option A: Run Directly Inside This Repository (Zero Configuration)
-
-When running inside a cloned `ScholarKit-Agent-Notes-Exams` repository (after `pnpm install`), the skill CLIs auto-detect the engine root with no extra flags:
-
-```bash
-# Validate the built-in sample course & exam
 python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/database-systems
 python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/database-systems --exam-id midterm-practice
 
-# Initialize and build a new external course workspace
+# Initialize and build your own external course workspace
 python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py init \
   --course-dir ./my-course/outputs \
   --id algorithms \
-  --title-en "Algorithms" \
+  --title-en "Algorithms & Complexity" \
   --title-zh "算法设计与分析" \
   --code CS2040
 
@@ -104,11 +306,11 @@ python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py build --c
 python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py build --course-dir ./my-course/outputs --exam-id midterm-01
 ```
 
-*(On Windows PowerShell, replace `python3` with `python` if `python3` is not mapped on your PATH.)*
+*(On Windows PowerShell, substitute `python` if `python3` is not mapped on your `PATH`.)*
 
-### Option B: Install into Your Agent's Skills Directory
+### Option B: Install into Your AI Agent's Skill Directory
 
-Copy or symlink both folders from `skills/` into your agent's skill discovery path (for example `~/.codex/skills/`, `~/.claude/skills/`, or `<workspace>/.agents/skills/`), keeping `lecture-notes-making` and `course-exam-making` as **sibling directories**, then point `SCHOLARKIT_ROOT` to your local `ScholarKit-Agent-Notes-Exams` clone:
+Copy or symlink **both folders** under `skills/` as **sibling directories** into your agent's skill discovery path (for example `~/.codex/skills/`, `~/.claude/skills/`, or `<workspace>/.agents/skills/`), then set `SCHOLARKIT_ROOT` to your local `ScholarKit-Agent-Notes-Exams` clone:
 
 ```bash
 # macOS / Linux
@@ -118,48 +320,54 @@ export SCHOLARKIT_ROOT="/path/to/ScholarKit-Agent-Notes-Exams"
 $env:SCHOLARKIT_ROOT = "C:\path\to\ScholarKit-Agent-Notes-Exams"
 ```
 
-You can also pass `--engine-root /path/to/ScholarKit-Agent-Notes-Exams` per command.
+Engine resolution priority: `--engine-root` &rarr; `SCHOLARKIT_ROOT` &rarr; auto-detected monorepo root &rarr; current working directory.
+
+---
 
 ## Architecture & Repository Layout
 
 ```text
 ScholarKit-Agent-Notes-Exams/
-├── .github/workflows/ci.yml      # GitHub Actions CI (`verify`: Node/pnpm + Python unittest)
+├── .github/workflows/ci.yml      # GitHub Actions CI (`verify`: Node/pnpm + Python unittest + CLI smoke)
 ├── courses/
-│   └── database-systems/         # Built-in synthetic bilingual sample course + 9-question exam
+│   ├── ml-transformer-demo/      # AI301 bilingual Transformer & LLM Inference showcase + 8-type mock exam
+│   └── database-systems/         # COMP3021 bilingual Database Systems course + 8-type mock exam
 ├── docs/
-│   └── authoring-guide.md        # ScholarKit Schema v1.0 Markdown & Exam YAML syntax guide
+│   ├── authoring-guide.md        # Complete Schema v1.0 Markdown & Exam YAML authoring reference
+│   └── assets/showcase/          # Verified real-browser screenshots (8 PNGs) & recordings (4 GIFs)
 ├── packages/
-│   ├── schema/                   # Zod schemas & compiled TypeScript contracts
-│   └── compiler/                 # unified AST parser, KaTeX/Shiki/Mermaid pre-renderer & workspace CLI
+│   ├── schema/                   # Zod schemas & compiled TypeScript runtime contracts
+│   └── compiler/                 # unified AST compiler, KaTeX/Shiki/Mermaid pre-renderer & workspace CLI
 ├── src/
 │   ├── components/
 │   │   ├── exam/                 # Paper-style single-column exam workbench, grading & diagnostics
-│   │   ├── retention/            # Dashboard, ts-fsrs flashcards & error notebook
-│   │   ├── shell/                # AppShell, Cmd+K palette & slide-over ContextDrawer
-│   │   ├── study/                # KnowledgeCard, MediaInspector (split zoom), Diagram/Image viewports, DAG
-│   │   └── ui/                   # Radix / shadcn primitives
-│   ├── engine/                   # Dexie IndexedDB, FSRS scheduler, MiniSearch, File System sync & state
+│   │   ├── retention/            # Mastery Dashboard, ts-fsrs flashcards & Error/Low-Confidence Notebook
+│   │   ├── shell/                # AppShell, auto-collapsing toolbar, Cmd+K palette & ContextDrawer
+│   │   ├── study/                # KnowledgeCard, Split Zoom MediaInspector, Diagram/Image viewports, DAG
+│   │   └── ui/                   # Radix / shadcn accessible UI primitives
+│   ├── engine/                   # Dexie v2 + localStorage persistence, FSRS scheduler, MiniSearch & sync
 │   ├── entries/                  # Dual Studio & Portable entry points
-│   └── styles/                   # Tailwind v4 OKLCH tokens & print styles
+│   └── styles/                   # Tailwind v4 OKLCH Paper/Slate tokens, fonts & print stylesheet
 └── skills/
-    ├── lecture-notes-making/     # Bilingual course handbook AI skill + CLI + tests
-    └── course-exam-making/       # University mock exam AI skill + CLI + tests
+    ├── lecture-notes-making/     # Bilingual handbook AI skill, course_tools.py, prepare_lecture.py & tests
+    └── course-exam-making/       # University mock-exam AI skill, exam_tools.py & tests
 ```
 
-| Directory | Responsibility |
+| Module / Directory | Responsibility |
 | :--- | :--- |
 | [`packages/schema`](packages/schema/index.ts) | Authoritative Zod schemas for `course.yaml`, module frontmatter, 8 exam question types, rubrics, and compiled runtime bundles |
 | [`packages/compiler`](packages/compiler/index.ts) | Single-source Markdown/YAML compiler, cloze/term extractor, static math/code/diagram/image bundler, and cross-workspace CLI (`workspace-cli.ts`) |
-| [`src/components/study`](src/components/study/MediaInspector.tsx) | Bilingual reading views, active-recall clozes, split zoom inspector, comparison matrices, worked examples, and prerequisite DAG |
-| [`src/components/exam`](src/components/exam/QuestionCard.tsx) | Full-width exam workbench, partial-credit blanks, composite sub-parts, rubric grading, and post-exam analytics |
-| [`src/engine`](src/engine/study-context.tsx) | Persistent study state (Dexie v2 + `localStorage`), `ts-fsrs` scheduling, bilingual MiniSearch, and local JSON/disk sync |
-| [`docs/authoring-guide.md`](docs/authoring-guide.md) | Complete Schema v1.0 authoring reference for humans and AI agents |
-| [`skills/`](skills/) | Portable `lecture-notes-making` and `course-exam-making` agent skills with cross-platform CLIs and unittest suites |
+| [`src/components/study`](src/components/study/MediaInspector.tsx) | Bilingual reading views, active-recall clozes, non-blocking Split Zoom inspector, comparison matrices, faded examples, and prerequisite DAG |
+| [`src/components/exam`](src/components/exam/QuestionCard.tsx) | Full-width paper-style exam workbench, partial-credit blanks, composite sub-parts, bilingual rubric grading, and post-exam diagnostics |
+| [`src/engine`](src/engine/study-context.tsx) | Persistent study state (Dexie v2 + `localStorage`), `ts-fsrs` scheduling, bilingual MiniSearch, and local JSON / File System Access sync |
+| [`docs/authoring-guide.md`](docs/authoring-guide.md) | Complete Schema v1.0 syntax & authoring specification for humans and AI agents |
+| [`skills/`](skills/) | Portable `lecture-notes-making` and `course-exam-making` agent skills with cross-platform CLIs and `unittest` suites |
+
+---
 
 ## Verification & CI
 
-Every push and pull request to `main` runs the [`verify`](.github/workflows/ci.yml) workflow on `ubuntu-latest`:
+Every push and pull request targeting `main` runs the [`verify`](.github/workflows/ci.yml) GitHub Actions workflow on `ubuntu-latest`:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -168,6 +376,10 @@ pnpm run typecheck
 pnpm run build
 python3 -B -X utf8 -m unittest discover -s skills/lecture-notes-making/tests -v
 python3 -B -X utf8 -m unittest discover -s skills/course-exam-making/tests -v
+python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/database-systems
+python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/database-systems --exam-id midterm-practice
+python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/ml-transformer-demo
+python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id llm-systems-mock
 ```
 
 ## License

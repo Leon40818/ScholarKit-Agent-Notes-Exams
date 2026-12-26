@@ -1,52 +1,261 @@
 # Scholarkit: Agent使用的基于网页实现的笔记与习题制作模板与技能
 
-> **面向 AI Agent 与 Agent Skills 的网页端双语学习笔记（`笔记制作` / `课件笔记`）、主动回忆、FSRS 间隔重复与交互式模拟考卷（`习题制作` / `模拟卷` / `刷题`）开源模板与技能包。**
+> **将高密度课件与 PDF 一键转化为零外链、可交互的网页端双语自学笔记（`笔记制作` / `课件笔记` / `双语学习笔记`）与大学级模拟考试刷题平台（`习题制作` / `模拟卷` / `模拟考卷` / `刷题`）——基于 React 19、Vite 8、Tailwind v4、KaTeX、Shiki、Mermaid、FSRS，并随附跨平台 AI Agent Skills（`lecture-notes-making` 与 `course-exam-making`）。**
 
 [![CI](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/ci.yml/badge.svg)](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![React 19](https://img.shields.io/badge/React-19-149eca)
 ![Vite 8](https://img.shields.io/badge/Vite-8-646cff)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6)
+![FSRS](https://img.shields.io/badge/间隔重复-ts--fsrs-10b981)
+![零外链离线](https://img.shields.io/badge/离线产物-零外链单文件HTML-f59e0b)
 
 [English](README.md) | **简体中文**
 
 ---
 
-**ScholarKit**（*Scholarkit: Agent使用的基于网页实现的笔记与习题制作模板与技能*）是一套专为 **AI Agent / Agent Skills** 打造的网页端 **双语学习笔记（`lecture-notes` / `笔记制作` / `课件笔记`）** 与 **交互式模拟考试（`mock-exam` / `习题制作` / `模拟卷` / `刷题`）** 工程模板与技能集合，原生集成 **KaTeX** 公式、**Shiki** 代码高亮、**Mermaid** 矢量图与 **FSRS** 间隔重复算法。
+<p align="center">
+  <img src="docs/assets/showcase/01-hero-study-split.png" alt="ScholarKit 双栏精读工作台实机全景：多课切换、KaTeX 公式、主动回忆挖空、术语浮窗、可折叠推导与实时掌握度目录" width="100%" />
+  <br />
+  <em>内置示范课 <code>AI301：Transformer 架构与大模型推理系统</code> 实机浏览器截屏——逐项顶部对齐的双栏双语知识卡、构建期 KaTeX 公式、交互式挖空、可折叠证明与章节掌握度实时进度条。</em>
+</p>
 
-它将语义化课程 Markdown（`modules/*.md`）与 Zod 强校验题库 YAML（`exams/*.yaml`）编译为两类零外链产物：
+## 为什么选择 ScholarKit？
 
-1. **多课静态工作台（`dist/studio/`）** — 完整静态站点包，可直接本地预览或托管至 GitHub Pages / Cloudflare Pages。
-2. **便携单文件离线 HTML（`dist/portable/portable.html`）** — 零外链自包含离线单文件，双击 `file://` 即开即用，完整内联数学字体、代码高亮、矢量图与本地插图。
+**ScholarKit**（*Scholarkit: Agent使用的基于网页实现的笔记与习题制作模板与技能*）专为打通「原始课件 PDF &rarr; 高质量双语学习笔记（`lecture-notes`）&rarr; 实战刷题模考（`mock-exam`）&rarr; FSRS 科学巩固」全链路而生。不同于静态 Markdown 文档或传统 PDF 阅读器，ScholarKit 将**强类型网页编译引擎**与两套经过深度打磨的 **AI Agent Skills**（`lecture-notes-making` &amp; `course-exam-making`）合二为一，开箱适配 **Codex**、**Claude Code**、**Antigravity** 等主流编程智能体。
 
-除核心编译引擎与内置双语示范课（`courses/database-systems`）外，本仓库还在 [`skills/`](skills/) 下随附两个跨平台 **AI Agent 技能**（`lecture-notes-making` 与 `course-exam-making`），可配合 Codex、Claude Code、Antigravity 等智能体将课件与讲义自动制作成经过强校验的 ScholarKit 课程手册与大学级模拟考卷。
+只需把课程课件 PDF 或讲义交给 AI Agent，ScholarKit 即可将语义化 Markdown（`modules/*.md`）与 Zod 强校验题库 YAML（`exams/*.yaml`）编译为**两类零 CDN 零外链产物**：
 
-## 核心特性
+1. **多课静态工作台（`dist/studio/`）** — 完整多课程交互式网页应用，支持本地实时预览（`pnpm run dev`）或零成本部署至 GitHub Pages / Cloudflare Pages。
+2. **便携单文件离线 HTML（`dist/portable/portable.html`）** — 完整内联 KaTeX 数学字体、Shiki 亮暗双主题代码高亮、Mermaid 矢量 SVG 与 Base64 本地插图，双击 `file://` 断网即开；并支持按**单章讲义**或**单套模拟卷**定向切片导出。
 
-### 1. 双语主动回忆自学工作台
-- **构建期零运行时预渲染**：使用 `unified` + `katex@0.19` + `shiki` + `beautiful-mermaid` 在构建期静态预渲染数学公式、亮暗双主题代码高亮与矢量流程图；本地插图（`.png`/`.jpg`/`.webp`/`.gif`/`.svg`）自动 Base64 内联，离线单文件零外链可用。
-- **四态双语透镜 × 解耦阅读模式**：自由组合 **精读 / 考前速记**、**全局一键挖空（`Alt+C`）**（`==答案::提示==`）、**四态语言透镜**（`纯英` / `英+中` / `双栏` / `仅中文`）与 **掌握度过滤**。知识卡在双栏模式下逐项顶部对齐，小节导读块 `::::bilingual` 采用清晰的无分割线上下两栏排布。
-- **非阻塞可调分屏「对照放大」视图**：在讲义或考场中点击任意插图或 Mermaid 流程图，即可打开支持 `25%–400%` 滚轮锚点缩放与拖拽平移的**上下对照 / 左右对照 / 全屏**视图（含可拖拽比例分隔条），放大核查局部细节的同时正文、题干与答题快捷键全程实时可用。
-- **教学级语义组件**：分步衰减例题（`:::example{fade="true"}`）、近邻概念对比矩阵（`:::compare`，行首 `[!]` 支持「仅突出核心差异」）、语义附注块（`:::pitfall`、`:::condition`、`:::intuition`、`:::proof`、`:::note`）、术语 Hovercard（`:term[...]{id="..."}`）、右侧不离场知识溯源抽屉与交互式先修依赖 DAG 图谱。
-- **OKLCH 纸墨 / 石板双主题（零 FOUC）**：同步 `<head>` 主题脚本防闪烁、双字体栈切换与印刷友好样式。
+---
 
-### 2. 标准试卷单列模拟考场与间隔重复闭环
-- **标准试卷单列全宽流（默认 `layout: above`）**：所有题目图文/流程图/代码材料均全宽清晰呈现于题干上方（向后兼容旧稿 `layout: side`），需要细看局部时一键进入非阻塞「对照放大」分屏，边看大图边作答不中断。
-- **8 类完整题型**：支持 `single_choice`、`multi_choice`、`true_false`、`roman_combo`、`fill_blank`（单空或按空部分给分 `blanks[]`）、`code_trace`、`short_answer`、`composite`（自动判分填空与 Rubric 自评主观小问混合的综合大题）。
-- **随堂练习 / 全真限时模考**：随堂练习逐题即时判分并展示逐选项中文排错理由；全真模考配备温和倒计时与考后多维诊断报告；自动保存未完成草稿并支持一键续答/重开；支持右键划除干扰项、三档置信度标记、双语 Rubric 逐条勾选自动算分及全键盘流（`1–4` / `A–D`、`J/K`、`F`、`?`）。
-- **FSRS 间隔重复与离线检索**：内置 `ts-fsrs` 抽认卡（支持按模块、含薄弱点单元与卡片类型筛选）、错题与低置信度薄弱本、跨章穿插抽题、`MiniSearch` + `Intl.Segmenter` 离线中英 `Cmd+K` 分面检索，以及 **Dexie IndexedDB v2 + `localStorage`** 双保险本地持久化与 JSON / Chromium 本地文件绑定同步。
+## 端到端三阶段学习闭环
 
-### 3. 随附 AI Agent 技能包
-- [`skills/lecture-notes-making/`](skills/lecture-notes-making/SKILL.md)：将课件与讲义整理为 ScholarKit Schema v1.0 双语课程手册（`course.yaml` + `modules/*.md`），通过 `course_tools.py` 自动完成校验与 Studio + 便携单文件构建；搭配同级 `pdf-image-reader` 技能时可使用可选 OCR 桥接脚本 `prepare_lecture.py`。
-- [`skills/course-exam-making/`](skills/course-exam-making/SKILL.md)：基于课程知识点命制大学闭卷水准模拟卷（`exams/*.yaml`）与防剧透独立蓝图，严格执行零稻草人干扰项与双语 Rubric 校验，通过 `exam_tools.py` 构建独立单卷离线 HTML 与整课同步包。
-- **零配置跨平台引擎自动发现**：技能 Python CLI 自动按顺序解析 ScholarKit 引擎路径：`--engine-root` -> `SCHOLARKIT_ROOT` 环境变量 -> 自动识别 monorepo 根目录 -> 当前工作目录。
+ScholarKit 以「单源真值」贯穿提取重点、精读记忆与实战检验三大阶段，无需手工维护多份材料：
+
+```mermaid
+flowchart LR
+  subgraph S1["阶段 1 · 提取课件重点 (lecture-notes-making)"]
+    A1["原始课件 PDF / 讲义"] --> A2["按需 OCR 与局部看图核查<br/>prepare_lecture.py / pdf-image-reader"]
+    A2 --> A3["权威教材交叉核验<br/>自动标出课件勘误与边界"]
+    A3 --> A4["原子概念分层 (core/important/bg)<br/>+ 先修依赖 DAG 建模"]
+  end
+
+  subgraph S2["阶段 2 · 制作与精读双语笔记 (Study Workbench)"]
+    B1["Schema v1.0 语义 Markdown<br/>modules/*.md + course.yaml"] --> B2["构建期零运行时静态预渲染<br/>KaTeX · Shiki · Mermaid · Base64"]
+    B2 --> B3["四态双语透镜 × 考前速记<br/>全局挖空 (Alt+C) · 术语浮窗 · 组件"]
+  end
+
+  subgraph S3["阶段 3 · 实战刷题与科学巩固 (Exam & Retention)"]
+    C1["Zod 强校验题库 YAML<br/>8 类全题型 + 防剧透独立蓝图"] --> C2["随堂练习 / 全真限时模考<br/>对照放大 · 划除干扰项 · 双语 Rubric"]
+    C2 --> C3["多维考情诊断与长效巩固<br/>ts-fsrs · 错题薄弱本 · Cmd+K · DAG"]
+  end
+
+  A4 --> B1
+  B3 -. "conceptIds 锚点回链与不离场抽屉" .-> C1
+  C3 -. "薄弱点直达讲义与 FSRS 调度闭环" .-> B3
+```
+
+---
+
+### 阶段 1：提取课件重点（AI Agent 自动化精炼）
+
+随附的 [`lecture-notes-making`](skills/lecture-notes-making/SKILL.md) 技能引导 AI Agent 按大学助教级标准处理课件，而非简单罗列摘要：
+
+- **按需 OCR 与低上下文开销读图**：同级安装 `pdf-image-reader`（及可选 `image-detail-inspector`）时，`scripts/prepare_lecture.py` 先顺序完成分页文本提取（`prepare -> extract`），仅在文本暴露复杂公式、架构图或待核细节时才按页渲染裁剪放大；若已有可读文本/Markdown 讲义，则直接零依赖启动。
+- **教材交叉核验与课件勘误标注**：主动对照权威教材或经典论文核实定义、推导前提与边界条件，明确标注课件中的笔误、符号歧义与口语化省略，不盲目复读错误。
+- **原子概念分层与先修图谱建模**：将知识点拆分为可独立回忆的 `::::concept` 原子卡，标注 `core` / `important` / `background` 优先级与 `prereqs` 先修关系；同时内置**零废话考前速记合集（Cram Synthesis）**模式，直接从同一份源稿切换，避免重复整理。
+- **严格「英文完整主线 + 中文忠实对照」**：强制通过「隐藏中文」自检——单看英文即可应对全英文授课与闭卷考试，中文与英文逐条一一对应，实现双栏模式下的精准顶部对齐。
+
+<details>
+<summary><strong>可直接复制粘贴的 Codex / Claude Code / Antigravity 真实提示词示例</strong></summary>
+
+**1. 从原始课件 PDF 制作双语周讲义与离线网页：**
+```text
+请使用 $lecture-notes-making 技能，将 ./slides/week03-transformers.pdf 整理为 ScholarKit 双语模块，写入 ./my-course/outputs。
+请对照 Vaswani et al. (2017) 交叉核查缩放点积方差推导与因果掩码细节，显式标出课件中任何笔误，建模与前序章节的先修依赖 DAG，并执行 check 与双模构建（Studio 站点 + 便携离线 HTML）。本次先不出习题。
+```
+
+**2. 一键汇总零废话考前速记合集：**
+```text
+请以「知识点合集与考前速记」模式调用 $lecture-notes-making，基于 ./my-course/outputs/modules/ 第 1–4 周讲义生成 99-exam-revision.md。
+仅保留可独立回忆的定义、核心公式、必要条件、近邻对比矩阵与易错警示，省去背景铺垫，保留原有勘误与页码来源，随后运行 check 与 build。
+```
+
+**3. 基于已有双语讲义命制全真大学模拟考卷：**
+```text
+请使用 $course-exam-making 技能，针对 ./my-course/outputs 的 mod-01 和 mod-02 命制一套 35 分钟标准难度（standard）大学闭卷模拟卷。
+独立保存防剧透命题蓝图，图示统一采用 layout: above，覆盖客观题、多空填空、代码追踪与分小问 Rubric 综合大题，严格零稻草人干扰项并写全逐选项中文排错理由，最后校验并构建独立单卷离线 HTML。
+```
+
+</details>
+
+---
+
+### 阶段 2：制作与精读高质量双语笔记（主动回忆工作台）
+
+编译生成的每章讲义都是高度可交互的主动回忆工作台，语言呈现、考点筛选与阅读舒适度彼此正交解耦：
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-bilingual-recall.gif" alt="交互演示：四态双语透镜切换、考前速记模式、Alt+C 全局挖空主动回忆与一键掌握度标注" width="100%" />
+  <br />
+  <em><strong>四态双语透镜 × 主动回忆挖空：</strong>自由切换 <code>英+中</code>、逐项顶部对齐 <code>双栏</code> 与 <code>纯英</code> 视图；一键开启<strong>考前速记（Cram）</strong>聚焦核心锚点；按 <code>Alt+C</code> 全局挖空自测并实时更新章节掌握度。</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-theme-and-widgets.gif" alt="交互演示：对比矩阵核心差异过滤、分步衰减例题逐步揭晓、术语双语 Hovercard 与 OKLCH 浅深主题及衬线字体切换" width="100%" />
+  <br />
+  <em><strong>教学级交互组件 × 阅读人体工学：</strong>在 <code>:::compare</code> 对比矩阵一键开启 <code>[!]</code> 核心差异过滤、逐阶推进 <code>:::example{fade="true"}</code> 分步数值例题、悬停 <code>:term</code> 查看双语术语卡，并流畅切换 OKLCH 纸墨浅色 / 石板深色主题与编辑衬线字体。</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase/03-pedagogical-components.png" alt="结构化教学组件截图：对比矩阵、分步衰减数值追踪例题与易错警示块" width="100%" />
+  <br />
+  <em><strong>结构化教学语义块实景：</strong>近邻概念对比表、分步衰减数值追踪例题（已展开 <code>1 / 4 步</code>）与高对比度 <code>:::pitfall</code> 易错反例剖析——全部由清晰易读的语义化 Markdown 自动编译而成。</em>
+</p>
+
+#### 完整教学语法速查表（Schema v1.0）
+
+| 语义指令 / 语法 | 前端教学交互作用 | 编译器自动化处理 |
+| :--- | :--- | :--- |
+| `::::concept{id titleEn titleZh priority prereqs src}` | 原子知识卡（`core` / `important` / `background`），内含 `:::en` 与 `:::zh` | 自动生成双栏逐项对齐行、侧栏目录、掌握度状态、DAG 节点、`Cmd+K` 索引与抽屉溯源卡片 |
+| `::::bilingual` | 小节导读与卡外因果衔接（`:::en` + `:::zh`） | 双栏模式下无分割线上下排布，与知识卡清晰区分；速记（Cram）模式下自动隐藏 |
+| `==答案::提示==` | 行内主动回忆挖空位与可选线索 | 同步驱动 `Alt+C` 全局/单卡挖空测试，并自动抽取为 **FSRS 挖空抽认卡** |
+| `:term[术语]{id="glossary-id"}` | 行内专业术语双向锚点 | 渲染 Radix 交互式双语 **Hovercard**，展示简明中英定义并一键跳至所属知识卡 |
+| `:::compare` + 行首 `[!]` | 近邻概念对比矩阵（内嵌 GFM 表格） | 支持一键开启 **「仅突出核心差异（`[!]`）」** 过滤，直击高频考试辨析边界 |
+| `:::example{fade="true" kind="..."}` | 分步衰减例题（`worked` / `trace` / `derivation` / `case`） | 自动将有序步骤拆分为逐阶揭晓检查点，附带关联知识点胶囊标签 |
+| `:::pitfall` / `:::condition` / `:::intuition` | 易错警示、适用边界条件与中文直觉附注块 | 采用 OKLCH 语义色彩令牌渲染，兼顾精读理解与考前避坑 |
+| `:::proof` / `:::note` | 严格数学证明与补充说明 | `:::proof` 默认折叠收起保持版面清爽，需要推导细节时一键展开 |
+| `$...$` / `$$...$$` | 行内与块级 LaTeX 数学公式 | **构建期 `katex@0.19` 静态预渲染**——零运行时公式 JS，离线字体完整内联 |
+| `` ```lang `` 围栏代码 | 多语言代码与伪代码片段 | **构建期 `shiki` 亮/暗双主题静态高亮** + 前端一键复制 |
+| `` ```mermaid caption="..." `` | 架构图、流程图与状态机图 | **构建期 `beautiful-mermaid` 双主题内联 SVG** + 滚轮缩放/拖拽 + 非阻塞分屏放大 |
+| `![图注](assets/fig.svg)` | 本地课程或题目插图（`.png`/`.jpg`/`.webp`/`.gif`/`.svg`） | **构建期自动 Base64 离线内联** + 文件存在性强校验 + 一键「对照放大」 |
+
+---
+
+### 阶段 3：实战刷题与科学巩固闭环（考场 × 诊断 × FSRS）
+
+需要以考促学时，[`course-exam-making`](skills/course-exam-making/SKILL.md) 基于真实讲义命制大学闭卷水准模拟卷（`exams/*.yaml`），独立保存防剧透命题蓝图，严格执行**零稻草人干扰项**与 Zod 总分闭合校验，并在贴近真实试卷体验的考场中作答：
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-split-zoom-exam.gif" alt="考场交互演示：单列全宽试题插图一键进入非阻塞对照放大分屏、右键划除干扰项、逐选项中文排错解析与右侧滑出知识溯源抽屉" width="100%" />
+  <br />
+  <em><strong>标准试卷单列流 × 非阻塞「对照放大」：</strong>单列全宽图示一键展开为可拖拽比例的上下/左右分屏放大视口（最高 <code>400%</code>），同时实时右键划除干扰项、提交判分、阅读逐选项中文 <code>rationaleZh</code>，并在右侧滑出知识抽屉不离场溯源。</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/04-exam-split-zoom.png" alt="左右分屏对照放大 151% 与右侧实时已判分单选题及逐选项中文排错解析" width="100%" />
+      <br />
+      <strong>非阻塞左右分屏对照放大（151%）× 逐选项排错</strong><br />
+      <sub>左侧支持游标锚点缩放、拖拽平移与比例分隔条，放大看清架构图每个数值与箭头的同时，右侧实时审题作答并核对每个错误选项的中文排错解析（<code>rationaleZh</code>）。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/05-exam-rubric-composite.png" alt="综合大题主观小问作答区、双语参考答案与可逐条勾选自动计分的 4/4 分 Rubric 评分标准" width="100%" />
+      <br />
+      <strong>分小问综合大题 × 双语 Rubric 勾选自动算分</strong><br />
+      <sub>同一道 <code>composite</code> 大题可混合自动判分填空与主观推导小问，提供完整英文参考答案、可折叠忠实中文译文对照，逐条勾选评分点即自动汇总得分（<code>4 / 4 分</code>）。</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/showcase/06-exam-diagnostics.png" alt="考后多维考情诊断报告：总分、最耗时题定位、按知识点薄弱排序与按认知维度能力诊断" width="100%" />
+  <br />
+  <em><strong>考后多维考情诊断报告：</strong>自动呈现得分率、最耗时题预警、认知能力维度剖析（<code>Understanding</code> / <code>Application</code> / <code>Analysis</code>）、点击直接弹抽屉复习的薄弱知识点排序，以及一键<strong>仅重刷错题与存疑题</strong>。</em>
+</p>
+
+#### 考场核心能力一览
+- **完整覆盖 8 类题型**：`single_choice`（单选）、`multi_choice`（多选）、`true_false`（判断）、`roman_combo`（罗马数字组合）、`fill_blank`（单空或按空部分给分 `blanks[]`）、`code_trace`（代码追踪）、`short_answer`（简答）、`composite`（自动判分填空与主观 Rubric 混合的分小问综合大题）。
+- **随堂练习 vs. 全真限时模考**：随堂练习逐题即时反馈、提示与逐选项中文排错理由；全真模考配备温和倒计时、交卷前隐藏答案，交卷后生成多维诊断报告。
+- **高效率考试交互细节**：未交卷草稿自动保存并支持一键续答、右键点击选项划除干扰项、三档置信度标记（`sure` 笃定 / `unsure` 模糊 / `guess` 蒙的）、题目标旗复核、以及全键盘作答流（`1–4` / `A–D` 选答、`J/K` 切题、`F` 标旗、`?` 查看快捷键面板）。
+
+#### FSRS 间隔重复、离线双语检索、先修图谱与总控看板
+
+每道错题、低置信度「蒙对」题与讲义挖空都会自动汇入长效记忆闭环：
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-fsrs-search-graph.gif" alt="巩固闭环交互录屏：Cmd+K 离线中英检索直达知识卡、交互式先修依赖 DAG 图谱与 FSRS 间隔重复抽认卡评分" width="100%" />
+  <br />
+  <em><strong>检索 &rarr; 图谱 &rarr; 间隔重复闭环：</strong><code>Cmd+K</code> 毫秒级离线中英分面检索（<code>MiniSearch</code> + <code>Intl.Segmenter</code>）直达知识卡，在先修依赖 DAG 中理清知识脉络，再由 <code>ts-fsrs</code> 按遗忘曲线精准安排抽认卡复习。</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/02-dashboard-overview.png" alt="课程总控看板：掌握进度、今日到期 FSRS 记忆卡、未攻克错题与蒙对数、最高模考得分、跨章穿插抽题与分周入口" width="100%" />
+      <br />
+      <strong>课程总控看板 &amp; 跨章穿插抽题（Interleaving）</strong><br />
+      <sub>一眼掌握全课知识点进度、到期 FSRS 卡片数、错题/蒙对库存与模考最高分；支持一键续读上次位置，或启动跨章节穿插抽题强化迁移提取。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/07-fsrs-flashcards.png" alt="FSRS 间隔重复抽认卡界面：按模块与卡片类型筛选、正面挖空提示、背面参考答案与四档科学间隔按钮" width="100%" />
+      <br />
+      <strong><code>ts-fsrs</code> 科学间隔重复抽认卡</strong><br />
+      <sub>支持按章节、薄弱单元与卡片类型（核心概念 / 挖空回忆 / 错题回炉）精准筛选，正面提示 + 背面参考对照，提供四档动态间隔评分（<code>重来</code> / <code>困难</code> / <code>记得</code> / <code>轻松</code>）。</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="深色石板 OKLCH 主题交互式先修依赖 DAG 图谱：10 个跨模块节点、15 条依赖边、上下游高亮、左下角全局缩略图与知识卡快捷预览" width="100%" />
+  <br />
+  <em><strong>交互式先修依赖 DAG 图谱（Slate Dark 石板深色 OKLCH 主题）：</strong>跨章节清晰呈现先修拓扑层级（<code>10 节点 · 15 依赖边</code>），支持搜索定位、掌握度筛选、点击高亮上下游依赖链、左下角全局缩略图导航与双击抽屉预览知识卡。</em>
+</p>
+
+---
+
+## 完整核心特性矩阵
+
+| 能力维度 | 详细特性 |
+| :--- | :--- |
+| **双语精读与主动回忆** | 四态语言透镜（`纯英` / `英+中` / `双栏` / `仅中文`）、解耦式 **精读 / 考前速记（Cram）**、全局与单卡挖空（`Alt+C`）、四档掌握度过滤（已掌握 / 模糊 / 未掌握 / 未评估）、`:term` 双语 Hovercard、右侧不离场知识溯源抽屉 |
+| **阅读体验与视觉体系** | 顶栏随滚动自动收纳 + 顶部连续阅读进度条（支持一键图钉固定）、**专注阅读模式（Focus Mode）**、**OKLCH 纸墨浅色 / 石板深色**双主题（同步 `<head>` 防闪烁零 FOUC）、**无衬线 / 编辑衬线字体切换**、印刷友好样式表 |
+| **理工富媒体与看图** | 构建期 `katex@0.19` 数学公式、`shiki` 双主题代码高亮与一键复制、`beautiful-mermaid` 双主题矢量图、本地插图自动 Base64 离线内联、`25%–400%` 游标缩放拖拽、**非阻塞可调分屏「对照放大」**（上下 / 左右 / 全屏） |
+| **模拟考场工作台** | 标准试卷单列全宽流（默认 `layout: above`，兼容旧稿 `side`）、**8 类完整题型**（含多空部分给分与分小问 `composite` 综合大题）、随堂练习 / 全真限时模考、未完成草稿自动保存与一键续答、右键划除干扰项、三档置信度、双语 Rubric 勾选算分、全键盘流（`1–4`/`A–D`、`J/K`、`F`、`?`）、考后多维诊断 |
+| **科学巩固与检索发现** | `ts-fsrs` 间隔重复调度（按章节/薄弱点/卡片类型筛选）、**错题与低置信度薄弱本**、**跨章穿插抽题（Interleaving）**、`Cmd+K` 离线中英分面检索（`MiniSearch` + `Intl.Segmenter`）、带全局缩略图的先修依赖 DAG 图谱与课程总控看板 |
+| **数据持久化与同步** | **Dexie IndexedDB v2 + `localStorage`** 双引擎本地持久化、一键 JSON 备份导出/导入，以及 **Chromium File System Access API** 本地文件绑定实时同步 |
+| **零外链双模产物** | **Studio** 多课静态工作台（`dist/studio/`）+ **Portable** 零外链离线单文件 HTML（`dist/portable/portable.html`）+ 按**单章（`module:<id>`）**与**单卷（`exam:<id>`）**定向切片导出 |
+| **AI Agent 技能体系** | 随附跨平台 [`lecture-notes-making`](skills/lecture-notes-making/SKILL.md) 与 [`course-exam-making`](skills/course-exam-making/SKILL.md) 技能，零配置自动发现引擎（`--engine-root` &rarr; `SCHOLARKIT_ROOT` &rarr; monorepo 根目录 &rarr; 当前工作目录），内置可选 OCR 桥接脚本（`prepare_lecture.py`）与 Python `unittest` 测试套件 |
+
+---
+
+## 内置双语示范课程
+
+克隆仓库即可直接体验 **两门完整通过 Zod 强校验的双语示范课**：
+
+| 课程目录 | 课程代码与名称 | 讲义规模 | 配套模拟卷 | 亮点说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| [`courses/ml-transformer-demo`](courses/ml-transformer-demo/course.yaml) | **`AI301`** · *Transformer 架构与大模型推理系统* | 2 周模块 · 10 知识卡 · 56 挖空 · 10 术语 | `llm-systems-mock`（9 题 · 32 分 · 35 分钟 · 全 8 题型） | **本文全部实机截图与动图的演示课程。** 严格由随附技能工作流制作，涵盖缩放点积注意力、MHA、因果掩码、RoPE、Prefill/Decode 屋顶线、KV-Cache 显存核算、GQA、FlashAttention 与 PagedAttention。 |
+| [`courses/database-systems`](courses/database-systems/course.yaml) | **`COMP3021`** · *数据库系统：事务处理与并发控制* | 2 周模块 · 8 知识卡 · 48 挖空 · 5 术语 | `midterm-practice`（9 题 · 31 分 · 45 分钟 · 全 8 题型） | 经典系统类示范课，涵盖 ACID、Steal/No-Force、WAL 恢复时间线、冲突可串行化、严格两阶段锁（Strict 2PL）与 MVCC 快照隔离。 |
+
+```bash
+# 在多课工作台中实时预览全部两门内置课程（http://localhost:5173）
+pnpm run dev
+
+# 将 AI301 示范课整门导出为便携零外链离线单文件 HTML
+pnpm exec tsx packages/compiler/index.ts portable --target ml-transformer-demo
+pnpm exec vite build --config vite.portable.config.ts
+
+# 或定向导出 AI301 单个章节 / 独立单套模拟卷（自动内联关联知识卡供抽屉溯源）
+pnpm exec tsx packages/compiler/index.ts portable --target module:mod-01-attention
+pnpm exec vite build --config vite.portable.config.ts
+
+pnpm exec tsx packages/compiler/index.ts portable --target exam:llm-systems-mock
+pnpm exec vite build --config vite.portable.config.ts
+```
+
+---
 
 ## 快速上手
 
 ### 环境要求
 - **Node.js** `>= 22`
 - **pnpm** `10+`
-- **Python** `3.10+`（用于运行随附技能 CLI 与单元测试）
+- **Python** `3.10+`（用于运行随附 AI Agent 技能 CLI 与单元测试）
 
 ### 安装、校验、开发与双模构建
 
@@ -69,26 +278,19 @@ pnpm run typecheck
 pnpm run build
 ```
 
-### 按单章或单卷定向导出离线单文件
+---
 
-```bash
-# 导出指定章节离线单文件 HTML
-pnpm exec tsx packages/compiler/index.ts portable --target module:mod-01-transactions
-pnpm exec vite build --config vite.portable.config.ts
-
-# 导出指定模拟卷离线单文件 HTML（自动内联关联知识卡供右侧抽屉不离场溯源）
-pnpm exec tsx packages/compiler/index.ts portable --target exam:midterm-practice
-pnpm exec vite build --config vite.portable.config.ts
-```
-
-## 使用随附 AI Agent 技能
+## 安装与使用随附 AI Agent 技能
 
 ### 方式一：在仓库内直接运行（零配置自动发现）
 
-克隆并运行 `pnpm install` 后，在仓库内调用技能脚本无需传 `--engine-root`：
+运行 `pnpm install` 后，在仓库内调用技能 CLI 无需传递 `--engine-root`：
 
 ```bash
-# 校验内置示范课与模拟卷
+# 使用技能 CLI 校验两门内置示范课与模拟卷
+python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/ml-transformer-demo
+python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id llm-systems-mock
+
 python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/database-systems
 python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/database-systems --exam-id midterm-practice
 
@@ -96,7 +298,7 @@ python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --cours
 python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py init \
   --course-dir ./my-course/outputs \
   --id algorithms \
-  --title-en "Algorithms" \
+  --title-en "Algorithms & Complexity" \
   --title-zh "算法设计与分析" \
   --code CS2040
 
@@ -104,11 +306,11 @@ python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py build --c
 python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py build --course-dir ./my-course/outputs --exam-id midterm-01
 ```
 
-*（Windows PowerShell 如未映射 `python3`，可将命令中的 `python3` 替换为 `python`。）*
+*（Windows PowerShell 若未映射 `python3`，可将命令中的 `python3` 替换为 `python`。）*
 
 ### 方式二：安装到 Agent 技能目录
 
-将 `skills/lecture-notes-making` 与 `skills/course-exam-making` 复制或软链接为**同级目录**放入你的 Agent 技能目录（如 `~/.codex/skills/`、`~/.claude/skills/` 或 `<workspace>/.agents/skills/`），然后配置 `SCHOLARKIT_ROOT` 指向本机 `ScholarKit-Agent-Notes-Exams` 仓库路径：
+将 `skills/` 下的 `lecture-notes-making` 与 `course-exam-making` 复制或软链接为**同级目录**放入你的 Agent 技能发现目录（例如 `~/.codex/skills/`、`~/.claude/skills/` 或 `<workspace>/.agents/skills/`），然后配置 `SCHOLARKIT_ROOT` 指向本机 `ScholarKit-Agent-Notes-Exams` 仓库路径：
 
 ```bash
 # macOS / Linux
@@ -118,44 +320,50 @@ export SCHOLARKIT_ROOT="/path/to/ScholarKit-Agent-Notes-Exams"
 $env:SCHOLARKIT_ROOT = "C:\path\to\ScholarKit-Agent-Notes-Exams"
 ```
 
-也可以在单次执行时通过 `--engine-root /path/to/ScholarKit-Agent-Notes-Exams` 显式覆盖。
+引擎自动发现优先级：`--engine-root` &rarr; 环境变量 `SCHOLARKIT_ROOT` &rarr; 自动检测 monorepo 根目录 &rarr; 当前工作目录。
+
+---
 
 ## 架构与目录结构
 
 ```text
 ScholarKit-Agent-Notes-Exams/
-├── .github/workflows/ci.yml      # GitHub Actions CI（verify：Node/pnpm + Python unittest）
+├── .github/workflows/ci.yml      # GitHub Actions CI（verify：Node/pnpm + Python unittest + CLI 冒烟）
 ├── courses/
-│   └── database-systems/         # 内置合成双语示范课（2 章讲义 + 9 题全题型模拟卷）
+│   ├── ml-transformer-demo/      # AI301 双语 Transformer 与大模型推理示范课 + 全 8 题型模拟卷
+│   └── database-systems/         # COMP3021 双语数据库系统示范课 + 全 8 题型模拟卷
 ├── docs/
-│   └── authoring-guide.md        # ScholarKit Schema v1.0 讲义与题库编写规范
+│   ├── authoring-guide.md        # ScholarKit Schema v1.0 讲义与题库完整编写规范
+│   └── assets/showcase/          # 实机浏览器高清截屏（8 张 PNG）与交互演示动图（4 个 GIF）
 ├── packages/
-│   ├── schema/                   # Zod 数据契约与编译产物类型定义
-│   └── compiler/                 # unified AST 编译器、静态预渲染管线与跨工作区 CLI
+│   ├── schema/                   # Zod 数据契约与运行时编译产物类型定义
+│   └── compiler/                 # unified AST 编译器、KaTeX/Shiki/Mermaid 预渲染与跨工作区 CLI
 ├── src/
 │   ├── components/
-│   │   ├── exam/                 # 单列全宽考场工作台、自动/Rubric 评分与考情诊断报告
-│   │   ├── retention/            # 课程看板、ts-fsrs 抽认卡与错题薄弱本
-│   │   ├── shell/                # AppShell、Cmd+K 检索面板与右侧知识溯源抽屉
-│   │   ├── study/                # 知识卡、非阻塞分屏放大视图、图/表视口与先修 DAG 图谱
-│   │   └── ui/                   # Radix / shadcn 基础交互原语
-│   ├── engine/                   # Dexie 存储、FSRS 调度、MiniSearch、文件同步与全局状态
+│   │   ├── exam/                 # 单列全宽考场工作台、自动/Rubric 评分与多维考情诊断
+│   │   ├── retention/            # 课程总控看板、ts-fsrs 抽认卡与错题薄弱本
+│   │   ├── shell/                # AppShell、自动收纳顶栏、Cmd+K 检索与右侧知识溯源抽屉
+│   │   ├── study/                # 知识卡、非阻塞分屏对照放大、图/表视口与先修 DAG 图谱
+│   │   └── ui/                   # Radix / shadcn 无障碍交互原语
+│   ├── engine/                   # Dexie v2 + localStorage 双持久化、FSRS 调度、MiniSearch 与同步
 │   ├── entries/                  # Studio 与 Portable 双模构建入口
-│   └── styles/                   # Tailwind v4 OKLCH 视觉令牌与打印样式
+│   └── styles/                   # Tailwind v4 OKLCH 纸墨/石板令牌、双字体栈与打印样式
 └── skills/
-    ├── lecture-notes-making/     # 双语课程讲义 AI 技能、跨平台 CLI 与单元测试
-    └── course-exam-making/       # 大学模拟考试 AI 技能、跨平台 CLI 与单元测试
+    ├── lecture-notes-making/     # 双语课程讲义 AI 技能、course_tools.py、prepare_lecture.py 与测试
+    └── course-exam-making/       # 大学模拟考试 AI 技能、exam_tools.py 与测试
 ```
 
 | 目录 / 模块 | 职责说明 |
 | :--- | :--- |
 | [`packages/schema`](packages/schema/index.ts) | `course.yaml`、模块 Frontmatter、8 类题型、Rubric 与运行时编译包的 Zod 强校验契约 |
 | [`packages/compiler`](packages/compiler/index.ts) | 单源真值编译器、挖空/术语提取、KaTeX/Shiki/Mermaid/插图静态打包及跨工作区 `workspace-cli.ts` |
-| [`src/components/study`](src/components/study/MediaInspector.tsx) | 双语讲义视图、主动回忆挖空、非阻塞分屏「对照放大」、对比矩阵、分步例题与先修 DAG |
-| [`src/components/exam`](src/components/exam/QuestionCard.tsx) | 单列全宽考场工作台、多空部分给分、分小问综合大题、Rubric 自评与考后多维诊断 |
-| [`src/engine`](src/engine/study-context.tsx) | Dexie v2 + `localStorage` 双保险状态持久化、`ts-fsrs` 调度、中英检索与本地同步 |
-| [`docs/authoring-guide.md`](docs/authoring-guide.md) | 面向作者与 AI 智能体的 Schema v1.0 完整语法速查指南 |
-| [`skills/`](skills/) | 跨平台 `lecture-notes-making` 与 `course-exam-making` 技能包及自动化测试套件 |
+| [`src/components/study`](src/components/study/MediaInspector.tsx) | 双语精读视图、主动回忆挖空、非阻塞分屏「对照放大」、对比矩阵、分步衰减例题与先修 DAG |
+| [`src/components/exam`](src/components/exam/QuestionCard.tsx) | 标准试卷单列考场、多空部分给分、分小问综合大题、双语 Rubric 自评与考后多维诊断 |
+| [`src/engine`](src/engine/study-context.tsx) | Dexie v2 + `localStorage` 双持久化状态引擎、`ts-fsrs` 调度、中英检索与 JSON / 本地文件同步 |
+| [`docs/authoring-guide.md`](docs/authoring-guide.md) | 面向人类作者与 AI 智能体的 Schema v1.0 完整语法速查手册 |
+| [`skills/`](skills/) | 跨平台 `lecture-notes-making` 与 `course-exam-making` 技能包及自动化 `unittest` 套件 |
+
+---
 
 ## 验证与持续集成
 
@@ -168,6 +376,10 @@ pnpm run typecheck
 pnpm run build
 python3 -B -X utf8 -m unittest discover -s skills/lecture-notes-making/tests -v
 python3 -B -X utf8 -m unittest discover -s skills/course-exam-making/tests -v
+python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/database-systems
+python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/database-systems --exam-id midterm-practice
+python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/ml-transformer-demo
+python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id llm-systems-mock
 ```
 
 ## 开源许可
