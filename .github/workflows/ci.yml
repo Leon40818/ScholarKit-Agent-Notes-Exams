@@ -49,7 +49,9 @@ jobs:
       - name: Run course-exam-making unit tests
         run: python3 -B -X utf8 -m unittest discover -s skills/course-exam-making/tests -v
 
-      - name: Smoke-test portable CLI auto-discovery on sample course
+      - name: Smoke-test portable CLI auto-discovery on sample courses
         run: |
           python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/database-systems
           python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/database-systems --exam-id midterm-practice
+          python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/ml-transformer-demo
+          python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id llm-systems-mock
