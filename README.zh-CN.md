@@ -15,9 +15,9 @@
 ---
 
 <p align="center">
-  <img src="docs/assets/showcase/01-hero-study-split.png" alt="ScholarKit 双栏精读工作台实机全景：多课切换、KaTeX 公式、主动回忆挖空、术语浮窗、可折叠推导与实时掌握度目录" width="100%" />
+  <img src="docs/assets/showcase/01-hero-study-split.png" alt="ScholarKit 双栏精读工作台实机全景：多课切换、1–5 级数字熟练度条、顶置个人批注预览栏、KaTeX 公式、主动回忆挖空、术语浮窗与右侧 5 色加权熟练度目录" width="100%" />
   <br />
-  <em>内置示范课 <code>AI301：Transformer 架构与大模型推理系统</code> 实机浏览器截屏——逐项顶部对齐的双栏双语知识卡、构建期 KaTeX 公式、交互式挖空、可折叠证明与章节掌握度实时进度条。</em>
+  <em>内置示范课 <code>AI301：Transformer 架构与大模型推理系统</code> 实机浏览器截屏——逐项顶部对齐的双栏双语知识卡、<code>1–5</code> 级数字熟练度评分条、顶置个人批注预览栏、构建期 KaTeX 公式、交互式挖空，以及右侧 5 色大纲与加权均分进度条。</em>
 </p>
 
 ## 为什么选择 ScholarKit？
@@ -99,9 +99,9 @@ flowchart LR
 编译生成的每章讲义都是高度可交互的主动回忆工作台，语言呈现、考点筛选与阅读舒适度彼此正交解耦：
 
 <p align="center">
-  <img src="docs/assets/showcase/demo-bilingual-recall.gif" alt="交互演示：四态双语透镜切换、考前速记模式、Alt+C 全局挖空主动回忆与一键掌握度标注" width="100%" />
+  <img src="docs/assets/showcase/demo-bilingual-recall.gif" alt="交互演示：四态双语透镜切换、Alt+C 全局挖空主动回忆、1–5 级数字熟练度点击实时推进加权进度条，以及顶置个人批注一键展开自动聚焦与收起预览栏" width="100%" />
   <br />
-  <em><strong>四态双语透镜 × 主动回忆挖空：</strong>自由切换 <code>英+中</code>、逐项顶部对齐 <code>双栏</code> 与 <code>纯英</code> 视图；一键开启<strong>考前速记（Cram）</strong>聚焦核心锚点；按 <code>Alt+C</code> 全局挖空自测并实时更新章节掌握度。</em>
+  <em><strong>四态双语透镜 × 主动回忆挖空 × 1–5 级熟练度 × 顶置批注：</strong>自由切换 <code>英+中</code>、逐项顶部对齐 <code>双栏</code> 与 <code>纯英</code> 视图；按 <code>Alt+C</code> 全局挖空自测；点击 <strong><code>1–5</code> 级数字熟练度</strong>实时推进右侧加权进度条与均分；一键展开<strong>顶置行内个人批注</strong>（标题下方即时展开并自动聚焦），输入后再次点击开关即收起为精致预览条。</em>
 </p>
 
 <p align="center">
@@ -163,9 +163,9 @@ flowchart LR
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/09-context-drawer-side-by-side.png" alt="左侧已判分模拟题与逐选项中文排错解析并排停靠右侧零模糊可拖拽知识溯源抽屉，拉宽后清晰展示全宽知识卡标题与完整展开的 MHA vs. GQA vs. MQA 对比矩阵" width="100%" />
+  <img src="docs/assets/showcase/09-context-drawer-side-by-side.png" alt="左侧已判分模拟题与逐选项中文排错解析并排停靠右侧 620px 零模糊可拖拽知识溯源抽屉，清晰呈现 1–5 数字熟练度控制条、顶置个人批注预览栏与完整展开的 4 列 MHA vs. GQA vs. MQA 对比矩阵" width="100%" />
   <br />
-  <em><strong>零模糊、零锁死并排停靠的可调宽知识溯源抽屉（ContextDrawer）：</strong>点击任意知识点标签即可在右侧并排展开原知识卡与关联对比表，左侧考题/讲义全程零遮罩、可自由滚动与交互；左边界支持 <code>360px</code>–<code>72vw/1080px</code> 顺滑拖拽调宽并跨会话持久化记忆，借助 CSS <code>@container</code> 容器查询自动适配全宽卡片标题、双栏视图与宽幅 <code>ComparisonMatrix</code> 表格，并内置抽屉内先修链路回退导航（<code>← 返回上一条</code>）。</em>
+  <em><strong>零模糊、零锁死并排停靠的可调宽知识溯源抽屉（ContextDrawer）：</strong>点击任意知识点标签即可在右侧并排展开原知识卡与关联对比表，左侧考题/讲义全程零遮罩、可自由滚动与交互；左边界支持 <code>360px</code>–<code>72vw/1080px</code> 顺滑拖拽调宽并跨会话持久化记忆，借助 CSS <code>@container</code> 容器查询自动适配全宽卡片标题、<code>1–5</code> 熟练度条、顶置个人批注预览/编辑区与宽幅 <code>ComparisonMatrix</code> 表格，并内置抽屉内先修链路回退导航（<code>← 返回上一条</code>）。</em>
 </p>
 
 <p align="center">
@@ -193,10 +193,10 @@ flowchart LR
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/02-dashboard-overview.png" alt="课程总控看板：掌握进度、今日到期 FSRS 记忆卡、未攻克错题与蒙对数、最高模考得分、跨章穿插抽题与分周入口" width="100%" />
+      <img src="docs/assets/showcase/02-dashboard-overview.png" alt="课程总控看板：1分–5分与未评估 6 枚可点击直达芯片、均分与加权熟练度卡片、今日到期 FSRS 记忆卡、未攻克错题与蒙对数、最高模考得分与分周加权进度条" width="100%" />
       <br />
-      <strong>课程总控看板 &amp; 跨章穿插抽题（Interleaving）</strong><br />
-      <sub>一眼掌握全课知识点进度、到期 FSRS 卡片数、错题/蒙对库存与模考最高分；支持一键续读上次位置，或启动跨章节穿插抽题强化迁移提取。</sub>
+      <strong>5 级熟练度总控看板 &amp; 跨章穿插抽题（Interleaving）</strong><br />
+      <sub>顶部 6 枚 <code>1分–5分 + 未评估</code> 芯片一键按档直达讲义，一目了然呈现全课加权熟练度与均分（<code>/ 5</code>）、到期 FSRS 卡片数、错题/蒙对库存与分章进度条；并支持启动跨章穿插抽题强化迁移提取。</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/showcase/07-fsrs-flashcards.png" alt="FSRS 间隔重复抽认卡界面：按模块与卡片类型筛选、正面挖空提示、背面参考答案与四档科学间隔按钮" width="100%" />
@@ -208,9 +208,9 @@ flowchart LR
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="深色石板 OKLCH 主题交互式先修依赖 DAG 图谱：10 个跨模块节点、15 条依赖边、上下游高亮、左下角全局缩略图与知识卡快捷预览" width="100%" />
+  <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="深色石板 OKLCH 主题交互式先修依赖 DAG 图谱：5 步熟练度色阶图例与筛选芯片、10 个跨模块节点按 1–5 分着色并附数字徽章、上下游高亮、全局缩略图与锁定节点熟练度浮窗" width="100%" />
   <br />
-  <em><strong>交互式先修依赖 DAG 图谱（Slate Dark 石板深色 OKLCH 主题）：</strong>跨章节清晰呈现先修拓扑层级（<code>10 节点 · 15 依赖边</code>），支持搜索定位、掌握度筛选、点击高亮上下游依赖链、左下角全局缩略图导航，以及双击节点在右侧零模糊可调宽知识抽屉中并排预览。</em>
+  <em><strong>交互式先修依赖 DAG 图谱（Slate Dark 石板深色 OKLCH 主题）：</strong>跨章节清晰呈现先修拓扑层级（<code>10 节点 · 15 依赖边</code>），按 5 步 OKLCH 色阶（<code>1分–5分</code> + <code>未评估</code>）与节点数字徽章直观映射掌握度，支持按档位或薄弱项（<code>1–3分</code>）筛选、点击锁定高亮上下游依赖链、左下角缩略图导航，以及双击节点在右侧零模糊可调宽知识抽屉中并排预览。</em>
 </p>
 
 ---
@@ -219,7 +219,7 @@ flowchart LR
 
 | 能力维度 | 详细特性 |
 | :--- | :--- |
-| **双语精读与主动回忆** | 四态语言透镜（`纯英` / `英+中` / `双栏` / `仅中文`）、解耦式 **精读 / 考前速记（Cram）**、全局与单卡挖空（`Alt+C`）、四档掌握度过滤（已掌握 / 模糊 / 未掌握 / 未评估）、`:term` 双语 Hovercard、**零模糊非阻塞可调宽知识溯源抽屉**（`360px`–`72vw/1080px` 拖拽持久化调宽、CSS `@container` 自适应排版、抽屉内 `← 返回上一条` 先修历史回退） |
+| **双语精读与主动回忆** | 四态语言透镜（`纯英` / `英+中` / `双栏` / `仅中文`）、解耦式 **精读 / 考前速记（Cram）**、全局与单卡挖空（`Alt+C`）、**5 级数字熟练度体系（`1–5`分）**（`1分·生疏` &rarr; `5分·精通`，OKLCH 5 步语义色阶，贯穿大纲 TOC / 总控看板 / 先修 DAG / `Cmd+K` 的加权熟练度进度与均分统计，自动无损迁移旧版 3 档进度）、**顶置行内个人批注**（一键在卡片标题正下方即时展开并自动聚焦、真正可展开/收起的双向开关与紧凑已保存预览条、本地 IndexedDB 自动持久化）、`:term` 双语 Hovercard、**零模糊非阻塞可调宽知识溯源抽屉**（`360px`–`72vw/1080px` 拖拽持久化调宽、CSS `@container` 自适应排版、抽屉内 `← 返回上一条` 先修历史回退） |
 | **阅读体验与视觉体系** | 顶栏随滚动自动收纳 + 顶部连续阅读进度条（支持一键图钉固定）、**专注阅读模式（Focus Mode）**、**OKLCH 纸墨浅色 / 石板深色**双主题（同步 `<head>` 防闪烁零 FOUC）、**无衬线 / 编辑衬线字体切换**、印刷友好样式表 |
 | **理工富媒体与看图** | 构建期 `katex@0.19` 数学公式、`shiki` 双主题代码高亮与一键复制、`beautiful-mermaid` 双主题矢量图、本地插图自动 Base64 离线内联、`25%–400%` 游标缩放拖拽、**非阻塞可调分屏「对照放大」**（上下 / 左右 / 全屏） |
 | **模拟考场工作台** | 标准试卷单列全宽流（默认 `layout: above`，兼容旧稿 `side`）、**8 类完整题型**（含多空部分给分与分小问 `composite` 综合大题）、随堂练习 / 全真限时模考、未完成草稿自动保存与一键续答、右键划除干扰项、三档置信度、双语 Rubric 勾选算分、全键盘流（`1–4`/`A–D`、`J/K`、`F`、`?`）、考后多维诊断 |

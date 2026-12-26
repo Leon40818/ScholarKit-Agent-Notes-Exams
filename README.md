@@ -15,9 +15,9 @@
 ---
 
 <p align="center">
-  <img src="docs/assets/showcase/01-hero-study-split.png" alt="ScholarKit Split Bilingual Study Workbench showing multi-course switcher, KaTeX formulas, active-recall clozes, term hovercards, collapsible proof, and live mastery TOC" width="100%" />
+  <img src="docs/assets/showcase/01-hero-study-split.png" alt="ScholarKit Split Bilingual Study Workbench showing multi-course switcher, 1–5 numeric mastery scale, top-anchored personal note preview bar, KaTeX formulas, active-recall clozes, term hovercards, and 5-color weighted mastery TOC" width="100%" />
   <br />
-  <em>Live browser capture of the built-in <code>AI301: Transformer Architecture &amp; LLM Inference Systems</code> showcase — item-aligned Split bilingual concept cards, build-time KaTeX math, interactive clozes, collapsible proofs, and real-time mastery tracking.</em>
+  <em>Live browser capture of the built-in <code>AI301: Transformer Architecture &amp; LLM Inference Systems</code> showcase — item-aligned Split bilingual concept cards, <code>1–5</code> numeric mastery scale, top-anchored personal note preview bar, build-time KaTeX math, interactive clozes, and a 5-color weighted mastery TOC rail.</em>
 </p>
 
 ## Why ScholarKit?
@@ -99,9 +99,9 @@ Write the anti-spoiler blueprint separately, include diagrams with layout: above
 Every compiled module turns into an active-recall learning environment where language density, cognitive scaffolding, and visual comfort are independently controlled:
 
 <p align="center">
-  <img src="docs/assets/showcase/demo-bilingual-recall.gif" alt="Interactive demo of 4-state bilingual lens, Cram mode, Alt+C global cloze recall, and one-click mastery tracking" width="100%" />
+  <img src="docs/assets/showcase/demo-bilingual-recall.gif" alt="Interactive demo of 4-state bilingual lens, Alt+C global cloze recall, 1–5 numeric mastery scoring with live weighted progress bar, and top-anchored inline personal notes with auto-focus and collapsible preview bar" width="100%" />
   <br />
-  <em><strong>4-State Bilingual Lens &amp; Active Recall:</strong> Toggle seamlessly between <code>EN+ZH</code>, item-aligned <code>Split</code>, and <code>English</code> only; activate <strong>Cram Mode</strong> to focus on high-yield anchors; press <code>Alt+C</code> for global Cloze testing; and track concept mastery in real time.</em>
+  <em><strong>4-State Bilingual Lens, Active Recall, 1–5 Mastery &amp; Top-Anchored Notes:</strong> Toggle seamlessly between <code>EN+ZH</code>, item-aligned <code>Split</code>, and <code>English</code> only; trigger <code>Alt+C</code> global Cloze recall; score concepts on the <strong>5-level numeric mastery scale (<code>1–5</code>)</strong> with live weighted progress updates; and capture <strong>top-anchored inline personal notes</strong> that expand &amp; auto-focus beneath the card header and collapse into a glanceable preview bar.</em>
 </p>
 
 <p align="center">
@@ -163,9 +163,9 @@ When you are ready to test understanding, [`course-exam-making`](skills/course-e
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/09-context-drawer-side-by-side.png" alt="Graded mock exam question with per-option Chinese distractor rationales on the left docked side-by-side with the zero-blur resizable Context Drawer dragged wide on the right showing a crisp full-width KnowledgeCard header and unfurled MHA vs. GQA vs. MQA ComparisonMatrix" width="100%" />
+  <img src="docs/assets/showcase/09-context-drawer-side-by-side.png" alt="Graded mock exam question with per-option Chinese distractor rationales on the left docked side-by-side with the zero-blur resizable Context Drawer dragged to 620px on the right showing the 1–5 numeric mastery bar, top-anchored personal note preview bar, and unfurled 4-column MHA vs. GQA vs. MQA ComparisonMatrix" width="100%" />
   <br />
-  <em><strong>Zero-Blur, Non-Blocking Resizable Context Drawer (Side-by-Side Docking):</strong> Open any linked concept tag without dimming or locking the page—exam questions and notes remain 100% sharp and interactive alongside the source card. Drag the left border smoothly from <code>360px</code> up to <code>72vw / 1080px</code> (persisted across sessions) so CSS <code>@container</code> queries cleanly adapt card headers, dual-column layouts, and wide <code>ComparisonMatrix</code> tables, and trace upstream prerequisites in-place with <code>← 返回上一条</code> back-history navigation.</em>
+  <em><strong>Zero-Blur, Non-Blocking Resizable Context Drawer (Side-by-Side Docking):</strong> Open any linked concept tag without dimming or locking the page—exam questions and notes remain 100% sharp and interactive alongside the source card. Drag the left border smoothly from <code>360px</code> up to <code>72vw / 1080px</code> (persisted across sessions) so CSS <code>@container</code> queries cleanly adapt card headers, the <code>1–5</code> mastery bar, top-anchored personal note preview/editor, and wide <code>ComparisonMatrix</code> tables, and trace upstream prerequisites in-place with <code>← 返回上一条</code> back-history navigation.</em>
 </p>
 
 <p align="center">
@@ -193,10 +193,10 @@ Every wrong answer, low-confidence guess, and cloze blank automatically feeds ba
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/02-dashboard-overview.png" alt="Mastery Dashboard showing concept mastery progress, due FSRS flashcards, unresolved errors and guesses, highest exam score, interleaving practice, and per-module cards" width="100%" />
+      <img src="docs/assets/showcase/02-dashboard-overview.png" alt="Mastery Dashboard showing the 6-chip 1–5 and Unassessed clickable filter strip, average score out of 5 and weighted mastery progress card, due FSRS flashcards, unresolved errors and guesses, highest exam score, and per-module progress bars" width="100%" />
       <br />
-      <strong>Mastery Dashboard &amp; Cross-Module Interleaving</strong><br />
-      <sub>Track mastery rate, due FSRS cards, unresolved errors/guesses, and top exam scores at a glance; resume reading where you left off or launch <strong>Interleaving Practice</strong> across modules.</sub>
+      <strong>5-Level Mastery Dashboard &amp; Cross-Module Interleaving</strong><br />
+      <sub>Filter modules directly from the 6-chip <code>1–5 + Unassessed</code> strip, monitor weighted mastery progress &amp; average score (<code>/ 5</code>), due FSRS cards, unresolved errors/guesses, and per-module bars, or launch <strong>Interleaving Practice</strong> across modules.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/showcase/07-fsrs-flashcards.png" alt="FSRS Spaced Repetition Flashcard workbench with unit and card-type filtering, cloze prompt with hint, revealed reference, and 4-tier interval buttons" width="100%" />
@@ -208,9 +208,9 @@ Every wrong answer, low-confidence guess, and cloze blank automatically feeds ba
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="Dark Slate OKLCH Theme Interactive Prerequisite DAG displaying 10 cross-module concepts, highlighted dependency chain, minimap, and quick concept drawer preview" width="100%" />
+  <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="Dark Slate OKLCH Theme Interactive Prerequisite DAG displaying the 5-step color legend, mastery filter chips, 10 cross-module nodes colored across levels 1–5 with numeric badges, highlighted dependency chain, minimap, and locked node inspector" width="100%" />
   <br />
-  <em><strong>Interactive Prerequisite DAG (Slate Dark OKLCH Theme):</strong> Pan/zoom across cross-module dependency layers (<code>10 nodes · 15 edges</code>), filter by mastery state, highlight upstream/downstream chains, navigate via the minimap, and double-click any node to dock its card side-by-side in the non-blocking resizable Context Drawer.</em>
+  <em><strong>Interactive Prerequisite DAG (Slate Dark OKLCH Theme):</strong> Pan/zoom across cross-module dependency layers (<code>10 nodes · 15 edges</code>) colored by the 5-step OKLCH mastery ramp (<code>1–5</code> + <code>Unassessed</code>), filter by mastery level or weak items (<code>1–3</code>), inspect per-node numeric badges, highlight upstream/downstream chains, navigate via the minimap, and double-click any node to dock its card side-by-side in the non-blocking resizable Context Drawer.</em>
 </p>
 
 ---
@@ -219,7 +219,7 @@ Every wrong answer, low-confidence guess, and cloze blank automatically feeds ba
 
 | Category | Capabilities |
 | :--- | :--- |
-| **Bilingual Reading & Recall** | 4-state Language Lens (`English` / `EN+ZH` / `Split` / `Chinese`), decoupled **Study / Cram** mode, Global & Per-Card Cloze (`Alt+C`), Mastery status filter (`Mastered` / `Uncertain` / `Not Mastered` / `Unassessed`), `:term` bilingual Hovercards, **zero-blur non-blocking resizable Context Drawer** (`360px`–`72vw/1080px` persisted drag handle, CSS `@container`-aware layouts, `← 返回上一条` prerequisite back-history) |
+| **Bilingual Reading & Recall** | 4-state Language Lens (`English` / `EN+ZH` / `Split` / `Chinese`), decoupled **Study / Cram** mode, Global & Per-Card Cloze (`Alt+C`), **5-Level Numeric Mastery Scale (`1–5`)** (`1` Novice &rarr; `5` Mastered, OKLCH 5-step color ramp, weighted mastery progress & average score across TOC / Dashboard / DAG / `Cmd+K`, automatic lossless migration from legacy 3-tier progress), **Top-Anchored Inline Personal Notes** (one-click instant expand & auto-focus directly beneath the card header, true expand/collapse toggle with glanceable saved-note preview bar, local IndexedDB persistence), `:term` bilingual Hovercards, **zero-blur non-blocking resizable Context Drawer** (`360px`–`72vw/1080px` persisted drag handle, CSS `@container`-aware layouts, `← 返回上一条` prerequisite back-history) |
 | **Reading Ergonomics & Theme** | Auto-collapsing top toolbar with continuous reading progress bar & pin toggle, **Focus Reading Mode** (distraction-free single pane), **OKLCH Paper Light & Slate Dark** dual themes with synchronous zero-FOUC `<head>` init, **Sans / Editorial Serif** font switcher, print-friendly stylesheet |
 | **Media & Diagrams** | Build-time `katex@0.19` math, `shiki` dual-theme code with copy button, `beautiful-mermaid` dual-theme SVGs, automatic Base64 local image inlining, cursor-anchored pan/zoom (`25%–400%`), **Non-Blocking Resizable Split Zoom (`对照放大`)** in Top / Left-Right / Fullscreen layouts |
 | **Mock Exam Workbench** | Unified single-column `layout: above` paper flow (backward-compatible with `side`), **8 question types** (including multi-blank partial credit & `composite` multi-part big questions), Practice & Timed Exam modes, auto-saved drafts with resume, right-click distractor strikethrough, 3-level confidence (`sure` / `unsure` / `guess`), bilingual checklist Rubrics, full keyboard flow (`1–4`/`A–D`, `J/K`, `F`, `?`), post-exam diagnostics |
