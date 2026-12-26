@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { MasteryStatus } from '@schema/index';
+import { normalizeMasteryStatus } from '@/lib/mastery';
 
 export type ConfidenceLevel = 'sure' | 'unsure' | 'guess';
 
@@ -246,12 +247,19 @@ function mergeByUpdatedAt<T extends { updatedAt: string }>(
   return Array.from(merged.values());
 }
 
+function normalizeConceptProgressRecord(
+  rec: ConceptProgressRecord,
+): ConceptProgressRecord {
+  const status = normalizeMasteryStatus(rec.status);
+  return status === rec.status ? rec : { ...rec, status };
+}
+
 export async function loadAllProgress(): Promise<ProgressSnapshot> {
   const draftMirror = loadExamDraftsSync();
   const posMirror = loadReadingPositionsSync();
   try {
     const [
-      conceptProgress,
+      rawConceptProgress,
       fsrsCards,
       examAttempts,
       wrongItems,
@@ -265,6 +273,17 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
       db.examDrafts.toArray().catch(() => [] as ExamDraftRecord[]),
       db.readingPositions.toArray().catch(() => [] as ReadingPositionRecord[]),
     ]);
+    const migratedRecords: ConceptProgressRecord[] = [];
+    const conceptProgress = rawConceptProgress.map((rec) => {
+      const normalized = normalizeConceptProgressRecord(rec);
+      if (normalized !== rec) migratedRecords.push(normalized);
+      return normalized;
+    });
+    if (migratedRecords.length > 0) {
+      void db.conceptProgress.bulkPut(migratedRecords).catch(() => {
+        // Ignore background write-back errors
+      });
+    }
     const examDrafts = mergeByUpdatedAt(idbDrafts, draftMirror, (d) => d.id);
     const readingPositions = mergeByUpdatedAt(idbPositions, posMirror, (p) => p.key);
     return {
@@ -284,6 +303,7 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
         const parsed = JSON.parse(raw) as ProgressSnapshot;
         return {
           ...parsed,
+          conceptProgress: (parsed.conceptProgress ?? []).map(normalizeConceptProgressRecord),
           examDrafts: mergeByUpdatedAt(parsed.examDrafts ?? [], draftMirror, (d) => d.id),
           readingPositions: mergeByUpdatedAt(
             parsed.readingPositions ?? [],
@@ -317,13 +337,14 @@ export async function persistFallbackSnapshot(snapshot: ProgressSnapshot): Promi
 }
 
 export async function upsertConceptProgress(record: ConceptProgressRecord): Promise<void> {
+  const normalized = normalizeConceptProgressRecord(record);
   try {
-    await db.conceptProgress.put(record);
+    await db.conceptProgress.put(normalized);
   } catch {
     const snap = await loadAllProgress();
-    const idx = snap.conceptProgress.findIndex((r) => r.key === record.key);
-    if (idx >= 0) snap.conceptProgress[idx] = record;
-    else snap.conceptProgress.push(record);
+    const idx = snap.conceptProgress.findIndex((r) => r.key === normalized.key);
+    if (idx >= 0) snap.conceptProgress[idx] = normalized;
+    else snap.conceptProgress.push(normalized);
     await persistFallbackSnapshot(snap);
   }
 }
@@ -365,8 +386,17 @@ export async function upsertWrongItem(record: WrongItemRecord): Promise<void> {
 }
 
 export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<void> {
+  const normalizedConceptProgress = (snapshot.conceptProgress ?? []).map(
+    normalizeConceptProgressRecord,
+  );
   const nextDrafts = snapshot.examDrafts ?? [];
   const nextPositions = snapshot.readingPositions ?? [];
+  const normalizedSnapshot: ProgressSnapshot = {
+    ...snapshot,
+    conceptProgress: normalizedConceptProgress,
+    examDrafts: nextDrafts,
+    readingPositions: nextPositions,
+  };
   const draftMap: Record<string, ExamDraftRecord> = {};
   for (const d of nextDrafts) draftMap[d.id] = d;
   writeExamDraftsMirror(draftMap);
@@ -392,8 +422,8 @@ export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<vo
         await db.wrongItems.clear();
         await db.examDrafts.clear();
         await db.readingPositions.clear();
-        if (snapshot.conceptProgress.length) {
-          await db.conceptProgress.bulkPut(snapshot.conceptProgress);
+        if (normalizedConceptProgress.length) {
+          await db.conceptProgress.bulkPut(normalizedConceptProgress);
         }
         if (snapshot.fsrsCards.length) {
           await db.fsrsCards.bulkPut(snapshot.fsrsCards);
@@ -413,6 +443,6 @@ export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<vo
       },
     );
   } catch {
-    await persistFallbackSnapshot(snapshot);
+    await persistFallbackSnapshot(normalizedSnapshot);
   }
 }

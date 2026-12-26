@@ -12,9 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import type { CompiledBilingualBlock, CompiledModule, LanguageMode } from '@schema/index';
-import { useStudy, type MasteryFilter } from '@/engine/study-context';
+import { useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { MASTERY_FILTER_LABELS, computeMasterySummary } from '@/lib/mastery';
 import { KnowledgeCard } from './KnowledgeCard';
 import { BilingualContent } from './BilingualContent';
 import { WorkedExample } from './WorkedExample';
@@ -87,15 +88,6 @@ function BilingualBridgeBlock({
     </section>
   );
 }
-
-const MASTERY_FILTER_LABELS: Record<MasteryFilter, string> = {
-  all: '全部状态',
-  weak: '薄弱项（未掌握 + 模糊）',
-  not_mastered: '未掌握',
-  uncertain: '模糊',
-  unassessed: '未评估',
-  mastered: '已掌握',
-};
 
 export function ModuleView({ module }: { module: CompiledModule }) {
   const {
@@ -326,7 +318,10 @@ export function ModuleView({ module }: { module: CompiledModule }) {
   const firstExam = activeCourse.exams[0];
 
   const conceptCount = module.conceptIds.length;
-  const masteredCount = module.conceptIds.filter((id) => getConceptStatus(id) === 'mastered').length;
+  const moduleSummary = useMemo(
+    () => computeMasterySummary(module.conceptIds.map((id) => getConceptStatus(id))),
+    [module.conceptIds, getConceptStatus],
+  );
 
   return (
     <div
@@ -344,7 +339,9 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           </span>
           <span className="inline-flex items-center gap-1 tabular-nums">
             <Layers className="h-3.5 w-3.5" />
-            已掌握 {masteredCount} / {conceptCount} 个核心知识点
+            已熟练(4–5分) {moduleSummary.proficient} / {conceptCount} · 综合{' '}
+            {moduleSummary.weightedPct}%
+            {moduleSummary.avgScore !== null && ` · 均分 ${moduleSummary.avgScore.toFixed(1)}/5`}
           </span>
         </div>
 

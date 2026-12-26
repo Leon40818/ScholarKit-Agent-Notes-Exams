@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { RichHtml } from '@/components/study/RichHtml';
+import { isWeakMastery } from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
 type CardTypeFilter = 'all' | 'concept' | 'cloze' | 'question';
@@ -110,10 +111,9 @@ export function FlashcardSession() {
     return activeCourse.modules.map((mod) => {
       const modCards = fsrsCards.filter((c) => getCardModuleIds(c).includes(mod.meta.id));
       const dueCount = modCards.filter((c) => c.dueAt <= now).length;
-      const weakConceptCount = mod.conceptIds.filter((cid) => {
-        const st = getConceptStatus(cid);
-        return st === 'not_mastered' || st === 'uncertain';
-      }).length;
+      const weakConceptCount = mod.conceptIds.filter((cid) =>
+        isWeakMastery(getConceptStatus(cid)),
+      ).length;
       return {
         id: mod.meta.id,
         week: mod.meta.week,

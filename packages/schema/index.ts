@@ -16,11 +16,14 @@ export type Priority = z.infer<typeof PrioritySchema>;
 
 export const MasteryStatusSchema = z.enum([
   'unassessed',
-  'mastered',
-  'uncertain',
-  'not_mastered',
+  'level_1',
+  'level_2',
+  'level_3',
+  'level_4',
+  'level_5',
 ]);
 export type MasteryStatus = z.infer<typeof MasteryStatusSchema>;
+export type MasteryLevel = 1 | 2 | 3 | 4 | 5;
 
 export const CognitiveLevelSchema = z.enum([
   'recall',

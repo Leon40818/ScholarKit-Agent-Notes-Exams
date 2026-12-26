@@ -16,6 +16,12 @@ import { hasQuestionAnswer } from '@/components/exam/grading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
+import {
+  MASTERY_LEVELS,
+  computeMasterySummary,
+  isWeakMastery,
+} from '@/lib/mastery';
+import { cn } from '@/lib/utils';
 
 export function MasteryDashboard() {
   const {
@@ -35,20 +41,7 @@ export function MasteryDashboard() {
 
   const metrics = useMemo(() => {
     const allConceptIds = Object.keys(activeCourse.concepts);
-    const total = allConceptIds.length;
-    let mastered = 0;
-    let uncertain = 0;
-    let notMastered = 0;
-    let unassessed = 0;
-    for (const id of allConceptIds) {
-      const st = getConceptStatus(id);
-      if (st === 'mastered') mastered++;
-      else if (st === 'uncertain') uncertain++;
-      else if (st === 'not_mastered') notMastered++;
-      else unassessed++;
-    }
-    const weak = uncertain + notMastered;
-    const pct = total > 0 ? Math.round((mastered / total) * 100) : 0;
+    const summary = computeMasterySummary(allConceptIds.map((id) => getConceptStatus(id)));
     const bestScore =
       examAttempts.length > 0
         ? Math.max(
@@ -58,13 +51,7 @@ export function MasteryDashboard() {
           )
         : null;
     return {
-      total,
-      mastered,
-      uncertain,
-      notMastered,
-      unassessed,
-      weak,
-      pct,
+      ...summary,
       unresolvedWrong: wrongItems.filter((w) => !w.resolved).length,
       bestScore,
     };
@@ -106,12 +93,9 @@ export function MasteryDashboard() {
     const allQuestions: CompiledQuestion[] = activeCourse.exams.flatMap((e) => e.questions);
     if (allQuestions.length === 0) return;
 
-    // Weight questions linked to weak/unassessed concepts slightly earlier, then shuffle within tiers
+    // Weight questions linked to weak concepts (1–3分) slightly earlier, then shuffle within tiers
     const scored = allQuestions.map((q) => {
-      const hasWeak = q.conceptIds.some((cid) => {
-        const st = getConceptStatus(cid);
-        return st === 'not_mastered' || st === 'uncertain';
-      });
+      const hasWeak = q.conceptIds.some((cid) => isWeakMastery(getConceptStatus(cid)));
       return { q, priority: (hasWeak ? 0 : 1) + Math.random() * 0.9 };
     });
     scored.sort((a, b) => a.priority - b.priority);
@@ -217,48 +201,67 @@ export function MasteryDashboard() {
         </div>
 
         {/* Clickable Mastery Distribution Strip */}
-        <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-4 text-xs">
-          <span className="text-muted-foreground">按掌握状态直达讲义：</span>
+        <div
+          data-testid="dashboard-mastery-strip"
+          className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-4 text-xs"
+        >
+          <span className="text-muted-foreground">按熟练度直达讲义：</span>
+          {MASTERY_LEVELS.map((item) => (
+            <button
+              key={item.status}
+              type="button"
+              data-dashboard-mastery-chip={item.status}
+              onClick={() => jumpWithMasteryFilter(item.status)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium hover:opacity-85 cursor-pointer tabular-nums',
+                item.chipClass,
+              )}
+            >
+              {item.level}分 {item.label} {metrics.counts[item.status]}
+            </button>
+          ))}
           <button
             type="button"
-            onClick={() => jumpWithMasteryFilter('not_mastered')}
-            className="inline-flex items-center gap-1 rounded-full border border-sem-core/25 bg-sem-core-soft px-2.5 py-0.5 text-[11px] font-medium text-sem-core hover:opacity-85 cursor-pointer tabular-nums"
-          >
-            未掌握 {metrics.notMastered}
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpWithMasteryFilter('uncertain')}
-            className="inline-flex items-center gap-1 rounded-full border border-sem-warn/30 bg-sem-warn-soft px-2.5 py-0.5 text-[11px] font-medium text-sem-warn hover:opacity-85 cursor-pointer tabular-nums"
-          >
-            模糊 {metrics.uncertain}
-          </button>
-          <button
-            type="button"
+            data-dashboard-mastery-chip="unassessed"
             onClick={() => jumpWithMasteryFilter('unassessed')}
             className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer tabular-nums"
           >
-            未评估 {metrics.unassessed}
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpWithMasteryFilter('mastered')}
-            className="inline-flex items-center gap-1 rounded-full border border-sem-ok/25 bg-sem-ok-soft px-2.5 py-0.5 text-[11px] font-medium text-sem-ok hover:opacity-85 cursor-pointer tabular-nums"
-          >
-            已掌握 {metrics.mastered}
+            未评估 {metrics.counts.unassessed}
           </button>
         </div>
       </section>
 
       {/* Metrics Strip */}
       <section className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
-          <div className="text-xs text-muted-foreground">知识点掌握进度</div>
-          <div className="text-2xl font-semibold tabular-nums">
-            {metrics.mastered}
-            <span className="text-sm font-normal text-muted-foreground"> / {metrics.total}</span>
+        <div
+          data-testid="dashboard-mastery-card"
+          className="rounded-xl border border-border bg-surface p-4 space-y-2"
+        >
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>知识点熟练度</span>
+            <span className="font-mono text-[11px] tabular-nums">{metrics.weightedPct}%</span>
           </div>
-          <Progress value={metrics.pct} indicatorClassName="bg-sem-ok" />
+          <div className="text-2xl font-semibold tabular-nums">
+            {metrics.avgScore !== null ? (
+              <>
+                均分 {metrics.avgScore.toFixed(1)}
+                <span className="text-sm font-normal text-muted-foreground"> / 5</span>
+              </>
+            ) : (
+              <>
+                {metrics.proficient}
+                <span className="text-sm font-normal text-muted-foreground">
+                  {' '}
+                  / {metrics.total}
+                </span>
+              </>
+            )}
+          </div>
+          <Progress value={metrics.weightedPct} indicatorClassName="bg-sem-ok" />
+          <div className="text-[11px] text-muted-foreground tabular-nums">
+            4–5分达标 {metrics.proficient} / {metrics.total}
+            {metrics.assessed > 0 ? ` · 已评 ${metrics.assessed}` : ' · 尚未评估'}
+          </div>
         </div>
 
         <button
@@ -315,13 +318,9 @@ export function MasteryDashboard() {
           <h2 className="text-sm font-semibold text-foreground">课程讲义章节</h2>
           <div className="space-y-3">
             {activeCourse.modules.map((mod) => {
-              const mastered = mod.conceptIds.filter(
-                (id) => getConceptStatus(id) === 'mastered',
-              ).length;
-              const pct =
-                mod.conceptIds.length > 0
-                  ? Math.round((mastered / mod.conceptIds.length) * 100)
-                  : 0;
+              const modSummary = computeMasterySummary(
+                mod.conceptIds.map((id) => getConceptStatus(id)),
+              );
               return (
                 <button
                   key={mod.meta.id}
@@ -345,9 +344,16 @@ export function MasteryDashboard() {
                     <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
                   </div>
                   <div className="mt-3 flex items-center gap-3">
-                    <Progress value={pct} indicatorClassName="bg-sem-ok" className="flex-1" />
-                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {mastered}/{mod.conceptIds.length}
+                    <Progress
+                      value={modSummary.weightedPct}
+                      indicatorClassName="bg-sem-ok"
+                      className="flex-1"
+                    />
+                    <span
+                      className="font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap"
+                      title={`已熟练(4–5分) ${modSummary.proficient}/${mod.conceptIds.length} · 综合熟练度 ${modSummary.weightedPct}%`}
+                    >
+                      {modSummary.weightedPct}% · {modSummary.proficient}/{mod.conceptIds.length}
                     </span>
                   </div>
                 </button>

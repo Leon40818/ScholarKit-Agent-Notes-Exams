@@ -203,7 +203,7 @@ export function ContextDrawer() {
           ref={bodyRef}
           className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane p-4 space-y-4"
         >
-          <KnowledgeCard concept={record.concept} inDrawer />
+          <KnowledgeCard key={record.concept.id} concept={record.concept} inDrawer />
           {record.relatedComparisons.map((cmp) => (
             <ComparisonMatrix key={cmp.id} block={cmp} compact />
           ))}
