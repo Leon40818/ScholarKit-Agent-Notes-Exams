@@ -140,9 +140,9 @@ flowchart LR
 需要以考促学时，[`course-exam-making`](skills/course-exam-making/SKILL.md) 基于真实讲义命制大学闭卷水准模拟卷（`exams/*.yaml`），独立保存防剧透命题蓝图，严格执行**零稻草人干扰项**与 Zod 总分闭合校验，并在贴近真实试卷体验的考场中作答：
 
 <p align="center">
-  <img src="docs/assets/showcase/demo-split-zoom-exam.gif" alt="考场交互演示：单列全宽试题插图一键进入非阻塞对照放大分屏、右键划除干扰项、逐选项中文排错解析与右侧滑出知识溯源抽屉" width="100%" />
+  <img src="docs/assets/showcase/demo-split-zoom-exam.gif" alt="考场交互演示：单列全宽试题插图一键进入非阻塞对照放大分屏、右键划除干扰项、逐选项中文排错解析，以及右侧零模糊非阻塞知识溯源抽屉实时拖拽拓宽展开对比表" width="100%" />
   <br />
-  <em><strong>标准试卷单列流 × 非阻塞「对照放大」：</strong>单列全宽图示一键展开为可拖拽比例的上下/左右分屏放大视口（最高 <code>400%</code>），同时实时右键划除干扰项、提交判分、阅读逐选项中文 <code>rationaleZh</code>，并在右侧滑出知识抽屉不离场溯源。</em>
+  <em><strong>标准试卷单列流 × 对照放大 × 非阻塞可调宽知识抽屉：</strong>单列全宽图示一键展开为上下/左右分屏放大视口（最高 <code>400%</code>），实时右键划除干扰项、提交判分并查看逐选项中文 <code>rationaleZh</code>，随后在右侧并排停靠<strong>零模糊、零锁死的知识溯源抽屉</strong>并向左实时拖拽边界拓宽，完整舒展关联对比矩阵的同时保持左侧考题全程清晰可交互。</em>
 </p>
 
 <table>
@@ -163,6 +163,12 @@ flowchart LR
 </table>
 
 <p align="center">
+  <img src="docs/assets/showcase/09-context-drawer-side-by-side.png" alt="左侧已判分模拟题与逐选项中文排错解析并排停靠右侧零模糊可拖拽知识溯源抽屉，拉宽后清晰展示全宽知识卡标题与完整展开的 MHA vs. GQA vs. MQA 对比矩阵" width="100%" />
+  <br />
+  <em><strong>零模糊、零锁死并排停靠的可调宽知识溯源抽屉（ContextDrawer）：</strong>点击任意知识点标签即可在右侧并排展开原知识卡与关联对比表，左侧考题/讲义全程零遮罩、可自由滚动与交互；左边界支持 <code>360px</code>–<code>72vw/1080px</code> 顺滑拖拽调宽并跨会话持久化记忆，借助 CSS <code>@container</code> 容器查询自动适配全宽卡片标题、双栏视图与宽幅 <code>ComparisonMatrix</code> 表格，并内置抽屉内先修链路回退导航（<code>← 返回上一条</code>）。</em>
+</p>
+
+<p align="center">
   <img src="docs/assets/showcase/06-exam-diagnostics.png" alt="考后多维考情诊断报告：总分、最耗时题定位、按知识点薄弱排序与按认知维度能力诊断" width="100%" />
   <br />
   <em><strong>考后多维考情诊断报告：</strong>自动呈现得分率、最耗时题预警、认知能力维度剖析（<code>Understanding</code> / <code>Application</code> / <code>Analysis</code>）、点击直接弹抽屉复习的薄弱知识点排序，以及一键<strong>仅重刷错题与存疑题</strong>。</em>
@@ -172,6 +178,7 @@ flowchart LR
 - **完整覆盖 8 类题型**：`single_choice`（单选）、`multi_choice`（多选）、`true_false`（判断）、`roman_combo`（罗马数字组合）、`fill_blank`（单空或按空部分给分 `blanks[]`）、`code_trace`（代码追踪）、`short_answer`（简答）、`composite`（自动判分填空与主观 Rubric 混合的分小问综合大题）。
 - **随堂练习 vs. 全真限时模考**：随堂练习逐题即时反馈、提示与逐选项中文排错理由；全真模考配备温和倒计时、交卷前隐藏答案，交卷后生成多维诊断报告。
 - **高效率考试交互细节**：未交卷草稿自动保存并支持一键续答、右键点击选项划除干扰项、三档置信度标记（`sure` 笃定 / `unsure` 模糊 / `guess` 蒙的）、题目标旗复核、以及全键盘作答流（`1–4` / `A–D` 选答、`J/K` 切题、`F` 标旗、`?` 查看快捷键面板）。
+- **零模糊非阻塞可调宽知识抽屉**：点击题目关联的知识点胶囊即可右侧并排停靠原 `KnowledgeCard` 与关联对比矩阵，**无背景遮罩模糊、不锁死左侧题目交互**；支持拖拽左边界在 `360px`–`72vw/1080px` 间调宽并自动持久化，经 CSS `@container` 查询自适应宽表与双栏排版，抽屉内连续追踪先修概念时可随时点击 `← 返回上一条` 回退。
 
 #### FSRS 间隔重复、离线双语检索、先修图谱与总控看板
 
@@ -203,7 +210,7 @@ flowchart LR
 <p align="center">
   <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="深色石板 OKLCH 主题交互式先修依赖 DAG 图谱：10 个跨模块节点、15 条依赖边、上下游高亮、左下角全局缩略图与知识卡快捷预览" width="100%" />
   <br />
-  <em><strong>交互式先修依赖 DAG 图谱（Slate Dark 石板深色 OKLCH 主题）：</strong>跨章节清晰呈现先修拓扑层级（<code>10 节点 · 15 依赖边</code>），支持搜索定位、掌握度筛选、点击高亮上下游依赖链、左下角全局缩略图导航与双击抽屉预览知识卡。</em>
+  <em><strong>交互式先修依赖 DAG 图谱（Slate Dark 石板深色 OKLCH 主题）：</strong>跨章节清晰呈现先修拓扑层级（<code>10 节点 · 15 依赖边</code>），支持搜索定位、掌握度筛选、点击高亮上下游依赖链、左下角全局缩略图导航，以及双击节点在右侧零模糊可调宽知识抽屉中并排预览。</em>
 </p>
 
 ---
@@ -212,7 +219,7 @@ flowchart LR
 
 | 能力维度 | 详细特性 |
 | :--- | :--- |
-| **双语精读与主动回忆** | 四态语言透镜（`纯英` / `英+中` / `双栏` / `仅中文`）、解耦式 **精读 / 考前速记（Cram）**、全局与单卡挖空（`Alt+C`）、四档掌握度过滤（已掌握 / 模糊 / 未掌握 / 未评估）、`:term` 双语 Hovercard、右侧不离场知识溯源抽屉 |
+| **双语精读与主动回忆** | 四态语言透镜（`纯英` / `英+中` / `双栏` / `仅中文`）、解耦式 **精读 / 考前速记（Cram）**、全局与单卡挖空（`Alt+C`）、四档掌握度过滤（已掌握 / 模糊 / 未掌握 / 未评估）、`:term` 双语 Hovercard、**零模糊非阻塞可调宽知识溯源抽屉**（`360px`–`72vw/1080px` 拖拽持久化调宽、CSS `@container` 自适应排版、抽屉内 `← 返回上一条` 先修历史回退） |
 | **阅读体验与视觉体系** | 顶栏随滚动自动收纳 + 顶部连续阅读进度条（支持一键图钉固定）、**专注阅读模式（Focus Mode）**、**OKLCH 纸墨浅色 / 石板深色**双主题（同步 `<head>` 防闪烁零 FOUC）、**无衬线 / 编辑衬线字体切换**、印刷友好样式表 |
 | **理工富媒体与看图** | 构建期 `katex@0.19` 数学公式、`shiki` 双主题代码高亮与一键复制、`beautiful-mermaid` 双主题矢量图、本地插图自动 Base64 离线内联、`25%–400%` 游标缩放拖拽、**非阻塞可调分屏「对照放大」**（上下 / 左右 / 全屏） |
 | **模拟考场工作台** | 标准试卷单列全宽流（默认 `layout: above`，兼容旧稿 `side`）、**8 类完整题型**（含多空部分给分与分小问 `composite` 综合大题）、随堂练习 / 全真限时模考、未完成草稿自动保存与一键续答、右键划除干扰项、三档置信度、双语 Rubric 勾选算分、全键盘流（`1–4`/`A–D`、`J/K`、`F`、`?`）、考后多维诊断 |
@@ -334,7 +341,7 @@ ScholarKit-Agent-Notes-Exams/
 │   └── database-systems/         # COMP3021 双语数据库系统示范课 + 全 8 题型模拟卷
 ├── docs/
 │   ├── authoring-guide.md        # ScholarKit Schema v1.0 讲义与题库完整编写规范
-│   └── assets/showcase/          # 实机浏览器高清截屏（8 张 PNG）与交互演示动图（4 个 GIF）
+│   └── assets/showcase/          # 实机浏览器高清截屏（9 张 PNG）与交互演示动图（4 个 GIF）
 ├── packages/
 │   ├── schema/                   # Zod 数据契约与运行时编译产物类型定义
 │   └── compiler/                 # unified AST 编译器、KaTeX/Shiki/Mermaid 预渲染与跨工作区 CLI
@@ -342,7 +349,7 @@ ScholarKit-Agent-Notes-Exams/
 │   ├── components/
 │   │   ├── exam/                 # 单列全宽考场工作台、自动/Rubric 评分与多维考情诊断
 │   │   ├── retention/            # 课程总控看板、ts-fsrs 抽认卡与错题薄弱本
-│   │   ├── shell/                # AppShell、自动收纳顶栏、Cmd+K 检索与右侧知识溯源抽屉
+│   │   ├── shell/                # AppShell、自动收纳顶栏、Cmd+K 检索与右侧非阻塞可调宽知识溯源抽屉
 │   │   ├── study/                # 知识卡、非阻塞分屏对照放大、图/表视口与先修 DAG 图谱
 │   │   └── ui/                   # Radix / shadcn 无障碍交互原语
 │   ├── engine/                   # Dexie v2 + localStorage 双持久化、FSRS 调度、MiniSearch 与同步
