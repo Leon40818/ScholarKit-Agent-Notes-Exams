@@ -31,13 +31,20 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
+import {
+  MASTERY_LEVELS,
+  MASTERY_STATUS_META,
+  computeMasterySummary,
+} from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
 const STATUS_DOT: Record<MasteryStatus, string> = {
-  unassessed: 'bg-border-strong',
-  mastered: 'bg-sem-ok',
-  uncertain: 'bg-sem-warn',
-  not_mastered: 'bg-sem-core',
+  unassessed: MASTERY_STATUS_META.unassessed.dotClass,
+  level_1: MASTERY_STATUS_META.level_1.dotClass,
+  level_2: MASTERY_STATUS_META.level_2.dotClass,
+  level_3: MASTERY_STATUS_META.level_3.dotClass,
+  level_4: MASTERY_STATUS_META.level_4.dotClass,
+  level_5: MASTERY_STATUS_META.level_5.dotClass,
 };
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -96,22 +103,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? activeCourse.modules.find((m) => m.meta.id === route.moduleId)
       : undefined;
 
-  const moduleMasteryCounts = useMemo(() => {
+  const moduleMasterySummary = useMemo(() => {
     const ids = activeModule ? activeModule.conceptIds : Object.keys(activeCourse.concepts);
-    const c: Record<MasteryFilter, number> = {
-      all: ids.length,
-      weak: 0,
-      not_mastered: 0,
-      uncertain: 0,
-      unassessed: 0,
-      mastered: 0,
-    };
-    for (const id of ids) {
-      const st = getConceptStatus(id);
-      c[st]++;
-      if (st === 'not_mastered' || st === 'uncertain') c.weak++;
-    }
-    return c;
+    return computeMasterySummary(ids.map((id) => getConceptStatus(id)));
   }, [activeModule, activeCourse.concepts, getConceptStatus]);
 
   // Scroll progress + compact top-bar auto-collapse past 72px (re-expandable on top hover!)
@@ -312,9 +306,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </p>
             <div className="space-y-0.5">
               {activeCourse.modules.map((mod) => {
-                const mastered = mod.conceptIds.filter(
-                  (id) => getConceptStatus(id) === 'mastered',
-                ).length;
+                const modSummary = computeMasterySummary(
+                  mod.conceptIds.map((id) => getConceptStatus(id)),
+                );
                 const readPos = readingPositions[mod.meta.id];
                 const active = route.view === 'module' && route.moduleId === mod.meta.id;
                 return (
@@ -325,6 +319,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       navigate({ view: 'module', moduleId: mod.meta.id });
                       setMobileMenuOpen(false);
                     }}
+                    title={`已熟练(4–5分) ${modSummary.proficient}/${mod.conceptIds.length} · 综合熟练度 ${modSummary.weightedPct}%`}
                     className={cn(
                       'flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer',
                       active
@@ -341,7 +336,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           {readPos && readPos.scrollPct >= 5 ? ` · 已读 ${readPos.scrollPct}%` : ''}
                         </span>
                         <span>
-                          {mastered}/{mod.conceptIds.length}
+                          {modSummary.proficient}/{mod.conceptIds.length}
                         </span>
                       </div>
                     </div>
@@ -632,7 +627,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <select
                       value={masteryFilter}
                       onChange={(e) => setMasteryFilter(e.target.value as MasteryFilter)}
-                      aria-label="按知识点掌握状态过滤"
+                      aria-label="按知识点熟练度过滤"
                       className={cn(
                         'h-7 rounded-lg border pl-6 pr-2 text-xs transition-colors cursor-pointer focus:border-primary focus:outline-none',
                         masteryFilter !== 'all'
@@ -640,12 +635,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           : 'border-border bg-surface-subtle text-foreground',
                       )}
                     >
-                      <option value="all">状态: 全部 ({moduleMasteryCounts.all})</option>
-                      <option value="weak">薄弱: 未掌握+模糊 ({moduleMasteryCounts.weak})</option>
-                      <option value="not_mastered">未掌握 ({moduleMasteryCounts.not_mastered})</option>
-                      <option value="uncertain">模糊 ({moduleMasteryCounts.uncertain})</option>
-                      <option value="unassessed">未评估 ({moduleMasteryCounts.unassessed})</option>
-                      <option value="mastered">已掌握 ({moduleMasteryCounts.mastered})</option>
+                      <option value="all">全部 ({moduleMasterySummary.total})</option>
+                      <option value="weak">薄弱: 1–3分 ({moduleMasterySummary.weak})</option>
+                      <option value="proficient">
+                        已熟练: 4–5分 ({moduleMasterySummary.proficient})
+                      </option>
+                      {MASTERY_LEVELS.map((lv) => (
+                        <option key={lv.status} value={lv.status}>
+                          {lv.scoreLabel} ({moduleMasterySummary.counts[lv.status]})
+                        </option>
+                      ))}
+                      <option value="unassessed">
+                        未评估 ({moduleMasterySummary.counts.unassessed})
+                      </option>
                     </select>
                   </div>
 
@@ -797,22 +799,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {/* Desktop Right TOC Rail with Live ScrollSpy & Mastery Summary */}
           {!focusMode && !isAppShellSplit && !drawerOpen && activeModule && (
             <aside className="no-print hidden xl:block w-60 shrink-0 border-l border-border/70 px-4 py-6 sticky top-12 h-[calc(100dvh-3rem)] overflow-y-auto sk-scroll-pane">
-              <div className="mb-4 rounded-lg border border-border bg-surface-subtle/60 p-2.5 space-y-1.5">
+              <div
+                data-testid="toc-mastery-box"
+                className="mb-4 rounded-lg border border-border bg-surface-subtle/60 p-2.5 space-y-1.5"
+              >
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-medium text-foreground">本章掌握进度</span>
+                  <span className="font-medium text-foreground">本章熟练度</span>
                   <span className="font-mono text-muted-foreground tabular-nums">
-                    {moduleMasteryCounts.mastered}/{moduleMasteryCounts.all}
+                    {moduleMasterySummary.proficient}/{moduleMasterySummary.total}
                   </span>
                 </div>
                 <Progress
-                  value={
-                    moduleMasteryCounts.all > 0
-                      ? Math.round((moduleMasteryCounts.mastered / moduleMasteryCounts.all) * 100)
-                      : 0
-                  }
+                  value={moduleMasterySummary.weightedPct}
                   indicatorClassName="bg-sem-ok"
                 />
-                {moduleMasteryCounts.weak > 0 && (
+                <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
+                  <span>4–5分达标 · 综合 {moduleMasterySummary.weightedPct}%</span>
+                  {moduleMasterySummary.avgScore !== null && (
+                    <span className="font-mono font-medium text-foreground">
+                      均分 {moduleMasterySummary.avgScore.toFixed(1)}/5
+                    </span>
+                  )}
+                </div>
+                {moduleMasterySummary.weak > 0 && (
                   <button
                     type="button"
                     onClick={() =>
@@ -822,7 +831,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   >
                     {masteryFilter === 'weak'
                       ? '✓ 正只看薄弱项（点击恢复）'
-                      : `筛出 ${moduleMasteryCounts.weak} 个薄弱项 →`}
+                      : `筛出 ${moduleMasterySummary.weak} 个薄弱项 (1–3分) →`}
                   </button>
                 )}
               </div>

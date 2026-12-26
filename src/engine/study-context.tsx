@@ -8,6 +8,12 @@ import type {
 } from '@schema/index';
 import { parseSvgDimensions } from '@/components/study/DiagramViewport';
 import {
+  matchesMasteryFilterStatus,
+  normalizeMasteryFilter,
+  normalizeMasteryStatus,
+  type MasteryFilter,
+} from '@/lib/mastery';
+import {
   deleteExamDraft,
   loadAllProgress,
   loadExamDraftsSync,
@@ -53,7 +59,7 @@ export type AppRoute =
 export type ThemeMode = 'light' | 'dark';
 export type FontPreset = 'sans' | 'serif';
 export type CramPriorityFilter = 'all' | 'core' | 'core_important';
-export type MasteryFilter = 'all' | 'weak' | MasteryStatus;
+export type { MasteryFilter };
 export type InspectorDockMode = 'top' | 'left' | 'fullscreen';
 
 export type MediaInspectorItem =
@@ -463,13 +469,17 @@ export function StudyProvider({
     loadInitialPrefs(activeCourse.meta.defaultLanguageMode),
   );
   const [cramPriorityFilter, setCramPriorityFilter] = useState<CramPriorityFilter>('all');
-  const [masteryFilter, setMasteryFilter] = useState<MasteryFilter>('all');
+  const [masteryFilter, setMasteryFilterState] = useState<MasteryFilter>('all');
+  const setMasteryFilter = useCallback((next: MasteryFilter) => {
+    setMasteryFilterState(normalizeMasteryFilter(next));
+  }, []);
   const [clozeRevealSignal, setClozeRevealSignal] = useState(0);
   const [clozeHideSignal, setClozeHideSignal] = useState(0);
 
   const [conceptProgressMap, setConceptProgressMap] = useState<
     Record<string, ConceptProgressRecord>
   >({});
+  const conceptProgressRef = useRef<Record<string, ConceptProgressRecord>>({});
   const [allFsrsCards, setAllFsrsCards] = useState<StoredFsrsCard[]>([]);
   const [allExamAttempts, setAllExamAttempts] = useState<ExamAttemptRecord[]>([]);
   const [allWrongItems, setAllWrongItems] = useState<WrongItemRecord[]>([]);
@@ -706,8 +716,9 @@ export function StudyProvider({
     const snap = await loadAllProgress();
     const map: Record<string, ConceptProgressRecord> = {};
     for (const rec of snap.conceptProgress) {
-      map[rec.key] = rec;
+      map[rec.key] = { ...rec, status: normalizeMasteryStatus(rec.status) };
     }
+    conceptProgressRef.current = map;
     setConceptProgressMap(map);
 
     const existingCardMap = new Map<string, StoredFsrsCard>();
@@ -821,17 +832,13 @@ export function StudyProvider({
 
   const getConceptStatus = useCallback(
     (conceptId: string): MasteryStatus =>
-      courseConceptProgress[conceptId]?.status ?? 'unassessed',
+      normalizeMasteryStatus(courseConceptProgress[conceptId]?.status),
     [courseConceptProgress],
   );
 
   const matchesMasteryFilter = useCallback(
-    (conceptId: string, filter: MasteryFilter = masteryFilter): boolean => {
-      if (filter === 'all') return true;
-      const st = getConceptStatus(conceptId);
-      if (filter === 'weak') return st === 'not_mastered' || st === 'uncertain';
-      return st === filter;
-    },
+    (conceptId: string, filter: MasteryFilter = masteryFilter): boolean =>
+      matchesMasteryFilterStatus(getConceptStatus(conceptId), normalizeMasteryFilter(filter)),
     [getConceptStatus, masteryFilter],
   );
 
@@ -849,9 +856,10 @@ export function StudyProvider({
   );
 
   const setConceptMastery = useCallback(
-    async (conceptId: string, status: MasteryStatus) => {
+    async (conceptId: string, rawStatus: MasteryStatus) => {
+      const status = normalizeMasteryStatus(rawStatus);
       const key = `${activeCourse.meta.id}:${conceptId}`;
-      const existing = conceptProgressMap[key];
+      const existing = conceptProgressRef.current[key];
       const rec: ConceptProgressRecord = {
         key,
         courseId: activeCourse.meta.id,
@@ -860,30 +868,48 @@ export function StudyProvider({
         note: existing?.note ?? '',
         updatedAt: new Date().toISOString(),
       };
-      setConceptProgressMap((prev) => ({ ...prev, [key]: rec }));
-      await upsertConceptProgress(rec);
+      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
+      setConceptProgressMap((prev) => {
+        const prevRec = prev[key];
+        const merged: ConceptProgressRecord = {
+          ...rec,
+          note: prevRec?.note ?? rec.note,
+        };
+        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
+        return { ...prev, [key]: merged };
+      });
+      await upsertConceptProgress(conceptProgressRef.current[key]);
       await syncToBoundFile();
     },
-    [activeCourse.meta.id, conceptProgressMap],
+    [activeCourse.meta.id],
   );
 
   const setConceptNote = useCallback(
     async (conceptId: string, note: string) => {
       const key = `${activeCourse.meta.id}:${conceptId}`;
-      const existing = conceptProgressMap[key];
+      const existing = conceptProgressRef.current[key];
       const rec: ConceptProgressRecord = {
         key,
         courseId: activeCourse.meta.id,
         conceptId,
-        status: existing?.status ?? 'unassessed',
+        status: normalizeMasteryStatus(existing?.status),
         note,
         updatedAt: new Date().toISOString(),
       };
-      setConceptProgressMap((prev) => ({ ...prev, [key]: rec }));
-      await upsertConceptProgress(rec);
+      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
+      setConceptProgressMap((prev) => {
+        const prevRec = prev[key];
+        const merged: ConceptProgressRecord = {
+          ...rec,
+          status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
+        };
+        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
+        return { ...prev, [key]: merged };
+      });
+      await upsertConceptProgress(conceptProgressRef.current[key]);
       await syncToBoundFile();
     },
-    [activeCourse.meta.id, conceptProgressMap],
+    [activeCourse.meta.id],
   );
 
   const courseFsrsCards = useMemo(

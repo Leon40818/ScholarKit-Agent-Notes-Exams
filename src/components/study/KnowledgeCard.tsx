@@ -1,18 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookMarked,
-  CheckCircle2,
   Eye,
   EyeOff,
-  HelpCircle,
   Link2,
   MessageSquarePlus,
-  XCircle,
+  MessageSquareText,
 } from 'lucide-react';
 import type { CompiledConceptBlock, LanguageMode, MasteryStatus } from '@schema/index';
 import { useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
 import { BilingualContent } from './BilingualContent';
 import { cn } from '@/lib/utils';
 
@@ -21,32 +20,6 @@ const PRIORITY_META = {
   important: { label: '重要', borderClass: 'border-l-sem-warn', badgeVariant: 'warn' as const },
   background: { label: '背景', borderClass: 'border-l-sem-neutral', badgeVariant: 'neutral' as const },
 };
-
-const QUICK_MASTERY_BUTTONS: Array<{
-  status: Exclude<MasteryStatus, 'unassessed'>;
-  label: string;
-  activeClass: string;
-  Icon: React.ComponentType<{ className?: string }>;
-}> = [
-  {
-    status: 'mastered',
-    label: '掌握',
-    activeClass: 'bg-sem-ok-soft text-sem-ok border-sem-ok/40 font-medium',
-    Icon: CheckCircle2,
-  },
-  {
-    status: 'uncertain',
-    label: '模糊',
-    activeClass: 'bg-sem-warn-soft text-sem-warn border-sem-warn/40 font-medium',
-    Icon: HelpCircle,
-  },
-  {
-    status: 'not_mastered',
-    label: '未掌握',
-    activeClass: 'bg-sem-core-soft text-sem-core border-sem-core/40 font-medium',
-    Icon: XCircle,
-  },
-];
 
 export function KnowledgeCard({
   concept,
@@ -75,23 +48,39 @@ export function KnowledgeCard({
 
   const [localLang, setLocalLang] = useState<LanguageMode | null>(null);
   const [localClozeOverride, setLocalClozeOverride] = useState<boolean | null>(null);
-  const [showNoteBox, setShowNoteBox] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
   const [localRevealSig, setLocalRevealSig] = useState(0);
   const [localHideSig, setLocalHideSig] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Reset per-card cloze override whenever the global top-bar switch changes
   useEffect(() => {
     setLocalClozeOverride(null);
   }, [clozeEnabled]);
 
+  // Focus textarea at end of text immediately when opening the inline personal note editor
+  useEffect(() => {
+    if (!noteOpen) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [noteOpen]);
+
   const effectiveLang = localLang ?? languageMode;
   const isMasked = localClozeOverride ?? clozeEnabled;
   const status = getConceptStatus(concept.id);
   const note = getConceptNote(concept.id);
+  const hasNote = Boolean(note.trim());
   const prio = PRIORITY_META[concept.priority];
   const contextRec = activeCourse.concepts[concept.id];
+  const noteInputId = `concept-note-${inDrawer ? 'drawer-' : ''}${concept.id}`;
 
-  const handleToggleMastery = (target: Exclude<MasteryStatus, 'unassessed'>) => {
+  const handleToggleMastery = (target: AssessedMasteryStatus) => {
     const next: MasteryStatus = status === target ? 'unassessed' : target;
     void setConceptMastery(concept.id, next);
   };
@@ -207,44 +196,147 @@ export function KnowledgeCard({
             ))}
           </div>
 
-          {/* 1-Click 3-State Mastery Triage (click active state again to reset to 未评估) */}
+          {/* 1–5 Numeric Mastery Scale (higher = better mastery; click active level again to reset) */}
           <div
             role="group"
-            aria-label="标记掌握状态"
-            className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
+            aria-label="熟练度评分（1至5分，越高掌握越好）"
+            data-testid="mastery-scale"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
           >
-            {QUICK_MASTERY_BUTTONS.map(({ status: sKey, label, activeClass, Icon }) => {
-              const active = status === sKey;
+            {!inDrawer && (
+              <span className="hidden @[36rem]:inline px-1 text-[10px] font-medium text-muted-foreground whitespace-nowrap">
+                熟练度
+              </span>
+            )}
+            {MASTERY_LEVELS.map((item) => {
+              const active = status === item.status;
               return (
                 <button
-                  key={sKey}
+                  key={item.status}
                   type="button"
-                  onClick={() => handleToggleMastery(sKey)}
-                  title={active ? `再次点击重置为未评估` : `标记为「${label}」`}
+                  data-mastery-level={String(item.level)}
+                  aria-pressed={active}
+                  onClick={() => handleToggleMastery(item.status)}
+                  title={
+                    active
+                      ? `${item.desc}，再次点击重置为未评估`
+                      : `${item.desc}（点击标记，再次点击重置）`
+                  }
                   className={cn(
-                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 border border-transparent whitespace-nowrap transition-colors cursor-pointer',
-                    active ? activeClass : 'text-muted-foreground hover:text-foreground',
+                    'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
+                    active
+                      ? item.activeButtonClass
+                      : 'border-transparent text-muted-foreground hover:bg-surface hover:text-foreground',
                   )}
                 >
-                  <Icon className="h-3 w-3 shrink-0" />
-                  <span>{label}</span>
+                  {item.level}
                 </button>
               );
             })}
           </div>
 
           <Button
-            variant={showNoteBox || note ? 'soft' : 'ghost'}
+            variant={noteOpen ? 'soft' : 'ghost'}
             size="icon"
-            className="h-7 w-7 shrink-0"
-            onClick={() => setShowNoteBox((v) => !v)}
-            title="个人批注"
-            aria-label="编辑个人批注"
+            data-testid="concept-note-toggle"
+            aria-expanded={noteOpen}
+            className={cn(
+              'relative h-7 w-7 shrink-0',
+              noteOpen && 'ring-1 ring-primary/40',
+              !noteOpen && hasNote && 'text-primary',
+            )}
+            onClick={() => setNoteOpen((v) => !v)}
+            title={
+              noteOpen
+                ? '收起个人批注'
+                : hasNote
+                  ? '展开编辑个人批注'
+                  : '添加个人批注'
+            }
+            aria-label={noteOpen ? '收起个人批注' : hasNote ? '编辑个人批注' : '添加个人批注'}
           >
-            <MessageSquarePlus className="h-3.5 w-3.5" />
+            {hasNote ? (
+              <MessageSquareText className="h-3.5 w-3.5" />
+            ) : (
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+            )}
+            {hasNote && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary"
+              />
+            )}
           </Button>
         </div>
       </div>
+
+      {/* Top-Anchored Inline Personal Note Editor / Compact Summary */}
+      {noteOpen && (
+        <div
+          data-testid="concept-note-editor"
+          className="no-print mt-3 rounded-lg border border-primary/25 bg-primary-soft/20 p-3 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor={noteInputId}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-primary"
+            >
+              <MessageSquareText className="h-3.5 w-3.5 shrink-0" />
+              个人学习批注（自动本地保存）
+            </label>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="font-mono text-muted-foreground tabular-nums">
+                {note.length} 字
+              </span>
+              {note.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void setConceptNote(concept.id, '')}
+                  className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft hover:text-sem-core transition-colors cursor-pointer"
+                >
+                  清空
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNoteOpen(false)}
+                className="rounded border border-border bg-surface px-2 py-0.5 font-medium text-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
+              >
+                收起
+              </button>
+            </div>
+          </div>
+          <textarea
+            ref={textareaRef}
+            id={noteInputId}
+            value={note}
+            onChange={(e) => void setConceptNote(concept.id, e.target.value)}
+            rows={3}
+            placeholder="记录自己的口诀、疑问、作业踩坑或老师课堂补充..."
+            className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+          />
+        </div>
+      )}
+
+      {!noteOpen && hasNote && (
+        <button
+          type="button"
+          data-testid="concept-note-preview"
+          onClick={() => setNoteOpen(true)}
+          title="点击展开编辑个人批注"
+          className="mt-3 flex w-full items-start justify-between gap-2.5 rounded-lg border border-primary/20 bg-primary-soft/15 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary-soft/25 cursor-pointer"
+        >
+          <span className="flex min-w-0 flex-1 items-start gap-2">
+            <MessageSquareText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1 whitespace-pre-wrap text-xs leading-relaxed text-foreground/90 line-clamp-2">
+              {note.trim()}
+            </span>
+          </span>
+          <span className="no-print shrink-0 text-[11px] font-medium text-primary">
+            编辑
+          </span>
+        </button>
+      )}
 
       {/* Bilingual Body */}
       <div className="mt-3.5">
@@ -260,42 +352,25 @@ export function KnowledgeCard({
         />
       </div>
 
-      {/* Footer Quick Links & Personal Note */}
-      {(showNoteBox || note || (contextRec && contextRec.relatedQuestionIds.length > 0 && !inDrawer)) && (
-        <div className="mt-3.5 space-y-2.5 border-t border-border/70 pt-3">
-          {contextRec && contextRec.relatedQuestionIds.length > 0 && !inDrawer && (
-            <div className="no-print flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>关联练习题：</span>
-              {contextRec.relatedQuestionIds.map((ref) => {
-                const [examId, qId] = ref.split(':');
-                return (
-                  <button
-                    key={ref}
-                    type="button"
-                    onClick={() => navigate({ view: 'exam', examId, questionId: qId })}
-                    className="rounded-md border border-border bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-primary hover:bg-primary-soft cursor-pointer"
-                  >
-                    {qId.toUpperCase()}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {(showNoteBox || note) && (
-            <div>
-              <label className="block text-[11px] font-medium text-muted-foreground mb-1">
-                个人学习批注（自动本地保存）
-              </label>
-              <textarea
-                value={note}
-                onChange={(e) => void setConceptNote(concept.id, e.target.value)}
-                rows={2}
-                placeholder="记录自己的口诀、疑问、作业踩坑或老师课堂补充..."
-                className="w-full rounded-lg border border-border bg-surface-subtle px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-              />
-            </div>
-          )}
+      {/* Footer Quick Links */}
+      {contextRec && contextRec.relatedQuestionIds.length > 0 && !inDrawer && (
+        <div className="mt-3.5 border-t border-border/70 pt-3">
+          <div className="no-print flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>关联练习题：</span>
+            {contextRec.relatedQuestionIds.map((ref) => {
+              const [examId, qId] = ref.split(':');
+              return (
+                <button
+                  key={ref}
+                  type="button"
+                  onClick={() => navigate({ view: 'exam', examId, questionId: qId })}
+                  className="rounded-md border border-border bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-primary hover:bg-primary-soft cursor-pointer"
+                >
+                  {qId.toUpperCase()}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </article>

@@ -19,6 +19,11 @@ import type { MasteryStatus } from '@schema/index';
 import { useStudy, type MasteryFilter } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  MASTERY_LEVELS,
+  MASTERY_STATUS_META,
+  computeMasterySummary,
+} from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
 interface GraphNode {
@@ -37,19 +42,23 @@ interface GraphNode {
 }
 
 const STATUS_RING: Record<MasteryStatus, string> = {
-  unassessed: 'var(--border-strong)',
-  mastered: 'var(--sem-ok)',
-  uncertain: 'var(--sem-warn)',
-  not_mastered: 'var(--sem-core)',
+  unassessed: MASTERY_STATUS_META.unassessed.ringCssVar,
+  level_1: MASTERY_STATUS_META.level_1.ringCssVar,
+  level_2: MASTERY_STATUS_META.level_2.ringCssVar,
+  level_3: MASTERY_STATUS_META.level_3.ringCssVar,
+  level_4: MASTERY_STATUS_META.level_4.ringCssVar,
+  level_5: MASTERY_STATUS_META.level_5.ringCssVar,
 };
 
 const MASTERY_FILTERS: Array<{ key: MasteryFilter; label: string; dotClass?: string }> = [
   { key: 'all', label: '全部' },
-  { key: 'weak', label: '薄弱', dotClass: 'bg-sem-core' },
-  { key: 'not_mastered', label: '未掌握', dotClass: 'bg-sem-core' },
-  { key: 'uncertain', label: '模糊', dotClass: 'bg-sem-warn' },
-  { key: 'unassessed', label: '未评估', dotClass: 'bg-border-strong' },
-  { key: 'mastered', label: '已掌握', dotClass: 'bg-sem-ok' },
+  { key: 'weak', label: '薄弱 1–3', dotClass: 'bg-sem-core' },
+  { key: 'level_1', label: '1分', dotClass: MASTERY_STATUS_META.level_1.dotClass },
+  { key: 'level_2', label: '2分', dotClass: MASTERY_STATUS_META.level_2.dotClass },
+  { key: 'level_3', label: '3分', dotClass: MASTERY_STATUS_META.level_3.dotClass },
+  { key: 'level_4', label: '4分', dotClass: MASTERY_STATUS_META.level_4.dotClass },
+  { key: 'level_5', label: '5分', dotClass: MASTERY_STATUS_META.level_5.dotClass },
+  { key: 'unassessed', label: '未评估', dotClass: MASTERY_STATUS_META.unassessed.dotClass },
 ];
 
 const NODE_W = 224;
@@ -468,21 +477,19 @@ export function ConceptGraph() {
   }, [activeFocusId, nodes, edges]);
 
   // Live mastery counts for visible graph nodes
-  const masteryCounts = useMemo(() => {
-    const counts: Record<MasteryFilter, number> = {
-      all: nodes.length,
-      weak: 0,
-      not_mastered: 0,
-      uncertain: 0,
-      unassessed: 0,
-      mastered: 0,
+  const masteryCounts = useMemo<Record<MasteryFilter, number>>(() => {
+    const summary = computeMasterySummary(nodes.map((n) => getConceptStatus(n.id)));
+    return {
+      all: summary.total,
+      weak: summary.weak,
+      proficient: summary.proficient,
+      level_1: summary.counts.level_1,
+      level_2: summary.counts.level_2,
+      level_3: summary.counts.level_3,
+      level_4: summary.counts.level_4,
+      level_5: summary.counts.level_5,
+      unassessed: summary.counts.unassessed,
     };
-    for (const n of nodes) {
-      const st = getConceptStatus(n.id);
-      counts[st]++;
-      if (st === 'not_mastered' || st === 'uncertain') counts.weak++;
-    }
-    return counts;
   }, [nodes, getConceptStatus]);
 
   // Pointer drag handlers for canvas panning
@@ -574,10 +581,12 @@ export function ConceptGraph() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <Badge variant="ok">绿 · 已掌握</Badge>
-          <Badge variant="warn">琥珀 · 模糊</Badge>
-          <Badge variant="core">红 · 未掌握</Badge>
-          <Badge variant="neutral">灰 · 未评估</Badge>
+          {MASTERY_LEVELS.map((lv) => (
+            <Badge key={lv.status} variant={lv.badgeVariant}>
+              {lv.level}分 · {lv.label}
+            </Badge>
+          ))}
+          <Badge variant="neutral">未评估</Badge>
         </div>
       </div>
 
@@ -900,9 +909,24 @@ export function ConceptGraph() {
                         <span className="truncate text-[10px] font-medium text-muted-foreground">
                           {n.isExternalContext ? `跨章先修 · ${n.moduleTitleZh}` : n.moduleTitleZh}
                         </span>
-                        {n.priority === 'core' && (
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sem-core" title="核心" />
-                        )}
+                        <span className="flex shrink-0 items-center gap-1">
+                          {MASTERY_STATUS_META[status].level > 0 && (
+                            <span
+                              className={cn(
+                                'font-mono text-[9.5px] font-semibold tabular-nums',
+                                MASTERY_STATUS_META[status].textClass,
+                              )}
+                            >
+                              {MASTERY_STATUS_META[status].level}/5
+                            </span>
+                          )}
+                          {n.priority === 'core' && (
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-sem-core"
+                              title="核心"
+                            />
+                          )}
+                        </span>
                       </div>
                       <div className="mt-0.5 text-[12.5px] font-semibold leading-snug text-foreground line-clamp-2">
                         {n.titleZh}
@@ -997,9 +1021,15 @@ export function ConceptGraph() {
             data-graph-hud="true"
             className="absolute bottom-3 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3.5 py-2 shadow-xl backdrop-blur-md text-xs"
           >
-            <div className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="font-semibold text-foreground">{lockedNode.titleZh}</span>
-              <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">
+              <Badge
+                variant={MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].badgeVariant}
+                className="shrink-0 tabular-nums"
+              >
+                {MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].compactBadgeLabel}
+              </Badge>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
                 上游先修 {upstreamSet.size} · 下游延伸 {downstreamSet.size}
               </span>
             </div>

@@ -11,10 +11,11 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import type { MasteryStatus, SearchDocument } from '@schema/index';
+import type { SearchDocument } from '@schema/index';
 import { useStudy, type MasteryFilter } from '@/engine/study-context';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { MASTERY_LEVELS, MASTERY_STATUS_META } from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
 const KIND_LABELS = {
@@ -24,23 +25,15 @@ const KIND_LABELS = {
   module: { label: '章节', Icon: BookOpen },
 };
 
-const STATUS_BADGE: Record<
-  MasteryStatus,
-  { label: string; variant: 'ok' | 'warn' | 'core' | 'neutral' }
-> = {
-  mastered: { label: '已掌握', variant: 'ok' },
-  uncertain: { label: '模糊', variant: 'warn' },
-  not_mastered: { label: '未掌握', variant: 'core' },
-  unassessed: { label: '未评估', variant: 'neutral' },
-};
-
 const MASTERY_CHIPS: Array<{ key: MasteryFilter; label: string }> = [
   { key: 'all', label: '全部状态' },
-  { key: 'weak', label: '薄弱' },
-  { key: 'not_mastered', label: '未掌握' },
-  { key: 'uncertain', label: '模糊' },
+  { key: 'weak', label: '薄弱(1–3)' },
+  { key: 'proficient', label: '已熟练(4–5)' },
+  ...MASTERY_LEVELS.map((lv) => ({
+    key: lv.status as MasteryFilter,
+    label: `${lv.level}分 ${lv.label}`,
+  })),
   { key: 'unassessed', label: '未评估' },
-  { key: 'mastered', label: '已掌握' },
 ];
 
 type KindFilter = 'all' | SearchDocument['kind'];
@@ -183,7 +176,7 @@ export function CommandPalette() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="mr-1 text-muted-foreground">掌握度:</span>
+              <span className="mr-1 text-muted-foreground">熟练度:</span>
               {MASTERY_CHIPS.map((chip) => (
                 <button
                   key={chip.key}
@@ -240,8 +233,11 @@ export function CommandPalette() {
                             {meta.label}
                           </Badge>
                           {conceptStatus && (
-                            <Badge variant={STATUS_BADGE[conceptStatus].variant} className="shrink-0">
-                              {STATUS_BADGE[conceptStatus].label}
+                            <Badge
+                              variant={MASTERY_STATUS_META[conceptStatus].badgeVariant}
+                              className="shrink-0 tabular-nums"
+                            >
+                              {MASTERY_STATUS_META[conceptStatus].compactBadgeLabel}
                             </Badge>
                           )}
                         </div>
@@ -281,7 +277,7 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Sparkles className="h-3.5 w-3.5 text-sem-core" />
-                讲义页仅显示「薄弱（未掌握+模糊）」知识点
+                讲义页仅显示「薄弱（1–3分）」知识点
               </Command.Item>
               <Command.Item
                 value="action-cram"
