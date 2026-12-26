@@ -73,6 +73,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     examDrafts,
     readingPositions,
     durableStorageGranted,
+    drawerOpen,
     inspectedMedia,
     inspectorDock,
     setCommandOpen,
@@ -464,6 +465,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       className={cn(
         'bg-background text-foreground',
         isAppShellSplit ? 'flex h-[100dvh] flex-col overflow-hidden' : 'min-h-screen',
+        !isExamFullScreen && 'sk-drawer-aware-main',
       )}
     >
       {/* Top Edge Hover Sensor + Reading Progress Indicator + Auto-Collapse Header */}
@@ -473,7 +475,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div
             data-testid="top-hover-zone"
             onMouseEnter={openHeaderOnHover}
-            className="no-print fixed top-0 left-0 right-0 z-40 h-6 pointer-events-auto"
+            className="no-print fixed top-0 left-0 sk-drawer-aware-fixed-top z-40 h-6 pointer-events-auto"
             style={{ pointerEvents: isHeaderCollapsed ? 'auto' : 'none' }}
           >
             {route.view === 'module' && (
@@ -509,7 +511,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onMouseEnter={openHeaderOnHover}
             onMouseLeave={closeHeaderWithGrace}
             className={cn(
-              'no-print fixed top-0 left-0 right-0 z-40 h-12 border-b border-border bg-surface/94 backdrop-blur-md transition-transform duration-200 focus-within:translate-y-0',
+              'no-print fixed top-0 left-0 sk-drawer-aware-fixed-top z-40 h-12 border-b border-border bg-surface/94 backdrop-blur-md transition-transform duration-200 focus-within:translate-y-0',
               isHeaderCollapsed ? '-translate-y-full shadow-none' : 'translate-y-0 shadow-xs',
             )}
           >
@@ -535,7 +537,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   <Menu className="h-4 w-4" />
                 </Button>
-                <span className="hidden xl:inline-block truncate text-xs font-medium text-muted-foreground max-w-[165px]">
+                <span
+                  className={cn(
+                    'hidden truncate text-xs font-medium text-muted-foreground max-w-[165px]',
+                    !drawerOpen && 'xl:inline-block',
+                  )}
+                >
                   {activeCourse.meta.code ? `${activeCourse.meta.code} · ` : ''}
                   {activeCourse.meta.title.zh}
                 </span>
@@ -788,7 +795,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </MediaSplitLayout>
 
           {/* Desktop Right TOC Rail with Live ScrollSpy & Mastery Summary */}
-          {!focusMode && !isAppShellSplit && activeModule && (
+          {!focusMode && !isAppShellSplit && !drawerOpen && activeModule && (
             <aside className="no-print hidden xl:block w-60 shrink-0 border-l border-border/70 px-4 py-6 sticky top-12 h-[calc(100dvh-3rem)] overflow-y-auto sk-scroll-pane">
               <div className="mb-4 rounded-lg border border-border bg-surface-subtle/60 p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">

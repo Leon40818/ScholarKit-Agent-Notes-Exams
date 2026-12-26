@@ -102,6 +102,42 @@ interface StudyPrefs {
 
 const PREFS_KEY = 'scholarkit:prefs:v1';
 const SESSION_KEY = 'scholarkit:session:v1';
+const DRAWER_WIDTH_KEY = 'scholarkit:drawer-width:v1';
+export const DRAWER_MIN_WIDTH = 360;
+export const DRAWER_MAX_WIDTH = 1080;
+export const DRAWER_DEFAULT_WIDTH = 480;
+export const DRAWER_DESKTOP_MIN_VP = 1024;
+
+export function getMaxDrawerWidth(viewportWidth: number): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return DRAWER_MAX_WIDTH;
+  }
+  return Math.max(
+    460,
+    Math.min(
+      DRAWER_MAX_WIDTH,
+      Math.floor(viewportWidth * 0.72),
+      viewportWidth - 360,
+    ),
+  );
+}
+
+function clampDrawerWidth(requested: number, maxAllowed: number = DRAWER_MAX_WIDTH): number {
+  const safeMax = Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, maxAllowed));
+  if (!Number.isFinite(requested)) return Math.min(DRAWER_DEFAULT_WIDTH, safeMax);
+  return Math.min(safeMax, Math.max(DRAWER_MIN_WIDTH, Math.round(requested)));
+}
+
+function loadInitialDrawerWidth(): number {
+  try {
+    const raw = localStorage.getItem(DRAWER_WIDTH_KEY);
+    if (!raw) return DRAWER_DEFAULT_WIDTH;
+    const parsed = Number(raw);
+    return clampDrawerWidth(parsed, DRAWER_MAX_WIDTH);
+  } catch {
+    return DRAWER_DEFAULT_WIDTH;
+  }
+}
 
 interface PersistedSessionState {
   courseId: string;
@@ -368,7 +404,14 @@ interface StudyContextValue {
   toggleWrongResolved: (wrongId: string, resolved: boolean) => Promise<void>;
 
   drawerConceptId: string | null;
-  openConceptDrawer: (conceptId: string) => void;
+  drawerOpen: boolean;
+  drawerHistory: string[];
+  drawerWidth: number;
+  effectiveDrawerWidth: number;
+  maxDrawerWidth: number;
+  setDrawerWidth: (w: number) => void;
+  openConceptDrawer: (conceptId: string, options?: { fromDrawer?: boolean }) => void;
+  goBackConceptDrawer: () => void;
   closeConceptDrawer: () => void;
 
   inspectedMedia: MediaInspectorItem | null;
@@ -439,6 +482,11 @@ export function StudyProvider({
   const [durableStorageGranted, setDurableStorageGranted] = useState<boolean | null>(null);
 
   const [drawerConceptId, setDrawerConceptId] = useState<string | null>(null);
+  const [drawerHistory, setDrawerHistory] = useState<string[]>([]);
+  const [drawerWidth, setDrawerWidthState] = useState<number>(() => loadInitialDrawerWidth());
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
   const [inspectedMedia, setInspectedMedia] = useState<MediaInspectorItem | null>(null);
   const [inspectorDock, setInspectorDockState] = useState<InspectorDockMode>('top');
   const [lastDockedMode, setLastDockedMode] = useState<'top' | 'left'>('top');
@@ -451,6 +499,73 @@ export function StudyProvider({
   const preserveScrollOnCloseRef = useRef(true);
   const [commandOpen, setCommandOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const drawerOpen = Boolean(drawerConceptId && activeCourse.concepts[drawerConceptId]);
+  const maxDrawerWidth = getMaxDrawerWidth(viewportWidth);
+  const effectiveDrawerWidth = clampDrawerWidth(drawerWidth, maxDrawerWidth);
+  const isDesktopViewport = viewportWidth >= DRAWER_DESKTOP_MIN_VP;
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    const offsetPx = drawerOpen && isDesktopViewport ? effectiveDrawerWidth : 0;
+    document.documentElement.style.setProperty('--sk-drawer-offset', `${offsetPx}px`);
+    document.documentElement.setAttribute('data-drawer-open', drawerOpen ? 'true' : 'false');
+  }, [drawerOpen, isDesktopViewport, effectiveDrawerWidth]);
+
+  useEffect(() => {
+    return () => {
+      document.documentElement.style.setProperty('--sk-drawer-offset', '0px');
+      document.documentElement.removeAttribute('data-drawer-open');
+      document.documentElement.removeAttribute('data-drawer-resizing');
+    };
+  }, []);
+
+  const setDrawerWidth = useCallback(
+    (w: number) => {
+      const clamped = clampDrawerWidth(w, getMaxDrawerWidth(window.innerWidth));
+      setDrawerWidthState(clamped);
+      try {
+        localStorage.setItem(DRAWER_WIDTH_KEY, String(clamped));
+      } catch {
+        // ignore quota errors
+      }
+    },
+    [],
+  );
+
+  const openConceptDrawer = useCallback(
+    (conceptId: string, options?: { fromDrawer?: boolean }) => {
+      if (!activeCourse.concepts[conceptId]) return;
+      setDrawerConceptId((prev) => {
+        if (options?.fromDrawer && prev && prev !== conceptId) {
+          setDrawerHistory((hist) => [...hist, prev]);
+        } else if (!options?.fromDrawer) {
+          setDrawerHistory([]);
+        }
+        return conceptId;
+      });
+    },
+    [activeCourse.concepts],
+  );
+
+  const goBackConceptDrawer = useCallback(() => {
+    setDrawerHistory((hist) => {
+      if (hist.length === 0) return hist;
+      const prevId = hist[hist.length - 1];
+      setDrawerConceptId(prevId);
+      return hist.slice(0, -1);
+    });
+  }, []);
+
+  const closeConceptDrawer = useCallback(() => {
+    setDrawerConceptId(null);
+    setDrawerHistory([]);
+  }, []);
 
   isDockedActiveRef.current = Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
 
@@ -466,8 +581,6 @@ export function StudyProvider({
     lastDockedModeRef.current = targetDock;
     setLastDockedMode(targetDock);
     setInspectorDockState(targetDock);
-    // Close any open concept sheet so it cannot obscure the newly opened split inspector
-    setDrawerConceptId(null);
     setInspectedMedia(item);
   }, []);
 
@@ -496,18 +609,41 @@ export function StudyProvider({
     setInspectorDockState(lastDockedModeRef.current);
   }, []);
 
-  // Global Esc closes active non-blocking split inspector (if no modal dialog/drawer is above it)
+  // Layered global Esc handling: modal dialogs first -> ContextDrawer -> docked MediaInspector
   useEffect(() => {
-    if (!inspectedMedia || inspectorDock === 'fullscreen') return;
+    const hasDockedInspector = Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
+    if (!drawerOpen && !hasDockedInspector) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.key !== 'Escape') return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      e.preventDefault();
-      closeMediaInspector({ preserveScroll: true });
+      if (
+        commandOpen ||
+        (inspectedMedia && inspectorDock === 'fullscreen') ||
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
+        )
+      ) {
+        return;
+      }
+      if (drawerOpen) {
+        e.preventDefault();
+        closeConceptDrawer();
+        return;
+      }
+      if (hasDockedInspector) {
+        e.preventDefault();
+        closeMediaInspector({ preserveScroll: true });
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inspectedMedia, inspectorDock, closeMediaInspector]);
+  }, [
+    drawerOpen,
+    inspectedMedia,
+    inspectorDock,
+    commandOpen,
+    closeConceptDrawer,
+    closeMediaInspector,
+  ]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -972,6 +1108,7 @@ export function StudyProvider({
     activeCourse,
     selectCourse: (id) => {
       closeMediaInspector({ preserveScroll: false });
+      closeConceptDrawer();
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });
     },
@@ -1042,8 +1179,15 @@ export function StudyProvider({
     recordQuestionOutcome,
     toggleWrongResolved,
     drawerConceptId,
-    openConceptDrawer: (cid) => setDrawerConceptId(cid),
-    closeConceptDrawer: () => setDrawerConceptId(null),
+    drawerOpen,
+    drawerHistory,
+    drawerWidth,
+    effectiveDrawerWidth,
+    maxDrawerWidth,
+    setDrawerWidth,
+    openConceptDrawer,
+    goBackConceptDrawer,
+    closeConceptDrawer,
     inspectedMedia,
     inspectorDock,
     lastDockedMode,
