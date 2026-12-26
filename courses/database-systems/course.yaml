@@ -1,0 +1,56 @@
+id: database-systems
+code: "COMP3021"
+semester: "2026 Fall"
+title:
+  en: "Database Systems: Transactions & Concurrency"
+  zh: "数据库系统：事务处理与并发控制"
+description:
+  en: "Core principles of transactional storage engines, ACID guarantees, write-ahead logging, serializability, two-phase locking, and snapshot isolation."
+  zh: "聚焦数据库事务引擎核心机制：ACID 保证、预写日志（WAL）、可串行化判定、两阶段锁（2PL）与快照隔离（MVCC）的双语自学与模考示范课。"
+defaultLanguageMode: en_zh
+sources:
+  - id: lec01
+    label: "Week 1 Slides · Transactions & Recovery"
+    description: "Course lecture slides covering ACID, Steal/No-Force, and WAL."
+  - id: lec02
+    label: "Week 2 Slides · Concurrency & Isolation"
+    description: "Course lecture slides covering schedules, precedence graphs, 2PL, and MVCC."
+  - id: ddia
+    label: "Kleppmann · DDIA Ch. 7"
+    description: "Designing Data-Intensive Applications, Chapter 7: Transactions."
+glossary:
+  - id: wal
+    en: "Write-Ahead Logging (WAL)"
+    zh: "预写日志"
+    shortDefEn: "Protocol requiring log records to reach stable storage before their corresponding dirty data pages are flushed or a commit is acknowledged."
+    shortDefZh: "要求在脏页落盘或事务确认提交之前，必须先将对应日志记录持久化写入稳定存储的恢复协议。"
+    conceptId: wal-protocol
+    moduleId: mod-01-transactions
+  - id: dirty-read
+    en: "Dirty Read"
+    zh: "脏读"
+    shortDefEn: "Reading data written by a concurrent transaction that has not yet committed (and may later abort)."
+    shortDefZh: "读取了尚未提交的并发事务所修改的数据（该事务随后可能中止回滚）。"
+    conceptId: isolation-anomalies
+    moduleId: mod-02-concurrency
+  - id: precedence-graph
+    en: "Precedence (Serialization) Graph"
+    zh: "前驱图（可串行化图）"
+    shortDefEn: "Directed graph where nodes are transactions and an edge Ti -> Tj exists if Ti performs a conflicting operation before Tj."
+    shortDefZh: "节点表示事务、有向边 Ti -> Tj 表示 Ti 在 Tj 之前执行了冲突操作的有向图；无环等价于冲突可串行化。"
+    conceptId: conflict-serializability
+    moduleId: mod-02-concurrency
+  - id: strict-2pl
+    en: "Strict Two-Phase Locking (Strict 2PL)"
+    zh: "严格两阶段锁"
+    shortDefEn: "Locking protocol that acquires locks before access and holds all exclusive (X) locks until commit or abort, preventing cascading aborts."
+    shortDefZh: "访问前先加锁且将全部排他锁（X 锁）持有至事务提交或中止后才释放的协议，可杜绝级联回滚。"
+    conceptId: two-phase-locking
+    moduleId: mod-02-concurrency
+  - id: mvcc
+    en: "Multi-Version Concurrency Control (MVCC)"
+    zh: "多版本并发控制"
+    shortDefEn: "Concurrency method that maintains multiple physical versions of a record so readers see a consistent snapshot without blocking writers."
+    shortDefZh: "为同一逻辑记录维护多个物理版本，使只读事务基于一致性快照读取而不阻塞写入的并发机制。"
+    conceptId: mvcc-snapshot
+    moduleId: mod-02-concurrency

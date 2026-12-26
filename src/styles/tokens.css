@@ -1,0 +1,564 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-sem-core: var(--sem-core);
+  --color-sem-core-soft: var(--sem-core-soft);
+  --color-sem-warn: var(--sem-warn);
+  --color-sem-warn-soft: var(--sem-warn-soft);
+  --color-sem-ok: var(--sem-ok);
+  --color-sem-ok-soft: var(--sem-ok-soft);
+  --color-sem-neutral: var(--sem-neutral);
+  --color-sem-neutral-soft: var(--sem-neutral-soft);
+  --color-ring: var(--ring);
+  --font-sans: var(--sk-font-body);
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Light Mode — Quiet Paper & Ink (OKLCH) */
+:root {
+  color-scheme: light;
+  --background: oklch(0.985 0.002 247);
+  --surface: oklch(1 0 0);
+  --surface-subtle: oklch(0.968 0.004 247);
+  --foreground: oklch(0.195 0.014 255);
+  --muted: oklch(0.955 0.005 247);
+  --muted-foreground: oklch(0.475 0.015 255);
+  --border: oklch(0.905 0.006 255);
+  --border-strong: oklch(0.81 0.01 255);
+  --primary: oklch(0.465 0.175 262);
+  --primary-foreground: oklch(0.985 0 0);
+  --primary-soft: oklch(0.95 0.032 260);
+  --sem-core: oklch(0.505 0.185 24);
+  --sem-core-soft: oklch(0.965 0.025 22);
+  --sem-warn: oklch(0.56 0.155 72);
+  --sem-warn-soft: oklch(0.972 0.032 82);
+  --sem-ok: oklch(0.485 0.145 150);
+  --sem-ok-soft: oklch(0.962 0.028 152);
+  --sem-neutral: oklch(0.49 0.016 255);
+  --sem-neutral-soft: oklch(0.955 0.005 255);
+  --ring: oklch(0.55 0.16 262);
+
+  --sk-font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --sk-font-serif: "Source Serif 4", "Newsreader", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --sk-font-body: var(--sk-font-sans);
+}
+
+/* Dark Mode — Slate Editorial Night (OKLCH) */
+:root.dark {
+  color-scheme: dark;
+  --background: oklch(0.155 0.01 255);
+  --surface: oklch(0.195 0.012 255);
+  --surface-subtle: oklch(0.225 0.013 255);
+  --foreground: oklch(0.935 0.006 247);
+  --muted: oklch(0.24 0.014 255);
+  --muted-foreground: oklch(0.695 0.012 255);
+  --border: oklch(0.285 0.014 255);
+  --border-strong: oklch(0.38 0.016 255);
+  --primary: oklch(0.68 0.155 258);
+  --primary-foreground: oklch(0.15 0.012 255);
+  --primary-soft: oklch(0.265 0.055 258);
+  --sem-core: oklch(0.69 0.17 24);
+  --sem-core-soft: oklch(0.25 0.055 24);
+  --sem-warn: oklch(0.76 0.145 78);
+  --sem-warn-soft: oklch(0.26 0.052 75);
+  --sem-ok: oklch(0.70 0.14 152);
+  --sem-ok-soft: oklch(0.245 0.05 152);
+  --sem-neutral: oklch(0.70 0.014 255);
+  --sem-neutral-soft: oklch(0.245 0.012 255);
+  --ring: oklch(0.68 0.155 258);
+}
+
+html[data-font="serif"] {
+  --sk-font-body: var(--sk-font-serif);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--sk-font-body);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    line-height: 1.68;
+    margin: 0;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shiki Dual Theme Variables */
+.shiki,
+.shiki span {
+  color: var(--shiki-light) !important;
+  background-color: transparent !important;
+  font-style: var(--shiki-light-font-style) !important;
+  font-weight: var(--shiki-light-font-weight) !important;
+}
+
+.dark .shiki,
+.dark .shiki span {
+  color: var(--shiki-dark) !important;
+  background-color: transparent !important;
+  font-style: var(--shiki-dark-font-style) !important;
+  font-weight: var(--shiki-dark-font-weight) !important;
+}
+
+/* Pre-rendered Mermaid Dual SVGs */
+.sk-diagram-dark {
+  display: none;
+}
+.dark .sk-diagram-light {
+  display: none;
+}
+.dark .sk-diagram-dark {
+  display: block;
+}
+.sk-inline-diagram {
+  margin-block: 0.9rem;
+  overflow-x: auto;
+  border-radius: 0.625rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  padding: 0.85rem;
+  cursor: zoom-in;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.sk-inline-diagram:hover {
+  border-color: var(--primary);
+  box-shadow: 0 4px 14px color-mix(in oklch, var(--foreground) 7%, transparent);
+}
+.sk-inline-diagram svg {
+  max-width: none;
+  height: auto;
+  display: block;
+  margin-inline: auto;
+}
+.sk-diagram-canvas svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin-inline: auto;
+}
+.sk-diagram-zoom-stage svg {
+  max-width: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+.sk-image-zoom-stage {
+  border-radius: 0.5rem;
+}
+.sk-image-zoom-stage[data-sized="true"] img {
+  max-width: none !important;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.dark .sk-image-zoom-stage {
+  background-color: oklch(0.96 0.004 247);
+  padding: 0.35rem;
+  box-shadow: 0 1px 4px color-mix(in oklch, black 35%, transparent);
+}
+
+/* Independent Scrollable Panes & Non-Blocking Split Inspector */
+.sk-scroll-pane {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.sk-split-handle {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--surface-subtle);
+  touch-action: none;
+  user-select: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.sk-split-handle[data-orientation="horizontal"] {
+  height: 10px;
+  width: 100%;
+  cursor: row-resize;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.sk-split-handle[data-orientation="vertical"] {
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+.sk-split-handle:hover,
+.sk-split-handle:focus-visible,
+.sk-split-handle[data-dragging="true"] {
+  background-color: color-mix(in oklch, var(--primary-soft) 85%, var(--surface));
+  border-color: color-mix(in oklch, var(--primary) 50%, var(--border));
+}
+.sk-split-handle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.sk-split-grip {
+  border-radius: 9999px;
+  background-color: var(--border-strong);
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+.sk-split-handle[data-orientation="horizontal"] .sk-split-grip {
+  width: 2.5rem;
+  height: 3px;
+}
+.sk-split-handle[data-orientation="vertical"] .sk-split-grip {
+  width: 3px;
+  height: 2.5rem;
+}
+.sk-split-handle:hover .sk-split-grip,
+.sk-split-handle:focus-visible .sk-split-grip,
+.sk-split-handle[data-dragging="true"] .sk-split-grip {
+  background-color: var(--primary);
+}
+
+/* Academic Prose Typography */
+.sk-prose {
+  font-size: 0.965rem;
+  line-height: 1.74;
+  color: var(--foreground);
+}
+.sk-prose > :first-child {
+  margin-top: 0;
+}
+.sk-prose > :last-child {
+  margin-bottom: 0;
+}
+.sk-prose p {
+  margin-block: 0.72em;
+}
+.sk-prose ul,
+.sk-prose ol {
+  margin-block: 0.65em;
+  padding-left: 1.45em;
+}
+.sk-prose ul {
+  list-style-type: disc;
+}
+.sk-prose ol {
+  list-style-type: decimal;
+}
+.sk-prose li {
+  margin-block: 0.35em;
+}
+.sk-prose li > p {
+  margin-block: 0.25em;
+}
+.sk-prose strong {
+  font-weight: 640;
+  color: var(--foreground);
+}
+.sk-prose code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 0.14em 0.42em;
+  border-radius: 0.32rem;
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+}
+.sk-prose pre.shiki {
+  margin-block: 1em;
+  padding: 0.95rem 1.1rem;
+  border-radius: 0.625rem;
+  background-color: var(--surface-subtle) !important;
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: 0.84rem;
+  line-height: 1.62;
+  font-family: var(--font-mono);
+  position: relative;
+}
+
+.sk-code-wrap {
+  position: relative;
+  margin-block: 1em;
+}
+.sk-code-wrap > pre.shiki {
+  margin-block: 0;
+  padding-top: 2.15rem;
+}
+.sk-code-copy-btn {
+  position: absolute;
+  top: 0.42rem;
+  right: 0.5rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-family: var(--sk-font-sans);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.sk-code-copy-btn:hover {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+.sk-code-copy-btn[data-copied="true"] {
+  color: var(--sem-ok);
+  border-color: color-mix(in oklch, var(--sem-ok) 45%, transparent);
+}
+
+/* Subtle dot-grid canvas for interactive Prerequisite DAG */
+.sk-graph-canvas {
+  background-color: var(--background);
+  background-image: radial-gradient(color-mix(in oklch, var(--border-strong) 45%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Zoomable figures in notes & graphic-text questions */
+.sk-prose img,
+.sk-zoomable-img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin-block: 0.85rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  cursor: zoom-in;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.sk-prose img:hover,
+.sk-zoomable-img:hover {
+  border-color: var(--primary);
+  box-shadow: 0 4px 14px color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+.dark .sk-prose img,
+.dark .sk-zoomable-img {
+  background-color: oklch(0.96 0.004 247);
+  padding: 0.25rem;
+}
+.sk-prose blockquote {
+  margin-block: 0.9em;
+  padding: 0.4rem 1rem;
+  border-left: 3px solid var(--border-strong);
+  color: var(--muted-foreground);
+}
+.sk-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-block: 1em;
+  font-size: 0.9rem;
+}
+.sk-prose th,
+.sk-prose td {
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.sk-prose th {
+  font-weight: 600;
+  background-color: var(--surface-subtle);
+}
+.sk-prose .katex {
+  font-size: 1.08em;
+}
+.sk-prose .sk-math-block,
+.sk-prose .katex-display {
+  display: block;
+  margin-block: 0.72em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25rem;
+  max-width: 100%;
+  text-align: center;
+}
+.sk-prose .sk-math-block > .katex-display {
+  margin-block: 0;
+  padding-block: 0;
+  overflow: visible;
+}
+.sk-prose .sk-math-inline-promoted {
+  margin-block: 0.55em;
+}
+
+/* Interactive Cloze Tokens (Active Recall) */
+.sk-cloze {
+  display: inline;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  text-align: left;
+  background: color-mix(in oklch, var(--primary-soft) 72%, transparent);
+  border: 0;
+  border-bottom: 1.5px solid color-mix(in oklch, var(--primary) 45%, transparent);
+  border-radius: 0.25rem;
+  padding: 0.04em 0.34em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"]) {
+  display: inline-block;
+  vertical-align: baseline;
+  min-width: 3.6em;
+  max-width: 100%;
+  color: transparent !important;
+  background: var(--primary-soft);
+  border: 1px dashed var(--primary);
+  border-radius: 0.35rem;
+  position: relative;
+  user-select: none;
+}
+
+/* Aligned Bilingual Split-View Cells */
+.sk-split-cell .sk-prose {
+  font-size: 0.945rem;
+  line-height: 1.7;
+}
+.sk-split-cell .sk-prose > :first-child {
+  margin-top: 0;
+}
+.sk-split-cell .sk-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"]) > * {
+  visibility: hidden;
+}
+
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"])::after {
+  content: attr(data-hint-label);
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+  font-size: 0.78em;
+  font-weight: 560;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 0.25rem;
+}
+
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"]):hover {
+  background: color-mix(in oklch, var(--primary) 18%, var(--surface));
+}
+
+.sk-cloze-masked .sk-cloze[data-revealed="true"] {
+  background: var(--sem-ok-soft);
+  border: 1px solid color-mix(in oklch, var(--sem-ok) 45%, transparent);
+  color: var(--foreground);
+  border-radius: 0.35rem;
+}
+
+/* Inline Bilingual Term Trigger */
+.sk-term {
+  display: inline;
+  font: inherit;
+  color: var(--primary);
+  background: transparent;
+  border: 0;
+  border-bottom: 1.5px dotted color-mix(in oklch, var(--primary) 65%, transparent);
+  padding: 0 0.06em;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.sk-term:hover,
+.sk-term:focus-visible {
+  background-color: var(--primary-soft);
+  border-radius: 0.2rem;
+}
+
+/* Anchor scroll margin beneath compact header */
+[id^="concept-"],
+[data-anchor-heading="true"] {
+  scroll-margin-top: 4.5rem;
+}
+
+/* Reduced Motion Respect */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Print-Friendly Academic Sheet */
+@media print {
+  :root,
+  .dark {
+    --background: #ffffff;
+    --surface: #ffffff;
+    --surface-subtle: #f8fafc;
+    --foreground: #111827;
+    --muted-foreground: #4b5563;
+    --border: #d1d5db;
+    --primary: #1d4ed8;
+  }
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    font-size: 10.5pt;
+  }
+  article,
+  section {
+    break-inside: avoid;
+  }
+  .sk-cloze-masked .sk-cloze {
+    color: #111827 !important;
+    background: #f3f4f6 !important;
+    border: 1px solid #9ca3af !important;
+  }
+  .sk-cloze-masked .sk-cloze::after {
+    display: none !important;
+  }
+}

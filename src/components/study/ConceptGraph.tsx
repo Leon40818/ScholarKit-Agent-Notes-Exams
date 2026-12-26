@@ -1,0 +1,1137 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Crosshair,
+  Eye,
+  Focus,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Move,
+  Network,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
+import type { MasteryStatus } from '@schema/index';
+import { useStudy, type MasteryFilter } from '@/engine/study-context';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+interface GraphNode {
+  id: string;
+  titleEn: string;
+  titleZh: string;
+  moduleId: string;
+  moduleOrder: number;
+  moduleTitleZh: string;
+  priority: 'core' | 'important' | 'background';
+  prereqs: string[];
+  layer: number;
+  x: number;
+  y: number;
+  isExternalContext?: boolean;
+}
+
+const STATUS_RING: Record<MasteryStatus, string> = {
+  unassessed: 'var(--border-strong)',
+  mastered: 'var(--sem-ok)',
+  uncertain: 'var(--sem-warn)',
+  not_mastered: 'var(--sem-core)',
+};
+
+const MASTERY_FILTERS: Array<{ key: MasteryFilter; label: string; dotClass?: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'weak', label: '薄弱', dotClass: 'bg-sem-core' },
+  { key: 'not_mastered', label: '未掌握', dotClass: 'bg-sem-core' },
+  { key: 'uncertain', label: '模糊', dotClass: 'bg-sem-warn' },
+  { key: 'unassessed', label: '未评估', dotClass: 'bg-border-strong' },
+  { key: 'mastered', label: '已掌握', dotClass: 'bg-sem-ok' },
+];
+
+const NODE_W = 224;
+const NODE_H = 82;
+const COL_GAP = 64;
+const ROW_GAP = 22;
+const PAD_X = 48;
+const PAD_Y = 56;
+const MIN_SCALE = 0.22;
+const MAX_SCALE = 2.2;
+
+export function ConceptGraph() {
+  const {
+    activeCourse,
+    getConceptStatus,
+    matchesMasteryFilter,
+    openConceptDrawer,
+    navigate,
+    masteryFilter: globalMasteryFilter,
+  } = useStudy();
+
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const minimapRef = useRef<SVGSVGElement>(null);
+
+  // Filters & interactive selection
+  const [moduleFilter, setModuleFilter] = useState<string>('all');
+  const [localMasteryFilter, setLocalMasteryFilter] = useState<MasteryFilter>(globalMasteryFilter);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCursor, setSearchCursor] = useState(0);
+  const [isolateNeighborhood, setIsolateNeighborhood] = useState(false);
+  const [wheelMode, setWheelMode] = useState<'zoom' | 'pan'>('zoom');
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [lockedId, setLockedId] = useState<string | null>(null);
+
+  // Viewport transform state: world (wx, wy) -> screen (wx * scale + tx, wy * scale + ty)
+  const [transform, setTransform] = useState({ tx: 24, ty: 24, scale: 1 });
+  const [viewportSize, setViewportSize] = useState({ w: 1024, h: 580 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStateRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    origTx: number;
+    origTy: number;
+  }>({ active: false, moved: false, startX: 0, startY: 0, origTx: 0, origTy: 0 });
+  const minimapDraggingRef = useRef(false);
+
+  // Sync global mastery filter changes into graph filter
+  useEffect(() => {
+    setLocalMasteryFilter(globalMasteryFilter);
+  }, [globalMasteryFilter]);
+
+  const moduleMetaMap = useMemo(() => {
+    const map = new Map<string, { order: number; titleZh: string }>();
+    activeCourse.modules.forEach((m) => {
+      map.set(m.meta.id, { order: m.meta.order, titleZh: m.meta.title.zh });
+    });
+    return map;
+  }, [activeCourse.modules]);
+
+  // Build filtered & crossing-reduced layered DAG layout
+  const { nodes, edges, worldW, worldH, maxLayer } = useMemo(() => {
+    const allEntries = Object.values(activeCourse.concepts);
+    const fullMap = new Map(allEntries.map((e) => [e.concept.id, e]));
+
+    // Determine active node set based on moduleFilter & optional neighborhood isolation
+    let selectedIds = new Set<string>();
+    const externalContextIds = new Set<string>();
+
+    if (moduleFilter === 'all') {
+      allEntries.forEach((e) => selectedIds.add(e.concept.id));
+    } else {
+      for (const e of allEntries) {
+        if (e.concept.moduleId === moduleFilter) {
+          selectedIds.add(e.concept.id);
+        }
+      }
+      // Pull in 1-hop external prerequisites for cross-week continuity
+      for (const id of Array.from(selectedIds)) {
+        const rec = fullMap.get(id);
+        for (const p of rec?.concept.prereqs ?? []) {
+          if (fullMap.has(p) && !selectedIds.has(p)) {
+            selectedIds.add(p);
+            externalContextIds.add(p);
+          }
+        }
+      }
+    }
+
+    // If locked + isolateNeighborhood is active, restrict to upstream + downstream of lockedId
+    if (isolateNeighborhood && lockedId && selectedIds.has(lockedId)) {
+      const keep = new Set<string>([lockedId]);
+      const upQueue = [lockedId];
+      while (upQueue.length) {
+        const cur = upQueue.shift()!;
+        const rec = fullMap.get(cur);
+        for (const p of rec?.concept.prereqs ?? []) {
+          if (selectedIds.has(p) && !keep.has(p)) {
+            keep.add(p);
+            upQueue.push(p);
+          }
+        }
+      }
+      const downQueue = [lockedId];
+      while (downQueue.length) {
+        const cur = downQueue.shift()!;
+        for (const id of selectedIds) {
+          const rec = fullMap.get(id);
+          if (rec?.concept.prereqs.includes(cur) && !keep.has(id)) {
+            keep.add(id);
+            downQueue.push(id);
+          }
+        }
+      }
+      selectedIds = keep;
+    }
+
+    // Longest-path topological layer assignment
+    const layerMemo = new Map<string, number>();
+    const visiting = new Set<string>();
+    const getLayer = (id: string): number => {
+      if (layerMemo.has(id)) return layerMemo.get(id)!;
+      if (visiting.has(id)) return 0;
+      visiting.add(id);
+      const rec = fullMap.get(id);
+      const validPrereqs = (rec?.concept.prereqs ?? []).filter((p) => selectedIds.has(p));
+      const depth =
+        validPrereqs.length === 0 ? 0 : Math.max(...validPrereqs.map((p) => getLayer(p) + 1));
+      visiting.delete(id);
+      layerMemo.set(id, depth);
+      return depth;
+    };
+
+    const byLayer = new Map<number, GraphNode[]>();
+    for (const id of selectedIds) {
+      const rec = fullMap.get(id)!;
+      const c = rec.concept;
+      const modInfo = moduleMetaMap.get(c.moduleId) ?? { order: 99, titleZh: rec.moduleTitle.zh };
+      const layer = getLayer(id);
+      const list = byLayer.get(layer) ?? [];
+      list.push({
+        id: c.id,
+        titleEn: c.titleEn,
+        titleZh: c.titleZh,
+        moduleId: c.moduleId,
+        moduleOrder: modInfo.order,
+        moduleTitleZh: modInfo.titleZh,
+        priority: c.priority,
+        prereqs: c.prereqs.filter((p) => selectedIds.has(p)),
+        layer,
+        x: 0,
+        y: 0,
+        isExternalContext: externalContextIds.has(c.id),
+      });
+      byLayer.set(layer, list);
+    }
+
+    const computedMaxLayer = Math.max(0, ...Array.from(byLayer.keys()));
+
+    // Initial order inside layer 0 by moduleOrder + title
+    for (let l = 0; l <= computedMaxLayer; l++) {
+      const col = byLayer.get(l);
+      if (col) {
+        col.sort((a, b) => a.moduleOrder - b.moduleOrder || a.titleEn.localeCompare(b.titleEn));
+      }
+    }
+
+    // 2-pass barycenter crossing reduction (sort each layer by average parent rank)
+    for (let pass = 0; pass < 2; pass++) {
+      const rankMap = new Map<string, number>();
+      for (let l = 0; l <= computedMaxLayer; l++) {
+        (byLayer.get(l) ?? []).forEach((n, idx) => rankMap.set(n.id, idx));
+      }
+      for (let l = 1; l <= computedMaxLayer; l++) {
+        const col = byLayer.get(l);
+        if (!col || col.length <= 1) continue;
+        col.sort((a, b) => {
+          const avgA =
+            a.prereqs.length > 0
+              ? a.prereqs.reduce((s, p) => s + (rankMap.get(p) ?? 0), 0) / a.prereqs.length
+              : a.moduleOrder * 10;
+          const avgB =
+            b.prereqs.length > 0
+              ? b.prereqs.reduce((s, p) => s + (rankMap.get(p) ?? 0), 0) / b.prereqs.length
+              : b.moduleOrder * 10;
+          return avgA - avgB || a.moduleOrder - b.moduleOrder;
+        });
+        col.forEach((n, idx) => rankMap.set(n.id, idx));
+      }
+    }
+
+    const colStep = NODE_W + COL_GAP;
+    const rowStep = NODE_H + ROW_GAP;
+    const maxRows = Math.max(1, ...Array.from(byLayer.values()).map((col) => col.length));
+    const totalW = Math.max(720, PAD_X * 2 + (computedMaxLayer + 1) * NODE_W + computedMaxLayer * COL_GAP);
+    const totalH = Math.max(400, PAD_Y * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP);
+
+    const placed: GraphNode[] = [];
+    for (let l = 0; l <= computedMaxLayer; l++) {
+      const col = byLayer.get(l) ?? [];
+      const colH = col.length * NODE_H + Math.max(0, col.length - 1) * ROW_GAP;
+      const startY = (totalH - colH) / 2 + NODE_H / 2;
+      col.forEach((n, idx) => {
+        n.x = PAD_X + l * colStep + NODE_W / 2;
+        n.y = startY + idx * rowStep;
+        placed.push(n);
+      });
+    }
+
+    const nodeMap = new Map(placed.map((n) => [n.id, n]));
+    const builtEdges: Array<{ from: GraphNode; to: GraphNode }> = [];
+    for (const n of placed) {
+      for (const p of n.prereqs) {
+        const src = nodeMap.get(p);
+        if (src) builtEdges.push({ from: src, to: n });
+      }
+    }
+
+    return {
+      nodes: placed,
+      edges: builtEdges,
+      worldW: totalW,
+      worldH: totalH,
+      maxLayer: computedMaxLayer,
+    };
+  }, [activeCourse.concepts, moduleFilter, isolateNeighborhood, lockedId, moduleMetaMap]);
+
+  // Measure canvas container for accurate fit/centering & minimap viewport box
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewportSize({ w: rect.width, h: rect.height });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFullscreen]);
+
+  // Fit entire graph into viewport
+  const fitToView = useCallback(() => {
+    const el = canvasRef.current;
+    const vw = el ? el.clientWidth : viewportSize.w;
+    const vh = el ? el.clientHeight : viewportSize.h;
+    const fitScale = Math.min((vw - 32) / worldW, (vh - 32) / worldH, 1.08);
+    const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fitScale));
+    const tx = (vw - worldW * scale) / 2;
+    const ty = (vh - worldH * scale) / 2;
+    setTransform({ tx, ty, scale });
+  }, [viewportSize.w, viewportSize.h, worldW, worldH]);
+
+  // Smart readable initial view: if fitting would make text tiny (< 0.72x), start at legible 0.92x anchored at roots!
+  const resetToReadable = useCallback(() => {
+    const el = canvasRef.current;
+    const vw = el ? el.clientWidth : viewportSize.w;
+    const vh = el ? el.clientHeight : viewportSize.h;
+    const fitScale = Math.min((vw - 32) / worldW, (vh - 32) / worldH, 1);
+    if (fitScale >= 0.72) {
+      const tx = (vw - worldW * fitScale) / 2;
+      const ty = (vh - worldH * fitScale) / 2;
+      setTransform({ tx, ty, scale: fitScale });
+    } else {
+      const scale = 0.92;
+      const ty = Math.min(24, (vh - worldH * scale) / 2);
+      setTransform({ tx: 24, ty, scale });
+    }
+  }, [viewportSize.w, viewportSize.h, worldW, worldH]);
+
+  // Re-initialize view when layout dimensions change (e.g. module filter or neighborhood switch)
+  useEffect(() => {
+    resetToReadable();
+  }, [worldW, worldH, moduleFilter, isolateNeighborhood]);
+
+  // Center & zoom smoothly on a specific node
+  const focusNode = useCallback(
+    (nodeId: string, targetScale = 1.05) => {
+      const target = nodes.find((n) => n.id === nodeId);
+      const el = canvasRef.current;
+      if (!target || !el) return;
+      const vw = el.clientWidth;
+      const vh = el.clientHeight;
+      const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, targetScale));
+      setTransform({
+        tx: vw / 2 - target.x * scale,
+        ty: vh / 2 - target.y * scale,
+        scale,
+      });
+    },
+    [nodes],
+  );
+
+  // Zoom around a viewport point (defaults to canvas center)
+  const zoomAt = useCallback((factor: number, clientX?: number, clientY?: number) => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = clientX !== undefined ? clientX - rect.left : rect.width / 2;
+    const py = clientY !== undefined ? clientY - rect.top : rect.height / 2;
+
+    setTransform((prev) => {
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prev.scale * factor));
+      const ratio = nextScale / prev.scale;
+      return {
+        scale: nextScale,
+        tx: px - (px - prev.tx) * ratio,
+        ty: py - (py - prev.ty) * ratio,
+      };
+    });
+  }, []);
+
+  // Native non-passive wheel listener for cursor-anchored zoom or smooth 2D pan
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const shouldZoom = wheelMode === 'zoom' ? !e.shiftKey : e.ctrlKey || e.metaKey;
+      if (shouldZoom) {
+        const zoomFactor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+        zoomAt(zoomFactor, e.clientX, e.clientY);
+      } else {
+        const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
+        const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY;
+        setTransform((prev) => ({
+          ...prev,
+          tx: prev.tx - dx,
+          ty: prev.ty - dy,
+        }));
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [wheelMode, zoomAt]);
+
+  // Esc clears locked selection or exits fullscreen
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lockedId) {
+          setLockedId(null);
+          setIsolateNeighborhood(false);
+        } else if (isFullscreen) {
+          setIsFullscreen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lockedId, isFullscreen]);
+
+  // Search matching nodes
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return nodes.filter(
+      (n) =>
+        n.titleEn.toLowerCase().includes(q) ||
+        n.titleZh.toLowerCase().includes(q) ||
+        n.id.toLowerCase().includes(q),
+    );
+  }, [nodes, searchQuery]);
+
+  const searchMatchSet = useMemo(() => new Set(searchMatches.map((m) => m.id)), [searchMatches]);
+
+  // Jump to next search match
+  const handleJumpSearchMatch = () => {
+    if (searchMatches.length === 0) return;
+    const idx = searchCursor % searchMatches.length;
+    const target = searchMatches[idx];
+    setLockedId(target.id);
+    focusNode(target.id, 1.05);
+    setSearchCursor((idx + 1) % searchMatches.length);
+  };
+
+  // Active focus highlight (locked node takes precedence over hover)
+  const activeFocusId = lockedId ?? hoveredId;
+  const { upstreamSet, downstreamSet } = useMemo(() => {
+    const up = new Set<string>();
+    const down = new Set<string>();
+    if (!activeFocusId) return { upstreamSet: up, downstreamSet: down };
+
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+    const upQ = [activeFocusId];
+    while (upQ.length) {
+      const cur = upQ.shift()!;
+      const n = nodeMap.get(cur);
+      for (const p of n?.prereqs ?? []) {
+        if (!up.has(p)) {
+          up.add(p);
+          upQ.push(p);
+        }
+      }
+    }
+
+    const downQ = [activeFocusId];
+    while (downQ.length) {
+      const cur = downQ.shift()!;
+      for (const e of edges) {
+        if (e.from.id === cur && !down.has(e.to.id)) {
+          down.add(e.to.id);
+          downQ.push(e.to.id);
+        }
+      }
+    }
+
+    return { upstreamSet: up, downstreamSet: down };
+  }, [activeFocusId, nodes, edges]);
+
+  // Live mastery counts for visible graph nodes
+  const masteryCounts = useMemo(() => {
+    const counts: Record<MasteryFilter, number> = {
+      all: nodes.length,
+      weak: 0,
+      not_mastered: 0,
+      uncertain: 0,
+      unassessed: 0,
+      mastered: 0,
+    };
+    for (const n of nodes) {
+      const st = getConceptStatus(n.id);
+      counts[st]++;
+      if (st === 'not_mastered' || st === 'uncertain') counts.weak++;
+    }
+    return counts;
+  }, [nodes, getConceptStatus]);
+
+  // Pointer drag handlers for canvas panning
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('[data-graph-hud="true"]')) return;
+    dragStateRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      origTx: transform.tx,
+      origTy: transform.ty,
+    };
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds.active) return;
+    const dx = e.clientX - ds.startX;
+    const dy = e.clientY - ds.startY;
+    if (!ds.moved && Math.hypot(dx, dy) > 4) {
+      ds.moved = true;
+      setIsDragging(true);
+    }
+    if (ds.moved) {
+      setTransform((prev) => ({
+        ...prev,
+        tx: ds.origTx + dx,
+        ty: ds.origTy + dy,
+      }));
+    }
+  };
+
+  const handleCanvasPointerUp = () => {
+    dragStateRef.current.active = false;
+    if (isDragging) {
+      setIsDragging(false);
+    }
+  };
+
+  // Minimap click/drag coordinate sync
+  const panFromMinimapEvent = (e: React.PointerEvent<SVGSVGElement>) => {
+    const svg = minimapRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const rx = (e.clientX - rect.left) / rect.width;
+    const ry = (e.clientY - rect.top) / rect.height;
+    const worldX = rx * worldW;
+    const worldY = ry * worldH;
+    setTransform((prev) => ({
+      ...prev,
+      tx: viewportSize.w / 2 - worldX * prev.scale,
+      ty: viewportSize.h / 2 - worldY * prev.scale,
+    }));
+  };
+
+  const lockedNode = lockedId ? nodes.find((n) => n.id === lockedId) ?? null : null;
+
+  // Viewport rect in world coordinates (for minimap)
+  const vpWorldX = -transform.tx / transform.scale;
+  const vpWorldY = -transform.ty / transform.scale;
+  const vpWorldW = viewportSize.w / transform.scale;
+  const vpWorldH = viewportSize.h / transform.scale;
+
+  const colStep = NODE_W + COL_GAP;
+
+  return (
+    <div
+      className={cn(
+        'space-y-4',
+        isFullscreen && 'fixed inset-0 z-50 flex flex-col bg-background p-4 sm:p-5 space-y-3',
+      )}
+    >
+      {/* Header & Legend */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 text-primary text-xs font-medium">
+            <Network className="h-4 w-4" />
+            知识先修依赖图谱 · Interactive Prerequisite DAG ({nodes.length} 节点 · {edges.length} 依赖边)
+          </div>
+          <h1 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight">
+            {activeCourse.meta.title.zh}
+          </h1>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            拖拽空白处平移，滚轮缩放（Shift+滚轮横向滚动）；单击节点锁定上下游依赖链，双击打开右侧知识卡。
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <Badge variant="ok">绿 · 已掌握</Badge>
+          <Badge variant="warn">琥珀 · 模糊</Badge>
+          <Badge variant="core">红 · 未掌握</Badge>
+          <Badge variant="neutral">灰 · 未评估</Badge>
+        </div>
+      </div>
+
+      {/* Faceted Toolbar: Search + Chapter Filter + Mastery Status Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3.5 py-2.5">
+        {/* Left: Node Search & Module Scope */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchCursor(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleJumpSearchMatch();
+                }
+              }}
+              placeholder="搜图谱节点（中/英）..."
+              className="h-8 w-44 sm:w-52 rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="清空搜索"
+                className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {searchQuery.trim() && (
+            <Button
+              size="xs"
+              variant={searchMatches.length > 0 ? 'soft' : 'outline'}
+              disabled={searchMatches.length === 0}
+              onClick={handleJumpSearchMatch}
+              className="tabular-nums"
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              {searchMatches.length > 0 ? `定位 (${searchMatches.length})` : '无匹配'}
+            </Button>
+          )}
+
+          {activeCourse.modules.length > 1 && (
+            <select
+              value={moduleFilter}
+              onChange={(e) => {
+                setModuleFilter(e.target.value);
+                setLockedId(null);
+                setIsolateNeighborhood(false);
+              }}
+              aria-label="按章节筛选图谱"
+              className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+            >
+              <option value="all">全部章节 ({Object.keys(activeCourse.concepts).length})</option>
+              {activeCourse.modules.map((m) => (
+                <option key={m.meta.id} value={m.meta.id}>
+                  {m.meta.week ? `Week ${m.meta.week} · ` : ''}
+                  {m.meta.title.zh} ({m.conceptIds.length})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {/* Right: Mastery Status Filter Chips */}
+        <div
+          role="group"
+          aria-label="按掌握状态高亮图谱"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {MASTERY_FILTERS.map((f) => {
+            const active = localMasteryFilter === f.key;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setLocalMasteryFilter(f.key)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors cursor-pointer tabular-nums',
+                  active
+                    ? 'border-primary bg-primary-soft text-primary font-medium'
+                    : 'border-border bg-surface-subtle/70 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {f.dotClass && <span className={cn('h-1.5 w-1.5 rounded-full', f.dotClass)} />}
+                {f.label}
+                <span className="opacity-70">{masteryCounts[f.key]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Interactive Infinite-Style Pan/Zoom Canvas */}
+      <div
+        ref={canvasRef}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={handleCanvasPointerUp}
+        onPointerLeave={handleCanvasPointerUp}
+        onClick={(e) => {
+          if (dragStateRef.current.moved) return;
+          if (e.target === e.currentTarget) {
+            setLockedId(null);
+            setIsolateNeighborhood(false);
+          }
+        }}
+        className={cn(
+          'sk-graph-canvas relative overflow-hidden rounded-xl border border-border select-none touch-none',
+          isFullscreen ? 'flex-1 min-h-0' : 'h-[min(70vh,660px)] min-h-[480px]',
+          isDragging ? 'cursor-grabbing' : 'cursor-grab',
+        )}
+      >
+        {/* Transformed World SVG */}
+        <div
+          style={{
+            transform: `translate3d(${transform.tx}px, ${transform.ty}px, 0) scale(${transform.scale})`,
+            transformOrigin: '0 0',
+            width: worldW,
+            height: worldH,
+          }}
+          className="pointer-events-none"
+        >
+          <svg
+            width={worldW}
+            height={worldH}
+            viewBox={`0 0 ${worldW} ${worldH}`}
+            className="block overflow-visible pointer-events-auto"
+          >
+            <defs>
+              <marker
+                id="sk-arrow"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--border-strong)" />
+              </marker>
+              <marker
+                id="sk-arrow-up"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="6.5"
+                markerHeight="6.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--primary)" />
+              </marker>
+              <marker
+                id="sk-arrow-down"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="6.5"
+                markerHeight="6.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--sem-ok)" />
+              </marker>
+            </defs>
+
+            {/* Subtle Layer Guide Columns */}
+            {Array.from({ length: maxLayer + 1 }, (_, l) => {
+              const colX = PAD_X + l * colStep - 12;
+              return (
+                <g key={`layer-${l}`}>
+                  <rect
+                    x={colX}
+                    y={14}
+                    width={NODE_W + 24}
+                    height={worldH - 28}
+                    rx={12}
+                    fill={l % 2 === 0 ? 'var(--surface)' : 'transparent'}
+                    opacity={l % 2 === 0 ? 0.35 : 0}
+                  />
+                  <text
+                    x={colX + (NODE_W + 24) / 2}
+                    y={32}
+                    textAnchor="middle"
+                    fontSize={11}
+                    fontWeight={600}
+                    fill="var(--muted-foreground)"
+                    opacity={0.75}
+                  >
+                    {l === 0 ? 'L1 · 基础先修' : `L${l + 1}`}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Dependency Edges */}
+            {edges.map((e) => {
+              const x1 = e.from.x + NODE_W / 2;
+              const y1 = e.from.y;
+              const x2 = e.to.x - NODE_W / 2 - 2;
+              const y2 = e.to.y;
+              const midX = (x1 + x2) / 2;
+
+              const isUpstreamEdge =
+                Boolean(activeFocusId) &&
+                (e.to.id === activeFocusId || upstreamSet.has(e.to.id)) &&
+                upstreamSet.has(e.from.id);
+              const isDownstreamEdge =
+                Boolean(activeFocusId) &&
+                (e.from.id === activeFocusId || downstreamSet.has(e.from.id)) &&
+                downstreamSet.has(e.to.id);
+              const isHighlighted = isUpstreamEdge || isDownstreamEdge;
+
+              const dimmed =
+                Boolean(activeFocusId && !isHighlighted) ||
+                (localMasteryFilter !== 'all' &&
+                  !matchesMasteryFilter(e.from.id, localMasteryFilter) &&
+                  !matchesMasteryFilter(e.to.id, localMasteryFilter));
+
+              const stroke = isUpstreamEdge
+                ? 'var(--primary)'
+                : isDownstreamEdge
+                  ? 'var(--sem-ok)'
+                  : 'var(--border-strong)';
+              const markerEnd = isUpstreamEdge
+                ? 'url(#sk-arrow-up)'
+                : isDownstreamEdge
+                  ? 'url(#sk-arrow-down)'
+                  : 'url(#sk-arrow)';
+
+              return (
+                <path
+                  key={`${e.from.id}->${e.to.id}`}
+                  d={`M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={isHighlighted ? 2.4 : 1.4}
+                  opacity={dimmed ? 0.14 : 0.88}
+                  markerEnd={markerEnd}
+                />
+              );
+            })}
+
+            {/* Concept Nodes */}
+            {nodes.map((n) => {
+              const status = getConceptStatus(n.id);
+              const ringColor = STATUS_RING[status];
+              const matchesMastery = matchesMasteryFilter(n.id, localMasteryFilter);
+              const matchesSearch = searchQuery.trim() ? searchMatchSet.has(n.id) : true;
+              const inFocusChain =
+                !activeFocusId ||
+                n.id === activeFocusId ||
+                upstreamSet.has(n.id) ||
+                downstreamSet.has(n.id);
+
+              const isSelected = n.id === lockedId;
+              const isHovered = n.id === hoveredId;
+              const isUpstream = upstreamSet.has(n.id);
+              const isDownstream = downstreamSet.has(n.id);
+
+              const dimmed =
+                !inFocusChain ||
+                !matchesMastery ||
+                (Boolean(searchQuery.trim()) && !matchesSearch);
+
+              let borderColor = 'var(--border-strong)';
+              let borderWidth = 1.25;
+              if (isSelected || isHovered) {
+                borderColor = 'var(--primary)';
+                borderWidth = 2.4;
+              } else if (searchQuery.trim() && matchesSearch) {
+                borderColor = 'var(--primary)';
+                borderWidth = 2.2;
+              } else if (isUpstream) {
+                borderColor = 'var(--primary)';
+                borderWidth = 1.9;
+              } else if (isDownstream) {
+                borderColor = 'var(--sem-ok)';
+                borderWidth = 1.9;
+              }
+
+              return (
+                <g
+                  key={n.id}
+                  transform={`translate(${n.x - NODE_W / 2}, ${n.y - NODE_H / 2})`}
+                  opacity={dimmed ? 0.18 : 1}
+                  className="cursor-pointer transition-opacity duration-150"
+                  onMouseEnter={() => setHoveredId(n.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (dragStateRef.current.moved) return;
+                    setLockedId((prev) => (prev === n.id ? null : n.id));
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    openConceptDrawer(n.id);
+                  }}
+                >
+                  <rect
+                    width={NODE_W}
+                    height={NODE_H}
+                    rx={10}
+                    fill="var(--surface)"
+                    stroke={borderColor}
+                    strokeWidth={borderWidth}
+                    strokeDasharray={n.isExternalContext ? '5 3' : undefined}
+                  />
+                  <rect width={5.5} height={NODE_H} rx={2.75} fill={ringColor} />
+                  <foreignObject x={12} y={7} width={NODE_W - 20} height={NODE_H - 14}>
+                    <div className="flex h-full flex-col justify-center overflow-hidden text-left">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[10px] font-medium text-muted-foreground">
+                          {n.isExternalContext ? `跨章先修 · ${n.moduleTitleZh}` : n.moduleTitleZh}
+                        </span>
+                        {n.priority === 'core' && (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sem-core" title="核心" />
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[12.5px] font-semibold leading-snug text-foreground line-clamp-2">
+                        {n.titleZh}
+                      </div>
+                      <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
+                        {n.titleEn}
+                      </div>
+                    </div>
+                  </foreignObject>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        {/* Bottom-Left Interactive Minimap */}
+        {showMinimap && (
+          <div
+            data-graph-hud="true"
+            className="absolute bottom-3 left-3 z-20 hidden sm:flex flex-col rounded-lg border border-border-strong bg-surface/92 p-2 shadow-lg backdrop-blur-sm"
+          >
+            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1 font-medium">
+                <MapIcon className="h-3 w-3" />
+                全局缩略图（点击/拖动定位）
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMinimap(false)}
+                className="hover:text-foreground cursor-pointer"
+                aria-label="收起缩略图"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            <svg
+              ref={minimapRef}
+              width={192}
+              height={110}
+              viewBox={`0 0 ${worldW} ${worldH}`}
+              preserveAspectRatio="xMidYMid meet"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                minimapDraggingRef.current = true;
+                (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                panFromMinimapEvent(e);
+              }}
+              onPointerMove={(e) => {
+                if (!minimapDraggingRef.current) return;
+                e.stopPropagation();
+                panFromMinimapEvent(e);
+              }}
+              onPointerUp={(e) => {
+                minimapDraggingRef.current = false;
+                if ((e.currentTarget as Element).hasPointerCapture(e.pointerId)) {
+                  (e.currentTarget as Element).releasePointerCapture(e.pointerId);
+                }
+              }}
+              className="rounded border border-border bg-background/90 cursor-crosshair"
+            >
+              {nodes.map((n) => (
+                <rect
+                  key={n.id}
+                  x={n.x - NODE_W / 2}
+                  y={n.y - NODE_H / 2}
+                  width={NODE_W}
+                  height={NODE_H}
+                  rx={12}
+                  fill={n.id === lockedId ? 'var(--primary)' : STATUS_RING[getConceptStatus(n.id)]}
+                  opacity={matchesMasteryFilter(n.id, localMasteryFilter) ? 0.85 : 0.2}
+                />
+              ))}
+              {/* Live Viewport Box */}
+              <rect
+                x={vpWorldX}
+                y={vpWorldY}
+                width={vpWorldW}
+                height={vpWorldH}
+                fill="var(--primary)"
+                fillOpacity={0.12}
+                stroke="var(--primary)"
+                strokeWidth={Math.max(worldW, worldH) * 0.008}
+                rx={14}
+              />
+            </svg>
+          </div>
+        )}
+
+        {/* Bottom-Center Floating Locked-Node Inspector Bar */}
+        {lockedNode && (
+          <div
+            data-graph-hud="true"
+            className="absolute bottom-3 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3.5 py-2 shadow-xl backdrop-blur-md text-xs"
+          >
+            <div className="min-w-0">
+              <span className="font-semibold text-foreground">{lockedNode.titleZh}</span>
+              <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">
+                上游先修 {upstreamSet.size} · 下游延伸 {downstreamSet.size}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button size="xs" variant="soft" onClick={() => openConceptDrawer(lockedNode.id)}>
+                <BookOpen className="h-3.5 w-3.5" />
+                预览知识卡
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  navigate({
+                    view: 'module',
+                    moduleId: lockedNode.moduleId,
+                    anchor: `concept-${lockedNode.id}`,
+                  })
+                }
+              >
+                前往本章
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="xs"
+                variant={isolateNeighborhood ? 'default' : 'outline'}
+                onClick={() => setIsolateNeighborhood((v) => !v)}
+              >
+                <Focus className="h-3.5 w-3.5" />
+                {isolateNeighborhood ? '恢复全图' : '仅看上下游'}
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={() => {
+                  setLockedId(null);
+                  setIsolateNeighborhood(false);
+                }}
+                aria-label="取消锁定"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Bottom-Right Floating Zoom & View Controls HUD */}
+        <div
+          data-graph-hud="true"
+          className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-surface/94 p-1 shadow-lg backdrop-blur-sm"
+        >
+          {!showMinimap && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="hidden sm:inline-flex h-7 w-7"
+              onClick={() => setShowMinimap(true)}
+              title="展开缩略图"
+              aria-label="展开缩略图"
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="hidden md:inline-flex h-7 px-2 text-[11px]"
+            onClick={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
+            title="切换鼠标滚轮行为（滚轮缩放 vs 滚轮平移）"
+          >
+            <Move className="h-3 w-3" />
+            {wheelMode === 'zoom' ? '滚轮缩放' : '滚轮平移'}
+          </Button>
+          <div className="h-4 w-px bg-border mx-0.5 hidden md:block" />
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-7 w-7"
+            onClick={() => zoomAt(1 / 1.2)}
+            title="缩小 (-)"
+            aria-label="缩小图谱"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </Button>
+          <button
+            type="button"
+            onClick={() => {
+              const el = canvasRef.current;
+              if (!el) return;
+              const scale = 1;
+              const ty = Math.min(24, (el.clientHeight - worldH * scale) / 2);
+              setTransform({ tx: 24, ty, scale });
+            }}
+            title="重置为 100% 清晰比例"
+            className="min-w-[46px] rounded px-1.5 py-1 font-mono text-[11px] font-medium text-foreground hover:bg-surface-subtle cursor-pointer tabular-nums"
+          >
+            {Math.round(transform.scale * 100)}%
+          </button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-7 w-7"
+            onClick={() => zoomAt(1.2)}
+            title="放大 (+)"
+            aria-label="放大图谱"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-7 px-2 text-[11px]"
+            onClick={fitToView}
+            title="缩放至整图全览"
+          >
+            <Eye className="h-3 w-3" />
+            全览
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-7 w-7"
+            onClick={() => setIsFullscreen((v) => !v)}
+            title={isFullscreen ? '退出全屏 (Esc)' : '全屏浏览图谱'}
+            aria-label="切换全屏图谱"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

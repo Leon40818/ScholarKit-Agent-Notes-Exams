@@ -1,0 +1,603 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import YAML from 'yaml';
+import {
+  CourseYamlSchema,
+  ExamYamlSchema,
+  type CompiledCompareBlock,
+  type CompiledConceptBlock,
+  type CompiledCourse,
+  type CompiledExam,
+  type CompiledModule,
+  type CompiledOption,
+  type CompiledQuestion,
+  type CompiledQuestionMedia,
+  type CompiledQuestionPart,
+  type ConceptContextRecord,
+  type GlossaryEntry,
+  type PortableBundle,
+  type SearchDocument,
+  type StudioBundle,
+} from '@schema/index';
+import {
+  compileModuleMarkdown,
+  inlineLocalImageAsset,
+  renderMarkdownFragment,
+  renderMermaidDual,
+} from './markdown';
+
+const ROOT_DIR = process.cwd();
+const COURSES_DIR = path.join(ROOT_DIR, 'courses');
+const GENERATED_DIR = path.join(ROOT_DIR, 'src', 'generated');
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function compileExamFile(
+  filePath: string,
+  expectedCourseId: string,
+  courseDir: string,
+): Promise<CompiledExam> {
+  const raw = await fs.readFile(filePath, 'utf8');
+  const parsed = YAML.parse(raw);
+  const exam = ExamYamlSchema.parse(parsed);
+
+  if (exam.courseId !== expectedCourseId) {
+    throw new Error(
+      `Exam ${filePath} declares courseId="${exam.courseId}", expected "${expectedCourseId}".`,
+    );
+  }
+
+  const instructionsHtml = exam.instructions
+    ? (await renderMarkdownFragment(exam.instructions, `${exam.id}-inst`, courseDir)).html
+    : undefined;
+
+  const questions: CompiledQuestion[] = [];
+  for (const q of exam.questions) {
+    const stemRes = await renderMarkdownFragment(q.stem, `${exam.id}-${q.id}-stem`, courseDir);
+    const expRes = await renderMarkdownFragment(q.explanationZh, `${exam.id}-${q.id}-exp`, courseDir);
+
+    let media: CompiledQuestionMedia[] | undefined;
+    if (q.media && q.media.length > 0) {
+      media = [];
+      for (let i = 0; i < q.media.length; i++) {
+        const m = q.media[i];
+        const mid = m.id || `${q.id}-m${i + 1}`;
+        if (m.type === 'image' && m.src) {
+          const dataUri = await inlineLocalImageAsset(m.src, courseDir);
+          media.push({
+            id: mid,
+            type: 'image',
+            layout: m.layout,
+            caption: m.caption,
+            alt: m.alt || m.caption || 'Question illustration',
+            dataUri,
+          });
+        } else if (m.type === 'mermaid' && m.code) {
+          const { svgLight, svgDark } = renderMermaidDual(m.code);
+          media.push({
+            id: mid,
+            type: 'mermaid',
+            layout: m.layout,
+            caption: m.caption,
+            svgLight,
+            svgDark,
+            sourceCode: m.code.trim(),
+          });
+        } else if (m.type === 'code' && m.code) {
+          const fenced = `\`\`\`${m.lang || 'text'}\n${m.code.trim()}\n\`\`\``;
+          const codeRes = await renderMarkdownFragment(fenced, `${exam.id}-${mid}`, courseDir);
+          media.push({
+            id: mid,
+            type: 'code',
+            layout: m.layout,
+            caption: m.caption,
+            codeHtml: codeRes.html,
+            sourceCode: m.code.trim(),
+          });
+        }
+      }
+    }
+
+    let statementsHtml: string[] | undefined;
+    if (q.statements && q.statements.length > 0) {
+      statementsHtml = [];
+      for (let i = 0; i < q.statements.length; i++) {
+        const sRes = await renderMarkdownFragment(
+          q.statements[i],
+          `${exam.id}-${q.id}-st${i}`,
+          courseDir,
+        );
+        statementsHtml.push(sRes.html);
+      }
+    }
+
+    let options: CompiledOption[] | undefined;
+    if (q.options && q.options.length > 0) {
+      options = [];
+      for (const opt of q.options) {
+        const oRes = await renderMarkdownFragment(
+          opt.text,
+          `${exam.id}-${q.id}-opt-${opt.key}`,
+          courseDir,
+        );
+        const rRes = await renderMarkdownFragment(
+          opt.rationaleZh,
+          `${exam.id}-${q.id}-rat-${opt.key}`,
+          courseDir,
+        );
+        options.push({
+          key: opt.key,
+          html: oRes.html,
+          plainText: oRes.plainText,
+          rationaleHtml: rRes.html,
+        });
+      }
+    }
+
+    let parts: CompiledQuestionPart[] | undefined;
+    if (q.parts && q.parts.length > 0) {
+      parts = [];
+      for (const p of q.parts) {
+        const pStem = await renderMarkdownFragment(p.prompt, `${exam.id}-${q.id}-p-${p.id}`, courseDir);
+        const pRefEn = p.referenceAnswerEn
+          ? (await renderMarkdownFragment(p.referenceAnswerEn, `${exam.id}-${q.id}-p-${p.id}-en`, courseDir)).html
+          : undefined;
+        const pRefZh = p.referenceAnswerZh
+          ? (await renderMarkdownFragment(p.referenceAnswerZh, `${exam.id}-${q.id}-p-${p.id}-zh`, courseDir)).html
+          : undefined;
+        parts.push({
+          id: p.id,
+          label: p.label,
+          marks: p.marks,
+          kind: p.kind,
+          promptHtml: pStem.html,
+          blanks: p.blanks,
+          acceptedAnswers: p.acceptedAnswers,
+          referenceAnswerEnHtml: pRefEn,
+          referenceAnswerZhHtml: pRefZh,
+          rubric: p.rubric,
+        });
+      }
+    }
+
+    const referenceAnswerEnHtml = q.referenceAnswerEn
+      ? (await renderMarkdownFragment(q.referenceAnswerEn, `${exam.id}-${q.id}-refen`, courseDir)).html
+      : undefined;
+    const referenceAnswerZhHtml = q.referenceAnswerZh
+      ? (await renderMarkdownFragment(q.referenceAnswerZh, `${exam.id}-${q.id}-refzh`, courseDir)).html
+      : undefined;
+
+    questions.push({
+      id: q.id,
+      examId: exam.id,
+      courseId: exam.courseId,
+      type: q.type,
+      marks: q.marks,
+      estimatedSec: q.estimatedSec,
+      cognitiveLevel: q.cognitiveLevel,
+      conceptIds: q.conceptIds,
+      sourceRef: q.sourceRef,
+      stemHtml: stemRes.html,
+      stemPlain: stemRes.plainText,
+      media,
+      statementsHtml,
+      options,
+      answer: q.answer,
+      acceptedAnswers: q.acceptedAnswers,
+      blanks: q.blanks,
+      parts,
+      explanationHtml: expRes.html,
+      referenceAnswerEnHtml,
+      referenceAnswerZhHtml,
+      rubric: q.rubric,
+      hints: q.hints,
+    });
+  }
+
+  const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
+
+  return {
+    id: exam.id,
+    courseId: exam.courseId,
+    title: exam.title,
+    subtitle: exam.subtitle,
+    modeDefault: exam.modeDefault,
+    timeLimitMinutes: exam.timeLimitMinutes,
+    passingPercent: exam.passingPercent,
+    totalMarks,
+    instructionsHtml,
+    questions,
+  };
+}
+
+export async function compileCourseDir(courseDir: string): Promise<{
+  course: CompiledCourse;
+  warnings: string[];
+}> {
+  const warnings: string[] = [];
+  const manifestPath = path.join(courseDir, 'course.yaml');
+  const manifestRaw = await fs.readFile(manifestPath, 'utf8');
+  const meta = CourseYamlSchema.parse(YAML.parse(manifestRaw));
+
+  // Compile modules
+  const modulesDir = path.join(courseDir, 'modules');
+  const modules: CompiledModule[] = [];
+  if (await exists(modulesDir)) {
+    const files = (await fs.readdir(modulesDir)).filter((f) => f.endsWith('.md')).sort();
+    for (const file of files) {
+      const fullPath = path.join(modulesDir, file);
+      const raw = await fs.readFile(fullPath, 'utf8');
+      const compiled = await compileModuleMarkdown(raw, meta.id, fullPath, courseDir);
+      modules.push(compiled);
+    }
+  }
+  modules.sort((a, b) => a.meta.order - b.meta.order);
+
+  // Compile exams
+  const examsDir = path.join(courseDir, 'exams');
+  const exams: CompiledExam[] = [];
+  if (await exists(examsDir)) {
+    const files = (await fs.readdir(examsDir))
+      .filter((f) => f.endsWith('.yaml') || f.endsWith('.yml'))
+      .sort();
+    for (const file of files) {
+      const fullPath = path.join(examsDir, file);
+      const compiledExam = await compileExamFile(fullPath, meta.id, courseDir);
+      exams.push(compiledExam);
+    }
+  }
+
+  // Build concepts lookup & cross-links
+  const concepts: Record<string, ConceptContextRecord> = {};
+  const allCompareBlocks: CompiledCompareBlock[] = [];
+
+  for (const mod of modules) {
+    for (const block of mod.blocks) {
+      if (block.type === 'concept') {
+        if (concepts[block.id]) {
+          throw new Error(`Duplicate concept id "${block.id}" in course "${meta.id}".`);
+        }
+        concepts[block.id] = {
+          concept: block,
+          moduleTitle: mod.meta.title,
+          relatedComparisons: [],
+          relatedQuestionIds: [],
+        };
+      } else if (block.type === 'compare') {
+        allCompareBlocks.push(block);
+      }
+    }
+  }
+
+  // Attach comparisons to concepts
+  for (const cmp of allCompareBlocks) {
+    for (const cid of cmp.conceptIds) {
+      if (concepts[cid]) {
+        concepts[cid].relatedComparisons.push(cmp);
+      } else {
+        warnings.push(`Compare block "${cmp.title}" references unknown concept "${cid}".`);
+      }
+    }
+  }
+
+  // Validate concept prerequisites and exam conceptIds
+  for (const [cid, record] of Object.entries(concepts)) {
+    for (const prereq of record.concept.prereqs) {
+      if (!concepts[prereq]) {
+        warnings.push(`Concept "${cid}" declares unknown prerequisite "${prereq}".`);
+      }
+    }
+  }
+
+  for (const exam of exams) {
+    for (const q of exam.questions) {
+      for (const cid of q.conceptIds) {
+        if (concepts[cid]) {
+          concepts[cid].relatedQuestionIds.push(`${exam.id}:${q.id}`);
+        } else {
+          throw new Error(
+            `Exam "${exam.id}" question "${q.id}" references missing conceptId "${cid}".`,
+          );
+        }
+      }
+    }
+  }
+
+  // Merge glossary from course.yaml + auto-seeded concept titles
+  const glossary: Record<string, GlossaryEntry> = {};
+  for (const entry of meta.glossary) {
+    glossary[entry.id] = entry;
+  }
+  for (const [cid, rec] of Object.entries(concepts)) {
+    if (!glossary[cid]) {
+      glossary[cid] = {
+        id: cid,
+        en: rec.concept.titleEn,
+        zh: rec.concept.titleZh,
+        shortDefEn: rec.concept.plainTextEn.slice(0, 180),
+        shortDefZh: rec.concept.plainTextZh.slice(0, 180),
+        conceptId: cid,
+        moduleId: rec.concept.moduleId,
+      };
+    }
+  }
+
+  // Build bilingual search documents
+  const searchDocs: SearchDocument[] = [];
+  for (const mod of modules) {
+    searchDocs.push({
+      id: `mod:${meta.id}:${mod.meta.id}`,
+      kind: 'module',
+      courseId: meta.id,
+      targetId: mod.meta.id,
+      moduleId: mod.meta.id,
+      titleEn: mod.meta.title.en,
+      titleZh: mod.meta.title.zh,
+      body: `${mod.meta.summary.en} ${mod.meta.summary.zh} ${mod.meta.objectives.join(' ')}`,
+      tokens: '',
+    });
+
+    for (const block of mod.blocks) {
+      if (block.type === 'concept') {
+        const c = block as CompiledConceptBlock;
+        searchDocs.push({
+          id: `concept:${meta.id}:${c.id}`,
+          kind: 'concept',
+          courseId: meta.id,
+          targetId: c.id,
+          moduleId: mod.meta.id,
+          titleEn: c.titleEn,
+          titleZh: c.titleZh,
+          body: `${c.plainTextEn} ${c.plainTextZh} ${c.reason || ''}`,
+          priority: c.priority,
+          tokens: '',
+        });
+      }
+    }
+  }
+
+  for (const entry of Object.values(glossary)) {
+    searchDocs.push({
+      id: `term:${meta.id}:${entry.id}`,
+      kind: 'term',
+      courseId: meta.id,
+      targetId: entry.conceptId || entry.id,
+      moduleId: entry.moduleId,
+      titleEn: entry.en,
+      titleZh: entry.zh,
+      body: `${entry.shortDefEn} ${entry.shortDefZh}`,
+      tokens: '',
+    });
+  }
+
+  for (const exam of exams) {
+    for (const q of exam.questions) {
+      searchDocs.push({
+        id: `q:${meta.id}:${exam.id}:${q.id}`,
+        kind: 'question',
+        courseId: meta.id,
+        targetId: q.id,
+        examId: exam.id,
+        titleEn: `[${q.id.toUpperCase()}] ${q.stemPlain.slice(0, 72)}`,
+        titleZh: `${exam.title} · ${q.id.toUpperCase()}`,
+        body: `${q.stemPlain} ${q.conceptIds.join(' ')}`,
+        tokens: '',
+      });
+    }
+  }
+
+  return {
+    course: {
+      meta,
+      modules,
+      exams,
+      concepts,
+      glossary,
+      searchDocs,
+    },
+    warnings,
+  };
+}
+
+async function compileAllCourses(): Promise<{ courses: CompiledCourse[]; warnings: string[] }> {
+  if (!(await exists(COURSES_DIR))) {
+    throw new Error(`Courses directory not found: ${COURSES_DIR}`);
+  }
+  const entries = await fs.readdir(COURSES_DIR, { withFileTypes: true });
+  const courseDirs = entries
+    .filter((e) => e.isDirectory())
+    .map((e) => path.join(COURSES_DIR, e.name))
+    .sort();
+
+  const courses: CompiledCourse[] = [];
+  const allWarnings: string[] = [];
+
+  for (const dir of courseDirs) {
+    if (!(await exists(path.join(dir, 'course.yaml')))) continue;
+    const { course, warnings } = await compileCourseDir(dir);
+    courses.push(course);
+    allWarnings.push(...warnings);
+  }
+
+  if (courses.length === 0) {
+    throw new Error(`No valid courses (containing course.yaml) found in ${COURSES_DIR}`);
+  }
+
+  return { courses, warnings: allWarnings };
+}
+
+async function main() {
+  const [, , command = 'build', ...args] = process.argv;
+  const { courses, warnings } = await compileAllCourses();
+
+  for (const w of warnings) {
+    console.warn(`[scholarkit:warn] ${w}`);
+  }
+
+  if (command === 'check') {
+    const totalModules = courses.reduce((s, c) => s + c.modules.length, 0);
+    const totalConcepts = courses.reduce((s, c) => s + Object.keys(c.concepts).length, 0);
+    const totalExams = courses.reduce((s, c) => s + c.exams.length, 0);
+    const totalQuestions = courses.reduce(
+      (s, c) => s + c.exams.reduce((qs, e) => qs + e.questions.length, 0),
+      0,
+    );
+    console.log(
+      JSON.stringify(
+        {
+          status: 'ok',
+          courses: courses.length,
+          modules: totalModules,
+          concepts: totalConcepts,
+          exams: totalExams,
+          questions: totalQuestions,
+          warnings: warnings.length,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  await fs.mkdir(GENERATED_DIR, { recursive: true });
+
+  if (command === 'build') {
+    const bundle: StudioBundle = {
+      version: '1.0',
+      generatedAt: new Date().toISOString(),
+      courses,
+    };
+    const outPath = path.join(GENERATED_DIR, 'studio-bundle.json');
+    await fs.writeFile(outPath, JSON.stringify(bundle), 'utf8');
+    console.log(
+      `[scholarkit:compile] Built Studio bundle (${courses.length} course(s)) -> ${path.relative(ROOT_DIR, outPath)}`,
+    );
+    return;
+  }
+
+  if (command === 'portable') {
+    const targetArgIdx = args.indexOf('--target');
+    const targetSpec = targetArgIdx >= 0 ? args[targetArgIdx + 1] : undefined;
+
+    let targetCourse = courses[0];
+    let targetType: PortableBundle['targetType'] = 'course';
+    let targetId = targetCourse.meta.id;
+
+    if (targetSpec) {
+      // Accepts "<courseId>", "module:<moduleId>", or "exam:<examId>"
+      if (targetSpec.startsWith('module:')) {
+        const modId = targetSpec.slice('module:'.length);
+        const foundCourse = courses.find((c) => c.modules.some((m) => m.meta.id === modId));
+        if (!foundCourse) throw new Error(`Portable target module not found: ${modId}`);
+        targetCourse = {
+          ...foundCourse,
+          modules: foundCourse.modules.filter((m) => m.meta.id === modId),
+          exams: [],
+        };
+        targetType = 'module';
+        targetId = modId;
+      } else if (targetSpec.startsWith('exam:')) {
+        const examId = targetSpec.slice('exam:'.length);
+        const foundCourse = courses.find((c) => c.exams.some((e) => e.id === examId));
+        if (!foundCourse) throw new Error(`Portable target exam not found: ${examId}`);
+        targetCourse = {
+          ...foundCourse,
+          modules: [],
+          exams: foundCourse.exams.filter((e) => e.id === examId),
+        };
+        targetType = 'exam';
+        targetId = examId;
+      } else {
+        const foundCourse = courses.find((c) => c.meta.id === targetSpec);
+        if (!foundCourse) throw new Error(`Portable target course not found: ${targetSpec}`);
+        targetCourse = foundCourse;
+        targetType = 'course';
+        targetId = targetSpec;
+      }
+    }
+
+    const portableBundle: PortableBundle = {
+      version: '1.0',
+      generatedAt: new Date().toISOString(),
+      targetType,
+      targetId,
+      course: targetCourse,
+    };
+    const outPath = path.join(GENERATED_DIR, 'portable-bundle.json');
+    await fs.writeFile(outPath, JSON.stringify(portableBundle), 'utf8');
+    console.log(
+      `[scholarkit:portable] Prepared portable bundle (${targetType}:${targetId}) -> ${path.relative(ROOT_DIR, outPath)}`,
+    );
+    return;
+  }
+
+  throw new Error(`Unknown command "${command}". Use build | check | portable.`);
+}
+
+export function slicePortableCourse(
+  course: CompiledCourse,
+  targetSpec?: string,
+): PortableBundle {
+  let targetCourse = course;
+  let targetType: PortableBundle['targetType'] = 'course';
+  let targetId = course.meta.id;
+
+  if (targetSpec) {
+    if (targetSpec.startsWith('module:')) {
+      const modId = targetSpec.slice('module:'.length);
+      if (!course.modules.some((m) => m.meta.id === modId)) {
+        throw new Error(`Portable target module not found: ${modId}`);
+      }
+      targetCourse = {
+        ...course,
+        modules: course.modules.filter((m) => m.meta.id === modId),
+        exams: [],
+      };
+      targetType = 'module';
+      targetId = modId;
+    } else if (targetSpec.startsWith('exam:')) {
+      const examId = targetSpec.slice('exam:'.length);
+      if (!course.exams.some((e) => e.id === examId)) {
+        throw new Error(`Portable target exam not found: ${examId}`);
+      }
+      targetCourse = {
+        ...course,
+        modules: [],
+        exams: course.exams.filter((e) => e.id === examId),
+      };
+      targetType = 'exam';
+      targetId = examId;
+    } else if (targetSpec !== course.meta.id) {
+      throw new Error(`Portable target "${targetSpec}" does not match course "${course.meta.id}".`);
+    }
+  }
+
+  return {
+    version: '1.0',
+    generatedAt: new Date().toISOString(),
+    targetType,
+    targetId,
+    course: targetCourse,
+  };
+}
+
+const isDirectEntry =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]).toLowerCase() ===
+    path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
+
+if (isDirectEntry) {
+  main().catch((err) => {
+    console.error('[scholarkit:error]', err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}

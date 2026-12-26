@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build & compiler outputs
+dist/
+src/generated/
+
+# Python caches & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+artifacts/
+
+# Environment & local logs
+.env
+.env.*
+*.local
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db

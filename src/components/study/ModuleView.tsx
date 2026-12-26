@@ -1,0 +1,560 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Eye,
+  EyeOff,
+  FileCheck2,
+  Filter,
+  Layers,
+  Target,
+  X,
+} from 'lucide-react';
+import type { CompiledBilingualBlock, CompiledModule, LanguageMode } from '@schema/index';
+import { useStudy, type MasteryFilter } from '@/engine/study-context';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { KnowledgeCard } from './KnowledgeCard';
+import { BilingualContent } from './BilingualContent';
+import { WorkedExample } from './WorkedExample';
+import { ComparisonMatrix } from './ComparisonMatrix';
+import { Callout, DiagramBlock } from './CalloutAndDiagram';
+import { RichHtml } from './RichHtml';
+import { cn } from '@/lib/utils';
+
+function BilingualBridgeBlock({
+  block,
+  globalLang,
+  masked,
+  revealSignal,
+  hideSignal,
+}: {
+  block: CompiledBilingualBlock;
+  globalLang: LanguageMode;
+  masked: boolean;
+  revealSignal: number;
+  hideSignal: number;
+}) {
+  const [localLang, setLocalLang] = useState<LanguageMode | null>(null);
+  const effectiveLang = localLang ?? globalLang;
+
+  return (
+    <section
+      data-bilingual-bridge={block.id}
+      className="group pt-1 pb-2 space-y-3"
+    >
+      <div className="flex items-center justify-between gap-2">
+        {block.title ? (
+          <h4 className="text-sm font-semibold text-foreground">{block.title}</h4>
+        ) : (
+          <span className="text-[11px] font-medium text-muted-foreground">
+            小节导读与衔接 · Section Bridge
+          </span>
+        )}
+        <div className="no-print inline-flex items-center rounded-md bg-surface-subtle/85 p-0.5 text-[11px] opacity-75 transition-opacity group-hover:opacity-100">
+          {(['en', 'zh', 'split'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setLocalLang(localLang === m ? null : m)}
+              className={cn(
+                'rounded px-1.5 py-0.5 transition-colors cursor-pointer',
+                effectiveLang === m
+                  ? 'bg-surface text-foreground font-medium shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {m === 'en' ? 'EN' : m === 'zh' ? '中' : '双语'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <BilingualContent
+        enHtml={block.enHtml}
+        zhHtml={block.zhHtml}
+        splitRows={block.splitRows}
+        effectiveLang={effectiveLang}
+        splitVariant="stacked"
+        showDivider={false}
+        masked={masked}
+        revealSignal={revealSignal}
+        hideSignal={hideSignal}
+        zhToggleLabel="展开本段中文译文（Ctrl+F 仍可直接检索）"
+        zhCollapseLabel="收起本段中文译文"
+      />
+    </section>
+  );
+}
+
+const MASTERY_FILTER_LABELS: Record<MasteryFilter, string> = {
+  all: '全部状态',
+  weak: '薄弱项（未掌握 + 模糊）',
+  not_mastered: '未掌握',
+  uncertain: '模糊',
+  unassessed: '未评估',
+  mastered: '已掌握',
+};
+
+export function ModuleView({ module }: { module: CompiledModule }) {
+  const {
+    activeCourse,
+    route,
+    readingMode,
+    languageMode,
+    clozeEnabled,
+    clozeRevealSignal,
+    clozeHideSignal,
+    triggerRevealAllCloze,
+    triggerHideAllCloze,
+    setClozeEnabled,
+    cramPriorityFilter,
+    setCramPriorityFilter,
+    masteryFilter,
+    setMasteryFilter,
+    matchesMasteryFilter,
+    getConceptStatus,
+    getModuleReadingPosition,
+    saveModuleReadingPosition,
+    inspectedMedia,
+    inspectorDock,
+    showToast,
+    navigate,
+  } = useStudy();
+
+  const restoringRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const lastSavedScrollYRef = useRef<number>(-1);
+  const latestPosRef = useRef<{
+    scrollY: number;
+    scrollPct: number;
+    anchorId?: string;
+    anchorTitle?: string;
+  } | null>(null);
+  const moduleId = module.meta.id;
+  const routeAnchor = route.view === 'module' ? route.anchor : undefined;
+
+  // Restore saved reading scroll position when entering module without an explicit anchor jump
+  useEffect(() => {
+    lastSavedScrollYRef.current = -1;
+    latestPosRef.current = null;
+    if (routeAnchor) {
+      restoringRef.current = false;
+      return;
+    }
+
+    restoringRef.current = true;
+    const saved = getModuleReadingPosition(moduleId);
+    let releaseTimer: number | null = null;
+    let raf2 = 0;
+
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        const maxScroll = Math.max(
+          0,
+          document.documentElement.scrollHeight - window.innerHeight,
+        );
+        if (saved && saved.scrollY > 80) {
+          const targetY = Math.min(saved.scrollY, maxScroll);
+          window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
+          lastSavedScrollYRef.current = targetY;
+          latestPosRef.current = {
+            scrollY: targetY,
+            scrollPct: saved.scrollPct,
+            anchorId: saved.anchorId,
+            anchorTitle: saved.anchorTitle,
+          };
+          if (saved.scrollPct >= 5) {
+            showToast(`已恢复上次阅读位置（约 ${saved.scrollPct}%）`);
+          }
+        } else {
+          window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        }
+        releaseTimer = window.setTimeout(() => {
+          restoringRef.current = false;
+        }, 180);
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      if (releaseTimer) window.clearTimeout(releaseTimer);
+      restoringRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moduleId, routeAnchor]);
+
+  const isSplitReading = Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
+
+  // Continuously record current module scroll position + nearest section anchor (window OR active split pane)
+  useEffect(() => {
+    const getActiveSplitPane = () =>
+      document.querySelector<HTMLElement>('[data-testid="media-split-content-pane"]');
+
+    const computeCurrentPos = () => {
+      const splitPane = getActiveSplitPane();
+      let y = 0;
+      let docHeight = 1;
+      let thresholdTop = 130;
+
+      if (splitPane) {
+        y = Math.round(splitPane.scrollTop);
+        docHeight = Math.max(1, splitPane.scrollHeight - splitPane.clientHeight);
+        thresholdTop = splitPane.getBoundingClientRect().top + 130;
+      } else {
+        // Guard against transient lock frame where split layout is active but pane query missed
+        if (document.querySelector('[data-testid="media-split-layout"]')) {
+          return latestPosRef.current;
+        }
+        y = Math.round(window.scrollY);
+        docHeight = Math.max(
+          1,
+          document.documentElement.scrollHeight - window.innerHeight,
+        );
+      }
+
+      const pct = Math.min(100, Math.max(0, Math.round((y / docHeight) * 100)));
+
+      let anchorId: string | undefined;
+      let anchorTitle: string | undefined;
+      for (const item of module.toc) {
+        const el = document.getElementById(item.id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= thresholdTop) {
+          anchorId = item.id;
+          anchorTitle = item.text;
+        }
+      }
+      return { scrollY: y, scrollPct: pct, anchorId, anchorTitle };
+    };
+
+    const captureAndSave = (force = false) => {
+      if (restoringRef.current) return;
+      const pos = computeCurrentPos();
+      if (!pos) return;
+      if (!force && Math.abs(pos.scrollY - lastSavedScrollYRef.current) < 20) return;
+      latestPosRef.current = pos;
+      lastSavedScrollYRef.current = pos.scrollY;
+      saveModuleReadingPosition(moduleId, pos);
+    };
+
+    const onScroll = () => {
+      if (restoringRef.current) return;
+      const pos = computeCurrentPos();
+      if (pos) latestPosRef.current = pos;
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => captureAndSave(false), 140);
+    };
+
+    const onFlush = () => captureAndSave(true);
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') captureAndSave(true);
+    };
+
+    const splitPane = isSplitReading ? getActiveSplitPane() : null;
+    window.addEventListener('scroll', onScroll, { passive: true });
+    splitPane?.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', onFlush);
+    window.addEventListener('beforeunload', onFlush);
+    document.addEventListener('visibilitychange', onVisChange);
+
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      window.removeEventListener('scroll', onScroll);
+      splitPane?.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', onFlush);
+      window.removeEventListener('beforeunload', onFlush);
+      document.removeEventListener('visibilitychange', onVisChange);
+      if (!restoringRef.current && latestPosRef.current) {
+        saveModuleReadingPosition(moduleId, latestPosRef.current);
+      }
+    };
+  }, [moduleId, module.toc, saveModuleReadingPosition, isSplitReading]);
+
+  const { visibleBlocks, matchedConceptCount } = useMemo(() => {
+    const isMasteryFiltering = masteryFilter !== 'all';
+    const isCram = readingMode === 'cram';
+
+    const kept = module.blocks.filter((b) => {
+      if (b.type === 'concept') {
+        if (isCram) {
+          if (cramPriorityFilter === 'core' && b.priority !== 'core') return false;
+          if (cramPriorityFilter === 'core_important' && b.priority === 'background') return false;
+        }
+        return matchesMasteryFilter(b.id, masteryFilter);
+      }
+
+      if (isMasteryFiltering) {
+        // When filtering by mastery status, focus cleanly on matching concept cards + their related comparisons/examples
+        if (b.type === 'heading' && b.level === 2) return true;
+        if (b.type === 'compare') {
+          return b.conceptIds.some((cid) => matchesMasteryFilter(cid, masteryFilter));
+        }
+        if (b.type === 'example' && !isCram) {
+          return b.conceptIds.some((cid) => matchesMasteryFilter(cid, masteryFilter));
+        }
+        return false;
+      }
+
+      if (isCram) {
+        if (b.type === 'heading' && b.level === 2) return true;
+        if (b.type === 'compare') return true;
+        if (b.type === 'callout' && (b.variant === 'pitfall' || b.variant === 'condition')) {
+          return true;
+        }
+        return false;
+      }
+
+      return true;
+    });
+
+    // Drop trailing or empty section headings that have no content blocks beneath them
+    const pruned = kept.filter((b, idx) => {
+      if (b.type !== 'heading') return true;
+      const next = kept[idx + 1];
+      return Boolean(next && next.type !== 'heading');
+    });
+
+    const conceptHits = pruned.filter((b) => b.type === 'concept').length;
+    return { visibleBlocks: pruned, matchedConceptCount: conceptHits };
+  }, [module.blocks, readingMode, cramPriorityFilter, masteryFilter, matchesMasteryFilter]);
+
+  const moduleIdx = activeCourse.modules.findIndex((m) => m.meta.id === module.meta.id);
+  const nextModule = moduleIdx >= 0 ? activeCourse.modules[moduleIdx + 1] : undefined;
+  const firstExam = activeCourse.exams[0];
+
+  const conceptCount = module.conceptIds.length;
+  const masteredCount = module.conceptIds.filter((id) => getConceptStatus(id) === 'mastered').length;
+
+  return (
+    <div
+      className={cn(
+        'mx-auto w-full pb-16 transition-[max-width] duration-200',
+        languageMode === 'split' ? 'max-w-[1060px]' : 'max-w-[760px]',
+      )}
+    >
+      {/* Module Header */}
+      <header className="border-b border-border pb-6">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {module.meta.week && <Badge variant="primary">Week {module.meta.week}</Badge>}
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <Clock className="h-3.5 w-3.5" />约 {module.meta.estimatedMinutes} 分钟
+          </span>
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <Layers className="h-3.5 w-3.5" />
+            已掌握 {masteredCount} / {conceptCount} 个核心知识点
+          </span>
+        </div>
+
+        <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
+          {module.meta.title.en}
+        </h1>
+        <p className="mt-1 text-base font-medium text-muted-foreground">{module.meta.title.zh}</p>
+        {languageMode === 'en' ? (
+          <p className="mt-3 text-sm leading-relaxed text-foreground/85">{module.meta.summary.en}</p>
+        ) : languageMode === 'zh' ? (
+          <p className="mt-3 text-sm leading-relaxed text-foreground/85">{module.meta.summary.zh}</p>
+        ) : (
+          <div className="mt-3 space-y-2 text-sm leading-relaxed">
+            <p className="text-foreground/90">{module.meta.summary.en}</p>
+            <p className="text-muted-foreground">{module.meta.summary.zh}</p>
+          </div>
+        )}
+
+        {module.meta.objectives.length > 0 && readingMode !== 'cram' && masteryFilter === 'all' && (
+          <div className="mt-4 rounded-xl border border-border bg-surface-subtle/60 p-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <Target className="h-3.5 w-3.5 text-primary" />
+              本章学习目标 · Learning Objectives
+            </div>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-foreground/85 list-disc pl-4">
+              {module.meta.objectives.map((obj, i) => (
+                <li key={i}>{obj}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </header>
+
+      {/* Active Mode / Filter Ribbons */}
+      {readingMode === 'cram' && (
+        <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-primary">
+            <Filter className="h-3.5 w-3.5" />
+            考前速记模式：已隐藏长段铺垫与推导，仅保留核心卡、辨析表与易错红线
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['all', '全部级别'],
+                ['core', '仅核心'],
+                ['core_important', '核心+重要'],
+              ] as const
+            ).map(([k, label]) => (
+              <Button
+                key={k}
+                size="xs"
+                variant={cramPriorityFilter === k ? 'default' : 'outline'}
+                onClick={() => setCramPriorityFilter(k)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {masteryFilter !== 'all' && (
+        <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-warn/35 bg-sem-warn-soft/55 px-4 py-2.5 text-xs">
+          <span className="font-medium text-foreground">
+            已按掌握状态筛选：<strong>{MASTERY_FILTER_LABELS[masteryFilter]}</strong> · 命中{' '}
+            <span className="font-mono tabular-nums">{matchedConceptCount}</span> / {conceptCount} 个知识点
+          </span>
+          <Button size="xs" variant="outline" onClick={() => setMasteryFilter('all')}>
+            <X className="h-3.5 w-3.5" />
+            清除状态筛选
+          </Button>
+        </div>
+      )}
+
+      {clozeEnabled && (
+        <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-2.5">
+          <span className="text-xs font-medium text-primary">
+            全局主动回忆挖空已开启（Alt+C 切换）：先在脑中提取关键词，再点击胶囊逐一核对
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button size="xs" variant="outline" onClick={triggerHideAllCloze}>
+              <EyeOff className="h-3.5 w-3.5" />
+              全部重遮
+            </Button>
+            <Button size="xs" variant="default" onClick={triggerRevealAllCloze}>
+              <Eye className="h-3.5 w-3.5" />
+              全部揭晓
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => setClozeEnabled(false)}>
+              关闭挖空
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Empty State when Mastery Filter matches 0 items */}
+      {masteryFilter !== 'all' && visibleBlocks.length === 0 ? (
+        <div className="mt-8 rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
+          <CheckCircle2 className="mx-auto h-9 w-9 text-sem-ok" />
+          <h2 className="text-base font-semibold text-foreground">
+            本章当前没有「{MASTERY_FILTER_LABELS[masteryFilter]}」的知识点
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            你可以清除状态筛选查看完整讲义，或在顶栏打开 ⌘K 跨章节检索其他周次的知识点。
+          </p>
+          <Button size="sm" variant="soft" onClick={() => setMasteryFilter('all')}>
+            恢复显示全部内容
+          </Button>
+        </div>
+      ) : (
+        /* Content Stream */
+        <div className="mt-6 space-y-5">
+          {visibleBlocks.map((block) => {
+            switch (block.type) {
+              case 'heading':
+                return block.level === 2 ? (
+                  <h2
+                    key={block.id}
+                    id={block.id}
+                    data-anchor-heading="true"
+                    className="pt-4 text-lg font-semibold tracking-tight text-foreground border-b border-border/60 pb-1.5"
+                  >
+                    {block.text}
+                  </h2>
+                ) : (
+                  <h3
+                    key={block.id}
+                    id={block.id}
+                    data-anchor-heading="true"
+                    className="pt-2 text-base font-semibold text-foreground"
+                  >
+                    {block.text}
+                  </h3>
+                );
+
+              case 'prose':
+                return (
+                  <div key={block.id}>
+                    <RichHtml
+                      html={block.html}
+                      masked={clozeEnabled}
+                      revealSignal={clozeRevealSignal}
+                      hideSignal={clozeHideSignal}
+                    />
+                  </div>
+                );
+
+              case 'concept':
+                return (
+                  <KnowledgeCard
+                    key={block.id}
+                    concept={block}
+                    compact={readingMode === 'cram'}
+                    revealAllSignal={clozeRevealSignal}
+                    hideAllSignal={clozeHideSignal}
+                  />
+                );
+
+              case 'example':
+                return <WorkedExample key={block.id} block={block} />;
+
+              case 'compare':
+                return <ComparisonMatrix key={block.id} block={block} />;
+
+              case 'callout':
+                return <Callout key={block.id} block={block} />;
+
+              case 'diagram':
+                return <DiagramBlock key={block.id} block={block} />;
+
+              case 'bilingual':
+                return (
+                  <BilingualBridgeBlock
+                    key={block.id}
+                    block={block}
+                    globalLang={languageMode}
+                    masked={clozeEnabled}
+                    revealSignal={clozeRevealSignal}
+                    hideSignal={clozeHideSignal}
+                  />
+                );
+            }
+          })}
+        </div>
+      )}
+
+      {/* Bottom Study Loop Action Bar */}
+      <footer className="no-print mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
+        {firstExam ? (
+          <Button
+            variant="soft"
+            onClick={() => navigate({ view: 'exam', examId: firstExam.id })}
+          >
+            <FileCheck2 className="h-4 w-4" />
+            前往配套模拟卷检验掌握度
+          </Button>
+        ) : (
+          <div />
+        )}
+
+        {nextModule && (
+          <Button
+            variant="default"
+            onClick={() => navigate({ view: 'module', moduleId: nextModule.meta.id })}
+          >
+            下一章：{nextModule.meta.title.zh}
+            <ArrowRight className="h-4 w-4" />
+          </Button>
+        )}
+      </footer>
+    </div>
+  );
+}

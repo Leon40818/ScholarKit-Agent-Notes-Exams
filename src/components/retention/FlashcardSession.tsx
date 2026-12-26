@@ -1,0 +1,525 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Layers,
+  RotateCw,
+  Sparkles,
+} from 'lucide-react';
+import type { StoredFsrsCard } from '@/engine/db';
+import { useStudy } from '@/engine/study-context';
+import { deserializeCard, previewCardGrades, type ReviewGradeKey } from '@/engine/fsrs';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
+import { RichHtml } from '@/components/study/RichHtml';
+import { cn } from '@/lib/utils';
+
+type CardTypeFilter = 'all' | 'concept' | 'cloze' | 'question';
+
+const FLASHCARD_SCOPE_KEY = 'scholarkit:flashcards-scope:v1';
+
+interface SavedFlashcardScope {
+  selectedModuleIds: string[];
+  cardTypeFilter: CardTypeFilter;
+}
+
+function loadFlashcardScope(courseId: string, validModuleIds: string[]): SavedFlashcardScope {
+  try {
+    const raw = localStorage.getItem(FLASHCARD_SCOPE_KEY);
+    if (!raw) return { selectedModuleIds: [], cardTypeFilter: 'all' };
+    const all = JSON.parse(raw) as Record<string, Partial<SavedFlashcardScope>>;
+    const entry = all[courseId];
+    if (!entry) return { selectedModuleIds: [], cardTypeFilter: 'all' };
+    const validSet = new Set(validModuleIds);
+    const selectedModuleIds = Array.isArray(entry.selectedModuleIds)
+      ? entry.selectedModuleIds.filter((id) => validSet.has(id))
+      : [];
+    const cardTypeFilter: CardTypeFilter =
+      entry.cardTypeFilter === 'concept' ||
+      entry.cardTypeFilter === 'cloze' ||
+      entry.cardTypeFilter === 'question'
+        ? entry.cardTypeFilter
+        : 'all';
+    return { selectedModuleIds, cardTypeFilter };
+  } catch {
+    return { selectedModuleIds: [], cardTypeFilter: 'all' };
+  }
+}
+
+export function FlashcardSession() {
+  const {
+    fsrsCards,
+    rateFsrsCard,
+    openConceptDrawer,
+    activeCourse,
+    getConceptStatus,
+  } = useStudy();
+
+  const initialScope = useMemo(
+    () =>
+      loadFlashcardScope(
+        activeCourse.meta.id,
+        activeCourse.modules.map((m) => m.meta.id),
+      ),
+    [activeCourse.meta.id, activeCourse.modules],
+  );
+
+  const [scope, setScope] = useState<'due' | 'all'>('due');
+  const [cardTypeFilter, setCardTypeFilter] = useState<CardTypeFilter>(
+    initialScope.cardTypeFilter,
+  );
+  // Empty set = all units selected; non-empty = strictly review cards from selected modules
+  const [selectedModuleIds, setSelectedModuleIds] = useState<string[]>(
+    initialScope.selectedModuleIds,
+  );
+  const [flipped, setFlipped] = useState(false);
+  const [sessionDoneCount, setSessionDoneCount] = useState(0);
+
+  // Sync saved scope when switching courses
+  useEffect(() => {
+    setSelectedModuleIds(initialScope.selectedModuleIds);
+    setCardTypeFilter(initialScope.cardTypeFilter);
+    setFlipped(false);
+  }, [initialScope]);
+
+  // Persist selected study units & card-type filter per course in localStorage
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(FLASHCARD_SCOPE_KEY);
+      const all = raw ? (JSON.parse(raw) as Record<string, SavedFlashcardScope>) : {};
+      all[activeCourse.meta.id] = { selectedModuleIds, cardTypeFilter };
+      localStorage.setItem(FLASHCARD_SCOPE_KEY, JSON.stringify(all));
+    } catch {
+      // ignore quota errors
+    }
+  }, [activeCourse.meta.id, selectedModuleIds, cardTypeFilter]);
+
+  // Resolve module ID(s) for any card (backward-compatible with stored cards lacking moduleIds)
+  const getCardModuleIds = (card: StoredFsrsCard): string[] => {
+    if (card.moduleIds && card.moduleIds.length > 0) return card.moduleIds;
+    if (card.moduleId) return [card.moduleId];
+    const fromConcept = activeCourse.concepts[card.conceptId]?.concept.moduleId;
+    return fromConcept ? [fromConcept] : [];
+  };
+
+  // Compute per-module card totals & due counts for clear unit selector chips
+  const moduleStats = useMemo(() => {
+    const now = Date.now();
+    return activeCourse.modules.map((mod) => {
+      const modCards = fsrsCards.filter((c) => getCardModuleIds(c).includes(mod.meta.id));
+      const dueCount = modCards.filter((c) => c.dueAt <= now).length;
+      const weakConceptCount = mod.conceptIds.filter((cid) => {
+        const st = getConceptStatus(cid);
+        return st === 'not_mastered' || st === 'uncertain';
+      }).length;
+      return {
+        id: mod.meta.id,
+        week: mod.meta.week,
+        order: mod.meta.order,
+        titleZh: mod.meta.title.zh,
+        totalCards: modCards.length,
+        dueCards: dueCount,
+        weakConceptCount,
+      };
+    });
+  }, [activeCourse.modules, activeCourse.concepts, fsrsCards, getConceptStatus]);
+
+  // Cards scoped strictly to selected units + card type filter
+  const unitScopedCards = useMemo(() => {
+    return fsrsCards.filter((c) => {
+      if (cardTypeFilter !== 'all' && c.cardType !== cardTypeFilter) return false;
+      if (selectedModuleIds.length === 0) return true;
+      const cMods = getCardModuleIds(c);
+      return cMods.some((m) => selectedModuleIds.includes(m));
+    });
+  }, [fsrsCards, selectedModuleIds, cardTypeFilter, activeCourse.concepts]);
+
+  const scopedDueCards = useMemo(() => {
+    const now = Date.now();
+    return unitScopedCards
+      .filter((c) => c.dueAt <= now)
+      .sort((a, b) => a.dueAt - b.dueAt);
+  }, [unitScopedCards]);
+
+  const queue = useMemo(() => {
+    if (scope === 'due') return scopedDueCards;
+    return [...unitScopedCards].sort((a, b) => a.dueAt - b.dueAt);
+  }, [scope, scopedDueCards, unitScopedCards]);
+
+  const currentCard = queue[0] ?? null;
+
+  const gradePreviews = useMemo(() => {
+    if (!currentCard) return [];
+    return previewCardGrades(deserializeCard(currentCard.cardJson));
+  }, [currentCard]);
+
+  const toggleModuleSelection = (moduleId: string) => {
+    setFlipped(false);
+    setSelectedModuleIds((prev) =>
+      prev.includes(moduleId) ? prev.filter((id) => id !== moduleId) : [...prev, moduleId],
+    );
+  };
+
+  const selectWeakModules = () => {
+    const weakMods = moduleStats.filter((m) => m.weakConceptCount > 0).map((m) => m.id);
+    if (weakMods.length > 0) {
+      setFlipped(false);
+      setSelectedModuleIds(weakMods);
+    }
+  };
+
+  const handleRate = async (grade: ReviewGradeKey) => {
+    if (!currentCard) return;
+    setFlipped(false);
+    setSessionDoneCount((c) => c + 1);
+    await rateFsrsCard(currentCard.id, grade);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!currentCard) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setFlipped((v) => !v);
+      } else if (flipped) {
+        const map: Record<string, ReviewGradeKey> = {
+          '1': 'again',
+          '2': 'hard',
+          '3': 'good',
+          '4': 'easy',
+        };
+        if (map[e.key]) {
+          e.preventDefault();
+          void handleRate(map[e.key]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const totalSession = sessionDoneCount + queue.length;
+  const pct = totalSession > 0 ? Math.round((sessionDoneCount / totalSession) * 100) : 100;
+  const currentCardModLabel = currentCard
+    ? activeCourse.modules.find((m) => getCardModuleIds(currentCard).includes(m.meta.id))?.meta
+        .title.zh
+    : null;
+  const hasWeakModules = moduleStats.some((m) => m.weakConceptCount > 0);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-5 pb-12">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
+            <Sparkles className="h-4 w-4" />
+            FSRS 间隔重复记忆引擎（ts-fsrs · 目标留存率 90%）
+          </div>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">主动回忆抽认卡</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            支持按单元勾选要背诵的章节范围。按{' '}
+            <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
+              Space
+            </kbd>{' '}
+            翻面，按{' '}
+            <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
+              1–4
+            </kbd>{' '}
+            评级调度下次复习。
+          </p>
+        </div>
+
+        {/* Due / All Queue Toggle */}
+        <div className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+          {(
+            [
+              ['due', `当前范围到期 (${scopedDueCards.length})`],
+              ['all', `当前范围全部 (${unitScopedCards.length})`],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => {
+                setScope(k);
+                setFlipped(false);
+              }}
+              className={cn(
+                'rounded-md px-2.5 py-1 transition-colors cursor-pointer tabular-nums',
+                scope === k
+                  ? 'bg-surface font-medium text-primary shadow-xs'
+                  : 'text-muted-foreground',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Unit / Module Multi-Selector & Card-Type Filter */}
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <Layers className="h-3.5 w-3.5 text-primary" />
+            按单元划分背诵范围（可多选）
+          </div>
+          <div className="flex items-center gap-1.5">
+            {hasWeakModules && (
+              <Button size="xs" variant="outline" onClick={selectWeakModules}>
+                仅选含薄弱点单元
+              </Button>
+            )}
+            {selectedModuleIds.length > 0 && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setSelectedModuleIds([]);
+                  setFlipped(false);
+                }}
+              >
+                恢复全课 ({activeCourse.modules.length} 单元)
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Selectable Unit Chips */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedModuleIds([]);
+              setFlipped(false);
+            }}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors cursor-pointer tabular-nums',
+              selectedModuleIds.length === 0
+                ? 'border-primary bg-primary-soft text-primary font-medium'
+                : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {selectedModuleIds.length === 0 && <Check className="h-3.5 w-3.5" />}
+            <span>全部单元</span>
+            <span className="opacity-75">({fsrsCards.length})</span>
+          </button>
+
+          {moduleStats.map((mod) => {
+            const checked = selectedModuleIds.includes(mod.id);
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => toggleModuleSelection(mod.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors cursor-pointer tabular-nums',
+                  checked
+                    ? 'border-primary bg-primary-soft text-primary font-medium ring-1 ring-primary/25'
+                    : 'border-border bg-surface-subtle/75 text-foreground/85 hover:border-primary/40 hover:bg-surface-subtle',
+                )}
+              >
+                <span
+                  className={cn(
+                    'inline-flex h-3.5 w-3.5 items-center justify-center rounded border',
+                    checked
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border-strong bg-background',
+                  )}
+                >
+                  {checked && <Check className="h-2.5 w-2.5" />}
+                </span>
+                <span className="font-mono text-[11px] opacity-75">
+                  {mod.week ? `W${mod.week}` : `U${mod.order}`}
+                </span>
+                <span>{mod.titleZh}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {mod.dueCards}/{mod.totalCards}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Card Type Sub-Filter */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-[11px] text-muted-foreground">卡片类型:</span>
+            {(
+              [
+                ['all', '全部'],
+                ['concept', '核心概念'],
+                ['cloze', '挖空回忆'],
+                ['question', '错题回炉'],
+              ] as Array<[CardTypeFilter, string]>
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => {
+                  setCardTypeFilter(k);
+                  setFlipped(false);
+                }}
+                className={cn(
+                  'rounded px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                  cardTypeFilter === k
+                    ? 'bg-primary text-primary-foreground font-medium'
+                    : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            {selectedModuleIds.length === 0
+              ? `当前范围：全部 ${activeCourse.modules.length} 个单元`
+              : `当前范围：已选 ${selectedModuleIds.length} 个单元 · 共 ${unitScopedCards.length} 张卡`}
+          </span>
+        </div>
+      </section>
+
+      {/* Session Progress */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+          <span>本轮已完成 {sessionDoneCount} 张</span>
+          <span>当前范围队列剩余 {queue.length} 张</span>
+        </div>
+        <Progress value={pct} />
+      </div>
+
+      {/* Active Flashcard */}
+      {!currentCard ? (
+        <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
+          <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" />
+          <h2 className="text-lg font-semibold">所选范围的闪卡已全部复习完毕！</h2>
+          <p className="text-sm text-muted-foreground">
+            当前选定单元中的到期卡片均已按 FSRS 遗忘曲线排入后续计划。你可以切换「当前范围全部」提前加练，或勾选其他单元。
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {scope === 'due' && unitScopedCards.length > 0 && (
+              <Button variant="soft" onClick={() => setScope('all')}>
+                提前浏览本范围全部 {unitScopedCards.length} 张卡
+              </Button>
+            )}
+            {selectedModuleIds.length > 0 && (
+              <Button variant="outline" onClick={() => setSelectedModuleIds([])}>
+                切换到全部单元
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-border bg-surface overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/50 px-5 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant={
+                  currentCard.cardType === 'question'
+                    ? 'core'
+                    : currentCard.cardType === 'cloze'
+                      ? 'primary'
+                      : 'ok'
+                }
+              >
+                {currentCard.cardType === 'question'
+                  ? '错题回炉'
+                  : currentCard.cardType === 'cloze'
+                    ? '挖空回忆'
+                    : '核心概念'}
+              </Badge>
+              {currentCardModLabel && (
+                <Badge variant="neutral">{currentCardModLabel}</Badge>
+              )}
+              <span className="text-xs font-medium text-muted-foreground">
+                {currentCard.title}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                已复习 {currentCard.reps} 次
+              </span>
+              {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => openConceptDrawer(currentCard.conceptId)}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  原知识卡
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Front Prompt */}
+          <div className="p-6 sm:p-8 min-h-[180px]">
+            <p className="mb-3 text-[11px] font-semibold text-muted-foreground">
+              正面提问 · Prompt
+            </p>
+            <RichHtml html={currentCard.frontHtml} />
+          </div>
+
+          {/* Back Answer */}
+          {flipped ? (
+            <div className="border-t border-border bg-surface-subtle/35 p-6 sm:p-8 space-y-6">
+              <div>
+                <p className="mb-3 text-[11px] font-semibold text-primary">
+                  背面核对 · Reference Recall
+                </p>
+                <RichHtml html={currentCard.backHtml} />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 pt-2">
+                {gradePreviews.map((g) => {
+                  const tone =
+                    g.key === 'again'
+                      ? 'border-sem-core/40 hover:bg-sem-core-soft text-sem-core'
+                      : g.key === 'hard'
+                        ? 'border-sem-warn/40 hover:bg-sem-warn-soft text-sem-warn'
+                        : g.key === 'good'
+                          ? 'border-sem-ok/40 hover:bg-sem-ok-soft text-sem-ok'
+                          : 'border-primary/40 hover:bg-primary-soft text-primary';
+                  return (
+                    <button
+                      key={g.key}
+                      type="button"
+                      onClick={() => void handleRate(g.key)}
+                      className={cn(
+                        'flex flex-col items-center justify-center rounded-xl border bg-surface px-3 py-3 transition-colors cursor-pointer',
+                        tone,
+                      )}
+                    >
+                      <span className="text-sm font-semibold">
+                        {g.labelZh}{' '}
+                        <kbd className="ml-1 rounded border border-current/25 px-1 font-mono text-[10px]">
+                          {g.shortcut}
+                        </kbd>
+                      </span>
+                      <span className="mt-1 text-[11px] text-muted-foreground">
+                        {g.nextDueLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="border-t border-border bg-surface-subtle/40 px-6 py-4 text-center">
+              <Button onClick={() => setFlipped(true)} className="w-full sm:w-auto px-8">
+                <RotateCw className="h-4 w-4" />
+                先在脑中完整复述，然后翻面核对 (Space)
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

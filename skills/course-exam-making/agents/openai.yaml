@@ -1,0 +1,4 @@
+interface:
+  display_name: "ScholarKit 交互式课程模拟考试与题库"
+  short_description: "ScholarKit 大学模拟卷与刷题工作台，英文题面、逐选项中文排错解析、主观题 Rubric 自评、知识抽屉与离线单文件 HTML"
+  default_prompt: "请使用 $course-exam-making 依据指定课程范围制作独立的 ScholarKit Exam YAML 模拟卷和独立蓝图。默认中上难度，题干和选项用英文，客观题附逐选项中文排错解析，主观题附英文参考答案、中文译文与可勾选 Rubric 评分点，并构建离线单卷模拟考 HTML。"

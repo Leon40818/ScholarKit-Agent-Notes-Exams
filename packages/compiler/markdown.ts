@@ -1,0 +1,1089 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkFrontmatter from 'remark-frontmatter';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import remarkDirective from 'remark-directive';
+import remarkRehype from 'remark-rehype';
+import rehypeShiki from '@shikijs/rehype';
+import rehypeStringify from 'rehype-stringify';
+import { visit } from 'unist-util-visit';
+import katex from 'katex';
+import { renderMermaidSVG } from 'beautiful-mermaid';
+import YAML from 'yaml';
+import {
+  ModuleFrontmatterSchema,
+  type ClozeItem,
+  type CompiledBilingualBlock,
+  type CompiledBilingualRow,
+  type CompiledBlock,
+  type CompiledCalloutBlock,
+  type CompiledCompareBlock,
+  type CompiledCompareRow,
+  type CompiledConceptBlock,
+  type CompiledDiagramBlock,
+  type CompiledExampleBlock,
+  type CompiledExampleStep,
+  type CompiledModule,
+  type CompiledProseBlock,
+  type Priority,
+  type TocItem,
+} from '@schema/index';
+
+interface MdastNode {
+  type: string;
+  name?: string;
+  value?: string;
+  url?: string;
+  alt?: string;
+  title?: string;
+  depth?: number;
+  lang?: string;
+  meta?: string;
+  ordered?: boolean;
+  attributes?: Record<string, string | null | undefined>;
+  children?: MdastNode[];
+  data?: Record<string, unknown>;
+  position?: {
+    start?: { offset?: number };
+    end?: { offset?: number };
+  };
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+};
+
+export async function inlineLocalImageAsset(src: string, assetBaseDir?: string): Promise<string> {
+  const trimmed = src.trim();
+  if (/^(https?:|data:)/i.test(trimmed)) return trimmed;
+  if (!assetBaseDir) return trimmed;
+
+  const candidates = [
+    path.resolve(assetBaseDir, trimmed),
+    path.resolve(assetBaseDir, 'assets', trimmed),
+  ];
+
+  let foundPath: string | null = null;
+  for (const cand of candidates) {
+    try {
+      await fs.access(cand);
+      foundPath = cand;
+      break;
+    } catch {
+      // continue
+    }
+  }
+
+  if (!foundPath) {
+    throw new Error(`Referenced local image asset not found: "${trimmed}" (searched under ${assetBaseDir}).`);
+  }
+
+  const ext = path.extname(foundPath).toLowerCase();
+  const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
+  const buf = await fs.readFile(foundPath);
+  return `data:${mime};base64,${buf.toString('base64')}`;
+}
+
+const LIGHT_MERMAID_THEME = {
+  bg: '#ffffff',
+  fg: '#18181b',
+  line: '#71717a',
+  accent: '#1d4ed8',
+  muted: '#52525b',
+  surface: '#f4f4f5',
+  border: '#d4d4d8',
+  font: 'Inter, Noto Sans SC, sans-serif',
+  transparent: true,
+};
+
+const DARK_MERMAID_THEME = {
+  bg: '#181b21',
+  fg: '#f4f4f5',
+  line: '#94a3b8',
+  accent: '#60a5fa',
+  muted: '#e4e4e7',
+  surface: '#232834',
+  border: '#475569',
+  font: 'Inter, Noto Sans SC, sans-serif',
+  transparent: true,
+};
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function humanizeLatexToPlain(latex: string): string {
+  return latex
+    .replace(/\\text\{([^}]*)\}/g, '$1')
+    .replace(/\\mathrm\{([^}]*)\}/g, '$1')
+    .replace(/\\mathbf\{([^}]*)\}/g, '$1')
+    .replace(/\\implies/g, '⇒')
+    .replace(/\\iff/g, '⇔')
+    .replace(/\\to|\\rightarrow/g, '→')
+    .replace(/\\leftrightarrow/g, '↔')
+    .replace(/\\le|\\leq/g, '≤')
+    .replace(/\\ge|\\geq/g, '≥')
+    .replace(/\\ll/g, '≪')
+    .replace(/\\gg/g, '≫')
+    .replace(/\\neq|\\ne/g, '≠')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\times/g, '×')
+    .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)')
+    .replace(/\\_/g, '_')
+    .replace(/\\[,;! ]/g, ' ')
+    .replace(/[{}]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractPlainText(node: MdastNode | MdastNode[]): string {
+  const list = Array.isArray(node) ? node : [node];
+  const parts: string[] = [];
+  const walk = (n: MdastNode) => {
+    if (n.type === 'inlineMath' || n.type === 'math') {
+      if (n.value) parts.push(humanizeLatexToPlain(n.value));
+      return;
+    }
+    if (n.type === 'text' || n.type === 'inlineCode' || n.type === 'code') {
+      if (n.value) parts.push(n.value);
+      return;
+    }
+    if (n.children) {
+      for (const child of n.children) walk(child);
+    }
+  };
+  for (const item of list) walk(item);
+  return parts
+    .join(' ')
+    .replace(/==([\s\S]*?)(?:::[^=\n]+?)?==/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function slugify(text: string, used: Set<string>): string {
+  const base =
+    text
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 48) || 'section';
+  let id = base;
+  let i = 2;
+  while (used.has(id)) {
+    id = `${base}-${i++}`;
+  }
+  used.add(id);
+  return id;
+}
+
+function stripExternalSvgImports(svg: string): string {
+  return svg.replace(/@import\s+url\(['"]https?:\/\/[^'"]+['"]\);?\s*/g, '');
+}
+
+export function renderMermaidDual(sourceCode: string): { svgLight: string; svgDark: string } {
+  const trimmed = sourceCode.trim();
+  const svgLight = stripExternalSvgImports(renderMermaidSVG(trimmed, LIGHT_MERMAID_THEME));
+  const svgDark = stripExternalSvgImports(renderMermaidSVG(trimmed, DARK_MERMAID_THEME));
+  return { svgLight, svgDark };
+}
+
+interface InlineTransformContext {
+  prefix: string;
+  lang: 'en' | 'zh' | 'neutral';
+  clozeItems: ClozeItem[];
+  clozeCounter: { value: number };
+  assetBaseDir?: string;
+}
+
+async function resolveInlineImages(tree: MdastNode, assetBaseDir?: string): Promise<void> {
+  const imageNodes: MdastNode[] = [];
+  visit(tree as never, 'image', (node: MdastNode) => {
+    if (node.url) imageNodes.push(node);
+  });
+
+  for (const img of imageNodes) {
+    if (!img.url) continue;
+    img.url = await inlineLocalImageAsset(img.url, assetBaseDir);
+    img.data = {
+      ...(img.data ?? {}),
+      hProperties: {
+        ...((img.data?.hProperties as Record<string, unknown>) ?? {}),
+        className: ['sk-zoomable-img'],
+        loading: 'lazy',
+      },
+    };
+  }
+}
+
+function transformInlineFeatures(tree: MdastNode, ctx: InlineTransformContext): void {
+  // 1. Handle :term[Display Text]{id="term-id"} textDirective
+  visit(tree as never, 'textDirective', (node: MdastNode) => {
+    if (node.name === 'term') {
+      const termId = node.attributes?.id || extractPlainText(node).toLowerCase().replace(/\s+/g, '-');
+      const label = extractPlainText(node);
+      node.type = 'html';
+      node.value = `<button type="button" class="sk-term" data-term-id="${escapeHtmlAttr(termId)}">${escapeHtmlText(label)}</button>`;
+      delete node.children;
+    }
+  });
+
+  // 2. Handle inline mermaid code blocks embedded inside prose/examples/exam stems
+  visit(tree as never, 'code', (node: MdastNode) => {
+    if (node.lang === 'mermaid' && node.value) {
+      const { svgLight, svgDark } = renderMermaidDual(node.value);
+      node.type = 'html';
+      node.value = `<div class="sk-inline-diagram"><div class="sk-diagram-light">${svgLight}</div><div class="sk-diagram-dark">${svgDark}</div></div>`;
+    }
+  });
+
+  // 3. Sibling-aware ==answer== or ==answer::hint== cloze transformation.
+  // Handles inlineCode, inlineMath, strong, and emphasis nested inside ==...== cleanly.
+  visit(tree as never, (node: MdastNode) => {
+    if (!node.children || node.type === 'code' || node.type === 'math') return;
+    const hasClozeMarker = node.children.some(
+      (c) => c.type === 'text' && c.value && c.value.includes('=='),
+    );
+    if (!hasClozeMarker) return;
+
+    // Flatten text nodes into atomic pieces split on '==' markers while keeping sibling inline nodes intact
+    type Piece = { kind: 'marker' } | { kind: 'node'; node: MdastNode };
+    const pieces: Piece[] = [];
+    for (const child of node.children) {
+      if (child.type === 'text' && child.value && child.value.includes('==')) {
+        const segs = child.value.split('==');
+        for (let i = 0; i < segs.length; i++) {
+          if (segs[i].length > 0) {
+            pieces.push({ kind: 'node', node: { type: 'text', value: segs[i] } });
+          }
+          if (i < segs.length - 1) {
+            pieces.push({ kind: 'marker' });
+          }
+        }
+      } else {
+        pieces.push({ kind: 'node', node: child });
+      }
+    }
+
+    const fullParagraphPlain = extractPlainText(node.children);
+    const nextChildren: MdastNode[] = [];
+    let i = 0;
+
+    while (i < pieces.length) {
+      const p = pieces[i];
+      if (p.kind === 'node') {
+        nextChildren.push(p.node);
+        i++;
+        continue;
+      }
+
+      // Found opening '=='; locate matching closing '=='
+      let closeIdx = -1;
+      for (let j = i + 1; j < pieces.length; j++) {
+        if (pieces[j].kind === 'marker') {
+          closeIdx = j;
+          break;
+        }
+      }
+
+      if (closeIdx === -1 || closeIdx === i + 1) {
+        // Unmatched or empty marker -> preserve literal '=='
+        nextChildren.push({ type: 'text', value: '==' });
+        i++;
+        continue;
+      }
+
+      const innerNodes: MdastNode[] = [];
+      for (let j = i + 1; j < closeIdx; j++) {
+        const inner = pieces[j];
+        if (inner.kind === 'node') innerNodes.push(inner.node);
+      }
+
+      // Extract optional ::hint from the trailing text node inside ==...==
+      let hint: string | undefined;
+      const lastInner = innerNodes[innerNodes.length - 1];
+      if (lastInner && lastInner.type === 'text' && lastInner.value) {
+        const hintIdx = lastInner.value.lastIndexOf('::');
+        if (hintIdx >= 0) {
+          hint = lastInner.value.slice(hintIdx + 2).trim() || undefined;
+          const beforeHint = lastInner.value.slice(0, hintIdx);
+          if (beforeHint.length > 0) {
+            innerNodes[innerNodes.length - 1] = { type: 'text', value: beforeHint };
+          } else {
+            innerNodes.pop();
+          }
+        }
+      }
+
+      const plainAnswer = extractPlainText(innerNodes);
+      const clozeId = `${ctx.prefix}-c${++ctx.clozeCounter.value}`;
+
+      // Build clean context snippet around the answer
+      let contextSnippet = fullParagraphPlain;
+      if (plainAnswer && fullParagraphPlain.includes(plainAnswer)) {
+        const pos = fullParagraphPlain.indexOf(plainAnswer);
+        const start = Math.max(0, pos - 48);
+        const end = Math.min(fullParagraphPlain.length, pos + plainAnswer.length + 48);
+        const prefixEllipsis = start > 0 ? '…' : '';
+        const suffixEllipsis = end < fullParagraphPlain.length ? '…' : '';
+        contextSnippet =
+          prefixEllipsis +
+          fullParagraphPlain.slice(start, pos) +
+          ' [ ___ ] ' +
+          fullParagraphPlain.slice(pos + plainAnswer.length, end) +
+          suffixEllipsis;
+      } else {
+        contextSnippet = fullParagraphPlain.slice(0, 120);
+      }
+
+      ctx.clozeItems.push({
+        id: clozeId,
+        answer: plainAnswer,
+        hint,
+        lang: ctx.lang,
+        contextSnippet: contextSnippet.trim(),
+      });
+
+      const hProps: Record<string, string | string[]> = {
+        role: 'button',
+        tabIndex: '0',
+        className: ['sk-cloze'],
+        'data-cloze-id': clozeId,
+        'data-answer': plainAnswer,
+      };
+      if (hint) hProps['data-hint'] = hint;
+
+      nextChildren.push({
+        type: 'clozeNode',
+        children: innerNodes,
+        data: {
+          hName: 'span',
+          hProperties: hProps,
+        },
+      });
+
+      i = closeIdx + 1;
+    }
+
+    node.children = nextChildren;
+  });
+}
+
+const MULTILINE_LATEX_RE =
+  /\\\\|\\begin\{(?:aligned|align\*?|gathered|gather\*?|split|cases|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix)\}/;
+
+function renderMathNodesWithRootKatex(tree: MdastNode, insideCloze = false): void {
+  const inCloze = insideCloze || tree.type === 'clozeNode';
+
+  if (tree.type === 'math') {
+    const rendered = katex.renderToString(tree.value || '', {
+      displayMode: true,
+      throwOnError: false,
+      strict: false,
+    });
+    tree.type = 'html';
+    tree.value = `<div class="sk-math-block">${rendered}</div>`;
+    delete tree.children;
+    delete tree.data;
+    return;
+  }
+
+  if (tree.type === 'inlineMath') {
+    const raw = tree.value || '';
+    const isDoubleDollar = Boolean(tree.data?.isDoubleDollar);
+    const shouldPromoteToBlock = !inCloze && (isDoubleDollar || MULTILINE_LATEX_RE.test(raw));
+    const rendered = katex.renderToString(raw, {
+      displayMode: shouldPromoteToBlock,
+      throwOnError: false,
+      strict: false,
+    });
+    tree.type = 'html';
+    tree.value = shouldPromoteToBlock
+      ? `<span class="sk-math-block sk-math-inline-promoted">${rendered}</span>`
+      : rendered;
+    delete tree.children;
+    delete tree.data;
+    return;
+  }
+
+  if (tree.children) {
+    for (const child of tree.children) {
+      renderMathNodesWithRootKatex(child, inCloze);
+    }
+  }
+}
+
+function parseMarkdownAst(rawMarkdown: string): MdastNode {
+  const tree = mdParser.parse(rawMarkdown) as unknown as MdastNode;
+  visit(tree as never, 'inlineMath', (node: MdastNode) => {
+    const start = node.position?.start?.offset;
+    if (typeof start === 'number' && rawMarkdown.slice(start, start + 2) === '$$') {
+      node.data = { ...(node.data ?? {}), isDoubleDollar: true };
+    }
+  });
+  return tree;
+}
+
+// Singleton compiler for MDAST -> HTML (Shiki dual-theme; KaTeX rendered directly with root katex@0.19)
+let htmlProcessorPromise: Promise<{
+  run: (tree: MdastNode) => Promise<MdastNode>;
+  stringify: (tree: MdastNode) => string;
+}> | null = null;
+
+function getHtmlProcessor() {
+  if (!htmlProcessorPromise) {
+    const proc = unified()
+      .use(remarkRehype, { allowDangerousHtml: true })
+      .use(rehypeShiki, {
+        themes: {
+          light: 'github-light',
+          dark: 'github-dark-dimmed',
+        },
+        defaultColor: false,
+      })
+      .use(rehypeStringify, { allowDangerousHtml: true });
+
+    htmlProcessorPromise = Promise.resolve(proc as unknown as {
+      run: (tree: MdastNode) => Promise<MdastNode>;
+      stringify: (tree: MdastNode) => string;
+    });
+  }
+  return htmlProcessorPromise;
+}
+
+const mdParser = unified()
+  .use(remarkParse)
+  .use(remarkFrontmatter, ['yaml'])
+  .use(remarkGfm)
+  .use(remarkMath)
+  .use(remarkDirective);
+
+function cloneNode<T>(node: T): T {
+  return JSON.parse(JSON.stringify(node));
+}
+
+async function renderNodesToHtml(
+  nodes: MdastNode[],
+  ctx: InlineTransformContext,
+): Promise<string> {
+  if (nodes.length === 0) return '';
+  const root: MdastNode = { type: 'root', children: cloneNode(nodes) };
+  await resolveInlineImages(root, ctx.assetBaseDir);
+  transformInlineFeatures(root, ctx);
+  renderMathNodesWithRootKatex(root);
+  const proc = await getHtmlProcessor();
+  const hast = await proc.run(root);
+  return proc.stringify(hast);
+}
+
+interface BilingualUnit {
+  kind: 'list-item' | 'block';
+  ordered?: boolean;
+  index?: number;
+  nodes: MdastNode[];
+}
+
+function flattenToBilingualUnits(nodes: MdastNode[]): BilingualUnit[] {
+  const units: BilingualUnit[] = [];
+  for (const node of nodes) {
+    if (node.type === 'list' && node.children && node.children.length > 0) {
+      const ordered = Boolean(node.ordered);
+      const start =
+        typeof (node as { start?: number }).start === 'number'
+          ? (node as { start?: number }).start!
+          : 1;
+      node.children.forEach((item, idx) => {
+        units.push({
+          kind: 'list-item',
+          ordered,
+          index: start + idx,
+          nodes: item.children || [],
+        });
+      });
+    } else {
+      units.push({
+        kind: 'block',
+        nodes: [node],
+      });
+    }
+  }
+  return units;
+}
+
+async function compileBilingualSplitRows(
+  enNodes: MdastNode[],
+  zhNodes: MdastNode[],
+  prefix: string,
+  assetBaseDir?: string,
+): Promise<CompiledBilingualRow[] | undefined> {
+  if (enNodes.length === 0 || zhNodes.length === 0) return undefined;
+
+  const renderUnit = async (
+    nodes: MdastNode[],
+    lang: 'en' | 'zh',
+    rowIdx: number,
+  ): Promise<string> => {
+    if (nodes.length === 0) return '';
+    return renderNodesToHtml(nodes, {
+      prefix: `${prefix}-split-${lang}-${rowIdx}`,
+      lang,
+      clozeItems: [],
+      clozeCounter: { value: 0 },
+      assetBaseDir,
+    });
+  };
+
+  const pairs: Array<{
+    kind: 'list-item' | 'block';
+    ordered?: boolean;
+    index?: number;
+    en: MdastNode[];
+    zh: MdastNode[];
+  }> = [];
+
+  if (enNodes.length === zhNodes.length) {
+    for (let i = 0; i < enNodes.length; i++) {
+      const enN = enNodes[i];
+      const zhN = zhNodes[i];
+      if (enN.type === 'list' && zhN.type === 'list') {
+        const enItems = enN.children || [];
+        const zhItems = zhN.children || [];
+        const ordered = Boolean(enN.ordered || zhN.ordered);
+        const start =
+          typeof (enN as { start?: number }).start === 'number'
+            ? (enN as { start?: number }).start!
+            : 1;
+        const maxLen = Math.max(enItems.length, zhItems.length);
+        for (let j = 0; j < maxLen; j++) {
+          pairs.push({
+            kind: 'list-item',
+            ordered,
+            index: start + j,
+            en: enItems[j]?.children || [],
+            zh: zhItems[j]?.children || [],
+          });
+        }
+      } else {
+        pairs.push({ kind: 'block', en: [enN], zh: [zhN] });
+      }
+    }
+  } else {
+    const enUnits = flattenToBilingualUnits(enNodes);
+    const zhUnits = flattenToBilingualUnits(zhNodes);
+    if (enUnits.length === zhUnits.length) {
+      for (let i = 0; i < enUnits.length; i++) {
+        const eu = enUnits[i];
+        const zu = zhUnits[i];
+        const isList = eu.kind === 'list-item' || zu.kind === 'list-item';
+        pairs.push({
+          kind: isList ? 'list-item' : 'block',
+          ordered: eu.ordered ?? zu.ordered,
+          index: eu.index ?? zu.index,
+          en: eu.nodes,
+          zh: zu.nodes,
+        });
+      }
+    } else {
+      // Fallback: if both have exactly one list with matching item count, align prefix + list + suffix
+      const enListIdx = enNodes.findIndex((n) => n.type === 'list');
+      const zhListIdx = zhNodes.findIndex((n) => n.type === 'list');
+      if (
+        enListIdx >= 0 &&
+        zhListIdx >= 0 &&
+        enNodes.filter((n) => n.type === 'list').length === 1 &&
+        zhNodes.filter((n) => n.type === 'list').length === 1
+      ) {
+        const enBefore = enNodes.slice(0, enListIdx);
+        const zhBefore = zhNodes.slice(0, zhListIdx);
+        if (enBefore.length > 0 || zhBefore.length > 0) {
+          pairs.push({ kind: 'block', en: enBefore, zh: zhBefore });
+        }
+        const enItems = enNodes[enListIdx].children || [];
+        const zhItems = zhNodes[zhListIdx].children || [];
+        const ordered = Boolean(enNodes[enListIdx].ordered || zhNodes[zhListIdx].ordered);
+        const maxLen = Math.max(enItems.length, zhItems.length);
+        for (let j = 0; j < maxLen; j++) {
+          pairs.push({
+            kind: 'list-item',
+            ordered,
+            index: j + 1,
+            en: enItems[j]?.children || [],
+            zh: zhItems[j]?.children || [],
+          });
+        }
+        const enAfter = enNodes.slice(enListIdx + 1);
+        const zhAfter = zhNodes.slice(zhListIdx + 1);
+        if (enAfter.length > 0 || zhAfter.length > 0) {
+          pairs.push({ kind: 'block', en: enAfter, zh: zhAfter });
+        }
+      } else {
+        return undefined;
+      }
+    }
+  }
+
+  if (pairs.length === 0) return undefined;
+
+  const rows: CompiledBilingualRow[] = [];
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    const enHtml = await renderUnit(p.en, 'en', i);
+    const zhHtml = await renderUnit(p.zh, 'zh', i);
+    rows.push({
+      kind: p.kind,
+      ordered: p.ordered,
+      index: p.index,
+      enHtml,
+      zhHtml,
+    });
+  }
+  return rows;
+}
+
+export async function renderMarkdownFragment(
+  markdown: string,
+  prefix = 'frag',
+  assetBaseDir?: string,
+): Promise<{ html: string; plainText: string; clozeItems: ClozeItem[] }> {
+  const tree = parseMarkdownAst(markdown);
+  const children = (tree.children || []).filter((n) => n.type !== 'yaml');
+  const clozeItems: ClozeItem[] = [];
+  const ctx: InlineTransformContext = {
+    prefix,
+    lang: 'neutral',
+    clozeItems,
+    clozeCounter: { value: 0 },
+    assetBaseDir,
+  };
+  const html = await renderNodesToHtml(children, ctx);
+  const plainText = extractPlainText(children);
+  return { html, plainText, clozeItems };
+}
+
+function parseListAttr(val?: string | null): string[] {
+  if (!val) return [];
+  return val
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function extractDirectiveLabel(node: MdastNode): { label?: string; contentChildren: MdastNode[] } {
+  const children = node.children || [];
+  if (
+    children.length > 0 &&
+    children[0].type === 'paragraph' &&
+    children[0].data &&
+    (children[0].data as { directiveLabel?: boolean }).directiveLabel
+  ) {
+    return {
+      label: extractPlainText(children[0]),
+      contentChildren: children.slice(1),
+    };
+  }
+  return { contentChildren: children };
+}
+
+export async function compileModuleMarkdown(
+  rawMarkdown: string,
+  courseId: string,
+  filePath: string,
+  assetBaseDir?: string,
+): Promise<CompiledModule> {
+  const resolvedBaseDir = assetBaseDir ?? path.resolve(path.dirname(filePath), '..');
+  const tree = parseMarkdownAst(rawMarkdown);
+  const children = tree.children || [];
+
+  const yamlNode = children.find((n) => n.type === 'yaml');
+  if (!yamlNode || !yamlNode.value) {
+    throw new Error(`Module ${filePath} is missing YAML frontmatter.`);
+  }
+  const parsedFrontmatter = YAML.parse(yamlNode.value);
+  const meta = ModuleFrontmatterSchema.parse(parsedFrontmatter);
+
+  const blocks: CompiledBlock[] = [];
+  const toc: TocItem[] = [];
+  const conceptIds: string[] = [];
+  const usedIds = new Set<string>();
+  let blockCounter = 0;
+
+  let proseBuffer: MdastNode[] = [];
+  const flushProse = async () => {
+    if (proseBuffer.length === 0) return;
+    const nodes = proseBuffer;
+    proseBuffer = [];
+    const blockId = `${meta.id}-prose-${++blockCounter}`;
+    const clozeItems: ClozeItem[] = [];
+    const html = await renderNodesToHtml(nodes, {
+      prefix: blockId,
+      lang: 'neutral',
+      clozeItems,
+      clozeCounter: { value: 0 },
+      assetBaseDir: resolvedBaseDir,
+    });
+    const plainText = extractPlainText(nodes);
+    if (html.trim()) {
+      const proseBlock: CompiledProseBlock = {
+        type: 'prose',
+        id: blockId,
+        html,
+        plainText,
+      };
+      blocks.push(proseBlock);
+    }
+  };
+
+  for (const node of children) {
+    if (node.type === 'yaml') continue;
+
+    // Headings
+    if (node.type === 'heading' && (node.depth === 2 || node.depth === 3)) {
+      await flushProse();
+      const text = extractPlainText(node);
+      const id = slugify(text, usedIds);
+      blocks.push({
+        type: 'heading',
+        level: node.depth,
+        id,
+        text,
+      });
+      toc.push({ id, level: node.depth, text });
+      continue;
+    }
+
+    // Standalone Mermaid diagram
+    if (node.type === 'code' && node.lang === 'mermaid' && node.value) {
+      await flushProse();
+      const id = `${meta.id}-diagram-${++blockCounter}`;
+      const captionMatch = node.meta?.match(/caption="([^"]+)"/);
+      const { svgLight, svgDark } = renderMermaidDual(node.value);
+      const diagramBlock: CompiledDiagramBlock = {
+        type: 'diagram',
+        id,
+        caption: captionMatch?.[1],
+        sourceCode: node.value.trim(),
+        svgLight,
+        svgDark,
+      };
+      blocks.push(diagramBlock);
+      continue;
+    }
+
+    // Container Directives (:::concept, :::example, :::compare, :::pitfall, :::bilingual, etc.)
+    if (node.type === 'containerDirective' && node.name) {
+      await flushProse();
+      const attrs = node.attributes || {};
+      const { label, contentChildren } = extractDirectiveLabel(node);
+
+      if (node.name === 'concept') {
+        const id = attrs.id || slugify(attrs.titleEn || label || `concept-${++blockCounter}`, usedIds);
+        usedIds.add(id);
+        conceptIds.push(id);
+        const titleEn = attrs.titleEn || label || id;
+        const titleZh = attrs.titleZh || titleEn;
+        const priority = (['core', 'important', 'background'].includes(attrs.priority || '')
+          ? attrs.priority
+          : 'core') as Priority;
+        const prereqs = parseListAttr(attrs.prereqs);
+        const sourceRef = attrs.src || undefined;
+        const reason = attrs.reason || undefined;
+
+        const enDir = contentChildren.find(
+          (c) => c.type === 'containerDirective' && c.name === 'en',
+        );
+        const zhDir = contentChildren.find(
+          (c) => c.type === 'containerDirective' && c.name === 'zh',
+        );
+
+        const enNodes = enDir ? enDir.children || [] : contentChildren;
+        const zhNodes = zhDir ? zhDir.children || [] : [];
+
+        const clozeItems: ClozeItem[] = [];
+        const clozeCounter = { value: 0 };
+        const enHtml = await renderNodesToHtml(enNodes, {
+          prefix: `${id}-en`,
+          lang: 'en',
+          clozeItems,
+          clozeCounter,
+          assetBaseDir: resolvedBaseDir,
+        });
+        const zhHtml = await renderNodesToHtml(zhNodes, {
+          prefix: `${id}-zh`,
+          lang: 'zh',
+          clozeItems,
+          clozeCounter,
+          assetBaseDir: resolvedBaseDir,
+        });
+        const splitRows = await compileBilingualSplitRows(
+          enNodes,
+          zhNodes,
+          id,
+          resolvedBaseDir,
+        );
+
+        const conceptBlock: CompiledConceptBlock = {
+          type: 'concept',
+          id,
+          moduleId: meta.id,
+          titleEn,
+          titleZh,
+          priority,
+          reason,
+          prereqs,
+          sourceRef,
+          enHtml,
+          zhHtml,
+          splitRows,
+          plainTextEn: extractPlainText(enNodes),
+          plainTextZh: extractPlainText(zhNodes),
+          clozeItems,
+        };
+        blocks.push(conceptBlock);
+        toc.push({
+          id: `concept-${id}`,
+          level: 3,
+          text: `${titleEn} · ${titleZh}`,
+          conceptId: id,
+          priority,
+        });
+        continue;
+      }
+
+      if (node.name === 'bilingual') {
+        const id = attrs.id || `${meta.id}-bilingual-${++blockCounter}`;
+        const enDir = contentChildren.find(
+          (c) => c.type === 'containerDirective' && c.name === 'en',
+        );
+        const zhDir = contentChildren.find(
+          (c) => c.type === 'containerDirective' && c.name === 'zh',
+        );
+        const enNodes = enDir?.children || [];
+        const zhNodes = zhDir?.children || [];
+        const clozeItems: ClozeItem[] = [];
+        const clozeCounter = { value: 0 };
+        const enHtml = await renderNodesToHtml(enNodes, {
+          prefix: `${id}-en`,
+          lang: 'en',
+          clozeItems,
+          clozeCounter,
+          assetBaseDir: resolvedBaseDir,
+        });
+        const zhHtml = await renderNodesToHtml(zhNodes, {
+          prefix: `${id}-zh`,
+          lang: 'zh',
+          clozeItems,
+          clozeCounter,
+          assetBaseDir: resolvedBaseDir,
+        });
+        const splitRows = await compileBilingualSplitRows(
+          enNodes,
+          zhNodes,
+          id,
+          resolvedBaseDir,
+        );
+        const biBlock: CompiledBilingualBlock = {
+          type: 'bilingual',
+          id,
+          title: attrs.title || label,
+          enHtml,
+          zhHtml,
+          splitRows,
+          plainTextEn: extractPlainText(enNodes),
+          plainTextZh: extractPlainText(zhNodes),
+          clozeItems: clozeItems.length > 0 ? clozeItems : undefined,
+        };
+        blocks.push(biBlock);
+        continue;
+      }
+
+      if (node.name === 'example') {
+        const id = attrs.id || `${meta.id}-example-${++blockCounter}`;
+        const title = attrs.title || label || 'Worked Example';
+        const kind = (['worked', 'trace', 'derivation', 'case'].includes(attrs.kind || '')
+          ? attrs.kind
+          : 'worked') as CompiledExampleBlock['kind'];
+        const fade = attrs.fade !== 'false';
+        const exConceptIds = parseListAttr(attrs.concepts);
+
+        const listIdx = contentChildren.findIndex(
+          (c) => c.type === 'list' && c.ordered === true,
+        );
+        const steps: CompiledExampleStep[] = [];
+        let introHtml: string | undefined;
+        let bodyHtml: string | undefined;
+
+        if (listIdx >= 0) {
+          const beforeNodes = contentChildren.slice(0, listIdx);
+          if (beforeNodes.length > 0) {
+            introHtml = await renderNodesToHtml(beforeNodes, {
+              prefix: `${id}-intro`,
+              lang: 'neutral',
+              clozeItems: [],
+              clozeCounter: { value: 0 },
+              assetBaseDir: resolvedBaseDir,
+            });
+          }
+          const listNode = contentChildren[listIdx];
+          let stepIdx = 0;
+          for (const item of listNode.children || []) {
+            stepIdx++;
+            const itemChildren = item.children || [];
+            let stepLabel = `Step ${stepIdx}`;
+            if (
+              itemChildren[0]?.type === 'paragraph' &&
+              itemChildren[0].children?.[0]?.type === 'strong'
+            ) {
+              stepLabel = extractPlainText(itemChildren[0].children[0]);
+            }
+            const stepHtml = await renderNodesToHtml(itemChildren, {
+              prefix: `${id}-s${stepIdx}`,
+              lang: 'neutral',
+              clozeItems: [],
+              clozeCounter: { value: 0 },
+              assetBaseDir: resolvedBaseDir,
+            });
+            steps.push({ index: stepIdx, label: stepLabel, bodyHtml: stepHtml });
+          }
+          const afterNodes = contentChildren.slice(listIdx + 1);
+          if (afterNodes.length > 0) {
+            bodyHtml = await renderNodesToHtml(afterNodes, {
+              prefix: `${id}-after`,
+              lang: 'neutral',
+              clozeItems: [],
+              clozeCounter: { value: 0 },
+              assetBaseDir: resolvedBaseDir,
+            });
+          }
+        } else {
+          bodyHtml = await renderNodesToHtml(contentChildren, {
+            prefix: `${id}-body`,
+            lang: 'neutral',
+            clozeItems: [],
+            clozeCounter: { value: 0 },
+            assetBaseDir: resolvedBaseDir,
+          });
+        }
+
+        const exampleBlock: CompiledExampleBlock = {
+          type: 'example',
+          id,
+          title,
+          kind,
+          fade,
+          conceptIds: exConceptIds,
+          introHtml,
+          steps,
+          bodyHtml,
+        };
+        blocks.push(exampleBlock);
+        continue;
+      }
+
+      if (node.name === 'compare') {
+        const id = attrs.id || `${meta.id}-compare-${++blockCounter}`;
+        const title = attrs.title || label || 'Concept Comparison';
+        const cmpConceptIds = parseListAttr(attrs.concepts);
+        const tableNode = contentChildren.find((c) => c.type === 'table');
+        if (!tableNode || !tableNode.children || tableNode.children.length < 2) {
+          throw new Error(`Directive :::compare "${title}" in ${filePath} must contain a Markdown table.`);
+        }
+        const [headerRow, ...bodyRows] = tableNode.children;
+        const headers = (headerRow.children || []).map((cell) => extractPlainText(cell));
+        const rows: CompiledCompareRow[] = [];
+
+        for (let rIdx = 0; rIdx < bodyRows.length; rIdx++) {
+          const cells = bodyRows[rIdx].children || [];
+          const rawDim = extractPlainText(cells[0] || { type: 'text', value: '' });
+          const isKeyDiff = rawDim.startsWith('[!]') || rawDim.startsWith('!');
+          const dimension = rawDim.replace(/^\[!\]\s*|^!\s*/, '');
+          const cellsHtml: string[] = [];
+          for (let cIdx = 1; cIdx < cells.length; cIdx++) {
+            const cellHtml = await renderNodesToHtml(cells[cIdx].children || [], {
+              prefix: `${id}-r${rIdx}c${cIdx}`,
+              lang: 'neutral',
+              clozeItems: [],
+              clozeCounter: { value: 0 },
+              assetBaseDir: resolvedBaseDir,
+            });
+            cellsHtml.push(cellHtml);
+          }
+          rows.push({ dimension, cellsHtml, isKeyDiff });
+        }
+
+        const compareBlock: CompiledCompareBlock = {
+          type: 'compare',
+          id,
+          title,
+          conceptIds: cmpConceptIds,
+          headers,
+          rows,
+        };
+        blocks.push(compareBlock);
+        continue;
+      }
+
+      if (['pitfall', 'intuition', 'note', 'proof', 'condition'].includes(node.name)) {
+        const id = attrs.id || `${meta.id}-${node.name}-${++blockCounter}`;
+        const variant = node.name as CompiledCalloutBlock['variant'];
+        const defaultTitles: Record<CompiledCalloutBlock['variant'], string> = {
+          pitfall: '易错警示 · Common Pitfall',
+          intuition: '直觉类比 · Intuition',
+          note: '补充说明 · Note',
+          proof: '推导与证明 · Derivation / Proof',
+          condition: '适用边界与前提 · Necessary Conditions',
+        };
+        const title = attrs.title || label || defaultTitles[variant];
+        const collapsible = variant === 'proof' || attrs.collapsible === 'true';
+        const bodyHtml = await renderNodesToHtml(contentChildren, {
+          prefix: `${id}-callout`,
+          lang: 'neutral',
+          clozeItems: [],
+          clozeCounter: { value: 0 },
+          assetBaseDir: resolvedBaseDir,
+        });
+        const calloutBlock: CompiledCalloutBlock = {
+          type: 'callout',
+          id,
+          variant,
+          title,
+          collapsible,
+          bodyHtml,
+        };
+        blocks.push(calloutBlock);
+        continue;
+      }
+    }
+
+    proseBuffer.push(node);
+  }
+
+  await flushProse();
+
+  return {
+    meta,
+    courseId,
+    blocks,
+    toc,
+    conceptIds,
+  };
+}

@@ -1,0 +1,1073 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  CompiledCourse,
+  CompiledQuestion,
+  LanguageMode,
+  MasteryStatus,
+  ReadingMode,
+} from '@schema/index';
+import { parseSvgDimensions } from '@/components/study/DiagramViewport';
+import {
+  deleteExamDraft,
+  loadAllProgress,
+  loadExamDraftsSync,
+  loadReadingPositionsSync,
+  requestDurableBrowserStorage,
+  saveExamDraftSyncAndAsync,
+  saveReadingPositionSyncAndAsync,
+  upsertConceptProgress,
+  upsertExamAttempt,
+  upsertFsrsCard,
+  upsertWrongItem,
+  type ConceptProgressRecord,
+  type ExamAttemptRecord,
+  type ExamDraftRecord,
+  type ReadingPositionRecord,
+  type StoredFsrsCard,
+  type WrongItemRecord,
+} from './db';
+import {
+  applyFsrsGrade,
+  createInitialFsrsCard,
+  deserializeCard,
+  serializeCard,
+  type ReviewGradeKey,
+} from './fsrs';
+import { BilingualSearchEngine } from './search';
+import { syncToBoundFile } from './sync';
+
+export type AppRoute =
+  | { view: 'dashboard' }
+  | { view: 'module'; moduleId: string; anchor?: string }
+  | {
+      view: 'exam';
+      examId: string;
+      questionId?: string;
+      customTitle?: string;
+      customQuestions?: CompiledQuestion[];
+    }
+  | { view: 'flashcards' }
+  | { view: 'errors' }
+  | { view: 'graph' };
+
+export type ThemeMode = 'light' | 'dark';
+export type FontPreset = 'sans' | 'serif';
+export type CramPriorityFilter = 'all' | 'core' | 'core_important';
+export type MasteryFilter = 'all' | 'weak' | MasteryStatus;
+export type InspectorDockMode = 'top' | 'left' | 'fullscreen';
+
+export type MediaInspectorItem =
+  | {
+      id?: string;
+      kind: 'image';
+      src: string;
+      alt?: string;
+      title?: string;
+      aspectRatio?: number;
+    }
+  | {
+      id?: string;
+      kind: 'mermaid';
+      svgLight?: string;
+      svgDark?: string;
+      title?: string;
+      aspectRatio?: number;
+    };
+
+function resolveSmartInspectorDock(item: MediaInspectorItem): 'top' | 'left' {
+  if (typeof window !== 'undefined' && window.innerWidth < 1280) {
+    return 'top';
+  }
+  let ratio = item.aspectRatio;
+  if (ratio === undefined && item.kind === 'mermaid') {
+    const dims = parseSvgDimensions(item.svgLight || item.svgDark);
+    if (dims.height > 0) ratio = dims.width / dims.height;
+  }
+  if (typeof ratio === 'number' && Number.isFinite(ratio) && ratio < 1.25) {
+    return 'left';
+  }
+  return 'top';
+}
+
+interface StudyPrefs {
+  theme: ThemeMode;
+  fontPreset: FontPreset;
+  readingMode: ReadingMode;
+  languageMode: LanguageMode;
+  clozeEnabled: boolean;
+  headerPinned: boolean;
+  focusMode: boolean;
+  lastModuleByCourse?: Record<string, string>;
+}
+
+const PREFS_KEY = 'scholarkit:prefs:v1';
+const SESSION_KEY = 'scholarkit:session:v1';
+
+interface PersistedSessionState {
+  courseId: string;
+  route:
+    | { view: 'dashboard' }
+    | { view: 'module'; moduleId: string }
+    | { view: 'exam'; examId: string }
+    | { view: 'flashcards' }
+    | { view: 'errors' }
+    | { view: 'graph' };
+  updatedAt: string;
+}
+
+function routeToHash(route: AppRoute): string | null {
+  switch (route.view) {
+    case 'dashboard':
+      return '#/dashboard';
+    case 'module':
+      return `#/module/${encodeURIComponent(route.moduleId)}`;
+    case 'exam':
+      if (route.customQuestions) return null;
+      return `#/exam/${encodeURIComponent(route.examId)}`;
+    case 'flashcards':
+      return '#/flashcards';
+    case 'errors':
+      return '#/errors';
+    case 'graph':
+      return '#/graph';
+  }
+}
+
+function parseHashRoute(course: CompiledCourse): AppRoute | null {
+  try {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#/')) return null;
+    const parts = hash.slice(2).split('/').map((s) => decodeURIComponent(s));
+    const view = parts[0];
+    if (view === 'dashboard') return { view: 'dashboard' };
+    if (view === 'flashcards') return { view: 'flashcards' };
+    if (view === 'errors') return { view: 'errors' };
+    if (view === 'graph') return { view: 'graph' };
+    if (view === 'module' && parts[1] && course.modules.some((m) => m.meta.id === parts[1])) {
+      return { view: 'module', moduleId: parts[1] };
+    }
+    if (view === 'exam' && parts[1] && course.exams.some((e) => e.id === parts[1])) {
+      return { view: 'exam', examId: parts[1] };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function validateRouteForCourse(
+  course: CompiledCourse,
+  candidate: PersistedSessionState['route'],
+): AppRoute | null {
+  if (candidate.view === 'module') {
+    return course.modules.some((m) => m.meta.id === candidate.moduleId)
+      ? { view: 'module', moduleId: candidate.moduleId }
+      : null;
+  }
+  if (candidate.view === 'exam') {
+    return course.exams.some((e) => e.id === candidate.examId)
+      ? { view: 'exam', examId: candidate.examId }
+      : null;
+  }
+  return candidate;
+}
+
+function resolveInitialSession(
+  courses: CompiledCourse[],
+  fallbackRoute: AppRoute,
+  isPortable: boolean,
+): { courseId: string; route: AppRoute } {
+  const defaultCourse = courses[0];
+  // Respect explicit single-module / single-exam portable slices first
+  if (isPortable && fallbackRoute.view !== 'dashboard') {
+    return { courseId: defaultCourse.meta.id, route: fallbackRoute };
+  }
+
+  let savedSession: PersistedSessionState | null = null;
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw) savedSession = JSON.parse(raw) as PersistedSessionState;
+  } catch {
+    savedSession = null;
+  }
+
+  const matchedCourse =
+    (savedSession && courses.find((c) => c.meta.id === savedSession.courseId)) || defaultCourse;
+
+  // Prefer explicit URL hash (supports refresh & bookmarked subdomain views)
+  const hashRoute = parseHashRoute(matchedCourse);
+  if (hashRoute) {
+    return { courseId: matchedCourse.meta.id, route: hashRoute };
+  }
+
+  // Otherwise restore last saved route on this device
+  if (savedSession?.route) {
+    const valid = validateRouteForCourse(matchedCourse, savedSession.route);
+    if (valid) {
+      return { courseId: matchedCourse.meta.id, route: valid };
+    }
+  }
+
+  return { courseId: matchedCourse.meta.id, route: fallbackRoute };
+}
+
+function loadInitialPrefs(defaultLang: LanguageMode): StudyPrefs {
+  const defaults: StudyPrefs = {
+    theme: 'light',
+    fontPreset: 'sans',
+    readingMode: 'study',
+    languageMode: defaultLang,
+    clozeEnabled: false,
+    headerPinned: false,
+    focusMode: false,
+    lastModuleByCourse: {},
+  };
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<StudyPrefs>;
+    // Backward compatibility: if old saved state had readingMode === 'cloze', convert cleanly
+    const migratedCloze =
+      typeof parsed.clozeEnabled === 'boolean'
+        ? parsed.clozeEnabled
+        : parsed.readingMode === 'cloze';
+    const migratedMode: ReadingMode =
+      parsed.readingMode === 'cram' ? 'cram' : 'study';
+    return {
+      ...defaults,
+      ...parsed,
+      readingMode: migratedMode,
+      clozeEnabled: migratedCloze,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function buildSeedFsrsCards(course: CompiledCourse): StoredFsrsCard[] {
+  const now = new Date();
+  const cards: StoredFsrsCard[] = [];
+
+  for (const [cid, rec] of Object.entries(course.concepts)) {
+    const c = rec.concept;
+    const initCard = createInitialFsrsCard(now);
+    const id = `${course.meta.id}:concept:${cid}`;
+    cards.push({
+      id,
+      courseId: course.meta.id,
+      cardType: 'concept',
+      refId: cid,
+      conceptId: cid,
+      moduleId: c.moduleId,
+      moduleIds: [c.moduleId],
+      title: `${c.titleEn} · ${c.titleZh}`,
+      frontHtml: `<p><strong>请回忆核心定义、必要条件与机制：</strong></p><p class="text-lg font-semibold">${c.titleEn}</p><p class="text-sm text-muted-foreground">${c.titleZh}${c.reason ? ` — ${c.reason}` : ''}</p>`,
+      backHtml: `${c.enHtml}<hr class="my-3 border-border" />${c.zhHtml}`,
+      dueAt: initCard.due.getTime(),
+      reps: 0,
+      lapses: 0,
+      cardJson: serializeCard(initCard),
+      updatedAt: now.toISOString(),
+    });
+
+    // Also seed concise English cloze cards (max 2 per concept to keep queue focused)
+    const enClozes = c.clozeItems.filter((item) => item.lang === 'en').slice(0, 2);
+    for (const item of enClozes) {
+      const clozeCard = createInitialFsrsCard(now);
+      cards.push({
+        id: `${course.meta.id}:cloze:${item.id}`,
+        courseId: course.meta.id,
+        cardType: 'cloze',
+        refId: item.id,
+        conceptId: cid,
+        moduleId: c.moduleId,
+        moduleIds: [c.moduleId],
+        title: `${c.titleEn} · 挖空回忆`,
+        frontHtml: `<p class="text-xs uppercase tracking-wide text-muted-foreground">${c.titleEn} (${c.titleZh})</p><p class="mt-2 text-base">${item.contextSnippet}</p>${item.hint ? `<p class="mt-2 text-xs text-primary">提示：${item.hint}</p>` : ''}`,
+        backHtml: `<p class="text-base font-semibold text-sem-ok">${item.answer}</p><div class="mt-3 text-sm">${c.enHtml}</div>`,
+        dueAt: clozeCard.due.getTime(),
+        reps: 0,
+        lapses: 0,
+        cardJson: serializeCard(clozeCard),
+        updatedAt: now.toISOString(),
+      });
+    }
+  }
+
+  return cards;
+}
+
+interface StudyContextValue {
+  isPortable: boolean;
+  courses: CompiledCourse[];
+  activeCourse: CompiledCourse;
+  selectCourse: (courseId: string) => void;
+  route: AppRoute;
+  navigate: (next: AppRoute) => void;
+
+  theme: ThemeMode;
+  toggleTheme: () => void;
+  fontPreset: FontPreset;
+  setFontPreset: (preset: FontPreset) => void;
+  readingMode: ReadingMode;
+  setReadingMode: (mode: ReadingMode) => void;
+  languageMode: LanguageMode;
+  setLanguageMode: (mode: LanguageMode) => void;
+  clozeEnabled: boolean;
+  setClozeEnabled: (enabled: boolean) => void;
+  toggleClozeEnabled: () => void;
+  clozeRevealSignal: number;
+  clozeHideSignal: number;
+  triggerRevealAllCloze: () => void;
+  triggerHideAllCloze: () => void;
+  headerPinned: boolean;
+  toggleHeaderPinned: () => void;
+  focusMode: boolean;
+  toggleFocusMode: () => void;
+
+  cramPriorityFilter: CramPriorityFilter;
+  setCramPriorityFilter: (filter: CramPriorityFilter) => void;
+  masteryFilter: MasteryFilter;
+  setMasteryFilter: (filter: MasteryFilter) => void;
+  matchesMasteryFilter: (conceptId: string, filter?: MasteryFilter) => boolean;
+  lastVisitedModuleId: string | null;
+
+  conceptProgress: Record<string, ConceptProgressRecord>;
+  getConceptStatus: (conceptId: string) => MasteryStatus;
+  getConceptNote: (conceptId: string) => string;
+  setConceptMastery: (conceptId: string, status: MasteryStatus) => Promise<void>;
+  setConceptNote: (conceptId: string, note: string) => Promise<void>;
+
+  fsrsCards: StoredFsrsCard[];
+  dueFsrsCards: StoredFsrsCard[];
+  rateFsrsCard: (cardId: string, grade: ReviewGradeKey) => Promise<void>;
+
+  examAttempts: ExamAttemptRecord[];
+  saveExamAttempt: (attempt: ExamAttemptRecord) => Promise<void>;
+
+  examDrafts: Record<string, ExamDraftRecord>;
+  getExamDraft: (examId: string) => ExamDraftRecord | null;
+  saveExamDraftState: (draft: ExamDraftRecord) => void;
+  clearExamDraftState: (examId: string) => Promise<void>;
+
+  readingPositions: Record<string, ReadingPositionRecord>;
+  getModuleReadingPosition: (moduleId: string) => ReadingPositionRecord | null;
+  saveModuleReadingPosition: (
+    moduleId: string,
+    pos: { scrollY: number; scrollPct: number; anchorId?: string; anchorTitle?: string },
+  ) => void;
+  durableStorageGranted: boolean | null;
+
+  wrongItems: WrongItemRecord[];
+  recordQuestionOutcome: (
+    examId: string,
+    question: CompiledQuestion,
+    isWrong: boolean,
+    isLowConfidence: boolean,
+  ) => Promise<void>;
+  toggleWrongResolved: (wrongId: string, resolved: boolean) => Promise<void>;
+
+  drawerConceptId: string | null;
+  openConceptDrawer: (conceptId: string) => void;
+  closeConceptDrawer: () => void;
+
+  inspectedMedia: MediaInspectorItem | null;
+  inspectorDock: InspectorDockMode;
+  lastDockedMode: 'top' | 'left';
+  inspectorSessionId: number;
+  inspectorZoomRef: React.MutableRefObject<number | null>;
+  preSplitScrollYRef: React.MutableRefObject<number>;
+  preserveScrollOnCloseRef: React.MutableRefObject<boolean>;
+  openMediaInspector: (item: MediaInspectorItem) => void;
+  closeMediaInspector: (options?: { preserveScroll?: boolean }) => void;
+  setInspectorDock: (mode: InspectorDockMode) => void;
+  returnToDockedInspector: () => void;
+
+  commandOpen: boolean;
+  setCommandOpen: (open: boolean) => void;
+  searchEngine: BilingualSearchEngine;
+  reloadStorage: () => Promise<void>;
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+}
+
+const StudyContext = createContext<StudyContextValue | null>(null);
+
+export function StudyProvider({
+  courses,
+  initialRoute,
+  isPortable = false,
+  children,
+}: {
+  courses: CompiledCourse[];
+  initialRoute: AppRoute;
+  isPortable?: boolean;
+  children: React.ReactNode;
+}) {
+  const initialSession = useMemo(
+    () => resolveInitialSession(courses, initialRoute, isPortable),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [activeCourseId, setActiveCourseId] = useState(initialSession.courseId);
+  const activeCourse = useMemo(
+    () => courses.find((c) => c.meta.id === activeCourseId) ?? courses[0],
+    [courses, activeCourseId],
+  );
+
+  const [route, setRoute] = useState<AppRoute>(initialSession.route);
+  const [prefs, setPrefs] = useState<StudyPrefs>(() =>
+    loadInitialPrefs(activeCourse.meta.defaultLanguageMode),
+  );
+  const [cramPriorityFilter, setCramPriorityFilter] = useState<CramPriorityFilter>('all');
+  const [masteryFilter, setMasteryFilter] = useState<MasteryFilter>('all');
+  const [clozeRevealSignal, setClozeRevealSignal] = useState(0);
+  const [clozeHideSignal, setClozeHideSignal] = useState(0);
+
+  const [conceptProgressMap, setConceptProgressMap] = useState<
+    Record<string, ConceptProgressRecord>
+  >({});
+  const [allFsrsCards, setAllFsrsCards] = useState<StoredFsrsCard[]>([]);
+  const [allExamAttempts, setAllExamAttempts] = useState<ExamAttemptRecord[]>([]);
+  const [allWrongItems, setAllWrongItems] = useState<WrongItemRecord[]>([]);
+  const [allExamDrafts, setAllExamDrafts] = useState<Record<string, ExamDraftRecord>>(() =>
+    loadExamDraftsSync(),
+  );
+  const [allReadingPositions, setAllReadingPositions] = useState<
+    Record<string, ReadingPositionRecord>
+  >(() => loadReadingPositionsSync());
+  const [durableStorageGranted, setDurableStorageGranted] = useState<boolean | null>(null);
+
+  const [drawerConceptId, setDrawerConceptId] = useState<string | null>(null);
+  const [inspectedMedia, setInspectedMedia] = useState<MediaInspectorItem | null>(null);
+  const [inspectorDock, setInspectorDockState] = useState<InspectorDockMode>('top');
+  const [lastDockedMode, setLastDockedMode] = useState<'top' | 'left'>('top');
+  const [inspectorSessionId, setInspectorSessionId] = useState(0);
+  const userToggledDockRef = useRef(false);
+  const lastDockedModeRef = useRef<'top' | 'left'>('top');
+  const isDockedActiveRef = useRef(false);
+  const inspectorZoomRef = useRef<number | null>(null);
+  const preSplitScrollYRef = useRef(0);
+  const preserveScrollOnCloseRef = useRef(true);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  isDockedActiveRef.current = Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
+
+  const openMediaInspector = useCallback((item: MediaInspectorItem) => {
+    if (!isDockedActiveRef.current && typeof window !== 'undefined') {
+      preSplitScrollYRef.current = window.scrollY;
+    }
+    inspectorZoomRef.current = null;
+    setInspectorSessionId((n) => n + 1);
+    const targetDock: 'top' | 'left' = userToggledDockRef.current
+      ? lastDockedModeRef.current
+      : resolveSmartInspectorDock(item);
+    lastDockedModeRef.current = targetDock;
+    setLastDockedMode(targetDock);
+    setInspectorDockState(targetDock);
+    // Close any open concept sheet so it cannot obscure the newly opened split inspector
+    setDrawerConceptId(null);
+    setInspectedMedia(item);
+  }, []);
+
+  const closeMediaInspector = useCallback((options?: { preserveScroll?: boolean }) => {
+    preserveScrollOnCloseRef.current = options?.preserveScroll ?? true;
+    inspectorZoomRef.current = null;
+    setInspectedMedia(null);
+  }, []);
+
+  const setInspectorDock = useCallback((mode: InspectorDockMode) => {
+    if (mode === 'top' || mode === 'left') {
+      userToggledDockRef.current = true;
+      lastDockedModeRef.current = mode;
+      setLastDockedMode(mode);
+      if (!isDockedActiveRef.current && typeof window !== 'undefined') {
+        preSplitScrollYRef.current = window.scrollY;
+      }
+    }
+    setInspectorDockState(mode);
+  }, []);
+
+  const returnToDockedInspector = useCallback(() => {
+    if (!isDockedActiveRef.current && typeof window !== 'undefined') {
+      preSplitScrollYRef.current = window.scrollY;
+    }
+    setInspectorDockState(lastDockedModeRef.current);
+  }, []);
+
+  // Global Esc closes active non-blocking split inspector (if no modal dialog/drawer is above it)
+  useEffect(() => {
+    if (!inspectedMedia || inspectorDock === 'fullscreen') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      closeMediaInspector({ preserveScroll: true });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inspectedMedia, inspectorDock, closeMediaInspector]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(null), 2600);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
+
+  // Apply theme & font preset to documentElement
+  useEffect(() => {
+    const html = document.documentElement;
+    html.classList.toggle('dark', prefs.theme === 'dark');
+    html.setAttribute('data-font', prefs.fontPreset);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      // ignore
+    }
+  }, [prefs]);
+
+  // Global Cmd/Ctrl + K (search), '/' (quick search), and Alt+C (toggle all cloze)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+        return;
+      }
+      if (!isTyping && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setCommandOpen(true);
+        return;
+      }
+      if (!isTyping && e.altKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        setPrefs((p) => {
+          const next = !p.clozeEnabled;
+          showToast(next ? '已开启全页卡片挖空模式 (Alt+C)' : '已关闭全页挖空模式');
+          return { ...p, clozeEnabled: next };
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showToast]);
+
+  // Load persisted progress & merge with seeded FSRS cards
+  const reloadStorage = useCallback(async () => {
+    const snap = await loadAllProgress();
+    const map: Record<string, ConceptProgressRecord> = {};
+    for (const rec of snap.conceptProgress) {
+      map[rec.key] = rec;
+    }
+    setConceptProgressMap(map);
+
+    const existingCardMap = new Map<string, StoredFsrsCard>();
+    for (const card of snap.fsrsCards) {
+      existingCardMap.set(card.id, card);
+    }
+    for (const course of courses) {
+      for (const seeded of buildSeedFsrsCards(course)) {
+        if (!existingCardMap.has(seeded.id)) {
+          existingCardMap.set(seeded.id, seeded);
+        }
+      }
+    }
+    setAllFsrsCards(Array.from(existingCardMap.values()));
+    setAllExamAttempts(snap.examAttempts);
+    setAllWrongItems(snap.wrongItems);
+
+    if (snap.examDrafts) {
+      const nextDrafts: Record<string, ExamDraftRecord> = {};
+      for (const d of snap.examDrafts) nextDrafts[d.id] = d;
+      setAllExamDrafts(nextDrafts);
+    }
+    if (snap.readingPositions) {
+      const nextPos: Record<string, ReadingPositionRecord> = {};
+      for (const p of snap.readingPositions) nextPos[p.key] = p;
+      setAllReadingPositions(nextPos);
+    }
+  }, [courses]);
+
+  useEffect(() => {
+    void reloadStorage();
+    void requestDurableBrowserStorage().then((granted) => {
+      setDurableStorageGranted(granted);
+    });
+  }, [reloadStorage]);
+
+  // Persist current route + sync lightweight URL hash (zero server-side config needed on Cloudflare)
+  useEffect(() => {
+    const hash = routeToHash(route);
+    if (hash) {
+      try {
+        if (window.location.hash !== hash) {
+          window.history.replaceState(null, '', hash);
+        }
+      } catch {
+        // ignore restricted history API
+      }
+    }
+
+    if (route.view === 'exam' && route.customQuestions) return;
+    const storableRoute: PersistedSessionState['route'] =
+      route.view === 'module'
+        ? { view: 'module', moduleId: route.moduleId }
+        : route.view === 'exam'
+          ? { view: 'exam', examId: route.examId }
+          : { view: route.view };
+    try {
+      const payload: PersistedSessionState = {
+        courseId: activeCourse.meta.id,
+        route: storableRoute,
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore quota errors
+    }
+  }, [route, activeCourse.meta.id]);
+
+  const navigate = useCallback(
+    (next: AppRoute) => {
+      closeMediaInspector({ preserveScroll: false });
+      setRoute(next);
+      if (next.view === 'module') {
+        setPrefs((p) => ({
+          ...p,
+          lastModuleByCourse: {
+            ...(p.lastModuleByCourse ?? {}),
+            [activeCourse.meta.id]: next.moduleId,
+          },
+        }));
+      }
+      if (next.view === 'module' && next.anchor) {
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            const el =
+              document.getElementById(next.anchor!) ||
+              document.getElementById(`concept-${next.anchor!}`);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 60);
+        });
+      } else if (next.view !== 'module') {
+        // Defer scroll-to-top to next animation frame so unmounting ModuleView reads its true scrollY first
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        });
+      }
+    },
+    [activeCourse.meta.id],
+  );
+
+  const courseConceptProgress = useMemo(() => {
+    const out: Record<string, ConceptProgressRecord> = {};
+    const prefix = `${activeCourse.meta.id}:`;
+    for (const [k, v] of Object.entries(conceptProgressMap)) {
+      if (k.startsWith(prefix)) {
+        out[v.conceptId] = v;
+      }
+    }
+    return out;
+  }, [conceptProgressMap, activeCourse.meta.id]);
+
+  const getConceptStatus = useCallback(
+    (conceptId: string): MasteryStatus =>
+      courseConceptProgress[conceptId]?.status ?? 'unassessed',
+    [courseConceptProgress],
+  );
+
+  const matchesMasteryFilter = useCallback(
+    (conceptId: string, filter: MasteryFilter = masteryFilter): boolean => {
+      if (filter === 'all') return true;
+      const st = getConceptStatus(conceptId);
+      if (filter === 'weak') return st === 'not_mastered' || st === 'uncertain';
+      return st === filter;
+    },
+    [getConceptStatus, masteryFilter],
+  );
+
+  const lastVisitedModuleId = useMemo(() => {
+    const saved = prefs.lastModuleByCourse?.[activeCourse.meta.id];
+    if (saved && activeCourse.modules.some((m) => m.meta.id === saved)) {
+      return saved;
+    }
+    return null;
+  }, [prefs.lastModuleByCourse, activeCourse.meta.id, activeCourse.modules]);
+
+  const getConceptNote = useCallback(
+    (conceptId: string): string => courseConceptProgress[conceptId]?.note ?? '',
+    [courseConceptProgress],
+  );
+
+  const setConceptMastery = useCallback(
+    async (conceptId: string, status: MasteryStatus) => {
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      const existing = conceptProgressMap[key];
+      const rec: ConceptProgressRecord = {
+        key,
+        courseId: activeCourse.meta.id,
+        conceptId,
+        status,
+        note: existing?.note ?? '',
+        updatedAt: new Date().toISOString(),
+      };
+      setConceptProgressMap((prev) => ({ ...prev, [key]: rec }));
+      await upsertConceptProgress(rec);
+      await syncToBoundFile();
+    },
+    [activeCourse.meta.id, conceptProgressMap],
+  );
+
+  const setConceptNote = useCallback(
+    async (conceptId: string, note: string) => {
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      const existing = conceptProgressMap[key];
+      const rec: ConceptProgressRecord = {
+        key,
+        courseId: activeCourse.meta.id,
+        conceptId,
+        status: existing?.status ?? 'unassessed',
+        note,
+        updatedAt: new Date().toISOString(),
+      };
+      setConceptProgressMap((prev) => ({ ...prev, [key]: rec }));
+      await upsertConceptProgress(rec);
+      await syncToBoundFile();
+    },
+    [activeCourse.meta.id, conceptProgressMap],
+  );
+
+  const courseFsrsCards = useMemo(
+    () => allFsrsCards.filter((c) => c.courseId === activeCourse.meta.id),
+    [allFsrsCards, activeCourse.meta.id],
+  );
+
+  const dueFsrsCards = useMemo(() => {
+    const now = Date.now();
+    return courseFsrsCards
+      .filter((c) => c.dueAt <= now)
+      .sort((a, b) => a.dueAt - b.dueAt);
+  }, [courseFsrsCards]);
+
+  const rateFsrsCard = useCallback(async (cardId: string, grade: ReviewGradeKey) => {
+    const target = allFsrsCards.find((c) => c.id === cardId);
+    if (!target) return;
+    const now = new Date();
+    const nextCard = applyFsrsGrade(deserializeCard(target.cardJson), grade, now);
+    const updated: StoredFsrsCard = {
+      ...target,
+      dueAt: nextCard.due.getTime(),
+      reps: nextCard.reps,
+      lapses: nextCard.lapses,
+      cardJson: serializeCard(nextCard),
+      updatedAt: now.toISOString(),
+    };
+    setAllFsrsCards((prev) => prev.map((c) => (c.id === cardId ? updated : c)));
+    await upsertFsrsCard(updated);
+    await syncToBoundFile();
+  }, [allFsrsCards]);
+
+  const saveExamAttempt = useCallback(async (attempt: ExamAttemptRecord) => {
+    setAllExamAttempts((prev) => {
+      const idx = prev.findIndex((a) => a.id === attempt.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = attempt;
+        return copy;
+      }
+      return [attempt, ...prev];
+    });
+    await upsertExamAttempt(attempt);
+    await syncToBoundFile();
+  }, []);
+
+  const recordQuestionOutcome = useCallback(
+    async (
+      examId: string,
+      question: CompiledQuestion,
+      isWrong: boolean,
+      isLowConfidence: boolean,
+    ) => {
+      if (!isWrong && !isLowConfidence) return;
+      const id = `${activeCourse.meta.id}:${examId}:${question.id}`;
+      const existing = allWrongItems.find((w) => w.id === id);
+      const nowIso = new Date().toISOString();
+      const updated: WrongItemRecord = {
+        id,
+        courseId: activeCourse.meta.id,
+        examId,
+        questionId: question.id,
+        conceptIds: question.conceptIds,
+        wrongCount: (existing?.wrongCount ?? 0) + (isWrong ? 1 : 0),
+        lowConfidenceCount: (existing?.lowConfidenceCount ?? 0) + (isLowConfidence ? 1 : 0),
+        lastTriggeredAt: nowIso,
+        resolved: false,
+      };
+      setAllWrongItems((prev) => {
+        const idx = prev.findIndex((w) => w.id === id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = updated;
+          return copy;
+        }
+        return [updated, ...prev];
+      });
+      await upsertWrongItem(updated);
+
+      // Also enroll this question into the FSRS queue so it comes back via spaced repetition!
+      const fsrsId = `${activeCourse.meta.id}:question:${examId}:${question.id}`;
+      const hasCard = allFsrsCards.some((c) => c.id === fsrsId);
+      if (!hasCard) {
+        const now = new Date();
+        const card = createInitialFsrsCard(now);
+        const answerSummary = question.referenceAnswerEnHtml
+          ? `${question.referenceAnswerEnHtml}<hr class="my-2 border-border" />${question.explanationHtml}`
+          : question.blanks && question.blanks.length > 0
+            ? `<p class="font-semibold text-sem-ok">参考答案：${question.blanks.map((b) => `${b.label} ${b.acceptedAnswers[0]}`).join('；')}</p><div class="mt-2">${question.explanationHtml}</div>`
+            : `<p class="font-semibold text-sem-ok">参考答案：${(question.answer || question.acceptedAnswers || ['详见解析']).join(', ')}</p><div class="mt-2">${question.explanationHtml}</div>`;
+        const linkedModuleIds = Array.from(
+          new Set(
+            question.conceptIds
+              .map((cid) => activeCourse.concepts[cid]?.concept.moduleId)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
+        const newFsrs: StoredFsrsCard = {
+          id: fsrsId,
+          courseId: activeCourse.meta.id,
+          cardType: 'question',
+          refId: `${examId}:${question.id}`,
+          conceptId: question.conceptIds[0] || '',
+          moduleId: linkedModuleIds[0],
+          moduleIds: linkedModuleIds,
+          title: `错题回炉 · ${question.id.toUpperCase()}`,
+          frontHtml: question.stemHtml,
+          backHtml: answerSummary,
+          dueAt: now.getTime(),
+          reps: 0,
+          lapses: 1,
+          cardJson: serializeCard(card),
+          updatedAt: nowIso,
+        };
+        setAllFsrsCards((prev) => [newFsrs, ...prev]);
+        await upsertFsrsCard(newFsrs);
+      }
+      await syncToBoundFile();
+    },
+    [activeCourse.meta.id, allWrongItems, allFsrsCards],
+  );
+
+  const toggleWrongResolved = useCallback(
+    async (wrongId: string, resolved: boolean) => {
+      const target = allWrongItems.find((w) => w.id === wrongId);
+      if (!target) return;
+      const updated = { ...target, resolved };
+      setAllWrongItems((prev) => prev.map((w) => (w.id === wrongId ? updated : w)));
+      await upsertWrongItem(updated);
+      await syncToBoundFile();
+    },
+    [allWrongItems],
+  );
+
+  const searchEngine = useMemo(() => {
+    const docs = courses.flatMap((c) => c.searchDocs);
+    return new BilingualSearchEngine(docs);
+  }, [courses]);
+
+  const courseExamAttempts = useMemo(
+    () => allExamAttempts.filter((a) => a.courseId === activeCourse.meta.id),
+    [allExamAttempts, activeCourse.meta.id],
+  );
+
+  const courseExamDrafts = useMemo(() => {
+    const out: Record<string, ExamDraftRecord> = {};
+    const prefix = `${activeCourse.meta.id}:`;
+    for (const [k, v] of Object.entries(allExamDrafts)) {
+      if (k.startsWith(prefix)) out[v.examId] = v;
+    }
+    return out;
+  }, [allExamDrafts, activeCourse.meta.id]);
+
+  const getExamDraft = useCallback(
+    (examId: string): ExamDraftRecord | null => courseExamDrafts[examId] ?? null,
+    [courseExamDrafts],
+  );
+
+  const saveExamDraftState = useCallback((draft: ExamDraftRecord) => {
+    saveExamDraftSyncAndAsync(draft);
+    setAllExamDrafts((prev) => ({ ...prev, [draft.id]: draft }));
+  }, []);
+
+  const clearExamDraftState = useCallback(
+    async (examId: string) => {
+      const id = `${activeCourse.meta.id}:${examId}`;
+      setAllExamDrafts((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      await deleteExamDraft(id);
+    },
+    [activeCourse.meta.id],
+  );
+
+  const courseReadingPositions = useMemo(() => {
+    const out: Record<string, ReadingPositionRecord> = {};
+    const prefix = `${activeCourse.meta.id}:`;
+    for (const [k, v] of Object.entries(allReadingPositions)) {
+      if (k.startsWith(prefix)) out[v.moduleId] = v;
+    }
+    return out;
+  }, [allReadingPositions, activeCourse.meta.id]);
+
+  const getModuleReadingPosition = useCallback(
+    (moduleId: string): ReadingPositionRecord | null => courseReadingPositions[moduleId] ?? null,
+    [courseReadingPositions],
+  );
+
+  const saveModuleReadingPosition = useCallback(
+    (
+      moduleId: string,
+      pos: { scrollY: number; scrollPct: number; anchorId?: string; anchorTitle?: string },
+    ) => {
+      const key = `${activeCourse.meta.id}:${moduleId}`;
+      const record: ReadingPositionRecord = {
+        key,
+        courseId: activeCourse.meta.id,
+        moduleId,
+        scrollY: Math.max(0, Math.round(pos.scrollY)),
+        scrollPct: Math.min(100, Math.max(0, Math.round(pos.scrollPct))),
+        anchorId: pos.anchorId,
+        anchorTitle: pos.anchorTitle,
+        updatedAt: new Date().toISOString(),
+      };
+      saveReadingPositionSyncAndAsync(record);
+      setAllReadingPositions((prev) => ({ ...prev, [key]: record }));
+    },
+    [activeCourse.meta.id],
+  );
+
+  const courseWrongItems = useMemo(
+    () => allWrongItems.filter((w) => w.courseId === activeCourse.meta.id),
+    [allWrongItems, activeCourse.meta.id],
+  );
+
+  const value: StudyContextValue = {
+    isPortable,
+    courses,
+    activeCourse,
+    selectCourse: (id) => {
+      closeMediaInspector({ preserveScroll: false });
+      setActiveCourseId(id);
+      setRoute({ view: 'dashboard' });
+    },
+    route,
+    navigate,
+    theme: prefs.theme,
+    toggleTheme: () =>
+      setPrefs((p) => {
+        const nextTheme: ThemeMode = p.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+        return { ...p, theme: nextTheme };
+      }),
+    fontPreset: prefs.fontPreset,
+    setFontPreset: (fontPreset) => setPrefs((p) => ({ ...p, fontPreset })),
+    readingMode: prefs.readingMode,
+    setReadingMode: (readingMode) => setPrefs((p) => ({ ...p, readingMode })),
+    languageMode: prefs.languageMode,
+    setLanguageMode: (languageMode) => setPrefs((p) => ({ ...p, languageMode })),
+    clozeEnabled: prefs.clozeEnabled,
+    setClozeEnabled: (clozeEnabled) => {
+      setPrefs((p) => ({ ...p, clozeEnabled }));
+      if (clozeEnabled) setClozeHideSignal((s) => s + 1);
+    },
+    toggleClozeEnabled: () => {
+      setPrefs((p) => {
+        const next = !p.clozeEnabled;
+        if (next) setClozeHideSignal((s) => s + 1);
+        return { ...p, clozeEnabled: next };
+      });
+    },
+    clozeRevealSignal,
+    clozeHideSignal,
+    triggerRevealAllCloze: () => setClozeRevealSignal((s) => s + 1),
+    triggerHideAllCloze: () => {
+      setPrefs((p) => (p.clozeEnabled ? p : { ...p, clozeEnabled: true }));
+      setClozeHideSignal((s) => s + 1);
+    },
+    headerPinned: prefs.headerPinned,
+    toggleHeaderPinned: () =>
+      setPrefs((p) => ({ ...p, headerPinned: !p.headerPinned })),
+    focusMode: prefs.focusMode,
+    toggleFocusMode: () => setPrefs((p) => ({ ...p, focusMode: !p.focusMode })),
+    cramPriorityFilter,
+    setCramPriorityFilter,
+    masteryFilter,
+    setMasteryFilter,
+    matchesMasteryFilter,
+    lastVisitedModuleId,
+    conceptProgress: courseConceptProgress,
+    getConceptStatus,
+    getConceptNote,
+    setConceptMastery,
+    setConceptNote,
+    fsrsCards: courseFsrsCards,
+    dueFsrsCards,
+    rateFsrsCard,
+    examAttempts: courseExamAttempts,
+    saveExamAttempt,
+    examDrafts: courseExamDrafts,
+    getExamDraft,
+    saveExamDraftState,
+    clearExamDraftState,
+    readingPositions: courseReadingPositions,
+    getModuleReadingPosition,
+    saveModuleReadingPosition,
+    durableStorageGranted,
+    wrongItems: courseWrongItems,
+    recordQuestionOutcome,
+    toggleWrongResolved,
+    drawerConceptId,
+    openConceptDrawer: (cid) => setDrawerConceptId(cid),
+    closeConceptDrawer: () => setDrawerConceptId(null),
+    inspectedMedia,
+    inspectorDock,
+    lastDockedMode,
+    inspectorSessionId,
+    inspectorZoomRef,
+    preSplitScrollYRef,
+    preserveScrollOnCloseRef,
+    openMediaInspector,
+    closeMediaInspector,
+    setInspectorDock,
+    returnToDockedInspector,
+    commandOpen,
+    setCommandOpen,
+    searchEngine,
+    reloadStorage,
+    toastMessage,
+    showToast,
+  };
+
+  return <StudyContext.Provider value={value}>{children}</StudyContext.Provider>;
+}
+
+export function useStudy(): StudyContextValue {
+  const ctx = useContext(StudyContext);
+  if (!ctx) throw new Error('useStudy must be used within StudyProvider');
+  return ctx;
+}

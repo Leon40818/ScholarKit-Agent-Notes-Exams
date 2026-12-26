@@ -1,0 +1,119 @@
+id: sample-exam-01
+courseId: my-course-slug
+title: "Practice Exam · Topic Title"
+subtitle: "覆盖第 1–2 周核心概念 · 含单选 / 简答 Rubric / 图文分小问综合大题"
+modeDefault: practice
+timeLimitMinutes: 30
+passingPercent: 70
+instructions: |
+  - 随堂练习模式可逐题即做即判；全真模考模式限时交卷并生成诊断报告。
+  - 选项上右键可划除干扰项；`1–4` / `A–D` 快捷选答，`J/K` 切题，`F` 存疑标旗，`?` 查看快捷键。
+questions:
+  - id: q-01
+    type: single_choice
+    marks: 2
+    estimatedSec: 75
+    cognitiveLevel: analysis
+    conceptIds: ["stable-topic-id"]
+    sourceRef: "lec01:p6"
+    stem: |
+      Write a clear upper-intermediate English question stem with concrete conditions (supports `$math$` and fenced code blocks).
+    options:
+      - key: A
+        text: "Plausible distractor testing a realistic misconception."
+        rationaleZh: "干扰项：解释该选项错在哪个前提或概念混淆。"
+      - key: B
+        text: "Single best answer supported by the stated condition."
+        rationaleZh: "正确：指出对应核心概念（English term）与成立条件。"
+      - key: C
+        text: "Second parallel distractor."
+        rationaleZh: "干扰项：说明不成立的具体反例。"
+      - key: D
+        text: "Third parallel distractor."
+        rationaleZh: "干扰项：说明与题干边界冲突之处。"
+    answer: ["B"]
+    explanationZh: |
+      用清晰中文总结解题路径，关键术语首次标注“中文术语 (English term)”。
+    hints:
+      - "给出不泄密方向的轻量思考提示。"
+
+  - id: q-02
+    type: short_answer
+    marks: 4
+    estimatedSec: 180
+    cognitiveLevel: application
+    conceptIds: ["stable-topic-id"]
+    sourceRef: "lec01:p10"
+    stem: |
+      State the necessary condition for the mechanism and analyze what breaks when that condition is violated.
+    referenceAnswerEn: |
+      Provide a complete, self-contained English model answer covering all rubric criteria.
+    referenceAnswerZh: |
+      提供与英文参考答案忠实对应的中文译文，不额外偷加新结论。
+    rubric:
+      - id: r1
+        marks: 2
+        criterionEn: "Accurately states the core necessary condition."
+        criterionZh: "准确说出核心必要条件"
+      - id: r2
+        marks: 2
+        criterionEn: "Correctly traces the concrete failure mode when the condition is violated."
+        criterionZh: "正确推演违反该条件后的具体失效后果"
+    explanationZh: |
+      说明高分作答结构与常见扣分点。
+
+  - id: q-03
+    type: composite
+    marks: 5
+    estimatedSec: 210
+    cognitiveLevel: analysis
+    conceptIds: ["stable-topic-id"]
+    sourceRef: "lec01:p12"
+    media:
+      - id: fig-flow
+        type: mermaid
+        layout: above
+        caption: "Figure 1 · System State Transition Diagram"
+        code: |
+          flowchart LR
+            S0["Init"] --> S1["Running"]
+            S1 --> S2["Committed"]
+    stem: |
+      Study the state diagram above and answer sub-parts **(a)** and **(b)**.
+    parts:
+      - id: a
+        label: "(a)"
+        marks: 2
+        kind: fill_blank
+        prompt: |
+          Fill in the two key states shown in the transition path.
+        blanks:
+          - id: b1
+            label: "Intermediate active state"
+            marks: 1
+            acceptedAnswers: ["Running"]
+          - id: b2
+            label: "Terminal successful state"
+            marks: 1
+            acceptedAnswers: ["Committed"]
+      - id: b
+        label: "(b)"
+        marks: 3
+        kind: short_answer
+        prompt: |
+          Explain why reaching the terminal state requires the necessary invariant to hold before transition.
+        referenceAnswerEn: |
+          Provide a complete English explanation linking the transition in Figure 1 to the core invariant.
+        referenceAnswerZh: |
+          提供与英文参考答案忠实对应的中文译文。
+        rubric:
+          - id: r1
+            marks: 1
+            criterionEn: "Correctly references the transition from Running to Committed."
+            criterionZh: "准确引用 Running 到 Committed 的状态迁移"
+          - id: r2
+            marks: 2
+            criterionEn: "Explains the invariant and the failure consequence if skipped."
+            criterionZh: "阐明不变量及跳过该检查导致的失效后果"
+    explanationZh: |
+      综合大题支持将「自动判分多空填空小问」与「Rubric 逐条自评主观小问」结合在统一单列考场流中一并作答，并可随时一键打开非阻塞「对照放大」分屏对照图示。

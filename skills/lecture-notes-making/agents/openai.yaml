@@ -1,0 +1,6 @@
+interface:
+  display_name: "ScholarKit 双语课程讲义与知识手册"
+  short_description: "周讲义与考前复习手册，ScholarKit React 组件渲染、四视图切换、主动挖空、FSRS 记忆卡与离线单文件 HTML"
+  default_prompt: "请使用 $lecture-notes-making 将指定周课件整理为 ScholarKit Schema v1.0 双语自学讲义（英文完整主线 + 中文精准对照 + 主动回忆挖空 + KaTeX/Shiki/Mermaid + 对比矩阵与分步例题），更新 course.yaml 并构建交互站点与便携单文件 outputs/index.html。默认不生成习题。"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,360 @@
+id: midterm-practice
+courseId: database-systems
+title: "Midterm Practice · Transactions, WAL & Concurrency"
+subtitle: "覆盖第 1–2 周全部核心概念 · 含单选 / 多选 / 判断 / 组合 / 图文多空填空 / 代码追踪 / 英文简答 / 图文综合大题"
+modeDefault: practice
+timeLimitMinutes: 45
+passingPercent: 70
+instructions: |
+  - **Practice Mode（随堂练习）**：逐题作答立即查看正误、逐选项中文排错解析，并可在右侧直接滑出关联知识点卡片。
+  - **Exam Mode（全真模考）**：开启 30 分钟温和倒计时，隐藏答案直至交卷，交卷后自动生成知识点与认知维度考情诊断报告。
+  - 提示：在选项上**右键**或按 `X` 可划除干扰项；按 `1–4` / `A–D` 快捷选答，`J/K` 切题，`F` 存疑标旗，`?` 查看快捷键。
+questions:
+  - id: q-01
+    type: single_choice
+    marks: 2
+    estimatedSec: 75
+    cognitiveLevel: analysis
+    conceptIds: ["acid-atomicity", "acid-durability"]
+    sourceRef: "lec01:p9"
+    stem: |
+      Transaction `T1` updates rows `A` and `B` in the RAM buffer pool, receives a `COMMIT` acknowledgement from the DBMS, and the server loses power 5 ms later before the dirty pages reach disk. On restart, `T1`'s updates are missing. Which ACID property was violated?
+    options:
+      - key: A
+        text: "**Atomicity**, because the crash interrupted the transaction before its pages flushed."
+        rationaleZh: "干扰项：题目明确说明 DBMS 已经确认了 `COMMIT`，崩溃发生在提交之后而非提交前，不属于未提交回滚的原子性问题。"
+      - key: B
+        text: "**Durability**, because a committed transaction's effects failed to survive a crash."
+        rationaleZh: "正确：持久性（Durability）承诺已确认提交的修改必须抵御后续断电或系统崩溃。"
+      - key: C
+        text: "**Isolation**, because another transaction could observe stale pages after restart."
+        rationaleZh: "干扰项：场景中只有单一事务 `T1`，不存在并发事务交叉干扰。"
+      - key: D
+        text: "**Consistency**, because the buffer pool violated a foreign-key constraint."
+        rationaleZh: "干扰项：未提及任何数据库完整性约束被违反，本质是已提交修改丢失。"
+    answer: ["B"]
+    explanationZh: |
+      判断 **Atomicity（原子性）** 与 **Durability（持久性）** 的黄金分水岭是 **`COMMIT` 是否已被确认**：
+      - `COMMIT` **前**故障留下半成品 $\to$ 违反 **Atomicity**（靠 Undo 修复）；
+      - `COMMIT` **后**故障丢失已提交结果 $\to$ 违反 **Durability**（靠 WAL Redo 修复）。
+    hints:
+      - "先定位故障发生在 COMMIT 之前还是之后。"
+
+  - id: q-02
+    type: roman_combo
+    marks: 3
+    estimatedSec: 120
+    cognitiveLevel: understanding
+    conceptIds: ["wal-protocol", "acid-atomicity", "acid-durability"]
+    sourceRef: "lec01:p19-21"
+    stem: |
+      Consider a storage engine using a **STEAL / NO-FORCE** buffer pool policy with **Write-Ahead Logging (WAL)**. Which of the following statements are **TRUE**?
+    statements:
+      - "**I.** Before evicting an uncommitted dirty page to disk, its undo log records (`pageLSN <= flushedLSN`) must be flushed to stable storage."
+      - "**II.** At `COMMIT`, all modified data pages of the transaction must be synchronously written to disk before returning success."
+      - "**III.** Flushing the sequential WAL commit/redo record before acknowledging `COMMIT` guarantees Durability without synchronous random data-page writes."
+    options:
+      - key: A
+        text: "I only"
+        rationaleZh: "错误：忽略了同样正确的陈述 III。"
+      - key: B
+        text: "I and II only"
+        rationaleZh: "错误：陈述 II 描述的是 FORCE 策略，与题干给定的 NO-FORCE 策略矛盾。"
+      - key: C
+        text: "I and III only"
+        rationaleZh: "正确：陈述 I 精确对应 WAL 规则 1（保 STEAL 原子性），陈述 III 精确对应 WAL 规则 2（保 NO-FORCE 持久性）。"
+      - key: D
+        text: "I, II, and III"
+        rationaleZh: "错误：NO-FORCE 的核心意义恰恰是不在提交时强制刷数据页，因此 II 为假。"
+    answer: ["C"]
+    explanationZh: |
+      逐条核对 **STEAL / NO-FORCE** 与 **WAL** 两条核心铁律：
+      - **I（真）**：`STEAL` 允许未提交脏页提前落盘，因此必须先落 Undo 日志（满足 $\text{pageLSN} \le \text{flushedLSN}$）防止宕机无法撤销；
+      - **II（假）**：同步刷所有数据页属于 `FORCE`，会引发大量随机 I/O，这正是 `NO-FORCE` 要避免的；
+      - **III（真）**：只需顺序刷 Redo/Commit 日志即可确认提交，满足持久性并大幅提升吞吐。
+
+  - id: q-03
+    type: multi_choice
+    marks: 3
+    estimatedSec: 100
+    cognitiveLevel: analysis
+    conceptIds: ["two-phase-locking", "conflict-serializability"]
+    sourceRef: "lec02:p23-25"
+    stem: |
+      Select **ALL** statements that accurately distinguish **Basic 2PL** from **Strict 2PL**.
+    options:
+      - key: A
+        text: "Both Basic 2PL and Strict 2PL guarantee **conflict serializability**."
+        rationaleZh: "正确：只要遵守增长/收缩两阶段原则，调度前驱图必无环，两者均保证冲突可串行化。"
+      - key: B
+        text: "Basic 2PL can suffer from **cascading aborts**, whereas Strict 2PL prevents them by holding X-locks until commit/abort."
+        rationaleZh: "正确：Basic 2PL 允许事务在提交前提前释放排他锁，导致其他事务读到脏数据并引发级联回滚；Strict 2PL 彻底消除该问题。"
+      - key: C
+        text: "Strict 2PL completely eliminates **deadlocks** without needing deadlock detection."
+        rationaleZh: "错误：Strict 2PL 仍存在循环等锁（如 T1 持 A 等 B、T2 持 B 等 A），依然可能发生死锁。"
+      - key: D
+        text: "Under Strict 2PL, readers never block concurrent writers on the same row."
+        rationaleZh: "错误：读不阻塞写是 MVCC 快照隔离的特征；Strict 2PL 中 S 锁与 X 锁互斥，读写会互相阻塞。"
+    answer: ["A", "B"]
+    explanationZh: |
+      **Basic 2PL vs. Strict 2PL** 核心辨析：
+      - 共同点：两者都保证冲突可串行化，且**都无法自动消除死锁**（需依赖等待图检测或超时回滚）；
+      - 关键区别：Strict 2PL 将全部 **X 锁（排他锁）** 持有至提交/中止，从而杜绝脏读与级联回滚（Cascading Aborts）。
+
+  - id: q-04
+    type: true_false
+    marks: 2
+    estimatedSec: 60
+    cognitiveLevel: understanding
+    conceptIds: ["mvcc-snapshot", "isolation-anomalies"]
+    sourceRef: "lec02:p31"
+    stem: |
+      **True or False:** Because MVCC Snapshot Isolation enforces the *First-Committer-Wins* rule on conflicting row updates, it guarantees full serializability and prevents **Write Skew**.
+    options:
+      - key: T
+        text: "True"
+        rationaleZh: "错误：First-Committer-Wins 只能检测修改“同一行”的写写冲突，无法捕捉跨行写偏斜。"
+      - key: F
+        text: "False"
+        rationaleZh: "正确：Write Skew 中两个事务修改的是互不相交的不同行，快照隔离不会触发 First-Committer-Wins 中止。"
+    answer: ["F"]
+    explanationZh: |
+      快照隔离（Snapshot Isolation）的 **First-Committer-Wins** 只针对**同一数据项**的并发更新生效；而 **Write Skew（写偏斜）** 的特征正是读取重叠集合后分别修改**不同行**（例如两位值班医生同时修改各自的状态行），因此标准快照隔离不满足完全可串行化（需升级为 SSI 或显式 `SELECT ... FOR UPDATE`）。
+
+  - id: q-05
+    type: fill_blank
+    marks: 2
+    estimatedSec: 90
+    cognitiveLevel: application
+    conceptIds: ["conflict-serializability"]
+    sourceRef: "lec02:p17"
+    stem: |
+      Consider the interleaved schedule $S$:
+      $$S = R_2(X),\; W_1(X),\; R_1(Y),\; W_3(Y)$$
+      List the **unique** equivalent serial order of transactions (format like `T1 -> T2 -> T3`).
+    acceptedAnswers:
+      - "T2 -> T1 -> T3"
+      - "T2->T1->T3"
+      - "T2, T1, T3"
+      - "T2 T1 T3"
+    explanationZh: |
+      逐项扫描数据项上的冲突操作构造前驱图 $G(S)$：
+      1. 在 $X$ 上：$R_2(X)$ 先于 $W_1(X)$（RW 冲突）$\implies$ 有向边 $T_2 \to T_1$；
+      2. 在 $Y$ 上：$R_1(Y)$ 先于 $W_3(Y)$（RW 冲突）$\implies$ 有向边 $T_1 \to T_3$。
+      前驱图呈无环单链 $T_2 \to T_1 \to T_3$，因此唯一合法等价串行顺序为 **`T2 -> T1 -> T3`**。
+    hints:
+      - "分别检查数据项 X（R2(X) 在 W1(X) 前）与数据项 Y（R1(Y) 在 W3(Y) 前）上的 RW 冲突边。"
+
+  - id: q-06
+    type: code_trace
+    marks: 4
+    estimatedSec: 180
+    cognitiveLevel: analysis
+    conceptIds: ["wal-protocol", "acid-atomicity"]
+    sourceRef: "lec01:p20"
+    stem: |
+      Inspect the buggy buffer-pool eviction function below. Suppose `pageLSN = 42` and `flushedLSN = 35` when `evictPage` runs, and power fails immediately after `writePageToDisk` completes (before `flushWalUpTo` executes).
+
+      ```typescript
+      function evictPageBuggy(page: { id: number; pageLSN: number; dirty: boolean }) {
+        if (!page.dirty) return;
+        writePageToDisk(page.id);   // Line A
+        flushWalUpTo(page.pageLSN); // Line B
+        page.dirty = false;
+      }
+      ```
+
+      1. Identify **which WAL rule** is violated and **why**.
+      2. Explain the **exact failure consequence** upon restart if the modifying transaction never committed.
+    referenceAnswerEn: |
+      1. **WAL Rule 1 (Undo-before-Data / STEAL rule)** is violated because Line A writes the dirty page (`pageLSN = 42`) to disk **before** Line B flushes its corresponding undo log records (`flushedLSN = 35 < 42`).
+      2. When power fails between Line A and Line B, the uncommitted modification is permanently present in the data file on disk, while its undo log record (`LSN = 42`) is lost in volatile RAM. Upon restart, the recovery manager has no before-image to roll back the change, **violating Atomicity**.
+    referenceAnswerZh: |
+      1. 违反了 **WAL 规则 1（先写撤销日志再刷脏页）**：代码第 A 行在 `flushedLSN (35) < pageLSN (42)` 的情况下，先将脏页写入磁盘，直到第 B 行才刷写对应日志。
+      2. 若在第 A 行之后、第 B 行之前发生掉电，该未提交修改已经固化在磁盘数据页中，但其对应的撤销日志（`LSN = 42`）仍滞留于易失内存并随掉电丢失。系统重启恢复时找不到前像（before-image）无法回滚，最终**破坏原子性（Atomicity）**。
+    rubric:
+      - id: r1
+        marks: 1
+        criterionEn: "Correctly names WAL Rule 1 (Undo-before-Data / pageLSN <= flushedLSN)."
+        criterionZh: "准确指出违反 WAL 规则 1（或 pageLSN <= flushedLSN 约束）"
+      - id: r2
+        marks: 1
+        criterionEn: "Explains the ordering bug: writePageToDisk executes before flushWalUpTo when flushedLSN (35) < pageLSN (42)."
+        criterionZh: "指出代码顺序错误：在 flushedLSN < pageLSN 时先写脏页后刷日志"
+      - id: r3
+        marks: 2
+        criterionEn: "Traces restart impact: uncommitted dirty page persists on disk while undo log is lost, making rollback impossible and violating Atomicity."
+        criterionZh: "推演重启后果：脏页已落盘而撤销日志丢失导致无法回滚，破坏原子性（Atomicity）"
+    explanationZh: |
+      修复方法很简单：将 **Line A 与 Line B 调换**，并且仅当 `page.pageLSN > flushedLSN` 时先执行 `flushWalUpTo(page.pageLSN)` 再落盘脏页。
+
+  - id: q-07
+    type: short_answer
+    marks: 4
+    estimatedSec: 180
+    cognitiveLevel: application
+    conceptIds: ["mvcc-snapshot", "two-phase-locking"]
+    sourceRef: "lec02:p30-33"
+    stem: |
+      Compare **Strict 2PL** and **MVCC Snapshot Isolation** for a read-heavy analytical + OLTP hybrid workload. State **one concrete performance advantage** of MVCC and **one correctness risk** that application engineers must guard against under Snapshot Isolation.
+    referenceAnswerEn: |
+      - **Performance advantage of MVCC:** Long-running analytical read queries read from a consistent historical snapshot (`ts <= snapshot_ts`) without acquiring shared read locks, so **readers never block concurrent OLTP writers and writers never block readers**, drastically reducing lock contention and tail latency compared to Strict 2PL.
+      - **Correctness risk under Snapshot Isolation:** Because Snapshot Isolation only detects write-write conflicts on the **same** row (First-Committer-Wins), concurrent transactions can still trigger **Write Skew** when they read overlapping records and update disjoint rows that jointly violate a cross-row business invariant. Mitigation requires Serializable Snapshot Isolation (SSI) or explicit row locking (`SELECT ... FOR UPDATE`).
+    referenceAnswerZh: |
+      - **MVCC 性能优势：** 长耗时分析型只读查询基于历史一致性快照（`ts <= snapshot_ts`）读取，无需持有共享读锁，实现**读不阻塞写、写不阻塞读**；相比 Strict 2PL 大幅降低了读写锁竞争与长尾延迟。
+      - **快照隔离正确性风险：** 快照隔离仅对**同一行**的并发写执行冲突检测（先提交者胜），因此若并发事务基于同一快照分别修改不同行，仍可能触发**写偏斜（Write Skew）**并破坏跨行不变量；工程上需采用可串行化快照隔离（SSI）或显式悲观锁（`SELECT ... FOR UPDATE`）防护。
+    rubric:
+      - id: r1
+        marks: 2
+        criterionEn: "Explains non-blocking read-write concurrency via versioned snapshots in MVCC vs. S/X lock blocking in Strict 2PL."
+        criterionZh: "清晰对比 MVCC 快照读不阻塞写 vs Strict 2PL 读写互斥阻塞的性能优势"
+      - id: r2
+        marks: 2
+        criterionEn: "Identifies Write Skew (disjoint row updates violating a cross-row invariant) and notes why First-Committer-Wins misses it (or states a valid mitigation)."
+        criterionZh: "准确指出写偏斜（Write Skew）风险及其成因（修改不同行绕过同行冲突检测）或给出有效防护手段"
+    explanationZh: |
+      这类对比简答题的满分结构是「**机制机理 → 性能影响 + 边界缺陷 → 防护方案**」，作答时务必显式点出专业英文术语（`snapshot`, `non-blocking`, `Write Skew`, `First-Committer-Wins`）。
+
+  - id: q-08
+    type: fill_blank
+    marks: 3
+    estimatedSec: 120
+    cognitiveLevel: application
+    conceptIds: ["wal-protocol", "acid-atomicity", "acid-durability"]
+    sourceRef: "lec01:p19-22"
+    media:
+      - id: fig-wal-timeline
+        type: image
+        src: "assets/wal-recovery-timeline.svg"
+        alt: "WAL Crash Recovery Timeline showing T1 committed and T2 uncommitted dirty page eviction"
+        caption: "图 1 · STEAL / NO-FORCE 崩溃恢复时间线（支持内联缩放与对照放大）"
+        layout: above
+    stem: |
+      Examine the **WAL Crash Recovery Timeline** above (initial disk values: $A = 10$, $B = 50$). Transaction `T1` committed before the crash while its dirty page `A` was still only in RAM (`NO-FORCE`); uncommitted transaction `T2` had its dirty page `B` evicted early to disk (`STEAL`).
+
+      Complete blanks **[1]–[3]** corresponding to the numbered boxes in the diagram.
+    blanks:
+      - id: b1
+        label: "空 [1] · 恢复已提交事务 T1（使磁盘 A = 20）所需的恢复操作名称"
+        marks: 1
+        placeholder: "例如：Redo"
+        hint: "重做已提交日志的英文阶段名"
+        acceptedAnswers: ["Redo", "REDO", "Redo pass", "Redo phase"]
+      - id: b2
+        label: "空 [2] · 回滚未提交事务 T2 脏页（使磁盘 B 回到 50）所需的恢复操作名称"
+        marks: 1
+        placeholder: "例如：Undo"
+        hint: "撤销未提交修改的英文阶段名"
+        acceptedAnswers: ["Undo", "UNDO", "Undo pass", "Undo phase"]
+      - id: b3
+        label: "空 [3] · 提前淘汰未提交脏页 B 前必须满足的 WAL 规则 1 不等式"
+        marks: 1
+        placeholder: "例如：pageLSN <= flushedLSN"
+        hint: "比较 pageLSN 与 flushedLSN"
+        acceptedAnswers:
+          - "pageLSN <= flushedLSN"
+          - "pageLSN<=flushedLSN"
+          - "flushedLSN >= pageLSN"
+          - "flushedLSN>=pageLSN"
+    explanationZh: |
+      结合上方时间线逐空核对 **STEAL / NO-FORCE** 与 **WAL（Write-Ahead Logging）** 的配合机理：
+      - **空 [1] `Redo`**：`T1` 已 `COMMIT` 但数据页 `A` 因 `NO-FORCE` 尚未落盘，重启必须重放 WAL 日志将 `A` 恢复为 `20`（保障 **Durability 持久性**）；
+      - **空 [2] `Undo`**：`T2` 未提交但脏页 `B` 因 `STEAL` 提前落盘，重启必须依据撤销日志将 `B` 回滚为 `50`（保障 **Atomicity 原子性**）；
+      - **空 [3] `pageLSN <= flushedLSN`**：淘汰脏页前其日志必须先持久化，否则掉电后将找不到 `T2` 的前像（before-image）。
+    hints:
+      - "记住口诀：NO-FORCE 靠 Redo 保持久，STEAL 靠 Undo 保原子，驱逐脏页先看 pageLSN <= flushedLSN。"
+
+  - id: q-09
+    type: composite
+    marks: 8
+    estimatedSec: 300
+    cognitiveLevel: analysis
+    conceptIds: ["two-phase-locking", "conflict-serializability", "acid-atomicity"]
+    sourceRef: "lec02:p23-26"
+    media:
+      - id: fig-wait-for
+        type: mermaid
+        caption: "图 2 · Strict 2PL 并发锁等待图（Wait-For Graph，支持内联缩放与对照放大）"
+        layout: above
+        code: |
+          flowchart TD
+            T1["T1 · holds X(A)"] -- "waits X(B)" --> T2["T2 · holds X(B)"]
+            T2 -- "waits S(C)" --> T3["T3 · holds X(C)"]
+            T3 -- "waits X(A)" --> T1
+            T4["T4 · holds S(D)"] -- "waits X(B)" --> T2
+    stem: |
+      A database engine enforces **Strict Two-Phase Locking (Strict 2PL)** with periodic deadlock detection. At time $t$, the lock manager builds the **Wait-For Graph** shown above, where a directed edge $T_i \to T_j$ indicates that $T_i$ is blocked waiting for a lock held by $T_j$.
+
+      Answer all three sub-parts **(a)–(c)** below.
+    parts:
+      - id: a
+        label: "(a)"
+        marks: 2
+        kind: fill_blank
+        prompt: |
+          Inspect the Wait-For Graph and identify:
+          1. The **directed deadlock cycle** (format like `T1 -> T2 -> T3 -> T1`);
+          2. Whether transaction `T4` belongs to the cycle itself (`Yes` or `No`).
+        blanks:
+          - id: cycle
+            label: "死锁有向环路"
+            marks: 1
+            placeholder: "例如：T1 -> T2 -> T3 -> T1"
+            acceptedAnswers:
+              - "T1 -> T2 -> T3 -> T1"
+              - "T2 -> T3 -> T1 -> T2"
+              - "T3 -> T1 -> T2 -> T3"
+              - "T1->T2->T3->T1"
+              - "T2->T3->T1->T2"
+              - "T3->T1->T2->T3"
+          - id: t4-in-cycle
+            label: "T4 是否处于死锁环内部？（Yes / No）"
+            marks: 1
+            placeholder: "Yes 或 No"
+            acceptedAnswers: ["No", "no", "False", "N"]
+      - id: b
+        label: "(b)"
+        marks: 3
+        kind: short_answer
+        prompt: |
+          Explain why **Strict 2PL** still allows this deadlock even though it guarantees **conflict serializability**, and state the exact mechanism the DBMS executes to resolve the cycle.
+        referenceAnswerEn: |
+          - **Why deadlock still occurs:** Strict 2PL guarantees that any **completed** schedule has an acyclic conflict precedence graph (conflict serializability), but it does not enforce a global lock-acquisition order. Because transactions acquire locks incrementally and hold all exclusive locks until commit/abort, a circular wait (`T1 -> T2 -> T3 -> T1`) can form where every transaction waits for a lock held by the next.
+          - **Resolution step:** The deadlock detector identifies the cycle in the Wait-For Graph, selects one transaction in the cycle as a **victim** (e.g., youngest or fewest updates), **aborts and rolls back** the victim via WAL Undo records, and **releases all its locks** so the remaining transactions can proceed.
+        referenceAnswerZh: |
+          - **为何仍会死锁：** Strict 2PL 只保证**成功执行完毕**的调度满足冲突可串行化（前驱图无环），但并不强制全局按统一顺序加锁；由于事务逐步申锁且将排他锁持有至提交/中止，仍会形成循环等待环（`T1 -> T2 -> T3 -> T1`）。
+          - **解除步骤：** 死锁检测器发现等待图中的有向环后，在环内挑选一个**牺牲者事务（victim）**（通常选最年轻或修改量最少者），利用 WAL 撤销日志将其**中止并回滚**，随即**释放其持有的全部锁**以打破循环等待。
+        rubric:
+          - id: b-r1
+            marks: 1
+            criterionEn: "Distinguishes conflict serializability (no cycle in conflict graph of completed schedule) from deadlock freedom (Strict 2PL still permits circular lock waits)."
+            criterionZh: "区分冲突可串行化与无死锁：说明 Strict 2PL 不限制加锁顺序且持锁至结束，仍可形成循环等锁"
+          - id: b-r2
+            marks: 2
+            criterionEn: "Specifies deadlock resolution: select a victim inside the cycle, abort/roll back it, and release its locks to break the cycle."
+            criterionZh: "完整说明破环动作：在环内选牺牲者（victim）→ 中止并回滚 → 释放其全部锁"
+      - id: c
+        label: "(c)"
+        marks: 3
+        kind: short_answer
+        prompt: |
+          Suppose the DBMS chooses `T2` as the deadlock victim and aborts it. Explain **(1)** what happens to `T4`'s blocked request on `B`, and **(2)** why aborting `T2` causes **zero cascading aborts** under Strict 2PL.
+        referenceAnswerEn: |
+          1. **Effect on `T4`:** Once `T2` aborts and rolls back its updates on `B`, `T2` releases `X(B)`. Both `T1` and `T4` were waiting on `B`; the deadlock cycle is broken immediately (`T1` can eventually finish once `B` is granted), and `T4` becomes unblocked to acquire `X(B)` once the lock manager schedules it (either immediately or after `T1` commits).
+          2. **No cascading aborts:** Under Strict 2PL, `T2` held its exclusive lock `X(B)` continuously and never released it prior to aborting. Therefore, no other transaction (including `T1`, `T3`, or `T4`) could have read `T2`'s uncommitted writes on `B` (no dirty reads), so rolling back `T2` requires **zero** other transactions to abort.
+        referenceAnswerZh: |
+          1. **对 `T4` 的影响：** `T2` 中止回滚后会释放 `X(B)`。死锁环立刻解除，原本等待 `B` 的 `T4`（以及 `T1`）不再被死锁阻塞，锁管理器即可按调度队列将 `X(B)` 授予等待者，使 `T4` 恢复执行。
+          2. **无级联回滚原因：** Strict 2PL 规定 `T2` 在中止前一直持有排他锁 `X(B)` 从未提前释放，其他任何事务都不可能读到 `T2` 对 `B` 的未提交脏写，因此回滚 `T2` 不会连累任何其他事务触发级联中止。
+        rubric:
+          - id: c-r1
+            marks: 1
+            criterionEn: "Explains that releasing T2's X(B) breaks the deadlock and allows T4 to eventually acquire X(B) and resume."
+            criterionZh: "指出 T2 释放 X(B) 后打破死锁，T4 解除阻塞并可按调度获得 X(B) 继续执行"
+          - id: c-r2
+            marks: 2
+            criterionEn: "Explains that Strict 2PL holds all X-locks until commit/abort, preventing dirty reads by any other transaction and thus eliminating cascading aborts."
+            criterionZh: "准确阐明 Strict 2PL 持 X 锁至结束杜绝脏读，因此回滚 T2 不会引发任何级联中止"
+    explanationZh: |
+      这道综合大题将 **Wait-For Graph 死锁判定**、**Strict 2PL 与死锁的关系** 以及 **无级联回滚（Cascading-Abort-Free）** 串成完整考场题链：
+      - 注意区分「处于环内（`T1, T2, T3`）」与「挂在环外被连带阻塞（`T4`）」——中止 `T4` 无法打破死锁，必须中止环内成员；
+      - 同时务必牢记：**Strict 2PL 消除脏读与级联回滚，但绝不消除死锁**。

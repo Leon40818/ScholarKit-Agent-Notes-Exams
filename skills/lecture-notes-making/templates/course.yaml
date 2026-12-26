@@ -1,0 +1,22 @@
+id: my-course-slug
+code: "COURSE101"
+semester: "2026 Fall"
+title:
+  en: "Course English Title"
+  zh: "课程中文名称"
+description:
+  en: "Concise English overview of the course scope and core learning goals."
+  zh: "课程主题范围、核心机制与复习重点的简明中文概述。"
+defaultLanguageMode: en_zh
+sources:
+  - id: lec01
+    label: "Week 1 Slides"
+    description: "Replace with actual slide deck scope after OCR reading."
+glossary:
+  - id: sample-term
+    en: "Sample Technical Term"
+    zh: "示例专业术语"
+    shortDefEn: "One-sentence precise English definition."
+    shortDefZh: "一句话精准中文释义。"
+    conceptId: stable-topic-id
+    moduleId: mod-01-topic
