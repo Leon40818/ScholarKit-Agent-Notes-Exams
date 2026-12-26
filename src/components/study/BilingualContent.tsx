@@ -152,9 +152,9 @@ export function BilingualContent({
 
     if (alignedRows && alignedRows.length > 0) {
       return (
-        <div className="w-full">
+        <div className="@container w-full">
           {showColumnHeaders && (
-            <div className="hidden md:grid md:grid-cols-2 md:divide-x md:divide-border/65 pb-1.5 mb-1 text-[11px] font-medium text-muted-foreground">
+            <div className="hidden @[38rem]:grid @[38rem]:grid-cols-2 @[38rem]:divide-x @[38rem]:divide-border/65 pb-1.5 mb-1 text-[11px] font-medium text-muted-foreground">
               <div className="pr-4">English</div>
               <div className="pl-4">中文精准对照</div>
             </div>
@@ -165,13 +165,13 @@ export function BilingualContent({
               <div
                 key={idx}
                 data-bilingual-row={idx}
-                className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-border/65 items-stretch"
+                className="grid grid-cols-1 @[38rem]:grid-cols-2 @[38rem]:divide-x @[38rem]:divide-border/65 items-stretch"
               >
                 {/* Left: English cell (top-aligned, shares row max height with Chinese cell) */}
                 <div
                   data-bilingual-cell="en"
                   className={cn(
-                    'sk-split-cell min-w-0 py-2 md:pr-4 flex items-start gap-2.5',
+                    'sk-split-cell min-w-0 py-2 @[38rem]:pr-4 flex items-start gap-2.5',
                     idx === 0 && !showColumnHeaders && 'pt-1',
                   )}
                 >
@@ -203,8 +203,8 @@ export function BilingualContent({
                 <div
                   data-bilingual-cell="zh"
                   className={cn(
-                    'sk-split-cell min-w-0 py-2 md:pl-4 flex items-start gap-2.5',
-                    idx === 0 && !showColumnHeaders && 'md:pt-1',
+                    'sk-split-cell min-w-0 py-2 @[38rem]:pl-4 flex items-start gap-2.5',
+                    idx === 0 && !showColumnHeaders && '@[38rem]:pt-1',
                   )}
                 >
                   {row.kind === 'list-item' && row.zhHtml && (
@@ -239,28 +239,30 @@ export function BilingualContent({
 
     // Fallback when EN and ZH structures genuinely cannot be paired row-by-row
     return (
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:divide-x md:divide-border">
-        <div className="min-w-0">
-          {showColumnHeaders && (
-            <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">English</p>
-          )}
-          <RichHtml
-            html={enHtml}
-            masked={masked}
-            revealSignal={revealSignal}
-            hideSignal={hideSignal}
-          />
-        </div>
-        <div className="min-w-0 md:pl-4">
-          {showColumnHeaders && (
-            <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">中文精准对照</p>
-          )}
-          <RichHtml
-            html={zhHtml}
-            masked={masked}
-            revealSignal={revealSignal}
-            hideSignal={hideSignal}
-          />
+      <div className="@container w-full">
+        <div className="grid grid-cols-1 gap-4 @[38rem]:grid-cols-2 @[38rem]:divide-x @[38rem]:divide-border">
+          <div className="min-w-0">
+            {showColumnHeaders && (
+              <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">English</p>
+            )}
+            <RichHtml
+              html={enHtml}
+              masked={masked}
+              revealSignal={revealSignal}
+              hideSignal={hideSignal}
+            />
+          </div>
+          <div className="min-w-0 @[38rem]:pl-4">
+            {showColumnHeaders && (
+              <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">中文精准对照</p>
+            )}
+            <RichHtml
+              html={zhHtml}
+              masked={masked}
+              revealSignal={revealSignal}
+              hideSignal={hideSignal}
+            />
+          </div>
         </div>
       </div>
     );

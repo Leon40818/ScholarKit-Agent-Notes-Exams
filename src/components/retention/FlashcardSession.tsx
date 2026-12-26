@@ -181,7 +181,15 @@ export function FlashcardSession() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!currentCard) return;
       const target = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (
+        target?.closest('[data-testid="context-drawer"]') ||
+        activeEl?.closest('[data-testid="context-drawer"]')
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
 
       if (e.code === 'Space') {
         e.preventDefault();

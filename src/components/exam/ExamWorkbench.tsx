@@ -43,6 +43,7 @@ export function ExamWorkbench({
     getExamDraft,
     saveExamDraftState,
     clearExamDraftState,
+    drawerOpen,
     inspectedMedia,
     inspectorDock,
     closeMediaInspector,
@@ -364,6 +365,7 @@ export function ExamWorkbench({
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       const target = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
       const isTyping =
         target &&
         (target.tagName === 'INPUT' ||
@@ -371,7 +373,11 @@ export function ExamWorkbench({
           target.tagName === 'SELECT' ||
           target.isContentEditable ||
           target.getAttribute('role') === 'separator');
-      if (isTyping || confirmSubmitOpen || scratchpadOpen) return;
+      const inDrawer = Boolean(
+        target?.closest('[data-testid="context-drawer"]') ||
+          activeEl?.closest('[data-testid="context-drawer"]'),
+      );
+      if (isTyping || inDrawer || confirmSubmitOpen || scratchpadOpen) return;
 
       const hasModalDialog = Boolean(
         document.querySelector('[role="dialog"], [role="alertdialog"]'),
@@ -474,7 +480,7 @@ export function ExamWorkbench({
   return (
     <div
       className={cn(
-        'bg-background',
+        'bg-background sk-drawer-aware-main',
         isSplitActive ? 'flex h-[100dvh] flex-col overflow-hidden' : 'min-h-screen',
       )}
     >
@@ -646,7 +652,7 @@ export function ExamWorkbench({
             className={cn(
               'mx-auto grid max-w-[78rem] grid-cols-1 gap-6 px-4',
               isSplitActive ? 'py-5' : 'py-6',
-              isSplitLeft ? '2xl:grid-cols-[1fr_248px]' : 'lg:grid-cols-[1fr_256px]',
+              isSplitLeft || drawerOpen ? '2xl:grid-cols-[1fr_248px]' : 'lg:grid-cols-[1fr_256px]',
             )}
           >
             {/* Primary Single-Column Paper-Style Question Area */}
@@ -728,8 +734,10 @@ export function ExamWorkbench({
             <aside
               className={cn(
                 'h-fit rounded-xl border border-border bg-surface p-4 space-y-4',
-                isSplitLeft
-                  ? '2xl:sticky 2xl:top-5'
+                isSplitLeft || drawerOpen
+                  ? isSplitActive
+                    ? '2xl:sticky 2xl:top-5'
+                    : '2xl:sticky 2xl:top-16'
                   : isSplitActive
                     ? 'lg:sticky lg:top-5'
                     : 'lg:sticky lg:top-16',
@@ -892,7 +900,7 @@ export function ExamWorkbench({
               ['K / ←', '返回上一题'],
               ['F', '标记/取消存疑标旗'],
               ['Enter', '随堂模式下检查本题'],
-              ['Esc', '收起当前对照大图'],
+              ['Esc', '收起溯源抽屉 / 对照大图'],
               ['右键选项', '划除/恢复干扰项'],
               ['?', '打开/关闭本快捷键浮层'],
             ].map(([k, desc]) => (

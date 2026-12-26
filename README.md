@@ -140,9 +140,9 @@ Every compiled module turns into an active-recall learning environment where lan
 When you are ready to test understanding, [`course-exam-making`](skills/course-exam-making/SKILL.md) authors university-grade mock exams (`exams/*.yaml`) backed by separate anti-spoiler blueprints, zero-strawman distractors, and strict Zod mark-sum validation—rendered in a distraction-free paper-style exam workbench:
 
 <p align="center">
-  <img src="docs/assets/showcase/demo-split-zoom-exam.gif" alt="Interactive recording of full-width exam figure expanding into non-blocking Split Zoom inspector while answering with right-click strikethrough, Chinese distractor rationales, and slide-over Context Drawer" width="100%" />
+  <img src="docs/assets/showcase/demo-split-zoom-exam.gif" alt="Interactive recording of full-width exam figure expanding into non-blocking Split Zoom inspector while answering with right-click strikethrough, Chinese distractor rationales, and real-time drag-resizing of the zero-blur non-blocking Context Drawer" width="100%" />
   <br />
-  <em><strong>Paper-Style Exam Flow + Non-Blocking Split Zoom (<code>对照放大</code>):</strong> Full-width exam diagrams expand into a resizable Top/Left-Right Split Zoom viewport (up to <code>400%</code>) while you strike out distractors, submit answers, read per-option Chinese <code>rationaleZh</code>, and pull out the slide-over Context Drawer without leaving your question.</em>
+  <em><strong>Paper-Style Exam Flow + Split Zoom (<code>对照放大</code>) + Non-Blocking Resizable Context Drawer:</strong> Expand full-width diagrams into a Top/Left-Right Split Zoom viewport (up to <code>400%</code>), right-click to strike out distractors, read per-option Chinese <code>rationaleZh</code>, then dock the <strong>zero-blur, zero-lock Context Drawer</strong> side-by-side and drag its left border wider in real time to unfurl wide comparison tables while the exam stays 100% sharp and interactive.</em>
 </p>
 
 <table>
@@ -163,6 +163,12 @@ When you are ready to test understanding, [`course-exam-making`](skills/course-e
 </table>
 
 <p align="center">
+  <img src="docs/assets/showcase/09-context-drawer-side-by-side.png" alt="Graded mock exam question with per-option Chinese distractor rationales on the left docked side-by-side with the zero-blur resizable Context Drawer dragged wide on the right showing a crisp full-width KnowledgeCard header and unfurled MHA vs. GQA vs. MQA ComparisonMatrix" width="100%" />
+  <br />
+  <em><strong>Zero-Blur, Non-Blocking Resizable Context Drawer (Side-by-Side Docking):</strong> Open any linked concept tag without dimming or locking the page—exam questions and notes remain 100% sharp and interactive alongside the source card. Drag the left border smoothly from <code>360px</code> up to <code>72vw / 1080px</code> (persisted across sessions) so CSS <code>@container</code> queries cleanly adapt card headers, dual-column layouts, and wide <code>ComparisonMatrix</code> tables, and trace upstream prerequisites in-place with <code>← 返回上一条</code> back-history navigation.</em>
+</p>
+
+<p align="center">
   <img src="docs/assets/showcase/06-exam-diagnostics.png" alt="Post-exam multi-dimensional diagnostics report showing total score, cognitive-level breakdown, weak-concept ranking with drawer links, and one-click error retry" width="100%" />
   <br />
   <em><strong>Post-Exam Multi-Dimensional Diagnostics:</strong> Instant score summary, slowest-question telemetry, cognitive-level breakdown (<code>Understanding</code> / <code>Application</code> / <code>Analysis</code>), clickable weak-concept ranking that opens the Context Drawer directly, and 1-click <strong>Retry Errors &amp; Guesses</strong>.</em>
@@ -172,6 +178,7 @@ When you are ready to test understanding, [`course-exam-making`](skills/course-e
 - **All 8 Question Types**: `single_choice`, `multi_choice`, `true_false`, `roman_combo`, `fill_blank` (single blank or multi-blank `blanks[]` with per-blank partial credit), `code_trace`, `short_answer`, and `composite` (multi-part big questions mixing auto-graded blanks and rubric-graded sub-parts).
 - **Practice Mode vs. Timed Exam Mode**: Practice mode gives immediate per-question grading, hints, and per-option Chinese `rationaleZh`; Timed Exam mode runs a gentle countdown, hides answers until submission, and produces full post-exam diagnostics.
 - **Real Test-Taking Ergonomics**: Auto-saved in-progress drafts with 1-click resume, right-click option strikethrough, 3-level confidence tagging (`sure` / `unsure` / `guess`), flag-for-review markers, and full keyboard shortcuts (`1–4` / `A–D` select, `J/K` next/previous, `F` flag, `?` shortcut sheet).
+- **Non-Blocking Side-by-Side Context Drawer**: Click any concept pill to dock the source `KnowledgeCard` + related `ComparisonMatrix` tables beside the exam with **zero backdrop blur and zero interaction lock**; drag the left edge (`360px`–`72vw/1080px`, persisted) for CSS `@container`-aware widening, and follow prerequisite links using in-drawer `← 返回上一条` back-history navigation.
 
 #### Spaced Repetition, Offline Search, Knowledge Graph & Mastery Dashboard
 
@@ -203,7 +210,7 @@ Every wrong answer, low-confidence guess, and cloze blank automatically feeds ba
 <p align="center">
   <img src="docs/assets/showcase/08-knowledge-graph-dark.png" alt="Dark Slate OKLCH Theme Interactive Prerequisite DAG displaying 10 cross-module concepts, highlighted dependency chain, minimap, and quick concept drawer preview" width="100%" />
   <br />
-  <em><strong>Interactive Prerequisite DAG (Slate Dark OKLCH Theme):</strong> Pan/zoom across cross-module dependency layers (<code>10 nodes · 15 edges</code>), filter by mastery state, highlight upstream/downstream chains, navigate via the minimap, and double-click any node to preview its card in the slide-over drawer.</em>
+  <em><strong>Interactive Prerequisite DAG (Slate Dark OKLCH Theme):</strong> Pan/zoom across cross-module dependency layers (<code>10 nodes · 15 edges</code>), filter by mastery state, highlight upstream/downstream chains, navigate via the minimap, and double-click any node to dock its card side-by-side in the non-blocking resizable Context Drawer.</em>
 </p>
 
 ---
@@ -212,7 +219,7 @@ Every wrong answer, low-confidence guess, and cloze blank automatically feeds ba
 
 | Category | Capabilities |
 | :--- | :--- |
-| **Bilingual Reading & Recall** | 4-state Language Lens (`English` / `EN+ZH` / `Split` / `Chinese`), decoupled **Study / Cram** mode, Global & Per-Card Cloze (`Alt+C`), Mastery status filter (`Mastered` / `Uncertain` / `Not Mastered` / `Unassessed`), `:term` bilingual Hovercards, slide-over non-disruptive Context Drawer |
+| **Bilingual Reading & Recall** | 4-state Language Lens (`English` / `EN+ZH` / `Split` / `Chinese`), decoupled **Study / Cram** mode, Global & Per-Card Cloze (`Alt+C`), Mastery status filter (`Mastered` / `Uncertain` / `Not Mastered` / `Unassessed`), `:term` bilingual Hovercards, **zero-blur non-blocking resizable Context Drawer** (`360px`–`72vw/1080px` persisted drag handle, CSS `@container`-aware layouts, `← 返回上一条` prerequisite back-history) |
 | **Reading Ergonomics & Theme** | Auto-collapsing top toolbar with continuous reading progress bar & pin toggle, **Focus Reading Mode** (distraction-free single pane), **OKLCH Paper Light & Slate Dark** dual themes with synchronous zero-FOUC `<head>` init, **Sans / Editorial Serif** font switcher, print-friendly stylesheet |
 | **Media & Diagrams** | Build-time `katex@0.19` math, `shiki` dual-theme code with copy button, `beautiful-mermaid` dual-theme SVGs, automatic Base64 local image inlining, cursor-anchored pan/zoom (`25%–400%`), **Non-Blocking Resizable Split Zoom (`对照放大`)** in Top / Left-Right / Fullscreen layouts |
 | **Mock Exam Workbench** | Unified single-column `layout: above` paper flow (backward-compatible with `side`), **8 question types** (including multi-blank partial credit & `composite` multi-part big questions), Practice & Timed Exam modes, auto-saved drafts with resume, right-click distractor strikethrough, 3-level confidence (`sure` / `unsure` / `guess`), bilingual checklist Rubrics, full keyboard flow (`1–4`/`A–D`, `J/K`, `F`, `?`), post-exam diagnostics |
@@ -334,7 +341,7 @@ ScholarKit-Agent-Notes-Exams/
 │   └── database-systems/         # COMP3021 bilingual Database Systems course + 8-type mock exam
 ├── docs/
 │   ├── authoring-guide.md        # Complete Schema v1.0 Markdown & Exam YAML authoring reference
-│   └── assets/showcase/          # Verified real-browser screenshots (8 PNGs) & recordings (4 GIFs)
+│   └── assets/showcase/          # Verified real-browser screenshots (9 PNGs) & recordings (4 GIFs)
 ├── packages/
 │   ├── schema/                   # Zod schemas & compiled TypeScript runtime contracts
 │   └── compiler/                 # unified AST compiler, KaTeX/Shiki/Mermaid pre-renderer & workspace CLI
@@ -342,7 +349,7 @@ ScholarKit-Agent-Notes-Exams/
 │   ├── components/
 │   │   ├── exam/                 # Paper-style single-column exam workbench, grading & diagnostics
 │   │   ├── retention/            # Mastery Dashboard, ts-fsrs flashcards & Error/Low-Confidence Notebook
-│   │   ├── shell/                # AppShell, auto-collapsing toolbar, Cmd+K palette & ContextDrawer
+│   │   ├── shell/                # AppShell, auto-collapsing toolbar, Cmd+K palette & non-blocking resizable ContextDrawer
 │   │   ├── study/                # KnowledgeCard, Split Zoom MediaInspector, Diagram/Image viewports, DAG
 │   │   └── ui/                   # Radix / shadcn accessible UI primitives
 │   ├── engine/                   # Dexie v2 + localStorage persistence, FSRS scheduler, MiniSearch & sync

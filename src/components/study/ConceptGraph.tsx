@@ -66,6 +66,7 @@ export function ConceptGraph() {
     activeCourse,
     getConceptStatus,
     matchesMasteryFilter,
+    drawerOpen,
     openConceptDrawer,
     navigate,
     masteryFilter: globalMasteryFilter,
@@ -392,21 +393,21 @@ export function ConceptGraph() {
     return () => el.removeEventListener('wheel', onWheel);
   }, [wheelMode, zoomAt]);
 
-  // Esc clears locked selection or exits fullscreen
+  // Esc clears locked selection or exits fullscreen (only when no modal dialog or ContextDrawer is above)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (lockedId) {
-          setLockedId(null);
-          setIsolateNeighborhood(false);
-        } else if (isFullscreen) {
-          setIsFullscreen(false);
-        }
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (drawerOpen || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (lockedId) {
+        setLockedId(null);
+        setIsolateNeighborhood(false);
+      } else if (isFullscreen) {
+        setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lockedId, isFullscreen]);
+  }, [lockedId, isFullscreen, drawerOpen]);
 
   // Search matching nodes
   const searchMatches = useMemo(() => {
@@ -553,7 +554,8 @@ export function ConceptGraph() {
     <div
       className={cn(
         'space-y-4',
-        isFullscreen && 'fixed inset-0 z-50 flex flex-col bg-background p-4 sm:p-5 space-y-3',
+        isFullscreen &&
+          'fixed top-0 bottom-0 left-0 sk-drawer-aware-fixed-top z-30 flex flex-col bg-background p-4 sm:p-5 space-y-3',
       )}
     >
       {/* Header & Legend */}

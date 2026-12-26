@@ -82,6 +82,16 @@ export function RichHtml({
       });
       wrap.appendChild(copyBtn);
     });
+
+    // Wrap Markdown <table> blocks once in a horizontally scrollable container so narrow panes never crush columns
+    const tables = el.querySelectorAll<HTMLTableElement>('table');
+    tables.forEach((table) => {
+      if (table.parentElement?.classList.contains('sk-table-wrap')) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'sk-table-wrap';
+      table.parentNode?.insertBefore(wrap, table);
+      wrap.appendChild(table);
+    });
   }, [html, masked, onClozeStatsChange]);
 
   // Batch reveal all clozes on signal
@@ -146,13 +156,14 @@ export function RichHtml({
     if (termBtn) {
       const termId = termBtn.getAttribute('data-term-id');
       if (!termId) return;
+      const fromDrawer = Boolean(containerRef.current?.closest('[data-testid="context-drawer"]'));
       const entry = activeCourse.glossary[termId];
       if (entry?.conceptId && activeCourse.concepts[entry.conceptId]) {
         setHoverTerm(null);
-        openConceptDrawer(entry.conceptId);
+        openConceptDrawer(entry.conceptId, { fromDrawer });
       } else if (activeCourse.concepts[termId]) {
         setHoverTerm(null);
-        openConceptDrawer(termId);
+        openConceptDrawer(termId, { fromDrawer });
       }
       return;
     }
@@ -273,8 +284,11 @@ export function RichHtml({
             <button
               type="button"
               onClick={() => {
+                const fromDrawer = Boolean(
+                  containerRef.current?.closest('[data-testid="context-drawer"]'),
+                );
                 setHoverTerm(null);
-                openConceptDrawer(activeEntry.conceptId!);
+                openConceptDrawer(activeEntry.conceptId!, { fromDrawer });
               }}
               className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
             >

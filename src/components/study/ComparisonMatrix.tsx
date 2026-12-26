@@ -39,7 +39,7 @@ export function ComparisonMatrix({
         <table
           className={cn(
             'w-full border-collapse text-sm',
-            compact ? 'table-fixed' : 'min-w-[540px]',
+            compact ? 'min-w-[460px]' : 'min-w-[540px]',
           )}
         >
           <thead>
@@ -53,7 +53,7 @@ export function ComparisonMatrix({
                     compact ? 'px-2.5 py-2' : 'px-4 py-2.5',
                     idx === 0 &&
                       (compact
-                        ? 'w-[28%] border-r border-border bg-surface-subtle'
+                        ? 'min-w-[116px] border-r border-border bg-surface-subtle'
                         : 'sticky left-0 z-10 bg-surface-subtle min-w-[155px] border-r border-border'),
                   )}
                 >
