@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Command } from 'cmdk';
 import {
+  Bookmark,
   BookOpen,
   EyeOff,
   FileCheck2,
+  Flag,
   Hash,
   Layers,
   Moon,
@@ -27,6 +29,8 @@ const KIND_LABELS = {
 
 const MASTERY_CHIPS: Array<{ key: MasteryFilter; label: string }> = [
   { key: 'all', label: '全部状态' },
+  { key: 'flagged', label: '已标旗' },
+  { key: 'collected', label: '已收藏' },
   { key: 'weak', label: '薄弱(1–3)' },
   { key: 'proficient', label: '已熟练(4–5)' },
   ...MASTERY_LEVELS.map((lv) => ({
@@ -52,6 +56,8 @@ export function CommandPalette() {
     clozeEnabled,
     toggleClozeEnabled,
     getConceptStatus,
+    isConceptFlagged,
+    isConceptCollected,
     matchesMasteryFilter,
     setMasteryFilter,
   } = useStudy();
@@ -72,7 +78,7 @@ export function CommandPalette() {
 
   const results = useMemo(() => {
     const base = query.trim()
-      ? searchEngine.search(query, 40)
+      ? searchEngine.search(query, 40, activeCourse.meta.id)
       : activeCourse.searchDocs;
 
     return base
@@ -100,6 +106,7 @@ export function CommandPalette() {
     kindFilter,
     statusFilter,
     searchEngine,
+    activeCourse.meta.id,
     activeCourse.searchDocs,
     activeCourse.concepts,
     matchesMasteryFilter,
@@ -216,6 +223,11 @@ export function CommandPalette() {
                   const Icon = meta.Icon;
                   const conceptStatus =
                     doc.kind === 'concept' ? getConceptStatus(doc.targetId) : null;
+                  const hasConceptRef =
+                    doc.kind === 'concept' ||
+                    (doc.kind === 'term' && Boolean(activeCourse.concepts[doc.targetId]));
+                  const itemFlagged = hasConceptRef ? isConceptFlagged(doc.targetId) : false;
+                  const itemCollected = hasConceptRef ? isConceptCollected(doc.targetId) : false;
                   return (
                     <Command.Item
                       key={doc.id}
@@ -240,6 +252,22 @@ export function CommandPalette() {
                               {MASTERY_STATUS_META[conceptStatus].compactBadgeLabel}
                             </Badge>
                           )}
+                          {itemFlagged && (
+                            <span
+                              title="已标旗"
+                              className="inline-flex items-center text-sem-warn shrink-0"
+                            >
+                              <Flag className="h-3 w-3 fill-current" />
+                            </span>
+                          )}
+                          {itemCollected && (
+                            <span
+                              title="已收藏"
+                              className="inline-flex items-center text-primary shrink-0"
+                            >
+                              <Bookmark className="h-3 w-3 fill-current" />
+                            </span>
+                          )}
                         </div>
                         <p className="truncate text-xs text-muted-foreground mt-0.5">
                           {doc.titleZh}
@@ -257,6 +285,17 @@ export function CommandPalette() {
               heading="快捷动作"
               className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
+              <Command.Item
+                value="action-collections"
+                onSelect={() => {
+                  navigate({ view: 'collections' });
+                  setCommandOpen(false);
+                }}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
+              >
+                <Bookmark className="h-3.5 w-3.5 text-primary" />
+                打开「我的收藏夹」
+              </Command.Item>
               <Command.Item
                 value="action-cloze"
                 onSelect={() => {

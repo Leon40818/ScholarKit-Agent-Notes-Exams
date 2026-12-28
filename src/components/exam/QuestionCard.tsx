@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Lightbulb,
   Network,
+  Sparkles,
   Strikethrough,
   XCircle,
 } from 'lucide-react';
@@ -127,6 +128,7 @@ function MediaFigureCard({
 }
 
 export function QuestionCard({
+  examId,
   question,
   index,
   total,
@@ -136,6 +138,7 @@ export function QuestionCard({
   onUpdateResponse,
   onCheckPractice,
 }: {
+  examId?: string;
   question: CompiledQuestion;
   index: number;
   total: number;
@@ -148,11 +151,13 @@ export function QuestionCard({
   const {
     activeCourse,
     openConceptDrawer,
+    openAiTutor,
     inspectedMedia,
     openMediaInspector,
     closeMediaInspector,
   } = useStudy();
   const [showHint, setShowHint] = React.useState(false);
+  const resolvedExamId = examId || question.examId;
 
   React.useEffect(() => {
     setShowHint(false);
@@ -1009,7 +1014,12 @@ export function QuestionCard({
   );
 
   return (
-    <div className="space-y-5">
+    <div
+      data-question-id={question.id}
+      data-exam-id={resolvedExamId}
+      data-question-label={`Q${index + 1}`}
+      className="space-y-5"
+    >
       {/* Question Meta Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -1063,6 +1073,24 @@ export function QuestionCard({
           >
             <Flag className="h-3.5 w-3.5" />
             {response.flagged ? '已标旗' : '标旗 (F)'}
+          </Button>
+
+          <Button
+            size="xs"
+            variant="soft"
+            data-testid="question-ask-ai"
+            onClick={() =>
+              openAiTutor({
+                examId: resolvedExamId,
+                questionId: question.id,
+                conceptId: question.conceptIds[0],
+                sourceLabel: `Q${index + 1}`,
+              })
+            }
+            title="向 AI 助教提问本题思路或解析"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            问 AI
           </Button>
         </div>
       </div>

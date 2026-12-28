@@ -1,7 +1,13 @@
 import type { MasteryLevel, MasteryStatus } from '@schema/index';
 
 export type AssessedMasteryStatus = Exclude<MasteryStatus, 'unassessed'>;
-export type MasteryFilter = 'all' | 'weak' | 'proficient' | MasteryStatus;
+export type MasteryFilter =
+  | 'all'
+  | 'weak'
+  | 'proficient'
+  | 'flagged'
+  | 'collected'
+  | MasteryStatus;
 export type MasteryBadgeVariant = 'core' | 'l2' | 'warn' | 'l4' | 'ok' | 'neutral';
 
 export interface MasteryLevelMeta {
@@ -142,6 +148,8 @@ export const MASTERY_FILTER_LABELS: Record<MasteryFilter, string> = {
   all: '全部状态',
   weak: '薄弱项（1–3分）',
   proficient: '已熟练（4–5分）',
+  flagged: '已标旗',
+  collected: '已收藏',
   level_1: '1分 · 生疏',
   level_2: '2分 · 较弱',
   level_3: '3分 · 一般',
@@ -190,7 +198,13 @@ export function normalizeMasteryStatus(raw: unknown): MasteryStatus {
 export function normalizeMasteryFilter(raw: unknown): MasteryFilter {
   if (typeof raw !== 'string') return 'all';
   const trimmed = raw.trim();
-  if (trimmed === 'all' || trimmed === 'weak' || trimmed === 'proficient') {
+  if (
+    trimmed === 'all' ||
+    trimmed === 'weak' ||
+    trimmed === 'proficient' ||
+    trimmed === 'flagged' ||
+    trimmed === 'collected'
+  ) {
     return trimmed;
   }
   if (
@@ -238,10 +252,13 @@ export function isProficientMastery(status: MasteryStatus): boolean {
 export function matchesMasteryFilterStatus(
   status: MasteryStatus,
   filter: MasteryFilter,
+  meta?: { flagged?: boolean; collected?: boolean },
 ): boolean {
   if (filter === 'all') return true;
   if (filter === 'weak') return isWeakMastery(status);
   if (filter === 'proficient') return isProficientMastery(status);
+  if (filter === 'flagged') return Boolean(meta?.flagged);
+  if (filter === 'collected') return Boolean(meta?.collected);
   return status === filter;
 }
 

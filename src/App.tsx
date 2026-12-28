@@ -2,11 +2,13 @@ import { useStudy } from '@/engine/study-context';
 import { AppShell } from '@/components/shell/AppShell';
 import { ContextDrawer } from '@/components/shell/ContextDrawer';
 import { CommandPalette } from '@/components/shell/CommandPalette';
+import { SelectionAskBar } from '@/components/ai/SelectionAskBar';
 import { MediaInspectorFullscreenDialog } from '@/components/study/MediaInspector';
 import { ModuleView } from '@/components/study/ModuleView';
 import { ConceptGraph } from '@/components/study/ConceptGraph';
 import { ExamWorkbench } from '@/components/exam/ExamWorkbench';
 import { FlashcardSession } from '@/components/retention/FlashcardSession';
+import { CollectionsView } from '@/components/retention/CollectionsView';
 import { ErrorNotebook } from '@/components/retention/ErrorNotebook';
 import { MasteryDashboard } from '@/components/retention/MasteryDashboard';
 
@@ -38,6 +40,7 @@ export function App() {
     }
 
     if (route.view === 'flashcards') return <FlashcardSession />;
+    if (route.view === 'collections') return <CollectionsView />;
     if (route.view === 'errors') return <ErrorNotebook />;
     if (route.view === 'graph') return <ConceptGraph />;
     return <MasteryDashboard />;
@@ -47,6 +50,7 @@ export function App() {
     <>
       <AppShell>{renderMain()}</AppShell>
       <ContextDrawer />
+      <SelectionAskBar />
       <CommandPalette />
       <MediaInspectorFullscreenDialog />
     </>

@@ -82,9 +82,13 @@ export async function importProgressFromFile(file: File): Promise<{ ok: boolean;
       return { ok: false, message: '文件格式不匹配 ScholarKit v1 进度快照' };
     }
     await replaceAllProgress(parsed);
+    const colSuffix =
+      parsed.collections && parsed.collections.length > 0
+        ? `、${parsed.collections.length} 个收藏夹`
+        : '';
     return {
       ok: true,
-      message: `已导入 ${parsed.conceptProgress.length} 条知识点进度、${parsed.fsrsCards.length} 张记忆卡`,
+      message: `已导入 ${parsed.conceptProgress.length} 条知识点进度、${parsed.fsrsCards.length} 张记忆卡${colSuffix}`,
     };
   } catch {
     return { ok: false, message: 'JSON 解析失败，请检查文件是否损坏' };

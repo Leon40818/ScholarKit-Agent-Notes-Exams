@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Bookmark,
   BookOpen,
   Crosshair,
   Eye,
+  Flag,
   Focus,
   Map as MapIcon,
   Maximize2,
@@ -52,6 +54,8 @@ const STATUS_RING: Record<MasteryStatus, string> = {
 
 const MASTERY_FILTERS: Array<{ key: MasteryFilter; label: string; dotClass?: string }> = [
   { key: 'all', label: '全部' },
+  { key: 'flagged', label: '已标旗', dotClass: 'bg-sem-warn' },
+  { key: 'collected', label: '已收藏', dotClass: 'bg-primary' },
   { key: 'weak', label: '薄弱 1–3', dotClass: 'bg-sem-core' },
   { key: 'level_1', label: '1分', dotClass: MASTERY_STATUS_META.level_1.dotClass },
   { key: 'level_2', label: '2分', dotClass: MASTERY_STATUS_META.level_2.dotClass },
@@ -74,6 +78,8 @@ export function ConceptGraph() {
   const {
     activeCourse,
     getConceptStatus,
+    isConceptFlagged,
+    isConceptCollected,
     matchesMasteryFilter,
     drawerOpen,
     openConceptDrawer,
@@ -476,13 +482,21 @@ export function ConceptGraph() {
     return { upstreamSet: up, downstreamSet: down };
   }, [activeFocusId, nodes, edges]);
 
-  // Live mastery counts for visible graph nodes
+  // Live mastery, flag & collection counts for visible graph nodes
   const masteryCounts = useMemo<Record<MasteryFilter, number>>(() => {
     const summary = computeMasterySummary(nodes.map((n) => getConceptStatus(n.id)));
+    let flagged = 0;
+    let collected = 0;
+    for (const n of nodes) {
+      if (isConceptFlagged(n.id)) flagged++;
+      if (isConceptCollected(n.id)) collected++;
+    }
     return {
       all: summary.total,
       weak: summary.weak,
       proficient: summary.proficient,
+      flagged,
+      collected,
       level_1: summary.counts.level_1,
       level_2: summary.counts.level_2,
       level_3: summary.counts.level_3,
@@ -490,7 +504,7 @@ export function ConceptGraph() {
       level_5: summary.counts.level_5,
       unassessed: summary.counts.unassessed,
     };
-  }, [nodes, getConceptStatus]);
+  }, [nodes, getConceptStatus, isConceptFlagged, isConceptCollected]);
 
   // Pointer drag handlers for canvas panning
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -910,6 +924,22 @@ export function ConceptGraph() {
                           {n.isExternalContext ? `跨章先修 · ${n.moduleTitleZh}` : n.moduleTitleZh}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
+                          {isConceptFlagged(n.id) && (
+                            <span
+                              className="inline-flex items-center text-sem-warn"
+                              title="已标旗"
+                            >
+                              <Flag className="h-2.5 w-2.5 fill-current" />
+                            </span>
+                          )}
+                          {isConceptCollected(n.id) && (
+                            <span
+                              className="inline-flex items-center text-primary"
+                              title="已收藏"
+                            >
+                              <Bookmark className="h-2.5 w-2.5 fill-current" />
+                            </span>
+                          )}
                           {MASTERY_STATUS_META[status].level > 0 && (
                             <span
                               className={cn(

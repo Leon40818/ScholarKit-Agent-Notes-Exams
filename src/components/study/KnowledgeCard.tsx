@@ -1,19 +1,36 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  Bookmark,
   BookMarked,
+  Check,
+  ChevronDown,
   Eye,
   EyeOff,
+  Flag,
+  FolderPlus,
   Link2,
   MessageSquarePlus,
   MessageSquareText,
+  Plus,
+  Sparkles,
 } from 'lucide-react';
 import type { CompiledConceptBlock, LanguageMode, MasteryStatus } from '@schema/index';
-import { useStudy } from '@/engine/study-context';
+import type { CollectionAccent } from '@/engine/db';
+import { getDefaultCollectionId, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
 import { BilingualContent } from './BilingualContent';
 import { cn } from '@/lib/utils';
+
+const COLLECTION_DOT_CLASS: Record<CollectionAccent, string> = {
+  primary: 'bg-primary',
+  core: 'bg-sem-core',
+  warn: 'bg-sem-warn',
+  ok: 'bg-sem-ok',
+  l4: 'bg-sem-l4',
+};
 
 const PRIORITY_META = {
   core: { label: '核心', borderClass: 'border-l-sem-core', badgeVariant: 'core' as const },
@@ -41,6 +58,15 @@ export function KnowledgeCard({
     getConceptNote,
     setConceptMastery,
     setConceptNote,
+    isConceptFlagged,
+    toggleConceptFlag,
+    collections,
+    getConceptCollectionIds,
+    isConceptCollected,
+    toggleConceptInDefaultCollection,
+    toggleConceptInCollection,
+    createCollection,
+    openAiTutor,
     openConceptDrawer,
     activeCourse,
     navigate,
@@ -51,12 +77,113 @@ export function KnowledgeCard({
   const [noteOpen, setNoteOpen] = useState(false);
   const [localRevealSig, setLocalRevealSig] = useState(0);
   const [localHideSig, setLocalHideSig] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerStyle, setPickerStyle] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    width: number;
+    listMaxHeight: number;
+  }>({ left: 12, top: 64, width: 256, listMaxHeight: 208 });
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pickerWrapRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   // Reset per-card cloze override whenever the global top-bar switch changes
   useEffect(() => {
     setLocalClozeOverride(null);
   }, [clozeEnabled]);
+
+  // Close picker on course switch
+  useEffect(() => {
+    setPickerOpen(false);
+  }, [activeCourse.meta.id]);
+
+  const computePickerPosition = useCallback((): boolean => {
+    const el = pickerWrapRef.current;
+    if (!el || typeof window === 'undefined') return false;
+    const rect = el.getBoundingClientRect();
+    // Auto-close if anchor scrolled out of viewport
+    if (
+      rect.bottom < 0 ||
+      rect.top > window.innerHeight ||
+      rect.right < 0 ||
+      rect.left > window.innerWidth
+    ) {
+      return false;
+    }
+    const margin = 8;
+    const width = Math.min(264, Math.max(220, window.innerWidth - margin * 2));
+    const idealLeft = rect.right - width;
+    const left = Math.round(
+      Math.min(window.innerWidth - width - margin, Math.max(margin, idealLeft)),
+    );
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    const openUp = spaceBelow < 270 && spaceAbove > spaceBelow;
+    const available = openUp ? spaceAbove : spaceBelow;
+    const listMaxHeight = Math.max(96, Math.min(208, Math.floor(available - 136)));
+
+    if (openUp) {
+      setPickerStyle({
+        left,
+        bottom: Math.round(window.innerHeight - rect.top + 6),
+        width,
+        listMaxHeight,
+      });
+    } else {
+      setPickerStyle({
+        left,
+        top: Math.round(rect.bottom + 6),
+        width,
+        listMaxHeight,
+      });
+    }
+    return true;
+  }, []);
+
+  // Close collection picker on outside click or Escape (capture-phase so drawer stays open, but yields to modal dialogs)
+  useEffect(() => {
+    if (!pickerOpen) return;
+    computePickerPosition();
+    const onPointerDown = (e: PointerEvent) => {
+      const targetNode = e.target as Node;
+      if (
+        pickerWrapRef.current?.contains(targetNode) ||
+        popoverRef.current?.contains(targetNode)
+      ) {
+        return;
+      }
+      setPickerOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPickerOpen(false);
+    };
+    const onViewportChange = (e: Event) => {
+      if (e.type === 'scroll' && popoverRef.current?.contains(e.target as Node)) {
+        return;
+      }
+      if (!computePickerPosition()) {
+        setPickerOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    window.addEventListener('scroll', onViewportChange, { passive: true, capture: true });
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
+    };
+  }, [pickerOpen, computePickerPosition]);
 
   // Focus textarea at end of text immediately when opening the inline personal note editor
   useEffect(() => {
@@ -76,6 +203,12 @@ export function KnowledgeCard({
   const status = getConceptStatus(concept.id);
   const note = getConceptNote(concept.id);
   const hasNote = Boolean(note.trim());
+  const flagged = isConceptFlagged(concept.id);
+  const conceptCollectionIds = getConceptCollectionIds(concept.id);
+  const collected = isConceptCollected(concept.id);
+  const defaultCollectionId = getDefaultCollectionId(activeCourse.meta.id);
+  const inDefaultCollection = conceptCollectionIds.includes(defaultCollectionId);
+  const inCustomCollectionsOnly = collected && !inDefaultCollection;
   const prio = PRIORITY_META[concept.priority];
   const contextRec = activeCourse.concepts[concept.id];
   const noteInputId = `concept-note-${inDrawer ? 'drawer-' : ''}${concept.id}`;
@@ -85,20 +218,44 @@ export function KnowledgeCard({
     void setConceptMastery(concept.id, next);
   };
 
+  const handleMainBookmarkClick = () => {
+    if (inCustomCollectionsOnly) {
+      computePickerPosition();
+      setPickerOpen((v) => !v);
+      return;
+    }
+    void toggleConceptInDefaultCollection(concept.id);
+  };
+
+  const handleQuickCreateCollection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFolderName.trim();
+    if (!trimmed || creatingFolder) return;
+    setCreatingFolder(true);
+    try {
+      const created = await createCollection(trimmed, 'primary');
+      await toggleConceptInCollection(concept.id, created.id);
+      setNewFolderName('');
+    } finally {
+      setCreatingFolder(false);
+    }
+  };
+
   return (
     <article
       id={inDrawer ? undefined : `concept-${concept.id}`}
+      data-concept-id={concept.id}
       className={cn(
         '@container group rounded-xl border border-border border-l-[3.5px] bg-surface transition-colors',
         prio.borderClass,
         compact || inDrawer ? 'p-4' : 'p-5',
       )}
     >
-      {/* Header Row (Container-Aware: stacked in narrow panes/drawer, side-by-side when wide >= 46rem) */}
+      {/* Header Row (Container-Aware: stacked in narrow panes/drawer, side-by-side when wide >= 56rem) */}
       <div
         className={cn(
           'flex flex-col gap-2.5',
-          !inDrawer && '@[46rem]:flex-row @[46rem]:items-start @[46rem]:justify-between',
+          !inDrawer && '@[56rem]:flex-row @[56rem]:items-start @[56rem]:justify-between',
         )}
       >
         <div className="min-w-0 flex-1">
@@ -106,6 +263,16 @@ export function KnowledgeCard({
             <Badge variant={prio.badgeVariant} className="shrink-0">
               {prio.label}
             </Badge>
+            {flagged && (
+              <Badge
+                variant="warn"
+                data-testid="concept-flagged-badge"
+                className="shrink-0"
+              >
+                <Flag className="h-2.5 w-2.5 fill-current" />
+                已标旗
+              </Badge>
+            )}
             {concept.sourceRef && (
               <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-muted-foreground font-mono break-words">
                 <BookMarked className="mt-0.5 h-3 w-3 shrink-0" />
@@ -148,8 +315,8 @@ export function KnowledgeCard({
         {/* Action Controls */}
         <div
           className={cn(
-            'no-print flex shrink-0 flex-wrap items-center border-t border-border/60 pt-2',
-            inDrawer ? 'gap-1' : 'gap-1.5 @[46rem]:border-t-0 @[46rem]:pt-0',
+            'no-print flex min-w-0 max-w-full shrink-0 flex-wrap items-center border-t border-border/60 pt-2',
+            inDrawer ? 'gap-1' : 'gap-1.5 @[56rem]:border-t-0 @[56rem]:pt-0',
           )}
         >
           {concept.clozeItems.length > 0 && (
@@ -266,6 +433,233 @@ export function KnowledgeCard({
                 className="pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary"
               />
             )}
+          </Button>
+
+          {/* Flag Toggle (Quick Locate) */}
+          <Button
+            variant="ghost"
+            size="icon"
+            data-testid="concept-flag-toggle"
+            aria-pressed={flagged}
+            className={cn(
+              'h-7 w-7 shrink-0',
+              flagged &&
+                'border border-sem-warn/40 bg-sem-warn-soft text-sem-warn hover:bg-sem-warn-soft/85 hover:text-sem-warn',
+            )}
+            onClick={() => void toggleConceptFlag(concept.id)}
+            title={flagged ? '取消标旗' : '标旗快速定位'}
+            aria-label={flagged ? '取消标旗' : '标旗快速定位'}
+          >
+            <Flag className={cn('h-3.5 w-3.5', flagged && 'fill-current')} />
+          </Button>
+
+          {/* Multi-Group Collection Split Control */}
+          <div ref={pickerWrapRef} className="relative inline-flex shrink-0 items-center">
+            <div
+              className={cn(
+                'inline-flex h-7 items-center rounded-md border transition-colors',
+                collected
+                  ? 'border-primary/35 bg-primary-soft/75 text-primary'
+                  : 'border-border bg-surface-subtle text-muted-foreground',
+              )}
+            >
+              <button
+                type="button"
+                data-testid="concept-bookmark-toggle"
+                aria-pressed={collected}
+                onClick={handleMainBookmarkClick}
+                title={
+                  inCustomCollectionsOnly
+                    ? '已加入自定义收藏夹（点击管理分组）'
+                    : inDefaultCollection
+                      ? '移出「重点收藏」'
+                      : '一键加入「重点收藏」'
+                }
+                aria-label={
+                  inCustomCollectionsOnly
+                    ? '管理收藏夹分组'
+                    : inDefaultCollection
+                      ? '移出重点收藏'
+                      : '加入重点收藏'
+                }
+                className={cn(
+                  'inline-flex h-full items-center gap-1 rounded-l-md px-1.5 transition-colors cursor-pointer',
+                  collected
+                    ? 'hover:bg-primary/15'
+                    : 'hover:bg-surface hover:text-foreground',
+                )}
+              >
+                <Bookmark className={cn('h-3.5 w-3.5 shrink-0', collected && 'fill-current')} />
+                {conceptCollectionIds.length > 1 && (
+                  <span className="font-mono text-[10px] font-semibold leading-none tabular-nums">
+                    {conceptCollectionIds.length}
+                  </span>
+                )}
+              </button>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-3.5 w-px',
+                  collected ? 'bg-primary/25' : 'bg-border',
+                )}
+              />
+              <button
+                type="button"
+                data-testid="concept-collection-picker"
+                aria-expanded={pickerOpen}
+                aria-label="选择收藏夹分组"
+                title="选择或新建收藏夹分组"
+                onClick={() => {
+                  computePickerPosition();
+                  setPickerOpen((v) => !v);
+                }}
+                className={cn(
+                  'inline-flex h-full items-center justify-center rounded-r-md px-1 transition-colors cursor-pointer',
+                  collected
+                    ? 'hover:bg-primary/15'
+                    : 'hover:bg-surface hover:text-foreground',
+                )}
+              >
+                <ChevronDown
+                  className={cn(
+                    'h-3 w-3 shrink-0 transition-transform duration-150',
+                    pickerOpen && 'rotate-180',
+                  )}
+                />
+              </button>
+            </div>
+
+            {pickerOpen &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                <div
+                  ref={popoverRef}
+                  data-testid="concept-collection-popover"
+                  style={{
+                    left: pickerStyle.left,
+                    top: pickerStyle.top,
+                    bottom: pickerStyle.bottom,
+                    width: pickerStyle.width,
+                  }}
+                  className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2.5 text-left text-foreground shadow-xl dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                    <span className="text-[11px] font-semibold text-foreground">
+                      加入收藏夹分组
+                    </span>
+                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                      已选 {conceptCollectionIds.length}/{collections.length}
+                    </span>
+                  </div>
+
+                  <div
+                    style={{ maxHeight: pickerStyle.listMaxHeight }}
+                    className="space-y-1 overflow-y-auto sk-scroll-pane pr-0.5"
+                  >
+                    {collections.map((col) => {
+                      const checked = conceptCollectionIds.includes(col.id);
+                      const dotClass = COLLECTION_DOT_CLASS[col.accent ?? 'primary'];
+                      return (
+                        <button
+                          key={col.id}
+                          type="button"
+                          onClick={() => void toggleConceptInCollection(concept.id, col.id)}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer',
+                            checked
+                              ? 'bg-primary-soft/70 text-primary font-medium'
+                              : 'text-foreground/90 hover:bg-surface-subtle',
+                          )}
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            <span
+                              className={cn(
+                                'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                                checked
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-border-strong bg-background',
+                              )}
+                            >
+                              {checked && <Check className="h-2.5 w-2.5" />}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)}
+                            />
+                            <span className="truncate">{col.name}</span>
+                            {col.isDefault && (
+                              <span className="shrink-0 rounded bg-surface-subtle px-1 py-0.2 text-[9.5px] font-normal text-muted-foreground">
+                                默认
+                              </span>
+                            )}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                            {col.conceptIds.length}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => void handleQuickCreateCollection(e)}
+                    className="mt-2 flex items-center gap-1.5 border-t border-border/80 pt-2"
+                  >
+                    <input
+                      type="text"
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="+ 新建收藏夹..."
+                      maxLength={32}
+                      className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                    />
+                    <Button
+                      type="submit"
+                      size="xs"
+                      variant="soft"
+                      disabled={!newFolderName.trim() || creatingFolder}
+                      className="h-7 shrink-0 px-2"
+                      title="创建收藏夹并加入当前知识点"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </Button>
+                  </form>
+
+                  {!inDrawer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerOpen(false);
+                        navigate({ view: 'collections' });
+                      }}
+                      className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+                    >
+                      <FolderPlus className="h-3 w-3" />
+                      打开我的收藏夹管理
+                    </button>
+                  )}
+                </div>,
+                document.body,
+              )}
+          </div>
+
+          {/* Ask-AI Quick Trigger */}
+          <Button
+            variant="ghost"
+            size="xs"
+            data-testid="concept-ask-ai"
+            className={cn(
+              'h-7 shrink-0 text-primary hover:bg-primary-soft/75 hover:text-primary',
+              inDrawer ? 'w-7 px-0' : 'px-1.5',
+            )}
+            onClick={() =>
+              openAiTutor({ conceptId: concept.id, sourceLabel: concept.titleZh })
+            }
+            title="向 AI 助教提问本知识点"
+            aria-label="向 AI 助教提问本知识点"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            {!inDrawer && <span className="hidden @[40rem]:inline text-[11px]">问 AI</span>}
           </Button>
         </div>
       </div>

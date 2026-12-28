@@ -14,17 +14,22 @@ import {
   type MasteryFilter,
 } from '@/lib/mastery';
 import {
+  deleteCollectionRecord,
   deleteExamDraft,
   loadAllProgress,
+  loadCollectionsSync,
   loadExamDraftsSync,
   loadReadingPositionsSync,
   requestDurableBrowserStorage,
   saveExamDraftSyncAndAsync,
   saveReadingPositionSyncAndAsync,
+  upsertCollection,
   upsertConceptProgress,
   upsertExamAttempt,
   upsertFsrsCard,
   upsertWrongItem,
+  type CollectionAccent,
+  type ConceptCollectionRecord,
   type ConceptProgressRecord,
   type ExamAttemptRecord,
   type ExamDraftRecord,
@@ -52,9 +57,29 @@ export type AppRoute =
       customTitle?: string;
       customQuestions?: CompiledQuestion[];
     }
-  | { view: 'flashcards' }
+  | { view: 'flashcards'; conceptIds?: string[]; scopeLabel?: string }
+  | { view: 'collections'; collectionId?: string }
   | { view: 'errors' }
   | { view: 'graph' };
+
+export type RightPanelTab = 'context' | 'ai';
+
+export interface AiContextSeed {
+  selectedText?: string;
+  conceptId?: string;
+  examId?: string;
+  questionId?: string;
+  promptPreset?: string;
+  autoSubmit?: boolean;
+  sourceLabel?: string;
+  nonce?: number;
+}
+
+export const DEFAULT_COLLECTION_NAME = '重点收藏';
+
+export function getDefaultCollectionId(courseId: string): string {
+  return `${courseId}:default`;
+}
 
 export type ThemeMode = 'light' | 'dark';
 export type FontPreset = 'sans' | 'serif';
@@ -152,6 +177,7 @@ interface PersistedSessionState {
     | { view: 'module'; moduleId: string }
     | { view: 'exam'; examId: string }
     | { view: 'flashcards' }
+    | { view: 'collections'; collectionId?: string }
     | { view: 'errors' }
     | { view: 'graph' };
   updatedAt: string;
@@ -168,6 +194,10 @@ function routeToHash(route: AppRoute): string | null {
       return `#/exam/${encodeURIComponent(route.examId)}`;
     case 'flashcards':
       return '#/flashcards';
+    case 'collections':
+      return route.collectionId
+        ? `#/collections/${encodeURIComponent(route.collectionId)}`
+        : '#/collections';
     case 'errors':
       return '#/errors';
     case 'graph':
@@ -183,6 +213,11 @@ function parseHashRoute(course: CompiledCourse): AppRoute | null {
     const view = parts[0];
     if (view === 'dashboard') return { view: 'dashboard' };
     if (view === 'flashcards') return { view: 'flashcards' };
+    if (view === 'collections') {
+      return parts[1]
+        ? { view: 'collections', collectionId: parts[1] }
+        : { view: 'collections' };
+    }
     if (view === 'errors') return { view: 'errors' };
     if (view === 'graph') return { view: 'graph' };
     if (view === 'module' && parts[1] && course.modules.some((m) => m.meta.id === parts[1])) {
@@ -380,6 +415,24 @@ interface StudyContextValue {
   setConceptMastery: (conceptId: string, status: MasteryStatus) => Promise<void>;
   setConceptNote: (conceptId: string, note: string) => Promise<void>;
 
+  isConceptFlagged: (conceptId: string) => boolean;
+  toggleConceptFlag: (conceptId: string) => Promise<void>;
+  flaggedConceptIds: string[];
+
+  collections: ConceptCollectionRecord[];
+  collectedConceptIds: string[];
+  getConceptCollectionIds: (conceptId: string) => string[];
+  isConceptCollected: (conceptId: string) => boolean;
+  toggleConceptInDefaultCollection: (conceptId: string) => Promise<void>;
+  toggleConceptInCollection: (conceptId: string, collectionId: string) => Promise<void>;
+  createCollection: (name: string, accent?: CollectionAccent) => Promise<ConceptCollectionRecord>;
+  renameCollection: (
+    collectionId: string,
+    name: string,
+    accent?: CollectionAccent,
+  ) => Promise<void>;
+  deleteCollection: (collectionId: string) => Promise<void>;
+
   fsrsCards: StoredFsrsCard[];
   dueFsrsCards: StoredFsrsCard[];
   rateFsrsCard: (cardId: string, grade: ReviewGradeKey) => Promise<void>;
@@ -419,6 +472,14 @@ interface StudyContextValue {
   openConceptDrawer: (conceptId: string, options?: { fromDrawer?: boolean }) => void;
   goBackConceptDrawer: () => void;
   closeConceptDrawer: () => void;
+
+  rightPanelTab: RightPanelTab;
+  setRightPanelTab: (tab: RightPanelTab) => void;
+  aiPanelOpen: boolean;
+  aiContextSeed: AiContextSeed | null;
+  openAiTutor: (seed?: AiContextSeed) => void;
+  clearAiContextSeed: () => void;
+  closeRightPanel: () => void;
 
   inspectedMedia: MediaInspectorItem | null;
   inspectorDock: InspectorDockMode;
@@ -489,10 +550,17 @@ export function StudyProvider({
   const [allReadingPositions, setAllReadingPositions] = useState<
     Record<string, ReadingPositionRecord>
   >(() => loadReadingPositionsSync());
+  const [allCollections, setAllCollections] = useState<ConceptCollectionRecord[]>(() =>
+    Object.values(loadCollectionsSync()),
+  );
+  const collectionsRef = useRef<ConceptCollectionRecord[]>(allCollections);
   const [durableStorageGranted, setDurableStorageGranted] = useState<boolean | null>(null);
 
   const [drawerConceptId, setDrawerConceptId] = useState<string | null>(null);
   const [drawerHistory, setDrawerHistory] = useState<string[]>([]);
+  const [rightPanelTab, setRightPanelTabState] = useState<RightPanelTab>('context');
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiContextSeed, setAiContextSeed] = useState<AiContextSeed | null>(null);
   const [drawerWidth, setDrawerWidthState] = useState<number>(() => loadInitialDrawerWidth());
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1440,
@@ -510,7 +578,9 @@ export function StudyProvider({
   const [commandOpen, setCommandOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const drawerOpen = Boolean(drawerConceptId && activeCourse.concepts[drawerConceptId]);
+  const drawerOpen = Boolean(
+    aiPanelOpen || (drawerConceptId && activeCourse.concepts[drawerConceptId]),
+  );
   const maxDrawerWidth = getMaxDrawerWidth(viewportWidth);
   const effectiveDrawerWidth = clampDrawerWidth(drawerWidth, maxDrawerWidth);
   const isDesktopViewport = viewportWidth >= DRAWER_DESKTOP_MIN_VP;
@@ -548,9 +618,17 @@ export function StudyProvider({
     [],
   );
 
+  const setRightPanelTab = useCallback((tab: RightPanelTab) => {
+    setRightPanelTabState(tab);
+    if (tab === 'ai') {
+      setAiPanelOpen(true);
+    }
+  }, []);
+
   const openConceptDrawer = useCallback(
     (conceptId: string, options?: { fromDrawer?: boolean }) => {
       if (!activeCourse.concepts[conceptId]) return;
+      setRightPanelTabState('context');
       setDrawerConceptId((prev) => {
         if (options?.fromDrawer && prev && prev !== conceptId) {
           setDrawerHistory((hist) => [...hist, prev]);
@@ -572,9 +650,27 @@ export function StudyProvider({
     });
   }, []);
 
-  const closeConceptDrawer = useCallback(() => {
+  const closeRightPanel = useCallback(() => {
     setDrawerConceptId(null);
     setDrawerHistory([]);
+    setAiPanelOpen(false);
+    setRightPanelTabState('context');
+  }, []);
+
+  const closeConceptDrawer = useCallback(() => {
+    closeRightPanel();
+  }, [closeRightPanel]);
+
+  const openAiTutor = useCallback((seed?: AiContextSeed) => {
+    setRightPanelTabState('ai');
+    setAiPanelOpen(true);
+    if (seed !== undefined) {
+      setAiContextSeed({ ...seed, nonce: Date.now() + Math.random() });
+    }
+  }, []);
+
+  const clearAiContextSeed = useCallback(() => {
+    setAiContextSeed(null);
   }, []);
 
   isDockedActiveRef.current = Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
@@ -688,17 +784,22 @@ export function StudyProvider({
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
+      const hasModalDialog = Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"]'),
+      );
+      const inDrawer = Boolean(target?.closest('[data-testid="context-drawer"]'));
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((prev) => !prev);
         return;
       }
-      if (!isTyping && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!isTyping && !hasModalDialog && !inDrawer && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setCommandOpen(true);
         return;
       }
-      if (!isTyping && e.altKey && e.key.toLowerCase() === 'c') {
+      if (!isTyping && !hasModalDialog && e.altKey && e.key.toLowerCase() === 'c') {
         e.preventDefault();
         setPrefs((p) => {
           const next = !p.clozeEnabled;
@@ -746,6 +847,10 @@ export function StudyProvider({
       for (const p of snap.readingPositions) nextPos[p.key] = p;
       setAllReadingPositions(nextPos);
     }
+    if (snap.collections) {
+      collectionsRef.current = snap.collections;
+      setAllCollections(snap.collections);
+    }
   }, [courses]);
 
   useEffect(() => {
@@ -774,7 +879,13 @@ export function StudyProvider({
         ? { view: 'module', moduleId: route.moduleId }
         : route.view === 'exam'
           ? { view: 'exam', examId: route.examId }
-          : { view: route.view };
+          : route.view === 'collections'
+            ? route.collectionId
+              ? { view: 'collections', collectionId: route.collectionId }
+              : { view: 'collections' }
+            : route.view === 'flashcards'
+              ? { view: 'flashcards' }
+              : { view: route.view };
     try {
       const payload: PersistedSessionState = {
         courseId: activeCourse.meta.id,
@@ -830,16 +941,107 @@ export function StudyProvider({
     return out;
   }, [conceptProgressMap, activeCourse.meta.id]);
 
+  const orderedCourseConceptIds = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const mod of activeCourse.modules) {
+      for (const cid of mod.conceptIds) {
+        if (!seen.has(cid) && activeCourse.concepts[cid]) {
+          seen.add(cid);
+          out.push(cid);
+        }
+      }
+    }
+    for (const cid of Object.keys(activeCourse.concepts)) {
+      if (!seen.has(cid)) {
+        seen.add(cid);
+        out.push(cid);
+      }
+    }
+    return out;
+  }, [activeCourse.modules, activeCourse.concepts]);
+
   const getConceptStatus = useCallback(
     (conceptId: string): MasteryStatus =>
       normalizeMasteryStatus(courseConceptProgress[conceptId]?.status),
     [courseConceptProgress],
   );
 
+  const isConceptFlagged = useCallback(
+    (conceptId: string): boolean => Boolean(courseConceptProgress[conceptId]?.flagged),
+    [courseConceptProgress],
+  );
+
+  const flaggedConceptIds = useMemo(
+    () => orderedCourseConceptIds.filter((cid) => Boolean(courseConceptProgress[cid]?.flagged)),
+    [orderedCourseConceptIds, courseConceptProgress],
+  );
+
+  const collections = useMemo<ConceptCollectionRecord[]>(() => {
+    const courseId = activeCourse.meta.id;
+    const defaultId = getDefaultCollectionId(courseId);
+    const mine = allCollections
+      .filter((c) => c.courseId === courseId)
+      .map((c) => ({
+        ...c,
+        isDefault: Boolean(c.isDefault || c.id === defaultId),
+        conceptIds: c.conceptIds.filter((cid) => Boolean(activeCourse.concepts[cid])),
+      }));
+    const hasDefault = mine.some((c) => c.id === defaultId || c.isDefault);
+    if (!hasDefault) {
+      mine.unshift({
+        id: defaultId,
+        courseId,
+        name: DEFAULT_COLLECTION_NAME,
+        accent: 'primary',
+        conceptIds: [],
+        isDefault: true,
+        createdAt: '1970-01-01T00:00:00.000Z',
+        updatedAt: '1970-01-01T00:00:00.000Z',
+      });
+    }
+    return mine.sort((a, b) => {
+      if (a.isDefault && !b.isDefault) return -1;
+      if (!a.isDefault && b.isDefault) return 1;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  }, [allCollections, activeCourse.meta.id, activeCourse.concepts]);
+
+  const conceptCollectionMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const col of collections) {
+      for (const cid of col.conceptIds) {
+        const list = map.get(cid);
+        if (list) list.push(col.id);
+        else map.set(cid, [col.id]);
+      }
+    }
+    return map;
+  }, [collections]);
+
+  const getConceptCollectionIds = useCallback(
+    (conceptId: string): string[] => conceptCollectionMap.get(conceptId) ?? [],
+    [conceptCollectionMap],
+  );
+
+  const isConceptCollected = useCallback(
+    (conceptId: string): boolean => (conceptCollectionMap.get(conceptId)?.length ?? 0) > 0,
+    [conceptCollectionMap],
+  );
+
+  const collectedConceptIds = useMemo(
+    () => orderedCourseConceptIds.filter((cid) => conceptCollectionMap.has(cid)),
+    [orderedCourseConceptIds, conceptCollectionMap],
+  );
+
   const matchesMasteryFilter = useCallback(
-    (conceptId: string, filter: MasteryFilter = masteryFilter): boolean =>
-      matchesMasteryFilterStatus(getConceptStatus(conceptId), normalizeMasteryFilter(filter)),
-    [getConceptStatus, masteryFilter],
+    (conceptId: string, filter: MasteryFilter = masteryFilter): boolean => {
+      const normalized = normalizeMasteryFilter(filter);
+      if (normalized === 'flagged') return isConceptFlagged(conceptId);
+      if (normalized === 'collected') return isConceptCollected(conceptId);
+      return matchesMasteryFilterStatus(getConceptStatus(conceptId), normalized);
+    },
+    [getConceptStatus, isConceptFlagged, isConceptCollected, masteryFilter],
   );
 
   const lastVisitedModuleId = useMemo(() => {
@@ -866,6 +1068,7 @@ export function StudyProvider({
         conceptId,
         status,
         note: existing?.note ?? '',
+        flagged: Boolean(existing?.flagged),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
@@ -874,6 +1077,7 @@ export function StudyProvider({
         const merged: ConceptProgressRecord = {
           ...rec,
           note: prevRec?.note ?? rec.note,
+          flagged: prevRec?.flagged ?? rec.flagged,
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -894,6 +1098,7 @@ export function StudyProvider({
         conceptId,
         status: normalizeMasteryStatus(existing?.status),
         note,
+        flagged: Boolean(existing?.flagged),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
@@ -902,6 +1107,7 @@ export function StudyProvider({
         const merged: ConceptProgressRecord = {
           ...rec,
           status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
+          flagged: prevRec?.flagged ?? rec.flagged,
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -910,6 +1116,190 @@ export function StudyProvider({
       await syncToBoundFile();
     },
     [activeCourse.meta.id],
+  );
+
+  const toggleConceptFlag = useCallback(
+    async (conceptId: string) => {
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      const existing = conceptProgressRef.current[key];
+      const nextFlagged = !Boolean(existing?.flagged);
+      const rec: ConceptProgressRecord = {
+        key,
+        courseId: activeCourse.meta.id,
+        conceptId,
+        status: normalizeMasteryStatus(existing?.status),
+        note: existing?.note ?? '',
+        flagged: nextFlagged,
+        updatedAt: new Date().toISOString(),
+      };
+      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
+      setConceptProgressMap((prev) => {
+        const prevRec = prev[key];
+        const merged: ConceptProgressRecord = {
+          ...rec,
+          status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
+          note: prevRec?.note ?? rec.note,
+          flagged: nextFlagged,
+        };
+        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
+        return { ...prev, [key]: merged };
+      });
+      showToast(nextFlagged ? '已标旗，可在大纲与收藏夹快速定位' : '已取消标旗');
+      await upsertConceptProgress(conceptProgressRef.current[key]);
+      await syncToBoundFile();
+    },
+    [activeCourse.meta.id, showToast],
+  );
+
+  const toggleConceptInCollection = useCallback(
+    async (conceptId: string, collectionId: string) => {
+      const courseId = activeCourse.meta.id;
+      const defaultId = getDefaultCollectionId(courseId);
+      const nowIso = new Date().toISOString();
+      const currentList = collectionsRef.current;
+      let target = currentList.find((c) => c.id === collectionId);
+
+      if (!target && collectionId === defaultId) {
+        target = {
+          id: defaultId,
+          courseId,
+          name: DEFAULT_COLLECTION_NAME,
+          accent: 'primary',
+          conceptIds: [],
+          isDefault: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+      if (!target) return;
+
+      const exists = target.conceptIds.includes(conceptId);
+      const nextConceptIds = exists
+        ? target.conceptIds.filter((id) => id !== conceptId)
+        : [...target.conceptIds, conceptId];
+
+      const updated: ConceptCollectionRecord = {
+        ...target,
+        conceptIds: nextConceptIds,
+        updatedAt: nowIso,
+      };
+
+      const nextList = currentList.some((c) => c.id === updated.id)
+        ? currentList.map((c) => (c.id === updated.id ? updated : c))
+        : [...currentList, updated];
+
+      collectionsRef.current = nextList;
+      setAllCollections(nextList);
+      showToast(exists ? `已移出「${updated.name}」` : `已收藏至「${updated.name}」`);
+      await upsertCollection(updated);
+      await syncToBoundFile();
+    },
+    [activeCourse.meta.id, showToast],
+  );
+
+  const toggleConceptInDefaultCollection = useCallback(
+    async (conceptId: string) => {
+      await toggleConceptInCollection(conceptId, getDefaultCollectionId(activeCourse.meta.id));
+    },
+    [activeCourse.meta.id, toggleConceptInCollection],
+  );
+
+  const createCollection = useCallback(
+    async (
+      name: string,
+      accent: CollectionAccent = 'primary',
+    ): Promise<ConceptCollectionRecord> => {
+      const courseId = activeCourse.meta.id;
+      const trimmed = name.trim() || '未命名收藏夹';
+      const nowIso = new Date().toISOString();
+      const slug = trimmed
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 24);
+      const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = `${courseId}:${slug || 'group'}-${uniqueSuffix}`;
+      const record: ConceptCollectionRecord = {
+        id,
+        courseId,
+        name: trimmed,
+        accent,
+        conceptIds: [],
+        isDefault: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const nextList = [...collectionsRef.current, record];
+      collectionsRef.current = nextList;
+      setAllCollections(nextList);
+      showToast(`已新建收藏夹「${trimmed}」`);
+      await upsertCollection(record);
+      await syncToBoundFile();
+      return record;
+    },
+    [activeCourse.meta.id, showToast],
+  );
+
+  const renameCollection = useCallback(
+    async (collectionId: string, name: string, accent?: CollectionAccent) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const courseId = activeCourse.meta.id;
+      const defaultId = getDefaultCollectionId(courseId);
+      const nowIso = new Date().toISOString();
+      const currentList = collectionsRef.current;
+      let target = currentList.find((c) => c.id === collectionId);
+
+      if (!target && collectionId === defaultId) {
+        target = {
+          id: defaultId,
+          courseId,
+          name: DEFAULT_COLLECTION_NAME,
+          accent: 'primary',
+          conceptIds: [],
+          isDefault: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+      if (!target) return;
+
+      const updated: ConceptCollectionRecord = {
+        ...target,
+        name: trimmed,
+        accent: accent ?? target.accent ?? 'primary',
+        updatedAt: nowIso,
+      };
+
+      const nextList = currentList.some((c) => c.id === updated.id)
+        ? currentList.map((c) => (c.id === updated.id ? updated : c))
+        : [...currentList, updated];
+
+      collectionsRef.current = nextList;
+      setAllCollections(nextList);
+      showToast(`已更新收藏夹「${trimmed}」`);
+      await upsertCollection(updated);
+      await syncToBoundFile();
+    },
+    [activeCourse.meta.id, showToast],
+  );
+
+  const deleteCollection = useCallback(
+    async (collectionId: string) => {
+      const defaultId = getDefaultCollectionId(activeCourse.meta.id);
+      const target = collectionsRef.current.find((c) => c.id === collectionId);
+      if (!target || target.isDefault || target.id === defaultId) {
+        showToast('默认收藏夹受保护，不可删除');
+        return;
+      }
+      const nextList = collectionsRef.current.filter((c) => c.id !== collectionId);
+      collectionsRef.current = nextList;
+      setAllCollections(nextList);
+      showToast(`已删除收藏夹「${target.name}」`);
+      await deleteCollectionRecord(collectionId);
+      await syncToBoundFile();
+    },
+    [activeCourse.meta.id, showToast],
   );
 
   const courseFsrsCards = useMemo(
@@ -1134,7 +1524,10 @@ export function StudyProvider({
     activeCourse,
     selectCourse: (id) => {
       closeMediaInspector({ preserveScroll: false });
-      closeConceptDrawer();
+      closeRightPanel();
+      clearAiContextSeed();
+      setMasteryFilterState('all');
+      setCramPriorityFilter('all');
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });
     },
@@ -1188,6 +1581,18 @@ export function StudyProvider({
     getConceptNote,
     setConceptMastery,
     setConceptNote,
+    isConceptFlagged,
+    toggleConceptFlag,
+    flaggedConceptIds,
+    collections,
+    collectedConceptIds,
+    getConceptCollectionIds,
+    isConceptCollected,
+    toggleConceptInDefaultCollection,
+    toggleConceptInCollection,
+    createCollection,
+    renameCollection,
+    deleteCollection,
     fsrsCards: courseFsrsCards,
     dueFsrsCards,
     rateFsrsCard,
@@ -1214,6 +1619,13 @@ export function StudyProvider({
     openConceptDrawer,
     goBackConceptDrawer,
     closeConceptDrawer,
+    rightPanelTab,
+    setRightPanelTab,
+    aiPanelOpen,
+    aiContextSeed,
+    openAiTutor,
+    clearAiContextSeed,
+    closeRightPanel,
     inspectedMedia,
     inspectorDock,
     lastDockedMode,

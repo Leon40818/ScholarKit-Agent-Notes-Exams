@@ -10,6 +10,20 @@ export interface ConceptProgressRecord {
   conceptId: string;
   status: MasteryStatus;
   note: string;
+  flagged?: boolean;
+  updatedAt: string;
+}
+
+export type CollectionAccent = 'primary' | 'core' | 'warn' | 'ok' | 'l4';
+
+export interface ConceptCollectionRecord {
+  id: string; // `${courseId}:${slugOrId}` (default collection id: `${courseId}:default`)
+  courseId: string;
+  name: string; // default: '重点收藏'
+  accent?: CollectionAccent;
+  conceptIds: string[];
+  isDefault?: boolean;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -112,6 +126,7 @@ class ScholarKitDB extends Dexie {
   wrongItems!: Table<WrongItemRecord, string>;
   examDrafts!: Table<ExamDraftRecord, string>;
   readingPositions!: Table<ReadingPositionRecord, string>;
+  collections!: Table<ConceptCollectionRecord, string>;
 
   constructor() {
     super('ScholarKitLocalDB');
@@ -129,6 +144,15 @@ class ScholarKitDB extends Dexie {
       examDrafts: 'id, courseId, examId, updatedAt',
       readingPositions: 'key, courseId, moduleId, updatedAt',
     });
+    this.version(3).stores({
+      conceptProgress: 'key, courseId, conceptId, status',
+      fsrsCards: 'id, courseId, cardType, conceptId, dueAt',
+      examAttempts: 'id, examId, courseId, startedAt',
+      wrongItems: 'id, courseId, examId, resolved',
+      examDrafts: 'id, courseId, examId, updatedAt',
+      readingPositions: 'key, courseId, moduleId, updatedAt',
+      collections: 'id, courseId, updatedAt',
+    });
   }
 }
 
@@ -137,6 +161,7 @@ export const db = new ScholarKitDB();
 const LS_FALLBACK_KEY = 'scholarkit:fallback-state:v1';
 const LS_EXAM_DRAFTS_KEY = 'scholarkit:exam-drafts:v1';
 const LS_READING_POS_KEY = 'scholarkit:reading-positions:v1';
+const LS_COLLECTIONS_KEY = 'scholarkit:collections:v1';
 
 export interface ProgressSnapshot {
   schemaVersion: 1;
@@ -147,6 +172,7 @@ export interface ProgressSnapshot {
   wrongItems: WrongItemRecord[];
   examDrafts?: ExamDraftRecord[];
   readingPositions?: ReadingPositionRecord[];
+  collections?: ConceptCollectionRecord[];
 }
 
 export async function requestDurableBrowserStorage(): Promise<boolean> {
@@ -229,6 +255,63 @@ export function saveReadingPositionSyncAndAsync(record: ReadingPositionRecord): 
   });
 }
 
+const VALID_COLLECTION_ACCENTS = new Set<CollectionAccent>([
+  'primary',
+  'core',
+  'warn',
+  'ok',
+  'l4',
+]);
+
+function normalizeCollectionRecord(rec: ConceptCollectionRecord): ConceptCollectionRecord {
+  const uniqueConceptIds = Array.from(
+    new Set(
+      (Array.isArray(rec.conceptIds) ? rec.conceptIds : []).filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0,
+      ),
+    ),
+  );
+  const accent: CollectionAccent =
+    rec.accent && VALID_COLLECTION_ACCENTS.has(rec.accent) ? rec.accent : 'primary';
+  const nowIso = new Date().toISOString();
+  return {
+    id: rec.id,
+    courseId: rec.courseId,
+    name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '重点收藏',
+    accent,
+    conceptIds: uniqueConceptIds,
+    isDefault: Boolean(rec.isDefault || rec.id === `${rec.courseId}:default`),
+    createdAt: rec.createdAt || nowIso,
+    updatedAt: rec.updatedAt || nowIso,
+  };
+}
+
+export function loadCollectionsSync(): Record<string, ConceptCollectionRecord> {
+  try {
+    const raw = localStorage.getItem(LS_COLLECTIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, ConceptCollectionRecord>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, ConceptCollectionRecord> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object' && typeof v.id === 'string' && typeof v.courseId === 'string') {
+        out[k] = normalizeCollectionRecord(v);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeCollectionsMirror(map: Record<string, ConceptCollectionRecord>): void {
+  try {
+    localStorage.setItem(LS_COLLECTIONS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 function mergeByUpdatedAt<T extends { updatedAt: string }>(
   idbItems: T[],
   mirrorMap: Record<string, T>,
@@ -257,6 +340,7 @@ function normalizeConceptProgressRecord(
 export async function loadAllProgress(): Promise<ProgressSnapshot> {
   const draftMirror = loadExamDraftsSync();
   const posMirror = loadReadingPositionsSync();
+  const collectionsMirror = loadCollectionsSync();
   try {
     const [
       rawConceptProgress,
@@ -265,6 +349,7 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
       wrongItems,
       idbDrafts,
       idbPositions,
+      idbCollections,
     ] = await Promise.all([
       db.conceptProgress.toArray(),
       db.fsrsCards.toArray(),
@@ -272,6 +357,7 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
       db.wrongItems.toArray(),
       db.examDrafts.toArray().catch(() => [] as ExamDraftRecord[]),
       db.readingPositions.toArray().catch(() => [] as ReadingPositionRecord[]),
+      db.collections.toArray().catch(() => [] as ConceptCollectionRecord[]),
     ]);
     const migratedRecords: ConceptProgressRecord[] = [];
     const conceptProgress = rawConceptProgress.map((rec) => {
@@ -286,6 +372,11 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
     }
     const examDrafts = mergeByUpdatedAt(idbDrafts, draftMirror, (d) => d.id);
     const readingPositions = mergeByUpdatedAt(idbPositions, posMirror, (p) => p.key);
+    const collections = mergeByUpdatedAt(
+      idbCollections.map(normalizeCollectionRecord),
+      collectionsMirror,
+      (c) => c.id,
+    );
     return {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
@@ -295,6 +386,7 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
       wrongItems,
       examDrafts,
       readingPositions,
+      collections,
     };
   } catch {
     try {
@@ -310,6 +402,11 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
             posMirror,
             (p) => p.key,
           ),
+          collections: mergeByUpdatedAt(
+            (parsed.collections ?? []).map(normalizeCollectionRecord),
+            collectionsMirror,
+            (c) => c.id,
+          ),
         };
       }
     } catch {
@@ -324,6 +421,7 @@ export async function loadAllProgress(): Promise<ProgressSnapshot> {
       wrongItems: [],
       examDrafts: Object.values(draftMirror),
       readingPositions: Object.values(posMirror),
+      collections: Object.values(collectionsMirror),
     };
   }
 }
@@ -385,17 +483,66 @@ export async function upsertWrongItem(record: WrongItemRecord): Promise<void> {
   }
 }
 
+export async function upsertCollection(record: ConceptCollectionRecord): Promise<void> {
+  const normalized = normalizeCollectionRecord(record);
+  const mirror = loadCollectionsSync();
+  mirror[normalized.id] = normalized;
+  writeCollectionsMirror(mirror);
+  try {
+    await db.collections.put(normalized);
+  } catch {
+    const snap = await loadAllProgress();
+    const list = snap.collections ?? [];
+    const idx = list.findIndex((c) => c.id === normalized.id);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
+    snap.collections = list;
+    await persistFallbackSnapshot(snap);
+  }
+}
+
+export async function deleteCollectionRecord(collectionId: string): Promise<void> {
+  const mirror = loadCollectionsSync();
+  if (collectionId in mirror) {
+    delete mirror[collectionId];
+    writeCollectionsMirror(mirror);
+  }
+  try {
+    await db.collections.delete(collectionId);
+  } catch {
+    try {
+      const raw = localStorage.getItem(LS_FALLBACK_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ProgressSnapshot;
+        if (Array.isArray(parsed.collections)) {
+          parsed.collections = parsed.collections.filter((c) => c.id !== collectionId);
+          await persistFallbackSnapshot(parsed);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<void> {
   const normalizedConceptProgress = (snapshot.conceptProgress ?? []).map(
     normalizeConceptProgressRecord,
   );
   const nextDrafts = snapshot.examDrafts ?? [];
   const nextPositions = snapshot.readingPositions ?? [];
+  const nextCollections = (snapshot.collections ?? [])
+    .filter(
+      (c): c is ConceptCollectionRecord =>
+        Boolean(c && typeof c === 'object' && typeof c.id === 'string' && typeof c.courseId === 'string'),
+    )
+    .map(normalizeCollectionRecord);
   const normalizedSnapshot: ProgressSnapshot = {
     ...snapshot,
     conceptProgress: normalizedConceptProgress,
     examDrafts: nextDrafts,
     readingPositions: nextPositions,
+    collections: nextCollections,
   };
   const draftMap: Record<string, ExamDraftRecord> = {};
   for (const d of nextDrafts) draftMap[d.id] = d;
@@ -403,6 +550,9 @@ export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<vo
   const posMap: Record<string, ReadingPositionRecord> = {};
   for (const p of nextPositions) posMap[p.key] = p;
   writeReadingPositionsMirror(posMap);
+  const colMap: Record<string, ConceptCollectionRecord> = {};
+  for (const c of nextCollections) colMap[c.id] = c;
+  writeCollectionsMirror(colMap);
 
   try {
     await db.transaction(
@@ -414,6 +564,7 @@ export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<vo
         db.wrongItems,
         db.examDrafts,
         db.readingPositions,
+        db.collections,
       ],
       async () => {
         await db.conceptProgress.clear();
@@ -422,6 +573,7 @@ export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<vo
         await db.wrongItems.clear();
         await db.examDrafts.clear();
         await db.readingPositions.clear();
+        await db.collections.clear();
         if (normalizedConceptProgress.length) {
           await db.conceptProgress.bulkPut(normalizedConceptProgress);
         }
@@ -439,6 +591,9 @@ export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<vo
         }
         if (nextPositions.length) {
           await db.readingPositions.bulkPut(nextPositions);
+        }
+        if (nextCollections.length) {
+          await db.collections.bulkPut(nextCollections);
         }
       },
     );

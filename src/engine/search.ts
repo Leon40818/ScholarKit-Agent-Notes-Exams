@@ -58,10 +58,13 @@ export class BilingualSearchEngine {
     this.mini.addAll(docs);
   }
 
-  search(query: string, limit = 18): SearchDocument[] {
+  search(query: string, limit = 18, courseId?: string): SearchDocument[] {
     const trimmed = query.trim();
     if (!trimmed) return [];
-    const results = this.mini.search(trimmed);
-    return results.slice(0, limit) as unknown as SearchDocument[];
+    const results = this.mini.search(trimmed) as unknown as SearchDocument[];
+    const scoped = courseId
+      ? results.filter((doc) => doc.courseId === courseId)
+      : results;
+    return scoped.slice(0, limit);
   }
 }
