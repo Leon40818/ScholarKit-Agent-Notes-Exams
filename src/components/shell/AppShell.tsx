@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertOctagon,
   Bookmark,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronUp,
   Download,
@@ -11,13 +13,20 @@ import {
   FileCheck2,
   Filter,
   Flag,
+  FolderOpen,
   GraduationCap,
+  Keyboard,
+  Languages,
   LayoutDashboard,
   Maximize2,
   Menu,
   Minimize2,
   Moon,
   Network,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Pin,
   PinOff,
   Search,
@@ -31,17 +40,23 @@ import type { LanguageMode, MasteryStatus, ReadingMode } from '@schema/index';
 import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { hasQuestionAnswer } from '@/components/exam/grading';
 import { importProgressFromFile } from '@/engine/sync';
+import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
-import { ExportCenterDialog } from '@/components/shell/ExportCenterDialog';
+import {
+  ExportCenterDialog,
+  type ExportCenterDialogTab,
+} from '@/components/shell/ExportCenterDialog';
+import { ShortcutHelpDialog } from '@/components/shell/ShortcutHelpDialog';
 import { DEFAULT_CONCEPT_FILTER, cloneConceptFilter } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import {
   MASTERY_STATUS_META,
   computeMasterySummary,
 } from '@/lib/mastery';
+import { isShortcutBlockedTarget } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
 
 const STATUS_DOT: Record<MasteryStatus, string> = {
@@ -52,6 +67,17 @@ const STATUS_DOT: Record<MasteryStatus, string> = {
   level_4: MASTERY_STATUS_META.level_4.dotClass,
   level_5: MASTERY_STATUS_META.level_5.dotClass,
 };
+
+const LANGUAGE_OPTIONS: Array<{
+  mode: LanguageMode;
+  label: string;
+  desc: string;
+}> = [
+  { mode: 'en', label: '纯英', desc: '全英文沉浸阅读' },
+  { mode: 'en_zh', label: '英+中', desc: '英文主读 · 中文折叠' },
+  { mode: 'split', label: '双栏', desc: '中英对照并排阅读' },
+  { mode: 'zh', label: '中文', desc: '中文主读 · 术语保留英文' },
+];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const {
@@ -77,6 +103,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     toggleHeaderPinned,
     focusMode,
     toggleFocusMode,
+    leftSidebarCollapsed,
+    rightTocCollapsed,
+    viewportTier,
+    shouldPushMainForDrawer,
+    toggleLeftSidebar,
+    toggleRightToc,
+    setLeftSidebarCollapsed,
+    setRightTocCollapsed,
+    shortcutHelpOpen,
+    setShortcutHelpOpen,
+    toggleShortcutHelp,
+    localMountStatus,
+    reconnectLocalMount,
     getConceptStatus,
     getConceptFlag,
     flaggedConceptIds,
@@ -89,6 +128,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     drawerOpen,
     rightPanelTab,
     openAiTutor,
+    closeRightPanel,
     inspectedMedia,
     inspectorDock,
     setCommandOpen,
@@ -113,9 +153,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [scrollPct, setScrollPct] = useState(0);
   const [headerHovered, setHeaderHovered] = useState(false);
   const [activeTocId, setActiveTocId] = useState<string | null>(null);
+  const [reconnectBannerDismissed, setReconnectBannerDismissed] = useState(false);
+  const [reconnectingLocal, setReconnectingLocal] = useState(false);
+  const [exportForcedTab, setExportForcedTab] = useState<ExportCenterDialogTab | null>(null);
+
   const hoverCloseTimerRef = useRef<number | null>(null);
   const flagJumpIdxRef = useRef<number>(-1);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const openExportCenterOnLocalMount = useCallback(() => {
+    setExportForcedTab('local_mount');
+    openExportCenter('json');
+    setMobileMenuOpen(false);
+  }, [openExportCenter]);
+
+  const consumeExportForcedTab = useCallback(() => {
+    setExportForcedTab(null);
+  }, []);
+
+  // Sync html[data-drawer-push] strictly with shouldPushMainForDrawer for responsive CSS gating
+  useEffect(() => {
+    document.documentElement.setAttribute(
+      'data-drawer-push',
+      shouldPushMainForDrawer ? 'true' : 'false',
+    );
+    return () => {
+      document.documentElement.removeAttribute('data-drawer-push');
+    };
+  }, [shouldPushMainForDrawer]);
 
   const unresolvedWrongCount = wrongItems.filter((w) => !w.resolved).length;
   const activeModule =
@@ -165,6 +230,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     flagJumpIdxRef.current = -1;
   }, [activeModule?.meta.id, filteredModuleFlaggedIds]);
 
+  const handleToggleLeftSidebarClick = useCallback(() => {
+    if (focusMode) {
+      toggleFocusMode();
+      setLeftSidebarCollapsed(false);
+      return;
+    }
+    toggleLeftSidebar();
+  }, [focusMode, toggleFocusMode, setLeftSidebarCollapsed, toggleLeftSidebar]);
+
+  const handleToggleRightTocClick = useCallback(() => {
+    if (focusMode) {
+      toggleFocusMode();
+      setRightTocCollapsed(false);
+      return;
+    }
+    toggleRightToc();
+  }, [focusMode, toggleFocusMode, setRightTocCollapsed, toggleRightToc]);
+
   const jumpToFlaggedConcept = (direction: 'prev' | 'next') => {
     const jumpList = filteredModuleFlaggedIds;
     if (jumpList.length === 0) return;
@@ -195,43 +278,120 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
   };
 
-  // Global Backslash (\) shortcut toggles Lightroom composable filter bar on filterable views
+  // Global keyboard shortcuts (capture phase so route/viewport-aware handling runs cleanly once
+  // and never double-fires with StudyProvider bubble-phase fallback listeners).
   const supportsFilterBarView =
     route.view === 'module' || route.view === 'collections' || route.view === 'graph';
 
   useEffect(() => {
-    if (!supportsFilterBarView) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+
+      // Alt + A: toggle AI Tutor drawer (works even when focus is inside right drawer, blocked in inputs)
       if (
-        e.defaultPrevented ||
-        e.isComposing ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey ||
-        e.code !== 'Backslash'
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.code === 'KeyA' || e.key.toLowerCase() === 'a')
       ) {
+        if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
+        e.preventDefault();
+        if (drawerOpen && rightPanelTab === 'ai') {
+          closeRightPanel();
+        } else {
+          openAiTutor();
+        }
         return;
       }
-      const target = e.target as HTMLElement | null;
-      const isTyping =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-      if (isTyping) return;
-      if (
-        target?.closest('[data-testid="context-drawer"], [data-sk-popover="true"]') ||
-        document.querySelector('[role="dialog"], [role="alertdialog"]')
-      ) {
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // '?' (Shift + Slash): toggle ShortcutHelpDialog
+      if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) {
+        if (shortcutHelpOpen) {
+          if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
+          const otherModal = document.querySelector(
+            '[role="dialog"]:not([data-testid="shortcut-help-dialog"]), [role="alertdialog"]',
+          );
+          if (otherModal) return;
+          e.preventDefault();
+          setShortcutHelpOpen(false);
+          return;
+        }
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        toggleShortcutHelp();
         return;
       }
-      e.preventDefault();
-      toggleFilterBar();
+
+      if (e.shiftKey) return;
+
+      // '[' (BracketLeft): toggle left sidebar on desktop (>=1280px) or slide-out menu on <1280px
+      if (e.code === 'BracketLeft' || e.key === '[') {
+        if (route.view === 'exam' || route.view === 'flashcards') {
+          if (!isShortcutBlockedTarget(e)) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (viewportTier !== 'desktop') {
+          if (mobileMenuOpen) {
+            if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
+            const modalDialog = document.querySelector(
+              '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+            );
+            if (modalDialog) return;
+            e.preventDefault();
+            setMobileMenuOpen(false);
+            return;
+          }
+          if (isShortcutBlockedTarget(e)) return;
+          e.preventDefault();
+          setMobileMenuOpen(true);
+          return;
+        }
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        handleToggleLeftSidebarClick();
+        return;
+      }
+
+      // ']' (BracketRight): toggle right TOC rail in module view
+      if (e.code === 'BracketRight' || e.key === ']') {
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        if (route.view === 'module') {
+          handleToggleRightTocClick();
+        }
+        return;
+      }
+
+      // '\' (Backslash): toggle Lightroom composable filter bar on filterable views
+      if (supportsFilterBarView && e.code === 'Backslash') {
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        toggleFilterBar();
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [supportsFilterBarView, toggleFilterBar]);
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    route.view,
+    viewportTier,
+    mobileMenuOpen,
+    drawerOpen,
+    rightPanelTab,
+    shortcutHelpOpen,
+    supportsFilterBarView,
+    closeRightPanel,
+    openAiTutor,
+    setShortcutHelpOpen,
+    toggleShortcutHelp,
+    handleToggleLeftSidebarClick,
+    handleToggleRightTocClick,
+    toggleFilterBar,
+  ]);
 
   // Scroll progress + compact top-bar auto-collapse past 72px (re-expandable on top hover!)
   useEffect(() => {
@@ -246,7 +406,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('scroll', onScroll);
   }, [route.view, activeModule?.meta.id]);
 
-  // Close mobile drawer on Escape before any underlying split inspector receives it
+  // Close mobile/tablet drawer on Escape before any underlying split inspector receives it
   useEffect(() => {
     if (!mobileMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -310,6 +470,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     e.target.value = '';
   };
 
+  const handleReconnectFromBanner = async () => {
+    if (reconnectingLocal) return;
+    setReconnectingLocal(true);
+    try {
+      await reconnectLocalMount();
+    } finally {
+      setReconnectingLocal(false);
+    }
+  };
+
   const isExamFullScreen = route.view === 'exam';
   const isAppShellSplit =
     !isExamFullScreen && Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
@@ -321,8 +491,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     !headerPinned &&
     !headerHovered;
 
+  const showReconnectBanner =
+    localMountStatus.hasStoredHandle &&
+    localMountStatus.permissionState !== 'granted' &&
+    !reconnectBannerDismissed;
+
+  const isLocalMountedGranted =
+    localMountStatus.mounted && localMountStatus.permissionState === 'granted';
+  const isFileProtocol =
+    typeof window !== 'undefined' && window.location.protocol === 'file:';
+
   const sidebarContent = (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col sk-safe-bottom">
       {/* Brand / Course Switcher */}
       <div className="border-b border-border px-4 py-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -349,7 +529,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden rounded-md p-1 text-muted-foreground hover:bg-surface-subtle cursor-pointer"
+            className="xl:hidden inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle cursor-pointer"
             aria-label="关闭侧栏"
           >
             <X className="h-4 w-4" />
@@ -530,37 +710,91 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </nav>
 
-      {/* Bottom Persistence Controls */}
+      {/* Bottom Persistence Controls + Live Local File Mount Status Pill */}
       <div className="border-t border-border p-3 space-y-2">
-        <div
+        {/* Compact mobile quick settings row for tools hidden from 390px topbar */}
+        <div className="flex sm:hidden items-center gap-1.5 pb-1">
+          <Button
+            size="xs"
+            variant="outline"
+            className="flex-1 h-8"
+            onClick={() => setFontPreset(fontPreset === 'sans' ? 'serif' : 'sans')}
+          >
+            <Type className="h-3.5 w-3.5" />
+            {fontPreset === 'sans' ? '衬线体' : '无衬线'}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            className="flex-1 h-8"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              toggleShortcutHelp();
+            }}
+          >
+            <Keyboard className="h-3.5 w-3.5" />
+            快捷键
+          </Button>
+        </div>
+
+        <button
+          type="button"
           data-testid="storage-status-badge"
-          className="flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground"
-          title="同一设备与同一域名下自动持久化学习状态、阅读位置与未完刷题进度"
+          onClick={openExportCenterOnLocalMount}
+          className={cn(
+            'flex w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer',
+            isLocalMountedGranted
+              ? 'border-sem-ok/35 bg-sem-ok-soft/45 text-foreground hover:bg-sem-ok-soft/75'
+              : localMountStatus.hasStoredHandle &&
+                  localMountStatus.permissionState !== 'granted'
+                ? 'border-sem-warn/35 bg-sem-warn-soft/45 text-foreground hover:bg-sem-warn-soft/75'
+                : 'border-transparent bg-surface-subtle/60 text-muted-foreground hover:border-border hover:text-foreground',
+          )}
+          title="点击管理本地文件挂载与隐私同步设置"
         >
           <span
             className={cn(
               'h-2 w-2 shrink-0 rounded-full',
-              typeof window !== 'undefined' && window.location.protocol === 'file:'
-                ? 'bg-sem-warn'
-                : 'bg-sem-ok',
+              isLocalMountedGranted
+                ? 'bg-sem-ok'
+                : localMountStatus.hasStoredHandle &&
+                    localMountStatus.permissionState !== 'granted'
+                  ? 'bg-sem-warn'
+                  : isFileProtocol
+                    ? 'bg-sem-warn'
+                    : 'bg-sem-ok',
             )}
           />
-          <span className="truncate">
-            {typeof window !== 'undefined' && window.location.protocol === 'file:'
-              ? '离线文件模式 · 建议定期备份'
-              : durableStorageGranted
-                ? '本设备浏览器已启用持久存储'
-                : '本设备浏览器自动持久保存'}
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {isLocalMountedGranted
+              ? `本地挂载: ${localMountStatus.fileName ?? '本地文件'}`
+              : localMountStatus.hasStoredHandle &&
+                  localMountStatus.permissionState !== 'granted'
+                ? `待恢复挂载: ${localMountStatus.fileName ?? '本地文件'}`
+                : isFileProtocol
+                  ? '离线文件模式 · 可挂载本地文件'
+                  : durableStorageGranted
+                    ? '本机浏览器自动保存'
+                    : '本机浏览器自动保存'}
           </span>
-        </div>
+          {isLocalMountedGranted && localMountStatus.localFileOnlyMode && (
+            <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 text-[9.5px] font-semibold text-primary">
+              仅本地
+            </span>
+          )}
+        </button>
+
         <div className="flex items-center gap-1.5">
           <Button
             size="xs"
             variant="soft"
             data-testid="sidebar-export-center-btn"
             className="flex-1"
-            onClick={() => openExportCenter('json')}
-            title="打开模块化 JSON 备份与 AI Markdown 导出中心"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              openExportCenter('json');
+            }}
+            title="打开模块化 JSON 备份、本地挂载与 AI Markdown 导出中心"
           >
             <Download className="h-3.5 w-3.5" />
             导出 / 备份
@@ -638,7 +872,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onMouseEnter={openHeaderOnHover}
             onMouseLeave={closeHeaderWithGrace}
             className={cn(
-              'no-print fixed top-0 left-0 sk-drawer-aware-fixed-top z-40 h-12 border-b border-border bg-surface/94 backdrop-blur-md transition-transform duration-200 focus-within:translate-y-0',
+              '@container no-print fixed top-0 left-0 sk-drawer-aware-fixed-top z-40 h-12 border-b border-border bg-surface/94 backdrop-blur-md transition-transform duration-200 focus-within:translate-y-0',
               isHeaderCollapsed ? '-translate-y-full shadow-none' : 'translate-y-0 shadow-xs',
             )}
           >
@@ -652,22 +886,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            <div className="flex h-full items-center justify-between gap-2 px-3 sm:px-4">
-              {/* Left: Mobile menu + Course title */}
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-full items-center justify-between gap-1 @[640px]:gap-2 px-1.5 @[640px]:px-3.5">
+              {/* Left: Mobile/Tablet menu (<1280px) OR Desktop Left Sidebar Collapse (>=1280px) + Course title */}
+              <div className="flex items-center gap-1.5 min-w-0 shrink-0">
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="lg:hidden shrink-0"
+                  className="xl:hidden h-9 w-9 shrink-0"
                   onClick={() => setMobileMenuOpen(true)}
                   aria-label="打开课程菜单"
                 >
                   <Menu className="h-4 w-4" />
                 </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  data-testid="toggle-left-sidebar-btn"
+                  className="hidden xl:inline-flex h-8 w-8 shrink-0"
+                  onClick={handleToggleLeftSidebarClick}
+                  title={
+                    leftSidebarCollapsed || focusMode
+                      ? '展开左侧栏 ([)'
+                      : '折叠左侧栏 ([)'
+                  }
+                  aria-label={
+                    leftSidebarCollapsed || focusMode
+                      ? '展开左侧栏'
+                      : '折叠左侧栏'
+                  }
+                >
+                  {leftSidebarCollapsed || focusMode ? (
+                    <PanelLeftOpen className="h-4 w-4" />
+                  ) : (
+                    <PanelLeftClose className="h-4 w-4" />
+                  )}
+                </Button>
                 <span
                   className={cn(
-                    'hidden truncate text-xs font-medium text-muted-foreground max-w-[165px]',
-                    !drawerOpen && 'xl:inline-block',
+                    'hidden truncate text-xs font-medium text-muted-foreground max-w-[140px] @[1200px]:max-w-[165px]',
+                    !drawerOpen && '@[1080px]:inline-block',
                   )}
                 >
                   {activeCourse.meta.code ? `${activeCourse.meta.code} · ` : ''}
@@ -675,14 +932,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
 
-              {/* Center: Module Study Controls (Density + Global Cloze + Mastery Filter + Language) */}
+              {/* Center: Module Study Controls (Container-Aware: zero overlap even in 624px Tablet Split!) */}
               {route.view === 'module' && (
-                <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto py-1">
-                  {/* View Density */}
+                <div className="flex min-w-0 shrink-0 items-center gap-1 @[640px]:gap-1.5 @[1080px]:gap-2">
+                  {/* View Density: 1-tap toggle on narrow header (<520px), 2-button pill on @[520px]+ */}
+                  <button
+                    type="button"
+                    onClick={() => setReadingMode(readingMode === 'study' ? 'cram' : 'study')}
+                    title="切换精读 / 速记密度"
+                    className={cn(
+                      '@[520px]:hidden inline-flex h-9 shrink-0 items-center rounded-lg border border-border bg-surface-subtle px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      readingMode === 'cram'
+                        ? 'border-primary/40 bg-primary-soft text-primary'
+                        : 'text-foreground',
+                    )}
+                  >
+                    {readingMode === 'cram' ? '速记' : '精读'}
+                  </button>
+
                   <div
                     role="group"
                     aria-label="视图密度切换"
-                    className="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
+                    className="hidden @[520px]:inline-flex h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
                   >
                     {(
                       [
@@ -695,7 +966,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         type="button"
                         onClick={() => setReadingMode(m)}
                         className={cn(
-                          'rounded-md px-2 py-0.5 transition-colors whitespace-nowrap cursor-pointer',
+                          'h-full rounded-md px-2 transition-colors whitespace-nowrap cursor-pointer',
                           readingMode === m
                             ? 'bg-surface font-medium text-primary shadow-xs'
                             : 'text-muted-foreground hover:text-foreground',
@@ -707,24 +978,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
 
                   {/* Global All-Cards Cloze Switch + Reveal/Hide */}
-                  <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+                  <div className="inline-flex h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
                     <button
                       type="button"
                       onClick={toggleClozeEnabled}
                       title="全局开关本页全部卡片挖空（快捷键 Alt+C）"
+                      aria-label="切换全部挖空"
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
+                        'inline-flex h-full min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[660px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
                         clozeEnabled
                           ? 'bg-primary text-primary-foreground font-medium shadow-xs'
                           : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
                       {clozeEnabled ? (
-                        <EyeOff className="h-3.5 w-3.5" />
+                        <EyeOff className="h-3.5 w-3.5 shrink-0" />
                       ) : (
-                        <Eye className="h-3.5 w-3.5" />
+                        <Eye className="h-3.5 w-3.5 shrink-0" />
                       )}
-                      全部挖空
+                      <span className="hidden @[660px]:inline @[1120px]:hidden">挖空</span>
+                      <span className="hidden @[1120px]:inline">全部挖空</span>
                     </button>
                     {clozeEnabled && (
                       <>
@@ -732,7 +1005,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           type="button"
                           onClick={triggerRevealAllCloze}
                           title="揭晓全部已遮蔽挖空"
-                          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
+                          className="hidden @[960px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
                         >
                           全揭晓
                         </button>
@@ -740,7 +1013,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           type="button"
                           onClick={triggerHideAllCloze}
                           title="重新遮蔽全部挖空"
-                          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
+                          className="hidden @[960px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
                         >
                           全重遮
                         </button>
@@ -749,28 +1022,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
 
                   {/* Compact Composable Filter Trigger Pill */}
-                  <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+                  <div className="inline-flex h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
                     <button
                       type="button"
                       data-testid="topbar-filter-toggle"
                       aria-expanded={filterBarOpen}
+                      aria-label="展开或收起多维组合筛选"
                       onClick={toggleFilterBar}
                       title="展开/收起多维组合筛选面板（快捷键 \）"
                       className={cn(
-                        'inline-flex h-6 items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
+                        'inline-flex h-full min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[560px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
                         filterBarOpen || isConceptFilterActive
                           ? 'bg-primary-soft font-medium text-primary shadow-xs'
                           : 'text-foreground/85 hover:bg-surface hover:text-foreground',
                       )}
                     >
-                      <Filter className="h-3 w-3 shrink-0" />
-                      <span>筛选</span>
+                      <Filter className="h-3.5 w-3.5 @[560px]:h-3 @[560px]:w-3 shrink-0" />
+                      <span className="hidden @[560px]:inline">筛选</span>
                       {activeFilterFacetCount > 0 && (
                         <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
                           {activeFilterFacetCount}
                         </span>
                       )}
-                      <kbd className="hidden sm:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+                      <kbd className="hidden @[920px]:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
                         \
                       </kbd>
                     </button>
@@ -781,39 +1055,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         onClick={resetConceptFilter}
                         title="一键清空全部筛选条件"
                         aria-label="清空全部筛选条件"
-                        className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                        className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
                       >
                         <X className="h-3 w-3" />
                       </button>
                     )}
                   </div>
 
-                  {/* Language Lens */}
+                  {/* Compact ALWAYS-VISIBLE Language Switcher whenever header container < 1120px (Mobile, Tablet, Tablet Split, Desktop w/ wide drawer) */}
+                  <CompactLanguageSwitcher
+                    languageMode={languageMode}
+                    onChange={setLanguageMode}
+                    className="@[1120px]:hidden"
+                  />
+
+                  {/* Full 4-button Language Lens when header container >= 1120px */}
                   <div
                     role="group"
                     aria-label="双语视角切换"
-                    className="hidden md:inline-flex shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
+                    className="hidden @[1120px]:inline-flex h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
                   >
-                    {(
-                      [
-                        ['en', '纯英'],
-                        ['en_zh', '英+中'],
-                        ['split', '双栏'],
-                        ['zh', '中文'],
-                      ] as Array<[LanguageMode, string]>
-                    ).map(([m, label]) => (
+                    {LANGUAGE_OPTIONS.map((opt) => (
                       <button
-                        key={m}
+                        key={opt.mode}
                         type="button"
-                        onClick={() => setLanguageMode(m)}
+                        onClick={() => setLanguageMode(opt.mode)}
                         className={cn(
-                          'rounded-md px-2 py-0.5 transition-colors whitespace-nowrap cursor-pointer',
-                          languageMode === m
+                          'h-full rounded-md px-2 transition-colors whitespace-nowrap cursor-pointer',
+                          languageMode === opt.mode
                             ? 'bg-surface font-medium text-foreground shadow-xs'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        {label}
+                        {opt.label}
                       </button>
                     ))}
                   </div>
@@ -822,7 +1096,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               {/* Compact Filter Pill on Collections & Graph views too */}
               {(route.view === 'collections' || route.view === 'graph') && (
-                <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+                <div className="inline-flex h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
                   <button
                     type="button"
                     data-testid="topbar-filter-toggle"
@@ -830,7 +1104,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     onClick={toggleFilterBar}
                     title="展开/收起多维组合筛选面板（快捷键 \）"
                     className={cn(
-                      'inline-flex h-6 items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
+                      'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
                       filterBarOpen || isConceptFilterActive
                         ? 'bg-primary-soft font-medium text-primary shadow-xs'
                         : 'text-foreground/85 hover:bg-surface hover:text-foreground',
@@ -843,7 +1117,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         {activeFilterFacetCount}
                       </span>
                     )}
-                    <kbd className="hidden sm:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+                    <kbd className="hidden @[560px]:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
                       \
                     </kbd>
                   </button>
@@ -854,7 +1128,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onClick={resetConceptFilter}
                       title="一键清空全部筛选条件"
                       aria-label="清空全部筛选条件"
-                      className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                      className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -862,50 +1136,74 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               )}
 
-              {/* Right Utilities */}
+              {/* Right Utilities (Container-Aware) */}
               <div className="flex items-center gap-1 shrink-0">
                 <Button
                   size="xs"
                   variant={drawerOpen && rightPanelTab === 'ai' ? 'soft' : 'outline'}
                   data-testid="open-ai-tutor-btn"
                   onClick={() => openAiTutor()}
-                  title="打开 AI 助教侧边栏"
+                  title="打开 AI 助教侧边栏（快捷键 Alt+A）"
+                  aria-label="打开 AI 助教"
                   className={cn(
-                    'gap-1',
+                    'h-9 min-w-[34px] px-1.5 @[740px]:px-2 xl:h-7 gap-1',
                     drawerOpen && rightPanelTab === 'ai'
                       ? 'border border-primary/40 font-medium text-primary ring-1 ring-primary/25'
                       : 'text-primary hover:border-primary/40 hover:bg-primary-soft/50',
                   )}
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">AI 助教</span>
+                  <span className="hidden @[740px]:inline">AI 助教</span>
                 </Button>
                 <Button
                   size="xs"
                   variant="outline"
                   onClick={() => setCommandOpen(true)}
-                  className="gap-1.5 text-muted-foreground"
+                  aria-label="全局检索"
+                  title="全局检索（⌘K / Ctrl+K 或 /）"
+                  className="h-9 min-w-[34px] px-1.5 @[780px]:px-2 xl:h-7 gap-1.5 text-muted-foreground"
                 >
-                  <Search className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">检索</span>
-                  <kbd className="hidden sm:inline rounded border border-border bg-surface-subtle px-1 font-mono text-[10px]">
+                  <Search className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden @[780px]:inline">检索</span>
+                  <kbd className="hidden @[960px]:inline rounded border border-border bg-surface-subtle px-1 font-mono text-[10px]">
                     ⌘K
                   </kbd>
+                </Button>
+                <Button
+                  size="icon"
+                  variant={shortcutHelpOpen ? 'soft' : 'ghost'}
+                  data-testid="open-shortcut-help-btn"
+                  className="hidden @[680px]:inline-flex h-9 w-9 xl:h-8 xl:w-8"
+                  onClick={toggleShortcutHelp}
+                  title="快捷键速查 (?)"
+                  aria-label="打开快捷键速查表"
+                >
+                  <Keyboard className="h-4 w-4" />
                 </Button>
                 {route.view === 'module' && (
                   <Button
                     size="icon"
                     variant={headerPinned ? 'soft' : 'ghost'}
+                    className="hidden @[760px]:inline-flex h-9 w-9 xl:h-8 xl:w-8"
                     onClick={toggleHeaderPinned}
-                    title={headerPinned ? '取消钉住（滚动自动收起，顶部悬停展开）' : '钉住顶部工具栏常驻显示'}
+                    title={
+                      headerPinned
+                        ? '取消钉住（滚动自动收起，顶部悬停展开）'
+                        : '钉住顶部工具栏常驻显示'
+                    }
                     aria-label="切换钉住顶部工具栏"
                   >
-                    {headerPinned ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
+                    {headerPinned ? (
+                      <Pin className="h-3.5 w-3.5" />
+                    ) : (
+                      <PinOff className="h-3.5 w-3.5" />
+                    )}
                   </Button>
                 )}
                 <Button
                   size="icon"
                   variant="ghost"
+                  className="hidden @[680px]:inline-flex h-9 w-9 xl:h-8 xl:w-8"
                   onClick={() => setFontPreset(fontPreset === 'sans' ? 'serif' : 'sans')}
                   title={fontPreset === 'sans' ? '切换出版衬线字体' : '切换现代无衬线字体'}
                   aria-label="切换字体风格"
@@ -915,16 +1213,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="hidden lg:inline-flex"
+                  className="hidden @[960px]:inline-flex h-8 w-8"
                   onClick={toggleFocusMode}
-                  title={focusMode ? '退出专注模式' : '开启专注阅读模式'}
+                  title={focusMode ? '退出专注模式' : '开启专注阅读模式（一键隐藏双侧栏）'}
                   aria-label="切换专注模式"
                 >
-                  {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  {focusMode ? (
+                    <Minimize2 className="h-4 w-4" />
+                  ) : (
+                    <Maximize2 className="h-4 w-4" />
+                  )}
                 </Button>
+                {route.view === 'module' && !drawerOpen && !isAppShellSplit && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    data-testid="toggle-right-toc-btn"
+                    className="hidden xl:inline-flex h-8 w-8"
+                    onClick={handleToggleRightTocClick}
+                    title={
+                      rightTocCollapsed || focusMode
+                        ? '展开右侧大纲 (])'
+                        : '折叠右侧大纲 (])'
+                    }
+                    aria-label={
+                      rightTocCollapsed || focusMode
+                        ? '展开右侧大纲'
+                        : '折叠右侧大纲'
+                    }
+                  >
+                    {rightTocCollapsed || focusMode ? (
+                      <PanelRightOpen className="h-4 w-4" />
+                    ) : (
+                      <PanelRightClose className="h-4 w-4" />
+                    )}
+                  </Button>
+                )}
                 <Button
                   size="icon"
                   variant="ghost"
+                  className="h-9 w-9 xl:h-8 xl:w-8"
                   onClick={toggleTheme}
                   title={theme === 'dark' ? '切换到浅色纸墨主题' : '切换到深色石板主题'}
                   aria-label="切换明暗主题"
@@ -947,11 +1275,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             isAppShellSplit ? 'flex-1 min-h-0 overflow-hidden' : 'min-h-screen',
           )}
         >
-          {/* Desktop Left Sidebar */}
-          {!focusMode && (
+          {/* Desktop Left Sidebar (>=1280px xl only; independently collapsible via '[') */}
+          {!focusMode && !leftSidebarCollapsed && (
             <aside
+              data-testid="desktop-left-sidebar"
               className={cn(
-                'no-print hidden lg:block w-64 shrink-0 border-r border-border bg-surface/65',
+                'no-print hidden xl:block w-64 shrink-0 border-r border-border bg-surface/65',
                 isAppShellSplit
                   ? 'h-full overflow-hidden'
                   : 'sticky top-12 h-[calc(100dvh-3rem)]',
@@ -961,19 +1290,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </aside>
           )}
 
-          {/* Mobile Drawer Sidebar */}
+          {/* Mobile & Tablet Slide-Out Drawer Sidebar (<1280px) */}
           {mobileMenuOpen && (
             <div
               role="dialog"
               aria-modal="true"
               aria-label="课程导航菜单"
-              className="no-print fixed inset-0 z-50 flex lg:hidden"
+              className="no-print fixed inset-0 z-50 flex xl:hidden"
             >
               <div
                 className="fixed inset-0 bg-black/40"
                 onClick={() => setMobileMenuOpen(false)}
               />
-              <aside className="relative z-10 w-72 bg-surface shadow-2xl overscroll-contain">
+              <aside className="relative z-10 w-72 max-w-[85vw] bg-surface shadow-2xl overscroll-contain">
                 {sidebarContent}
               </aside>
             </div>
@@ -983,17 +1312,59 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <MediaSplitLayout active={!isExamFullScreen} className="flex-1 min-w-0 min-h-0">
             <main
               className={cn(
-                'min-w-0 flex-1 px-4 sm:px-8',
+                'min-w-0 flex-1 px-4 sm:px-8 sk-safe-bottom',
                 isAppShellSplit ? 'py-6' : 'py-7',
               )}
             >
+              {/* Slim Non-Intrusive Local File Mount Reconnect Banner */}
+              {showReconnectBanner && (
+                <div
+                  data-testid="local-mount-reconnect-banner"
+                  className="no-print mx-auto mb-5 flex max-w-[920px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/30 bg-primary-soft/45 px-3.5 py-2.5 text-xs text-foreground shadow-xs"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <FolderOpen className="h-4 w-4 shrink-0 text-primary" />
+                    <span className="leading-relaxed">
+                      📁 检测到您上次挂载的本地学习文件「
+                      <strong className="font-semibold">
+                        {localMountStatus.fileName ?? '本地学习文件'}
+                      </strong>
+                      」，点击恢复读取并继续自动写回
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      data-testid="local-mount-banner-reconnect-btn"
+                      disabled={reconnectingLocal}
+                      onClick={() => void handleReconnectFromBanner()}
+                    >
+                      {reconnectingLocal ? '正在恢复...' : '恢复读取并自动写回'}
+                    </Button>
+                    <button
+                      type="button"
+                      data-testid="local-mount-banner-dismiss-btn"
+                      onClick={() => setReconnectBannerDismissed(true)}
+                      aria-label="本次暂不提示"
+                      title="本次会话隐藏提示"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {children}
             </main>
           </MediaSplitLayout>
 
-          {/* Desktop Right TOC Rail with Live ScrollSpy & Mastery Summary */}
-          {!focusMode && !isAppShellSplit && !drawerOpen && activeModule && (
-            <aside className="no-print hidden xl:block w-60 shrink-0 border-l border-border/70 px-4 py-6 sticky top-12 h-[calc(100dvh-3rem)] overflow-y-auto sk-scroll-pane">
+          {/* Desktop Right TOC Rail with Live ScrollSpy & Mastery Summary (independently collapsible via ']') */}
+          {!focusMode && !rightTocCollapsed && !isAppShellSplit && !drawerOpen && activeModule && (
+            <aside
+              data-testid="desktop-right-toc"
+              className="no-print hidden xl:block w-60 shrink-0 border-l border-border/70 px-4 py-6 sticky top-12 h-[calc(100dvh-3rem)] overflow-y-auto sk-scroll-pane"
+            >
               <div
                 data-testid="toc-mastery-box"
                 className="mb-4 rounded-lg border border-border bg-surface-subtle/60 p-2.5 space-y-1.5"
@@ -1207,8 +1578,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Modular Backup & AI Markdown Export Center (mounted once, available in all views including ExamReport) */}
-      <ExportCenterDialog />
+      {/* Modular Backup, Local File Mount & AI Markdown Export Center */}
+      <ExportCenterDialog
+        forcedTab={exportForcedTab}
+        onForcedTabConsumed={consumeExportForcedTab}
+      />
+
+      {/* Keyboard Shortcuts Reference Dialog ('?') */}
+      <ShortcutHelpDialog />
 
       {/* Non-intrusive Toast */}
       {toastMessage && (
@@ -1221,6 +1598,105 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
     </div>
+  );
+}
+
+function CompactLanguageSwitcher({
+  languageMode,
+  onChange,
+  className,
+}: {
+  languageMode: LanguageMode;
+  onChange: (mode: LanguageMode) => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { popoverRef, popoverProps } = useAnchoredPopover({
+    open,
+    onOpenChange: setOpen,
+    anchorRef: triggerRef,
+    preferredWidth: 216,
+    minWidth: 196,
+    estimatedHeight: 204,
+    listChromeHeight: 24,
+    align: 'end',
+  });
+
+  const activeOpt =
+    LANGUAGE_OPTIONS.find((o) => o.mode === languageMode) ?? LANGUAGE_OPTIONS[1];
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="compact-lang-switcher"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title={`切换双语视角（当前：${activeOpt.label}）`}
+        className={cn(
+          'inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-subtle px-2 text-xs font-medium text-foreground hover:bg-surface transition-colors cursor-pointer whitespace-nowrap',
+          open && 'border-primary/50 bg-primary-soft/50 text-primary',
+          className,
+        )}
+      >
+        <Languages className="h-3.5 w-3.5 shrink-0 text-primary" />
+        <span>{activeOpt.label}</span>
+        <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
+      </button>
+
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            {...popoverProps}
+            role="menu"
+            aria-label="双语视角切换"
+            data-testid="compact-lang-popover"
+            className="no-print fixed z-[48] rounded-xl border border-border-strong bg-surface p-1.5 text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
+          >
+            <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+              双语阅读视角
+            </div>
+            <div className="space-y-0.5">
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const active = opt.mode === languageMode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    data-testid={`compact-lang-option-${opt.mode}`}
+                    onClick={() => {
+                      onChange(opt.mode);
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      'flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer',
+                      active
+                        ? 'bg-primary-soft/70 text-primary font-semibold'
+                        : 'text-foreground hover:bg-surface-subtle',
+                    )}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-xs leading-tight">{opt.label}</span>
+                      <span className="block text-[10.5px] font-normal text-muted-foreground">
+                        {opt.desc}
+                      </span>
+                    </span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 

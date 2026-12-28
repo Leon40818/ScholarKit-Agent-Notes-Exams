@@ -22,7 +22,16 @@ import {
   type AiMemoryRecord,
   type AiMessageRecord,
   type AiThreadRecord,
+  type ProgressSnapshot,
+  type UserSettingRecord,
 } from './db';
+import {
+  LOCAL_SNAPSHOT_HYDRATE_EVENT,
+  getLastHydratedLocalSnapshot,
+  isLocalFileOnlyActive,
+  registerAiSnapshotProvider,
+} from './local-file-mount';
+import { syncToBoundFile } from './sync';
 
 export const AI_MEMORY_CHANGE_EVENT = 'scholarkit:ai-memory-changed';
 export const AI_WORKSPACE_RELOAD_EVENT = 'scholarkit:ai-workspace-reload';
@@ -106,6 +115,10 @@ export function buildHistoryWindow(
 
 // Session-mode in-memory thread cache per course (default when storageMode === 'session')
 const SESSION_MEMORY_THREADS = new Map<string, AiThreadRecord[]>();
+// Cross-course in-memory stores for Local-File-Only Privacy Mode (keeps browser IDB empty)
+const PRIVACY_THREADS_BY_COURSE = new Map<string, AiThreadRecord[]>();
+let privacyMemoriesCache: AiMemoryRecord[] = [];
+let privacyPromptPresetsCache: AiPromptMode[] = [];
 
 function loadSessionPersistFlag(): boolean {
   if (typeof window === 'undefined') return false;
@@ -146,8 +159,14 @@ export interface CreateThreadOptions {
   anchorConceptId?: string;
   anchorExamId?: string;
   anchorQuestionId?: string;
+  pinnedConceptIds?: string[];
   promptModeId?: string;
   pinned?: boolean;
+}
+
+export interface ForkOrCreateThreadOptions extends CreateThreadOptions {
+  fromThreadId?: string;
+  copyMessages?: boolean;
 }
 
 export interface CreateMemoryInput {
@@ -177,10 +196,14 @@ export interface AiWorkspaceState {
 
   selectThread: (threadId: string | null) => void;
   createThread: (options?: CreateThreadOptions) => Promise<AiThreadRecord>;
+  forkOrCreateThread: (options?: ForkOrCreateThreadOptions) => Promise<AiThreadRecord>;
   updateThread: (
     threadId: string,
     updater: (prev: AiThreadRecord) => AiThreadRecord,
   ) => Promise<AiThreadRecord | null>;
+  setThreadPinnedConcepts: (threadId: string, conceptIds: string[]) => Promise<void>;
+  addPinnedConceptToThread: (threadId: string, conceptId: string) => Promise<void>;
+  removePinnedConceptFromThread: (threadId: string, conceptId: string) => Promise<void>;
   renameThread: (threadId: string, title: string) => Promise<void>;
   togglePinThread: (threadId: string) => Promise<void>;
   deleteThread: (threadId: string) => Promise<void>;
@@ -221,12 +244,113 @@ export function useAiWorkspace(
   threadsRef.current = threads;
   const memoriesRef = useRef<AiMemoryRecord[]>(memories);
   memoriesRef.current = memories;
+  const promptPresetsRef = useRef<AiPromptMode[]>(promptPresets);
+  promptPresetsRef.current = promptPresets;
   const courseIdRef = useRef<string>(courseId);
   courseIdRef.current = courseId;
 
+  const applyHydratedSnapshotToWorkspace = useCallback((snapshot: ProgressSnapshot) => {
+    const targetCourseId = courseIdRef.current;
+
+    // Group threads across courses so switching courses in privacy mode never loses threads
+    PRIVACY_THREADS_BY_COURSE.clear();
+    for (const t of snapshot.aiThreads ?? []) {
+      const list = PRIVACY_THREADS_BY_COURSE.get(t.courseId) ?? [];
+      list.push(t);
+      PRIVACY_THREADS_BY_COURSE.set(t.courseId, list);
+    }
+    const courseThreads = sortThreads(PRIVACY_THREADS_BY_COURSE.get(targetCourseId) ?? []);
+    threadsRef.current = courseThreads;
+    setThreads(courseThreads);
+    setActiveThreadId((prev) =>
+      prev && courseThreads.some((t) => t.id === prev) ? prev : courseThreads[0]?.id ?? null,
+    );
+
+    privacyMemoriesCache = [...(snapshot.aiMemories ?? [])];
+    const courseMemories = privacyMemoriesCache
+      .filter(
+        (m) =>
+          m.courseId === targetCourseId ||
+          (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference'),
+      )
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      });
+    memoriesRef.current = courseMemories;
+    setMemories(courseMemories);
+
+    const parsedPresets: AiPromptMode[] = [];
+    for (const setting of snapshot.userSettings ?? []) {
+      if (setting.kind !== AI_PROMPT_SETTING_KIND) continue;
+      if (setting.scope !== 'global' && setting.scope !== targetCourseId) continue;
+      try {
+        const parsed = normalizeCustomPromptPreset(JSON.parse(setting.valueJson));
+        if (parsed) parsedPresets.push(parsed);
+      } catch {
+        // ignore malformed setting
+      }
+    }
+    privacyPromptPresetsCache = parsedPresets;
+    promptPresetsRef.current = parsedPresets;
+    setPromptPresets(parsedPresets);
+  }, []);
+
+  // Register live AI snapshot provider for local-file-mount (especially Local-File-Only Privacy Mode)
+  useEffect(() => {
+    registerAiSnapshotProvider(() => {
+      const targetCourseId = courseIdRef.current;
+      const mergedThreadsById = new Map<string, AiThreadRecord>();
+      for (const list of PRIVACY_THREADS_BY_COURSE.values()) {
+        for (const t of list) mergedThreadsById.set(t.id, t);
+      }
+      for (const list of SESSION_MEMORY_THREADS.values()) {
+        for (const t of list) mergedThreadsById.set(t.id, t);
+      }
+      // Current active course React state is authoritative
+      for (const [id, t] of Array.from(mergedThreadsById.entries())) {
+        if (t.courseId === targetCourseId) mergedThreadsById.delete(id);
+      }
+      for (const t of threadsRef.current) {
+        mergedThreadsById.set(t.id, t);
+      }
+
+      const mergedMemoriesById = new Map<string, AiMemoryRecord>();
+      for (const m of privacyMemoriesCache) {
+        if (
+          m.courseId !== targetCourseId &&
+          !(m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference')
+        ) {
+          mergedMemoriesById.set(m.id, m);
+        }
+      }
+      for (const m of memoriesRef.current) {
+        mergedMemoriesById.set(m.id, m);
+      }
+
+      const nowIso = new Date().toISOString();
+      const presetSettings: UserSettingRecord[] = promptPresetsRef.current.map((preset) => ({
+        key: `${PROMPT_PRESET_KEY_PREFIX}${preset.id}`,
+        scope: 'global',
+        kind: AI_PROMPT_SETTING_KIND,
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(preset),
+      }));
+
+      return {
+        aiThreads: Array.from(mergedThreadsById.values()),
+        aiMemories: Array.from(mergedMemoriesById.values()),
+        userSettings: presetSettings,
+      };
+    });
+    return () => {
+      registerAiSnapshotProvider(null);
+    };
+  }, []);
+
   const setPersistSessionThreads = useCallback((enabled: boolean) => {
     saveSessionPersistFlag(enabled);
-    if (enabled) {
+    if (enabled && !isLocalFileOnlyActive()) {
       const targetCourseId = courseIdRef.current;
       const inMemoryThreads = SESSION_MEMORY_THREADS.get(targetCourseId) ?? [];
       if (inMemoryThreads.length > 0) {
@@ -245,6 +369,35 @@ export function useAiWorkspace(
     const targetCourseId = courseId;
     setLoading(true);
     try {
+      if (isLocalFileOnlyActive()) {
+        const hydrated = getLastHydratedLocalSnapshot();
+        if (hydrated && PRIVACY_THREADS_BY_COURSE.size === 0 && privacyMemoriesCache.length === 0) {
+          applyHydratedSnapshotToWorkspace(hydrated);
+        } else {
+          const courseThreads = sortThreads(PRIVACY_THREADS_BY_COURSE.get(targetCourseId) ?? []);
+          threadsRef.current = courseThreads;
+          setThreads(courseThreads);
+          setActiveThreadId((prev) =>
+            prev && courseThreads.some((t) => t.id === prev) ? prev : courseThreads[0]?.id ?? null,
+          );
+          const courseMemories = privacyMemoriesCache
+            .filter(
+              (m) =>
+                m.courseId === targetCourseId ||
+                (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference'),
+            )
+            .sort((a, b) => {
+              if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+              return b.updatedAt - a.updatedAt;
+            });
+          memoriesRef.current = courseMemories;
+          setMemories(courseMemories);
+          promptPresetsRef.current = privacyPromptPresetsCache;
+          setPromptPresets(privacyPromptPresetsCache);
+        }
+        return;
+      }
+
       const [loadedMemories, loadedSettings, loadedThreads] = await Promise.all([
         listAiMemories(targetCourseId),
         listUserSettings({ kind: AI_PROMPT_SETTING_KIND }),
@@ -274,21 +427,23 @@ export function useAiWorkspace(
       );
       memoriesRef.current = loadedMemories;
       setMemories(loadedMemories);
+      promptPresetsRef.current = parsedPresets;
       setPromptPresets(parsedPresets);
     } finally {
       if (courseIdRef.current === targetCourseId) {
         setLoading(false);
       }
     }
-  }, [courseId, isThreadPersistenceEnabled]);
+  }, [courseId, isThreadPersistenceEnabled, applyHydratedSnapshotToWorkspace]);
 
   useEffect(() => {
     void reloadWorkspace();
   }, [reloadWorkspace]);
 
-  // Keep memories & workspace synced when modified externally or after JSON backup import
+  // Keep memories & workspace synced when modified externally or after JSON backup / local mount hydration
   useEffect(() => {
     const onMemoryChanged = () => {
+      if (isLocalFileOnlyActive()) return;
       void listAiMemories(courseIdRef.current).then((loaded) => {
         memoriesRef.current = loaded;
         setMemories(loaded);
@@ -297,17 +452,38 @@ export function useAiWorkspace(
     const onWorkspaceReload = () => {
       void reloadWorkspace();
     };
+    const onLocalHydrate = (evt: Event) => {
+      const detail = (evt as CustomEvent<ProgressSnapshot | undefined>).detail;
+      if (detail) {
+        applyHydratedSnapshotToWorkspace(detail);
+      } else {
+        void reloadWorkspace();
+      }
+    };
     window.addEventListener(AI_MEMORY_CHANGE_EVENT, onMemoryChanged);
     window.addEventListener(AI_WORKSPACE_RELOAD_EVENT, onWorkspaceReload);
+    window.addEventListener(LOCAL_SNAPSHOT_HYDRATE_EVENT, onLocalHydrate);
     return () => {
       window.removeEventListener(AI_MEMORY_CHANGE_EVENT, onMemoryChanged);
       window.removeEventListener(AI_WORKSPACE_RELOAD_EVENT, onWorkspaceReload);
+      window.removeEventListener(LOCAL_SNAPSHOT_HYDRATE_EVENT, onLocalHydrate);
     };
-  }, [reloadWorkspace]);
+  }, [reloadWorkspace, applyHydratedSnapshotToWorkspace]);
 
   const persistThreadIfEnabled = useCallback(
     async (thread: AiThreadRecord): Promise<AiThreadRecord> => {
       const compacted = compactAiThreadReasoning(thread);
+      if (isLocalFileOnlyActive()) {
+        const current = PRIVACY_THREADS_BY_COURSE.get(compacted.courseId) ?? [];
+        const exists = current.some((t) => t.id === compacted.id);
+        const next = sortThreads(
+          exists
+            ? current.map((t) => (t.id === compacted.id ? compacted : t))
+            : [compacted, ...current],
+        );
+        PRIVACY_THREADS_BY_COURSE.set(compacted.courseId, next);
+        return compacted;
+      }
       if (isThreadPersistenceEnabled) {
         return upsertAiThread(compacted);
       }
@@ -332,6 +508,13 @@ export function useAiWorkspace(
     async (options?: CreateThreadOptions): Promise<AiThreadRecord> => {
       const now = Date.now();
       const id = `thr-${courseId}-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const pinnedConceptIds = Array.from(
+        new Set(
+          (options?.pinnedConceptIds ?? [])
+            .filter((cid): cid is string => typeof cid === 'string' && cid.trim().length > 0)
+            .map((cid) => cid.trim()),
+        ),
+      );
       const record: AiThreadRecord = {
         id,
         courseId,
@@ -339,6 +522,7 @@ export function useAiWorkspace(
         anchorConceptId: options?.anchorConceptId,
         anchorExamId: options?.anchorExamId,
         anchorQuestionId: options?.anchorQuestionId,
+        ...(pinnedConceptIds.length > 0 ? { pinnedConceptIds } : {}),
         promptModeId: options?.promptModeId ?? DEFAULT_PROMPT_MODE_ID,
         pinned: Boolean(options?.pinned),
         messages: [],
@@ -351,9 +535,60 @@ export function useAiWorkspace(
       threadsRef.current = next;
       setThreads(next);
       setActiveThreadId(saved.id);
+      void syncToBoundFile();
       return saved;
     },
     [courseId, persistThreadIfEnabled],
+  );
+
+  const forkOrCreateThread = useCallback(
+    async (options?: ForkOrCreateThreadOptions): Promise<AiThreadRecord> => {
+      const source = options?.fromThreadId
+        ? threadsRef.current.find((t) => t.id === options.fromThreadId)
+        : undefined;
+      if (!source) {
+        return createThread(options);
+      }
+
+      const now = Date.now();
+      const id = `thr-${courseId}-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const mergedPinned = Array.from(
+        new Set([
+          ...(source.pinnedConceptIds ?? []),
+          ...(options?.pinnedConceptIds ?? []),
+        ].filter((cid) => cid.trim().length > 0)),
+      );
+      const copiedMessages =
+        options?.copyMessages === false
+          ? []
+          : source.messages.map((m, idx) => ({
+              ...m,
+              id: `${m.id}-fork-${idx}`,
+            }));
+      const record: AiThreadRecord = {
+        id,
+        courseId,
+        title: options?.title?.trim() || `${source.title} (分支)`.slice(0, 80),
+        anchorConceptId: options?.anchorConceptId ?? source.anchorConceptId,
+        anchorExamId: options?.anchorExamId ?? source.anchorExamId,
+        anchorQuestionId: options?.anchorQuestionId ?? source.anchorQuestionId,
+        ...(mergedPinned.length > 0 ? { pinnedConceptIds: mergedPinned } : {}),
+        promptModeId: options?.promptModeId ?? source.promptModeId ?? DEFAULT_PROMPT_MODE_ID,
+        pinned: Boolean(options?.pinned),
+        messages: copiedMessages,
+        messageCount: copiedMessages.length,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const saved = await persistThreadIfEnabled(record);
+      const next = sortThreads([saved, ...threadsRef.current.filter((t) => t.id !== saved.id)]);
+      threadsRef.current = next;
+      setThreads(next);
+      setActiveThreadId(saved.id);
+      void syncToBoundFile();
+      return saved;
+    },
+    [courseId, createThread, persistThreadIfEnabled],
   );
 
   const updateThread = useCallback(
@@ -375,9 +610,59 @@ export function useAiWorkspace(
       );
       threadsRef.current = next;
       setThreads(next);
+      void syncToBoundFile();
       return saved;
     },
     [persistThreadIfEnabled],
+  );
+
+  const setThreadPinnedConcepts = useCallback(
+    async (threadId: string, conceptIds: string[]) => {
+      const cleaned = Array.from(
+        new Set(
+          conceptIds
+            .filter((cid): cid is string => typeof cid === 'string' && cid.trim().length > 0)
+            .map((cid) => cid.trim()),
+        ),
+      );
+      await updateThread(threadId, (prev) => {
+        const next: AiThreadRecord = {
+          ...prev,
+          updatedAt: Date.now(),
+        };
+        if (cleaned.length > 0) {
+          next.pinnedConceptIds = cleaned;
+        } else {
+          delete next.pinnedConceptIds;
+        }
+        return next;
+      });
+    },
+    [updateThread],
+  );
+
+  const addPinnedConceptToThread = useCallback(
+    async (threadId: string, conceptId: string) => {
+      const trimmed = conceptId.trim();
+      if (!trimmed) return;
+      const existing = threadsRef.current.find((t) => t.id === threadId);
+      if (!existing) return;
+      const nextIds = Array.from(new Set([...(existing.pinnedConceptIds ?? []), trimmed]));
+      await setThreadPinnedConcepts(threadId, nextIds);
+    },
+    [setThreadPinnedConcepts],
+  );
+
+  const removePinnedConceptFromThread = useCallback(
+    async (threadId: string, conceptId: string) => {
+      const trimmed = conceptId.trim();
+      if (!trimmed) return;
+      const existing = threadsRef.current.find((t) => t.id === threadId);
+      if (!existing) return;
+      const nextIds = (existing.pinnedConceptIds ?? []).filter((cid) => cid !== trimmed);
+      await setThreadPinnedConcepts(threadId, nextIds);
+    },
+    [setThreadPinnedConcepts],
   );
 
   const renameThread = useCallback(
@@ -411,11 +696,14 @@ export function useAiWorkspace(
       setThreads(next);
       setActiveThreadId((prev) => (prev === threadId ? next[0]?.id ?? null : prev));
 
-      if (isThreadPersistenceEnabled) {
+      if (isLocalFileOnlyActive()) {
+        PRIVACY_THREADS_BY_COURSE.set(courseId, next);
+      } else if (isThreadPersistenceEnabled) {
         await deleteAiThread(threadId);
       } else {
         SESSION_MEMORY_THREADS.set(courseId, next);
       }
+      void syncToBoundFile();
     },
     [courseId, isThreadPersistenceEnabled],
   );
@@ -425,11 +713,14 @@ export function useAiWorkspace(
     threadsRef.current = [];
     setThreads([]);
     setActiveThreadId(null);
-    if (isThreadPersistenceEnabled) {
+    if (isLocalFileOnlyActive()) {
+      PRIVACY_THREADS_BY_COURSE.set(courseId, []);
+    } else if (isThreadPersistenceEnabled) {
       await Promise.all(toDelete.map((t) => deleteAiThread(t.id)));
     } else {
       SESSION_MEMORY_THREADS.set(courseId, []);
     }
+    void syncToBoundFile();
   }, [courseId, isThreadPersistenceEnabled]);
 
   const saveMemory = useCallback(
@@ -469,7 +760,7 @@ export function useAiWorkspace(
         updatedAt: now,
       };
 
-      const saved = await upsertAiMemory(record);
+      const saved = isLocalFileOnlyActive() ? record : await upsertAiMemory(record);
       const next = [
         saved,
         ...memoriesRef.current.filter((m) => m.id !== saved.id),
@@ -478,8 +769,15 @@ export function useAiWorkspace(
         return b.updatedAt - a.updatedAt;
       });
       memoriesRef.current = next;
+      if (isLocalFileOnlyActive()) {
+        privacyMemoriesCache = [
+          saved,
+          ...privacyMemoriesCache.filter((m) => m.id !== saved.id),
+        ];
+      }
       setMemories(next);
       dispatchMemoryChanged();
+      void syncToBoundFile();
       return saved;
     },
     [courseId],
@@ -488,25 +786,31 @@ export function useAiWorkspace(
   const toggleMemoryEnabled = useCallback(async (memoryId: string) => {
     const existing = memoriesRef.current.find((m) => m.id === memoryId);
     if (!existing) return;
-    const saved = await upsertAiMemory({
+    const updated: AiMemoryRecord = {
       ...existing,
       enabled: !existing.enabled,
       updatedAt: Date.now(),
-    });
+    };
+    const saved = isLocalFileOnlyActive() ? updated : await upsertAiMemory(updated);
     const next = memoriesRef.current.map((m) => (m.id === saved.id ? saved : m));
     memoriesRef.current = next;
+    if (isLocalFileOnlyActive()) {
+      privacyMemoriesCache = privacyMemoriesCache.map((m) => (m.id === saved.id ? saved : m));
+    }
     setMemories(next);
     dispatchMemoryChanged();
+    void syncToBoundFile();
   }, []);
 
   const toggleMemoryPinned = useCallback(async (memoryId: string) => {
     const existing = memoriesRef.current.find((m) => m.id === memoryId);
     if (!existing) return;
-    const saved = await upsertAiMemory({
+    const updated: AiMemoryRecord = {
       ...existing,
       pinned: !existing.pinned,
       updatedAt: Date.now(),
-    });
+    };
+    const saved = isLocalFileOnlyActive() ? updated : await upsertAiMemory(updated);
     const next = memoriesRef.current
       .map((m) => (m.id === saved.id ? saved : m))
       .sort((a, b) => {
@@ -514,8 +818,12 @@ export function useAiWorkspace(
         return b.updatedAt - a.updatedAt;
       });
     memoriesRef.current = next;
+    if (isLocalFileOnlyActive()) {
+      privacyMemoriesCache = privacyMemoriesCache.map((m) => (m.id === saved.id ? saved : m));
+    }
     setMemories(next);
     dispatchMemoryChanged();
+    void syncToBoundFile();
   }, []);
 
   const markMemoriesUsed = useCallback(async (memoryIds: readonly string[]) => {
@@ -536,15 +844,26 @@ export function useAiWorkspace(
     if (updatedList.length === 0) return;
     memoriesRef.current = next;
     setMemories(next);
-    await Promise.all(updatedList.map((m) => upsertAiMemory(m).catch(() => undefined)));
+    if (isLocalFileOnlyActive()) {
+      const byId = new Map(updatedList.map((m) => [m.id, m]));
+      privacyMemoriesCache = privacyMemoriesCache.map((m) => byId.get(m.id) ?? m);
+    } else {
+      await Promise.all(updatedList.map((m) => upsertAiMemory(m).catch(() => undefined)));
+    }
+    void syncToBoundFile();
   }, []);
 
   const deleteMemoryAction = useCallback(async (memoryId: string) => {
     const next = memoriesRef.current.filter((m) => m.id !== memoryId);
     memoriesRef.current = next;
     setMemories(next);
-    await deleteAiMemory(memoryId);
+    if (isLocalFileOnlyActive()) {
+      privacyMemoriesCache = privacyMemoriesCache.filter((m) => m.id !== memoryId);
+    } else {
+      await deleteAiMemory(memoryId);
+    }
     dispatchMemoryChanged();
+    void syncToBoundFile();
   }, []);
 
   const savePromptPreset = useCallback(async (rawPreset: AiPromptMode): Promise<AiPromptMode> => {
@@ -552,23 +871,36 @@ export function useAiWorkspace(
     if (!normalized) {
       throw new Error('Invalid custom prompt preset');
     }
-    await upsertUserSetting({
-      key: `${PROMPT_PRESET_KEY_PREFIX}${normalized.id}`,
-      scope: 'global',
-      kind: AI_PROMPT_SETTING_KIND,
-      updatedAt: new Date().toISOString(),
-      valueJson: JSON.stringify(normalized),
+    if (!isLocalFileOnlyActive()) {
+      await upsertUserSetting({
+        key: `${PROMPT_PRESET_KEY_PREFIX}${normalized.id}`,
+        scope: 'global',
+        kind: AI_PROMPT_SETTING_KIND,
+        updatedAt: new Date().toISOString(),
+        valueJson: JSON.stringify(normalized),
+      });
+    }
+    setPromptPresets((prev) => {
+      const next = [normalized, ...prev.filter((p) => p.id !== normalized.id)];
+      promptPresetsRef.current = next;
+      privacyPromptPresetsCache = next;
+      return next;
     });
-    setPromptPresets((prev) => [
-      normalized,
-      ...prev.filter((p) => p.id !== normalized.id),
-    ]);
+    void syncToBoundFile();
     return normalized;
   }, []);
 
   const deletePromptPreset = useCallback(async (presetId: string) => {
-    setPromptPresets((prev) => prev.filter((p) => p.id !== presetId));
-    await deleteUserSetting(`${PROMPT_PRESET_KEY_PREFIX}${presetId}`);
+    setPromptPresets((prev) => {
+      const next = prev.filter((p) => p.id !== presetId);
+      promptPresetsRef.current = next;
+      privacyPromptPresetsCache = next;
+      return next;
+    });
+    if (!isLocalFileOnlyActive()) {
+      await deleteUserSetting(`${PROMPT_PRESET_KEY_PREFIX}${presetId}`);
+    }
+    void syncToBoundFile();
   }, []);
 
   const activeThread = useMemo(
@@ -588,7 +920,11 @@ export function useAiWorkspace(
     setPersistSessionThreads,
     selectThread,
     createThread,
+    forkOrCreateThread,
     updateThread,
+    setThreadPinnedConcepts,
+    addPinnedConceptToThread,
+    removePinnedConceptFromThread,
     renameThread,
     togglePinThread,
     deleteThread: deleteThreadAction,

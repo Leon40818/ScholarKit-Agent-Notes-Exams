@@ -4,13 +4,22 @@ import {
   Copy,
   Database,
   Download,
+  FilePlus2,
   FileText,
+  Filter,
   Flag,
+  FolderOpen,
   FolderSync,
+  HardDrive,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Unplug,
   Upload,
 } from 'lucide-react';
+import type { MasteryLevel, Priority } from '@schema/index';
 import {
   TIER1_PROGRESS_SECTIONS,
   listAiMemories,
@@ -27,14 +36,33 @@ import {
   type AiPackTemplateId,
 } from '@/engine/export-ai-pack';
 import {
+  getLiveCombinedSnapshot,
+  mountExistingLocalFile,
+  mountNewLocalFile,
+  setLocalFileOnlyMode,
+  supportsLocalFileMount,
+  unmountLocalFile,
+  writeSnapshotToMountedFile,
+} from '@/engine/local-file-mount';
+import {
   bindAndSaveProgressFile,
   exportModularProgressJson,
   getBoundFileName,
   importProgressFromFile,
   supportsFileSystemAccess,
 } from '@/engine/sync';
-import { useStudy, type ExportCenterTab } from '@/engine/study-context';
+import { useConceptFilter, useStudy, type ExportCenterTab } from '@/engine/study-context';
+import {
+  DEFAULT_CONCEPT_FILTER,
+  cloneConceptFilter,
+  evaluateConceptFilter,
+  isFilterActive,
+  type ConceptFilterState,
+  type RatingComparator,
+  type StudySignalFilter,
+} from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { MASTERY_LEVELS } from '@/lib/mastery';
 import {
   Dialog,
   DialogContent,
@@ -44,6 +72,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+
+export type ExportCenterDialogTab = ExportCenterTab | 'local_mount';
+export const OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT = 'scholarkit:open-export-local-mount';
 
 interface JsonSliceDescriptor {
   key: ProgressSectionKey;
@@ -108,6 +139,30 @@ const AI_TEMPLATES: Array<{
 
 const DRILL_COUNT_OPTIONS = [3, 5, 8, 10] as const;
 
+const COMPARATOR_OPTIONS: Array<{ key: RatingComparator; symbol: string; title: string }> = [
+  { key: 'gte', symbol: '≥', title: '大于等于' },
+  { key: 'lte', symbol: '≤', title: '小于等于' },
+  { key: 'eq', symbol: '=', title: '等于' },
+];
+
+const COMPARATOR_SYMBOL: Record<RatingComparator, string> = {
+  gte: '≥',
+  lte: '≤',
+  eq: '=',
+};
+
+const PRIORITY_OPTIONS: Array<{ key: Priority; label: string; dotClass: string }> = [
+  { key: 'core', label: '核心', dotClass: 'bg-sem-core' },
+  { key: 'important', label: '重要', dotClass: 'bg-sem-warn' },
+  { key: 'background', label: '背景', dotClass: 'bg-sem-neutral' },
+];
+
+const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: string }> = [
+  { key: 'has_note', label: '有批注' },
+  { key: 'has_wrong', label: '有错题' },
+  { key: 'fsrs_due', label: '待复习FSRS' },
+];
+
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -133,24 +188,109 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-export function ExportCenterDialog() {
+function summarizeGranularFilter(
+  filter: ConceptFilterState,
+  moduleIds: readonly string[],
+  moduleTitleMap: Map<string, string>,
+  collectionNameMap: Map<string, string>,
+): string {
+  const parts: string[] = [];
+  if (filter.flagMode === 'any_flagged') parts.push('全部已标旗');
+  else if (filter.flagMode === 'unflagged') parts.push('未标旗');
+  else if (filter.flagMode === 'colors' && filter.flagColors.length > 0) {
+    parts.push(filter.flagColors.map((c) => FLAG_META[c].label).join('/'));
+  }
+
+  if (filter.mastery.mode === 'unassessed_only') {
+    parts.push('仅未评');
+  } else if (filter.mastery.mode === 'comparator') {
+    const sym = COMPARATOR_SYMBOL[filter.mastery.comparator];
+    parts.push(
+      `熟练度 ${sym} ${filter.mastery.level}分${filter.mastery.includeUnassessed ? ' (+未评)' : ''}`,
+    );
+  }
+
+  if (filter.priorities.length > 0) {
+    const pMap: Record<Priority, string> = { core: '核心', important: '重要', background: '背景' };
+    parts.push(filter.priorities.map((p) => pMap[p]).join('/'));
+  }
+
+  if (moduleIds.length > 0) {
+    const names = moduleIds.map((id) => moduleTitleMap.get(id) ?? id);
+    parts.push(
+      names.length <= 2 ? `章节: ${names.join('、')}` : `${names.length} 个指定章节`,
+    );
+  }
+
+  if (filter.collectionIds.length > 0) {
+    const names = filter.collectionIds.map((id) => collectionNameMap.get(id) ?? id);
+    parts.push(`收藏夹: ${names.join('、')}`);
+  }
+
+  if (filter.signals.length > 0) {
+    const sMap: Record<StudySignalFilter, string> = {
+      has_note: '有批注',
+      has_wrong: '有错题',
+      fsrs_due: '待复习FSRS',
+    };
+    parts.push(filter.signals.map((s) => sMap[s]).join(' + '));
+  }
+
+  return parts.join(' · ');
+}
+
+function formatSyncTimestamp(iso: string | null): string {
+  if (!iso) return '尚未同步';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export function ExportCenterDialog({
+  forcedTab,
+  onForcedTabConsumed,
+}: {
+  forcedTab?: ExportCenterDialogTab | null;
+  onForcedTabConsumed?: () => void;
+} = {}) {
   const {
     activeCourse,
     conceptProgress,
     collections,
     wrongItems,
     examAttempts,
+    fsrsCards,
     flaggedConceptIds,
     collectedConceptIds,
     exportCenterOpen,
     exportCenterInitialTab,
+    openExportCenter,
     closeExportCenter,
     openAiTutor,
     reloadStorage,
     showToast,
+    localMountStatus,
+    refreshLocalMountStatus,
+    hydrateFromLocalSnapshot,
+    reconnectLocalMount,
   } = useStudy();
+  const {
+    conceptFilter: activePageFilter,
+    isConceptFilterActive: isPageFilterActive,
+    courseFilterEnv,
+  } = useConceptFilter();
 
-  const [activeTab, setActiveTab] = useState<ExportCenterTab>(exportCenterInitialTab);
+  const [activeTab, setActiveTab] = useState<ExportCenterDialogTab>(exportCenterInitialTab);
 
   // Tab 1: Modular JSON Backup State
   const [selectedSections, setSelectedSections] = useState<ProgressSectionKey[]>([
@@ -161,6 +301,13 @@ export function ExportCenterDialog() {
   const [boundFileName, setBoundFileName] = useState<string | null>(() => getBoundFileName());
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+
+  // Shared Fine-Grained Composable Rule Filter (used by BOTH Tab 1 JSON & Tab 2 AI Markdown)
+  const [granularEnabled, setGranularEnabled] = useState(false);
+  const [granularFilter, setGranularFilter] = useState<ConceptFilterState>(() =>
+    cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
+  );
+  const [granularModuleIds, setGranularModuleIds] = useState<string[]>([]);
 
   // Tab 2: AI Markdown Study Pack State
   const [templateId, setTemplateId] = useState<AiPackTemplateId>('drill_from_errors');
@@ -182,10 +329,37 @@ export function ExportCenterDialog() {
   const [courseMemories, setCourseMemories] = useState<AiMemoryRecord[]>([]);
   const [courseThreads, setCourseThreads] = useState<AiThreadRecord[]>([]);
   const [apiKeysToRedact, setApiKeysToRedact] = useState<string[]>([]);
+  const prevOpenRef = useRef(false);
 
+  // Support external custom event to jump straight to Tab 3 (Local File Mount)
+  useEffect(() => {
+    const onOpenLocalMount = () => {
+      setActiveTab('local_mount');
+      openExportCenter('json');
+    };
+    window.addEventListener(OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT, onOpenLocalMount);
+    return () => {
+      window.removeEventListener(OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT, onOpenLocalMount);
+    };
+  }, [openExportCenter]);
+
+  // Synchronize active tab on open or explicit forcedTab without resetting back when forcedTab clears
+  useEffect(() => {
+    const justOpened = exportCenterOpen && !prevOpenRef.current;
+    prevOpenRef.current = exportCenterOpen;
+    if (!exportCenterOpen) return;
+
+    if (forcedTab) {
+      setActiveTab(forcedTab);
+      onForcedTabConsumed?.();
+    } else if (justOpened) {
+      setActiveTab(exportCenterInitialTab);
+    }
+  }, [exportCenterOpen, exportCenterInitialTab, forcedTab, onForcedTabConsumed]);
+
+  // Refresh AI memories, threads & redaction keys when dialog opens or course changes
   useEffect(() => {
     if (!exportCenterOpen) return;
-    setActiveTab(exportCenterInitialTab);
     setBoundFileName(getBoundFileName());
     setCopiedJustNow(false);
 
@@ -207,12 +381,98 @@ export function ExportCenterDialog() {
     return () => {
       cancelled = true;
     };
-  }, [exportCenterOpen, exportCenterInitialTab, activeCourse.meta.id]);
+  }, [exportCenterOpen, activeCourse.meta.id]);
 
-  // Reset course-scoped collection selection when switching course
+  // Reset course-scoped selections when switching course
   useEffect(() => {
     setSelectedCollectionIds([]);
+    setGranularModuleIds([]);
+    setGranularFilter((prev) =>
+      prev.collectionIds.length > 0 ? { ...prev, collectionIds: [] } : prev,
+    );
   }, [activeCourse.meta.id]);
+
+  // Ordered canonical list of all concepts in active course
+  const allCourseConceptIds = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const mod of activeCourse.modules) {
+      for (const cid of mod.conceptIds) {
+        if (!seen.has(cid) && activeCourse.concepts[cid]) {
+          seen.add(cid);
+          ids.push(cid);
+        }
+      }
+    }
+    for (const cid of Object.keys(activeCourse.concepts)) {
+      if (!seen.has(cid)) {
+        seen.add(cid);
+        ids.push(cid);
+      }
+    }
+    return ids;
+  }, [activeCourse]);
+
+  const moduleTitleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of activeCourse.modules) {
+      map.set(m.meta.id, m.meta.title.zh);
+    }
+    return map;
+  }, [activeCourse.modules]);
+
+  const collectionNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of collections) {
+      map.set(c.id, c.name);
+    }
+    return map;
+  }, [collections]);
+
+  const hasGranularPredicate = useMemo(
+    () => isFilterActive(granularFilter) || granularModuleIds.length > 0,
+    [granularFilter, granularModuleIds],
+  );
+
+  const granularEffectiveActive = granularEnabled && hasGranularPredicate;
+
+  const granularMatchedConceptIds = useMemo(() => {
+    const moduleSet = granularModuleIds.length > 0 ? new Set(granularModuleIds) : null;
+    const filterOn = isFilterActive(granularFilter);
+    return allCourseConceptIds.filter((cid) => {
+      const rec = activeCourse.concepts[cid];
+      if (!rec) return false;
+      if (moduleSet && !moduleSet.has(rec.concept.moduleId)) return false;
+      if (filterOn && !evaluateConceptFilter(cid, granularFilter, courseFilterEnv)) return false;
+      return true;
+    });
+  }, [allCourseConceptIds, activeCourse.concepts, granularModuleIds, granularFilter, courseFilterEnv]);
+
+  const granularFilterDescription = useMemo(
+    () =>
+      summarizeGranularFilter(
+        granularFilter,
+        granularModuleIds,
+        moduleTitleMap,
+        collectionNameMap,
+      ),
+    [granularFilter, granularModuleIds, moduleTitleMap, collectionNameMap],
+  );
+
+  const handleImportActivePageFilter = () => {
+    setGranularEnabled(true);
+    setGranularFilter(cloneConceptFilter(activePageFilter));
+    showToast(
+      isPageFilterActive
+        ? '已沿用当前页面多维筛选条件'
+        : '当前页面无激活筛选，已开启精细规则面板供自由组合',
+    );
+  };
+
+  const handleResetGranularFilter = () => {
+    setGranularFilter(cloneConceptFilter(DEFAULT_CONCEPT_FILTER));
+    setGranularModuleIds([]);
+  };
 
   const unresolvedWrongCount = useMemo(
     () => wrongItems.filter((w) => !w.resolved).length,
@@ -227,12 +487,23 @@ export function ExportCenterDialog() {
 
   const handleDownloadJsonSlice = async () => {
     if (selectedSections.length === 0 || busyAction) return;
+    if (granularEffectiveActive && granularMatchedConceptIds.length === 0) {
+      showToast('当前精细组合规则命中 0 个知识点，请放宽条件后再导出');
+      return;
+    }
     setBusyAction('download-json');
     try {
       const res = await exportModularProgressJson({
         sections: selectedSections,
         stripReasoning,
-        courseId: currentCourseOnly ? activeCourse.meta.id : undefined,
+        courseId:
+          granularEffectiveActive || currentCourseOnly ? activeCourse.meta.id : undefined,
+        ...(granularEffectiveActive
+          ? {
+              conceptIdsFilter: granularMatchedConceptIds,
+              filterDescription: granularFilterDescription || undefined,
+            }
+          : {}),
       });
       showToast(res.message);
     } finally {
@@ -286,6 +557,13 @@ export function ExportCenterDialog() {
       includePersonalNotes,
       includeMemories,
       includeAiThreads,
+      ...(granularEnabled && isFilterActive(granularFilter)
+        ? { customFilter: granularFilter }
+        : {}),
+      ...(granularEnabled && granularModuleIds.length > 0
+        ? { moduleIds: granularModuleIds }
+        : {}),
+      fsrsCards,
       drillQuestionCount,
       conceptProgress,
       collections,
@@ -309,6 +587,10 @@ export function ExportCenterDialog() {
       includePersonalNotes,
       includeMemories,
       includeAiThreads,
+      granularEnabled,
+      granularFilter,
+      granularModuleIds,
+      fsrsCards,
       drillQuestionCount,
       conceptProgress,
       collections,
@@ -353,44 +635,58 @@ export function ExportCenterDialog() {
   };
 
   const handleSendToInAppAi = () => {
+    const strictSet = granularEffectiveActive ? new Set(granularMatchedConceptIds) : null;
+
     const scopedWrongIds = includeWrongItems
       ? wrongItems
-          .filter((w) => wrongItemsScope === 'all' || !w.resolved)
+          .filter((w) => {
+            if (wrongItemsScope !== 'all' && w.resolved) return false;
+            if (strictSet) {
+              return w.conceptIds.some((cid) => strictSet.has(cid));
+            }
+            return true;
+          })
           .map((w) => w.id)
       : [];
 
     const conceptSet = new Set<string>();
-    if (includeWrongItems) {
-      for (const w of wrongItems) {
-        if (wrongItemsScope === 'all' || !w.resolved) {
-          for (const cid of w.conceptIds) conceptSet.add(cid);
+    if (strictSet) {
+      for (const cid of granularMatchedConceptIds) {
+        conceptSet.add(cid);
+      }
+    } else {
+      if (includeWrongItems) {
+        for (const w of wrongItems) {
+          if (wrongItemsScope === 'all' || !w.resolved) {
+            for (const cid of w.conceptIds) conceptSet.add(cid);
+          }
         }
       }
-    }
-    if (includeFlagged) {
-      for (const cid of flaggedConceptIds) {
-        if (selectedFlagColors.length === 0) {
-          conceptSet.add(cid);
-        } else {
-          const fc = conceptProgress[cid]?.flagColor;
-          if (fc && selectedFlagColors.includes(fc)) conceptSet.add(cid);
+      if (includeFlagged) {
+        for (const cid of flaggedConceptIds) {
+          if (selectedFlagColors.length === 0) {
+            conceptSet.add(cid);
+          } else {
+            const fc = conceptProgress[cid]?.flagColor;
+            if (fc && selectedFlagColors.includes(fc)) conceptSet.add(cid);
+          }
         }
       }
-    }
-    if (includeCollections) {
-      const targetCols =
-        selectedCollectionIds.length > 0
-          ? collections.filter((c) => selectedCollectionIds.includes(c.id))
-          : collections;
-      for (const col of targetCols) {
-        for (const cid of col.conceptIds) conceptSet.add(cid);
+      if (includeCollections) {
+        const targetCols =
+          selectedCollectionIds.length > 0
+            ? collections.filter((c) => selectedCollectionIds.includes(c.id))
+            : collections;
+        for (const col of targetCols) {
+          for (const cid of col.conceptIds) conceptSet.add(cid);
+        }
       }
-    }
-    if (includeWeakConcepts) {
-      for (const [cid, rec] of Object.entries(conceptProgress)) {
-        const levelNum = Number(String(rec.status).replace('level_', ''));
-        if (Number.isInteger(levelNum) && levelNum >= 1 && levelNum <= weakMaxLevel) {
-          conceptSet.add(cid);
+      if (includeWeakConcepts) {
+        for (const [cid, rec] of Object.entries(conceptProgress)) {
+          const levelNum = Number(String(rec.status).replace('level_', ''));
+          if (Number.isInteger(levelNum) && levelNum >= 1 && levelNum <= weakMaxLevel) {
+            conceptSet.add(cid);
+          }
         }
       }
     }
@@ -428,26 +724,137 @@ export function ExportCenterDialog() {
     });
   };
 
+  // Tab 3: Local File Mount handlers
+  const handleMountExisting = async () => {
+    if (busyAction) return;
+    setBusyAction('mount-existing');
+    try {
+      const res = await mountExistingLocalFile();
+      if (res.ok && res.snapshot) {
+        hydrateFromLocalSnapshot(res.snapshot);
+      }
+      setBoundFileName(getBoundFileName());
+      showToast(res.message);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleMountNew = async () => {
+    if (busyAction) return;
+    setBusyAction('mount-new');
+    try {
+      const res = await mountNewLocalFile();
+      setBoundFileName(getBoundFileName());
+      showToast(res.message);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSyncMountNow = async () => {
+    if (busyAction) return;
+    setBusyAction('mount-sync-now');
+    try {
+      const snap = await getLiveCombinedSnapshot();
+      const ok = await writeSnapshotToMountedFile(snap, { immediate: true });
+      showToast(ok ? '已立即写入本地挂载文件' : '写入失败，请确认文件权限已授予');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReconnectMount = async () => {
+    if (busyAction) return;
+    setBusyAction('mount-reconnect');
+    try {
+      await reconnectLocalMount();
+      setBoundFileName(getBoundFileName());
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleUnmountLocalFile = async () => {
+    if (busyAction) return;
+    setBusyAction('mount-unmount');
+    try {
+      await unmountLocalFile();
+      await refreshLocalMountStatus();
+      setBoundFileName(getBoundFileName());
+      showToast('已解除本地文件挂载（硬盘原文件已保留）');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleToggleLocalFileOnly = async (nextEnabled: boolean) => {
+    if (busyAction) return;
+    setBusyAction('mount-privacy');
+    try {
+      const res = await setLocalFileOnlyMode(nextEnabled);
+      showToast(res.message);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const fsaSupported = supportsLocalFileMount();
+  const mountPermissionBadge = (() => {
+    if (!fsaSupported || localMountStatus.permissionState === 'unsupported') {
+      return { label: '浏览器不支持直连', variant: 'neutral' as const };
+    }
+    if (localMountStatus.mounted && localMountStatus.permissionState === 'granted') {
+      return { label: '已授权自动写回', variant: 'ok' as const };
+    }
+    if (localMountStatus.hasStoredHandle && localMountStatus.permissionState === 'prompt') {
+      return { label: '等待重新授权', variant: 'warn' as const };
+    }
+    if (localMountStatus.permissionState === 'denied') {
+      return { label: '读写权限被拒', variant: 'core' as const };
+    }
+    return { label: '未挂载', variant: 'neutral' as const };
+  })();
+
+  const granularFilterPanel = (
+    <GranularExportFilterSection
+      enabled={granularEnabled}
+      onToggleEnabled={setGranularEnabled}
+      filter={granularFilter}
+      onChangeFilter={setGranularFilter}
+      moduleIds={granularModuleIds}
+      onChangeModuleIds={setGranularModuleIds}
+      modules={activeCourse.modules}
+      collections={collections}
+      matchedCount={granularMatchedConceptIds.length}
+      totalCount={allCourseConceptIds.length}
+      filterDescription={granularFilterDescription}
+      hasActiveRule={hasGranularPredicate}
+      onImportActivePageFilter={handleImportActivePageFilter}
+      onReset={handleResetGranularFilter}
+    />
+  );
+
   return (
     <Dialog open={exportCenterOpen} onOpenChange={(open) => !open && closeExportCenter()}>
       <DialogContent
         data-testid="export-center-dialog"
-        className="w-[min(95vw,44rem)] max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
+        className="w-[min(95vw,46rem)] max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
-        {/* Header + Tab Switcher */}
-        <div className="border-b border-border bg-surface-subtle/50 px-5 pt-4 pb-3 pr-12">
+        {/* Header + 3-Tab Switcher */}
+        <div className="border-b border-border bg-surface-subtle/50 px-4 sm:px-5 pt-4 pb-3 pr-12">
           <DialogTitle className="flex items-center gap-2 text-base">
             <Database className="h-4 w-4 text-primary" />
-            备份与 AI 导出中心
+            备份、本地挂载与 AI 导出中心
           </DialogTitle>
           <DialogDescription className="mt-1 text-xs">
-            模块化备份恢复本地学习进度，或一键导出结构化 Markdown 学习包发给外部大模型与站内 AI 助教。
+            按模块与精细规则导出 JSON 备份、生成外部大模型 Markdown 学习包，或直接挂载本机数据文件实现零服务器自动同步。
           </DialogDescription>
 
           <div
             role="tablist"
             aria-label="导出与备份模式"
-            className="mt-3 inline-flex rounded-lg border border-border bg-background p-0.5 text-xs"
+            className="mt-3 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-xs"
           >
             <button
               type="button"
@@ -456,13 +863,13 @@ export function ExportCenterDialog() {
               data-testid="export-tab-json"
               onClick={() => setActiveTab('json')}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 transition-colors cursor-pointer',
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
                 activeTab === 'json'
                   ? 'bg-primary text-primary-foreground font-medium shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <Database className="h-3.5 w-3.5" />
+              <Database className="h-3.5 w-3.5 shrink-0" />
               程序备份 (JSON)
             </button>
             <button
@@ -472,20 +879,45 @@ export function ExportCenterDialog() {
               data-testid="export-tab-ai-pack"
               onClick={() => setActiveTab('ai_pack')}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 transition-colors cursor-pointer',
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
                 activeTab === 'ai_pack'
                   ? 'bg-primary text-primary-foreground font-medium shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <FileText className="h-3.5 w-3.5" />
+              <FileText className="h-3.5 w-3.5 shrink-0" />
               导出给 AI 大模型 (Markdown)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'local_mount'}
+              data-testid="export-tab-local-mount"
+              onClick={() => setActiveTab('local_mount')}
+              className={cn(
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
+                activeTab === 'local_mount'
+                  ? 'bg-primary text-primary-foreground font-medium shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <HardDrive className="h-3.5 w-3.5 shrink-0" />
+              <span>本地文件挂载</span>
+              {localMountStatus.mounted && localMountStatus.permissionState === 'granted' && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'h-2 w-2 rounded-full',
+                    activeTab === 'local_mount' ? 'bg-primary-foreground' : 'bg-sem-ok',
+                  )}
+                />
+              )}
             </button>
           </div>
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane px-5 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 py-4 space-y-4 sk-safe-bottom">
           {activeTab === 'json' ? (
             <div role="tabpanel" aria-label="程序备份 (JSON)" className="space-y-4">
               {/* Privacy & Partial Merge Guarantee Banner */}
@@ -501,6 +933,9 @@ export function ExportCenterDialog() {
                 </div>
               </div>
 
+              {/* Fine-Grained Composable Rule Filter */}
+              {granularFilterPanel}
+
               {/* Slice Checkboxes */}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -511,7 +946,8 @@ export function ExportCenterDialog() {
                     <label className="inline-flex items-center gap-1.5 text-muted-foreground cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={currentCourseOnly}
+                        checked={granularEffectiveActive || currentCourseOnly}
+                        disabled={granularEffectiveActive}
                         onChange={(e) => setCurrentCourseOnly(e.target.checked)}
                         className="rounded border-border accent-primary"
                       />
@@ -589,11 +1025,17 @@ export function ExportCenterDialog() {
                   <Button
                     size="sm"
                     data-testid="export-json-download-btn"
-                    disabled={selectedSections.length === 0 || Boolean(busyAction)}
+                    disabled={
+                      selectedSections.length === 0 ||
+                      Boolean(busyAction) ||
+                      (granularEffectiveActive && granularMatchedConceptIds.length === 0)
+                    }
                     onClick={() => void handleDownloadJsonSlice()}
                   >
                     <Download className="h-3.5 w-3.5" />
-                    下载所选切片 JSON
+                    {granularEffectiveActive
+                      ? `下载筛选命中切片 (${granularMatchedConceptIds.length} 项)`
+                      : '下载所选切片 JSON'}
                   </Button>
                   <Button
                     size="sm"
@@ -630,12 +1072,13 @@ export function ExportCenterDialog() {
                 </div>
                 {boundFileName && (
                   <p className="text-[11px] text-sem-ok">
-                    当前已绑定本地自动同步文件：<span className="font-mono font-medium">{boundFileName}</span>
+                    当前已绑定本地自动同步文件：
+                    <span className="font-mono font-medium">{boundFileName}</span>
                   </p>
                 )}
               </div>
             </div>
-          ) : (
+          ) : activeTab === 'ai_pack' ? (
             <div role="tabpanel" aria-label="导出给 AI 大模型 (Markdown)" className="space-y-4">
               {/* Top Prompt Instruction Template Picker */}
               <div className="space-y-2">
@@ -689,6 +1132,9 @@ export function ExportCenterDialog() {
                   </div>
                 )}
               </div>
+
+              {/* Fine-Grained Composable Rule Filter */}
+              {granularFilterPanel}
 
               {/* Content Selection Checkboxes */}
               <div className="space-y-2.5">
@@ -886,7 +1332,7 @@ export function ExportCenterDialog() {
                       onChange={(e) => setIncludePersonalNotes(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-border accent-primary"
                     />
-                    <span>个人批注</span>
+                    <span>个人批注与 AI 问答批注</span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -940,7 +1386,9 @@ export function ExportCenterDialog() {
                     </summary>
                     <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-border bg-surface p-2.5 font-mono text-[11px] leading-relaxed text-foreground/90 whitespace-pre-wrap sk-scroll-pane">
                       {aiPackPreviewMarkdown.slice(0, 2000)}
-                      {aiPackPreviewMarkdown.length > 2000 ? '\n…（已截断预览，导出时包含完整内容）' : ''}
+                      {aiPackPreviewMarkdown.length > 2000
+                        ? '\n…（已截断预览，导出时包含完整内容）'
+                        : ''}
                     </pre>
                   </details>
                 </div>
@@ -985,9 +1433,650 @@ export function ExportCenterDialog() {
                 </Button>
               </div>
             </div>
+          ) : (
+            /* Tab 3: Local File Mounting (Privacy · Zero Server) */
+            <div
+              role="tabpanel"
+              aria-label="本地文件挂载（隐私 · 零服务器）"
+              data-testid="export-panel-local-mount"
+              className="space-y-4"
+            >
+              {/* Browser Capability Banner */}
+              {fsaSupported ? (
+                <div className="flex items-start gap-2.5 rounded-xl border border-sem-ok/30 bg-sem-ok-soft/45 px-3.5 py-2.5 text-xs">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sem-ok" />
+                  <div className="space-y-0.5 leading-relaxed">
+                    <div className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
+                      <span>本地文件挂载（隐私 · 零服务器）</span>
+                      <Badge variant="ok" className="text-[10px]">
+                        File System Access API 可用
+                      </Badge>
+                    </div>
+                    <p className="text-[11.5px] text-muted-foreground">
+                      直接挂载您电脑上的 <code className="font-mono">.scholarkit.json</code>{' '}
+                      文件：后续每一次标旗、评分、批注、错题与 AI 记忆都会自动防抖写回该本地文件，零服务器存储开销。
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  data-testid="local-mount-unsupported-banner"
+                  className="flex items-start gap-2.5 rounded-xl border border-sem-warn/35 bg-sem-warn-soft/50 px-3.5 py-3 text-xs"
+                >
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-sem-warn" />
+                  <div className="space-y-1 leading-relaxed">
+                    <div className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
+                      <span>当前浏览器暂不支持本地文件直连挂载</span>
+                      <Badge variant="warn" className="text-[10px]">
+                        Safari / Firefox / 移动端限制
+                      </Badge>
+                    </div>
+                    <p className="text-[11.5px] text-muted-foreground">
+                      File System Access API 目前仅受 Chrome / Edge 桌面端完整支持。您仍可放心使用本设备浏览器自动保存，或在「程序备份 (JSON)」页签随时一键导入导出。
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Mount Status Card */}
+              <div
+                data-testid="local-mount-status-card"
+                className="rounded-xl border border-border bg-surface-subtle/40 p-3.5 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <HardDrive
+                      className={cn(
+                        'h-4 w-4 shrink-0',
+                        localMountStatus.mounted && localMountStatus.permissionState === 'granted'
+                          ? 'text-sem-ok'
+                          : 'text-muted-foreground',
+                      )}
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-foreground">
+                        {localMountStatus.fileName ?? '尚未挂载本地数据文件'}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground tabular-nums">
+                        最近同步：{formatSyncTimestamp(localMountStatus.lastSyncedAt)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant={mountPermissionBadge.variant}>
+                      {mountPermissionBadge.label}
+                    </Badge>
+                    {localMountStatus.localFileOnlyMode && (
+                      <Badge variant="primary">仅本地模式</Badge>
+                    )}
+                  </div>
+                </div>
+
+                {localMountStatus.lastError && (
+                  <p className="rounded-lg border border-sem-core/30 bg-sem-core-soft/40 px-2.5 py-1.5 text-[11px] text-sem-core">
+                    {localMountStatus.lastError}
+                  </p>
+                )}
+
+                {/* Mount Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    data-testid="local-mount-open-btn"
+                    disabled={!fsaSupported || Boolean(busyAction)}
+                    onClick={() => void handleMountExisting()}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    打开并挂载已有本地文件 (.json)
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    data-testid="local-mount-new-btn"
+                    disabled={!fsaSupported || Boolean(busyAction)}
+                    onClick={() => void handleMountNew()}
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5" />
+                    新建并挂载本地数据文件
+                  </Button>
+                  {localMountStatus.mounted && localMountStatus.permissionState === 'granted' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="local-mount-sync-now-btn"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => void handleSyncMountNow()}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      立即写入本地文件
+                    </Button>
+                  )}
+                  {localMountStatus.hasStoredHandle &&
+                    localMountStatus.permissionState !== 'granted' && (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        data-testid="local-mount-reconnect-btn"
+                        disabled={!fsaSupported || Boolean(busyAction)}
+                        onClick={() => void handleReconnectMount()}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        重新授权读取
+                      </Button>
+                    )}
+                  {(localMountStatus.mounted || localMountStatus.hasStoredHandle) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-testid="local-mount-unmount-btn"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => void handleUnmountLocalFile()}
+                      className="text-muted-foreground hover:text-sem-core"
+                    >
+                      <Unplug className="h-3.5 w-3.5" />
+                      解除挂载（保留硬盘原文件）
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Privacy Local-File-Only Toggle */}
+              <div className="rounded-xl border border-border bg-surface p-3.5 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="local-file-only-toggle"
+                    checked={localMountStatus.localFileOnlyMode}
+                    disabled={
+                      Boolean(busyAction) ||
+                      (!localMountStatus.localFileOnlyMode &&
+                        (!localMountStatus.mounted ||
+                          localMountStatus.permissionState !== 'granted'))
+                    }
+                    onChange={(e) => void handleToggleLocalFileOnly(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
+                  />
+                  <span className="min-w-0 flex-1 space-y-1">
+                    <span className="block text-xs font-semibold text-foreground">
+                      仅本地文件模式（清空浏览器数据库副本，仅留文件句柄）
+                    </span>
+                    <span className="block text-[11.5px] leading-relaxed text-muted-foreground">
+                      开启前会先将全部进度安全写盘校验，随后清空浏览器 IndexedDB 里的学习内容副本。适合公用电脑或高隐私要求场景。
+                    </span>
+                  </span>
+                </label>
+
+                <ul className="space-y-1 border-t border-border/70 pt-2.5 pl-4 text-[11px] leading-relaxed text-muted-foreground list-disc">
+                  <li>
+                    <strong className="text-foreground">零服务器成本：</strong>
+                    所有熟练度、批注、错题与 AI 记忆仅保存在你本机文件，不占用云端数据库。
+                  </li>
+                  <li>
+                    <strong className="text-foreground">分享网址绝不泄露个人数据：</strong>
+                    将网站地址发给同学或部署到静态托管时，你的学习记录与笔记绝不会被同步出去。
+                  </li>
+                  <li>
+                    <strong className="text-foreground">免费跨设备同步：</strong>
+                    把 <code className="font-mono">.scholarkit.json</code> 放在 OneDrive / iCloud Drive / 坚果云同步文件夹内，在多台电脑分别挂载即可无缝衔接。
+                  </li>
+                </ul>
+              </div>
+            </div>
           )}
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function GranularExportFilterSection({
+  enabled,
+  onToggleEnabled,
+  filter,
+  onChangeFilter,
+  moduleIds,
+  onChangeModuleIds,
+  modules,
+  collections,
+  matchedCount,
+  totalCount,
+  filterDescription,
+  hasActiveRule,
+  onImportActivePageFilter,
+  onReset,
+}: {
+  enabled: boolean;
+  onToggleEnabled: (next: boolean) => void;
+  filter: ConceptFilterState;
+  onChangeFilter: React.Dispatch<React.SetStateAction<ConceptFilterState>>;
+  moduleIds: string[];
+  onChangeModuleIds: React.Dispatch<React.SetStateAction<string[]>>;
+  modules: Array<{ meta: { id: string; week?: number; order: number; title: { zh: string } }; conceptIds: string[] }>;
+  collections: Array<{ id: string; name: string; conceptIds: string[] }>;
+  matchedCount: number;
+  totalCount: number;
+  filterDescription: string;
+  hasActiveRule: boolean;
+  onImportActivePageFilter: () => void;
+  onReset: () => void;
+}) {
+  const toggleFlagSpecial = (mode: 'any_flagged' | 'unflagged') => {
+    onChangeFilter((prev) => ({
+      ...prev,
+      flagMode: prev.flagMode === mode ? 'any' : mode,
+      flagColors: [],
+    }));
+  };
+
+  const toggleFlagColor = (color: FlagColor) => {
+    onChangeFilter((prev) => {
+      const current = prev.flagMode === 'colors' ? prev.flagColors : [];
+      const next = current.includes(color)
+        ? current.filter((c) => c !== color)
+        : [...current, color];
+      return {
+        ...prev,
+        flagMode: next.length > 0 ? 'colors' : 'any',
+        flagColors: next,
+      };
+    });
+  };
+
+  const selectComparator = (comparator: RatingComparator) => {
+    onChangeFilter((prev) => ({
+      ...prev,
+      mastery: {
+        ...prev.mastery,
+        comparator,
+      },
+    }));
+  };
+
+  const toggleMasteryLevel = (level: MasteryLevel) => {
+    onChangeFilter((prev) => {
+      if (prev.mastery.mode === 'comparator' && prev.mastery.level === level) {
+        return {
+          ...prev,
+          mastery: { ...prev.mastery, mode: 'any', includeUnassessed: false },
+        };
+      }
+      return {
+        ...prev,
+        mastery: {
+          ...prev.mastery,
+          mode: 'comparator',
+          level,
+          includeUnassessed:
+            prev.mastery.mode === 'comparator' ? prev.mastery.includeUnassessed : false,
+        },
+      };
+    });
+  };
+
+  const toggleUnassessed = () => {
+    onChangeFilter((prev) => {
+      if (prev.mastery.mode === 'unassessed_only') {
+        return {
+          ...prev,
+          mastery: { ...prev.mastery, mode: 'any', includeUnassessed: false },
+        };
+      }
+      if (prev.mastery.mode === 'comparator') {
+        return {
+          ...prev,
+          mastery: { ...prev.mastery, includeUnassessed: !prev.mastery.includeUnassessed },
+        };
+      }
+      return {
+        ...prev,
+        mastery: { ...prev.mastery, mode: 'unassessed_only', includeUnassessed: true },
+      };
+    });
+  };
+
+  const togglePriority = (priority: Priority) => {
+    onChangeFilter((prev) => ({
+      ...prev,
+      priorities: prev.priorities.includes(priority)
+        ? prev.priorities.filter((p) => p !== priority)
+        : [...prev.priorities, priority],
+    }));
+  };
+
+  const toggleModule = (modId: string) => {
+    onChangeModuleIds((prev) =>
+      prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId],
+    );
+  };
+
+  const toggleCollection = (colId: string) => {
+    onChangeFilter((prev) => ({
+      ...prev,
+      collectionIds: prev.collectionIds.includes(colId)
+        ? prev.collectionIds.filter((id) => id !== colId)
+        : [...prev.collectionIds, colId],
+    }));
+  };
+
+  const toggleSignal = (sig: StudySignalFilter) => {
+    onChangeFilter((prev) => ({
+      ...prev,
+      signals: prev.signals.includes(sig)
+        ? prev.signals.filter((s) => s !== sig)
+        : [...prev.signals, sig],
+    }));
+  };
+
+  return (
+    <div className="rounded-xl border border-border bg-surface-subtle/35 p-3 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="export-granular-filter-toggle"
+            checked={enabled}
+            onChange={(e) => onToggleEnabled(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-border accent-primary"
+          />
+          <Filter className="h-3.5 w-3.5 text-primary" />
+          <span>按精细组合规则限定导出粒度</span>
+        </label>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="xs"
+            variant="soft"
+            type="button"
+            data-testid="export-import-active-filter-btn"
+            onClick={onImportActivePageFilter}
+          >
+            沿用当前页面筛选条件
+          </Button>
+          {enabled && hasActiveRule && (
+            <Button
+              size="xs"
+              variant="ghost"
+              type="button"
+              onClick={onReset}
+              className="text-muted-foreground hover:text-sem-core"
+            >
+              <RotateCcw className="h-3 w-3" />
+              清空规则
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {enabled && (
+        <div className="space-y-2.5 border-t border-border/70 pt-2.5 text-xs">
+          {/* Live Match Banner */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary-soft/20 px-2.5 py-1.5">
+            <span
+              data-testid="export-granular-matched-count"
+              className="font-mono text-[11.5px] font-semibold text-primary tabular-nums"
+            >
+              当前规则命中 {matchedCount} / {totalCount} 个知识点
+            </span>
+            {filterDescription ? (
+              <span className="text-[11px] text-muted-foreground truncate max-w-[340px]">
+                {filterDescription}
+              </span>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                未勾选具体条件（默认涵盖当前课程全部知识点）
+              </span>
+            )}
+          </div>
+
+          {/* 1. 5-Color Flags */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="w-14 shrink-0 text-[11px] font-medium text-muted-foreground">
+              5 色旗帜
+            </span>
+            <button
+              type="button"
+              aria-pressed={filter.flagMode === 'any_flagged'}
+              onClick={() => toggleFlagSpecial('any_flagged')}
+              className={cn(
+                'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                filter.flagMode === 'any_flagged'
+                  ? 'border-sem-warn bg-sem-warn text-white dark:text-background font-medium'
+                  : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
+              )}
+            >
+              全部已标旗
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter.flagMode === 'unflagged'}
+              onClick={() => toggleFlagSpecial('unflagged')}
+              className={cn(
+                'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                filter.flagMode === 'unflagged'
+                  ? 'border-primary bg-primary-soft text-primary font-medium'
+                  : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
+              )}
+            >
+              未标旗
+            </button>
+            {FLAG_COLORS.map((color) => {
+              const meta = FLAG_META[color];
+              const active =
+                filter.flagMode === 'colors' && filter.flagColors.includes(color);
+              return (
+                <button
+                  key={color}
+                  type="button"
+                  data-testid={`export-granular-flag-${color}`}
+                  aria-pressed={active}
+                  onClick={() => toggleFlagColor(color)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                    active
+                      ? meta.activePillClass
+                      : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
+                  )}
+                >
+                  <Flag
+                    className={cn(
+                      'h-2.5 w-2.5 fill-current',
+                      active ? 'text-current' : meta.textClass,
+                    )}
+                  />
+                  {meta.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 2. Mastery Comparator */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="w-14 shrink-0 text-[11px] font-medium text-muted-foreground">
+              熟练度
+            </span>
+            <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5">
+              {COMPARATOR_OPTIONS.map((opt) => {
+                const isSelectedComp = filter.mastery.comparator === opt.key;
+                const isActive = filter.mastery.mode === 'comparator' && isSelectedComp;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    data-testid={`export-granular-comp-${opt.key}`}
+                    aria-pressed={isActive}
+                    title={opt.title}
+                    onClick={() => selectComparator(opt.key)}
+                    className={cn(
+                      'rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
+                      isActive
+                        ? 'bg-primary text-primary-foreground font-semibold'
+                        : isSelectedComp
+                          ? 'bg-primary-soft/60 text-primary font-medium'
+                          : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {opt.symbol}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="inline-flex items-center gap-1">
+              {MASTERY_LEVELS.map((lv) => {
+                const active =
+                  filter.mastery.mode === 'comparator' && filter.mastery.level === lv.level;
+                return (
+                  <button
+                    key={lv.level}
+                    type="button"
+                    data-testid={`export-granular-level-${lv.level}`}
+                    aria-pressed={active}
+                    onClick={() => toggleMasteryLevel(lv.level)}
+                    className={cn(
+                      'h-6 min-w-[1.6rem] rounded-md border px-1.5 font-mono text-[11px] transition-colors cursor-pointer tabular-nums',
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground font-semibold'
+                        : 'border-border bg-surface text-foreground/85 hover:border-primary/40',
+                    )}
+                  >
+                    {lv.level}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              data-testid="export-granular-unassessed"
+              aria-pressed={
+                filter.mastery.mode === 'unassessed_only' ||
+                (filter.mastery.mode === 'comparator' && filter.mastery.includeUnassessed)
+              }
+              onClick={toggleUnassessed}
+              className={cn(
+                'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                filter.mastery.mode === 'unassessed_only' ||
+                  (filter.mastery.mode === 'comparator' && filter.mastery.includeUnassessed)
+                  ? 'border-primary bg-primary-soft text-primary font-medium'
+                  : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {filter.mastery.mode === 'comparator' ? '+含未评' : '未评'}
+            </button>
+          </div>
+
+          {/* 3. Priority & Study Signals */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="w-14 shrink-0 text-[11px] font-medium text-muted-foreground">
+                重要度
+              </span>
+              {PRIORITY_OPTIONS.map((p) => {
+                const active = filter.priorities.includes(p.key);
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => togglePriority(p.key)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                      active
+                        ? 'border-primary bg-primary-soft text-primary font-medium'
+                        : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
+                    )}
+                  >
+                    <span className={cn('h-1.5 w-1.5 rounded-full', p.dotClass)} />
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-muted-foreground">学习信号</span>
+              {SIGNAL_OPTIONS.map((sig) => {
+                const active = filter.signals.includes(sig.key);
+                return (
+                  <button
+                    key={sig.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleSignal(sig.key)}
+                    className={cn(
+                      'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                      active
+                        ? 'border-primary bg-primary-soft text-primary font-medium'
+                        : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
+                    )}
+                  >
+                    {sig.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. Module Multi-Select */}
+          {modules.length > 0 && (
+            <div className="flex flex-wrap items-start gap-1.5">
+              <span className="w-14 shrink-0 pt-0.5 text-[11px] font-medium text-muted-foreground">
+                指定章节
+              </span>
+              <div className="flex flex-1 flex-wrap gap-1">
+                {modules.map((mod) => {
+                  const active = moduleIds.includes(mod.meta.id);
+                  return (
+                    <button
+                      key={mod.meta.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleModule(mod.meta.id)}
+                      className={cn(
+                        'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                        active
+                          ? 'border-primary bg-primary-soft text-primary font-medium'
+                          : 'border-border bg-surface text-foreground/80 hover:bg-surface-subtle',
+                      )}
+                    >
+                      {mod.meta.week ? `W${mod.meta.week} ` : ''}
+                      {mod.meta.title.zh}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 5. Collections Multi-Select */}
+          {collections.length > 0 && (
+            <div className="flex flex-wrap items-start gap-1.5">
+              <span className="w-14 shrink-0 pt-0.5 text-[11px] font-medium text-muted-foreground">
+                收藏夹
+              </span>
+              <div className="flex flex-1 flex-wrap gap-1">
+                {collections.map((col) => {
+                  const active = filter.collectionIds.includes(col.id);
+                  return (
+                    <button
+                      key={col.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleCollection(col.id)}
+                      className={cn(
+                        'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                        active
+                          ? 'border-primary bg-primary-soft text-primary font-medium'
+                          : 'border-border bg-surface text-foreground/80 hover:bg-surface-subtle',
+                      )}
+                    >
+                      {col.name} ({col.conceptIds.length})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

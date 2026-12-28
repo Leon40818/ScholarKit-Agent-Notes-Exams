@@ -1,4 +1,10 @@
-import type { CompiledCourse, CompiledExam, CompiledQuestion } from '@schema/index';
+import type { CompiledCourse, CompiledExam, CompiledQuestion, Priority } from '@schema/index';
+import {
+  evaluateConceptFilter,
+  isFilterActive,
+  type ConceptFilterEnv,
+  type ConceptFilterState,
+} from '@/lib/concept-filter';
 import { FLAG_META, normalizeFlagColor, type FlagColor } from '@/lib/flags';
 import {
   MASTERY_STATUS_META,
@@ -16,6 +22,7 @@ import {
   type ConceptProgressRecord,
   type ExamAttemptRecord,
   type QuestionResponse,
+  type StoredFsrsCard,
   type WrongItemRecord,
 } from './db';
 
@@ -36,6 +43,11 @@ export interface AiStudyPackOptions {
   includeMemories: boolean;
   includeAiThreads: boolean;
   threadIds?: string[];
+  /** Optional fine-grained Lightroom composable filter applied strictly to concepts, wrong items & notes */
+  customFilter?: ConceptFilterState;
+  /** Optional module IDs scope filter */
+  moduleIds?: string[];
+  fsrsCards?: StoredFsrsCard[];
   maxConcepts?: number;
   drillQuestionCount?: number;
   conceptProgress: Record<string, ConceptProgressRecord>;
@@ -162,40 +174,21 @@ function collectStudyPackData(options: AiStudyPackOptions): CollectedExportData 
 
   // Build collection membership map
   const colNamesByConcept = new Map<string, string[]>();
+  const colIdsByConcept = new Map<string, string[]>();
   const courseCollections = collections.filter((c) => c.courseId === courseId);
   for (const col of courseCollections) {
     for (const cid of col.conceptIds) {
-      const list = colNamesByConcept.get(cid);
-      if (list) list.push(col.name);
+      const nameList = colNamesByConcept.get(cid);
+      if (nameList) nameList.push(col.name);
       else colNamesByConcept.set(cid, [col.name]);
+
+      const idList = colIdsByConcept.get(cid);
+      if (idList) idList.push(col.id);
+      else colIdsByConcept.set(cid, [col.id]);
     }
   }
 
-  // 1. Collect wrong items
-  const wrongEntries: CollectedExportData['wrongEntries'] = [];
-  const wrongLinkedConcepts = new Set<string>();
-  if (options.includeWrongItems) {
-    const scope = options.wrongItemsScope ?? 'unresolved';
-    const filteredWrong = wrongItems
-      .filter((w) => w.courseId === courseId && (scope === 'all' || !w.resolved))
-      .sort((a, b) => b.lastTriggeredAt.localeCompare(a.lastTriggeredAt));
-
-    for (const rec of filteredWrong) {
-      const found = findExamQuestion(course, rec.examId, rec.questionId);
-      if (!found) continue;
-      wrongEntries.push({
-        record: rec,
-        exam: found.exam,
-        question: found.question,
-        latestResponse: findLatestUserResponse(rec.examId, rec.questionId, examAttempts),
-      });
-      for (const cid of found.question.conceptIds) {
-        if (course.concepts[cid]) wrongLinkedConcepts.add(cid);
-      }
-    }
-  }
-
-  // 2. Collect concepts in canonical module order
+  // Canonical concept ID order
   const orderedIds: string[] = [];
   const seenOrdered = new Set<string>();
   for (const mod of course.modules) {
@@ -213,6 +206,115 @@ function collectStudyPackData(options: AiStudyPackOptions): CollectedExportData 
     }
   }
 
+  // Optional strict Lightroom customFilter + moduleIds scope
+  const moduleScopeSet =
+    options.moduleIds && options.moduleIds.length > 0 ? new Set(options.moduleIds) : null;
+  const activeCustomFilter =
+    options.customFilter && isFilterActive(options.customFilter) ? options.customFilter : null;
+  const hasStrictScope = Boolean(moduleScopeSet || activeCustomFilter);
+
+  let strictMatchedConcepts: Set<string> | null = null;
+  if (hasStrictScope) {
+    const unresolvedWrongConceptSet = new Set<string>();
+    for (const w of wrongItems) {
+      if (w.courseId !== courseId || w.resolved) continue;
+      for (const cid of w.conceptIds) unresolvedWrongConceptSet.add(cid);
+    }
+    const nowMs = Date.now();
+    const dueFsrsConceptSet = new Set<string>();
+    for (const card of options.fsrsCards ?? []) {
+      if (card.courseId === courseId && card.conceptId && card.dueAt <= nowMs) {
+        dueFsrsConceptSet.add(card.conceptId);
+      }
+    }
+
+    const filterEnv: ConceptFilterEnv = {
+      getStatus: (cid) =>
+        normalizeMasteryStatus(getProgressForConcept(courseId, cid, conceptProgress)?.status),
+      getFlag: (cid) => {
+        const p = getProgressForConcept(courseId, cid, conceptProgress);
+        return p ? normalizeFlagColor(p.flagColor, p.flagged) : null;
+      },
+      getPriority: (cid): Priority | undefined => course.concepts[cid]?.concept.priority,
+      getNote: (cid) => {
+        const p = getProgressForConcept(courseId, cid, conceptProgress);
+        const note = p?.note?.trim() ?? '';
+        const anns = p?.annotations ?? [];
+        if (anns.length === 0) return note;
+        const annText = anns
+          .map((a) => [a.quote, a.question, a.answerExcerpt].filter(Boolean).join(' '))
+          .join('\n')
+          .trim();
+        return note ? `${note}\n${annText}` : annText;
+      },
+      getCollectionIds: (cid) => colIdsByConcept.get(cid) ?? [],
+      hasUnresolvedWrong: (cid) => unresolvedWrongConceptSet.has(cid),
+      isFsrsDue: (cid) => dueFsrsConceptSet.has(cid),
+      getSearchText: (cid) => {
+        const rec = course.concepts[cid];
+        const p = getProgressForConcept(courseId, cid, conceptProgress);
+        const note = p?.note ?? '';
+        const annText = (p?.annotations ?? [])
+          .map((a) => [a.quote, a.question, a.answerExcerpt].filter(Boolean).join(' '))
+          .join(' ');
+        if (!rec) return `${cid} ${note} ${annText}`.toLowerCase();
+        const c = rec.concept;
+        return `${c.id} ${c.titleZh} ${c.titleEn} ${c.plainTextZh.slice(0, 240)} ${c.plainTextEn.slice(0, 240)} ${note} ${annText}`.toLowerCase();
+      },
+    };
+
+    strictMatchedConcepts = new Set<string>();
+    for (const cid of orderedIds) {
+      const rec = course.concepts[cid];
+      if (!rec) continue;
+      if (moduleScopeSet && !moduleScopeSet.has(rec.concept.moduleId)) continue;
+      if (activeCustomFilter && !evaluateConceptFilter(cid, activeCustomFilter, filterEnv)) {
+        continue;
+      }
+      strictMatchedConcepts.add(cid);
+    }
+  }
+
+  // 1. Collect wrong items (strictly restricted to strictMatchedConcepts when enabled)
+  const wrongEntries: CollectedExportData['wrongEntries'] = [];
+  const wrongLinkedConcepts = new Set<string>();
+  if (options.includeWrongItems) {
+    const scope = options.wrongItemsScope ?? 'unresolved';
+    const filteredWrong = wrongItems
+      .filter((w) => {
+        if (w.courseId !== courseId) return false;
+        if (scope !== 'all' && w.resolved) return false;
+        if (strictMatchedConcepts) {
+          return w.conceptIds.some((cid) => strictMatchedConcepts!.has(cid));
+        }
+        return true;
+      })
+      .sort((a, b) => b.lastTriggeredAt.localeCompare(a.lastTriggeredAt));
+
+    for (const rec of filteredWrong) {
+      const found = findExamQuestion(course, rec.examId, rec.questionId);
+      if (!found) continue;
+      if (
+        strictMatchedConcepts &&
+        !found.question.conceptIds.some((cid) => strictMatchedConcepts!.has(cid))
+      ) {
+        continue;
+      }
+      wrongEntries.push({
+        record: rec,
+        exam: found.exam,
+        question: found.question,
+        latestResponse: findLatestUserResponse(rec.examId, rec.questionId, examAttempts),
+      });
+      for (const cid of found.question.conceptIds) {
+        if (course.concepts[cid] && (!strictMatchedConcepts || strictMatchedConcepts.has(cid))) {
+          wrongLinkedConcepts.add(cid);
+        }
+      }
+    }
+  }
+
+  // 2. Collect concepts in canonical module order
   const allowedFlagColors =
     options.flagColors && options.flagColors.length > 0 ? new Set(options.flagColors) : null;
   const allowedCollectionIds =
@@ -224,6 +326,8 @@ function collectStudyPackData(options: AiStudyPackOptions): CollectedExportData 
   const concepts: CollectedExportData['concepts'] = [];
   for (const cid of orderedIds) {
     if (concepts.length >= maxConcepts) break;
+    if (strictMatchedConcepts && !strictMatchedConcepts.has(cid)) continue;
+
     const progress = getProgressForConcept(courseId, cid, conceptProgress);
     const status = normalizeMasteryStatus(progress?.status);
     const score = masteryToScore(status);
@@ -251,6 +355,9 @@ function collectStudyPackData(options: AiStudyPackOptions): CollectedExportData 
     if (options.includeWeakConcepts && score >= 1 && score <= weakMaxLevel) {
       reasons.push(`薄弱(${score}/5)`);
     }
+    if (strictMatchedConcepts && reasons.length === 0) {
+      reasons.push(activeCustomFilter ? '精确筛选命中' : '指定模块范围');
+    }
 
     if (reasons.length > 0) {
       concepts.push({
@@ -263,12 +370,15 @@ function collectStudyPackData(options: AiStudyPackOptions): CollectedExportData 
 
   // 3. Collect enabled memories for this course (+ global preference)
   const memories = options.includeMemories
-    ? (options.memories ?? []).filter(
-        (m) =>
-          m.enabled &&
-          (m.courseId === courseId ||
-            (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference')),
-      )
+    ? (options.memories ?? []).filter((m) => {
+        if (!m.enabled) return false;
+        if (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference') return true;
+        if (m.courseId !== courseId) return false;
+        if (strictMatchedConcepts) {
+          return m.conceptIds.some((cid) => strictMatchedConcepts!.has(cid));
+        }
+        return true;
+      })
     : [];
 
   // 4. Collect selected AI threads
@@ -463,6 +573,14 @@ export function buildAiStudyPackMarkdown(options: AiStudyPackOptions): string {
       }
       if (options.includePersonalNotes && prog?.note && prog.note.trim()) {
         lines.push(`\n**个人批注**：\n${prog.note.trim()}`);
+      }
+      if (options.includePersonalNotes && prog?.annotations && prog.annotations.length > 0) {
+        lines.push('\n**结构化问答批注**：');
+        for (const ann of prog.annotations) {
+          const quotePart = ann.quote ? `> 摘录：${ann.quote.trim()}\n  ` : '';
+          const questionPart = ann.question ? `**问**：${ann.question.trim()} ｜ ` : '';
+          lines.push(`- ${quotePart}${questionPart}**答记**：${ann.answerExcerpt.trim()}`);
+        }
       }
       lines.push('');
     }

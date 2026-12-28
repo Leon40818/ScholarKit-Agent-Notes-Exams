@@ -1,8 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, BookOpen, Sparkles, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  Layers,
+  Maximize2,
+  Minimize2,
+  PanelRight,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   DRAWER_DEFAULT_WIDTH,
   DRAWER_MIN_WIDTH,
+  DRAWER_TABLET_SPLIT_MIN_WIDTH,
   useStudy,
 } from '@/engine/study-context';
 import { Button } from '@/components/ui/button';
@@ -19,6 +30,9 @@ export function ContextDrawer() {
     effectiveDrawerWidth,
     maxDrawerWidth,
     setDrawerWidth,
+    viewportTier,
+    tabletDrawerMode,
+    setTabletDrawerMode,
     openConceptDrawer,
     goBackConceptDrawer,
     closeRightPanel,
@@ -32,9 +46,17 @@ export function ContextDrawer() {
   const record = drawerConceptId ? activeCourse.concepts[drawerConceptId] : null;
   const isAiTab = rightPanelTab === 'ai';
   const [dragging, setDragging] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const contextBodyRef = useRef<HTMLDivElement>(null);
   const contextTabRef = useRef<HTMLButtonElement>(null);
   const aiTabRef = useRef<HTMLButtonElement>(null);
+
+  const isDesktop = viewportTier === 'desktop';
+  const isTablet = viewportTier === 'tablet';
+  const isMobile = viewportTier === 'mobile';
+  const isTabletSplit = isTablet && tabletDrawerMode === 'split';
+  const showResizeHandle = isDesktop || isTabletSplit;
+  const minResizeWidth = isTabletSplit ? DRAWER_TABLET_SPLIT_MIN_WIDTH : DRAWER_MIN_WIDTH;
 
   const endResize = useCallback(() => {
     setDragging(false);
@@ -53,6 +75,7 @@ export function ContextDrawer() {
   useEffect(() => {
     if (!drawerOpen) {
       endResize();
+      setMobileExpanded(false);
       return;
     }
     if (!isAiTab) {
@@ -63,7 +86,7 @@ export function ContextDrawer() {
   if (!drawerOpen) return null;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !showResizeHandle) return;
     e.preventDefault();
     setDragging(true);
     document.documentElement.setAttribute('data-drawer-resizing', 'true');
@@ -103,7 +126,7 @@ export function ContextDrawer() {
     } else if (e.key === 'Home') {
       e.preventDefault();
       e.stopPropagation();
-      setDrawerWidth(DRAWER_MIN_WIDTH);
+      setDrawerWidth(minResizeWidth);
     } else if (e.key === 'End') {
       e.preventDefault();
       e.stopPropagation();
@@ -111,7 +134,7 @@ export function ContextDrawer() {
     } else if (e.key === 'Enter' || e.key === '0') {
       e.preventDefault();
       e.stopPropagation();
-      setDrawerWidth(DRAWER_DEFAULT_WIDTH);
+      setDrawerWidth(Math.min(DRAWER_DEFAULT_WIDTH, maxDrawerWidth));
     }
   };
 
@@ -135,6 +158,20 @@ export function ContextDrawer() {
   const seedConceptRecord =
     aiContextSeed?.conceptId ? activeCourse.concepts[aiContextSeed.conceptId] : null;
 
+  const drawerInlineStyle: React.CSSProperties =
+    isDesktop || isTabletSplit
+      ? ({
+          width: `${effectiveDrawerWidth}px`,
+          '--sk-drawer-width': `${effectiveDrawerWidth}px`,
+        } as React.CSSProperties)
+      : {};
+
+  const drawerLayoutAttr = isMobile
+    ? 'sheet'
+    : isTablet
+      ? tabletDrawerMode
+      : 'push';
+
   return (
     <aside
       role="complementary"
@@ -142,47 +179,73 @@ export function ContextDrawer() {
       data-testid="context-drawer"
       data-drawer-tab={rightPanelTab}
       data-drawer-concept={record?.concept.id ?? ''}
-      style={{ '--sk-drawer-width': `${effectiveDrawerWidth}px` } as React.CSSProperties}
+      data-viewport-tier={viewportTier}
+      data-drawer-layout={drawerLayoutAttr}
+      data-mobile-sheet-expanded={isMobile ? (mobileExpanded ? 'true' : 'false') : undefined}
+      style={drawerInlineStyle}
       className={cn(
-        'no-print fixed top-0 right-0 bottom-0 z-40 flex flex-row border-l border-border bg-surface text-foreground',
-        'w-[min(92vw,30rem)] lg:w-[var(--sk-drawer-width)]',
-        'shadow-2xl lg:shadow-[-6px_0_24px_-12px_rgba(0,0,0,0.12)]',
+        'no-print fixed z-40 flex bg-surface text-foreground',
+        isMobile
+          ? cn(
+              'inset-x-0 bottom-0 flex-col rounded-t-2xl border-t border-border-strong shadow-[0_-10px_32px_rgba(0,0,0,0.22)] pb-[env(safe-area-inset-bottom)] transition-[height] duration-200 ease-out',
+              mobileExpanded ? 'h-[92dvh]' : 'h-[58dvh]',
+            )
+          : isTablet && !isTabletSplit
+            ? 'top-0 right-0 bottom-0 flex-row w-[min(86vw,440px)] border-l border-border-strong shadow-2xl'
+            : 'top-0 right-0 bottom-0 flex-row border-l border-border shadow-[-6px_0_24px_-12px_rgba(0,0,0,0.12)]',
         dragging && 'select-none',
       )}
     >
-      {/* Desktop Left-Edge Visible Vertical Resize Handle */}
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-orientation="vertical"
-        aria-label="拖拽或按左右方向键调整侧栏宽度，双击复位"
-        aria-valuemin={DRAWER_MIN_WIDTH}
-        aria-valuemax={maxDrawerWidth}
-        aria-valuenow={effectiveDrawerWidth}
-        aria-valuetext={`${effectiveDrawerWidth}px`}
-        data-testid="context-drawer-resize-handle"
-        data-dragging={dragging ? 'true' : 'false'}
-        title="左右拖拽调整侧栏宽度（双击复位）"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onLostPointerCapture={endResize}
-        onDoubleClick={() => setDrawerWidth(DRAWER_DEFAULT_WIDTH)}
-        onKeyDown={handleKeyDown}
-        className="hidden lg:flex sk-drawer-resize-handle"
-      >
-        <span className="sk-drawer-resize-grip" aria-hidden="true" />
-      </div>
+      {/* Desktop & Tablet-Split Left-Edge Visible Vertical Resize Handle */}
+      {showResizeHandle && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="拖拽或按左右方向键调整侧栏宽度，双击复位"
+          aria-valuemin={minResizeWidth}
+          aria-valuemax={maxDrawerWidth}
+          aria-valuenow={effectiveDrawerWidth}
+          aria-valuetext={`${effectiveDrawerWidth}px`}
+          data-testid="context-drawer-resize-handle"
+          data-dragging={dragging ? 'true' : 'false'}
+          title="左右拖拽调整侧栏宽度（双击复位）"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onLostPointerCapture={endResize}
+          onDoubleClick={() => setDrawerWidth(Math.min(DRAWER_DEFAULT_WIDTH, maxDrawerWidth))}
+          onKeyDown={handleKeyDown}
+          className="flex sk-drawer-resize-handle"
+        >
+          <span className="sk-drawer-resize-grip" aria-hidden="true" />
+        </div>
+      )}
 
       {/* Main Drawer Column */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Mobile Bottom Sheet Top Drag-Indicator Pill */}
+        {isMobile && (
+          <button
+            type="button"
+            onClick={() => setMobileExpanded((v) => !v)}
+            aria-label={mobileExpanded ? '切换为半屏对照' : '切换为全屏展开'}
+            className="flex w-full shrink-0 items-center justify-center pt-2 pb-1 cursor-pointer focus:outline-none"
+          >
+            <span
+              aria-hidden="true"
+              className="h-1 w-10 rounded-full bg-border-strong/90"
+            />
+          </button>
+        )}
+
         {/* Single-Row Accessible Dual-Tab Header */}
-        <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 pt-1">
+        <div className="flex min-w-0 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface px-3 pt-1">
           <div
             role="tablist"
             aria-label="右侧辅助面板切换"
-            className="flex min-w-0 flex-1 items-center gap-1"
+            className="flex min-w-0 flex-1 items-center gap-0.5"
           >
             <button
               ref={contextTabRef}
@@ -196,7 +259,7 @@ export function ContextDrawer() {
               onClick={() => setRightPanelTab('context')}
               onKeyDown={handleTabKeyDown}
               className={cn(
-                'relative inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                'relative inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                 !isAiTab
                   ? 'border-primary text-primary font-semibold'
                   : 'border-transparent text-muted-foreground hover:border-border-strong hover:text-foreground',
@@ -218,7 +281,7 @@ export function ContextDrawer() {
               onClick={() => setRightPanelTab('ai')}
               onKeyDown={handleTabKeyDown}
               className={cn(
-                'relative inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                'relative inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                 isAiTab
                   ? 'border-primary text-primary font-semibold'
                   : 'border-transparent text-muted-foreground hover:border-border-strong hover:text-foreground',
@@ -229,17 +292,87 @@ export function ContextDrawer() {
             </button>
           </div>
 
-          <Button
-            size="icon"
-            variant="ghost"
-            data-testid="context-drawer-close"
-            onClick={closeRightPanel}
-            title="关闭右侧面板 (Esc)"
-            aria-label="关闭右侧面板"
-            className="mb-1 h-7 w-7 shrink-0"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          <div className="mb-1 flex shrink-0 items-center gap-1">
+            {/* Tablet (768-1279px) Overlay vs Split Mode Toggle */}
+            {isTablet && (
+              <button
+                type="button"
+                data-testid="tablet-drawer-mode-toggle"
+                data-tablet-mode={tabletDrawerMode}
+                aria-pressed={isTabletSplit}
+                onClick={() =>
+                  setTabletDrawerMode(tabletDrawerMode === 'overlay' ? 'split' : 'overlay')
+                }
+                title={
+                  tabletDrawerMode === 'overlay'
+                    ? '当前为浮层覆盖模式，点击切为分屏并排（主内容仍保留 ≥ 520px）'
+                    : '当前为分屏并排模式，点击切为浮层覆盖'
+                }
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface-subtle px-1.5 text-[11px] font-medium text-foreground hover:border-primary/40 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {tabletDrawerMode === 'overlay' ? (
+                  <Layers className="h-3 w-3 shrink-0 text-primary" />
+                ) : (
+                  <PanelRight className="h-3 w-3 shrink-0 text-primary" />
+                )}
+                <span
+                  className={cn(
+                    tabletDrawerMode === 'overlay'
+                      ? 'font-semibold text-primary'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  浮层
+                </span>
+                <span className="text-muted-foreground/60">/</span>
+                <span
+                  className={cn(
+                    tabletDrawerMode === 'split'
+                      ? 'font-semibold text-primary'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  分屏
+                </span>
+              </button>
+            )}
+
+            {/* Mobile (<768px) Half-Screen vs Full-Screen Height Toggle */}
+            {isMobile && (
+              <button
+                type="button"
+                data-testid="mobile-sheet-expand-toggle"
+                aria-pressed={mobileExpanded}
+                onClick={() => setMobileExpanded((v) => !v)}
+                title={mobileExpanded ? '收起为半屏对照视图' : '展开为全屏视图'}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-1 text-[11px] font-medium text-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {mobileExpanded ? (
+                  <>
+                    <Minimize2 className="h-3 w-3 shrink-0 text-primary" />
+                    <span>半屏对照</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3 w-3 shrink-0 text-primary" />
+                    <span>全屏展开</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <Button
+              size="icon"
+              variant="ghost"
+              data-testid="context-drawer-close"
+              onClick={closeRightPanel}
+              title="关闭右侧面板 (Esc)"
+              aria-label="关闭右侧面板"
+              className="h-7 w-7 shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
 
         {/* TabPanel 1: Concept Traceability Preview (kept mounted to preserve scroll/state) */}

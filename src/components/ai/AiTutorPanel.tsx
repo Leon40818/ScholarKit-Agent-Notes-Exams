@@ -9,11 +9,12 @@ import {
   ChevronDown,
   Copy,
   Edit3,
-  FilePlus2,
   FileQuestion,
+  GitBranch,
   History,
   Info,
   Layers,
+  Link2,
   Loader2,
   Pin,
   PinOff,
@@ -139,6 +140,10 @@ interface TurnInspectorDetail {
   skippedDeliveredCount: number;
   channelAHits: number;
   channelBHits: number;
+  topologyAncestors: string[];
+  topologyDescendants: string[];
+  topologySiblings: string[];
+  pinnedConceptCount: number;
   telemetrySnippets: string[];
 }
 
@@ -173,6 +178,22 @@ interface InlineMemoryDraftState {
   content: string;
   conceptIds: string[];
   pinned: boolean;
+}
+
+interface InlineAnnotationDraftState {
+  messageId: string;
+  targetConceptId: string;
+  quote: string;
+  question: string;
+  answerExcerpt: string;
+  sourceThreadId?: string;
+}
+
+interface AnswerSelectionPopoverState {
+  messageId: string;
+  selectedText: string;
+  left: number;
+  top: number;
 }
 
 function formatRelativeTime(ts: number): string {
@@ -223,6 +244,10 @@ function buildInspectorDetail(
     skippedDeliveredCount: rag.diagnostics.skippedDeliveredCount,
     channelAHits: rag.diagnostics.channelAHits,
     channelBHits: rag.diagnostics.channelBHits,
+    topologyAncestors: rag.diagnostics.topologyAncestors ?? [],
+    topologyDescendants: rag.diagnostics.topologyDescendants ?? [],
+    topologySiblings: rag.diagnostics.topologySiblings ?? [],
+    pinnedConceptCount: rag.diagnostics.pinnedConceptCount ?? 0,
     telemetrySnippets,
   };
 }
@@ -235,6 +260,18 @@ function buildPersistedDiagnosticsSummary(detail: TurnInspectorDetail): string {
     `笔记:${detail.citedCount}条`,
     `记忆:${totalMem}条(置顶${detail.pinnedMemoryCount}/动态${detail.dynamicMemoryCount})`,
   ];
+  if (detail.pinnedConceptCount > 0) {
+    parts.push(`跨章串联:${detail.pinnedConceptCount}项`);
+  }
+  if (
+    detail.topologyAncestors.length > 0 ||
+    detail.topologyDescendants.length > 0 ||
+    detail.topologySiblings.length > 0
+  ) {
+    parts.push(
+      `拓扑:演进上游${detail.topologyAncestors.length}/演进下游${detail.topologyDescendants.length}/同列易混${detail.topologySiblings.length}`,
+    );
+  }
   if (detail.comparisonsCount > 0 || detail.examplesCount > 0) {
     parts.push(`对比:${detail.comparisonsCount} · 例题:${detail.examplesCount}`);
   }
@@ -295,7 +332,8 @@ export function AiTutorPanel() {
     searchEngine,
     languageMode,
     getConceptNote,
-    setConceptNote,
+    getConceptAnnotations,
+    addConceptAnnotation,
     getConceptStatus,
     getConceptFlag,
     getExamDraft,
@@ -306,6 +344,7 @@ export function AiTutorPanel() {
     clearAiContextSeed,
     openConceptDrawer,
     drawerOpen,
+    rightPanelTab,
     showToast,
   } = useStudy();
 
@@ -319,11 +358,19 @@ export function AiTutorPanel() {
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
+  const [pinPopoverOpen, setPinPopoverOpen] = useState(false);
+  const [pinSearch, setPinSearch] = useState('');
+
   const [activePromptModeId, setActivePromptModeId] = useState<string>(DEFAULT_PROMPT_MODE_ID);
   const [input, setInput] = useState('');
   const [streamingView, setStreamingView] = useState<StreamingViewState | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [appendedNoteId, setAppendedNoteId] = useState<string | null>(null);
+  const [annotatedMessageId, setAnnotatedMessageId] = useState<string | null>(null);
+  const [inlineAnnotationDraft, setInlineAnnotationDraft] =
+    useState<InlineAnnotationDraftState | null>(null);
+  const [savingAnnotation, setSavingAnnotation] = useState(false);
+  const [answerSelection, setAnswerSelection] =
+    useState<AnswerSelectionPopoverState | null>(null);
   const [inlineMemoryDraft, setInlineMemoryDraft] = useState<InlineMemoryDraftState | null>(null);
   const [savingInlineMemory, setSavingInlineMemory] = useState(false);
 
@@ -335,6 +382,9 @@ export function AiTutorPanel() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const threadPopoverRef = useRef<HTMLDivElement>(null);
+  const pinPopoverRef = useRef<HTMLDivElement>(null);
+  const answerSelBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingOpenThreadIdRef = useRef<string | null>(null);
   const userScrolledUpRef = useRef(false);
   const lastHandledNonceRef = useRef<number | null>(null);
   const activeStreamRef = useRef<ActiveStreamSession | null>(null);
@@ -369,6 +419,97 @@ export function AiTutorPanel() {
     () => workspace.memories.filter((m) => m.enabled).length,
     [workspace.memories],
   );
+
+  const moduleOrderMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const mod of activeCourse.modules) {
+      map.set(mod.meta.id, mod.meta.order);
+    }
+    return map;
+  }, [activeCourse.modules]);
+
+  const orderedCourseConcepts = useMemo(() => {
+    const list: Array<{
+      id: string;
+      titleZh: string;
+      titleEn: string;
+      moduleId: string;
+      moduleOrder: number;
+      moduleTitleZh: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const mod of activeCourse.modules) {
+      for (const cid of mod.conceptIds) {
+        if (seen.has(cid)) continue;
+        const rec = activeCourse.concepts[cid];
+        if (!rec) continue;
+        seen.add(cid);
+        list.push({
+          id: cid,
+          titleZh: rec.concept.titleZh,
+          titleEn: rec.concept.titleEn,
+          moduleId: mod.meta.id,
+          moduleOrder: mod.meta.order,
+          moduleTitleZh: mod.meta.title.zh,
+        });
+      }
+    }
+    for (const [cid, rec] of Object.entries(activeCourse.concepts)) {
+      if (seen.has(cid)) continue;
+      seen.add(cid);
+      list.push({
+        id: cid,
+        titleZh: rec.concept.titleZh,
+        titleEn: rec.concept.titleEn,
+        moduleId: rec.concept.moduleId,
+        moduleOrder: moduleOrderMap.get(rec.concept.moduleId) ?? 999,
+        moduleTitleZh: rec.moduleTitle.zh,
+      });
+    }
+    return list;
+  }, [activeCourse.modules, activeCourse.concepts, moduleOrderMap]);
+
+  const activeThreadPinnedIds = useMemo(
+    () =>
+      (workspace.activeThread?.pinnedConceptIds ?? []).filter((cid) =>
+        Boolean(activeCourse.concepts[cid]),
+      ),
+    [workspace.activeThread?.pinnedConceptIds, activeCourse.concepts],
+  );
+
+  const activeThreadKnownConceptIds = useMemo(() => {
+    const set = new Set<string>();
+    if (workspace.activeThread?.anchorConceptId) {
+      set.add(workspace.activeThread.anchorConceptId);
+    }
+    for (const cid of activeThreadPinnedIds) {
+      set.add(cid);
+    }
+    return set;
+  }, [workspace.activeThread?.anchorConceptId, activeThreadPinnedIds]);
+
+  const hasCrossConceptConflict = Boolean(
+    aiContextSeed?.conceptId &&
+      activeCourse.concepts[aiContextSeed.conceptId] &&
+      !aiContextSeed.startNewThread &&
+      !aiContextSeed.appendToCurrentThread &&
+      workspace.activeThread &&
+      workspace.activeThread.messages.length > 0 &&
+      !activeThreadKnownConceptIds.has(aiContextSeed.conceptId),
+  );
+
+  const filteredPinConcepts = useMemo(() => {
+    const q = pinSearch.trim().toLowerCase();
+    if (!q) return orderedCourseConcepts;
+    return orderedCourseConcepts.filter(
+      (item) =>
+        item.titleZh.toLowerCase().includes(q) ||
+        item.titleEn.toLowerCase().includes(q) ||
+        item.id.toLowerCase().includes(q) ||
+        item.moduleTitleZh.toLowerCase().includes(q) ||
+        `m${item.moduleOrder}`.includes(q),
+    );
+  }, [orderedCourseConcepts, pinSearch]);
 
   const activeParamPills = useMemo(() => {
     const pills: Array<{ key: string; label: string; tone?: 'primary' | 'muted' }> = [];
@@ -501,8 +642,12 @@ export function AiTutorPanel() {
   useEffect(() => {
     setInput('');
     setThreadPopoverOpen(false);
+    setPinPopoverOpen(false);
+    setPinSearch('');
     setRenamingThreadId(null);
     setInlineMemoryDraft(null);
+    setInlineAnnotationDraft(null);
+    setAnswerSelection(null);
     setPendingDistillDrafts([]);
     userScrolledUpRef.current = false;
     lastHandledNonceRef.current = null;
@@ -517,6 +662,10 @@ export function AiTutorPanel() {
     if (!drawerOpen && activeStreamRef.current) {
       abortAndPersistActiveStream();
     }
+    if (!drawerOpen) {
+      setAnswerSelection(null);
+      setPinPopoverOpen(false);
+    }
   }, [drawerOpen, abortAndPersistActiveStream]);
 
   // Sync active prompt mode when switching threads
@@ -524,6 +673,8 @@ export function AiTutorPanel() {
     if (workspace.activeThread?.promptModeId) {
       setActivePromptModeId(workspace.activeThread.promptModeId);
     }
+    setAnswerSelection(null);
+    setInlineAnnotationDraft(null);
   }, [workspace.activeThreadId]);
 
   // Close thread popover on outside click or Escape
@@ -548,6 +699,48 @@ export function AiTutorPanel() {
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [threadPopoverOpen]);
+
+  // Close cross-chapter pin concept popover on outside click or Escape
+  useEffect(() => {
+    if (!pinPopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (pinPopoverRef.current?.contains(e.target as Node)) return;
+      setPinPopoverOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPinPopoverOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [pinPopoverOpen]);
+
+  // Dismiss floating AI-answer selection annotate button on outside click or Escape
+  useEffect(() => {
+    if (!answerSelection) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (answerSelBtnRef.current?.contains(e.target as Node)) return;
+      setAnswerSelection(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setAnswerSelection(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [answerSelection]);
 
   // Combine persisted messages + current streaming assistant reply (if belonging to active thread)
   const displayedMessages = useMemo<
@@ -609,6 +802,8 @@ export function AiTutorPanel() {
       if (threadId !== workspace.activeThreadId) {
         abortAndPersistActiveStream();
         setInlineMemoryDraft(null);
+        setInlineAnnotationDraft(null);
+        setAnswerSelection(null);
         userScrolledUpRef.current = false;
         workspace.selectThread(threadId);
       }
@@ -618,25 +813,121 @@ export function AiTutorPanel() {
     [workspace, abortAndPersistActiveStream],
   );
 
-  const handleNewThread = useCallback(async () => {
-    abortAndPersistActiveStream();
-    setInlineMemoryDraft(null);
-    userScrolledUpRef.current = false;
-    await workspace.createThread({
-      title: '新对话',
-      promptModeId: activePromptModeId,
-      anchorConceptId: aiContextSeed?.conceptId,
-      anchorExamId: aiContextSeed?.examId,
-      anchorQuestionId: aiContextSeed?.questionId,
-    });
-    setThreadPopoverOpen(false);
-    setRenamingThreadId(null);
-    composerRef.current?.focus();
-  }, [workspace, activePromptModeId, aiContextSeed, abortAndPersistActiveStream]);
+  // Listen for jump-to-source-thread events dispatched by KnowledgeCard PDF annotations
+  useEffect(() => {
+    const tryJump = (threadId: string) => {
+      if (!threadId) return;
+      if (workspace.loading) {
+        pendingOpenThreadIdRef.current = threadId;
+        return;
+      }
+      const found = workspace.threads.some((t) => t.id === threadId);
+      const win = window as unknown as { __skPendingAiThreadId?: string };
+      if (win.__skPendingAiThreadId === threadId) {
+        delete win.__skPendingAiThreadId;
+      }
+      pendingOpenThreadIdRef.current = null;
+      if (found) {
+        handleSwitchThread(threadId);
+      } else {
+        showToast('未找到对应的原对话（可能已被删除或属于其他课程）');
+      }
+    };
+
+    const onOpenThread = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ threadId?: string }>).detail;
+      if (detail?.threadId) {
+        tryJump(detail.threadId);
+      }
+    };
+
+    window.addEventListener('scholarkit:open-ai-thread', onOpenThread);
+
+    const win = window as unknown as { __skPendingAiThreadId?: string };
+    const queued = pendingOpenThreadIdRef.current ?? win.__skPendingAiThreadId;
+    if (queued && !workspace.loading) {
+      tryJump(queued);
+    }
+
+    return () => {
+      window.removeEventListener('scholarkit:open-ai-thread', onOpenThread);
+    };
+  }, [workspace.loading, workspace.threads, handleSwitchThread, showToast]);
+
+  const handleNewThread = useCallback(
+    async (options?: { anchorConceptId?: string; pinnedConceptIds?: string[]; title?: string }) => {
+      abortAndPersistActiveStream();
+      setInlineMemoryDraft(null);
+      setInlineAnnotationDraft(null);
+      setAnswerSelection(null);
+      userScrolledUpRef.current = false;
+      await workspace.createThread({
+        title: options?.title ?? '新对话',
+        promptModeId: activePromptModeId,
+        anchorConceptId: options?.anchorConceptId,
+        anchorExamId: options?.anchorConceptId ? aiContextSeed?.examId : undefined,
+        anchorQuestionId: options?.anchorConceptId ? aiContextSeed?.questionId : undefined,
+        pinnedConceptIds: options?.pinnedConceptIds,
+      });
+      setThreadPopoverOpen(false);
+      setRenamingThreadId(null);
+      composerRef.current?.focus();
+    },
+    [workspace, activePromptModeId, aiContextSeed, abortAndPersistActiveStream],
+  );
+
+  const handlePinConceptToActiveThread = useCallback(
+    async (conceptId: string) => {
+      const rec = activeCourse.concepts[conceptId];
+      if (!rec) return;
+      if (!workspace.activeThread) {
+        await workspace.createThread({
+          title: rec.concept.titleZh,
+          promptModeId: activePromptModeId,
+          anchorConceptId: conceptId,
+          pinnedConceptIds: [conceptId],
+        });
+        showToast(`已创建对话并串联「${rec.concept.titleZh}」`);
+        return;
+      }
+      const existingPinned = workspace.activeThread.pinnedConceptIds ?? [];
+      if (existingPinned.includes(conceptId)) {
+        await workspace.removePinnedConceptFromThread(workspace.activeThread.id, conceptId);
+        return;
+      }
+      const nextIds = Array.from(
+        new Set([
+          ...(workspace.activeThread.anchorConceptId &&
+          activeCourse.concepts[workspace.activeThread.anchorConceptId]
+            ? [workspace.activeThread.anchorConceptId]
+            : []),
+          ...existingPinned,
+          conceptId,
+        ]),
+      );
+      if (existingPinned.length === 0 && nextIds.length > 1) {
+        await workspace.setThreadPinnedConcepts(workspace.activeThread.id, nextIds);
+      } else {
+        await workspace.addPinnedConceptToThread(workspace.activeThread.id, conceptId);
+      }
+      showToast(`已串联跨章知识点「${rec.concept.titleZh}」`);
+    },
+    [activeCourse.concepts, workspace, activePromptModeId, showToast],
+  );
+
+  const handleUnpinConceptFromActiveThread = useCallback(
+    async (conceptId: string) => {
+      if (!workspace.activeThread) return;
+      await workspace.removePinnedConceptFromThread(workspace.activeThread.id, conceptId);
+    },
+    [workspace],
+  );
 
   const handleClearCourseThreads = useCallback(async () => {
     abortAndPersistActiveStream();
     setInlineMemoryDraft(null);
+    setInlineAnnotationDraft(null);
+    setAnswerSelection(null);
     await workspace.clearCourseThreads();
     setThreadPopoverOpen(false);
     showToast('已清空当前课程所有对话');
@@ -652,22 +943,196 @@ export function AiTutorPanel() {
     }
   };
 
-  const handleAppendToConceptNote = async (
-    messageId: string,
-    conceptId: string,
-    replyContent: string,
-  ) => {
-    const rec = activeCourse.concepts[conceptId];
-    if (!rec) return;
-    const existing = getConceptNote(conceptId).trim();
-    const snippet = formatReplyForConceptNote(replyContent);
-    const header = '[AI 助教摘录]';
-    const nextNote = existing ? `${existing}\n\n---\n${header}\n${snippet}` : `${header}\n${snippet}`;
-    await setConceptNote(conceptId, nextNote);
-    setAppendedNoteId(messageId);
-    window.setTimeout(() => setAppendedNoteId((prev) => (prev === messageId ? null : prev)), 1800);
-    showToast(`已追加至「${rec.concept.titleZh}」个人批注`);
+  const findPrevUserMessage = useCallback(
+    (assistantMessageId: string): AiMessageRecord | undefined => {
+      const idx = displayedMessages.findIndex((m) => m.id === assistantMessageId);
+      if (idx <= 0) return undefined;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (displayedMessages[i]?.role === 'user') {
+          return displayedMessages[i];
+        }
+      }
+      return undefined;
+    },
+    [displayedMessages],
+  );
+
+  const resolveDefaultAnnotationConceptId = useCallback(
+    (msg: AiMessageRecord, prevUserMsg?: AiMessageRecord): string => {
+      const candidates = [
+        prevUserMsg?.anchorConceptId,
+        aiContextSeed?.conceptId,
+        msg.citedConcepts?.[0]?.conceptId,
+        workspace.activeThread?.pinnedConceptIds?.[0],
+        workspace.activeThread?.anchorConceptId,
+        orderedCourseConcepts[0]?.id,
+      ];
+      for (const cid of candidates) {
+        if (cid && activeCourse.concepts[cid]) return cid;
+      }
+      return '';
+    },
+    [
+      aiContextSeed?.conceptId,
+      workspace.activeThread?.pinnedConceptIds,
+      workspace.activeThread?.anchorConceptId,
+      orderedCourseConcepts,
+      activeCourse.concepts,
+    ],
+  );
+
+  const openInlineAnnotationForm = useCallback(
+    (msg: AiMessageRecord, selectedAnswerExcerpt?: string) => {
+      const prevUserMsg = findPrevUserMessage(msg.id);
+      const targetConceptId = resolveDefaultAnnotationConceptId(msg, prevUserMsg);
+      if (!targetConceptId) {
+        showToast('当前课程暂无可关联的知识点');
+        return;
+      }
+      setInlineMemoryDraft(null);
+      setAnswerSelection(null);
+      setInlineAnnotationDraft({
+        messageId: msg.id,
+        targetConceptId,
+        quote: (prevUserMsg?.selectedQuote ?? aiContextSeed?.selectedText ?? '').trim(),
+        question: (prevUserMsg?.content ?? '').trim(),
+        answerExcerpt: (selectedAnswerExcerpt ?? formatReplyForConceptNote(msg.content)).trim(),
+        sourceThreadId: workspace.activeThreadId ?? undefined,
+      });
+    },
+    [
+      findPrevUserMessage,
+      resolveDefaultAnnotationConceptId,
+      aiContextSeed?.selectedText,
+      workspace.activeThreadId,
+      showToast,
+    ],
+  );
+
+  const handleSubmitInlineAnnotation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineAnnotationDraft) return;
+    const excerpt = inlineAnnotationDraft.answerExcerpt.trim();
+    const targetConceptId = inlineAnnotationDraft.targetConceptId;
+    if (!excerpt || !targetConceptId || !activeCourse.concepts[targetConceptId]) return;
+
+    setSavingAnnotation(true);
+    try {
+      await addConceptAnnotation(targetConceptId, {
+        quote: inlineAnnotationDraft.quote.trim() || undefined,
+        question: inlineAnnotationDraft.question.trim() || undefined,
+        answerExcerpt: excerpt,
+        sourceThreadId: inlineAnnotationDraft.sourceThreadId,
+      });
+      const msgId = inlineAnnotationDraft.messageId;
+      setInlineAnnotationDraft(null);
+      setAnnotatedMessageId(msgId);
+      window.setTimeout(
+        () => setAnnotatedMessageId((prev) => (prev === msgId ? null : prev)),
+        1800,
+      );
+      showToast('已添加为知识点 PDF 式批注');
+    } finally {
+      setSavingAnnotation(false);
+    }
   };
+
+  const evaluateAnswerBubbleSelection = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setAnswerSelection(null);
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length < 2) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const toEl = (n: Node | null): HTMLElement | null =>
+      !n ? null : n.nodeType === Node.ELEMENT_NODE ? (n as HTMLElement) : n.parentElement;
+
+    const anchorEl = toEl(sel.anchorNode);
+    const focusEl = toEl(sel.focusNode);
+    if (
+      !anchorEl ||
+      !focusEl ||
+      anchorEl.closest('input, textarea, select, button, form') ||
+      focusEl.closest('input, textarea, select, button, form')
+    ) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const anchorBubble = anchorEl.closest<HTMLElement>('[data-ai-answer-bubble]');
+    const focusBubble = focusEl.closest<HTMLElement>('[data-ai-answer-bubble]');
+    if (!anchorBubble || !focusBubble || anchorBubble !== focusBubble) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const messageId = anchorBubble.getAttribute('data-ai-answer-bubble');
+    if (!messageId) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const msg = displayedMessages.find((m) => m.id === messageId && m.role === 'assistant');
+    if (!msg || msg.streaming) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const range = sel.getRangeAt(0);
+    let rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      const rects = range.getClientRects();
+      if (rects.length > 0) rect = rects[0];
+    }
+    if (rect.width === 0 && rect.height === 0) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const btnWidth = 148;
+    const btnHeight = 32;
+    const margin = 8;
+    const left = Math.min(
+      Math.max(margin, window.innerWidth - btnWidth - margin),
+      Math.max(margin, Math.round(rect.left + rect.width / 2 - btnWidth / 2)),
+    );
+    const preferTop = rect.top - btnHeight - 8;
+    const top = Math.min(
+      Math.max(margin, window.innerHeight - btnHeight - margin),
+      Math.max(margin, Math.round(preferTop < 56 ? rect.bottom + 8 : preferTop)),
+    );
+
+    setAnswerSelection({
+      messageId,
+      selectedText: text.slice(0, 1800),
+      left,
+      top,
+    });
+  }, [displayedMessages]);
+
+  // Also react to document selectionchange (programmatic selection, keyboard selection,
+  // mouse release outside scroll pane, and touch selection handle adjustments)
+  useEffect(() => {
+    if (!drawerOpen || rightPanelTab !== 'ai') return;
+    let timer: number | null = null;
+    const onSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        evaluateAnswerBubbleSelection();
+      }, 60);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [drawerOpen, rightPanelTab, evaluateAnswerBubbleSelection]);
 
   const openInlineSaveMemory = (msg: AiMessageRecord, msgIdx: number) => {
     let prevUserText: string | undefined;
@@ -697,6 +1162,7 @@ export function AiTutorPanel() {
     const extracted = extractTakeawayForMemory(msg.content, prevUserText, primaryTitle);
     const defaultKind = defaultMemoryKindForPromptMode(msg.promptModeId ?? activePromptModeId);
 
+    setInlineAnnotationDraft(null);
     setInlineMemoryDraft({
       messageId: msg.id,
       kind: defaultKind,
@@ -793,6 +1259,7 @@ export function AiTutorPanel() {
           anchorConceptId: effectiveSeed?.conceptId,
           anchorExamId: effectiveSeed?.examId,
           anchorQuestionId: effectiveSeed?.questionId,
+          pinnedConceptIds: effectiveSeed?.conceptId ? [effectiveSeed.conceptId] : undefined,
         });
       }
 
@@ -813,6 +1280,8 @@ export function AiTutorPanel() {
         seed: effectiveSeed,
         enableNoteRag: currentConfig.enableNoteRag,
         getConceptNote,
+        getConceptAnnotations,
+        pinnedConceptIds: targetThread.pinnedConceptIds,
         getExamDraft,
         examAttempts,
         systemAddon: currentProfile.systemAddon,
@@ -838,12 +1307,19 @@ export function AiTutorPanel() {
       const userMsgId = `u-${now}-${Math.random().toString(36).slice(2, 6)}`;
       const assistantMsgId = `a-${now}-${Math.random().toString(36).slice(2, 6)}`;
 
+      const selectedQuote = effectiveSeed?.selectedText?.trim()
+        ? redactSecrets(effectiveSeed.selectedText.trim(), currentProfile.apiKey).slice(0, 1200)
+        : undefined;
+      const anchorConceptId = effectiveSeed?.conceptId ?? targetThread.anchorConceptId;
+
       const userRecord: AiMessageRecord = {
         id: userMsgId,
         role: 'user',
         content: safeVisibleUserContent,
         contextLabel,
         promptModeId: effectiveModeId,
+        ...(selectedQuote ? { selectedQuote } : {}),
+        ...(anchorConceptId ? { anchorConceptId } : {}),
         createdAt: now,
       };
 
@@ -857,6 +1333,7 @@ export function AiTutorPanel() {
           title: shouldAutoRename
             ? deriveThreadTitleFromPrompt(safeVisibleUserContent, contextLabel)
             : prev.title,
+          anchorConceptId: prev.anchorConceptId ?? effectiveSeed?.conceptId,
           promptModeId: effectiveModeId,
           messages: [...prev.messages, userRecord],
           updatedAt: Date.now(),
@@ -870,6 +1347,8 @@ export function AiTutorPanel() {
       userScrolledUpRef.current = false;
       setInput('');
       setInlineMemoryDraft(null);
+      setInlineAnnotationDraft(null);
+      setAnswerSelection(null);
 
       const controller = new AbortController();
       const session: ActiveStreamSession = {
@@ -975,6 +1454,7 @@ export function AiTutorPanel() {
       activePromptModeId,
       workspace,
       getConceptNote,
+      getConceptAnnotations,
       getExamDraft,
       examAttempts,
       getConceptStatus,
@@ -1079,7 +1559,52 @@ export function AiTutorPanel() {
 
     const runSeed = async () => {
       let dedicatedThread: AiThreadRecord | undefined;
-      if (
+      if (aiContextSeed.startNewThread) {
+        abortAndPersistActiveStream();
+        const title =
+          aiContextSeed.sourceLabel ||
+          (aiContextSeed.conceptId
+            ? activeCourse.concepts[aiContextSeed.conceptId]?.concept.titleZh
+            : undefined) ||
+          '新对话';
+        dedicatedThread = await workspace.createThread({
+          title: title.slice(0, 40),
+          promptModeId: seedModeId ?? activePromptModeId,
+          anchorConceptId: aiContextSeed.conceptId,
+          anchorExamId: aiContextSeed.examId,
+          anchorQuestionId: aiContextSeed.questionId,
+          pinnedConceptIds: aiContextSeed.conceptId ? [aiContextSeed.conceptId] : undefined,
+        });
+      } else if (
+        aiContextSeed.appendToCurrentThread &&
+        aiContextSeed.conceptId &&
+        activeCourse.concepts[aiContextSeed.conceptId] &&
+        workspace.activeThread
+      ) {
+        const prevPinned = workspace.activeThread.pinnedConceptIds ?? [];
+        const mergedPinned = Array.from(
+          new Set([
+            ...(workspace.activeThread.anchorConceptId &&
+            activeCourse.concepts[workspace.activeThread.anchorConceptId]
+              ? [workspace.activeThread.anchorConceptId]
+              : []),
+            ...prevPinned,
+            aiContextSeed.conceptId,
+          ]),
+        );
+        if (prevPinned.length === 0 && mergedPinned.length > 1) {
+          await workspace.setThreadPinnedConcepts(workspace.activeThread.id, mergedPinned);
+        } else {
+          await workspace.addPinnedConceptToThread(
+            workspace.activeThread.id,
+            aiContextSeed.conceptId,
+          );
+        }
+        dedicatedThread = {
+          ...workspace.activeThread,
+          pinnedConceptIds: mergedPinned,
+        };
+      } else if (
         isMultiItemDrill &&
         workspace.activeThread &&
         workspace.activeThread.messages.length > 0
@@ -1124,6 +1649,8 @@ export function AiTutorPanel() {
     workspace.activeThread,
     workspace.promptPresets,
     workspace.createThread,
+    workspace.setThreadPinnedConcepts,
+    workspace.addPinnedConceptToThread,
     activeCourse.concepts,
     activePromptModeId,
     abortAndPersistActiveStream,
@@ -1255,22 +1782,47 @@ export function AiTutorPanel() {
               type="button"
               data-testid="ai-thread-switcher-btn"
               aria-expanded={threadPopoverOpen}
-              onClick={() => setThreadPopoverOpen((v) => !v)}
+              onClick={() => {
+                setPinPopoverOpen(false);
+                setThreadPopoverOpen((v) => !v);
+              }}
               title={
                 workspace.activeThread
-                  ? `当前对话：${workspace.activeThread.title}`
-                  : '切换或新建历史对话'
+                  ? `当前对话：${workspace.activeThread.title}（共 ${workspace.threads.length} 条历史对话）`
+                  : '切换或管理历史对话'
               }
               className={cn(
-                'inline-flex h-6 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                'inline-flex h-6 max-w-[11rem] items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
                 threadPopoverOpen
                   ? 'border-primary bg-primary-soft text-primary'
                   : 'border-border bg-surface text-foreground hover:border-primary/40 hover:text-primary',
               )}
             >
               <History className="h-3 w-3 shrink-0" />
-              <span>历史对话 ({workspace.threads.length})</span>
+              <span className="truncate">
+                {workspace.activeThread?.title && workspace.activeThread.title !== '新对话'
+                  ? workspace.activeThread.title
+                  : '历史对话'}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                ({workspace.threads.length})
+              </span>
               <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-70" />
+            </button>
+
+            {/* Always-Visible Dedicated 1-Click New Isolated Thread Button */}
+            <button
+              type="button"
+              data-testid="ai-new-thread-btn"
+              onClick={() => {
+                clearAiContextSeed();
+                void handleNewThread().then(() => showToast('已开启全新独立对话'));
+              }}
+              title="一键开启全新独立对话（隔离历史上下文）"
+              className="inline-flex h-6 items-center gap-0.5 rounded-md border border-primary/35 bg-primary-soft/75 px-1.5 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="h-3 w-3 shrink-0" />
+              <span>新对话</span>
             </button>
 
             {/* Personal Memory Bank Button */}
@@ -1338,6 +1890,7 @@ export function AiTutorPanel() {
         {threadPopoverOpen && (
           <div
             data-testid="ai-thread-switcher-popover"
+            data-sk-popover="true"
             className="absolute left-2.5 right-2.5 top-full z-30 mt-1.5 ml-auto max-w-[22rem] rounded-xl border border-border-strong bg-surface p-2.5 shadow-xl space-y-2"
           >
             <div className="flex items-center gap-1.5">
@@ -1355,7 +1908,7 @@ export function AiTutorPanel() {
               <Button
                 type="button"
                 size="xs"
-                data-testid="ai-new-thread-btn"
+                data-testid="ai-popover-new-thread-btn"
                 onClick={() => void handleNewThread()}
                 className="h-7 shrink-0 px-2 text-[11px]"
               >
@@ -1547,6 +2100,166 @@ export function AiTutorPanel() {
         </div>
       )}
 
+      {/* Cross-Chapter Pinned Concepts Strip (pinnedConceptIds carryover + search popover) */}
+      <div
+        ref={pinPopoverRef}
+        data-testid="ai-pinned-concepts-strip"
+        className="relative shrink-0 border-b border-border/80 bg-surface px-3 py-1.5"
+      >
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-muted-foreground whitespace-nowrap">
+            <Link2 className="h-3 w-3 shrink-0 text-primary/80" />
+            <span>跨章串联</span>
+            {activeThreadPinnedIds.length > 0 && (
+              <span className="font-mono text-[10px] tabular-nums text-primary">
+                ({activeThreadPinnedIds.length})
+              </span>
+            )}
+          </span>
+
+          {activeThreadPinnedIds.map((cid) => {
+            const rec = activeCourse.concepts[cid];
+            if (!rec) return null;
+            const modOrder = moduleOrderMap.get(rec.concept.moduleId);
+            return (
+              <span
+                key={cid}
+                data-testid="ai-pinned-concept-pill"
+                data-concept-id={cid}
+                className="inline-flex max-w-[11rem] items-center gap-0.5 rounded-full border border-primary/30 bg-primary-soft/55 pl-1.5 pr-1 py-0.5 text-[10.5px] text-primary"
+              >
+                <button
+                  type="button"
+                  onClick={() => openConceptDrawer(cid)}
+                  title={`点击在「原知识溯源」预览：${rec.concept.titleEn}`}
+                  className="inline-flex min-w-0 items-center gap-1 truncate font-medium hover:underline cursor-pointer"
+                >
+                  {modOrder !== undefined && (
+                    <span className="shrink-0 rounded bg-surface/85 px-1 font-mono text-[9px] text-muted-foreground">
+                      M{modOrder}
+                    </span>
+                  )}
+                  <span className="truncate">{rec.concept.titleZh}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid={`ai-unpin-concept-${cid}`}
+                  onClick={() => void handleUnpinConceptFromActiveThread(cid)}
+                  aria-label={`移出跨章串联：${rec.concept.titleZh}`}
+                  title="移出当前会话串联"
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-primary/80 hover:bg-surface hover:text-sem-core cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            );
+          })}
+
+          <button
+            type="button"
+            data-testid="ai-pin-concept-btn"
+            aria-expanded={pinPopoverOpen}
+            onClick={() => {
+              setThreadPopoverOpen(false);
+              setPinPopoverOpen((v) => !v);
+            }}
+            className={cn(
+              'inline-flex h-5 items-center gap-0.5 rounded-full border border-dashed px-2 text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+              pinPopoverOpen
+                ? 'border-primary bg-primary-soft text-primary'
+                : 'border-border-strong bg-surface-subtle/60 text-muted-foreground hover:border-primary/50 hover:text-primary',
+            )}
+          >
+            <Plus className="h-2.5 w-2.5 shrink-0" />
+            <span>串联跨章知识点</span>
+          </button>
+        </div>
+
+        {pinPopoverOpen && (
+          <div
+            data-testid="ai-pin-concept-popover"
+            data-sk-popover="true"
+            className="absolute left-2.5 right-2.5 top-full z-30 mt-1.5 rounded-xl border border-border-strong bg-surface p-2.5 shadow-xl space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-foreground">
+                选择跨章节知识点加入本会话上下文
+              </span>
+              <button
+                type="button"
+                onClick={() => setPinPopoverOpen(false)}
+                aria-label="关闭跨章知识点选择"
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                autoFocus
+                data-testid="ai-pin-concept-search"
+                value={pinSearch}
+                onChange={(e) => setPinSearch(e.target.value)}
+                placeholder="按中英文标题或章节搜索全部知识点..."
+                className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 pl-7 pr-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+            <div className="max-h-56 overflow-y-auto sk-scroll-pane space-y-1">
+              {filteredPinConcepts.length === 0 ? (
+                <div className="py-4 text-center text-[11px] text-muted-foreground">
+                  未匹配到课程知识点
+                </div>
+              ) : (
+                filteredPinConcepts.map((item) => {
+                  const isPinned = activeThreadPinnedIds.includes(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`ai-pin-option-${item.id}`}
+                      onClick={() => void handlePinConceptToActiveThread(item.id)}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                        isPinned
+                          ? 'border-primary/40 bg-primary-soft/50 text-primary'
+                          : 'border-transparent hover:border-border hover:bg-surface-subtle/60 text-foreground',
+                      )}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] text-muted-foreground">
+                            M{item.moduleOrder}
+                          </span>
+                          <span className="truncate font-medium">{item.titleZh}</span>
+                        </span>
+                        <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                          {item.titleEn} · {item.moduleTitleZh}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[10.5px] font-medium">
+                        {isPinned ? (
+                          <span className="inline-flex items-center gap-0.5 text-primary">
+                            <Check className="h-3 w-3" />
+                            已串联
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 text-muted-foreground">
+                            <Plus className="h-3 w-3" />
+                            加入
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Focused Context Card (selectedText / conceptId / questionId / conceptIds[] / wrongItemIds[]) */}
       {aiContextSeed && (
         <div
@@ -1647,6 +2360,49 @@ export function AiTutorPanel() {
             </button>
           </div>
 
+          {hasCrossConceptConflict && aiContextSeed.conceptId && (
+            <div
+              data-testid="ai-cross-concept-conflict-bar"
+              className="rounded-lg border border-sem-warn/35 bg-sem-warn-soft/35 px-2 py-1.5 space-y-1.5"
+            >
+              <div className="text-[10.5px] leading-snug text-foreground/90">
+                当前会话已有对话记录，可选择将「
+                <span className="font-semibold">
+                  {seedConceptRec?.concept.titleZh ?? aiContextSeed.conceptId}
+                </span>
+                」跨章串联进本对话，或新开独立会话避免串台：
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="ai-seed-pin-current-btn"
+                  disabled={isStreaming}
+                  onClick={() => void handlePinConceptToActiveThread(aiContextSeed.conceptId!)}
+                  className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-surface px-2.5 py-0.5 text-[10.5px] font-semibold text-primary hover:bg-primary-soft transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  🔗 加入当前对话跨章串联
+                </button>
+                <button
+                  type="button"
+                  data-testid="ai-seed-new-thread-btn"
+                  disabled={isStreaming}
+                  onClick={() => {
+                    const cid = aiContextSeed.conceptId!;
+                    const title = seedConceptRec?.concept.titleZh ?? cid;
+                    void handleNewThread({
+                      title,
+                      anchorConceptId: cid,
+                      pinnedConceptIds: [cid],
+                    }).then(() => showToast(`已为「${title}」开启独立会话`));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-[10.5px] font-semibold text-foreground hover:border-primary/45 hover:text-primary transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  ✨ 新开独立会话
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-1">
             {activeQuickChips.map((chip) => (
               <button
@@ -1670,11 +2426,16 @@ export function AiTutorPanel() {
       <div
         ref={scrollRef}
         data-testid="ai-message-list"
+        onMouseUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
+        onPointerUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
+        onTouchEnd={() => window.setTimeout(evaluateAnswerBubbleSelection, 120)}
+        onKeyUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
         onScroll={() => {
           const el = scrollRef.current;
           if (!el) return;
           const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
           userScrolledUpRef.current = distFromBottom > 48;
+          if (answerSelection) setAnswerSelection(null);
         }}
         className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-3 py-3 space-y-3"
       >
@@ -1788,25 +2549,30 @@ export function AiTutorPanel() {
           const inspectorDetail = inspectorDetailMapRef.current.get(turn.id);
           const injectedMemCount = turn.injectedMemoryIds?.length ?? 0;
 
-          // Single-concept note append target: shown when a single concept is focused or single concept is cited
-          const singleFocusedConceptId =
-            aiContextSeed?.conceptId &&
-            (!aiContextSeed.conceptIds || aiContextSeed.conceptIds.length <= 1) &&
-            activeCourse.concepts[aiContextSeed.conceptId]
-              ? aiContextSeed.conceptId
-              : null;
-          const singleCitedConceptId =
-            turn.citedConcepts &&
-            turn.citedConcepts.length === 1 &&
-            activeCourse.concepts[turn.citedConcepts[0].conceptId]
-              ? turn.citedConcepts[0].conceptId
-              : null;
-          const appendTargetConceptId = singleFocusedConceptId ?? singleCitedConceptId;
-          const appendTargetTitle = appendTargetConceptId
-            ? activeCourse.concepts[appendTargetConceptId]?.concept.titleZh
-            : null;
-
           const isInlineMemoryOpen = inlineMemoryDraft?.messageId === turn.id;
+          const isInlineAnnotationOpen = inlineAnnotationDraft?.messageId === turn.id;
+          const prevUserMsgForTurn = findPrevUserMessage(turn.id);
+
+          const recommendedAnnotationConceptIds = Array.from(
+            new Set(
+              [
+                prevUserMsgForTurn?.anchorConceptId,
+                aiContextSeed?.conceptId,
+                ...(turn.citedConcepts ?? []).map((c) => c.conceptId),
+                ...activeThreadPinnedIds,
+                workspace.activeThread?.anchorConceptId,
+              ].filter((cid): cid is string => Boolean(cid && activeCourse.concepts[cid])),
+            ),
+          );
+          const recommendedSet = new Set(recommendedAnnotationConceptIds);
+
+          const hasTopologyInfo = Boolean(
+            inspectorDetail &&
+              (inspectorDetail.topologyAncestors.length > 0 ||
+                inspectorDetail.topologyDescendants.length > 0 ||
+                inspectorDetail.topologySiblings.length > 0 ||
+                inspectorDetail.pinnedConceptCount > 0),
+          );
 
           return (
             <div
@@ -1840,7 +2606,7 @@ export function AiTutorPanel() {
                 </div>
               )}
 
-              {/* Compact Collapsible Context Inspector (检索详情) */}
+              {/* Compact Collapsible Context Inspector (检索详情 + 拓扑 RAG 可视化) */}
               {(turn.diagnosticsSummary || inspectorDetail) && (
                 <details
                   data-testid="ai-context-inspector"
@@ -1852,13 +2618,22 @@ export function AiTutorPanel() {
                       <span className="shrink-0">检索详情</span>
                       <span className="truncate font-normal text-[10.5px] text-muted-foreground/90">
                         · 记忆 {injectedMemCount} · 笔记 {turn.citedConcepts?.length ?? 0}
+                        {inspectorDetail && inspectorDetail.pinnedConceptCount > 0
+                          ? ` · 跨章串联 ${inspectorDetail.pinnedConceptCount}`
+                          : ''}
+                        {inspectorDetail &&
+                        (inspectorDetail.topologyAncestors.length > 0 ||
+                          inspectorDetail.topologyDescendants.length > 0 ||
+                          inspectorDetail.topologySiblings.length > 0)
+                          ? ` · 拓扑 ${inspectorDetail.topologyAncestors.length}/${inspectorDetail.topologyDescendants.length}/${inspectorDetail.topologySiblings.length}`
+                          : ''}
                         {inspectorDetail && inspectorDetail.skippedDeliveredCount > 0
                           ? ` · 缓存省略 ${inspectorDetail.skippedDeliveredCount}`
                           : ''}
                       </span>
                     </span>
                   </summary>
-                  <div className="mt-1.5 space-y-1 border-t border-border/60 pt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
+                  <div className="mt-1.5 space-y-1.5 border-t border-border/60 pt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
                     {inspectorDetail ? (
                       <>
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
@@ -1883,6 +2658,91 @@ export function AiTutorPanel() {
                             窗口已缓存跳过：{inspectorDetail.skippedDeliveredCount} 个知识点
                           </span>
                         </div>
+
+                        {/* Topology RAG & Cross-Chapter Pinned Diagnostics */}
+                        <div
+                          data-testid="ai-topology-diagnostics"
+                          className={cn(
+                            'rounded-md border border-border/60 bg-surface-subtle/50 px-2 py-1.5 space-y-1',
+                            !hasTopologyInfo && 'opacity-80',
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-medium text-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <GitBranch className="h-3 w-3 shrink-0 text-primary" />
+                              <span>拓扑 RAG 脉络</span>
+                            </span>
+                            <span
+                              data-testid="ai-diag-pinned-count"
+                              className="rounded border border-primary/25 bg-primary-soft/55 px-1.5 py-0.2 font-mono text-[10px] text-primary tabular-nums"
+                            >
+                              跨章串联：{inspectorDetail.pinnedConceptCount} 项
+                            </span>
+                          </div>
+
+                          <div className="space-y-1 text-[10.5px]">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="shrink-0 font-medium text-foreground/85">
+                                演进上游 ({inspectorDetail.topologyAncestors.length})：
+                              </span>
+                              {inspectorDetail.topologyAncestors.length > 0 ? (
+                                inspectorDetail.topologyAncestors.map((cid) => (
+                                  <button
+                                    key={`anc-${cid}`}
+                                    type="button"
+                                    onClick={() => openConceptDrawer(cid)}
+                                    className="rounded border border-border bg-surface px-1.5 py-0.2 text-[10px] text-foreground/90 hover:border-primary/45 hover:text-primary cursor-pointer"
+                                  >
+                                    {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
+                                  </button>
+                                ))
+                              ) : (
+                                <span className="text-muted-foreground">无</span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="shrink-0 font-medium text-foreground/85">
+                                演进下游 ({inspectorDetail.topologyDescendants.length})：
+                              </span>
+                              {inspectorDetail.topologyDescendants.length > 0 ? (
+                                inspectorDetail.topologyDescendants.map((cid) => (
+                                  <button
+                                    key={`desc-${cid}`}
+                                    type="button"
+                                    onClick={() => openConceptDrawer(cid)}
+                                    className="rounded border border-border bg-surface px-1.5 py-0.2 text-[10px] text-foreground/90 hover:border-primary/45 hover:text-primary cursor-pointer"
+                                  >
+                                    {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
+                                  </button>
+                                ))
+                              ) : (
+                                <span className="text-muted-foreground">无</span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="shrink-0 font-medium text-foreground/85">
+                                同列/同父易混 ({inspectorDetail.topologySiblings.length})：
+                              </span>
+                              {inspectorDetail.topologySiblings.length > 0 ? (
+                                inspectorDetail.topologySiblings.map((cid) => (
+                                  <button
+                                    key={`sib-${cid}`}
+                                    type="button"
+                                    onClick={() => openConceptDrawer(cid)}
+                                    className="rounded border border-sem-warn/35 bg-sem-warn-soft/35 px-1.5 py-0.2 text-[10px] text-foreground hover:border-sem-warn cursor-pointer"
+                                  >
+                                    {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
+                                  </button>
+                                ))
+                              ) : (
+                                <span className="text-muted-foreground">无</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
                         {inspectorDetail.memoryTitles.length > 0 && (
                           <div className="truncate">
                             记忆明细：{inspectorDetail.memoryTitles.join('、')}
@@ -1917,9 +2777,11 @@ export function AiTutorPanel() {
                 </details>
               )}
 
-              {/* Streamed Answer Markdown + KaTeX */}
+              {/* Streamed Answer Markdown + KaTeX (Selectable for PDF-Style Annotation Write-Back) */}
               {turn.content ? (
-                <AiMarkdown content={turn.content} />
+                <div data-ai-answer-bubble={turn.id} className="select-text">
+                  <AiMarkdown content={turn.content} />
+                </div>
               ) : turn.streaming ? (
                 <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
                   <Sparkles className="h-3.5 w-3.5 animate-pulse text-primary" />
@@ -1985,35 +2847,32 @@ export function AiTutorPanel() {
                     )}
                   </button>
 
-                  {appendTargetConceptId && (
+                  {orderedCourseConcepts.length > 0 && (
                     <button
                       type="button"
-                      data-testid="ai-append-concept-note-btn"
+                      data-testid="ai-annotate-concept-btn"
                       onClick={() =>
-                        void handleAppendToConceptNote(
-                          turn.id,
-                          appendTargetConceptId,
-                          turn.content,
-                        )
+                        isInlineAnnotationOpen
+                          ? setInlineAnnotationDraft(null)
+                          : openInlineAnnotationForm(turn)
                       }
-                      title={`将本条解答追加到「${appendTargetTitle}」的个人批注`}
+                      title="将本条 AI 解答以 PDF 式结构化问答批注写回知识点卡片（也支持直接划选上方回复片段）"
                       className={cn(
                         'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors cursor-pointer',
-                        appendedNoteId === turn.id
-                          ? 'text-sem-ok font-medium'
-                          : 'text-muted-foreground hover:bg-surface hover:text-primary',
+                        isInlineAnnotationOpen
+                          ? 'bg-primary-soft text-primary font-medium'
+                          : annotatedMessageId === turn.id
+                            ? 'text-sem-ok font-medium'
+                            : 'text-muted-foreground hover:bg-surface hover:text-primary',
                       )}
                     >
-                      {appendedNoteId === turn.id ? (
+                      {annotatedMessageId === turn.id ? (
                         <>
                           <Check className="h-3 w-3" />
-                          已追加批注
+                          已批注回笔记
                         </>
                       ) : (
-                        <>
-                          <FilePlus2 className="h-3 w-3" />
-                          追加到知识点批注
-                        </>
+                        <span>📌 批注回笔记</span>
                       )}
                     </button>
                   )}
@@ -2037,6 +2896,148 @@ export function AiTutorPanel() {
                     存为记忆
                   </button>
                 </div>
+              )}
+
+              {/* Compact Inline PDF-Style Concept Annotation Confirmation Form */}
+              {isInlineAnnotationOpen && inlineAnnotationDraft && (
+                <form
+                  data-testid="ai-annotation-form"
+                  onSubmit={(e) => void handleSubmitInlineAnnotation(e)}
+                  className="mt-1.5 rounded-lg border border-primary/35 bg-surface p-2.5 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-semibold text-primary">
+                      📌 存为知识点 PDF 式问答批注
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInlineAnnotationDraft(null)}
+                      aria-label="取消批注"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] font-medium text-muted-foreground">
+                      挂载目标知识点
+                    </label>
+                    <select
+                      aria-label="选择目标知识点"
+                      data-testid="ai-annotation-concept-select"
+                      value={inlineAnnotationDraft.targetConceptId}
+                      onChange={(e) =>
+                        setInlineAnnotationDraft((prev) =>
+                          prev ? { ...prev, targetConceptId: e.target.value } : prev,
+                        )
+                      }
+                      className="h-7 w-full min-w-0 max-w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                    >
+                      {recommendedAnnotationConceptIds.length > 0 && (
+                        <optgroup label="推荐关联知识点">
+                          {recommendedAnnotationConceptIds.map((cid) => {
+                            const rec = activeCourse.concepts[cid];
+                            if (!rec) return null;
+                            const modOrd = moduleOrderMap.get(rec.concept.moduleId);
+                            return (
+                              <option key={`rec-${cid}`} value={cid}>
+                                {modOrd !== undefined ? `[M${modOrd}] ` : ''}
+                                {rec.concept.titleZh} ({rec.concept.titleEn})
+                              </option>
+                            );
+                          })}
+                        </optgroup>
+                      )}
+                      <optgroup label="课程全部知识点">
+                        {orderedCourseConcepts
+                          .filter((item) => !recommendedSet.has(item.id))
+                          .map((item) => (
+                            <option key={`all-${item.id}`} value={item.id}>
+                              [M{item.moduleOrder}] {item.titleZh} ({item.titleEn})
+                            </option>
+                          ))}
+                      </optgroup>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] font-medium text-muted-foreground">
+                      摘录原文（可选）
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="ai-annotation-quote-input"
+                      value={inlineAnnotationDraft.quote}
+                      onChange={(e) =>
+                        setInlineAnnotationDraft((prev) =>
+                          prev ? { ...prev, quote: e.target.value } : prev,
+                        )
+                      }
+                      placeholder="划选的笔记原文句子（留空则不显示摘录框）"
+                      className="h-7 w-full rounded border border-border bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] font-medium text-muted-foreground">
+                      原提问 Q（可选）
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="ai-annotation-question-input"
+                      value={inlineAnnotationDraft.question}
+                      onChange={(e) =>
+                        setInlineAnnotationDraft((prev) =>
+                          prev ? { ...prev, question: e.target.value } : prev,
+                        )
+                      }
+                      placeholder="本次向 AI 助教提出的问题"
+                      className="h-7 w-full rounded border border-border bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] font-medium text-muted-foreground">
+                      AI 解答摘录 A（保留 Markdown 与 $LaTeX$）
+                    </label>
+                    <textarea
+                      rows={3}
+                      required
+                      data-testid="ai-annotation-answer-input"
+                      value={inlineAnnotationDraft.answerExcerpt}
+                      onChange={(e) =>
+                        setInlineAnnotationDraft((prev) =>
+                          prev ? { ...prev, answerExcerpt: e.target.value } : prev,
+                        )
+                      }
+                      placeholder="可精简保留最关键的推导、对比或结论..."
+                      className="w-full resize-y rounded border border-border bg-surface-subtle/40 px-2 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setInlineAnnotationDraft(null)}
+                      className="h-6 px-2 text-[11px]"
+                    >
+                      取消
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="xs"
+                      data-testid="ai-annotation-submit-btn"
+                      disabled={savingAnnotation || !inlineAnnotationDraft.answerExcerpt.trim()}
+                      className="h-6 px-2.5 text-[11px]"
+                    >
+                      <Check className="h-3 w-3" />
+                      确认写入知识卡
+                    </Button>
+                  </div>
+                </form>
               )}
 
               {/* Compact Inline Save-to-Memory Mini-Form */}
@@ -2323,6 +3324,33 @@ export function AiTutorPanel() {
           </div>
         </div>
       </div>
+
+      {/* Floating Mini Button for Highlighted Text Inside AI Answer Bubbles */}
+      {answerSelection && (
+        <button
+          ref={answerSelBtnRef}
+          type="button"
+          data-testid="ai-selection-annotate-btn"
+          style={{ left: answerSelection.left, top: answerSelection.top }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
+          onClick={() => {
+            const targetMsg = displayedMessages.find(
+              (m) => m.id === answerSelection.messageId && m.role === 'assistant',
+            );
+            const excerpt = answerSelection.selectedText;
+            window.getSelection()?.removeAllRanges();
+            setAnswerSelection(null);
+            if (targetMsg) {
+              openInlineAnnotationForm(targetMsg, excerpt);
+            }
+          }}
+          className="no-print fixed z-50 inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary px-3 py-1.5 text-[11.5px] font-semibold text-primary-foreground shadow-xl hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+        >
+          <span>📌 划选存为批注</span>
+        </button>
+      )}
 
       {/* BYOK Settings Modal */}
       <AiSettingsDialog
