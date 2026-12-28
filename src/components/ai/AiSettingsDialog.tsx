@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Brain,
   CheckCircle2,
+  Code2,
   Eye,
   EyeOff,
+  Infinity as InfinityIcon,
   Loader2,
   Plus,
   Radio,
@@ -20,6 +23,7 @@ import {
   deriveProxyHealthUrl,
   isHttpOrigin,
   isLocalOllamaProfile,
+  parseExtraBodyJson,
   probeSameOriginProxy,
   validateAiBaseUrl,
   validateCorsProxyUrl,
@@ -27,7 +31,9 @@ import {
   type AiPresetTemplate,
   type AiProfile,
   type AiProvider,
+  type AiReasoningEffort,
   type AiStorageMode,
+  type AiThinkingMode,
 } from '@/engine/ai-config';
 import { testAiConnection, type TestAiConnectionResult } from '@/engine/ai-client';
 import { Badge } from '@/components/ui/badge';
@@ -59,6 +65,7 @@ export function AiSettingsDialog({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestAiConnectionResult | null>(null);
   const testAbortRef = useRef<AbortController | null>(null);
+  const lastPositiveMaxTokensRef = useRef<number>(2048);
   const httpOrigin = isHttpOrigin();
 
   // Sync draft when dialog opens
@@ -69,17 +76,55 @@ export function AiSettingsDialog({
       setTesting(false);
       return;
     }
+    const nextActive =
+      config.profiles.find((p) => p.id === config.activeProfileId) ?? config.profiles[0];
     setDraft(config);
     setShowKey(false);
     setTestResult(null);
+    setExtraBodyOpen(Boolean(nextActive?.extraBodyJson?.trim()));
   }, [open, config]);
 
   const activeProfile =
     draft.profiles.find((p) => p.id === draft.activeProfileId) ?? draft.profiles[0];
+
+  const [maxTokensInput, setMaxTokensInput] = useState<string>(String(activeProfile.maxTokens));
+  const [thinkingBudgetInput, setThinkingBudgetInput] = useState<string>(
+    activeProfile.thinkingBudget != null ? String(activeProfile.thinkingBudget) : '',
+  );
+  const [extraBodyOpen, setExtraBodyOpen] = useState<boolean>(
+    Boolean(activeProfile.extraBodyJson?.trim()),
+  );
+
+  useEffect(() => {
+    setMaxTokensInput(String(activeProfile.maxTokens));
+    if (activeProfile.maxTokens > 0) {
+      lastPositiveMaxTokensRef.current = activeProfile.maxTokens;
+    }
+  }, [activeProfile.id, activeProfile.maxTokens]);
+
+  useEffect(() => {
+    setThinkingBudgetInput(
+      activeProfile.thinkingBudget != null ? String(activeProfile.thinkingBudget) : '',
+    );
+  }, [activeProfile.id, activeProfile.thinkingBudget]);
+
+  useEffect(() => {
+    if (open) {
+      setExtraBodyOpen(Boolean(activeProfile.extraBodyJson?.trim()));
+    }
+  }, [open, activeProfile.id]);
+
   const baseUrlValidation = validateAiBaseUrl(activeProfile.baseUrl);
   const proxyUrlValidation = validateCorsProxyUrl(
     draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
   );
+  const extraBodyValidation = parseExtraBodyJson(activeProfile.extraBodyJson ?? '');
+
+  useEffect(() => {
+    if (!extraBodyValidation.ok) {
+      setExtraBodyOpen(true);
+    }
+  }, [extraBodyValidation.ok]);
 
   // Silently probe same-origin proxy ONLY on http(s): origins when dialog is open & proxy URL is valid
   useEffect(() => {
@@ -117,16 +162,106 @@ export function AiSettingsDialog({
   const applyPreset = (preset: AiPresetTemplate) => {
     const knownPresetNames = new Set([
       'OpenAI',
+      'SiliconFlow (硅基流动)',
       ...AI_PRESET_TEMPLATES.map((t) => t.label),
     ]);
     const shouldRename =
       !activeProfile.name.trim() || knownPresetNames.has(activeProfile.name.trim());
-    updateActiveProfile({
+    const patch: Partial<AiProfile> = {
       name: shouldRename ? preset.label : activeProfile.name,
       provider: preset.provider,
       baseUrl: preset.baseUrl,
       model: preset.defaultModel,
-    });
+    };
+    if (preset.defaultMaxTokens !== undefined) {
+      patch.maxTokens = preset.defaultMaxTokens;
+    }
+    if (preset.defaultThinkingMode !== undefined) {
+      patch.thinkingMode = preset.defaultThinkingMode;
+    }
+    if (preset.defaultThinkingBudget !== undefined) {
+      patch.thinkingBudget = preset.defaultThinkingBudget;
+    }
+    if (preset.defaultReasoningEffort !== undefined) {
+      patch.reasoningEffort = preset.defaultReasoningEffort;
+    }
+    updateActiveProfile(patch);
+  };
+
+  const handleToggleUnlimitedMaxTokens = () => {
+    if (activeProfile.maxTokens === -1) {
+      const restored = Math.min(65536, Math.max(128, lastPositiveMaxTokensRef.current || 2048));
+      updateActiveProfile({ maxTokens: restored });
+    } else {
+      lastPositiveMaxTokensRef.current = activeProfile.maxTokens;
+      updateActiveProfile({ maxTokens: -1 });
+    }
+  };
+
+  const handleMaxTokensChange = (raw: string) => {
+    setMaxTokensInput(raw);
+    const trimmed = raw.trim();
+    if (trimmed === '-1') {
+      updateActiveProfile({ maxTokens: -1 });
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (trimmed !== '' && Number.isFinite(parsed) && parsed >= 128) {
+      const clamped = Math.round(Math.min(65536, parsed));
+      lastPositiveMaxTokensRef.current = clamped;
+      updateActiveProfile({ maxTokens: clamped });
+    }
+  };
+
+  const handleMaxTokensBlur = () => {
+    const trimmed = maxTokensInput.trim();
+    if (trimmed === '-1') {
+      updateActiveProfile({ maxTokens: -1 });
+      setMaxTokensInput('-1');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!trimmed || !Number.isFinite(parsed) || parsed <= 0) {
+      const fallback = Math.min(65536, Math.max(128, lastPositiveMaxTokensRef.current || 2048));
+      updateActiveProfile({ maxTokens: fallback });
+      setMaxTokensInput(String(fallback));
+      return;
+    }
+    const clamped = Math.round(Math.min(65536, Math.max(128, parsed)));
+    lastPositiveMaxTokensRef.current = clamped;
+    updateActiveProfile({ maxTokens: clamped });
+    setMaxTokensInput(String(clamped));
+  };
+
+  const handleThinkingBudgetChange = (raw: string) => {
+    setThinkingBudgetInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      updateActiveProfile({ thinkingBudget: null });
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed >= 128) {
+      updateActiveProfile({ thinkingBudget: Math.round(Math.min(65536, parsed)) });
+    }
+  };
+
+  const handleThinkingBudgetBlur = () => {
+    const trimmed = thinkingBudgetInput.trim();
+    if (!trimmed) {
+      updateActiveProfile({ thinkingBudget: null });
+      setThinkingBudgetInput('');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      updateActiveProfile({ thinkingBudget: null });
+      setThinkingBudgetInput('');
+      return;
+    }
+    const clamped = Math.round(Math.min(65536, Math.max(128, parsed)));
+    updateActiveProfile({ thinkingBudget: clamped });
+    setThinkingBudgetInput(String(clamped));
   };
 
   const handleAddProfile = () => {
@@ -163,6 +298,10 @@ export function AiSettingsDialog({
       setTestResult({ ok: false, latencyMs: 0, message: baseUrlValidation.error });
       return;
     }
+    if (!extraBodyValidation.ok) {
+      setTestResult({ ok: false, latencyMs: 0, message: extraBodyValidation.error });
+      return;
+    }
     if (httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok) {
       setTestResult({ ok: false, latencyMs: 0, message: proxyUrlValidation.error });
       return;
@@ -191,6 +330,10 @@ export function AiSettingsDialog({
       setTestResult({ ok: false, latencyMs: 0, message: baseUrlValidation.error });
       return;
     }
+    if (!extraBodyValidation.ok) {
+      setTestResult({ ok: false, latencyMs: 0, message: extraBodyValidation.error });
+      return;
+    }
     if (httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok) {
       setTestResult({ ok: false, latencyMs: 0, message: proxyUrlValidation.error });
       return;
@@ -200,6 +343,7 @@ export function AiSettingsDialog({
   };
 
   const isOllama = isLocalOllamaProfile(activeProfile);
+  const isUnlimitedMaxTokens = activeProfile.maxTokens === -1;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -279,7 +423,7 @@ export function AiSettingsDialog({
           {/* 1-Click Provider Preset Templates */}
           <div className="space-y-1.5">
             <span className="text-xs font-semibold text-foreground">一键套用服务商模板</span>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
               {AI_PRESET_TEMPLATES.map((preset) => {
                 const isSelected =
                   activeProfile.provider === preset.provider &&
@@ -452,26 +596,58 @@ export function AiSettingsDialog({
               </div>
 
               <div className="space-y-1">
-                <label
-                  htmlFor="ai-profile-maxtokens"
-                  className="block text-xs font-medium text-foreground"
-                >
-                  最大回复 Token
-                </label>
+                <div className="flex items-center justify-between gap-1">
+                  <label
+                    htmlFor="ai-profile-maxtokens"
+                    className="block text-xs font-medium text-foreground"
+                  >
+                    最大回复 Token
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="ai-setting-maxtokens-unlimited"
+                    aria-pressed={isUnlimitedMaxTokens}
+                    onClick={handleToggleUnlimitedMaxTokens}
+                    className={cn(
+                      'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      isUnlimitedMaxTokens
+                        ? 'border-primary bg-primary-soft text-primary'
+                        : 'border-border bg-surface text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                    )}
+                  >
+                    <InfinityIcon className="h-2.5 w-2.5 shrink-0" />
+                    不限制 (-1)
+                  </button>
+                </div>
                 <input
                   id="ai-profile-maxtokens"
+                  data-testid="ai-setting-maxtokens"
                   type="number"
-                  min={128}
-                  max={32768}
-                  step={128}
-                  value={activeProfile.maxTokens}
-                  onChange={(e) =>
-                    updateActiveProfile({ maxTokens: Math.max(128, Number(e.target.value) || 2048) })
-                  }
-                  className="h-8 w-full rounded-md border border-border bg-surface px-2 font-mono text-xs text-foreground focus:border-primary focus:outline-none tabular-nums"
+                  min={-1}
+                  max={65536}
+                  step={1}
+                  value={maxTokensInput}
+                  onChange={(e) => handleMaxTokensChange(e.target.value)}
+                  onBlur={handleMaxTokensBlur}
+                  className={cn(
+                    'h-8 w-full rounded-md border bg-surface px-2 font-mono text-xs text-foreground focus:border-primary focus:outline-none tabular-nums',
+                    isUnlimitedMaxTokens ? 'border-primary/50 bg-primary-soft/20' : 'border-border',
+                  )}
                 />
               </div>
             </div>
+
+            {isUnlimitedMaxTokens && (
+              <div
+                data-testid="ai-setting-maxtokens-unlimited-hint"
+                className="sm:col-span-2 flex items-center gap-1.5 rounded-md border border-primary/25 bg-primary-soft/35 px-2.5 py-1.5 text-[11px] text-primary"
+              >
+                <InfinityIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  不限制（请求时省略 max_tokens，由模型按自身上限输出；Anthropic 自动兜底 8192+）
+                </span>
+              </div>
+            )}
 
             <div className="space-y-1 sm:col-span-2">
               <label
@@ -489,6 +665,197 @@ export function AiSettingsDialog({
                 className="w-full resize-y rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Thinking Mode & Reasoning Strength Controls */}
+          <div className="rounded-xl border border-border bg-surface p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <Brain className="h-4 w-4 text-primary" />
+                思考模式与推理强度
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="思考模式"
+                data-testid="ai-setting-thinking-mode"
+                className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-[11px]"
+              >
+                {(
+                  [
+                    ['default', '默认'],
+                    ['enabled', '开启思考'],
+                    ['disabled', '关闭思考'],
+                  ] as Array<[AiThinkingMode, string]>
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={activeProfile.thinkingMode === mode}
+                    data-testid={`ai-setting-thinking-mode-${mode}`}
+                    onClick={() => updateActiveProfile({ thinkingMode: mode })}
+                    className={cn(
+                      'rounded-md px-2.5 py-1 transition-colors cursor-pointer',
+                      activeProfile.thinkingMode === mode
+                        ? 'bg-surface font-medium text-primary shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {activeProfile.thinkingMode !== 'disabled' && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div
+                  className={cn(
+                    'space-y-1.5',
+                    activeProfile.provider !== 'openai-compatible' && 'sm:col-span-2',
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <label
+                      htmlFor="ai-profile-thinking-budget"
+                      className="text-xs font-medium text-foreground"
+                    >
+                      思考预算 (<code className="font-mono text-[11px]">thinking_budget</code>)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(
+                        [
+                          [null, '默认'],
+                          [1024, '低 1024'],
+                          [4096, '中 4096'],
+                          [16384, '高 16384'],
+                        ] as Array<[number | null, string]>
+                      ).map(([budgetVal, label]) => {
+                        const selected = activeProfile.thinkingBudget === budgetVal;
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            data-testid={
+                              budgetVal == null
+                                ? 'ai-setting-thinking-budget-default'
+                                : `ai-setting-thinking-budget-${budgetVal}`
+                            }
+                            onClick={() => updateActiveProfile({ thinkingBudget: budgetVal })}
+                            className={cn(
+                              'rounded-md border px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer',
+                              selected
+                                ? 'border-primary bg-primary-soft font-medium text-primary'
+                                : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <input
+                    id="ai-profile-thinking-budget"
+                    data-testid="ai-setting-thinking-budget"
+                    type="number"
+                    min={128}
+                    max={65536}
+                    step={128}
+                    value={thinkingBudgetInput}
+                    onChange={(e) => handleThinkingBudgetChange(e.target.value)}
+                    onBlur={handleThinkingBudgetBlur}
+                    placeholder="留空由模型决定（128–65536）"
+                    className="h-8 w-full rounded-md border border-border bg-surface-subtle/40 px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none tabular-nums"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    适配硅基流动 DeepSeek 1214 / V3.2、Gemini、Claude
+                  </p>
+                </div>
+
+                {activeProfile.provider === 'openai-compatible' && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="ai-profile-reasoning-effort"
+                      className="block text-xs font-medium text-foreground"
+                    >
+                      推理强度 (<code className="font-mono text-[11px]">reasoning_effort</code>)
+                    </label>
+                    <select
+                      id="ai-profile-reasoning-effort"
+                      data-testid="ai-setting-reasoning-effort"
+                      value={activeProfile.reasoningEffort}
+                      onChange={(e) =>
+                        updateActiveProfile({
+                          reasoningEffort: e.target.value as AiReasoningEffort,
+                        })
+                      }
+                      className="h-8 w-full rounded-md border border-border bg-surface-subtle/40 px-2.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+                    >
+                      <option value="">默认（不传）</option>
+                      <option value="minimal">minimal</option>
+                      <option value="low">low</option>
+                      <option value="medium">medium</option>
+                      <option value="high">high</option>
+                      <option value="max">max</option>
+                    </select>
+                    <p className="text-[11px] text-muted-foreground">
+                      适配 OpenAI o 系列 / GPT-5 与支持 reasoning_effort 的兼容网关
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Collapsible Advanced extra_body JSON */}
+            <details
+              open={extraBodyOpen}
+              onToggle={(e) => setExtraBodyOpen((e.currentTarget as HTMLDetailsElement).open)}
+              className="rounded-lg border border-border/80 bg-surface-subtle/35 px-3 py-2"
+            >
+              <summary
+                data-testid="ai-setting-extrabody-summary"
+                className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-muted-foreground hover:text-foreground select-none"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Code2 className="h-3.5 w-3.5 text-primary" />
+                  高级自定义请求参数 (<code className="font-mono text-[11px]">extra_body</code> JSON)
+                </span>
+                {activeProfile.extraBodyJson.trim() && (
+                  <Badge variant={extraBodyValidation.ok ? 'primary' : 'core'}>
+                    {extraBodyValidation.ok ? '已配置' : 'JSON 语法错误'}
+                  </Badge>
+                )}
+              </summary>
+              <div className="mt-2 space-y-1.5">
+                <textarea
+                  id="ai-profile-extrabody"
+                  data-testid="ai-setting-extrabody"
+                  rows={3}
+                  spellCheck={false}
+                  value={activeProfile.extraBodyJson}
+                  onChange={(e) => updateActiveProfile({ extraBodyJson: e.target.value })}
+                  placeholder='{"top_p": 0.9}'
+                  className={cn(
+                    'w-full resize-y rounded-md border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none',
+                    !extraBodyValidation.ok
+                      ? 'border-sem-core focus:border-sem-core'
+                      : 'border-border focus:border-primary',
+                  )}
+                />
+                {!extraBodyValidation.ok && (
+                  <p data-testid="ai-setting-extrabody-error" className="text-[11px] text-sem-core">
+                    {extraBodyValidation.error}
+                  </p>
+                )}
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  填写合法 JSON 对象后将浅合并进请求体（自动保护{' '}
+                  <code className="font-mono">messages</code> /{' '}
+                  <code className="font-mono">contents</code> /{' '}
+                  <code className="font-mono">stream</code> 字段不被意外覆盖）。
+                </p>
+              </div>
+            </details>
           </div>
 
           {/* Storage Mode & Privacy Guarantee */}
@@ -652,7 +1019,12 @@ export function AiSettingsDialog({
               >
                 取消
               </Button>
-              <Button type="submit" size="sm" data-testid="ai-save-settings-btn">
+              <Button
+                type="submit"
+                size="sm"
+                data-testid="ai-save-settings-btn"
+                disabled={!extraBodyValidation.ok}
+              >
                 保存配置
               </Button>
             </div>

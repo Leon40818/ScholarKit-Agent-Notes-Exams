@@ -116,6 +116,39 @@ export function AiTutorPanel() {
   const activeProfile = useMemo(() => getActiveAiProfile(config), [config]);
   const profileReady = useMemo(() => isProfileReady(activeProfile), [activeProfile]);
 
+  const activeParamPills = useMemo(() => {
+    const pills: Array<{ key: string; label: string; tone?: 'primary' | 'muted' }> = [];
+    if (activeProfile.maxTokens === -1) {
+      pills.push({ key: 'max-tokens', label: '不限 Token', tone: 'primary' });
+    }
+    if (activeProfile.thinkingMode === 'disabled') {
+      pills.push({ key: 'thinking', label: '思考关', tone: 'muted' });
+    } else if (activeProfile.thinkingMode === 'enabled') {
+      pills.push({
+        key: 'thinking',
+        label:
+          activeProfile.thinkingBudget != null
+            ? `思考 ${activeProfile.thinkingBudget}`
+            : '思考开',
+        tone: 'primary',
+      });
+    } else if (activeProfile.thinkingBudget != null) {
+      pills.push({
+        key: 'thinking',
+        label: `思考 ${activeProfile.thinkingBudget}`,
+        tone: 'primary',
+      });
+    }
+    if (activeProfile.provider === 'openai-compatible' && activeProfile.reasoningEffort) {
+      pills.push({
+        key: 'effort',
+        label: `effort: ${activeProfile.reasoningEffort}`,
+        tone: 'primary',
+      });
+    }
+    return pills;
+  }, [activeProfile]);
+
   // Reload AI config when updated externally
   useEffect(() => {
     const syncConfig = () => setConfig(loadAiConfig());
@@ -403,7 +436,7 @@ export function AiTutorPanel() {
     >
       {/* Compact Top Status Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/55 px-3.5 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span
             aria-hidden="true"
             className={cn(
@@ -421,6 +454,27 @@ export function AiTutorPanel() {
               {activeProfile.model}
             </span>
           </span>
+          {activeParamPills.length > 0 && (
+            <div
+              data-testid="ai-status-param-pills"
+              className="flex flex-wrap items-center gap-1"
+            >
+              {activeParamPills.map((pill) => (
+                <span
+                  key={pill.key}
+                  data-testid={`ai-status-pill-${pill.key}`}
+                  className={cn(
+                    'inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap',
+                    pill.tone === 'primary'
+                      ? 'border-primary/30 bg-primary-soft/65 text-primary'
+                      : 'border-border bg-surface text-muted-foreground',
+                  )}
+                >
+                  {pill.label}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">

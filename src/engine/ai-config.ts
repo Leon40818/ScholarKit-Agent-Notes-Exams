@@ -1,5 +1,7 @@
 export type AiProvider = 'openai-compatible' | 'gemini' | 'anthropic';
 export type AiStorageMode = 'local' | 'session';
+export type AiThinkingMode = 'default' | 'enabled' | 'disabled';
+export type AiReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high' | 'max';
 
 export interface AiProfile {
   id: string;
@@ -9,7 +11,12 @@ export interface AiProfile {
   apiKey: string;
   model: string;
   temperature: number;
+  /** `-1` means unlimited (omit parameter from request); otherwise integer in [128, 65536]. */
   maxTokens: number;
+  thinkingMode: AiThinkingMode;
+  thinkingBudget: number | null;
+  reasoningEffort: AiReasoningEffort;
+  extraBodyJson: string;
   systemAddon: string;
 }
 
@@ -31,6 +38,10 @@ export interface AiPresetTemplate {
   baseUrl: string;
   defaultModel: string;
   allowsEmptyKey?: boolean;
+  defaultMaxTokens?: number;
+  defaultThinkingMode?: AiThinkingMode;
+  defaultThinkingBudget?: number | null;
+  defaultReasoningEffort?: AiReasoningEffort;
 }
 
 export const AI_CONFIG_STORAGE_KEY = 'scholarkit:ai-config:v1';
@@ -68,12 +79,24 @@ export const AI_PRESET_TEMPLATES: AiPresetTemplate[] = [
   },
   {
     key: 'siliconflow',
-    label: 'SiliconFlow (硅基流动)',
+    label: 'SiliconFlow 国内站',
     badge: 'OpenAI 兼容',
     description: '国内低延迟 Qwen / DeepSeek 托管',
     provider: 'openai-compatible',
     baseUrl: 'https://api.siliconflow.cn/v1',
-    defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
+    defaultModel: 'deepseek-ai/DeepSeek-V3.2',
+  },
+  {
+    key: 'siliconflow-intl',
+    label: 'SiliconFlow 国际站',
+    badge: 'OpenAI 兼容',
+    description: '国际站低延迟，适配 DeepSeek 1214 / V3.2 混合思考调节',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.siliconflow.com/v1',
+    defaultModel: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    defaultMaxTokens: -1,
+    defaultThinkingMode: 'enabled',
+    defaultThinkingBudget: 4096,
   },
   {
     key: 'ollama',
@@ -133,7 +156,11 @@ export function createProfileFromPreset(
     apiKey: '',
     model: preset.defaultModel,
     temperature: 0.4,
-    maxTokens: 2048,
+    maxTokens: preset.defaultMaxTokens ?? 2048,
+    thinkingMode: preset.defaultThinkingMode ?? 'default',
+    thinkingBudget: preset.defaultThinkingBudget ?? null,
+    reasoningEffort: preset.defaultReasoningEffort ?? '',
+    extraBodyJson: '',
     systemAddon: '',
     ...overrides,
   };
@@ -149,6 +176,10 @@ export function createDefaultAiConfig(): AiConfigState {
     model: 'gpt-4o-mini',
     temperature: 0.4,
     maxTokens: 2048,
+    thinkingMode: 'default',
+    thinkingBudget: null,
+    reasoningEffort: '',
+    extraBodyJson: '',
     systemAddon: '',
   };
   return {
@@ -159,6 +190,41 @@ export function createDefaultAiConfig(): AiConfigState {
     corsProxyUrl: DEFAULT_CORS_PROXY_URL,
     enableNoteRag: true,
   };
+}
+
+export type ExtraBodyParseResult =
+  | { ok: true; value: Record<string, unknown> | null }
+  | { ok: false; error: string };
+
+/**
+ * Parses an optional user-supplied `extra_body` JSON string.
+ * Empty/whitespace returns `{ ok: true, value: null }`.
+ * Non-empty values must be a plain JSON object (never arrays or primitives).
+ */
+export function parseExtraBodyJson(raw: string): ExtraBodyParseResult {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) {
+    return { ok: true, value: null };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      error: detail
+        ? `extra_body JSON 语法无效：${detail}`
+        : 'extra_body JSON 语法无效，请检查引号、逗号或大括号格式',
+    };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      error: 'extra_body 必须是 JSON 对象（例如 {"top_p": 0.9}），不能是数组或基础类型',
+    };
+  }
+  return { ok: true, value: parsed as Record<string, unknown> };
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -174,7 +240,46 @@ function normalizeProvider(raw: unknown): AiProvider {
   return 'openai-compatible';
 }
 
-function normalizeProfile(raw: Partial<AiProfile>, fallbackIndex: number): AiProfile {
+function normalizeMaxTokens(raw: unknown): number {
+  if (raw === null || raw === undefined || raw === '') return 2048;
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num)) return 2048;
+  if (num === -1) return -1;
+  if (num <= 0) return 2048;
+  return Math.round(Math.min(65536, Math.max(128, num)));
+}
+
+function normalizeThinkingMode(raw: unknown): AiThinkingMode {
+  if (raw === 'default' || raw === 'enabled' || raw === 'disabled') {
+    return raw;
+  }
+  return 'default';
+}
+
+function normalizeThinkingBudget(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(Math.min(65536, Math.max(128, num)));
+}
+
+const VALID_REASONING_EFFORTS = new Set<AiReasoningEffort>([
+  '',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'max',
+]);
+
+function normalizeReasoningEffort(raw: unknown): AiReasoningEffort {
+  if (typeof raw === 'string' && VALID_REASONING_EFFORTS.has(raw as AiReasoningEffort)) {
+    return raw as AiReasoningEffort;
+  }
+  return '';
+}
+
+export function normalizeProfile(raw: Partial<AiProfile>, fallbackIndex: number): AiProfile {
   const provider = normalizeProvider(raw.provider);
   const defaultBase =
     provider === 'gemini'
@@ -203,12 +308,16 @@ function normalizeProfile(raw: Partial<AiProfile>, fallbackIndex: number): AiPro
     apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : defaultModel,
     temperature: clampNumber(raw.temperature, 0, 2, 0.4),
-    maxTokens: Math.round(clampNumber(raw.maxTokens, 128, 32768, 2048)),
+    maxTokens: normalizeMaxTokens(raw.maxTokens),
+    thinkingMode: normalizeThinkingMode(raw.thinkingMode),
+    thinkingBudget: normalizeThinkingBudget(raw.thinkingBudget),
+    reasoningEffort: normalizeReasoningEffort(raw.reasoningEffort),
+    extraBodyJson: typeof raw.extraBodyJson === 'string' ? raw.extraBodyJson : '',
     systemAddon: typeof raw.systemAddon === 'string' ? raw.systemAddon : '',
   };
 }
 
-function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): AiConfigState {
+export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): AiConfigState {
   const defaults = createDefaultAiConfig();
   if (!raw || typeof raw !== 'object') return defaults;
   const obj = raw as Record<string, unknown>;
