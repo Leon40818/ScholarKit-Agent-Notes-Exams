@@ -197,12 +197,21 @@ export function FlashcardSession() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!currentCard) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const activeEl = document.activeElement as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (
-        target?.closest('[data-testid="context-drawer"]') ||
-        activeEl?.closest('[data-testid="context-drawer"]')
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        target?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]') ||
+        activeEl?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]')
       ) {
         return;
       }

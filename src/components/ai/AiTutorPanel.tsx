@@ -26,7 +26,7 @@ import {
   saveAiConfig,
   type AiConfigState,
 } from '@/engine/ai-config';
-import { streamAiChat, type AiChatMessage } from '@/engine/ai-client';
+import { AiClientError, streamAiChat, type AiChatMessage } from '@/engine/ai-client';
 import { buildAiRagContext, type CitedConcept } from '@/engine/ai-rag';
 import { useStudy, type AiContextSeed } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
@@ -97,8 +97,21 @@ export function AiTutorPanel() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const userScrolledUpRef = useRef(false);
   const lastHandledNonceRef = useRef<number | null>(null);
-  const turnsRef = useRef<TutorTurn[]>(turns);
-  turnsRef.current = turns;
+  const activeCourseIdRef = useRef<string>(courseId);
+  activeCourseIdRef.current = courseId;
+
+  // Scoped updater: writes exclusively to the owning course's store, preventing cross-course bleed
+  const updateTurnsForCourse = useCallback(
+    (targetCourseId: string, updater: (prev: TutorTurn[]) => TutorTurn[]) => {
+      const current = SESSION_CHAT_STORE.get(targetCourseId) ?? [];
+      const next = updater(current);
+      SESSION_CHAT_STORE.set(targetCourseId, next);
+      if (activeCourseIdRef.current === targetCourseId) {
+        setTurns(next);
+      }
+    },
+    [],
+  );
 
   const activeProfile = useMemo(() => getActiveAiProfile(config), [config]);
   const profileReady = useMemo(() => isProfileReady(activeProfile), [activeProfile]);
@@ -114,18 +127,16 @@ export function AiTutorPanel() {
     };
   }, []);
 
-  // Switch active course conversation cleanly
+  // Switch active course conversation cleanly (never leaking prior course turns or composer draft)
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     setIsStreaming(false);
+    setInput('');
+    userScrolledUpRef.current = false;
+    lastHandledNonceRef.current = null;
     setTurns(SESSION_CHAT_STORE.get(courseId) ?? []);
   }, [courseId]);
-
-  // Mirror turns to in-memory session map
-  useEffect(() => {
-    SESSION_CHAT_STORE.set(courseId, turns);
-  }, [courseId, turns]);
 
   // Auto-scroll conversation list when streaming unless user scrolled up
   useEffect(() => {
@@ -160,8 +171,8 @@ export function AiTutorPanel() {
 
   const handleClearChat = () => {
     handleStopStreaming();
-    setTurns([]);
     SESSION_CHAT_STORE.set(courseId, []);
+    setTurns([]);
     showToast('已清空当前课程对话');
   };
 
@@ -212,7 +223,8 @@ export function AiTutorPanel() {
         ? `${rag.systemPrompt}\n\n## 当前课程参考笔记与焦点语境\n${rag.contextMessage}`
         : rag.systemPrompt;
 
-      const historyMessages: AiChatMessage[] = turnsRef.current
+      const requestCourseId = activeCourse.meta.id;
+      const historyMessages: AiChatMessage[] = (SESSION_CHAT_STORE.get(requestCourseId) ?? [])
         .filter((t) => !t.error && t.content.trim().length > 0)
         .slice(-8)
         .map((t) => ({ role: t.role, content: t.content }));
@@ -247,7 +259,7 @@ export function AiTutorPanel() {
 
       userScrolledUpRef.current = false;
       setInput('');
-      setTurns((prev) => [...prev, userTurn, assistantTurn]);
+      updateTurnsForCourse(requestCourseId, (prev) => [...prev, userTurn, assistantTurn]);
       setIsStreaming(true);
 
       const controller = new AbortController();
@@ -262,14 +274,14 @@ export function AiTutorPanel() {
           messages: [...historyMessages, { role: 'user', content: trimmed }],
           signal: controller.signal,
           onToken: (delta) => {
-            setTurns((prev) =>
+            updateTurnsForCourse(requestCourseId, (prev) =>
               prev.map((t) =>
                 t.id === assistantTurnId ? { ...t, content: t.content + delta } : t,
               ),
             );
           },
           onReasoningToken: (delta) => {
-            setTurns((prev) =>
+            updateTurnsForCourse(requestCourseId, (prev) =>
               prev.map((t) =>
                 t.id === assistantTurnId
                   ? { ...t, reasoning: (t.reasoning ?? '') + delta }
@@ -279,7 +291,7 @@ export function AiTutorPanel() {
           },
         });
 
-        setTurns((prev) =>
+        updateTurnsForCourse(requestCourseId, (prev) =>
           prev.map((t) =>
             t.id === assistantTurnId
               ? {
@@ -287,7 +299,11 @@ export function AiTutorPanel() {
                   content:
                     result.content ||
                     t.content ||
-                    (result.reasoning ? '（仅返回思考过程，未生成最终回答）' : '（未收到模型文本回复）'),
+                    (controller.signal.aborted
+                      ? '（已停止生成）'
+                      : result.reasoning
+                        ? '（仅返回思考过程，未生成最终回答）'
+                        : '（未收到模型文本回复）'),
                   reasoning: result.reasoning || t.reasoning,
                   streaming: false,
                 }
@@ -295,23 +311,33 @@ export function AiTutorPanel() {
           ),
         );
       } catch (err) {
+        const isUserAbort =
+          controller.signal.aborted || (err instanceof AiClientError && err.isAbort);
         const errMsg = err instanceof Error ? err.message : String(err);
-        setTurns((prev) =>
+        updateTurnsForCourse(requestCourseId, (prev) =>
           prev.map((t) =>
             t.id === assistantTurnId
-              ? {
-                  ...t,
-                  streaming: false,
-                  error: errMsg,
-                }
+              ? isUserAbort
+                ? {
+                    ...t,
+                    content: t.content || '（已停止生成）',
+                    streaming: false,
+                  }
+                : {
+                    ...t,
+                    streaming: false,
+                    error: errMsg,
+                  }
               : t,
           ),
         );
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
+          if (activeCourseIdRef.current === requestCourseId) {
+            setIsStreaming(false);
+          }
         }
-        setIsStreaming(false);
       }
     },
     [
@@ -322,6 +348,7 @@ export function AiTutorPanel() {
       getExamDraft,
       examAttempts,
       showToast,
+      updateTurnsForCourse,
     ],
   );
 

@@ -784,17 +784,22 @@ export function StudyProvider({
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
+      const hasModalDialog = Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"]'),
+      );
+      const inDrawer = Boolean(target?.closest('[data-testid="context-drawer"]'));
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((prev) => !prev);
         return;
       }
-      if (!isTyping && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!isTyping && !hasModalDialog && !inDrawer && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setCommandOpen(true);
         return;
       }
-      if (!isTyping && e.altKey && e.key.toLowerCase() === 'c') {
+      if (!isTyping && !hasModalDialog && e.altKey && e.key.toLowerCase() === 'c') {
         e.preventDefault();
         setPrefs((p) => {
           const next = !p.clozeEnabled;
@@ -1521,6 +1526,8 @@ export function StudyProvider({
       closeMediaInspector({ preserveScroll: false });
       closeRightPanel();
       clearAiContextSeed();
+      setMasteryFilterState('all');
+      setCramPriorityFilter('all');
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });
     },

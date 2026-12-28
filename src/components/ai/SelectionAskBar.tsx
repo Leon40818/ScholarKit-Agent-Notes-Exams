@@ -12,7 +12,7 @@ interface FloatingSelectionState {
   sourceLabel?: string;
 }
 
-const BAR_ESTIMATED_WIDTH = 312;
+const BAR_ESTIMATED_WIDTH = 336;
 const BAR_ESTIMATED_HEIGHT = 38;
 const VIEWPORT_MARGIN = 12;
 
@@ -39,6 +39,7 @@ export function SelectionAskBar() {
   const [selectionState, setSelectionState] = useState<FloatingSelectionState | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<number | null>(null);
+  const isPointerSelectingRef = useRef(false);
 
   const dismiss = useCallback(() => {
     if (debounceRef.current !== null) {
@@ -47,6 +48,11 @@ export function SelectionAskBar() {
     }
     setSelectionState(null);
   }, []);
+
+  // Clear floating selection bar cleanly on course switch
+  useEffect(() => {
+    dismiss();
+  }, [activeCourse.meta.id, dismiss]);
 
   const evaluateSelection = useCallback(() => {
     const sel = window.getSelection();
@@ -161,46 +167,54 @@ export function SelectionAskBar() {
 
   useEffect(() => {
     const scheduleEvaluate = () => {
+      // Never pop up while the user is actively dragging a pointer selection
+      if (isPointerSelectingRef.current) return;
       if (debounceRef.current !== null) {
         window.clearTimeout(debounceRef.current);
       }
       debounceRef.current = window.setTimeout(() => {
         debounceRef.current = null;
-        evaluateSelection();
+        if (!isPointerSelectingRef.current) {
+          evaluateSelection();
+        }
       }, 65);
     };
 
-    const onMouseUp = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (barRef.current?.contains(e.target as Node)) return;
-      window.requestAnimationFrame(evaluateSelection);
+      isPointerSelectingRef.current = true;
+      dismiss();
+    };
+
+    const onPointerFinish = (e: Event) => {
+      const wasSelecting = isPointerSelectingRef.current;
+      isPointerSelectingRef.current = false;
+      if (e.target && barRef.current?.contains(e.target as Node)) return;
+      if (wasSelecting || e.type === 'mouseup') {
+        window.requestAnimationFrame(evaluateSelection);
+      }
+    };
+
+    const onPointerCancelOrBlur = () => {
+      isPointerSelectingRef.current = false;
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        dismiss();
-        return;
-      }
+      if (e.key === 'Escape') return;
       if (e.shiftKey || e.key.startsWith('Arrow')) {
         scheduleEvaluate();
       }
     };
 
-    const onPointerDown = (e: PointerEvent) => {
-      if (barRef.current?.contains(e.target as Node)) return;
-      dismiss();
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismiss();
-    };
-
     const onScrollOrResize = () => dismiss();
 
-    document.addEventListener('mouseup', onMouseUp);
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerFinish);
+    document.addEventListener('mouseup', onPointerFinish);
+    window.addEventListener('pointercancel', onPointerCancelOrBlur);
+    window.addEventListener('blur', onPointerCancelOrBlur);
     document.addEventListener('keyup', onKeyUp);
     document.addEventListener('selectionchange', scheduleEvaluate);
-    document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('scroll', onScrollOrResize, { passive: true, capture: true });
     window.addEventListener('resize', onScrollOrResize, { passive: true });
 
@@ -208,15 +222,31 @@ export function SelectionAskBar() {
       if (debounceRef.current !== null) {
         window.clearTimeout(debounceRef.current);
       }
-      document.removeEventListener('mouseup', onMouseUp);
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerFinish);
+      document.removeEventListener('mouseup', onPointerFinish);
+      window.removeEventListener('pointercancel', onPointerCancelOrBlur);
+      window.removeEventListener('blur', onPointerCancelOrBlur);
       document.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('selectionchange', scheduleEvaluate);
-      document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
   }, [evaluateSelection, dismiss]);
+
+  // Capture-phase Esc closes ONLY SelectionAskBar without closing ContextDrawer underneath
+  useEffect(() => {
+    if (!selectionState) return;
+    const onEscapeCapture = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss();
+    };
+    window.addEventListener('keydown', onEscapeCapture, true);
+    return () => window.removeEventListener('keydown', onEscapeCapture, true);
+  }, [selectionState, dismiss]);
 
   if (!selectionState) return null;
 
@@ -246,7 +276,7 @@ export function SelectionAskBar() {
         // Prevent losing selection before click handler fires
         e.preventDefault();
       }}
-      className="no-print fixed z-50 inline-flex items-center gap-0.5 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md"
+      className="no-print fixed z-50 inline-flex items-center gap-0.5 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md dark:bg-surface-subtle/98 dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
     >
       <button
         type="button"
@@ -267,7 +297,7 @@ export function SelectionAskBar() {
             true,
           )
         }
-        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
         <BookOpen className="h-3 w-3 shrink-0" />
         通俗解释
@@ -282,7 +312,7 @@ export function SelectionAskBar() {
             true,
           )
         }
-        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
         <Scale className="h-3 w-3 shrink-0" />
         易错对比
@@ -297,7 +327,7 @@ export function SelectionAskBar() {
             true,
           )
         }
-        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
         <HelpCircle className="h-3 w-3 shrink-0" />
         出 1 道题

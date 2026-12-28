@@ -109,6 +109,16 @@ export function CollectionsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.view, route.view === 'collections' ? route.collectionId : undefined]);
 
+  // Reset local selection, filters & inline forms cleanly whenever active course changes
+  useEffect(() => {
+    setSelectedId(ALL_COLLECTED_VIEW_ID);
+    setGroupFilter('all');
+    setCreateOpen(false);
+    setCreateName('');
+    setEditingId(null);
+    setConfirmDeleteId(null);
+  }, [activeCourse.meta.id]);
+
   // Reset if selected custom collection was removed or course switched
   useEffect(() => {
     if (
@@ -342,6 +352,14 @@ export function CollectionsView() {
               type="text"
               value={createName}
               onChange={(e) => setCreateName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.nativeEvent.stopPropagation();
+                  setCreateOpen(false);
+                }
+              }}
               placeholder="例如：期中必考大题、SQL 易错点、规范化推导..."
               maxLength={36}
               autoFocus
@@ -365,7 +383,9 @@ export function CollectionsView() {
                       : 'opacity-70 hover:opacity-100',
                   )}
                 >
-                  {createAccent === opt.key && <Check className="h-2.5 w-2.5 text-white" />}
+                  {createAccent === opt.key && (
+                    <Check className="h-2.5 w-2.5 text-white dark:text-background" />
+                  )}
                 </button>
               ))}
             </div>
@@ -477,6 +497,14 @@ export function CollectionsView() {
                   type="text"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.nativeEvent.stopPropagation();
+                      setEditingId(null);
+                    }
+                  }}
                   maxLength={36}
                   autoFocus
                   className="h-7 w-48 rounded-md border border-primary bg-background px-2.5 text-xs text-foreground focus:outline-none"

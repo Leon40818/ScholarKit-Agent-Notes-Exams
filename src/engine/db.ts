@@ -531,7 +531,12 @@ export async function replaceAllProgress(snapshot: ProgressSnapshot): Promise<vo
   );
   const nextDrafts = snapshot.examDrafts ?? [];
   const nextPositions = snapshot.readingPositions ?? [];
-  const nextCollections = (snapshot.collections ?? []).map(normalizeCollectionRecord);
+  const nextCollections = (snapshot.collections ?? [])
+    .filter(
+      (c): c is ConceptCollectionRecord =>
+        Boolean(c && typeof c === 'object' && typeof c.id === 'string' && typeof c.courseId === 'string'),
+    )
+    .map(normalizeCollectionRecord);
   const normalizedSnapshot: ProgressSnapshot = {
     ...snapshot,
     conceptProgress: normalizedConceptProgress,

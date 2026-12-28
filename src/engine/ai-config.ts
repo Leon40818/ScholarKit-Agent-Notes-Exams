@@ -372,24 +372,108 @@ export function clearAllAiConfigStorage(): void {
 }
 
 export function deriveProxyHealthUrl(proxyUrl: string): string {
-  const trimmed = (proxyUrl || DEFAULT_CORS_PROXY_URL).trim().replace(/\/+$/, '');
-  if (!trimmed) return DEFAULT_CORS_PROXY_HEALTH_URL;
+  const checked = validateCorsProxyUrl(proxyUrl || DEFAULT_CORS_PROXY_URL);
+  if (!checked.ok) return '';
+  const trimmed = checked.url.replace(/\/+$/, '');
   if (trimmed.endsWith('/health')) return trimmed;
   return `${trimmed}/health`;
 }
 
+export type UrlValidationResult =
+  | { ok: true; url: string }
+  | { ok: false; error: string };
+
+/**
+ * Validates that an upstream AI API base URL uses strictly `http:` or `https:`.
+ */
+export function validateAiBaseUrl(raw: string): UrlValidationResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: '请填写有效的 API Base URL（以 https:// 或 http:// 开头）' };
+  }
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return { ok: false, error: 'Base URL 包含非法控制字符' };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return {
+        ok: false,
+        error: `不支持的 Base URL 协议 (${parsed.protocol})，仅允许 https:// 或 http://`,
+      };
+    }
+    return { ok: true, url: trimmed.replace(/\/+$/, '') };
+  } catch {
+    return { ok: false, error: 'Base URL 格式无效，请填写完整的 https:// 或 http:// 地址' };
+  }
+}
+
+/**
+ * Validates CORS proxy URL strictly:
+ * - Allows same-origin relative `/api/...` paths (rejecting protocol-relative `//...`,
+ *   backslashes, control chars, or `..` path traversal)
+ * - Allows explicit `https://...` URLs
+ * - Rejects plaintext `http://`, `javascript:`, `data:`, etc. so API keys are never sent insecurely
+ */
+export function validateCorsProxyUrl(raw: string): UrlValidationResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, url: DEFAULT_CORS_PROXY_URL };
+  }
+  if (/[\u0000-\u001F\u007F\\]/.test(trimmed)) {
+    return { ok: false, error: '代理地址包含非法字符，仅允许 https:// 或站内 /api/... 路径' };
+  }
+
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) {
+      return { ok: false, error: '不允许协议相对路径 (//...)，请填写 /api/... 或 https://...' };
+    }
+    try {
+      const dummyOrigin = 'https://same-origin.invalid';
+      const parsed = new URL(trimmed, dummyOrigin);
+      if (parsed.origin !== dummyOrigin) {
+        return { ok: false, error: '相对代理路径必须为同源 /api/... 路径' };
+      }
+      if (parsed.pathname !== '/api' && !parsed.pathname.startsWith('/api/')) {
+        return { ok: false, error: '站内代理路径必须以 /api/ 开头（例如 /api/ai-proxy）' };
+      }
+      return { ok: true, url: `${parsed.pathname}${parsed.search}` };
+    } catch {
+      return { ok: false, error: '代理路径格式无效，请填写 /api/... 或 https://...' };
+    }
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return {
+        ok: false,
+        error: '远程代理必须使用 https:// 加密协议，或填写同源相对路径 /api/...',
+      };
+    }
+    return { ok: true, url: trimmed };
+  } catch {
+    return {
+      ok: false,
+      error: '代理地址格式无效，仅允许 https://... 或相对路径 /api/...',
+    };
+  }
+}
+
 /**
  * Silently probes whether the hosting origin exposes a same-origin CORS proxy.
- * STRICTLY skips any network request on `file:` protocol!
+ * STRICTLY skips any network request on `file:` protocol or invalid proxy URLs!
  */
 export async function probeSameOriginProxy(
   url: string = DEFAULT_CORS_PROXY_HEALTH_URL,
 ): Promise<boolean> {
   if (!isHttpOrigin()) return false;
+  const checked = validateCorsProxyUrl(url);
+  if (!checked.ok) return false;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 2500);
   try {
-    const res = await fetch(url, {
+    const res = await fetch(checked.url, {
       method: 'GET',
       cache: 'no-store',
       signal: controller.signal,

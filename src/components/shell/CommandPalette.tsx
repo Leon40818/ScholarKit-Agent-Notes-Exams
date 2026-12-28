@@ -78,7 +78,7 @@ export function CommandPalette() {
 
   const results = useMemo(() => {
     const base = query.trim()
-      ? searchEngine.search(query, 40)
+      ? searchEngine.search(query, 40, activeCourse.meta.id)
       : activeCourse.searchDocs;
 
     return base
@@ -106,6 +106,7 @@ export function CommandPalette() {
     kindFilter,
     statusFilter,
     searchEngine,
+    activeCourse.meta.id,
     activeCourse.searchDocs,
     activeCourse.concepts,
     matchesMasteryFilter,

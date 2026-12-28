@@ -373,11 +373,11 @@ export function ExamWorkbench({
           target.tagName === 'SELECT' ||
           target.isContentEditable ||
           target.getAttribute('role') === 'separator');
-      const inDrawer = Boolean(
-        target?.closest('[data-testid="context-drawer"]') ||
-          activeEl?.closest('[data-testid="context-drawer"]'),
+      const inOverlay = Boolean(
+        target?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]') ||
+          activeEl?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]'),
       );
-      if (isTyping || inDrawer || confirmSubmitOpen || scratchpadOpen) return;
+      if (isTyping || inOverlay || confirmSubmitOpen || scratchpadOpen) return;
 
       const hasModalDialog = Boolean(
         document.querySelector('[role="dialog"], [role="alertdialog"]'),

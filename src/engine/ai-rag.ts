@@ -399,7 +399,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     const combinedQuery = queryPieces.join(' ').slice(0, 260).trim();
 
     if (combinedQuery) {
-      const hits = searchEngine.search(combinedQuery, 8);
+      const hits = searchEngine.search(combinedQuery, 10, course.meta.id);
       const ragConcepts: CompiledConceptBlock[] = [];
       const ragTerms: GlossaryEntry[] = [];
       const seenTermIds = new Set<string>();

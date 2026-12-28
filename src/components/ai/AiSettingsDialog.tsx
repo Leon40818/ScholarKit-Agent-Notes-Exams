@@ -21,6 +21,8 @@ import {
   isHttpOrigin,
   isLocalOllamaProfile,
   probeSameOriginProxy,
+  validateAiBaseUrl,
+  validateCorsProxyUrl,
   type AiConfigState,
   type AiPresetTemplate,
   type AiProfile,
@@ -72,28 +74,35 @@ export function AiSettingsDialog({
     setTestResult(null);
   }, [open, config]);
 
-  // Silently probe same-origin proxy ONLY on http(s): origins when dialog is open
+  const activeProfile =
+    draft.profiles.find((p) => p.id === draft.activeProfileId) ?? draft.profiles[0];
+  const baseUrlValidation = validateAiBaseUrl(activeProfile.baseUrl);
+  const proxyUrlValidation = validateCorsProxyUrl(
+    draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+  );
+
+  // Silently probe same-origin proxy ONLY on http(s): origins when dialog is open & proxy URL is valid
   useEffect(() => {
     if (!open) return;
-    if (!httpOrigin) {
+    if (!httpOrigin || !proxyUrlValidation.ok) {
       setProxyHealth('unavailable');
       return;
     }
     let cancelled = false;
     setProxyHealth('probing');
-    const healthUrl = deriveProxyHealthUrl(draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL);
-    void probeSameOriginProxy(healthUrl).then((ok) => {
-      if (!cancelled) {
-        setProxyHealth(ok ? 'available' : 'unavailable');
-      }
-    });
+    const healthUrl = deriveProxyHealthUrl(proxyUrlValidation.url);
+    const debounce = window.setTimeout(() => {
+      void probeSameOriginProxy(healthUrl).then((ok) => {
+        if (!cancelled) {
+          setProxyHealth(ok ? 'available' : 'unavailable');
+        }
+      });
+    }, 260);
     return () => {
       cancelled = true;
+      window.clearTimeout(debounce);
     };
-  }, [open, httpOrigin, draft.corsProxyUrl]);
-
-  const activeProfile =
-    draft.profiles.find((p) => p.id === draft.activeProfileId) ?? draft.profiles[0];
+  }, [open, httpOrigin, proxyUrlValidation.ok, proxyUrlValidation.ok ? proxyUrlValidation.url : '']);
 
   const updateActiveProfile = (patch: Partial<AiProfile>) => {
     setTestResult(null);
@@ -150,6 +159,14 @@ export function AiSettingsDialog({
       testAbortRef.current?.abort();
       return;
     }
+    if (!baseUrlValidation.ok) {
+      setTestResult({ ok: false, latencyMs: 0, message: baseUrlValidation.error });
+      return;
+    }
+    if (httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok) {
+      setTestResult({ ok: false, latencyMs: 0, message: proxyUrlValidation.error });
+      return;
+    }
     const controller = new AbortController();
     testAbortRef.current = controller;
     setTesting(true);
@@ -158,7 +175,7 @@ export function AiSettingsDialog({
       const res = await testAiConnection({
         profile: activeProfile,
         useCorsProxy: httpOrigin && draft.useCorsProxy,
-        corsProxyUrl: draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+        corsProxyUrl: proxyUrlValidation.ok ? proxyUrlValidation.url : DEFAULT_CORS_PROXY_URL,
         signal: controller.signal,
       });
       setTestResult(res);
@@ -170,6 +187,14 @@ export function AiSettingsDialog({
 
   const handleSaveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!baseUrlValidation.ok) {
+      setTestResult({ ok: false, latencyMs: 0, message: baseUrlValidation.error });
+      return;
+    }
+    if (httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok) {
+      setTestResult({ ok: false, latencyMs: 0, message: proxyUrlValidation.error });
+      return;
+    }
     onSave(draft);
     onOpenChange(false);
   };
@@ -336,8 +361,16 @@ export function AiSettingsDialog({
                 value={activeProfile.baseUrl}
                 onChange={(e) => updateActiveProfile({ baseUrl: e.target.value })}
                 placeholder="https://api.openai.com/v1"
-                className="h-8 w-full rounded-md border border-border bg-surface px-2.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+                className={cn(
+                  'h-8 w-full rounded-md border bg-surface px-2.5 font-mono text-xs text-foreground focus:outline-none',
+                  !baseUrlValidation.ok && activeProfile.baseUrl.trim()
+                    ? 'border-sem-core focus:border-sem-core'
+                    : 'border-border focus:border-primary',
+                )}
               />
+              {!baseUrlValidation.ok && activeProfile.baseUrl.trim() && (
+                <p className="text-[11px] text-sem-core">{baseUrlValidation.error}</p>
+              )}
             </div>
 
             <div className="space-y-1 sm:col-span-2">
@@ -548,12 +581,21 @@ export function AiSettingsDialog({
                   id="ai-cors-proxy-url"
                   type="text"
                   value={draft.corsProxyUrl}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, corsProxyUrl: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    setTestResult(null);
+                    setDraft((prev) => ({ ...prev, corsProxyUrl: e.target.value }));
+                  }}
                   placeholder={DEFAULT_CORS_PROXY_URL}
-                  className="h-8 w-full rounded-md border border-border bg-surface-subtle px-2.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+                  className={cn(
+                    'h-8 w-full rounded-md border bg-surface-subtle px-2.5 font-mono text-xs text-foreground focus:outline-none',
+                    !proxyUrlValidation.ok
+                      ? 'border-sem-core focus:border-sem-core'
+                      : 'border-border focus:border-primary',
+                  )}
                 />
+                {!proxyUrlValidation.ok && (
+                  <p className="text-[11px] text-sem-core">{proxyUrlValidation.error}</p>
+                )}
               </div>
             )}
 

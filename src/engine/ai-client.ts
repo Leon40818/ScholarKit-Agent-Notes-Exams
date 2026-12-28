@@ -1,6 +1,8 @@
 import {
   DEFAULT_CORS_PROXY_URL,
   isHttpOrigin,
+  validateAiBaseUrl,
+  validateCorsProxyUrl,
   type AiProfile,
 } from './ai-config';
 
@@ -50,8 +52,18 @@ export class AiClientError extends Error {
   }
 }
 
-function trimTrailingSlashes(url: string): string {
-  return url.trim().replace(/\/+$/, '');
+function redactSecrets(text: string, apiKey?: string): string {
+  let out = text;
+  const trimmedKey = apiKey?.trim();
+  if (trimmedKey && trimmedKey.length >= 6) {
+    out = out.split(trimmedKey).join('[REDACTED]');
+  }
+  out = out
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
+    .replace(/\bsk-(?:proj-|ant-[A-Za-z0-9]+-|or-v1-)?[A-Za-z0-9]{16,}/g, '[REDACTED]')
+    .replace(/\bAIza[0-9A-Za-z_-]{16,}/g, '[REDACTED]')
+    .replace(/([?&]key=)[^&\s"'<>]+/gi, '$1[REDACTED]');
+  return out;
 }
 
 function buildProviderRequest(
@@ -59,7 +71,11 @@ function buildProviderRequest(
   systemPrompt: string,
   messages: AiChatMessage[],
 ): { url: string; headers: Record<string, string>; body: Record<string, unknown> } {
-  const base = trimTrailingSlashes(profile.baseUrl);
+  const checkedBase = validateAiBaseUrl(profile.baseUrl);
+  if (!checkedBase.ok) {
+    throw new AiClientError(checkedBase.error);
+  }
+  const base = checkedBase.url;
   const apiKey = profile.apiKey.trim();
 
   if (profile.provider === 'gemini') {
@@ -136,12 +152,12 @@ function buildProviderRequest(
   return { url, headers, body };
 }
 
-function extractUpstreamErrorDetail(rawText: string): string {
+function extractUpstreamErrorDetail(rawText: string, apiKey?: string): string {
   const trimmed = rawText.trim();
   if (!trimmed) return '';
   try {
     const parsed = JSON.parse(trimmed) as {
-      error?: { message?: string } | string;
+      error?: { message?: string; code?: string | number } | string;
       message?: string;
       detail?: string;
     };
@@ -150,25 +166,42 @@ function extractUpstreamErrorDetail(rawText: string): string {
       parsed.message ??
       parsed.detail ??
       '';
-    return msg.trim().slice(0, 220);
+    return redactSecrets(msg.trim(), apiKey).slice(0, 220);
   } catch {
-    return trimmed.slice(0, 180);
+    return redactSecrets(trimmed, apiKey).slice(0, 180);
   }
 }
 
-function buildHttpError(status: number, rawBody: string): AiClientError {
-  const detail = extractUpstreamErrorDetail(rawBody);
-  const suffix = detail ? `（服务端返回：${detail}）` : '';
+function buildHttpError(
+  status: number,
+  rawBody: string,
+  options?: { proxyActive?: boolean; apiKey?: string },
+): AiClientError {
+  const detail = extractUpstreamErrorDetail(rawBody, options?.apiKey);
+  const proxyTag = options?.proxyActive ? '代理/上游' : '服务端';
+  const suffix = detail ? `（${proxyTag}返回：${detail}）` : '';
 
+  if (status === 400) {
+    return new AiClientError(
+      options?.proxyActive
+        ? `代理或上游请求参数被拒绝 (HTTP 400)，请检查 Base URL、模型名与代理配置${suffix}`
+        : `请求参数有误 (HTTP 400)，请核对模型名与配置参数${suffix}`,
+      { status },
+    );
+  }
   if (status === 401 || status === 403) {
     return new AiClientError(
-      `API Key 无效或权限不足 (HTTP ${status})，请检查 API Key 是否填写正确及模型权限${suffix}`,
+      options?.proxyActive
+        ? `鉴权失败或代理拒绝访问目标地址 (HTTP ${status})，请检查 API Key、模型权限或代理域名白名单${suffix}`
+        : `API Key 无效或权限不足 (HTTP ${status})，请检查 API Key 是否填写正确及模型权限${suffix}`,
       { status },
     );
   }
   if (status === 404) {
     return new AiClientError(
-      `接口路径或模型名称有误 (HTTP 404)，请核对 Base URL（如是否包含 /v1）与模型名${suffix}`,
+      options?.proxyActive
+        ? `代理端点或上游接口不存在 (HTTP 404)，请核对代理路径与 Base URL / 模型名${suffix}`
+        : `接口路径或模型名称有误 (HTTP 404)，请核对 Base URL（如是否包含 /v1）与模型名${suffix}`,
       { status },
     );
   }
@@ -180,7 +213,9 @@ function buildHttpError(status: number, rawBody: string): AiClientError {
   }
   if (status >= 500) {
     return new AiClientError(
-      `AI 服务端暂时异常 (HTTP ${status})，请稍后重试或切换其他模型${suffix}`,
+      options?.proxyActive
+        ? `代理或 AI 服务端暂时异常 (HTTP ${status})，请稍后重试或切换直连/其他模型${suffix}`
+        : `AI 服务端暂时异常 (HTTP ${status})，请稍后重试或切换其他模型${suffix}`,
       { status },
     );
   }
@@ -307,7 +342,14 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
 
   const built = buildProviderRequest(profile, systemPrompt, messages);
   const proxyActive = Boolean(useCorsProxy && isHttpOrigin());
-  const fetchUrl = proxyActive ? (corsProxyUrl?.trim() || DEFAULT_CORS_PROXY_URL) : built.url;
+  let fetchUrl = built.url;
+  if (proxyActive) {
+    const checkedProxy = validateCorsProxyUrl(corsProxyUrl?.trim() || DEFAULT_CORS_PROXY_URL);
+    if (!checkedProxy.ok) {
+      throw new AiClientError(checkedProxy.error);
+    }
+    fetchUrl = checkedProxy.url;
+  }
   const fetchHeaders: Record<string, string> = proxyActive
     ? { 'Content-Type': 'application/json' }
     : built.headers;
@@ -358,7 +400,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       throw new AiClientError('请求超时，请检查网络连接、Base URL 或模型服务响应速度');
     }
 
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = redactSecrets(err instanceof Error ? err.message : String(err), profile.apiKey);
     const corsHint = proxyActive
       ? '同源代理请求失败，请确认当前部署站点已启用代理服务，且目标 Base URL 可访问。'
       : isHttpOrigin()
@@ -373,7 +415,10 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
   if (!response.ok) {
     externalSignal?.removeEventListener('abort', onExternalAbort);
     const errText = await response.text().catch(() => '');
-    throw buildHttpError(response.status, errText);
+    throw buildHttpError(response.status, errText, {
+      proxyActive,
+      apiKey: profile.apiKey,
+    });
   }
 
   let fullText = '';
@@ -381,7 +426,9 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
 
   const emitChunk = (chunk: { text: string; reasoning: string; streamError?: string }) => {
     if (chunk.streamError) {
-      throw new AiClientError(`上游服务返回错误：${chunk.streamError}`);
+      throw new AiClientError(
+        `上游服务返回错误：${redactSecrets(chunk.streamError, profile.apiKey)}`,
+      );
     }
     if (chunk.reasoning) {
       fullReasoning += chunk.reasoning;
@@ -480,7 +527,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     }
     if (err instanceof AiClientError) throw err;
     throw new AiClientError(
-      `读取流式响应时发生异常：${err instanceof Error ? err.message : String(err)}`,
+      `读取流式响应时发生异常：${redactSecrets(err instanceof Error ? err.message : String(err), profile.apiKey)}`,
     );
   } finally {
     externalSignal?.removeEventListener('abort', onExternalAbort);

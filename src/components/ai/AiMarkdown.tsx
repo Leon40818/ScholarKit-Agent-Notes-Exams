@@ -29,13 +29,68 @@ function renderKatexSafe(tex: string, displayMode: boolean): string {
   }
 }
 
-function isSafeHttpUrl(url: string): boolean {
+function isSafeLinkUrl(url: string): { safe: boolean; href: string; isMailto: boolean } {
+  const cleaned = url.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!cleaned) return { safe: false, href: '', isMailto: false };
   try {
-    const parsed = new URL(url.trim());
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return { safe: true, href: parsed.href, isMailto: false };
+    }
+    if (parsed.protocol === 'mailto:') {
+      return { safe: true, href: parsed.href, isMailto: true };
+    }
+    return { safe: false, href: '', isMailto: false };
   } catch {
-    return false;
+    return { safe: false, href: '', isMailto: false };
   }
+}
+
+const MAX_INLINE_DEPTH = 8;
+
+function findClosingParenBalanced(text: string, startAfterOpenParen: number): number {
+  let depth = 1;
+  for (let idx = startAfterOpenParen; idx < text.length; idx++) {
+    const c = text[idx];
+    if (c === '\\') {
+      idx++;
+      continue;
+    }
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) return idx;
+    } else if (c === '\n') {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+function findClosingSingleStar(text: string, startAfterStar: number): number {
+  let idx = startAfterStar;
+  while (idx < text.length) {
+    if (text[idx] === '\\') {
+      idx += 2;
+      continue;
+    }
+    if (text[idx] === '`') {
+      const endTick = text.indexOf('`', idx + 1);
+      if (endTick !== -1) {
+        idx = endTick + 1;
+        continue;
+      }
+    }
+    if (text[idx] === '*' && text[idx + 1] === '*') {
+      idx += 2;
+      continue;
+    }
+    if (text[idx] === '*' && text[idx - 1] !== '*' && !/\s/.test(text[idx - 1])) {
+      return idx;
+    }
+    idx++;
+  }
+  return -1;
 }
 
 function CodeBlockView({ language, code }: { language: string; code: string }) {
@@ -83,7 +138,10 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
  * Supports: inline code `...`, inline math `$...$` & `\(...\)`, display math `$$...$$` & `\[...\]`,
  * bold `**...**`, italic `*...*`, strikethrough `~~...~~`, and safe http(s) links `[text](url)`.
  */
-function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
+function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.ReactNode[] {
+  if (depth > MAX_INLINE_DEPTH) {
+    return [text];
+  }
   const nodes: React.ReactNode[] = [];
   let i = 0;
   let buf = '';
@@ -146,12 +204,18 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
       }
     }
 
-    // Inline code `...`
+    // Inline code `...` or ``...``
     if (ch === '`') {
-      const end = text.indexOf('`', i + 1);
+      let tickCount = 1;
+      while (text[i + tickCount] === '`') tickCount++;
+      const delim = '`'.repeat(tickCount);
+      const end = text.indexOf(delim, i + tickCount);
       if (end !== -1) {
         flushBuf();
-        const code = text.slice(i + 1, end);
+        let code = text.slice(i + tickCount, end);
+        if (tickCount > 1 && code.startsWith(' ') && code.endsWith(' ') && code.trim().length > 0) {
+          code = code.slice(1, -1);
+        }
         nodes.push(
           <code
             key={`${keyPrefix}-c-${tokenIdx++}`}
@@ -160,7 +224,7 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
             {code}
           </code>,
         );
-        i = end + 1;
+        i = end + tickCount;
         continue;
       }
     }
@@ -226,7 +290,7 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
         const inner = text.slice(i + 2, end);
         nodes.push(
           <strong key={`${keyPrefix}-b-${tokenIdx++}`} className="font-semibold text-foreground">
-            {renderInlineNodes(inner, `${keyPrefix}-b${tokenIdx}`)}
+            {renderInlineNodes(inner, `${keyPrefix}-b${tokenIdx}`, depth + 1)}
           </strong>,
         );
         i = end + 2;
@@ -242,7 +306,7 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
         const inner = text.slice(i + 2, end);
         nodes.push(
           <del key={`${keyPrefix}-del-${tokenIdx++}`} className="text-muted-foreground">
-            {renderInlineNodes(inner, `${keyPrefix}-del${tokenIdx}`)}
+            {renderInlineNodes(inner, `${keyPrefix}-del${tokenIdx}`, depth + 1)}
           </del>,
         );
         i = end + 2;
@@ -250,15 +314,15 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
       }
     }
 
-    // Italic *...* (not preceded or followed by space)
+    // Italic *...* (skips nested **...** and inline code)
     if (ch === '*' && text[i + 1] !== '*' && text[i + 1] && !/\s/.test(text[i + 1])) {
-      const end = text.indexOf('*', i + 1);
-      if (end !== -1 && end > i + 1 && !/\s/.test(text[end - 1])) {
+      const end = findClosingSingleStar(text, i + 1);
+      if (end !== -1 && end > i + 1) {
         flushBuf();
         const inner = text.slice(i + 1, end);
         nodes.push(
           <em key={`${keyPrefix}-em-${tokenIdx++}`} className="italic">
-            {renderInlineNodes(inner, `${keyPrefix}-em${tokenIdx}`)}
+            {renderInlineNodes(inner, `${keyPrefix}-em${tokenIdx}`, depth + 1)}
           </em>,
         );
         i = end + 1;
@@ -266,25 +330,26 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
       }
     }
 
-    // Safe Markdown link [label](url)
+    // Safe Markdown link [label](url) — strictly https:, http:, mailto: only
     if (ch === '[') {
       const closeBracket = text.indexOf(']', i + 1);
       if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
-        const closeParen = text.indexOf(')', closeBracket + 2);
+        const closeParen = findClosingParenBalanced(text, closeBracket + 2);
         if (closeParen !== -1) {
           const label = text.slice(i + 1, closeBracket);
-          const href = text.slice(closeBracket + 2, closeParen).trim();
-          if (isSafeHttpUrl(href)) {
+          const rawHref = text.slice(closeBracket + 2, closeParen).trim();
+          const checked = isSafeLinkUrl(rawHref);
+          if (checked.safe) {
             flushBuf();
             nodes.push(
               <a
                 key={`${keyPrefix}-a-${tokenIdx++}`}
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={checked.href}
+                target={checked.isMailto ? undefined : '_blank'}
+                rel={checked.isMailto ? undefined : 'noopener noreferrer'}
                 className="font-medium text-primary underline underline-offset-2 hover:opacity-85"
               >
-                {renderInlineNodes(label, `${keyPrefix}-a${tokenIdx}`)}
+                {renderInlineNodes(label, `${keyPrefix}-a${tokenIdx}`, depth + 1)}
               </a>,
             );
             i = closeParen + 1;
@@ -314,7 +379,47 @@ type BlockNode =
 
 function splitTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((cell) => cell.trim());
+  const cells: string[] = [];
+  let current = '';
+  let inCode = false;
+  let inMath = false;
+
+  for (let idx = 0; idx < trimmed.length; idx++) {
+    const ch = trimmed[idx];
+    if (ch === '\\' && trimmed[idx + 1] === '|') {
+      current += '|';
+      idx++;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (!inCode && ch === '$' && trimmed[idx - 1] !== '\\') {
+      inMath = !inMath;
+      current += ch;
+      continue;
+    }
+    if (!inCode && !inMath && ch === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isStandaloneMathBlockStart(trimmed: string, open: '$$' | '\\[', close: '$$' | '\\]'): boolean {
+  if (!trimmed.startsWith(open)) return false;
+  const closeIdx = trimmed.indexOf(close, open.length);
+  // If closed on the same line, only treat as block math when nothing trails after the closing delimiter
+  if (closeIdx !== -1) {
+    return closeIdx + close.length === trimmed.length;
+  }
+  return true;
 }
 
 function isTableSeparator(line: string): boolean {
@@ -337,25 +442,26 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       continue;
     }
 
-    // 1. Fenced code block ```lang
-    const fenceMatch = trimmed.match(/^```([\w.+-]*)\s*$/);
+    // 1. Fenced code block ```lang (supports >=3 backticks & info string metadata)
+    const fenceMatch = trimmed.match(/^(`{3,})([^\s`]*).*$/);
     if (fenceMatch) {
-      const language = fenceMatch[1] || '';
+      const fenceMarker = fenceMatch[1];
+      const language = fenceMatch[2] || '';
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+      while (i < lines.length && !lines[i].trim().startsWith(fenceMarker)) {
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length && lines[i].trim().startsWith('```')) {
+      if (i < lines.length && lines[i].trim().startsWith(fenceMarker)) {
         i++;
       }
       blocks.push({ type: 'code', language, code: codeLines.join('\n') });
       continue;
     }
 
-    // 2. Display math block $$...$$ or \[...\]
-    if (trimmed.startsWith('$$')) {
+    // 2. Display math block $$...$$ or \[...\] (never swallows trailing prose on the same line)
+    if (isStandaloneMathBlockStart(trimmed, '$$', '$$')) {
       if (trimmed.length > 4 && trimmed.endsWith('$$')) {
         blocks.push({ type: 'math', tex: trimmed.slice(2, -2).trim() });
         i++;
@@ -380,7 +486,7 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       continue;
     }
 
-    if (trimmed.startsWith('\\[')) {
+    if (isStandaloneMathBlockStart(trimmed, '\\[', '\\]')) {
       if (trimmed.length > 4 && trimmed.endsWith('\\]')) {
         blocks.push({ type: 'math', tex: trimmed.slice(2, -2).trim() });
         i++;
@@ -405,8 +511,8 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       continue;
     }
 
-    // 3. Heading # .. ####
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    // 3. Heading # .. ######
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       blocks.push({
         type: 'heading',
@@ -483,10 +589,10 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       const curTrim = cur.trim();
       if (!curTrim) break;
       if (
-        curTrim.startsWith('```') ||
-        curTrim.startsWith('$$') ||
-        curTrim.startsWith('\\[') ||
-        /^#{1,4}\s+/.test(curTrim) ||
+        /^`{3,}/.test(curTrim) ||
+        isStandaloneMathBlockStart(curTrim, '$$', '$$') ||
+        isStandaloneMathBlockStart(curTrim, '\\[', '\\]') ||
+        /^#{1,6}\s+/.test(curTrim) ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
         curTrim.startsWith('>') ||
         /^\s*[-*+]\s+/.test(cur) ||
