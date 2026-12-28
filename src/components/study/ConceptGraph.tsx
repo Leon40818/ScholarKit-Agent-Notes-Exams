@@ -5,6 +5,7 @@ import {
   BookOpen,
   Crosshair,
   Eye,
+  Filter,
   Flag,
   Focus,
   Map as MapIcon,
@@ -18,13 +19,14 @@ import {
   X,
 } from 'lucide-react';
 import type { MasteryStatus } from '@schema/index';
-import { useStudy, type MasteryFilter } from '@/engine/study-context';
+import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
+import { FLAG_META } from '@/lib/flags';
 import {
   MASTERY_LEVELS,
   MASTERY_STATUS_META,
-  computeMasterySummary,
 } from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
@@ -52,19 +54,6 @@ const STATUS_RING: Record<MasteryStatus, string> = {
   level_5: MASTERY_STATUS_META.level_5.ringCssVar,
 };
 
-const MASTERY_FILTERS: Array<{ key: MasteryFilter; label: string; dotClass?: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'flagged', label: '已标旗', dotClass: 'bg-sem-warn' },
-  { key: 'collected', label: '已收藏', dotClass: 'bg-primary' },
-  { key: 'weak', label: '薄弱 1–3', dotClass: 'bg-sem-core' },
-  { key: 'level_1', label: '1分', dotClass: MASTERY_STATUS_META.level_1.dotClass },
-  { key: 'level_2', label: '2分', dotClass: MASTERY_STATUS_META.level_2.dotClass },
-  { key: 'level_3', label: '3分', dotClass: MASTERY_STATUS_META.level_3.dotClass },
-  { key: 'level_4', label: '4分', dotClass: MASTERY_STATUS_META.level_4.dotClass },
-  { key: 'level_5', label: '5分', dotClass: MASTERY_STATUS_META.level_5.dotClass },
-  { key: 'unassessed', label: '未评估', dotClass: MASTERY_STATUS_META.unassessed.dotClass },
-];
-
 const NODE_W = 224;
 const NODE_H = 82;
 const COL_GAP = 64;
@@ -78,21 +67,25 @@ export function ConceptGraph() {
   const {
     activeCourse,
     getConceptStatus,
-    isConceptFlagged,
+    getConceptFlag,
     isConceptCollected,
-    matchesMasteryFilter,
     drawerOpen,
     openConceptDrawer,
     navigate,
-    masteryFilter: globalMasteryFilter,
   } = useStudy();
+  const {
+    isConceptFilterActive,
+    activeFilterFacetCount,
+    filterBarOpen,
+    toggleFilterBar,
+    matchesConceptFilter,
+  } = useConceptFilter();
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const minimapRef = useRef<SVGSVGElement>(null);
 
   // Filters & interactive selection
   const [moduleFilter, setModuleFilter] = useState<string>('all');
-  const [localMasteryFilter, setLocalMasteryFilter] = useState<MasteryFilter>(globalMasteryFilter);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchCursor, setSearchCursor] = useState(0);
   const [isolateNeighborhood, setIsolateNeighborhood] = useState(false);
@@ -116,11 +109,6 @@ export function ConceptGraph() {
     origTy: number;
   }>({ active: false, moved: false, startX: 0, startY: 0, origTx: 0, origTy: 0 });
   const minimapDraggingRef = useRef(false);
-
-  // Sync global mastery filter changes into graph filter
-  useEffect(() => {
-    setLocalMasteryFilter(globalMasteryFilter);
-  }, [globalMasteryFilter]);
 
   const moduleMetaMap = useMemo(() => {
     const map = new Map<string, { order: number; titleZh: string }>();
@@ -482,29 +470,15 @@ export function ConceptGraph() {
     return { upstreamSet: up, downstreamSet: down };
   }, [activeFocusId, nodes, edges]);
 
-  // Live mastery, flag & collection counts for visible graph nodes
-  const masteryCounts = useMemo<Record<MasteryFilter, number>>(() => {
-    const summary = computeMasterySummary(nodes.map((n) => getConceptStatus(n.id)));
-    let flagged = 0;
-    let collected = 0;
-    for (const n of nodes) {
-      if (isConceptFlagged(n.id)) flagged++;
-      if (isConceptCollected(n.id)) collected++;
-    }
-    return {
-      all: summary.total,
-      weak: summary.weak,
-      proficient: summary.proficient,
-      flagged,
-      collected,
-      level_1: summary.counts.level_1,
-      level_2: summary.counts.level_2,
-      level_3: summary.counts.level_3,
-      level_4: summary.counts.level_4,
-      level_5: summary.counts.level_5,
-      unassessed: summary.counts.unassessed,
-    };
-  }, [nodes, getConceptStatus, isConceptFlagged, isConceptCollected]);
+  const graphConceptIds = useMemo(() => nodes.map((n) => n.id), [nodes]);
+
+  const matchedGraphCount = useMemo(
+    () =>
+      isConceptFilterActive
+        ? nodes.filter((n) => matchesConceptFilter(n.id)).length
+        : nodes.length,
+    [isConceptFilterActive, nodes, matchesConceptFilter],
+  );
 
   // Pointer drag handlers for canvas panning
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -673,34 +647,37 @@ export function ConceptGraph() {
           )}
         </div>
 
-        {/* Right: Mastery Status Filter Chips */}
-        <div
-          role="group"
-          aria-label="按掌握状态高亮图谱"
-          className="flex flex-wrap items-center gap-1"
-        >
-          {MASTERY_FILTERS.map((f) => {
-            const active = localMasteryFilter === f.key;
-            return (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setLocalMasteryFilter(f.key)}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors cursor-pointer tabular-nums',
-                  active
-                    ? 'border-primary bg-primary-soft text-primary font-medium'
-                    : 'border-border bg-surface-subtle/70 text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {f.dotClass && <span className={cn('h-1.5 w-1.5 rounded-full', f.dotClass)} />}
-                {f.label}
-                <span className="opacity-70">{masteryCounts[f.key]}</span>
-              </button>
-            );
-          })}
+        {/* Right: Composable Filter Trigger */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            高亮节点 {matchedGraphCount} / {nodes.length}
+          </span>
+          <Button
+            size="xs"
+            variant={filterBarOpen || isConceptFilterActive ? 'soft' : 'outline'}
+            onClick={toggleFilterBar}
+            className="h-8 px-2.5 text-xs"
+          >
+            <Filter className="h-3.5 w-3.5" />
+            多维筛选高亮
+            {activeFilterFacetCount > 0 && (
+              <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] text-primary-foreground">
+                {activeFilterFacetCount}
+              </span>
+            )}
+            <kbd className="rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+              \
+            </kbd>
+          </Button>
         </div>
       </div>
+
+      {/* Shared Dual-State Lightroom Filter Bar */}
+      <ConceptFilterBar
+        scope="course"
+        conceptIds={graphConceptIds}
+        className="mt-0"
+      />
 
       {/* Interactive Infinite-Style Pan/Zoom Canvas */}
       <div
@@ -823,9 +800,9 @@ export function ConceptGraph() {
 
               const dimmed =
                 Boolean(activeFocusId && !isHighlighted) ||
-                (localMasteryFilter !== 'all' &&
-                  !matchesMasteryFilter(e.from.id, localMasteryFilter) &&
-                  !matchesMasteryFilter(e.to.id, localMasteryFilter));
+                (isConceptFilterActive &&
+                  !matchesConceptFilter(e.from.id) &&
+                  !matchesConceptFilter(e.to.id));
 
               const stroke = isUpstreamEdge
                 ? 'var(--primary)'
@@ -854,8 +831,10 @@ export function ConceptGraph() {
             {/* Concept Nodes */}
             {nodes.map((n) => {
               const status = getConceptStatus(n.id);
+              const flagColor = getConceptFlag(n.id);
+              const flagMeta = flagColor ? FLAG_META[flagColor] : null;
               const ringColor = STATUS_RING[status];
-              const matchesMastery = matchesMasteryFilter(n.id, localMasteryFilter);
+              const matchesFilter = !isConceptFilterActive || matchesConceptFilter(n.id);
               const matchesSearch = searchQuery.trim() ? searchMatchSet.has(n.id) : true;
               const inFocusChain =
                 !activeFocusId ||
@@ -870,7 +849,7 @@ export function ConceptGraph() {
 
               const dimmed =
                 !inFocusChain ||
-                !matchesMastery ||
+                !matchesFilter ||
                 (Boolean(searchQuery.trim()) && !matchesSearch);
 
               let borderColor = 'var(--border-strong)';
@@ -924,10 +903,10 @@ export function ConceptGraph() {
                           {n.isExternalContext ? `跨章先修 · ${n.moduleTitleZh}` : n.moduleTitleZh}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
-                          {isConceptFlagged(n.id) && (
+                          {flagMeta && (
                             <span
-                              className="inline-flex items-center text-sem-warn"
-                              title="已标旗"
+                              className={cn('inline-flex items-center', flagMeta.textClass)}
+                              title={flagMeta.label}
                             >
                               <Flag className="h-2.5 w-2.5 fill-current" />
                             </span>
@@ -1026,7 +1005,7 @@ export function ConceptGraph() {
                   height={NODE_H}
                   rx={12}
                   fill={n.id === lockedId ? 'var(--primary)' : STATUS_RING[getConceptStatus(n.id)]}
-                  opacity={matchesMasteryFilter(n.id, localMasteryFilter) ? 0.85 : 0.2}
+                  opacity={!isConceptFilterActive || matchesConceptFilter(n.id) ? 0.85 : 0.2}
                 />
               ))}
               {/* Live Viewport Box */}

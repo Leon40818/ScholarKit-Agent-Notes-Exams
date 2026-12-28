@@ -210,8 +210,8 @@ export function FlashcardSession() {
         return;
       }
       if (
-        target?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]') ||
-        activeEl?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]')
+        target?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"], [data-sk-popover="true"]') ||
+        activeEl?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"], [data-sk-popover="true"]')
       ) {
         return;
       }

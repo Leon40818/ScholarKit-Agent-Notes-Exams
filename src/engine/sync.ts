@@ -1,10 +1,44 @@
-import { loadAllProgress, replaceAllProgress, type ProgressSnapshot } from './db';
+import {
+  TIER1_PROGRESS_SECTIONS,
+  isProgressSectionKey,
+  loadAllProgress,
+  replaceAllProgress,
+  resolveImportSections,
+  type ConceptProgressRecord,
+  type ProgressImportSnapshot,
+  type ProgressSectionKey,
+} from './db';
 
 interface FileHandleLike {
   name: string;
   createWritable(): Promise<{ write(data: Blob | string): Promise<void>; close(): Promise<void> }>;
   getFile(): Promise<File>;
 }
+
+export interface ModularExportOptions {
+  sections?: ProgressSectionKey[];
+  stripReasoning?: boolean;
+  courseId?: string;
+  mode?: 'bind' | 'download';
+  fileName?: string;
+}
+
+export interface ExportProgressResult {
+  ok: boolean;
+  fileName?: string;
+  message: string;
+  byteSize?: number;
+  sections?: ProgressSectionKey[];
+}
+
+export const PROGRESS_SECTION_LABELS: Record<ProgressSectionKey, string> = {
+  mastery_notes: '熟练度与批注',
+  flags_collections: '多色标旗与收藏夹',
+  wrong_exams: '错题本与模考记录',
+  fsrs: 'FSRS 记忆卡片',
+  ai_memories_presets: 'AI 记忆与预设',
+  ai_threads: 'AI 对话历史',
+};
 
 let boundFileHandle: FileHandleLike | null = null;
 
@@ -16,17 +50,145 @@ export function getBoundFileName(): string | null {
   return boundFileHandle?.name ?? null;
 }
 
-export async function bindAndSaveProgressFile(): Promise<{ ok: boolean; fileName?: string; message: string }> {
-  const snapshot = await loadAllProgress();
-  const payload = JSON.stringify(snapshot, null, 2);
+/**
+ * Builds a clean, modular JSON payload strictly containing ONLY the requested sections.
+ * Never includes API keys or Web Storage credentials.
+ */
+export async function buildModularSnapshotPayload(
+  options?: ModularExportOptions,
+): Promise<{
+  payloadObj: ProgressImportSnapshot;
+  json: string;
+  sections: ProgressSectionKey[];
+}> {
+  const requested =
+    options?.sections && options.sections.length > 0
+      ? Array.from(new Set(options.sections.filter(isProgressSectionKey)))
+      : [...TIER1_PROGRESS_SECTIONS];
 
-  if (supportsFileSystemAccess()) {
+  const sectionSet = new Set(requested);
+  const snapshot = await loadAllProgress({
+    includeAiThreads: sectionSet.has('ai_threads'),
+    sections: requested,
+    courseId: options?.courseId,
+    stripReasoning: options?.stripReasoning,
+  });
+
+  const payloadObj: ProgressImportSnapshot = {
+    schemaVersion: 1,
+    exportedAt: snapshot.exportedAt,
+    includedSections: requested,
+    ...(snapshot.exportedCourseId ? { exportedCourseId: snapshot.exportedCourseId } : {}),
+  };
+
+  const hasMastery = sectionSet.has('mastery_notes');
+  const hasFlags = sectionSet.has('flags_collections');
+
+  if (hasMastery && hasFlags) {
+    payloadObj.conceptProgress = snapshot.conceptProgress;
+    payloadObj.readingPositions = snapshot.readingPositions ?? [];
+    payloadObj.collections = snapshot.collections ?? [];
+  } else if (hasMastery) {
+    // Strip flagColor/flagged from mastery-only slice so flag fields stay minimal
+    payloadObj.conceptProgress = snapshot.conceptProgress.map(
+      (rec): ConceptProgressRecord => ({
+        key: rec.key,
+        courseId: rec.courseId,
+        conceptId: rec.conceptId,
+        status: rec.status,
+        note: rec.note,
+        updatedAt: rec.updatedAt,
+      }),
+    );
+    payloadObj.readingPositions = snapshot.readingPositions ?? [];
+  } else if (hasFlags) {
+    // Include flagged rows (preserving explicit flagColor) + collections without notes/status noise
+    payloadObj.conceptProgress = snapshot.conceptProgress
+      .filter((rec) => Boolean(rec.flagColor))
+      .map(
+        (rec): ConceptProgressRecord => ({
+          key: rec.key,
+          courseId: rec.courseId,
+          conceptId: rec.conceptId,
+          status: 'unassessed',
+          note: '',
+          flagColor: rec.flagColor ?? null,
+          flagged: Boolean(rec.flagColor),
+          updatedAt: rec.updatedAt,
+        }),
+      );
+    payloadObj.collections = snapshot.collections ?? [];
+  }
+
+  if (sectionSet.has('wrong_exams')) {
+    payloadObj.examAttempts = snapshot.examAttempts;
+    payloadObj.wrongItems = snapshot.wrongItems;
+    payloadObj.examDrafts = snapshot.examDrafts ?? [];
+  }
+
+  if (sectionSet.has('fsrs')) {
+    payloadObj.fsrsCards = snapshot.fsrsCards;
+  }
+
+  if (sectionSet.has('ai_memories_presets')) {
+    payloadObj.aiMemories = snapshot.aiMemories ?? [];
+    payloadObj.userSettings = snapshot.userSettings ?? [];
+  }
+
+  if (sectionSet.has('ai_threads')) {
+    payloadObj.aiThreads = snapshot.aiThreads ?? [];
+  }
+
+  const json = JSON.stringify(payloadObj, null, 2);
+  return { payloadObj, json, sections: requested };
+}
+
+function triggerJsonDownload(filename: string, payload: string): void {
+  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function defaultExportFileName(options?: ModularExportOptions): string {
+  if (options?.fileName && options.fileName.trim()) {
+    return options.fileName.trim().endsWith('.json')
+      ? options.fileName.trim()
+      : `${options.fileName.trim()}.json`;
+  }
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const courseTag = options?.courseId ? `-${options.courseId}` : '';
+  const sliceTag =
+    options?.sections && options.sections.length < TIER1_PROGRESS_SECTIONS.length
+      ? '-slice'
+      : '';
+  return `scholarkit-progress${courseTag}${sliceTag}-${dateTag}.json`;
+}
+
+/**
+ * Backward-compatible with 0 arguments (binds & saves Tier-1 snapshot).
+ * Also accepts `ModularExportOptions` for sliced export or direct download.
+ */
+export async function bindAndSaveProgressFile(
+  options?: ModularExportOptions,
+): Promise<ExportProgressResult> {
+  const { json, sections } = await buildModularSnapshotPayload(options);
+  const byteSize = new TextEncoder().encode(json).length;
+  const suggestedName = defaultExportFileName(options);
+  const shouldBind = options?.mode !== 'download';
+
+  if (shouldBind && supportsFileSystemAccess()) {
     try {
-      const picker = (window as unknown as {
-        showSaveFilePicker: (opts: unknown) => Promise<FileHandleLike>;
-      }).showSaveFilePicker;
+      const picker = (
+        window as unknown as {
+          showSaveFilePicker: (opts: unknown) => Promise<FileHandleLike>;
+        }
+      ).showSaveFilePicker;
       const handle = await picker({
-        suggestedName: `scholarkit-progress-${new Date().toISOString().slice(0, 10)}.json`,
+        suggestedName,
         types: [
           {
             description: 'ScholarKit Progress JSON',
@@ -35,10 +197,16 @@ export async function bindAndSaveProgressFile(): Promise<{ ok: boolean; fileName
         ],
       });
       const writable = await handle.createWritable();
-      await writable.write(payload);
+      await writable.write(json);
       await writable.close();
       boundFileHandle = handle;
-      return { ok: true, fileName: handle.name, message: `已绑定并保存至 ${handle.name}` };
+      return {
+        ok: true,
+        fileName: handle.name,
+        byteSize,
+        sections,
+        message: `已绑定并保存至 ${handle.name}`,
+      };
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
         return { ok: false, message: '已取消保存' };
@@ -46,23 +214,41 @@ export async function bindAndSaveProgressFile(): Promise<{ ok: boolean; fileName
     }
   }
 
-  // Fallback Blob download
-  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `scholarkit-progress-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return { ok: true, message: '已导出 JSON 进度快照' };
+  triggerJsonDownload(suggestedName, json);
+  return {
+    ok: true,
+    fileName: suggestedName,
+    byteSize,
+    sections,
+    message:
+      sections.length === TIER1_PROGRESS_SECTIONS.length
+        ? '已导出 JSON 进度快照'
+        : `已导出所选模块（${sections.map((s) => PROGRESS_SECTION_LABELS[s]).join('、')}）`,
+  };
 }
 
+/**
+ * Exports a modular JSON slice (defaults to download mode without altering the bound file).
+ */
+export async function exportModularProgressJson(
+  options: ModularExportOptions,
+): Promise<ExportProgressResult> {
+  return bindAndSaveProgressFile({
+    mode: 'download',
+    ...options,
+  });
+}
+
+/**
+ * Auto-syncs strictly Tier-1 core + memories + presets in compact JSON to the bound file.
+ * Never writes Tier-2 `aiThreads`.
+ */
 export async function syncToBoundFile(): Promise<boolean> {
   if (!boundFileHandle) return false;
   try {
-    const snapshot = await loadAllProgress();
+    const snapshot = await loadAllProgress({ includeAiThreads: false });
     const writable = await boundFileHandle.createWritable();
-    await writable.write(JSON.stringify(snapshot, null, 2));
+    await writable.write(JSON.stringify(snapshot));
     await writable.close();
     return true;
   } catch {
@@ -70,27 +256,93 @@ export async function syncToBoundFile(): Promise<boolean> {
   }
 }
 
-export async function importProgressFromFile(file: File): Promise<{ ok: boolean; message: string }> {
+export function parseAndValidateProgressSnapshot(
+  text: string,
+): { ok: true; snapshot: ProgressImportSnapshot; sections: ProgressSectionKey[] } | {
+  ok: false;
+  message: string;
+} {
+  let parsed: unknown;
   try {
-    const text = await file.text();
-    const parsed = JSON.parse(text) as ProgressSnapshot;
-    if (
-      parsed.schemaVersion !== 1 ||
-      !Array.isArray(parsed.conceptProgress) ||
-      !Array.isArray(parsed.fsrsCards)
-    ) {
-      return { ok: false, message: '文件格式不匹配 ScholarKit v1 进度快照' };
-    }
-    await replaceAllProgress(parsed);
-    const colSuffix =
-      parsed.collections && parsed.collections.length > 0
-        ? `、${parsed.collections.length} 个收藏夹`
-        : '';
-    return {
-      ok: true,
-      message: `已导入 ${parsed.conceptProgress.length} 条知识点进度、${parsed.fsrsCards.length} 张记忆卡${colSuffix}`,
-    };
+    parsed = JSON.parse(text);
   } catch {
     return { ok: false, message: 'JSON 解析失败，请检查文件是否损坏' };
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, message: '文件格式不匹配 ScholarKit v1 进度快照' };
+  }
+
+  const obj = parsed as ProgressImportSnapshot;
+  if (obj.schemaVersion !== 1) {
+    return { ok: false, message: '文件版本不匹配 ScholarKit v1 进度快照' };
+  }
+
+  const hasValidIncludedSections =
+    Array.isArray(obj.includedSections) &&
+    obj.includedSections.some(isProgressSectionKey);
+
+  const hasLegacyCoreArrays =
+    Array.isArray(obj.conceptProgress) && Array.isArray(obj.fsrsCards);
+
+  const sections = resolveImportSections(obj);
+
+  if ((!hasValidIncludedSections && !hasLegacyCoreArrays) || sections.length === 0) {
+    return { ok: false, message: '文件缺少有效的 ScholarKit v1 数据模块，无法导入' };
+  }
+
+  return { ok: true, snapshot: obj, sections };
+}
+
+export async function importProgressFromFile(
+  file: File,
+): Promise<{ ok: boolean; message: string; sections?: ProgressSectionKey[] }> {
+  try {
+    const text = await file.text();
+    const validated = parseAndValidateProgressSnapshot(text);
+    if (!validated.ok) {
+      return { ok: false, message: validated.message };
+    }
+
+    const { snapshot, sections } = validated;
+    const { appliedSections } = await replaceAllProgress(snapshot);
+    const parts: string[] = [];
+
+    if (appliedSections.includes('mastery_notes')) {
+      parts.push(`${snapshot.conceptProgress?.length ?? 0} 条熟练度/批注`);
+    }
+    if (appliedSections.includes('flags_collections')) {
+      const flagCount = (snapshot.conceptProgress ?? []).filter(
+        (r) => Boolean(r.flagColor) || (r.flagColor === undefined && r.flagged === true),
+      ).length;
+      const colCount = snapshot.collections?.length ?? 0;
+      parts.push(`${flagCount} 条标旗 / ${colCount} 个收藏夹`);
+    }
+    if (appliedSections.includes('wrong_exams')) {
+      parts.push(
+        `${snapshot.wrongItems?.length ?? 0} 条错题 / ${snapshot.examAttempts?.length ?? 0} 次模考`,
+      );
+    }
+    if (appliedSections.includes('fsrs')) {
+      parts.push(`${snapshot.fsrsCards?.length ?? 0} 张记忆卡`);
+    }
+    if (appliedSections.includes('ai_memories_presets')) {
+      parts.push(
+        `${snapshot.aiMemories?.length ?? 0} 条 AI 记忆 / ${snapshot.userSettings?.length ?? 0} 项预设`,
+      );
+    }
+    if (appliedSections.includes('ai_threads')) {
+      parts.push(`${snapshot.aiThreads?.length ?? 0} 条 AI 对话`);
+    }
+
+    const isPartial = appliedSections.length < 6;
+    const tail = isPartial ? '（未包含的本地数据已保留）' : '';
+    return {
+      ok: true,
+      sections: appliedSections,
+      message: `已导入 ${parts.join('、') || sections.map((s) => PROGRESS_SECTION_LABELS[s]).join('、')}${tail}`,
+    };
+  } catch {
+    return { ok: false, message: 'JSON 解析或写入失败，请检查文件是否损坏' };
   }
 }

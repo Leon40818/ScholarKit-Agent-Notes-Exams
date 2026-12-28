@@ -176,9 +176,9 @@ export function ContextDrawer() {
       </div>
 
       {/* Main Drawer Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Single-Row Accessible Dual-Tab Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 pt-1">
+        <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 pt-1">
           <div
             role="tablist"
             aria-label="右侧辅助面板切换"
@@ -249,7 +249,7 @@ export function ContextDrawer() {
           aria-labelledby="sk-tab-context"
           hidden={isAiTab}
           className={cn(
-            'min-h-0 flex-1 flex-col',
+            'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
             isAiTab ? 'hidden' : 'flex',
           )}
         >
@@ -331,7 +331,7 @@ export function ContextDrawer() {
           aria-labelledby="sk-tab-ai"
           hidden={!isAiTab}
           className={cn(
-            'min-h-0 flex-1 flex-col',
+            'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
             isAiTab ? 'flex' : 'hidden',
           )}
         >

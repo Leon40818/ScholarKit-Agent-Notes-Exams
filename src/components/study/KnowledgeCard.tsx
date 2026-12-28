@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bookmark,
@@ -20,7 +21,10 @@ import type { CollectionAccent } from '@/engine/db';
 import { getDefaultCollectionId, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { FLAG_META } from '@/lib/flags';
 import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
+import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
+import { FlagPickerPopover } from './FlagPickerPopover';
 import { BilingualContent } from './BilingualContent';
 import { cn } from '@/lib/utils';
 
@@ -58,7 +62,9 @@ export function KnowledgeCard({
     getConceptNote,
     setConceptMastery,
     setConceptNote,
-    isConceptFlagged,
+    getConceptFlag,
+    setConceptFlag,
+    lastUsedFlagColor,
     toggleConceptFlag,
     collections,
     getConceptCollectionIds,
@@ -69,6 +75,7 @@ export function KnowledgeCard({
     openAiTutor,
     openConceptDrawer,
     activeCourse,
+    route,
     navigate,
   } = useStudy();
 
@@ -78,112 +85,32 @@ export function KnowledgeCard({
   const [localRevealSig, setLocalRevealSig] = useState(0);
   const [localHideSig, setLocalHideSig] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerStyle, setPickerStyle] = useState<{
-    left: number;
-    top?: number;
-    bottom?: number;
-    width: number;
-    listMaxHeight: number;
-  }>({ left: 12, top: 64, width: 256, listMaxHeight: 208 });
+  const [flagPickerOpen, setFlagPickerOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const pickerWrapRef = useRef<HTMLDivElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const flagWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const collectionPopover = useAnchoredPopover({
+    open: pickerOpen,
+    onOpenChange: setPickerOpen,
+    preferredWidth: 264,
+    minWidth: 220,
+    estimatedHeight: 270,
+    listChromeHeight: 136,
+    align: 'end',
+  });
 
   // Reset per-card cloze override whenever the global top-bar switch changes
   useEffect(() => {
     setLocalClozeOverride(null);
   }, [clozeEnabled]);
 
-  // Close picker on course switch
+  // Close popovers on course switch
   useEffect(() => {
     setPickerOpen(false);
+    setFlagPickerOpen(false);
   }, [activeCourse.meta.id]);
-
-  const computePickerPosition = useCallback((): boolean => {
-    const el = pickerWrapRef.current;
-    if (!el || typeof window === 'undefined') return false;
-    const rect = el.getBoundingClientRect();
-    // Auto-close if anchor scrolled out of viewport
-    if (
-      rect.bottom < 0 ||
-      rect.top > window.innerHeight ||
-      rect.right < 0 ||
-      rect.left > window.innerWidth
-    ) {
-      return false;
-    }
-    const margin = 8;
-    const width = Math.min(264, Math.max(220, window.innerWidth - margin * 2));
-    const idealLeft = rect.right - width;
-    const left = Math.round(
-      Math.min(window.innerWidth - width - margin, Math.max(margin, idealLeft)),
-    );
-    const spaceBelow = window.innerHeight - rect.bottom - margin;
-    const spaceAbove = rect.top - margin;
-    const openUp = spaceBelow < 270 && spaceAbove > spaceBelow;
-    const available = openUp ? spaceAbove : spaceBelow;
-    const listMaxHeight = Math.max(96, Math.min(208, Math.floor(available - 136)));
-
-    if (openUp) {
-      setPickerStyle({
-        left,
-        bottom: Math.round(window.innerHeight - rect.top + 6),
-        width,
-        listMaxHeight,
-      });
-    } else {
-      setPickerStyle({
-        left,
-        top: Math.round(rect.bottom + 6),
-        width,
-        listMaxHeight,
-      });
-    }
-    return true;
-  }, []);
-
-  // Close collection picker on outside click or Escape (capture-phase so drawer stays open, but yields to modal dialogs)
-  useEffect(() => {
-    if (!pickerOpen) return;
-    computePickerPosition();
-    const onPointerDown = (e: PointerEvent) => {
-      const targetNode = e.target as Node;
-      if (
-        pickerWrapRef.current?.contains(targetNode) ||
-        popoverRef.current?.contains(targetNode)
-      ) {
-        return;
-      }
-      setPickerOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.key !== 'Escape') return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPickerOpen(false);
-    };
-    const onViewportChange = (e: Event) => {
-      if (e.type === 'scroll' && popoverRef.current?.contains(e.target as Node)) {
-        return;
-      }
-      if (!computePickerPosition()) {
-        setPickerOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('resize', onViewportChange, { passive: true });
-    window.addEventListener('scroll', onViewportChange, { passive: true, capture: true });
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('resize', onViewportChange);
-      window.removeEventListener('scroll', onViewportChange, true);
-    };
-  }, [pickerOpen, computePickerPosition]);
 
   // Focus textarea at end of text immediately when opening the inline personal note editor
   useEffect(() => {
@@ -203,7 +130,9 @@ export function KnowledgeCard({
   const status = getConceptStatus(concept.id);
   const note = getConceptNote(concept.id);
   const hasNote = Boolean(note.trim());
-  const flagged = isConceptFlagged(concept.id);
+  const flagColor = getConceptFlag(concept.id);
+  const flagMeta = flagColor ? FLAG_META[flagColor] : null;
+  const flagged = flagColor !== null;
   const conceptCollectionIds = getConceptCollectionIds(concept.id);
   const collected = isConceptCollected(concept.id);
   const defaultCollectionId = getDefaultCollectionId(activeCourse.meta.id);
@@ -220,11 +149,41 @@ export function KnowledgeCard({
 
   const handleMainBookmarkClick = () => {
     if (inCustomCollectionsOnly) {
-      computePickerPosition();
+      setFlagPickerOpen(false);
+      collectionPopover.reposition();
       setPickerOpen((v) => !v);
       return;
     }
     void toggleConceptInDefaultCollection(concept.id);
+  };
+
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (
+      e.defaultPrevented ||
+      e.nativeEvent.isComposing ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      route.view === 'exam'
+    ) {
+      return;
+    }
+    if (e.key.toLowerCase() !== 'f') return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPickerOpen(false);
+    setFlagPickerOpen((v) => !v);
   };
 
   const handleQuickCreateCollection = async (e: React.FormEvent) => {
@@ -245,8 +204,10 @@ export function KnowledgeCard({
     <article
       id={inDrawer ? undefined : `concept-${concept.id}`}
       data-concept-id={concept.id}
+      tabIndex={-1}
+      onKeyDown={handleCardKeyDown}
       className={cn(
-        '@container group rounded-xl border border-border border-l-[3.5px] bg-surface transition-colors',
+        '@container group rounded-xl border border-border border-l-[3.5px] bg-surface transition-colors focus:outline-none',
         prio.borderClass,
         compact || inDrawer ? 'p-4' : 'p-5',
       )}
@@ -263,15 +224,18 @@ export function KnowledgeCard({
             <Badge variant={prio.badgeVariant} className="shrink-0">
               {prio.label}
             </Badge>
-            {flagged && (
-              <Badge
-                variant="warn"
+            {flagMeta && (
+              <span
                 data-testid="concept-flagged-badge"
-                className="shrink-0"
+                data-flag-color={flagMeta.color}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap',
+                  flagMeta.badgeClass,
+                )}
               >
                 <Flag className="h-2.5 w-2.5 fill-current" />
-                已标旗
-              </Badge>
+                {flagMeta.label}
+              </span>
             )}
             {concept.sourceRef && (
               <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-muted-foreground font-mono break-words">
@@ -435,26 +399,112 @@ export function KnowledgeCard({
             )}
           </Button>
 
-          {/* Flag Toggle (Quick Locate) */}
-          <Button
-            variant="ghost"
-            size="icon"
-            data-testid="concept-flag-toggle"
-            aria-pressed={flagged}
-            className={cn(
-              'h-7 w-7 shrink-0',
-              flagged &&
-                'border border-sem-warn/40 bg-sem-warn-soft text-sem-warn hover:bg-sem-warn-soft/85 hover:text-sem-warn',
+          {/* Pure 5-Color Flag Control (Split-Button on wide cards, single icon trigger inside drawer) */}
+          <div ref={flagWrapRef} className="relative inline-flex shrink-0 items-center">
+            {inDrawer ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                data-testid="concept-flag-toggle"
+                aria-pressed={flagged}
+                aria-expanded={flagPickerOpen}
+                className={cn(
+                  'h-7 w-7 shrink-0 border',
+                  flagMeta
+                    ? flagMeta.badgeClass
+                    : 'border-transparent text-muted-foreground hover:text-foreground',
+                )}
+                onClick={() => {
+                  setPickerOpen(false);
+                  setFlagPickerOpen((v) => !v);
+                }}
+                title={
+                  flagMeta
+                    ? `当前${flagMeta.label}（点击切换颜色或清除，快捷键 f）`
+                    : '选择旗标颜色（快捷键 f）'
+                }
+                aria-label={flagMeta ? `切换旗标颜色（当前${flagMeta.label}）` : '选择旗标颜色'}
+              >
+                <Flag className={cn('h-3.5 w-3.5', flagged && 'fill-current')} />
+              </Button>
+            ) : (
+              <div
+                className={cn(
+                  'inline-flex h-7 items-center rounded-md border transition-colors',
+                  flagMeta
+                    ? flagMeta.badgeClass
+                    : 'border-border bg-surface-subtle text-muted-foreground',
+                )}
+              >
+                <button
+                  type="button"
+                  data-testid="concept-flag-toggle"
+                  aria-pressed={flagged}
+                  onClick={() => void toggleConceptFlag(concept.id)}
+                  title={
+                    flagMeta
+                      ? `取消${flagMeta.label}（按 f 可换色）`
+                      : `一键标记为${FLAG_META[lastUsedFlagColor].label}（按 f 可选 5 色）`
+                  }
+                  aria-label={
+                    flagMeta
+                      ? `取消${flagMeta.label}`
+                      : `标记为${FLAG_META[lastUsedFlagColor].label}`
+                  }
+                  className={cn(
+                    'inline-flex h-full items-center gap-1 rounded-l-md px-1.5 transition-colors cursor-pointer',
+                    flagMeta
+                      ? 'hover:opacity-85'
+                      : 'hover:bg-surface hover:text-foreground',
+                  )}
+                >
+                  <Flag className={cn('h-3.5 w-3.5 shrink-0', flagged && 'fill-current')} />
+                </button>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'h-3.5 w-px',
+                    flagMeta ? 'bg-current opacity-25' : 'bg-border',
+                  )}
+                />
+                <button
+                  type="button"
+                  data-testid="concept-flag-picker"
+                  aria-expanded={flagPickerOpen}
+                  aria-label="选择 5 色旗帜"
+                  title="选择旗帜颜色（1–5 / 0，快捷键 f）"
+                  onClick={() => {
+                    setPickerOpen(false);
+                    setFlagPickerOpen((v) => !v);
+                  }}
+                  className={cn(
+                    'inline-flex h-full items-center justify-center rounded-r-md px-1 transition-colors cursor-pointer',
+                    flagMeta
+                      ? 'hover:opacity-85'
+                      : 'hover:bg-surface hover:text-foreground',
+                  )}
+                >
+                  <ChevronDown
+                    className={cn(
+                      'h-3 w-3 shrink-0 transition-transform duration-150',
+                      flagPickerOpen && 'rotate-180',
+                    )}
+                  />
+                </button>
+              </div>
             )}
-            onClick={() => void toggleConceptFlag(concept.id)}
-            title={flagged ? '取消标旗' : '标旗快速定位'}
-            aria-label={flagged ? '取消标旗' : '标旗快速定位'}
-          >
-            <Flag className={cn('h-3.5 w-3.5', flagged && 'fill-current')} />
-          </Button>
+
+            <FlagPickerPopover
+              open={flagPickerOpen}
+              onOpenChange={setFlagPickerOpen}
+              anchorRef={flagWrapRef}
+              currentColor={flagColor}
+              onSelect={(color) => void setConceptFlag(concept.id, color)}
+            />
+          </div>
 
           {/* Multi-Group Collection Split Control */}
-          <div ref={pickerWrapRef} className="relative inline-flex shrink-0 items-center">
+          <div ref={collectionPopover.anchorRef} className="relative inline-flex shrink-0 items-center">
             <div
               className={cn(
                 'inline-flex h-7 items-center rounded-md border transition-colors',
@@ -510,7 +560,8 @@ export function KnowledgeCard({
                 aria-label="选择收藏夹分组"
                 title="选择或新建收藏夹分组"
                 onClick={() => {
-                  computePickerPosition();
+                  setFlagPickerOpen(false);
+                  collectionPopover.reposition();
                   setPickerOpen((v) => !v);
                 }}
                 className={cn(
@@ -533,14 +584,9 @@ export function KnowledgeCard({
               typeof document !== 'undefined' &&
               createPortal(
                 <div
-                  ref={popoverRef}
+                  ref={collectionPopover.popoverRef}
+                  {...collectionPopover.popoverProps}
                   data-testid="concept-collection-popover"
-                  style={{
-                    left: pickerStyle.left,
-                    top: pickerStyle.top,
-                    bottom: pickerStyle.bottom,
-                    width: pickerStyle.width,
-                  }}
                   className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2.5 text-left text-foreground shadow-xl dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
                 >
                   <div className="mb-2 flex items-center justify-between gap-2 px-1">
@@ -553,7 +599,7 @@ export function KnowledgeCard({
                   </div>
 
                   <div
-                    style={{ maxHeight: pickerStyle.listMaxHeight }}
+                    style={{ maxHeight: collectionPopover.position.listMaxHeight }}
                     className="space-y-1 overflow-y-auto sk-scroll-pane pr-0.5"
                   >
                     {collections.map((col) => {

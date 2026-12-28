@@ -9,13 +9,13 @@ import {
   Filter,
   Layers,
   Target,
-  X,
 } from 'lucide-react';
 import type { CompiledBilingualBlock, CompiledModule, LanguageMode } from '@schema/index';
-import { useStudy } from '@/engine/study-context';
+import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { MASTERY_FILTER_LABELS, computeMasterySummary } from '@/lib/mastery';
+import { computeMasterySummary } from '@/lib/mastery';
+import { ConceptFilterBar } from './ConceptFilterBar';
 import { KnowledgeCard } from './KnowledgeCard';
 import { BilingualContent } from './BilingualContent';
 import { WorkedExample } from './WorkedExample';
@@ -103,17 +103,20 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     setClozeEnabled,
     cramPriorityFilter,
     setCramPriorityFilter,
-    masteryFilter,
-    setMasteryFilter,
-    matchesMasteryFilter,
     getConceptStatus,
     getModuleReadingPosition,
     saveModuleReadingPosition,
     inspectedMedia,
     inspectorDock,
+    openAiTutor,
     showToast,
     navigate,
   } = useStudy();
+  const {
+    isConceptFilterActive,
+    matchesConceptFilter,
+    resetConceptFilter,
+  } = useConceptFilter();
 
   const restoringRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
@@ -265,27 +268,22 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     };
   }, [moduleId, module.toc, saveModuleReadingPosition, isSplitReading]);
 
-  const { visibleBlocks, matchedConceptCount } = useMemo(() => {
-    const isMasteryFiltering = masteryFilter !== 'all';
+  const { visibleBlocks } = useMemo(() => {
     const isCram = readingMode === 'cram';
 
     const kept = module.blocks.filter((b) => {
       if (b.type === 'concept') {
-        if (isCram) {
-          if (cramPriorityFilter === 'core' && b.priority !== 'core') return false;
-          if (cramPriorityFilter === 'core_important' && b.priority === 'background') return false;
-        }
-        return matchesMasteryFilter(b.id, masteryFilter);
+        return matchesConceptFilter(b.id);
       }
 
-      if (isMasteryFiltering) {
-        // When filtering by mastery status, focus cleanly on matching concept cards + their related comparisons/examples
+      if (isConceptFilterActive) {
+        // When composable filter is active, focus cleanly on matching concept cards + linked comparisons/examples
         if (b.type === 'heading' && b.level === 2) return true;
         if (b.type === 'compare') {
-          return b.conceptIds.some((cid) => matchesMasteryFilter(cid, masteryFilter));
+          return b.conceptIds.some((cid) => matchesConceptFilter(cid));
         }
         if (b.type === 'example' && !isCram) {
-          return b.conceptIds.some((cid) => matchesMasteryFilter(cid, masteryFilter));
+          return b.conceptIds.some((cid) => matchesConceptFilter(cid));
         }
         return false;
       }
@@ -309,9 +307,8 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       return Boolean(next && next.type !== 'heading');
     });
 
-    const conceptHits = pruned.filter((b) => b.type === 'concept').length;
-    return { visibleBlocks: pruned, matchedConceptCount: conceptHits };
-  }, [module.blocks, readingMode, cramPriorityFilter, masteryFilter, matchesMasteryFilter]);
+    return { visibleBlocks: pruned };
+  }, [module.blocks, readingMode, isConceptFilterActive, matchesConceptFilter]);
 
   const moduleIdx = activeCourse.modules.findIndex((m) => m.meta.id === module.meta.id);
   const nextModule = moduleIdx >= 0 ? activeCourse.modules[moduleIdx + 1] : undefined;
@@ -360,7 +357,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           </div>
         )}
 
-        {module.meta.objectives.length > 0 && readingMode !== 'cram' && masteryFilter === 'all' && (
+        {module.meta.objectives.length > 0 && readingMode !== 'cram' && !isConceptFilterActive && (
           <div className="mt-4 rounded-xl border border-border bg-surface-subtle/60 p-4">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <Target className="h-3.5 w-3.5 text-primary" />
@@ -374,6 +371,37 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           </div>
         )}
       </header>
+
+      {/* Dual-State Lightroom Composable Filter Bar */}
+      <ConceptFilterBar
+        scope="module"
+        conceptIds={module.conceptIds}
+        onLaunchFsrs={(matchedIds) =>
+          navigate({
+            view: 'flashcards',
+            conceptIds: matchedIds,
+            scopeLabel: `${module.meta.title.zh} · 筛选命中`,
+          })
+        }
+        onLaunchExam={(_matchedIds, matchedQuestions) => {
+          if (!firstExam || matchedQuestions.length === 0) return;
+          navigate({
+            view: 'exam',
+            examId: firstExam.id,
+            customTitle: `专项组卷 · ${module.meta.title.zh} (${matchedQuestions.length} 题)`,
+            customQuestions: matchedQuestions,
+          });
+        }}
+        onLaunchAiReview={(matchedIds) =>
+          openAiTutor({
+            conceptIds: matchedIds,
+            promptModeId: 'exam_trap',
+            sourceLabel: `${module.meta.title.zh} 筛选复盘`,
+            promptPreset: `请围绕我在「${module.meta.title.zh}」中筛选出的 ${matchedIds.length} 个知识点进行集中复盘，梳理概念对比、高频陷阱与自检要点。`,
+            autoSubmit: true,
+          })
+        }
+      />
 
       {/* Active Mode / Filter Ribbons */}
       {readingMode === 'cram' && (
@@ -403,19 +431,6 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         </div>
       )}
 
-      {masteryFilter !== 'all' && (
-        <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-warn/35 bg-sem-warn-soft/55 px-4 py-2.5 text-xs">
-          <span className="font-medium text-foreground">
-            已按掌握状态筛选：<strong>{MASTERY_FILTER_LABELS[masteryFilter]}</strong> · 命中{' '}
-            <span className="font-mono tabular-nums">{matchedConceptCount}</span> / {conceptCount} 个知识点
-          </span>
-          <Button size="xs" variant="outline" onClick={() => setMasteryFilter('all')}>
-            <X className="h-3.5 w-3.5" />
-            清除状态筛选
-          </Button>
-        </div>
-      )}
-
       {clozeEnabled && (
         <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-2.5">
           <span className="text-xs font-medium text-primary">
@@ -437,17 +452,17 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         </div>
       )}
 
-      {/* Empty State when Mastery Filter matches 0 items */}
-      {masteryFilter !== 'all' && visibleBlocks.length === 0 ? (
+      {/* Empty State when Composable Filter matches 0 items */}
+      {isConceptFilterActive && visibleBlocks.length === 0 ? (
         <div className="mt-8 rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
           <CheckCircle2 className="mx-auto h-9 w-9 text-sem-ok" />
           <h2 className="text-base font-semibold text-foreground">
-            本章当前没有「{MASTERY_FILTER_LABELS[masteryFilter]}」的知识点
+            本章当前组合筛选下没有匹配的知识点
           </h2>
           <p className="text-xs text-muted-foreground">
-            你可以清除状态筛选查看完整讲义，或在顶栏打开 ⌘K 跨章节检索其他周次的知识点。
+            你可以放宽旗标/熟练度等筛选条件，或按 \ 展开筛选面板调整组合，也可以清空条件查看完整讲义。
           </p>
-          <Button size="sm" variant="soft" onClick={() => setMasteryFilter('all')}>
+          <Button size="sm" variant="soft" onClick={resetConceptFilter}>
             恢复显示全部内容
           </Button>
         </div>

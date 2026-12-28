@@ -53,18 +53,59 @@ export class AiClientError extends Error {
   }
 }
 
-function redactSecrets(text: string, apiKey?: string): string {
+export function redactSecrets(text: string, extraSecrets?: string | string[]): string {
+  if (!text) return '';
   let out = text;
-  const trimmedKey = apiKey?.trim();
-  if (trimmedKey && trimmedKey.length >= 6) {
-    out = out.split(trimmedKey).join('[REDACTED]');
+  const secrets = Array.isArray(extraSecrets)
+    ? extraSecrets
+    : typeof extraSecrets === 'string'
+      ? [extraSecrets]
+      : [];
+  for (const secret of secrets) {
+    const trimmedKey = secret?.trim();
+    if (trimmedKey && trimmedKey.length >= 6) {
+      out = out.split(trimmedKey).join('[REDACTED]');
+    }
   }
   out = out
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
-    .replace(/\bsk-(?:proj-|ant-[A-Za-z0-9]+-|or-v1-)?[A-Za-z0-9]{16,}/g, '[REDACTED]')
+    .replace(
+      /\b(x-api-key|x-goog-api-key|api[-_]?key)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{8,}["']?/gi,
+      '$1: [REDACTED]',
+    )
+    .replace(
+      /\bsk-(?:proj-|ant-[A-Za-z0-9_-]+-|or-v1-|svcacct-)?[A-Za-z0-9_-]{12,}/g,
+      '[REDACTED]',
+    )
     .replace(/\bAIza[0-9A-Za-z_-]{16,}/g, '[REDACTED]')
-    .replace(/([?&]key=)[^&\s"'<>]+/gi, '$1[REDACTED]');
+    .replace(/\bgsk_[A-Za-z0-9_-]{16,}/g, '[REDACTED]')
+    .replace(/\bxai-[A-Za-z0-9_-]{16,}/g, '[REDACTED]')
+    .replace(/\bhf_[A-Za-z0-9_-]{16,}/g, '[REDACTED]')
+    .replace(/([?&](?:api_)?key=)[^&\s"'<>]+/gi, '$1[REDACTED]');
   return out;
+}
+
+/**
+ * Normalizes multi-turn chat history for strict providers (Anthropic, Gemini):
+ * - Drops empty/whitespace-only entries
+ * - Drops leading assistant messages so conversation always starts with `user`
+ * - Merges consecutive same-role messages with double newlines
+ */
+export function sanitizeMessageHistory(messages: AiChatMessage[]): AiChatMessage[] {
+  const cleaned: AiChatMessage[] = [];
+  for (const msg of messages) {
+    if (!msg || (msg.role !== 'user' && msg.role !== 'assistant')) continue;
+    const content = typeof msg.content === 'string' ? msg.content.trim() : '';
+    if (!content) continue;
+    if (cleaned.length === 0 && msg.role === 'assistant') continue;
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && prev.role === msg.role) {
+      prev.content = `${prev.content}\n\n${content}`;
+    } else {
+      cleaned.push({ role: msg.role, content });
+    }
+  }
+  return cleaned;
 }
 
 const PROTECTED_EXTRA_BODY_KEYS = new Set([
@@ -104,6 +145,8 @@ export function buildProviderRequest(
   const extraBody = extraCheck.value;
   const base = checkedBase.url;
   const apiKey = profile.apiKey.trim();
+  const safeMessages = sanitizeMessageHistory(messages);
+  const effectiveMessages = safeMessages.length > 0 ? safeMessages : messages;
   const isUnlimited = profile.maxTokens === -1;
   const thinkingMode = profile.thinkingMode ?? 'default';
   const thinkingBudget = profile.thinkingBudget ?? null;
@@ -139,7 +182,7 @@ export function buildProviderRequest(
       systemInstruction: {
         parts: [{ text: systemPrompt }],
       },
-      contents: messages.map((m) => ({
+      contents: effectiveMessages.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       })),
@@ -170,7 +213,7 @@ export function buildProviderRequest(
       max_tokens: effectiveMaxTokens,
       temperature: effectiveTemperature,
       system: systemPrompt,
-      messages: messages.map((m) => ({
+      messages: effectiveMessages.map((m) => ({
         role: m.role,
         content: m.content,
       })),
@@ -203,7 +246,7 @@ export function buildProviderRequest(
     model: profile.model.trim(),
     messages: [
       { role: 'system', content: systemPrompt },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
+      ...effectiveMessages.map((m) => ({ role: m.role, content: m.content })),
     ],
     temperature: profile.temperature,
     stream: true,

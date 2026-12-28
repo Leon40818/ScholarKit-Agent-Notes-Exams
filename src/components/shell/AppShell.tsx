@@ -28,15 +28,17 @@ import {
   X,
 } from 'lucide-react';
 import type { LanguageMode, MasteryStatus, ReadingMode } from '@schema/index';
-import { useStudy, type MasteryFilter } from '@/engine/study-context';
+import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { hasQuestionAnswer } from '@/components/exam/grading';
-import { bindAndSaveProgressFile, importProgressFromFile } from '@/engine/sync';
+import { importProgressFromFile } from '@/engine/sync';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
+import { ExportCenterDialog } from '@/components/shell/ExportCenterDialog';
+import { DEFAULT_CONCEPT_FILTER, cloneConceptFilter } from '@/lib/concept-filter';
+import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import {
-  MASTERY_LEVELS,
   MASTERY_STATUS_META,
   computeMasterySummary,
 } from '@/lib/mastery';
@@ -75,12 +77,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     toggleHeaderPinned,
     focusMode,
     toggleFocusMode,
-    masteryFilter,
-    setMasteryFilter,
-    matchesMasteryFilter,
     getConceptStatus,
-    isConceptFlagged,
-    isConceptCollected,
+    getConceptFlag,
     flaggedConceptIds,
     collectedConceptIds,
     dueFsrsCards,
@@ -94,10 +92,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     inspectedMedia,
     inspectorDock,
     setCommandOpen,
+    openExportCenter,
     reloadStorage,
     toastMessage,
     showToast,
   } = useStudy();
+  const {
+    conceptFilter,
+    setConceptFilter,
+    resetConceptFilter,
+    isConceptFilterActive,
+    activeFilterFacetCount,
+    filterBarOpen,
+    toggleFilterBar,
+    matchesConceptFilter,
+  } = useConceptFilter();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
@@ -120,60 +129,109 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [activeModule, activeCourse.concepts, getConceptStatus]);
 
   const moduleFlaggedIds = useMemo(
-    () => (activeModule ? activeModule.conceptIds.filter((id) => isConceptFlagged(id)) : []),
-    [activeModule, isConceptFlagged],
+    () => (activeModule ? activeModule.conceptIds.filter((id) => getConceptFlag(id) !== null) : []),
+    [activeModule, getConceptFlag],
   );
 
-  const moduleFlaggedCount = activeModule ? moduleFlaggedIds.length : flaggedConceptIds.length;
-  const moduleCollectedCount = useMemo(
+  const moduleFlagCountsByColor = useMemo(() => {
+    const counts: Record<FlagColor, number> = {
+      red: 0,
+      yellow: 0,
+      green: 0,
+      blue: 0,
+      purple: 0,
+    };
+    for (const cid of moduleFlaggedIds) {
+      const color = getConceptFlag(cid);
+      if (color) counts[color]++;
+    }
+    return counts;
+  }, [moduleFlaggedIds, getConceptFlag]);
+
+  const filteredModuleFlaggedIds = useMemo(
     () =>
-      activeModule
-        ? activeModule.conceptIds.filter((id) => isConceptCollected(id)).length
-        : collectedConceptIds.length,
-    [activeModule, isConceptCollected, collectedConceptIds.length],
+      isConceptFilterActive
+        ? moduleFlaggedIds.filter((cid) => matchesConceptFilter(cid))
+        : moduleFlaggedIds,
+    [isConceptFilterActive, moduleFlaggedIds, matchesConceptFilter],
   );
+
+  const isWeakFilterActive =
+    conceptFilter.mastery.mode === 'comparator' &&
+    conceptFilter.mastery.comparator === 'lte' &&
+    conceptFilter.mastery.level === 3;
 
   useEffect(() => {
     flagJumpIdxRef.current = -1;
-  }, [activeModule?.meta.id]);
+  }, [activeModule?.meta.id, filteredModuleFlaggedIds]);
 
   const jumpToFlaggedConcept = (direction: 'prev' | 'next') => {
-    if (moduleFlaggedIds.length === 0) return;
+    const jumpList = filteredModuleFlaggedIds;
+    if (jumpList.length === 0) return;
     const activeCid =
       activeTocId && activeTocId.startsWith('concept-')
         ? activeTocId.slice('concept-'.length)
         : null;
-    const currentFromToc = activeCid ? moduleFlaggedIds.indexOf(activeCid) : -1;
+    const currentFromToc = activeCid ? jumpList.indexOf(activeCid) : -1;
     const baseIdx = currentFromToc >= 0 ? currentFromToc : flagJumpIdxRef.current;
 
     let nextIdx: number;
     if (baseIdx < 0) {
-      nextIdx = direction === 'next' ? 0 : moduleFlaggedIds.length - 1;
+      nextIdx = direction === 'next' ? 0 : jumpList.length - 1;
     } else if (direction === 'next') {
-      nextIdx = (baseIdx + 1) % moduleFlaggedIds.length;
+      nextIdx = (baseIdx + 1) % jumpList.length;
     } else {
-      nextIdx = (baseIdx - 1 + moduleFlaggedIds.length) % moduleFlaggedIds.length;
+      nextIdx = (baseIdx - 1 + jumpList.length) % jumpList.length;
     }
 
     flagJumpIdxRef.current = nextIdx;
-    const targetCid = moduleFlaggedIds[nextIdx];
+    const targetCid = jumpList[nextIdx];
     const targetDomId = `concept-${targetCid}`;
     setActiveTocId(targetDomId);
 
-    const scrollTarget = () => {
-      document.getElementById(targetDomId)?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
-    };
-
-    if (masteryFilter !== 'all' && masteryFilter !== 'flagged') {
-      setMasteryFilter('all');
-      requestAnimationFrame(() => setTimeout(scrollTarget, 45));
-    } else {
-      scrollTarget();
-    }
+    document.getElementById(targetDomId)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
   };
+
+  // Global Backslash (\) shortcut toggles Lightroom composable filter bar on filterable views
+  const supportsFilterBarView =
+    route.view === 'module' || route.view === 'collections' || route.view === 'graph';
+
+  useEffect(() => {
+    if (!supportsFilterBarView) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.code !== 'Backslash'
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isTyping) return;
+      if (
+        target?.closest('[data-testid="context-drawer"], [data-sk-popover="true"]') ||
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      toggleFilterBar();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [supportsFilterBarView, toggleFilterBar]);
 
   // Scroll progress + compact top-bar auto-collapse past 72px (re-expandable on top hover!)
   useEffect(() => {
@@ -224,7 +282,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
     elements.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [activeModule, masteryFilter, readingMode]);
+  }, [activeModule, conceptFilter, readingMode]);
 
   const openHeaderOnHover = () => {
     if (hoverCloseTimerRef.current) {
@@ -241,11 +299,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     hoverCloseTimerRef.current = window.setTimeout(() => {
       setHeaderHovered(false);
     }, 240);
-  };
-
-  const handleSaveBackup = async () => {
-    const res = await bindAndSaveProgressFile();
-    showToast(res.message);
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -503,20 +556,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex items-center gap-1.5">
           <Button
             size="xs"
-            variant="outline"
+            variant="soft"
+            data-testid="sidebar-export-center-btn"
             className="flex-1"
-            onClick={() => void handleSaveBackup()}
-            title="导出或绑定本地 JSON 进度文件"
+            onClick={() => openExportCenter('json')}
+            title="打开模块化 JSON 备份与 AI Markdown 导出中心"
           >
             <Download className="h-3.5 w-3.5" />
-            备份进度
+            导出 / 备份
           </Button>
           <Button
             size="xs"
             variant="outline"
-            className="flex-1"
+            className="shrink-0"
             onClick={() => fileInputRef.current?.click()}
-            title="从本地 JSON 恢复学习记录"
+            title="从本地 JSON 快速导入恢复"
           >
             <Upload className="h-3.5 w-3.5" />
             导入
@@ -572,7 +626,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {clozeEnabled && (
                     <span className="rounded bg-primary-soft px-1 text-[9px] text-primary">挖空</span>
                   )}
-                  {masteryFilter !== 'all' && (
+                  {isConceptFilterActive && (
                     <span className="rounded bg-sem-warn-soft px-1 text-[9px] text-sem-warn">已筛</span>
                   )}
                 </button>
@@ -694,41 +748,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     )}
                   </div>
 
-                  {/* Mastery Status Filter */}
-                  <div className="relative inline-flex shrink-0 items-center">
-                    <Filter
+                  {/* Compact Composable Filter Trigger Pill */}
+                  <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+                    <button
+                      type="button"
+                      data-testid="topbar-filter-toggle"
+                      aria-expanded={filterBarOpen}
+                      onClick={toggleFilterBar}
+                      title="展开/收起多维组合筛选面板（快捷键 \）"
                       className={cn(
-                        'pointer-events-none absolute left-2 h-3 w-3',
-                        masteryFilter !== 'all' ? 'text-primary' : 'text-muted-foreground',
-                      )}
-                    />
-                    <select
-                      value={masteryFilter}
-                      onChange={(e) => setMasteryFilter(e.target.value as MasteryFilter)}
-                      aria-label="按知识点熟练度过滤"
-                      className={cn(
-                        'h-7 rounded-lg border pl-6 pr-2 text-xs transition-colors cursor-pointer focus:border-primary focus:outline-none',
-                        masteryFilter !== 'all'
-                          ? 'border-primary/50 bg-primary-soft/60 text-primary font-medium'
-                          : 'border-border bg-surface-subtle text-foreground',
+                        'inline-flex h-6 items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
+                        filterBarOpen || isConceptFilterActive
+                          ? 'bg-primary-soft font-medium text-primary shadow-xs'
+                          : 'text-foreground/85 hover:bg-surface hover:text-foreground',
                       )}
                     >
-                      <option value="all">全部 ({moduleMasterySummary.total})</option>
-                      <option value="flagged">已标旗 ({moduleFlaggedCount})</option>
-                      <option value="collected">已收藏 ({moduleCollectedCount})</option>
-                      <option value="weak">薄弱: 1–3分 ({moduleMasterySummary.weak})</option>
-                      <option value="proficient">
-                        已熟练: 4–5分 ({moduleMasterySummary.proficient})
-                      </option>
-                      {MASTERY_LEVELS.map((lv) => (
-                        <option key={lv.status} value={lv.status}>
-                          {lv.scoreLabel} ({moduleMasterySummary.counts[lv.status]})
-                        </option>
-                      ))}
-                      <option value="unassessed">
-                        未评估 ({moduleMasterySummary.counts.unassessed})
-                      </option>
-                    </select>
+                      <Filter className="h-3 w-3 shrink-0" />
+                      <span>筛选</span>
+                      {activeFilterFacetCount > 0 && (
+                        <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
+                          {activeFilterFacetCount}
+                        </span>
+                      )}
+                      <kbd className="hidden sm:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+                        \
+                      </kbd>
+                    </button>
+                    {isConceptFilterActive && (
+                      <button
+                        type="button"
+                        data-testid="topbar-filter-reset"
+                        onClick={resetConceptFilter}
+                        title="一键清空全部筛选条件"
+                        aria-label="清空全部筛选条件"
+                        className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
 
                   {/* Language Lens */}
@@ -760,6 +817,48 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       </button>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {/* Compact Filter Pill on Collections & Graph views too */}
+              {(route.view === 'collections' || route.view === 'graph') && (
+                <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+                  <button
+                    type="button"
+                    data-testid="topbar-filter-toggle"
+                    aria-expanded={filterBarOpen}
+                    onClick={toggleFilterBar}
+                    title="展开/收起多维组合筛选面板（快捷键 \）"
+                    className={cn(
+                      'inline-flex h-6 items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
+                      filterBarOpen || isConceptFilterActive
+                        ? 'bg-primary-soft font-medium text-primary shadow-xs'
+                        : 'text-foreground/85 hover:bg-surface hover:text-foreground',
+                    )}
+                  >
+                    <Filter className="h-3 w-3 shrink-0" />
+                    <span>筛选</span>
+                    {activeFilterFacetCount > 0 && (
+                      <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
+                        {activeFilterFacetCount}
+                      </span>
+                    )}
+                    <kbd className="hidden sm:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+                      \
+                    </kbd>
+                  </button>
+                  {isConceptFilterActive && (
+                    <button
+                      type="button"
+                      data-testid="topbar-filter-reset"
+                      onClick={resetConceptFilter}
+                      title="一键清空全部筛选条件"
+                      aria-label="清空全部筛选条件"
+                      className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -921,11 +1020,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <button
                     type="button"
                     onClick={() =>
-                      setMasteryFilter(masteryFilter === 'weak' ? 'all' : 'weak')
+                      setConceptFilter((prev) =>
+                        isWeakFilterActive
+                          ? {
+                              ...prev,
+                              mastery: { ...prev.mastery, mode: 'any', includeUnassessed: false },
+                            }
+                          : {
+                              ...prev,
+                              mastery: {
+                                mode: 'comparator',
+                                comparator: 'lte',
+                                level: 3,
+                                includeUnassessed: false,
+                              },
+                            },
+                      )
                     }
                     className="text-[11px] font-medium text-sem-core hover:underline cursor-pointer"
                   >
-                    {masteryFilter === 'weak'
+                    {isWeakFilterActive
                       ? '✓ 正只看薄弱项（点击恢复）'
                       : `筛出 ${moduleMasterySummary.weak} 个薄弱项 (1–3分) →`}
                   </button>
@@ -933,50 +1047,102 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {moduleFlaggedIds.length > 0 && (
                   <div
                     data-testid="toc-flag-nav"
-                    className="mt-1.5 flex items-center justify-between gap-1 border-t border-border/70 pt-2"
+                    className="mt-1.5 space-y-1.5 border-t border-border/70 pt-2"
                   >
-                    <button
-                      type="button"
-                      data-testid="toc-flag-filter-toggle"
-                      onClick={() =>
-                        setMasteryFilter(masteryFilter === 'flagged' ? 'all' : 'flagged')
-                      }
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer tabular-nums',
-                        masteryFilter === 'flagged'
-                          ? 'bg-sem-warn text-white dark:text-background'
-                          : 'bg-sem-warn-soft text-sem-warn hover:opacity-85',
-                      )}
-                      title={
-                        masteryFilter === 'flagged'
-                          ? '点击取消只看已标旗'
-                          : '点击仅显示本章已标旗知识点'
-                      }
-                    >
-                      <Flag className="h-2.5 w-2.5 fill-current" />
-                      已标旗 ({moduleFlaggedIds.length})
-                    </button>
-                    <div className="inline-flex items-center gap-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
                       <button
                         type="button"
-                        data-testid="toc-flag-prev"
-                        onClick={() => jumpToFlaggedConcept('prev')}
-                        title="跳转到上一个已标旗知识点"
-                        className="inline-flex items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:border-sem-warn/50 hover:text-sem-warn transition-colors cursor-pointer"
+                        data-testid="toc-flag-filter-toggle"
+                        onClick={() =>
+                          setConceptFilter((prev) => ({
+                            ...prev,
+                            flagMode: prev.flagMode === 'any_flagged' ? 'any' : 'any_flagged',
+                            flagColors: [],
+                          }))
+                        }
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer tabular-nums',
+                          conceptFilter.flagMode === 'any_flagged'
+                            ? 'bg-sem-warn text-white dark:text-background'
+                            : 'bg-sem-warn-soft text-sem-warn hover:opacity-85',
+                        )}
+                        title={
+                          conceptFilter.flagMode === 'any_flagged'
+                            ? '点击取消只看已标旗'
+                            : '点击仅显示本章已标旗知识点'
+                        }
                       >
-                        <ChevronUp className="h-3 w-3" />
-                        上一旗
+                        <Flag className="h-2.5 w-2.5 shrink-0 fill-current" />
+                        已标旗 ({filteredModuleFlaggedIds.length}
+                        {isConceptFilterActive &&
+                        filteredModuleFlaggedIds.length !== moduleFlaggedIds.length
+                          ? `/${moduleFlaggedIds.length}`
+                          : ''}
+                        )
                       </button>
-                      <button
-                        type="button"
-                        data-testid="toc-flag-next"
-                        onClick={() => jumpToFlaggedConcept('next')}
-                        title="跳转到下一个已标旗知识点"
-                        className="inline-flex items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:border-sem-warn/50 hover:text-sem-warn transition-colors cursor-pointer"
-                      >
-                        下一旗
-                        <ChevronDown className="h-3 w-3" />
-                      </button>
+                      <div className="inline-flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          data-testid="toc-flag-prev"
+                          disabled={filteredModuleFlaggedIds.length === 0}
+                          onClick={() => jumpToFlaggedConcept('prev')}
+                          title="跳转到上一个已标旗知识点"
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] whitespace-nowrap text-muted-foreground hover:border-sem-warn/50 hover:text-sem-warn disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                        >
+                          <ChevronUp className="h-3 w-3 shrink-0" />
+                          上一旗
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="toc-flag-next"
+                          disabled={filteredModuleFlaggedIds.length === 0}
+                          onClick={() => jumpToFlaggedConcept('next')}
+                          title="跳转到下一个已标旗知识点"
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] whitespace-nowrap text-muted-foreground hover:border-sem-warn/50 hover:text-sem-warn disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                        >
+                          下一旗
+                          <ChevronDown className="h-3 w-3 shrink-0" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Color Breakdown Pills */}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {FLAG_COLORS.filter((c) => moduleFlagCountsByColor[c] > 0).map((color) => {
+                        const meta = FLAG_META[color];
+                        const active =
+                          conceptFilter.flagMode === 'colors' &&
+                          conceptFilter.flagColors.includes(color);
+                        return (
+                          <button
+                            key={color}
+                            type="button"
+                            aria-pressed={active}
+                            title={`按${meta.label}筛选 (${moduleFlagCountsByColor[color]})`}
+                            onClick={() =>
+                              setConceptFilter((prev) => {
+                                const current = prev.flagMode === 'colors' ? prev.flagColors : [];
+                                const next = current.includes(color)
+                                  ? current.filter((c) => c !== color)
+                                  : [...current, color];
+                                return {
+                                  ...(prev ? prev : cloneConceptFilter(DEFAULT_CONCEPT_FILTER)),
+                                  flagMode: next.length > 0 ? 'colors' : 'any',
+                                  flagColors: next,
+                                };
+                              })
+                            }
+                            className={cn(
+                              'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium transition-colors cursor-pointer tabular-nums',
+                              active ? meta.activePillClass : meta.badgeClass,
+                            )}
+                          >
+                            <Flag className="h-2.5 w-2.5 fill-current" />
+                            <span>{meta.shortLabel}</span>
+                            <span className="font-mono">{moduleFlagCountsByColor[color]}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -988,12 +1154,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <ul className="space-y-1 text-xs">
                 {activeModule.toc.map((item) => {
                   const status = item.conceptId ? getConceptStatus(item.conceptId) : null;
-                  const itemFlagged = item.conceptId ? isConceptFlagged(item.conceptId) : false;
+                  const itemFlagColor = item.conceptId ? getConceptFlag(item.conceptId) : null;
+                  const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
                   const isActive = activeTocId === item.id;
                   const dimmed =
                     Boolean(item.conceptId) &&
-                    masteryFilter !== 'all' &&
-                    !matchesMasteryFilter(item.conceptId!, masteryFilter);
+                    isConceptFilterActive &&
+                    !matchesConceptFilter(item.conceptId!);
                   return (
                     <li key={item.id} className={item.level === 3 ? 'pl-2' : ''}>
                       <a
@@ -1021,11 +1188,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           />
                         )}
                         <span className="min-w-0 flex-1 leading-snug">{item.text}</span>
-                        {itemFlagged && (
-                          <Flag
-                            aria-label="已标旗"
-                            className="mt-0.5 h-3 w-3 shrink-0 text-sem-warn fill-current"
-                          />
+                        {itemFlagMeta && (
+                          <span
+                            title={itemFlagMeta.label}
+                            aria-label={itemFlagMeta.label}
+                            className={cn('mt-0.5 shrink-0', itemFlagMeta.textClass)}
+                          >
+                            <Flag className="h-3 w-3 fill-current" />
+                          </span>
                         )}
                       </a>
                     </li>
@@ -1036,6 +1206,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
       )}
+
+      {/* Modular Backup & AI Markdown Export Center (mounted once, available in all views including ExamReport) */}
+      <ExportCenterDialog />
 
       {/* Non-intrusive Toast */}
       {toastMessage && (
