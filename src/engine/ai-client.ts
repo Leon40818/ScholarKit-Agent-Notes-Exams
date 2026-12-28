@@ -1,6 +1,7 @@
 import {
   DEFAULT_CORS_PROXY_URL,
   isHttpOrigin,
+  parseExtraBodyJson,
   validateAiBaseUrl,
   validateCorsProxyUrl,
   type AiProfile,
@@ -66,7 +67,28 @@ function redactSecrets(text: string, apiKey?: string): string {
   return out;
 }
 
-function buildProviderRequest(
+const PROTECTED_EXTRA_BODY_KEYS = new Set([
+  'messages',
+  'contents',
+  'stream',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+function mergeExtraBody(
+  body: Record<string, unknown>,
+  extra: Record<string, unknown> | null,
+): Record<string, unknown> {
+  if (!extra) return body;
+  for (const [key, value] of Object.entries(extra)) {
+    if (PROTECTED_EXTRA_BODY_KEYS.has(key)) continue;
+    body[key] = value;
+  }
+  return body;
+}
+
+export function buildProviderRequest(
   profile: AiProfile,
   systemPrompt: string,
   messages: AiChatMessage[],
@@ -75,8 +97,17 @@ function buildProviderRequest(
   if (!checkedBase.ok) {
     throw new AiClientError(checkedBase.error);
   }
+  const extraCheck = parseExtraBodyJson(profile.extraBodyJson ?? '');
+  if (!extraCheck.ok) {
+    throw new AiClientError(extraCheck.error);
+  }
+  const extraBody = extraCheck.value;
   const base = checkedBase.url;
   const apiKey = profile.apiKey.trim();
+  const isUnlimited = profile.maxTokens === -1;
+  const thinkingMode = profile.thinkingMode ?? 'default';
+  const thinkingBudget = profile.thinkingBudget ?? null;
+  const reasoningEffort = profile.reasoningEffort ?? '';
 
   if (profile.provider === 'gemini') {
     const cleanModel = profile.model.trim().replace(/^models\//, '');
@@ -87,6 +118,23 @@ function buildProviderRequest(
     if (apiKey) {
       headers['x-goog-api-key'] = apiKey;
     }
+    const generationConfig: Record<string, unknown> = {
+      temperature: profile.temperature,
+    };
+    if (!isUnlimited) {
+      generationConfig.maxOutputTokens = profile.maxTokens;
+    }
+    if (thinkingMode === 'disabled') {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    } else if (thinkingMode === 'enabled') {
+      generationConfig.thinkingConfig =
+        thinkingBudget != null
+          ? { thinkingBudget, includeThoughts: true }
+          : { includeThoughts: true };
+    } else if (thinkingBudget != null) {
+      generationConfig.thinkingConfig = { thinkingBudget, includeThoughts: true };
+    }
+
     const body: Record<string, unknown> = {
       systemInstruction: {
         parts: [{ text: systemPrompt }],
@@ -95,12 +143,9 @@ function buildProviderRequest(
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       })),
-      generationConfig: {
-        temperature: profile.temperature,
-        maxOutputTokens: profile.maxTokens,
-      },
+      generationConfig,
     };
-    return { url, headers, body };
+    return { url, headers, body: mergeExtraBody(body, extraBody) };
   }
 
   if (profile.provider === 'anthropic') {
@@ -117,10 +162,13 @@ function buildProviderRequest(
     if (apiKey) {
       headers['x-api-key'] = apiKey;
     }
+
+    let effectiveMaxTokens = isUnlimited ? 8192 : profile.maxTokens;
+    let effectiveTemperature = profile.temperature;
     const body: Record<string, unknown> = {
       model: profile.model.trim(),
-      max_tokens: profile.maxTokens,
-      temperature: profile.temperature,
+      max_tokens: effectiveMaxTokens,
+      temperature: effectiveTemperature,
       system: systemPrompt,
       messages: messages.map((m) => ({
         role: m.role,
@@ -128,7 +176,19 @@ function buildProviderRequest(
       })),
       stream: true,
     };
-    return { url, headers, body };
+
+    if (thinkingMode === 'enabled') {
+      const budget = Math.max(1024, thinkingBudget ?? 4096);
+      effectiveMaxTokens = Math.max(effectiveMaxTokens, budget + 2048);
+      effectiveTemperature = 1;
+      body.max_tokens = effectiveMaxTokens;
+      body.temperature = effectiveTemperature;
+      body.thinking = { type: 'enabled', budget_tokens: budget };
+    } else if (thinkingMode === 'disabled') {
+      body.thinking = { type: 'disabled' };
+    }
+
+    return { url, headers, body: mergeExtraBody(body, extraBody) };
   }
 
   // Default: OpenAI-compatible (OpenAI, DeepSeek, OpenRouter, SiliconFlow, Ollama, Custom)
@@ -146,10 +206,24 @@ function buildProviderRequest(
       ...messages.map((m) => ({ role: m.role, content: m.content })),
     ],
     temperature: profile.temperature,
-    max_tokens: profile.maxTokens,
     stream: true,
   };
-  return { url, headers, body };
+  if (!isUnlimited) {
+    body.max_tokens = profile.maxTokens;
+  }
+  if (thinkingMode === 'enabled') {
+    body.enable_thinking = true;
+  } else if (thinkingMode === 'disabled') {
+    body.enable_thinking = false;
+  }
+  if (thinkingMode !== 'disabled' && thinkingBudget != null) {
+    body.thinking_budget = thinkingBudget;
+  }
+  if (reasoningEffort) {
+    body.reasoning_effort = reasoningEffort;
+  }
+
+  return { url, headers, body: mergeExtraBody(body, extraBody) };
 }
 
 function extractUpstreamErrorDetail(rawText: string, apiKey?: string): string {
@@ -376,7 +450,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
-  const timer = window.setTimeout(() => {
+  const timer = globalThis.setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
@@ -390,7 +464,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       signal: controller.signal,
     });
   } catch (err) {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
 
     if (userAborted) {
@@ -410,7 +484,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
   }
 
   // Clear initial connection timeout once headers arrive
-  window.clearTimeout(timer);
+  globalThis.clearTimeout(timer);
 
   if (!response.ok) {
     externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -541,39 +615,100 @@ export async function testAiConnection(options: {
   signal?: AbortSignal;
 }): Promise<TestAiConnectionResult> {
   const started = performance.now();
+  const probeController = new AbortController();
+  let cancelledByUser = false;
+  let earlySuccess = false;
+  let preview = '';
+  let reasoningPreview = '';
+
+  const onExternalAbort = () => {
+    cancelledByUser = true;
+    probeController.abort();
+  };
+  if (options.signal) {
+    if (options.signal.aborted) {
+      return { ok: false, latencyMs: 1, message: '已取消连接测试' };
+    }
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
   try {
-    let preview = '';
     const res = await streamAiChat({
       profile: {
         ...options.profile,
-        maxTokens: Math.min(options.profile.maxTokens, 64),
+        maxTokens: 64,
+        thinkingMode: 'default',
+        thinkingBudget: null,
+        reasoningEffort: '',
         temperature: 0,
       },
       useCorsProxy: options.useCorsProxy,
       corsProxyUrl: options.corsProxyUrl,
       systemPrompt: 'You are a connectivity probe. Reply briefly with OK.',
       messages: [{ role: 'user', content: 'Ping. Reply with OK.' }],
-      signal: options.signal,
+      signal: probeController.signal,
       timeoutMs: 15000,
       onToken: (tok) => {
         preview += tok;
+        if (!earlySuccess && preview.trim().length > 0) {
+          earlySuccess = true;
+          probeController.abort();
+        }
+      },
+      onReasoningToken: (tok) => {
+        reasoningPreview += tok;
+        if (!earlySuccess && reasoningPreview.trim().length > 0) {
+          earlySuccess = true;
+          probeController.abort();
+        }
       },
     });
     const latencyMs = Math.max(1, Math.round(performance.now() - started));
-    const reply = (res.content || preview || res.reasoning).trim();
+    if (cancelledByUser && !earlySuccess) {
+      return { ok: false, latencyMs, message: '已取消连接测试' };
+    }
+    const textReply = (res.content || preview).trim();
+    const reasoningReply = (res.reasoning || reasoningPreview).trim();
+    const reply = textReply || reasoningReply;
+    const suffix = textReply
+      ? ` · 回复：${textReply.slice(0, 40)}`
+      : reasoningReply
+        ? ` · 思考流首包：${reasoningReply.slice(0, 36)}`
+        : '';
     return {
       ok: true,
       latencyMs,
       preview: reply.slice(0, 60),
-      message: `连接成功（${latencyMs} ms）${reply ? ` · 回复：${reply.slice(0, 40)}` : ''}`,
+      message: `连接成功（${latencyMs} ms）${suffix}`,
     };
   } catch (err) {
     const latencyMs = Math.max(1, Math.round(performance.now() - started));
+    if (earlySuccess) {
+      const textReply = preview.trim();
+      const reasoningReply = reasoningPreview.trim();
+      const reply = textReply || reasoningReply;
+      const suffix = textReply
+        ? ` · 回复：${textReply.slice(0, 40)}`
+        : reasoningReply
+          ? ` · 思考流首包：${reasoningReply.slice(0, 36)}`
+          : '';
+      return {
+        ok: true,
+        latencyMs,
+        preview: reply.slice(0, 60),
+        message: `连接成功（${latencyMs} ms）${suffix}`,
+      };
+    }
+    if (cancelledByUser) {
+      return { ok: false, latencyMs, message: '已取消连接测试' };
+    }
     const msg = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
       latencyMs,
       message: msg,
     };
+  } finally {
+    options.signal?.removeEventListener('abort', onExternalAbort);
   }
 }
