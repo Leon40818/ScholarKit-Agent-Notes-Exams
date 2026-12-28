@@ -689,6 +689,7 @@ export function ExamWorkbench({
               )}
 
               <QuestionCard
+                examId={exam.id}
                 question={currentQuestion}
                 index={currentIndex}
                 total={questions.length}

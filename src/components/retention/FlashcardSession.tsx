@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Bookmark,
   BookOpen,
   Check,
   CheckCircle2,
   Layers,
   RotateCw,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { StoredFsrsCard } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
@@ -56,7 +58,19 @@ export function FlashcardSession() {
     openConceptDrawer,
     activeCourse,
     getConceptStatus,
+    route,
+    navigate,
   } = useStudy();
+
+  const scopedConceptIds =
+    route.view === 'flashcards' && route.conceptIds && route.conceptIds.length > 0
+      ? route.conceptIds
+      : null;
+  const scopedConceptSet = useMemo(
+    () => (scopedConceptIds ? new Set(scopedConceptIds) : null),
+    [scopedConceptIds],
+  );
+  const scopedLabel = route.view === 'flashcards' ? route.scopeLabel : undefined;
 
   const initialScope = useMemo(
     () =>
@@ -126,15 +140,18 @@ export function FlashcardSession() {
     });
   }, [activeCourse.modules, activeCourse.concepts, fsrsCards, getConceptStatus]);
 
-  // Cards scoped strictly to selected units + card type filter
+  // Cards scoped strictly to collection/flagged conceptIds (when active) OR selected units + card type filter
   const unitScopedCards = useMemo(() => {
     return fsrsCards.filter((c) => {
       if (cardTypeFilter !== 'all' && c.cardType !== cardTypeFilter) return false;
+      if (scopedConceptSet) {
+        return Boolean(c.conceptId && scopedConceptSet.has(c.conceptId));
+      }
       if (selectedModuleIds.length === 0) return true;
       const cMods = getCardModuleIds(c);
       return cMods.some((m) => selectedModuleIds.includes(m));
     });
-  }, [fsrsCards, selectedModuleIds, cardTypeFilter, activeCourse.concepts]);
+  }, [fsrsCards, selectedModuleIds, cardTypeFilter, activeCourse.concepts, scopedConceptSet]);
 
   const scopedDueCards = useMemo(() => {
     const now = Date.now();
@@ -270,8 +287,68 @@ export function FlashcardSession() {
         </div>
       </div>
 
-      {/* Unit / Module Multi-Selector & Card-Type Filter */}
-      <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
+      {/* Scoped Collection / Flagged Review Banner OR Unit Multi-Selector */}
+      {scopedConceptSet ? (
+        <section
+          data-testid="flashcard-scope-banner"
+          className="rounded-xl border border-primary/35 bg-primary-soft/35 p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-primary">
+              <Bookmark className="h-4 w-4 shrink-0 fill-current" />
+              <span>
+                当前处于专项记忆卡模式：<strong>{scopedLabel || '自定义知识点集合'}</strong>（涉及{' '}
+                <span className="font-mono tabular-nums">{scopedConceptSet.size}</span> 个知识点 ·{' '}
+                <span className="font-mono tabular-nums">{unitScopedCards.length}</span> 张卡）
+              </span>
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="flashcard-restore-full-btn"
+              onClick={() => {
+                setFlipped(false);
+                navigate({ view: 'flashcards' });
+              }}
+            >
+              <X className="h-3.5 w-3.5" />
+              恢复全课复习
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-primary/15 pt-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[11px] text-muted-foreground">卡片类型:</span>
+              {(
+                [
+                  ['all', '全部'],
+                  ['concept', '核心概念'],
+                  ['cloze', '挖空回忆'],
+                  ['question', '错题回炉'],
+                ] as Array<[CardTypeFilter, string]>
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setCardTypeFilter(k);
+                    setFlipped(false);
+                  }}
+                  className={cn(
+                    'rounded px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                    cardTypeFilter === k
+                      ? 'bg-primary text-primary-foreground font-medium'
+                      : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <Layers className="h-3.5 w-3.5 text-primary" />
@@ -391,6 +468,7 @@ export function FlashcardSession() {
           </span>
         </div>
       </section>
+      )}
 
       {/* Session Progress */}
       <div className="space-y-1.5">
@@ -415,10 +493,22 @@ export function FlashcardSession() {
                 提前浏览本范围全部 {unitScopedCards.length} 张卡
               </Button>
             )}
-            {selectedModuleIds.length > 0 && (
-              <Button variant="outline" onClick={() => setSelectedModuleIds([])}>
-                切换到全部单元
+            {scopedConceptSet ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setFlipped(false);
+                  navigate({ view: 'flashcards' });
+                }}
+              >
+                恢复全课复习
               </Button>
+            ) : (
+              selectedModuleIds.length > 0 && (
+                <Button variant="outline" onClick={() => setSelectedModuleIds([])}>
+                  切换到全部单元
+                </Button>
+              )
             )}
           </div>
         </div>

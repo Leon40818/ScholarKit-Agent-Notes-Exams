@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
+  Bookmark,
   BookOpen,
   FileCheck2,
+  Flag,
   Network,
   Play,
   Search,
@@ -27,6 +29,8 @@ export function MasteryDashboard() {
   const {
     activeCourse,
     getConceptStatus,
+    flaggedConceptIds,
+    collectedConceptIds,
     dueFsrsCards,
     wrongItems,
     examAttempts,
@@ -227,6 +231,27 @@ export function MasteryDashboard() {
             className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer tabular-nums"
           >
             未评估 {metrics.counts.unassessed}
+          </button>
+          <span aria-hidden="true" className="h-3.5 w-px bg-border" />
+          <button
+            type="button"
+            data-dashboard-mastery-chip="flagged"
+            onClick={() =>
+              navigate({ view: 'collections', collectionId: '__all_flagged__' })
+            }
+            className="inline-flex items-center gap-1 rounded-full border border-sem-warn/35 bg-sem-warn-soft px-2.5 py-0.5 text-[11px] font-medium text-sem-warn hover:opacity-85 cursor-pointer tabular-nums"
+          >
+            <Flag className="h-2.5 w-2.5 fill-current" />
+            已标旗 {flaggedConceptIds.length}
+          </button>
+          <button
+            type="button"
+            data-dashboard-mastery-chip="collected"
+            onClick={() => navigate({ view: 'collections' })}
+            className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft px-2.5 py-0.5 text-[11px] font-medium text-primary hover:opacity-85 cursor-pointer tabular-nums"
+          >
+            <Bookmark className="h-2.5 w-2.5 fill-current" />
+            已收藏 {collectedConceptIds.length}
           </button>
         </div>
       </section>

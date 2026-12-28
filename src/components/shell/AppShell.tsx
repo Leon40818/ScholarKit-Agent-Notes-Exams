@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
+  Bookmark,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Download,
   Eye,
   EyeOff,
   FileCheck2,
   Filter,
+  Flag,
   GraduationCap,
   LayoutDashboard,
   Maximize2,
@@ -75,12 +79,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setMasteryFilter,
     matchesMasteryFilter,
     getConceptStatus,
+    isConceptFlagged,
+    isConceptCollected,
+    flaggedConceptIds,
+    collectedConceptIds,
     dueFsrsCards,
     wrongItems,
     examDrafts,
     readingPositions,
     durableStorageGranted,
     drawerOpen,
+    rightPanelTab,
+    openAiTutor,
     inspectedMedia,
     inspectorDock,
     setCommandOpen,
@@ -95,6 +105,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [headerHovered, setHeaderHovered] = useState(false);
   const [activeTocId, setActiveTocId] = useState<string | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
+  const flagJumpIdxRef = useRef<number>(-1);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const unresolvedWrongCount = wrongItems.filter((w) => !w.resolved).length;
@@ -107,6 +118,62 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const ids = activeModule ? activeModule.conceptIds : Object.keys(activeCourse.concepts);
     return computeMasterySummary(ids.map((id) => getConceptStatus(id)));
   }, [activeModule, activeCourse.concepts, getConceptStatus]);
+
+  const moduleFlaggedIds = useMemo(
+    () => (activeModule ? activeModule.conceptIds.filter((id) => isConceptFlagged(id)) : []),
+    [activeModule, isConceptFlagged],
+  );
+
+  const moduleFlaggedCount = activeModule ? moduleFlaggedIds.length : flaggedConceptIds.length;
+  const moduleCollectedCount = useMemo(
+    () =>
+      activeModule
+        ? activeModule.conceptIds.filter((id) => isConceptCollected(id)).length
+        : collectedConceptIds.length,
+    [activeModule, isConceptCollected, collectedConceptIds.length],
+  );
+
+  useEffect(() => {
+    flagJumpIdxRef.current = -1;
+  }, [activeModule?.meta.id]);
+
+  const jumpToFlaggedConcept = (direction: 'prev' | 'next') => {
+    if (moduleFlaggedIds.length === 0) return;
+    const activeCid =
+      activeTocId && activeTocId.startsWith('concept-')
+        ? activeTocId.slice('concept-'.length)
+        : null;
+    const currentFromToc = activeCid ? moduleFlaggedIds.indexOf(activeCid) : -1;
+    const baseIdx = currentFromToc >= 0 ? currentFromToc : flagJumpIdxRef.current;
+
+    let nextIdx: number;
+    if (baseIdx < 0) {
+      nextIdx = direction === 'next' ? 0 : moduleFlaggedIds.length - 1;
+    } else if (direction === 'next') {
+      nextIdx = (baseIdx + 1) % moduleFlaggedIds.length;
+    } else {
+      nextIdx = (baseIdx - 1 + moduleFlaggedIds.length) % moduleFlaggedIds.length;
+    }
+
+    flagJumpIdxRef.current = nextIdx;
+    const targetCid = moduleFlaggedIds[nextIdx];
+    const targetDomId = `concept-${targetCid}`;
+    setActiveTocId(targetDomId);
+
+    const scrollTarget = () => {
+      document.getElementById(targetDomId)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    };
+
+    if (masteryFilter !== 'all' && masteryFilter !== 'flagged') {
+      setMasteryFilter('all');
+      requestAnimationFrame(() => setTimeout(scrollTarget, 45));
+    } else {
+      scrollTarget();
+    }
+  };
 
   // Scroll progress + compact top-bar auto-collapse past 72px (re-expandable on top hover!)
   useEffect(() => {
@@ -263,6 +330,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             label="课程总控看板"
             onClick={() => {
               navigate({ view: 'dashboard' });
+              setMobileMenuOpen(false);
+            }}
+          />
+          <NavItem
+            active={route.view === 'collections'}
+            icon={Bookmark}
+            label="我的收藏夹"
+            badge={collectedConceptIds.length > 0 ? String(collectedConceptIds.length) : undefined}
+            badgeVariant="primary"
+            flaggedCount={flaggedConceptIds.length}
+            onClick={() => {
+              navigate({ view: 'collections' });
               setMobileMenuOpen(false);
             }}
           />
@@ -636,6 +715,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       )}
                     >
                       <option value="all">全部 ({moduleMasterySummary.total})</option>
+                      <option value="flagged">已标旗 ({moduleFlaggedCount})</option>
+                      <option value="collected">已收藏 ({moduleCollectedCount})</option>
                       <option value="weak">薄弱: 1–3分 ({moduleMasterySummary.weak})</option>
                       <option value="proficient">
                         已熟练: 4–5分 ({moduleMasterySummary.proficient})
@@ -685,6 +766,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               {/* Right Utilities */}
               <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  size="xs"
+                  variant={drawerOpen && rightPanelTab === 'ai' ? 'soft' : 'outline'}
+                  data-testid="open-ai-tutor-btn"
+                  onClick={() => openAiTutor()}
+                  title="打开 AI 助教侧边栏"
+                  className={cn(
+                    'gap-1',
+                    drawerOpen && rightPanelTab === 'ai'
+                      ? 'border border-primary/40 font-medium text-primary ring-1 ring-primary/25'
+                      : 'text-primary hover:border-primary/40 hover:bg-primary-soft/50',
+                  )}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">AI 助教</span>
+                </Button>
                 <Button
                   size="xs"
                   variant="outline"
@@ -834,6 +931,56 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       : `筛出 ${moduleMasterySummary.weak} 个薄弱项 (1–3分) →`}
                   </button>
                 )}
+                {moduleFlaggedIds.length > 0 && (
+                  <div
+                    data-testid="toc-flag-nav"
+                    className="mt-1.5 flex items-center justify-between gap-1 border-t border-border/70 pt-2"
+                  >
+                    <button
+                      type="button"
+                      data-testid="toc-flag-filter-toggle"
+                      onClick={() =>
+                        setMasteryFilter(masteryFilter === 'flagged' ? 'all' : 'flagged')
+                      }
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer tabular-nums',
+                        masteryFilter === 'flagged'
+                          ? 'bg-sem-warn text-white dark:text-background'
+                          : 'bg-sem-warn-soft text-sem-warn hover:opacity-85',
+                      )}
+                      title={
+                        masteryFilter === 'flagged'
+                          ? '点击取消只看已标旗'
+                          : '点击仅显示本章已标旗知识点'
+                      }
+                    >
+                      <Flag className="h-2.5 w-2.5 fill-current" />
+                      已标旗 ({moduleFlaggedIds.length})
+                    </button>
+                    <div className="inline-flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        data-testid="toc-flag-prev"
+                        onClick={() => jumpToFlaggedConcept('prev')}
+                        title="跳转到上一个已标旗知识点"
+                        className="inline-flex items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:border-sem-warn/50 hover:text-sem-warn transition-colors cursor-pointer"
+                      >
+                        <ChevronUp className="h-3 w-3" />
+                        上一旗
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="toc-flag-next"
+                        onClick={() => jumpToFlaggedConcept('next')}
+                        title="跳转到下一个已标旗知识点"
+                        className="inline-flex items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:border-sem-warn/50 hover:text-sem-warn transition-colors cursor-pointer"
+                      >
+                        下一旗
+                        <ChevronDown className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <p className="text-[11px] font-semibold text-muted-foreground mb-2.5">
@@ -842,6 +989,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <ul className="space-y-1 text-xs">
                 {activeModule.toc.map((item) => {
                   const status = item.conceptId ? getConceptStatus(item.conceptId) : null;
+                  const itemFlagged = item.conceptId ? isConceptFlagged(item.conceptId) : false;
                   const isActive = activeTocId === item.id;
                   const dimmed =
                     Boolean(item.conceptId) &&
@@ -873,7 +1021,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             )}
                           />
                         )}
-                        <span className="leading-snug">{item.text}</span>
+                        <span className="min-w-0 flex-1 leading-snug">{item.text}</span>
+                        {itemFlagged && (
+                          <Flag
+                            aria-label="已标旗"
+                            className="mt-0.5 h-3 w-3 shrink-0 text-sem-warn fill-current"
+                          />
+                        )}
                       </a>
                     </li>
                   );
@@ -904,6 +1058,7 @@ function NavItem({
   label,
   badge,
   badgeVariant = 'neutral',
+  flaggedCount,
   onClick,
 }: {
   active: boolean;
@@ -911,6 +1066,7 @@ function NavItem({
   label: string;
   badge?: string;
   badgeVariant?: 'primary' | 'core' | 'neutral';
+  flaggedCount?: number;
   onClick: () => void;
 }) {
   return (
@@ -928,7 +1084,18 @@ function NavItem({
         <Icon className="h-3.5 w-3.5 shrink-0" />
         {label}
       </span>
-      {badge && <Badge variant={badgeVariant}>{badge}</Badge>}
+      <span className="flex items-center gap-1 shrink-0">
+        {flaggedCount !== undefined && flaggedCount > 0 && (
+          <span
+            title={`已标旗 ${flaggedCount} 个知识点`}
+            className="inline-flex items-center gap-0.5 rounded-full border border-sem-warn/30 bg-sem-warn-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-sem-warn tabular-nums"
+          >
+            <Flag className="h-2.5 w-2.5 fill-current" />
+            {flaggedCount}
+          </span>
+        )}
+        {badge && <Badge variant={badgeVariant}>{badge}</Badge>}
+      </span>
     </button>
   );
 }
