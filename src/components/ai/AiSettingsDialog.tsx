@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   Brain,
   CheckCircle2,
   Code2,
   Eye,
   EyeOff,
   Infinity as InfinityIcon,
+  Layers,
   Loader2,
   Plus,
   Radio,
@@ -28,6 +30,7 @@ import {
   validateAiBaseUrl,
   validateCorsProxyUrl,
   type AiConfigState,
+  type AiContextDepth,
   type AiPresetTemplate,
   type AiProfile,
   type AiProvider,
@@ -856,6 +859,77 @@ export function AiSettingsDialog({
                 </p>
               </div>
             </details>
+          </div>
+
+          {/* Context Depth & Personal Memory Injection */}
+          <div className="rounded-xl border border-border bg-surface p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <Layers className="h-4 w-4 text-primary" />
+                上下文深度
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="上下文深度"
+                data-testid="ai-setting-context-depth"
+                className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-[11px]"
+              >
+                {(
+                  [
+                    ['compact', '精简 5k'],
+                    ['standard', '标准 9.5k'],
+                    ['deep', '深度 15.5k'],
+                  ] as Array<[AiContextDepth, string]>
+                ).map(([depth, label]) => (
+                  <button
+                    key={depth}
+                    type="button"
+                    role="radio"
+                    aria-checked={draft.contextDepth === depth}
+                    data-testid={`ai-setting-context-depth-${depth}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, contextDepth: depth }))}
+                    className={cn(
+                      'rounded-md px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap',
+                      draft.contextDepth === depth
+                        ? 'bg-surface font-medium text-primary shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              控制每轮注入的课程笔记 RAG 预算与多轮历史窗口长度；已发送知识点会自动启用窗口增量去重。
+            </p>
+
+            <div className="border-t border-border/70 pt-2.5 flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Bookmark className="h-3.5 w-3.5 text-primary" />
+                  自动注入个人记忆库
+                </div>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  自动结合知识点个人批注与已启用的个人记忆卡（<code className="font-mono text-[10.5px]">aiMemories</code>），并在关联知识点掌握度达 Lv4+ 且无未攻克错题时自动静默冷却易错记忆。
+                </p>
+              </div>
+              <label className="inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-xs font-medium text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="ai-setting-personal-memory"
+                  checked={draft.enablePersonalMemory}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      enablePersonalMemory: e.target.checked,
+                    }))
+                  }
+                  className="h-3.5 w-3.5 accent-primary cursor-pointer"
+                />
+                <span>{draft.enablePersonalMemory ? '已开启' : '已关闭'}</span>
+              </label>
+            </div>
           </div>
 
           {/* Storage Mode & Privacy Guarantee */}

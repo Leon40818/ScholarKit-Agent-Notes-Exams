@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Bookmark,
   BookOpen,
+  Download,
   FileCheck2,
   Flag,
   Network,
@@ -13,11 +14,17 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { CompiledQuestion } from '@schema/index';
-import { useStudy, type MasteryFilter } from '@/engine/study-context';
+import { useConceptFilter, useStudy, type MasteryFilter } from '@/engine/study-context';
 import { hasQuestionAnswer } from '@/components/exam/grading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
+import {
+  DEFAULT_CONCEPT_FILTER,
+  cloneConceptFilter,
+  legacyMasteryFilterToState,
+} from '@/lib/concept-filter';
+import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import {
   MASTERY_LEVELS,
   computeMasterySummary,
@@ -30,6 +37,8 @@ export function MasteryDashboard() {
     activeCourse,
     getConceptStatus,
     flaggedConceptIds,
+    flaggedCountByColor,
+    collections,
     collectedConceptIds,
     dueFsrsCards,
     wrongItems,
@@ -37,10 +46,11 @@ export function MasteryDashboard() {
     examDrafts,
     getModuleReadingPosition,
     openConceptDrawer,
+    openExportCenter,
     navigate,
     lastVisitedModuleId,
-    setMasteryFilter,
   } = useStudy();
+  const { setConceptFilter, resetConceptFilter } = useConceptFilter();
   const [glossaryQuery, setGlossaryQuery] = useState('');
 
   const metrics = useMemo(() => {
@@ -86,11 +96,25 @@ export function MasteryDashboard() {
   }, [examDrafts, activeCourse.exams]);
 
   const jumpWithMasteryFilter = (filter: MasteryFilter) => {
-    setMasteryFilter(filter);
+    setConceptFilter(
+      legacyMasteryFilterToState(
+        filter,
+        collections.map((c) => c.id),
+      ),
+    );
     const targetMod = lastModule ?? activeCourse.modules[0];
     if (targetMod) {
       navigate({ view: 'module', moduleId: targetMod.meta.id });
     }
+  };
+
+  const jumpWithFlagColor = (color: FlagColor) => {
+    setConceptFilter({
+      ...cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
+      flagMode: 'colors',
+      flagColors: [color],
+    });
+    navigate({ view: 'collections', collectionId: '__all_flagged__' });
   };
 
   const startInterleavedMix = () => {
@@ -202,6 +226,14 @@ export function MasteryDashboard() {
             <Sparkles className="h-4 w-4" />
             FSRS 间隔复习 ({dueFsrsCards.length})
           </Button>
+          <Button
+            variant="outline"
+            data-testid="dashboard-export-center-btn"
+            onClick={() => openExportCenter('ai_pack')}
+          >
+            <Download className="h-4 w-4" />
+            备份 / 导出给 AI
+          </Button>
         </div>
 
         {/* Clickable Mastery Distribution Strip */}
@@ -236,18 +268,40 @@ export function MasteryDashboard() {
           <button
             type="button"
             data-dashboard-mastery-chip="flagged"
-            onClick={() =>
-              navigate({ view: 'collections', collectionId: '__all_flagged__' })
-            }
+            onClick={() => {
+              resetConceptFilter();
+              navigate({ view: 'collections', collectionId: '__all_flagged__' });
+            }}
             className="inline-flex items-center gap-1 rounded-full border border-sem-warn/35 bg-sem-warn-soft px-2.5 py-0.5 text-[11px] font-medium text-sem-warn hover:opacity-85 cursor-pointer tabular-nums"
           >
             <Flag className="h-2.5 w-2.5 fill-current" />
             已标旗 {flaggedConceptIds.length}
           </button>
+          {FLAG_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
+            const meta = FLAG_META[color];
+            return (
+              <button
+                key={color}
+                type="button"
+                data-dashboard-flag-chip={color}
+                onClick={() => jumpWithFlagColor(color)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium hover:opacity-85 cursor-pointer tabular-nums',
+                  meta.badgeClass,
+                )}
+              >
+                <Flag className="h-2.5 w-2.5 fill-current" />
+                {meta.label} {flaggedCountByColor[color]}
+              </button>
+            );
+          })}
           <button
             type="button"
             data-dashboard-mastery-chip="collected"
-            onClick={() => navigate({ view: 'collections' })}
+            onClick={() => {
+              resetConceptFilter();
+              navigate({ view: 'collections' });
+            }}
             className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft px-2.5 py-0.5 text-[11px] font-medium text-primary hover:opacity-85 cursor-pointer tabular-nums"
           >
             <Bookmark className="h-2.5 w-2.5 fill-current" />

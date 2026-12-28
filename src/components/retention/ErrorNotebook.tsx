@@ -3,7 +3,9 @@ import {
   AlertOctagon,
   BookOpen,
   CheckCircle2,
+  Download,
   RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 import type { CompiledQuestion } from '@schema/index';
 import { useStudy } from '@/engine/study-context';
@@ -17,6 +19,8 @@ export function ErrorNotebook() {
     wrongItems,
     toggleWrongResolved,
     openConceptDrawer,
+    openAiTutor,
+    openExportCenter,
     navigate,
   } = useStudy();
 
@@ -48,6 +52,21 @@ export function ErrorNotebook() {
     });
   };
 
+  const launchAiDrillFromErrors = () => {
+    if (activeItems.length === 0) return;
+    const wrongItemIds = activeItems.map((w) => w.id);
+    const conceptIds = Array.from(new Set(activeItems.flatMap((w) => w.conceptIds)));
+    openAiTutor({
+      wrongItemIds,
+      conceptIds,
+      promptModeId: 'drill_from_errors',
+      sourceLabel: '错题变式补题',
+      promptPreset:
+        '请基于我当前的错题记录与薄弱知识点，为我针对性补充 5 道高质量变式练习题（不照搬原题干，先出题再在文末附逐项解析与易错点对照）。',
+      autoSubmit: true,
+    });
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-12">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -58,16 +77,38 @@ export function ErrorNotebook() {
           </div>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">错题攻克中心</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            自动汇总模拟卷中答错以及标记为「蒙的」的题目，避免虚假熟练感，支持一键打包穿插重刷。
+            自动汇总模拟卷中答错以及标记为「蒙的」的题目，避免虚假熟练感，支持一键打包穿插重刷或交由 AI 变式补题。
           </p>
         </div>
 
-        {activeItems.length > 0 && (
-          <Button onClick={launchWrongDrill}>
-            <RotateCcw className="h-4 w-4" />
-            一键重刷未攻克错题 ({activeItems.length})
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {activeItems.length > 0 && (
+            <>
+              <Button
+                variant="soft"
+                data-testid="error-ai-drill-btn"
+                onClick={launchAiDrillFromErrors}
+              >
+                <Sparkles className="h-4 w-4" />
+                ✨ AI 基于错题补充出题
+              </Button>
+              <Button onClick={launchWrongDrill}>
+                <RotateCcw className="h-4 w-4" />
+                一键重刷未攻克错题 ({activeItems.length})
+              </Button>
+            </>
+          )}
+          {wrongItems.length > 0 && (
+            <Button
+              variant="outline"
+              data-testid="error-export-ai-btn"
+              onClick={() => openExportCenter('ai_pack')}
+            >
+              <Download className="h-4 w-4" />
+              导出错题给外部 AI
+            </Button>
+          )}
+        </div>
       </div>
 
       {wrongItems.length === 0 ? (

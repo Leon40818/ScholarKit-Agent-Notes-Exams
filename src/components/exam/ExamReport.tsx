@@ -3,6 +3,7 @@ import {
   Award,
   BookOpen,
   Clock,
+  Download,
   RotateCcw,
   Sparkles,
   Target,
@@ -39,7 +40,15 @@ export function ExamReport({
   onReviewAll: () => void;
   onRetryWrong: (wrongQuestions: CompiledQuestion[]) => void;
 }) {
-  const { activeCourse, openConceptDrawer, navigate } = useStudy();
+  const {
+    activeCourse,
+    route,
+    wrongItems,
+    openConceptDrawer,
+    openAiTutor,
+    openExportCenter,
+    navigate,
+  } = useStudy();
 
   const stats = useMemo(() => {
     const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
@@ -106,6 +115,56 @@ export function ExamReport({
     };
   }, [questions, responses, passingPercent]);
 
+  const drillPayload = useMemo(() => {
+    const currentExamId = route.view === 'exam' ? route.examId : undefined;
+    const wrongItemIds: string[] = [];
+    const seenWrongIds = new Set<string>();
+    const conceptIdSet = new Set<string>();
+
+    for (const q of stats.wrongOrWeak) {
+      for (const cid of q.conceptIds) conceptIdSet.add(cid);
+
+      const matchedRecord =
+        wrongItems.find(
+          (w) =>
+            w.questionId === q.id &&
+            (!currentExamId || w.examId === currentExamId),
+        ) ?? wrongItems.find((w) => w.questionId === q.id);
+
+      let resolvedId = matchedRecord?.id;
+      if (!resolvedId) {
+        const ownerExamId =
+          currentExamId ??
+          activeCourse.exams.find((e) => e.questions.some((eq) => eq.id === q.id))?.id;
+        if (ownerExamId) {
+          resolvedId = `${activeCourse.meta.id}:${ownerExamId}:${q.id}`;
+        }
+      }
+      if (resolvedId && !seenWrongIds.has(resolvedId)) {
+        seenWrongIds.add(resolvedId);
+        wrongItemIds.push(resolvedId);
+      }
+    }
+
+    return {
+      wrongItemIds,
+      conceptIds: Array.from(conceptIdSet),
+    };
+  }, [stats.wrongOrWeak, wrongItems, route, activeCourse.meta.id, activeCourse.exams]);
+
+  const handleLaunchAiDrill = () => {
+    if (stats.wrongOrWeak.length === 0) return;
+    openAiTutor({
+      wrongItemIds: drillPayload.wrongItemIds,
+      conceptIds: drillPayload.conceptIds,
+      promptModeId: 'drill_from_errors',
+      sourceLabel: '错题变式补题',
+      promptPreset:
+        '请基于我当前的错题记录与薄弱知识点，为我针对性补充 5 道高质量变式练习题（不照搬原题干，先出题再在文末附逐项解析与易错点对照）。',
+      autoSubmit: true,
+    });
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-6 py-6 px-4">
       {/* Top Score Banner */}
@@ -145,14 +204,32 @@ export function ExamReport({
         <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-border pt-4">
           <Button onClick={onReviewAll}>逐题复盘全部解析</Button>
           {stats.wrongOrWeak.length > 0 && (
-            <Button
-              variant="soft"
-              onClick={() => onRetryWrong(stats.wrongOrWeak)}
-            >
-              <RotateCcw className="h-4 w-4" />
-              仅重刷错题与存疑题 ({stats.wrongOrWeak.length})
-            </Button>
+            <>
+              <Button
+                variant="soft"
+                onClick={() => onRetryWrong(stats.wrongOrWeak)}
+              >
+                <RotateCcw className="h-4 w-4" />
+                仅重刷错题与存疑题 ({stats.wrongOrWeak.length})
+              </Button>
+              <Button
+                variant="soft"
+                data-testid="exam-report-ai-drill-btn"
+                onClick={handleLaunchAiDrill}
+              >
+                <Sparkles className="h-4 w-4" />
+                ✨ AI 基于错题补充出题
+              </Button>
+            </>
           )}
+          <Button
+            variant="outline"
+            data-testid="exam-report-export-ai-btn"
+            onClick={() => openExportCenter('ai_pack')}
+          >
+            <Download className="h-4 w-4" />
+            导出错题给外部 AI
+          </Button>
           <Button
             variant="outline"
             onClick={() => navigate({ view: 'flashcards' })}

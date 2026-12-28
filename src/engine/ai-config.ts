@@ -2,6 +2,7 @@ export type AiProvider = 'openai-compatible' | 'gemini' | 'anthropic';
 export type AiStorageMode = 'local' | 'session';
 export type AiThinkingMode = 'default' | 'enabled' | 'disabled';
 export type AiReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high' | 'max';
+export type AiContextDepth = 'compact' | 'standard' | 'deep';
 
 export interface AiProfile {
   id: string;
@@ -27,6 +28,8 @@ export interface AiConfigState {
   useCorsProxy: boolean;
   corsProxyUrl: string;
   enableNoteRag: boolean;
+  contextDepth: AiContextDepth;
+  enablePersonalMemory: boolean;
 }
 
 export interface AiPresetTemplate {
@@ -189,6 +192,8 @@ export function createDefaultAiConfig(): AiConfigState {
     useCorsProxy: false,
     corsProxyUrl: DEFAULT_CORS_PROXY_URL,
     enableNoteRag: true,
+    contextDepth: 'standard',
+    enablePersonalMemory: true,
   };
 }
 
@@ -279,6 +284,13 @@ function normalizeReasoningEffort(raw: unknown): AiReasoningEffort {
   return '';
 }
 
+function normalizeContextDepth(raw: unknown): AiContextDepth {
+  if (raw === 'compact' || raw === 'standard' || raw === 'deep') {
+    return raw;
+  }
+  return 'standard';
+}
+
 export function normalizeProfile(raw: Partial<AiProfile>, fallbackIndex: number): AiProfile {
   const provider = normalizeProvider(raw.provider);
   const defaultBase =
@@ -349,6 +361,9 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
         ? obj.corsProxyUrl.trim()
         : DEFAULT_CORS_PROXY_URL,
     enableNoteRag: typeof obj.enableNoteRag === 'boolean' ? obj.enableNoteRag : true,
+    contextDepth: normalizeContextDepth(obj.contextDepth),
+    enablePersonalMemory:
+      typeof obj.enablePersonalMemory === 'boolean' ? obj.enablePersonalMemory : true,
   };
 }
 

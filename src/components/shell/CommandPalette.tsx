@@ -3,6 +3,7 @@ import { Command } from 'cmdk';
 import {
   Bookmark,
   BookOpen,
+  Download,
   EyeOff,
   FileCheck2,
   Flag,
@@ -17,6 +18,7 @@ import type { SearchDocument } from '@schema/index';
 import { useStudy, type MasteryFilter } from '@/engine/study-context';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import { MASTERY_LEVELS, MASTERY_STATUS_META } from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
@@ -56,15 +58,23 @@ export function CommandPalette() {
     clozeEnabled,
     toggleClozeEnabled,
     getConceptStatus,
-    isConceptFlagged,
+    getConceptFlag,
     isConceptCollected,
     matchesMasteryFilter,
     setMasteryFilter,
+    openExportCenter,
   } = useStudy();
 
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [statusFilter, setStatusFilter] = useState<MasteryFilter>('all');
+  const [flagColorFilter, setFlagColorFilter] = useState<FlagColor[]>([]);
+
+  const togglePaletteFlagColor = (color: FlagColor) => {
+    setFlagColorFilter((prev) =>
+      prev.includes(color) ? prev.filter((c) => c !== color) : [...prev, color],
+    );
+  };
 
   const questionConceptMap = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -81,20 +91,45 @@ export function CommandPalette() {
       ? searchEngine.search(query, 40, activeCourse.meta.id)
       : activeCourse.searchDocs;
 
+    const matchesPaletteFlagColor = (conceptId: string) => {
+      if (flagColorFilter.length === 0) return true;
+      const color = getConceptFlag(conceptId);
+      return color !== null && flagColorFilter.includes(color);
+    };
+
     return base
       .filter((doc) => {
         if (kindFilter !== 'all' && doc.kind !== kindFilter) return false;
         if (statusFilter !== 'all') {
           if (doc.kind === 'concept') {
-            return matchesMasteryFilter(doc.targetId, statusFilter);
+            if (!matchesMasteryFilter(doc.targetId, statusFilter)) return false;
+          } else if (doc.kind === 'term') {
+            if (
+              !activeCourse.concepts[doc.targetId] ||
+              !matchesMasteryFilter(doc.targetId, statusFilter)
+            ) {
+              return false;
+            }
+          } else if (doc.kind === 'question' && doc.examId) {
+            const cids = questionConceptMap.get(`${doc.examId}:${doc.targetId}`) ?? [];
+            if (!cids.some((cid) => matchesMasteryFilter(cid, statusFilter))) return false;
+          } else {
+            return false;
+          }
+        }
+        if (flagColorFilter.length > 0) {
+          if (doc.kind === 'concept') {
+            return matchesPaletteFlagColor(doc.targetId);
           }
           if (doc.kind === 'term') {
-            return Boolean(activeCourse.concepts[doc.targetId]) &&
-              matchesMasteryFilter(doc.targetId, statusFilter);
+            return (
+              Boolean(activeCourse.concepts[doc.targetId]) &&
+              matchesPaletteFlagColor(doc.targetId)
+            );
           }
           if (doc.kind === 'question' && doc.examId) {
             const cids = questionConceptMap.get(`${doc.examId}:${doc.targetId}`) ?? [];
-            return cids.some((cid) => matchesMasteryFilter(cid, statusFilter));
+            return cids.some((cid) => matchesPaletteFlagColor(cid));
           }
           return false;
         }
@@ -105,10 +140,12 @@ export function CommandPalette() {
     query,
     kindFilter,
     statusFilter,
+    flagColorFilter,
     searchEngine,
     activeCourse.meta.id,
     activeCourse.searchDocs,
     activeCourse.concepts,
+    getConceptFlag,
     matchesMasteryFilter,
     questionConceptMap,
   ]);
@@ -200,19 +237,61 @@ export function CommandPalette() {
                 </button>
               ))}
             </div>
+
+            <div className="flex flex-wrap items-center gap-1 text-[11px]">
+              <span className="mr-1 text-muted-foreground">旗帜色标:</span>
+              {FLAG_COLORS.map((color) => {
+                const meta = FLAG_META[color];
+                const active = flagColorFilter.includes(color);
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => togglePaletteFlagColor(color)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 transition-colors cursor-pointer',
+                      active
+                        ? meta.activePillClass
+                        : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <Flag
+                      className={cn(
+                        'h-2.5 w-2.5 fill-current',
+                        active ? 'text-current' : meta.textClass,
+                      )}
+                    />
+                    {meta.label}
+                  </button>
+                );
+              })}
+              {flagColorFilter.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFlagColorFilter([])}
+                  className="rounded px-1.5 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  清除色标
+                </button>
+              )}
+            </div>
           </div>
 
           <Command.List className="max-h-[54vh] overflow-y-auto p-2">
             {results.length === 0 && (
               <div className="py-10 text-center text-sm text-muted-foreground">
-                当前搜索/状态筛选下没有匹配条目，可放宽掌握度或清空关键词。
+                当前搜索/状态筛选下没有匹配条目，可放宽掌握度、旗色或清空关键词。
               </div>
             )}
 
             {results.length > 0 && (
               <Command.Group
                 heading={
-                  query.trim() || statusFilter !== 'all' || kindFilter !== 'all'
+                  query.trim() ||
+                  statusFilter !== 'all' ||
+                  kindFilter !== 'all' ||
+                  flagColorFilter.length > 0
                     ? `筛选结果（${results.length}）`
                     : '快速直达'
                 }
@@ -226,7 +305,8 @@ export function CommandPalette() {
                   const hasConceptRef =
                     doc.kind === 'concept' ||
                     (doc.kind === 'term' && Boolean(activeCourse.concepts[doc.targetId]));
-                  const itemFlagged = hasConceptRef ? isConceptFlagged(doc.targetId) : false;
+                  const itemFlagColor = hasConceptRef ? getConceptFlag(doc.targetId) : null;
+                  const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
                   const itemCollected = hasConceptRef ? isConceptCollected(doc.targetId) : false;
                   return (
                     <Command.Item
@@ -252,10 +332,13 @@ export function CommandPalette() {
                               {MASTERY_STATUS_META[conceptStatus].compactBadgeLabel}
                             </Badge>
                           )}
-                          {itemFlagged && (
+                          {itemFlagMeta && (
                             <span
-                              title="已标旗"
-                              className="inline-flex items-center text-sem-warn shrink-0"
+                              title={itemFlagMeta.label}
+                              className={cn(
+                                'inline-flex items-center shrink-0',
+                                itemFlagMeta.textClass,
+                              )}
                             >
                               <Flag className="h-3 w-3 fill-current" />
                             </span>
@@ -328,6 +411,17 @@ export function CommandPalette() {
               >
                 <Sparkles className="h-3.5 w-3.5 text-primary" />
                 切换到「考前速记模式」
+              </Command.Item>
+              <Command.Item
+                value="action-export-center"
+                onSelect={() => {
+                  setCommandOpen(false);
+                  openExportCenter('ai_pack');
+                }}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
+              >
+                <Download className="h-3.5 w-3.5 text-primary" />
+                打开「备份与 AI 导出中心」
               </Command.Item>
               <Command.Item
                 value="action-theme"

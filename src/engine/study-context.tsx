@@ -4,9 +4,32 @@ import type {
   CompiledQuestion,
   LanguageMode,
   MasteryStatus,
+  Priority,
   ReadingMode,
 } from '@schema/index';
 import { parseSvgDimensions } from '@/components/study/DiagramViewport';
+import {
+  BUILT_IN_FILTER_PRESETS,
+  DEFAULT_CONCEPT_FILTER,
+  cloneConceptFilter,
+  computeFacetCounts,
+  countActiveFacets,
+  evaluateConceptFilter,
+  legacyMasteryFilterToState,
+  normalizeConceptFilter,
+  normalizeFilterPreset,
+  type ConceptFilterEnv,
+  type ConceptFilterState,
+  type FacetCounts,
+  type FilterPresetRecord,
+} from '@/lib/concept-filter';
+import {
+  FLAG_META,
+  createEmptyFlagCounts,
+  isFlagColor,
+  normalizeFlagColor,
+  type FlagColor,
+} from '@/lib/flags';
 import {
   matchesMasteryFilterStatus,
   normalizeMasteryFilter,
@@ -16,10 +39,13 @@ import {
 import {
   deleteCollectionRecord,
   deleteExamDraft,
+  deleteUserSetting,
+  listUserSettings,
   loadAllProgress,
   loadCollectionsSync,
   loadExamDraftsSync,
   loadReadingPositionsSync,
+  normalizeConceptProgressRecord,
   requestDurableBrowserStorage,
   saveExamDraftSyncAndAsync,
   saveReadingPositionSyncAndAsync,
@@ -27,6 +53,7 @@ import {
   upsertConceptProgress,
   upsertExamAttempt,
   upsertFsrsCard,
+  upsertUserSetting,
   upsertWrongItem,
   type CollectionAccent,
   type ConceptCollectionRecord,
@@ -44,6 +71,7 @@ import {
   serializeCard,
   type ReviewGradeKey,
 } from './fsrs';
+import { AI_WORKSPACE_RELOAD_EVENT } from './ai-store';
 import { BilingualSearchEngine } from './search';
 import { syncToBoundFile } from './sync';
 
@@ -63,6 +91,7 @@ export type AppRoute =
   | { view: 'graph' };
 
 export type RightPanelTab = 'context' | 'ai';
+export type ExportCenterTab = 'json' | 'ai_pack';
 
 export interface AiContextSeed {
   selectedText?: string;
@@ -70,10 +99,21 @@ export interface AiContextSeed {
   examId?: string;
   questionId?: string;
   promptPreset?: string;
+  promptModeId?: string;
+  conceptIds?: string[];
+  wrongItemIds?: string[];
   autoSubmit?: boolean;
   sourceLabel?: string;
   nonce?: number;
 }
+
+export type {
+  ConceptFilterEnv,
+  ConceptFilterState,
+  FacetCounts,
+  FilterPresetRecord,
+  FlagColor,
+};
 
 export const DEFAULT_COLLECTION_NAME = '重点收藏';
 
@@ -134,7 +174,20 @@ interface StudyPrefs {
 const PREFS_KEY = 'scholarkit:prefs:v1';
 const SESSION_KEY = 'scholarkit:session:v1';
 const DRAWER_WIDTH_KEY = 'scholarkit:drawer-width:v1';
+const LAST_FLAG_COLOR_KEY = 'scholarkit:last-flag-color:v1';
+const FILTER_PRESET_SETTING_KIND = 'filter_preset';
+const FILTER_PRESET_KEY_PREFIX = 'filter_preset:';
 export const DRAWER_MIN_WIDTH = 360;
+
+function loadInitialLastFlagColor(): FlagColor {
+  try {
+    const raw = localStorage.getItem(LAST_FLAG_COLOR_KEY);
+    if (raw && isFlagColor(raw)) return raw;
+  } catch {
+    // ignore
+  }
+  return 'yellow';
+}
 export const DRAWER_MAX_WIDTH = 1080;
 export const DRAWER_DEFAULT_WIDTH = 480;
 export const DRAWER_DESKTOP_MIN_VP = 1024;
@@ -415,9 +468,13 @@ interface StudyContextValue {
   setConceptMastery: (conceptId: string, status: MasteryStatus) => Promise<void>;
   setConceptNote: (conceptId: string, note: string) => Promise<void>;
 
+  getConceptFlag: (conceptId: string) => FlagColor | null;
+  setConceptFlag: (conceptId: string, color: FlagColor | null) => Promise<void>;
+  lastUsedFlagColor: FlagColor;
   isConceptFlagged: (conceptId: string) => boolean;
   toggleConceptFlag: (conceptId: string) => Promise<void>;
   flaggedConceptIds: string[];
+  flaggedCountByColor: Record<FlagColor, number>;
 
   collections: ConceptCollectionRecord[];
   collectedConceptIds: string[];
@@ -495,13 +552,36 @@ interface StudyContextValue {
 
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
+  exportCenterOpen: boolean;
+  exportCenterInitialTab: ExportCenterTab;
+  openExportCenter: (initialTab?: ExportCenterTab) => void;
+  closeExportCenter: () => void;
   searchEngine: BilingualSearchEngine;
   reloadStorage: () => Promise<void>;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
 
+export interface ConceptFilterContextValue {
+  conceptFilter: ConceptFilterState;
+  setConceptFilter: React.Dispatch<React.SetStateAction<ConceptFilterState>>;
+  resetConceptFilter: () => void;
+  isConceptFilterActive: boolean;
+  activeFilterFacetCount: number;
+  filterBarOpen: boolean;
+  setFilterBarOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  toggleFilterBar: () => void;
+  filterPresets: FilterPresetRecord[];
+  saveFilterPreset: (name: string, filter?: ConceptFilterState) => Promise<FilterPresetRecord>;
+  deleteFilterPreset: (presetId: string) => Promise<void>;
+  applyFilterPreset: (presetId: string) => void;
+  matchesConceptFilter: (conceptId: string, overrideFilter?: ConceptFilterState) => boolean;
+  courseFilterEnv: ConceptFilterEnv;
+  computeCourseFacetCounts: (conceptIds?: readonly string[]) => FacetCounts;
+}
+
 const StudyContext = createContext<StudyContextValue | null>(null);
+const ConceptFilterContext = createContext<ConceptFilterContextValue | null>(null);
 
 export function StudyProvider({
   courses,
@@ -529,11 +609,17 @@ export function StudyProvider({
   const [prefs, setPrefs] = useState<StudyPrefs>(() =>
     loadInitialPrefs(activeCourse.meta.defaultLanguageMode),
   );
-  const [cramPriorityFilter, setCramPriorityFilter] = useState<CramPriorityFilter>('all');
-  const [masteryFilter, setMasteryFilterState] = useState<MasteryFilter>('all');
-  const setMasteryFilter = useCallback((next: MasteryFilter) => {
-    setMasteryFilterState(normalizeMasteryFilter(next));
-  }, []);
+  const [conceptFilter, setConceptFilter] = useState<ConceptFilterState>(() =>
+    cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
+  );
+  const [filterBarOpen, setFilterBarOpen] = useState(false);
+  const [customFilterPresets, setCustomFilterPresets] = useState<FilterPresetRecord[]>([]);
+  const [lastUsedFlagColor, setLastUsedFlagColor] = useState<FlagColor>(() =>
+    loadInitialLastFlagColor(),
+  );
+  const [exportCenterOpen, setExportCenterOpen] = useState(false);
+  const [exportCenterInitialTab, setExportCenterInitialTab] =
+    useState<ExportCenterTab>('json');
   const [clozeRevealSignal, setClozeRevealSignal] = useState(0);
   const [clozeHideSignal, setClozeHideSignal] = useState(0);
 
@@ -817,7 +903,7 @@ export function StudyProvider({
     const snap = await loadAllProgress();
     const map: Record<string, ConceptProgressRecord> = {};
     for (const rec of snap.conceptProgress) {
-      map[rec.key] = { ...rec, status: normalizeMasteryStatus(rec.status) };
+      map[rec.key] = normalizeConceptProgressRecord(rec);
     }
     conceptProgressRef.current = map;
     setConceptProgressMap(map);
@@ -850,6 +936,32 @@ export function StudyProvider({
     if (snap.collections) {
       collectionsRef.current = snap.collections;
       setAllCollections(snap.collections);
+    }
+
+    try {
+      const presetSettings = await listUserSettings({ kind: FILTER_PRESET_SETTING_KIND });
+      const parsed: FilterPresetRecord[] = [];
+      for (const setting of presetSettings) {
+        try {
+          const item = normalizeFilterPreset(JSON.parse(setting.valueJson));
+          if (item && !item.isBuiltIn) {
+            parsed.push(item);
+          }
+        } catch {
+          // ignore malformed filter preset
+        }
+      }
+      setCustomFilterPresets(parsed);
+    } catch {
+      // ignore
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent(AI_WORKSPACE_RELOAD_EVENT));
+      } catch {
+        // ignore
+      }
     }
   }, [courses]);
 
@@ -967,15 +1079,33 @@ export function StudyProvider({
     [courseConceptProgress],
   );
 
-  const isConceptFlagged = useCallback(
-    (conceptId: string): boolean => Boolean(courseConceptProgress[conceptId]?.flagged),
+  const getConceptFlag = useCallback(
+    (conceptId: string): FlagColor | null => {
+      const rec = courseConceptProgress[conceptId];
+      if (!rec) return null;
+      return normalizeFlagColor(rec.flagColor, rec.flagged);
+    },
     [courseConceptProgress],
   );
 
-  const flaggedConceptIds = useMemo(
-    () => orderedCourseConceptIds.filter((cid) => Boolean(courseConceptProgress[cid]?.flagged)),
-    [orderedCourseConceptIds, courseConceptProgress],
+  const isConceptFlagged = useCallback(
+    (conceptId: string): boolean => getConceptFlag(conceptId) !== null,
+    [getConceptFlag],
   );
+
+  const flaggedConceptIds = useMemo(
+    () => orderedCourseConceptIds.filter((cid) => getConceptFlag(cid) !== null),
+    [orderedCourseConceptIds, getConceptFlag],
+  );
+
+  const flaggedCountByColor = useMemo(() => {
+    const counts = createEmptyFlagCounts();
+    for (const cid of orderedCourseConceptIds) {
+      const color = getConceptFlag(cid);
+      if (color) counts[color]++;
+    }
+    return counts;
+  }, [orderedCourseConceptIds, getConceptFlag]);
 
   const collections = useMemo<ConceptCollectionRecord[]>(() => {
     const courseId = activeCourse.meta.id;
@@ -1034,16 +1164,6 @@ export function StudyProvider({
     [orderedCourseConceptIds, conceptCollectionMap],
   );
 
-  const matchesMasteryFilter = useCallback(
-    (conceptId: string, filter: MasteryFilter = masteryFilter): boolean => {
-      const normalized = normalizeMasteryFilter(filter);
-      if (normalized === 'flagged') return isConceptFlagged(conceptId);
-      if (normalized === 'collected') return isConceptCollected(conceptId);
-      return matchesMasteryFilterStatus(getConceptStatus(conceptId), normalized);
-    },
-    [getConceptStatus, isConceptFlagged, isConceptCollected, masteryFilter],
-  );
-
   const lastVisitedModuleId = useMemo(() => {
     const saved = prefs.lastModuleByCourse?.[activeCourse.meta.id];
     if (saved && activeCourse.modules.some((m) => m.meta.id === saved)) {
@@ -1062,22 +1182,30 @@ export function StudyProvider({
       const status = normalizeMasteryStatus(rawStatus);
       const key = `${activeCourse.meta.id}:${conceptId}`;
       const existing = conceptProgressRef.current[key];
+      const existingFlag = existing
+        ? normalizeFlagColor(existing.flagColor, existing.flagged)
+        : null;
       const rec: ConceptProgressRecord = {
         key,
         courseId: activeCourse.meta.id,
         conceptId,
         status,
         note: existing?.note ?? '',
-        flagged: Boolean(existing?.flagged),
+        flagColor: existingFlag,
+        flagged: Boolean(existingFlag),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
       setConceptProgressMap((prev) => {
         const prevRec = prev[key];
+        const preservedFlag = prevRec
+          ? normalizeFlagColor(prevRec.flagColor, prevRec.flagged)
+          : existingFlag;
         const merged: ConceptProgressRecord = {
           ...rec,
           note: prevRec?.note ?? rec.note,
-          flagged: prevRec?.flagged ?? rec.flagged,
+          flagColor: preservedFlag,
+          flagged: Boolean(preservedFlag),
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -1092,22 +1220,30 @@ export function StudyProvider({
     async (conceptId: string, note: string) => {
       const key = `${activeCourse.meta.id}:${conceptId}`;
       const existing = conceptProgressRef.current[key];
+      const existingFlag = existing
+        ? normalizeFlagColor(existing.flagColor, existing.flagged)
+        : null;
       const rec: ConceptProgressRecord = {
         key,
         courseId: activeCourse.meta.id,
         conceptId,
         status: normalizeMasteryStatus(existing?.status),
         note,
-        flagged: Boolean(existing?.flagged),
+        flagColor: existingFlag,
+        flagged: Boolean(existingFlag),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
       setConceptProgressMap((prev) => {
         const prevRec = prev[key];
+        const preservedFlag = prevRec
+          ? normalizeFlagColor(prevRec.flagColor, prevRec.flagged)
+          : existingFlag;
         const merged: ConceptProgressRecord = {
           ...rec,
           status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
-          flagged: prevRec?.flagged ?? rec.flagged,
+          flagColor: preservedFlag,
+          flagged: Boolean(preservedFlag),
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -1118,18 +1254,27 @@ export function StudyProvider({
     [activeCourse.meta.id],
   );
 
-  const toggleConceptFlag = useCallback(
-    async (conceptId: string) => {
+  const setConceptFlag = useCallback(
+    async (conceptId: string, color: FlagColor | null) => {
+      const normalizedColor = color === null ? null : normalizeFlagColor(color);
+      if (normalizedColor) {
+        setLastUsedFlagColor(normalizedColor);
+        try {
+          localStorage.setItem(LAST_FLAG_COLOR_KEY, normalizedColor);
+        } catch {
+          // ignore
+        }
+      }
       const key = `${activeCourse.meta.id}:${conceptId}`;
       const existing = conceptProgressRef.current[key];
-      const nextFlagged = !Boolean(existing?.flagged);
       const rec: ConceptProgressRecord = {
         key,
         courseId: activeCourse.meta.id,
         conceptId,
         status: normalizeMasteryStatus(existing?.status),
         note: existing?.note ?? '',
-        flagged: nextFlagged,
+        flagColor: normalizedColor,
+        flagged: Boolean(normalizedColor),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
@@ -1139,16 +1284,33 @@ export function StudyProvider({
           ...rec,
           status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
           note: prevRec?.note ?? rec.note,
-          flagged: nextFlagged,
+          flagColor: normalizedColor,
+          flagged: Boolean(normalizedColor),
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
       });
-      showToast(nextFlagged ? '已标旗，可在大纲与收藏夹快速定位' : '已取消标旗');
+      showToast(
+        normalizedColor
+          ? `已标记${FLAG_META[normalizedColor].label}`
+          : '已取消标旗',
+      );
       await upsertConceptProgress(conceptProgressRef.current[key]);
       await syncToBoundFile();
     },
     [activeCourse.meta.id, showToast],
+  );
+
+  const toggleConceptFlag = useCallback(
+    async (conceptId: string) => {
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      const existing = conceptProgressRef.current[key];
+      const currentColor = existing
+        ? normalizeFlagColor(existing.flagColor, existing.flagged)
+        : null;
+      await setConceptFlag(conceptId, currentColor ? null : lastUsedFlagColor);
+    },
+    [activeCourse.meta.id, lastUsedFlagColor, setConceptFlag],
   );
 
   const toggleConceptInCollection = useCallback(
@@ -1518,6 +1680,285 @@ export function StudyProvider({
     [allWrongItems, activeCourse.meta.id],
   );
 
+  // ───────────────────────────────────────────────────────────────────────────
+  // Composable Filter Environment, Presets & Backward-Compatible Shims
+  // ───────────────────────────────────────────────────────────────────────────
+
+  const unresolvedWrongConceptSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const w of courseWrongItems) {
+      if (w.resolved) continue;
+      for (const cid of w.conceptIds) set.add(cid);
+    }
+    return set;
+  }, [courseWrongItems]);
+
+  const dueFsrsConceptSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const card of dueFsrsCards) {
+      if (card.conceptId) set.add(card.conceptId);
+    }
+    return set;
+  }, [dueFsrsCards]);
+
+  const conceptSearchTextMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [cid, rec] of Object.entries(activeCourse.concepts)) {
+      const c = rec.concept;
+      map.set(
+        cid,
+        `${c.id} ${c.titleZh} ${c.titleEn} ${c.reason ?? ''} ${c.plainTextZh.slice(0, 260)} ${c.plainTextEn.slice(0, 260)}`.toLowerCase(),
+      );
+    }
+    return map;
+  }, [activeCourse.concepts]);
+
+  const courseFilterEnv = useMemo<ConceptFilterEnv>(
+    () => ({
+      getStatus: getConceptStatus,
+      getFlag: getConceptFlag,
+      getPriority: (conceptId: string): Priority | undefined =>
+        activeCourse.concepts[conceptId]?.concept.priority,
+      getNote: getConceptNote,
+      getCollectionIds: getConceptCollectionIds,
+      hasUnresolvedWrong: (conceptId: string) => unresolvedWrongConceptSet.has(conceptId),
+      isFsrsDue: (conceptId: string) => dueFsrsConceptSet.has(conceptId),
+      getSearchText: (conceptId: string) => {
+        const base = conceptSearchTextMap.get(conceptId) ?? conceptId.toLowerCase();
+        const note = getConceptNote(conceptId);
+        return note ? `${base} ${note.toLowerCase()}` : base;
+      },
+    }),
+    [
+      activeCourse.concepts,
+      conceptSearchTextMap,
+      dueFsrsConceptSet,
+      getConceptCollectionIds,
+      getConceptFlag,
+      getConceptNote,
+      getConceptStatus,
+      unresolvedWrongConceptSet,
+    ],
+  );
+
+  const resetConceptFilter = useCallback(() => {
+    setConceptFilter(cloneConceptFilter(DEFAULT_CONCEPT_FILTER));
+  }, []);
+
+  const toggleFilterBar = useCallback(() => {
+    setFilterBarOpen((prev) => !prev);
+  }, []);
+
+  const filterPresets = useMemo<FilterPresetRecord[]>(
+    () => [...BUILT_IN_FILTER_PRESETS, ...customFilterPresets],
+    [customFilterPresets],
+  );
+
+  const saveFilterPreset = useCallback(
+    async (name: string, filter?: ConceptFilterState): Promise<FilterPresetRecord> => {
+      const trimmed = name.trim() || '自定义筛选';
+      const nowIso = new Date().toISOString();
+      const id = `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const normalizedFilter = normalizeConceptFilter(filter ?? conceptFilter);
+      const record: FilterPresetRecord = {
+        id,
+        name: trimmed.slice(0, 48),
+        filter: normalizedFilter,
+        isBuiltIn: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const scope = normalizedFilter.collectionIds.length > 0 ? activeCourse.meta.id : 'global';
+      await upsertUserSetting({
+        key: `${FILTER_PRESET_KEY_PREFIX}${id}`,
+        scope,
+        kind: FILTER_PRESET_SETTING_KIND,
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(record),
+      });
+      setCustomFilterPresets((prev) => [record, ...prev.filter((p) => p.id !== id)]);
+      showToast(`已保存筛选预设「${record.name}」`);
+      await syncToBoundFile();
+      return record;
+    },
+    [activeCourse.meta.id, conceptFilter, showToast],
+  );
+
+  const deleteFilterPreset = useCallback(
+    async (presetId: string) => {
+      if (BUILT_IN_FILTER_PRESETS.some((p) => p.id === presetId)) {
+        showToast('内置筛选预设不可删除');
+        return;
+      }
+      setCustomFilterPresets((prev) => prev.filter((p) => p.id !== presetId));
+      await deleteUserSetting(`${FILTER_PRESET_KEY_PREFIX}${presetId}`);
+      showToast('已删除筛选预设');
+      await syncToBoundFile();
+    },
+    [showToast],
+  );
+
+  const applyFilterPreset = useCallback(
+    (presetId: string) => {
+      const found = filterPresets.find((p) => p.id === presetId);
+      if (!found) return;
+      setConceptFilter(cloneConceptFilter(found.filter));
+    },
+    [filterPresets],
+  );
+
+  const matchesConceptFilter = useCallback(
+    (conceptId: string, overrideFilter?: ConceptFilterState): boolean =>
+      evaluateConceptFilter(conceptId, overrideFilter ?? conceptFilter, courseFilterEnv),
+    [conceptFilter, courseFilterEnv],
+  );
+
+  const computeCourseFacetCounts = useCallback(
+    (conceptIds?: readonly string[]): FacetCounts =>
+      computeFacetCounts(conceptIds ?? orderedCourseConceptIds, conceptFilter, courseFilterEnv),
+    [conceptFilter, courseFilterEnv, orderedCourseConceptIds],
+  );
+
+  const activeFilterFacetCount = useMemo(
+    () => countActiveFacets(conceptFilter),
+    [conceptFilter],
+  );
+  const isConceptFilterActive = activeFilterFacetCount > 0;
+
+  // Thin lens routing legacy `cramPriorityFilter` directly over `conceptFilter.priorities`
+  const cramPriorityFilter = useMemo<CramPriorityFilter>(() => {
+    const ps = conceptFilter.priorities;
+    if (ps.length === 1 && ps[0] === 'core') return 'core';
+    if (ps.length === 2 && ps.includes('core') && ps.includes('important')) {
+      return 'core_important';
+    }
+    return 'all';
+  }, [conceptFilter.priorities]);
+
+  const setCramPriorityFilter = useCallback((next: CramPriorityFilter) => {
+    setConceptFilter((prev) => ({
+      ...prev,
+      priorities:
+        next === 'core'
+          ? ['core']
+          : next === 'core_important'
+            ? ['core', 'important']
+            : [],
+    }));
+  }, []);
+
+  // Thin compatibility shim routing legacy `masteryFilter` over `conceptFilter`
+  const masteryFilter = useMemo<MasteryFilter>(() => {
+    if (
+      conceptFilter.flagMode === 'any_flagged' &&
+      conceptFilter.mastery.mode === 'any' &&
+      conceptFilter.collectionIds.length === 0
+    ) {
+      return 'flagged';
+    }
+    if (
+      conceptFilter.collectionIds.length > 0 &&
+      conceptFilter.flagMode === 'any' &&
+      conceptFilter.mastery.mode === 'any'
+    ) {
+      return 'collected';
+    }
+    if (conceptFilter.mastery.mode === 'unassessed_only') {
+      return 'unassessed';
+    }
+    if (conceptFilter.mastery.mode === 'comparator') {
+      if (conceptFilter.mastery.comparator === 'lte' && conceptFilter.mastery.level === 3) {
+        return 'weak';
+      }
+      if (conceptFilter.mastery.comparator === 'gte' && conceptFilter.mastery.level === 4) {
+        return 'proficient';
+      }
+      if (conceptFilter.mastery.comparator === 'eq') {
+        return `level_${conceptFilter.mastery.level}` as MasteryFilter;
+      }
+    }
+    return 'all';
+  }, [conceptFilter]);
+
+  const setMasteryFilter = useCallback(
+    (next: MasteryFilter) => {
+      const normalized = normalizeMasteryFilter(next);
+      const allColIds = collections.map((c) => c.id);
+      setConceptFilter((prev) => {
+        const mapped = legacyMasteryFilterToState(normalized, allColIds);
+        return {
+          ...mapped,
+          // Preserve priority filter when toggling mastery quick pills
+          priorities: prev.priorities,
+        };
+      });
+    },
+    [collections],
+  );
+
+  const matchesMasteryFilter = useCallback(
+    (conceptId: string, filter?: MasteryFilter): boolean => {
+      if (filter === undefined) {
+        return evaluateConceptFilter(conceptId, conceptFilter, courseFilterEnv);
+      }
+      const normalized = normalizeMasteryFilter(filter);
+      if (normalized === 'flagged') return isConceptFlagged(conceptId);
+      if (normalized === 'collected') return isConceptCollected(conceptId);
+      return matchesMasteryFilterStatus(getConceptStatus(conceptId), normalized);
+    },
+    [
+      conceptFilter,
+      courseFilterEnv,
+      getConceptStatus,
+      isConceptCollected,
+      isConceptFlagged,
+    ],
+  );
+
+  const openExportCenter = useCallback((initialTab: ExportCenterTab = 'json') => {
+    setExportCenterInitialTab(initialTab);
+    setExportCenterOpen(true);
+  }, []);
+
+  const closeExportCenter = useCallback(() => {
+    setExportCenterOpen(false);
+  }, []);
+
+  const conceptFilterContextValue = useMemo<ConceptFilterContextValue>(
+    () => ({
+      conceptFilter,
+      setConceptFilter,
+      resetConceptFilter,
+      isConceptFilterActive,
+      activeFilterFacetCount,
+      filterBarOpen,
+      setFilterBarOpen,
+      toggleFilterBar,
+      filterPresets,
+      saveFilterPreset,
+      deleteFilterPreset,
+      applyFilterPreset,
+      matchesConceptFilter,
+      courseFilterEnv,
+      computeCourseFacetCounts,
+    }),
+    [
+      conceptFilter,
+      resetConceptFilter,
+      isConceptFilterActive,
+      activeFilterFacetCount,
+      filterBarOpen,
+      toggleFilterBar,
+      filterPresets,
+      saveFilterPreset,
+      deleteFilterPreset,
+      applyFilterPreset,
+      matchesConceptFilter,
+      courseFilterEnv,
+      computeCourseFacetCounts,
+    ],
+  );
+
   const value: StudyContextValue = {
     isPortable,
     courses,
@@ -1526,8 +1967,7 @@ export function StudyProvider({
       closeMediaInspector({ preserveScroll: false });
       closeRightPanel();
       clearAiContextSeed();
-      setMasteryFilterState('all');
-      setCramPriorityFilter('all');
+      setConceptFilter(cloneConceptFilter(DEFAULT_CONCEPT_FILTER));
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });
     },
@@ -1581,9 +2021,13 @@ export function StudyProvider({
     getConceptNote,
     setConceptMastery,
     setConceptNote,
+    getConceptFlag,
+    setConceptFlag,
+    lastUsedFlagColor,
     isConceptFlagged,
     toggleConceptFlag,
     flaggedConceptIds,
+    flaggedCountByColor,
     collections,
     collectedConceptIds,
     getConceptCollectionIds,
@@ -1639,17 +2083,33 @@ export function StudyProvider({
     returnToDockedInspector,
     commandOpen,
     setCommandOpen,
+    exportCenterOpen,
+    exportCenterInitialTab,
+    openExportCenter,
+    closeExportCenter,
     searchEngine,
     reloadStorage,
     toastMessage,
     showToast,
   };
 
-  return <StudyContext.Provider value={value}>{children}</StudyContext.Provider>;
+  return (
+    <StudyContext.Provider value={value}>
+      <ConceptFilterContext.Provider value={conceptFilterContextValue}>
+        {children}
+      </ConceptFilterContext.Provider>
+    </StudyContext.Provider>
+  );
 }
 
 export function useStudy(): StudyContextValue {
   const ctx = useContext(StudyContext);
   if (!ctx) throw new Error('useStudy must be used within StudyProvider');
+  return ctx;
+}
+
+export function useConceptFilter(): ConceptFilterContextValue {
+  const ctx = useContext(ConceptFilterContext);
+  if (!ctx) throw new Error('useConceptFilter must be used within StudyProvider');
   return ctx;
 }

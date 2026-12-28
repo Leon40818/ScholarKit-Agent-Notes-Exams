@@ -250,7 +250,11 @@ export function SelectionAskBar() {
 
   if (!selectionState) return null;
 
-  const triggerAction = (promptPreset?: string, autoSubmit = false) => {
+  const triggerAction = (
+    promptPreset?: string,
+    autoSubmit = false,
+    promptModeId?: string,
+  ) => {
     const seed: AiContextSeed = {
       selectedText: selectionState.text,
       conceptId: selectionState.conceptId,
@@ -258,6 +262,7 @@ export function SelectionAskBar() {
       questionId: selectionState.questionId,
       sourceLabel: selectionState.sourceLabel || '划词提问',
       promptPreset,
+      promptModeId,
       autoSubmit,
     };
     window.getSelection()?.removeAllRanges();
@@ -281,7 +286,7 @@ export function SelectionAskBar() {
       <button
         type="button"
         data-testid="selection-ask-ai"
-        onClick={() => triggerAction(undefined, false)}
+        onClick={() => triggerAction(undefined, false, undefined)}
         className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-92 transition-opacity cursor-pointer whitespace-nowrap"
       >
         <Sparkles className="h-3.5 w-3.5 shrink-0" />
@@ -295,6 +300,7 @@ export function SelectionAskBar() {
           triggerAction(
             '请结合课程笔记，用通俗直观的语言解释我划选的这段内容，并保留核心英文术语。',
             true,
+            'feynman_intuition',
           )
         }
         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
@@ -310,6 +316,7 @@ export function SelectionAskBar() {
           triggerAction(
             '请针对我划选的内容，总结最容易混淆的概念对比、适用前提与考试易错点。',
             true,
+            'exam_trap',
           )
         }
         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
@@ -325,6 +332,7 @@ export function SelectionAskBar() {
           triggerAction(
             '请基于我划选的这段知识点出 1 道有区分度的自测题（先给出题干与选项/提示，再在文末附上简明解析）。',
             true,
+            'cram_quiz',
           )
         }
         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"

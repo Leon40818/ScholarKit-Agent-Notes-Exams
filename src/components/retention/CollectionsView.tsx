@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FileCheck2,
+  Filter,
   Flag,
   FlagOff,
   FolderPlus,
@@ -18,17 +19,21 @@ import {
 } from 'lucide-react';
 import type { CompiledQuestion } from '@schema/index';
 import type { CollectionAccent } from '@/engine/db';
-import { useStudy } from '@/engine/study-context';
+import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
-import { isWeakMastery } from '@/lib/mastery';
+import {
+  DEFAULT_CONCEPT_FILTER,
+  cloneConceptFilter,
+  evaluateConceptFilter,
+} from '@/lib/concept-filter';
+import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import { cn } from '@/lib/utils';
 
 export const ALL_COLLECTED_VIEW_ID = '__all_collected__';
 export const ALL_FLAGGED_VIEW_ID = '__all_flagged__';
-
-type GroupFilter = 'all' | 'weak' | 'flagged';
 
 const ACCENT_OPTIONS: Array<{
   key: CollectionAccent;
@@ -58,15 +63,16 @@ export function CollectionsView() {
     collections,
     collectedConceptIds,
     flaggedConceptIds,
-    isConceptFlagged,
-    toggleConceptFlag,
-    getConceptStatus,
+    flaggedCountByColor,
+    getConceptFlag,
+    setConceptFlag,
     getConceptCollectionIds,
     toggleConceptInCollection,
     createCollection,
     renameCollection,
     deleteCollection,
     fsrsCards,
+    openAiTutor,
     clozeEnabled,
     toggleClozeEnabled,
     clozeRevealSignal,
@@ -74,6 +80,15 @@ export function CollectionsView() {
     triggerRevealAllCloze,
     triggerHideAllCloze,
   } = useStudy();
+  const {
+    conceptFilter,
+    setConceptFilter,
+    resetConceptFilter,
+    filterBarOpen,
+    toggleFilterBar,
+    activeFilterFacetCount,
+    courseFilterEnv,
+  } = useConceptFilter();
 
   const resolveSelectedGroup = (requested?: string): string => {
     if (!requested || requested === ALL_COLLECTED_VIEW_ID) return ALL_COLLECTED_VIEW_ID;
@@ -86,7 +101,6 @@ export function CollectionsView() {
   const [selectedId, setSelectedId] = useState<string>(() =>
     resolveSelectedGroup(initialRequestedId),
   );
-  const [groupFilter, setGroupFilter] = useState<GroupFilter>('all');
 
   // Inline create collection form state
   const [createOpen, setCreateOpen] = useState(false);
@@ -109,10 +123,9 @@ export function CollectionsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.view, route.view === 'collections' ? route.collectionId : undefined]);
 
-  // Reset local selection, filters & inline forms cleanly whenever active course changes
+  // Reset local selection & inline forms cleanly whenever active course changes
   useEffect(() => {
     setSelectedId(ALL_COLLECTED_VIEW_ID);
-    setGroupFilter('all');
     setCreateOpen(false);
     setCreateName('');
     setEditingId(null);
@@ -193,31 +206,41 @@ export function CollectionsView() {
     conceptOrderMap,
   ]);
 
-  const activeIdSet = useMemo(() => new Set(activeIds), [activeIds]);
-
-  const weakCountInGroup = useMemo(
-    () => activeIds.filter((cid) => isWeakMastery(getConceptStatus(cid))).length,
-    [activeIds, getConceptStatus],
+  // Ignore collectionIds facet inside collection scope so switching views never causes ghost zero matches
+  const scopedFilter = useMemo(
+    () =>
+      conceptFilter.collectionIds.length > 0
+        ? { ...conceptFilter, collectionIds: [] }
+        : conceptFilter,
+    [conceptFilter],
   );
 
-  const flaggedCountInGroup = useMemo(
-    () => activeIds.filter((cid) => isConceptFlagged(cid)).length,
-    [activeIds, isConceptFlagged],
+  const groupFlagCounts = useMemo(() => {
+    const counts: Record<FlagColor, number> = {
+      red: 0,
+      yellow: 0,
+      green: 0,
+      blue: 0,
+      purple: 0,
+    };
+    for (const cid of activeIds) {
+      const color = getConceptFlag(cid);
+      if (color) counts[color]++;
+    }
+    return counts;
+  }, [activeIds, getConceptFlag]);
+
+  const visibleIds = useMemo(
+    () => activeIds.filter((cid) => evaluateConceptFilter(cid, scopedFilter, courseFilterEnv)),
+    [activeIds, scopedFilter, courseFilterEnv],
   );
 
-  const visibleIds = useMemo(() => {
-    if (groupFilter === 'weak') {
-      return activeIds.filter((cid) => isWeakMastery(getConceptStatus(cid)));
-    }
-    if (groupFilter === 'flagged') {
-      return activeIds.filter((cid) => isConceptFlagged(cid));
-    }
-    return activeIds;
-  }, [activeIds, groupFilter, getConceptStatus, isConceptFlagged]);
+  const visibleIdSet = useMemo(() => new Set(visibleIds), [visibleIds]);
 
+  // Derive FSRS cards & exam questions strictly from filtered visibleIds
   const matchingFsrsCards = useMemo(
-    () => fsrsCards.filter((card) => Boolean(card.conceptId && activeIdSet.has(card.conceptId))),
-    [fsrsCards, activeIdSet],
+    () => fsrsCards.filter((card) => Boolean(card.conceptId && visibleIdSet.has(card.conceptId))),
+    [fsrsCards, visibleIdSet],
   );
 
   const matchingExamQuestions = useMemo(() => {
@@ -227,20 +250,39 @@ export function CollectionsView() {
       for (const q of exam.questions) {
         const key = `${exam.id}:${q.id}`;
         if (seen.has(key)) continue;
-        if (q.conceptIds.some((cid) => activeIdSet.has(cid))) {
+        if (q.conceptIds.some((cid) => visibleIdSet.has(cid))) {
           seen.add(key);
           matched.push(q);
         }
       }
     }
     return matched;
-  }, [activeCourse.exams, activeIdSet]);
+  }, [activeCourse.exams, visibleIdSet]);
 
   const handleSelectGroup = (id: string) => {
     setSelectedId(id);
-    setGroupFilter('all');
     setEditingId(null);
     setConfirmDeleteId(null);
+  };
+
+  const handleQuickColorFlagChip = (color: FlagColor) => {
+    setSelectedId(ALL_FLAGGED_VIEW_ID);
+    setEditingId(null);
+    setConfirmDeleteId(null);
+    setConceptFilter((prev) => {
+      const alreadySingle =
+        prev.flagMode === 'colors' &&
+        prev.flagColors.length === 1 &&
+        prev.flagColors[0] === color;
+      if (alreadySingle) {
+        return { ...prev, flagMode: 'any', flagColors: [] };
+      }
+      return {
+        ...cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
+        flagMode: 'colors',
+        flagColors: [color],
+      };
+    });
   };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
@@ -283,22 +325,39 @@ export function CollectionsView() {
     await deleteCollection(toDelete);
   };
 
-  const launchScopedFsrs = () => {
-    if (matchingFsrsCards.length === 0 || activeIds.length === 0) return;
+  const launchScopedFsrs = (targetIds: string[] = visibleIds) => {
+    if (matchingFsrsCards.length === 0 || targetIds.length === 0) return;
     navigate({
       view: 'flashcards',
-      conceptIds: activeIds,
-      scopeLabel: activeGroupName,
+      conceptIds: targetIds,
+      scopeLabel:
+        visibleIds.length < activeIds.length
+          ? `${activeGroupName} · 已筛选 (${targetIds.length})`
+          : activeGroupName,
     });
   };
 
-  const launchScopedExam = () => {
-    if (matchingExamQuestions.length === 0 || activeCourse.exams.length === 0) return;
+  const launchScopedExam = (
+    _targetIds: string[] = visibleIds,
+    questions: CompiledQuestion[] = matchingExamQuestions,
+  ) => {
+    if (questions.length === 0 || activeCourse.exams.length === 0) return;
     navigate({
       view: 'exam',
       examId: activeCourse.exams[0].id,
-      customTitle: `重点复习 · ${activeGroupName} (${matchingExamQuestions.length} 题)`,
-      customQuestions: matchingExamQuestions,
+      customTitle: `重点复习 · ${activeGroupName} (${questions.length} 题)`,
+      customQuestions: questions,
+    });
+  };
+
+  const launchScopedAiReview = (targetIds: string[] = visibleIds) => {
+    if (targetIds.length === 0) return;
+    openAiTutor({
+      conceptIds: targetIds,
+      promptModeId: 'exam_trap',
+      sourceLabel: `${activeGroupName} 集中复盘`,
+      promptPreset: `请针对「${activeGroupName}」中筛选出的 ${targetIds.length} 个知识点进行集中复盘，归纳核心差异、高频易错点与速记要点。`,
+      autoSubmit: true,
     });
   };
 
@@ -478,6 +537,37 @@ export function CollectionsView() {
             );
           })}
         </div>
+
+        {/* 5-Color Flag Summary Strip across Course */}
+        {flaggedConceptIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2 text-[11px]">
+            <span className="text-muted-foreground">按旗色快速聚焦:</span>
+            {FLAG_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
+              const meta = FLAG_META[color];
+              const isSelected =
+                isVirtualFlagged &&
+                conceptFilter.flagMode === 'colors' &&
+                conceptFilter.flagColors.length === 1 &&
+                conceptFilter.flagColors[0] === color;
+              return (
+                <button
+                  key={color}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => handleQuickColorFlagChip(color)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition-colors cursor-pointer tabular-nums',
+                    isSelected ? meta.activePillClass : meta.badgeClass,
+                  )}
+                >
+                  <Flag className="h-2.5 w-2.5 fill-current" />
+                  <span>{meta.label}</span>
+                  <span className="font-mono">{flaggedCountByColor[color]}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Selected Collection Action Bar */}
@@ -618,7 +708,7 @@ export function CollectionsView() {
               variant="soft"
               data-testid="collection-launch-fsrs"
               disabled={matchingFsrsCards.length === 0}
-              onClick={launchScopedFsrs}
+              onClick={() => launchScopedFsrs()}
             >
               <Sparkles className="h-3.5 w-3.5" />
               仅抽本组 FSRS 记忆卡 ({matchingFsrsCards.length} 张)
@@ -628,7 +718,7 @@ export function CollectionsView() {
               variant="default"
               data-testid="collection-launch-exam"
               disabled={matchingExamQuestions.length === 0 || activeCourse.exams.length === 0}
-              onClick={launchScopedExam}
+              onClick={() => launchScopedExam()}
             >
               <FileCheck2 className="h-3.5 w-3.5" />
               按本组考点组卷刷题 ({matchingExamQuestions.length} 题)
@@ -636,31 +726,46 @@ export function CollectionsView() {
           </div>
         </div>
 
-        {/* Sub-bar: In-Group Filter + Cloze Quick Switch */}
+        {/* Sub-bar: Filter Trigger + Color Breakdown in Group + Cloze Quick Switch */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[11px] text-muted-foreground">组内筛选:</span>
-            {(
-              [
-                ['all', `全部 (${activeIds.length})`],
-                ['weak', `仅看薄弱 1–3分 (${weakCountInGroup})`],
-                ['flagged', `仅看已标旗 (${flaggedCountInGroup})`],
-              ] as Array<[GroupFilter, string]>
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setGroupFilter(key)}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-[11px] transition-colors cursor-pointer tabular-nums',
-                  groupFilter === key
-                    ? 'bg-primary text-primary-foreground font-medium'
-                    : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
-                )}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="xs"
+              variant={filterBarOpen || activeFilterFacetCount > 0 ? 'soft' : 'outline'}
+              onClick={toggleFilterBar}
+              className="h-7 px-2.5 text-[11px]"
+            >
+              <Filter className="h-3 w-3" />
+              组合筛选
+              {activeFilterFacetCount > 0 && (
+                <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] text-primary-foreground">
+                  {activeFilterFacetCount}
+                </span>
+              )}
+              <kbd className="rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+                \
+              </kbd>
+            </Button>
+
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              显示 {visibleIds.length} / {activeIds.length}
+            </span>
+
+            {FLAG_COLORS.filter((c) => groupFlagCounts[c] > 0).map((color) => {
+              const meta = FLAG_META[color];
+              return (
+                <span
+                  key={color}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums',
+                    meta.badgeClass,
+                  )}
+                >
+                  <Flag className="h-2.5 w-2.5 fill-current" />
+                  {meta.shortLabel} {groupFlagCounts[color]}
+                </span>
+              );
+            })}
           </div>
 
           <div className="inline-flex items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
@@ -699,6 +804,16 @@ export function CollectionsView() {
         </div>
       </section>
 
+      {/* Dual-State Lightroom Composable Filter Bar (collection scope) */}
+      <ConceptFilterBar
+        scope="collection"
+        conceptIds={activeIds}
+        onLaunchFsrs={(ids) => launchScopedFsrs(ids)}
+        onLaunchExam={(ids, qs) => launchScopedExam(ids, qs)}
+        onLaunchAiReview={(ids) => launchScopedAiReview(ids)}
+        className="mt-0"
+      />
+
       {/* Concept Cards Stream or Empty States */}
       {activeIds.length === 0 ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
@@ -732,12 +847,12 @@ export function CollectionsView() {
         </div>
       ) : visibleIds.length === 0 ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
-          <h3 className="text-base font-semibold text-foreground">当前组内筛选下无匹配知识点</h3>
+          <h3 className="text-base font-semibold text-foreground">当前组合筛选下无匹配知识点</h3>
           <p className="text-xs text-muted-foreground">
-            本分组共有 {activeIds.length} 个知识点，切换回「全部」即可查看完整列表。
+            本分组共有 {activeIds.length} 个知识点，清空筛选条件即可恢复查看完整列表。
           </p>
-          <Button size="sm" variant="soft" onClick={() => setGroupFilter('all')}>
-            显示本组全部 ({activeIds.length})
+          <Button size="sm" variant="soft" onClick={resetConceptFilter}>
+            清空筛选并显示本组全部 ({activeIds.length})
           </Button>
         </div>
       ) : (
@@ -747,6 +862,8 @@ export function CollectionsView() {
             if (!rec) return null;
             const modMeta = moduleMetaMap.get(rec.concept.moduleId);
             const memberColIds = getConceptCollectionIds(cid);
+            const itemFlagColor = getConceptFlag(cid);
+            const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
             return (
               <div key={cid} className="space-y-1.5">
                 <div className="no-print flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
@@ -755,6 +872,17 @@ export function CollectionsView() {
                       {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
                     </span>
                     <span>{rec.moduleTitle.zh}</span>
+                    {itemFlagMeta && (
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
+                          itemFlagMeta.badgeClass,
+                        )}
+                      >
+                        <Flag className="h-2.5 w-2.5 fill-current" />
+                        {itemFlagMeta.label}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -810,8 +938,8 @@ export function CollectionsView() {
                     {isVirtualFlagged && (
                       <button
                         type="button"
-                        onClick={() => void toggleConceptFlag(cid)}
-                        className="inline-flex items-center gap-1 rounded-full border border-sem-warn/35 bg-sem-warn-soft/60 px-2 py-0.5 text-[11px] text-sem-warn hover:opacity-85 transition-opacity cursor-pointer"
+                        onClick={() => void setConceptFlag(cid, null)}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
                       >
                         <FlagOff className="h-3 w-3" />
                         取消标旗
