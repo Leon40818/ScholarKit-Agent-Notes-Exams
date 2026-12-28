@@ -116,6 +116,32 @@ Every compiled module turns into an active-recall learning environment where lan
   <em><strong>Structured Pedagogical Blocks in Action:</strong> Side-by-side comparison matrix, step-by-step faded numerical trace (<code>1 / 4 steps revealed</code>), and high-contrast <code>:::pitfall</code> misconception dissection—all authored in clean semantic Markdown.</em>
 </p>
 
+#### Concept Flags, Multi-Group Custom Collections & BYOK AI Tutor Sidebar
+
+ScholarKit now turns every course into a personalized, AI-assisted review workbench—**still 100% static and zero-backend**:
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-ai-flags-collections.gif" alt="Interactive Computer-Use recording on AI301 showing 1-click concept flagging with live TOC flag markers, portal collection picker adding to a custom collection, text highlight triggering SelectionAskBar, non-blocking AI Tutor streaming KaTeX explanations with clickable RAG citation pills into Context Traceability, tab switching with preserved chat, and the multi-group Collections workbench" width="100%" />
+  <br />
+  <em><strong>End-to-End Revision 9 Flow:</strong> Flag a concept card (highlighting both the card badge and right-rail TOC flag navigator) &rarr; assign it to a custom collection via the viewport-aware picker &rarr; highlight any text to pop up the floating <code>SelectionAskBar</code> &rarr; click <code>通俗解释</code> to stream a zero-blur, KaTeX-rendered explanation grounded in course notes &rarr; jump to a cited note in <code>原知识溯源</code> and switch back with chat fully preserved &rarr; review everything inside <strong>我的收藏夹</strong>.</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase/10-collections-and-flags.png" alt="Light theme CollectionsView workbench on AI301 displaying All Collected, All Flagged, default and custom color-coded collections, top action bar launching scoped FSRS flashcards and scoped mock exams, weak/flagged filters, and interactive KnowledgeCard items with flags, 1–5 mastery scores, and personal notes" width="100%" />
+  <br />
+  <em><strong>Multi-Group Custom Collections &amp; Concept Flags Workbench (<code>我的收藏夹</code>):</strong> Organize high-yield concepts into color-coded custom collections (<code>重点收藏</code>, <code>考前必背 · 公式推导</code>, <code>推理系统高频</code>) alongside virtual <code>全部已收藏</code> and <code>全部已标旗</code> views, filter in-group by weak items (<code>1–3</code>) or flags, and launch <strong>scoped FSRS flashcards</strong> or a <strong>scoped mock exam</strong> directly from the active collection.</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase/11-ai-tutor-sidebar.png" alt="Light theme AI301 lecture sharp and unblurred on the left docked side-by-side with the non-blocking dual-tab right sidebar (AI 助教 tab active at 540px) showing provider/model badge, active Note RAG toggle, focused quote context card, clickable course-note citation pills, and streamed bilingual explanation with crisp rendered KaTeX formulas" width="100%" />
+  <br />
+  <em><strong>Zero-Blur BYOK AI Tutor Sidebar &amp; Zero-Backend Note RAG:</strong> Keep the lecture 100% sharp and interactive on the left while docking the resizable dual-tab sidebar (<code>原知识溯源 | AI 助教</code>) on the right. Highlighting text anchors a focused quote context card; client-side <code>MiniSearch</code> RAG injects relevant notes &amp; glossary entries and renders clickable <strong><code>参考笔记</code></strong> citation pills above streamed, XSS-safe KaTeX answers.</em>
+</p>
+
+- **Concept Flagging (`标旗快速定位`)**: 1-click flag toggle on any `KnowledgeCard` with live right-rail TOC flag markers, `已标旗` filter toggle, and `上一旗` / `下一旗` jump controls—synchronized across the Prerequisite DAG, `Cmd+K` Command Palette, and Mastery Dashboard.
+- **Multi-Group Custom Collections (`多分组自定义收藏夹`)**: Split bookmark control offering 1-click default bookmarking (`重点收藏`) plus a viewport-aware portal multi-folder picker with inline folder creation, paired with the dedicated `CollectionsView` workbench that launches scoped `ts-fsrs` flashcard sessions and scoped mock exams for any collection or flagged set.
+- **BYOK AI Tutor Sidebar & Zero-Backend Note RAG (`网页端自带 AI API + 划词提问 + 笔记联动讲解`)**: Bring your own key across **OpenAI-compatible** providers (OpenAI, DeepSeek, OpenRouter, SiliconFlow, local Ollama, or custom gateways), **Google Gemini**, and **Anthropic Claude**. API keys stay strictly isolated in browser `localStorage` or `sessionStorage` (never written to IndexedDB and never exported in progress JSON snapshots). Features floating highlight `SelectionAskBar`, zero-backend `MiniSearch` course-note RAG with clickable `参考笔记` pills that pivot into `原知识溯源` without losing chat history, real-time SSE streaming with XSS-safe KaTeX math rendering, and optional same-origin CORS proxy support (`/api/ai-proxy`).
+
 #### Complete Pedagogical Syntax Reference (Schema v1.0)
 
 | Directive / Syntax | Role in Study Workbench | Automatic Compiler Behavior |
@@ -220,11 +246,13 @@ Every wrong answer, low-confidence guess, and cloze blank automatically feeds ba
 | Category | Capabilities |
 | :--- | :--- |
 | **Bilingual Reading & Recall** | 4-state Language Lens (`English` / `EN+ZH` / `Split` / `Chinese`), decoupled **Study / Cram** mode, Global & Per-Card Cloze (`Alt+C`), **5-Level Numeric Mastery Scale (`1–5`)** (`1` Novice &rarr; `5` Mastered, OKLCH 5-step color ramp, weighted mastery progress & average score across TOC / Dashboard / DAG / `Cmd+K`, automatic lossless migration from legacy 3-tier progress), **Top-Anchored Inline Personal Notes** (one-click instant expand & auto-focus directly beneath the card header, true expand/collapse toggle with glanceable saved-note preview bar, local IndexedDB persistence), `:term` bilingual Hovercards, **zero-blur non-blocking resizable Context Drawer** (`360px`–`72vw/1080px` persisted drag handle, CSS `@container`-aware layouts, `← 返回上一条` prerequisite back-history) |
+| **Concept Flags & Collections** | **1-Click Concept Flagging** (`标旗快速定位`) with TOC flag markers, filter & `上一旗`/`下一旗` jump synchronized across DAG, `Cmd+K` & Dashboard; **Multi-Group Custom Collections** (`重点收藏` + unlimited color-coded custom folders, viewport-aware portal picker with inline creation) and dedicated `CollectionsView` workbench launching **scoped FSRS review** & **scoped mock exams** |
+| **BYOK AI Tutor & Note RAG** | Non-blocking dual-tab resizable sidebar (`原知识溯源 \| AI 助教`, zero blur/lock, chat preserved across tab switches), **OpenAI-compatible** (OpenAI / DeepSeek / OpenRouter / SiliconFlow / local Ollama / custom), **Gemini** & **Anthropic** streaming SSE client, strict `localStorage`/`sessionStorage` key isolation (never in IndexedDB or exported JSON), floating highlight **`SelectionAskBar`** (`问 AI` / `通俗解释` / `易错对比` / `出 1 道题`), zero-backend `MiniSearch` course-note RAG with clickable **`参考笔记`** citation pills, XSS-safe Markdown + KaTeX rendering, and optional same-origin CORS proxy support |
 | **Reading Ergonomics & Theme** | Auto-collapsing top toolbar with continuous reading progress bar & pin toggle, **Focus Reading Mode** (distraction-free single pane), **OKLCH Paper Light & Slate Dark** dual themes with synchronous zero-FOUC `<head>` init, **Sans / Editorial Serif** font switcher, print-friendly stylesheet |
 | **Media & Diagrams** | Build-time `katex@0.19` math, `shiki` dual-theme code with copy button, `beautiful-mermaid` dual-theme SVGs, automatic Base64 local image inlining, cursor-anchored pan/zoom (`25%–400%`), **Non-Blocking Resizable Split Zoom (`对照放大`)** in Top / Left-Right / Fullscreen layouts |
 | **Mock Exam Workbench** | Unified single-column `layout: above` paper flow (backward-compatible with `side`), **8 question types** (including multi-blank partial credit & `composite` multi-part big questions), Practice & Timed Exam modes, auto-saved drafts with resume, right-click distractor strikethrough, 3-level confidence (`sure` / `unsure` / `guess`), bilingual checklist Rubrics, full keyboard flow (`1–4`/`A–D`, `J/K`, `F`, `?`), post-exam diagnostics |
 | **Retention & Discovery** | `ts-fsrs` spaced-repetition scheduler (unit, weak-topic & card-type filters), **Error & Low-Confidence Notebook**, **Cross-Module Interleaving Practice**, `Cmd+K` offline bilingual faceted search (`MiniSearch` + `Intl.Segmenter`), Interactive Prerequisite DAG with minimap & Mastery Dashboard |
-| **Persistence & Backup** | Dual **Dexie IndexedDB v2 + `localStorage`** durable persistence, 1-click JSON export/import backup, and **Chromium File System Access API** local file binding sync |
+| **Persistence & Backup** | Dual **Dexie IndexedDB v3 + `localStorage`** durable persistence (mastery, notes, flags, collections, drafts & FSRS), 1-click JSON export/import backup (with AI API keys strictly excluded), and **Chromium File System Access API** local file binding sync |
 | **Zero-CDN Outputs** | **Studio** multi-course static site (`dist/studio/`) + **Portable** self-contained single-file offline HTML (`dist/portable/portable.html`) + targeted **single-module** (`module:<id>`) and **single-exam** (`exam:<id>`) offline slices |
 | **AI Agent Skills** | Bundled cross-platform [`lecture-notes-making`](skills/lecture-notes-making/SKILL.md) & [`course-exam-making`](skills/course-exam-making/SKILL.md) skills with zero-config engine auto-discovery (`--engine-root` &rarr; `SCHOLARKIT_ROOT` &rarr; monorepo root &rarr; CWD), optional OCR bridge (`prepare_lecture.py`), and Python `unittest` suites |
 
@@ -341,18 +369,19 @@ ScholarKit-Agent-Notes-Exams/
 │   └── database-systems/         # COMP3021 bilingual Database Systems course + 8-type mock exam
 ├── docs/
 │   ├── authoring-guide.md        # Complete Schema v1.0 Markdown & Exam YAML authoring reference
-│   └── assets/showcase/          # Verified real-browser screenshots (9 PNGs) & recordings (4 GIFs)
+│   └── assets/showcase/          # Verified real-browser screenshots (11 PNGs) & recordings (5 GIFs)
 ├── packages/
 │   ├── schema/                   # Zod schemas & compiled TypeScript runtime contracts
 │   └── compiler/                 # unified AST compiler, KaTeX/Shiki/Mermaid pre-renderer & workspace CLI
 ├── src/
 │   ├── components/
+│   │   ├── ai/                   # BYOK AI Tutor sidebar, SelectionAskBar, API settings & XSS-safe AiMarkdown
 │   │   ├── exam/                 # Paper-style single-column exam workbench, grading & diagnostics
-│   │   ├── retention/            # Mastery Dashboard, ts-fsrs flashcards & Error/Low-Confidence Notebook
-│   │   ├── shell/                # AppShell, auto-collapsing toolbar, Cmd+K palette & non-blocking resizable ContextDrawer
-│   │   ├── study/                # KnowledgeCard, Split Zoom MediaInspector, Diagram/Image viewports, DAG
+│   │   ├── retention/            # Mastery Dashboard, CollectionsView, ts-fsrs flashcards & Error Notebook
+│   │   ├── shell/                # AppShell, auto-collapsing toolbar, Cmd+K palette & dual-tab ContextDrawer
+│   │   ├── study/                # KnowledgeCard (flags & collection picker), Split Zoom, Diagrams & DAG
 │   │   └── ui/                   # Radix / shadcn accessible UI primitives
-│   ├── engine/                   # Dexie v2 + localStorage persistence, FSRS scheduler, MiniSearch & sync
+│   ├── engine/                   # Dexie v3 + localStorage persistence, FSRS, MiniSearch, BYOK AI client/RAG & sync
 │   ├── entries/                  # Dual Studio & Portable entry points
 │   └── styles/                   # Tailwind v4 OKLCH Paper/Slate tokens, fonts & print stylesheet
 └── skills/
@@ -364,9 +393,10 @@ ScholarKit-Agent-Notes-Exams/
 | :--- | :--- |
 | [`packages/schema`](packages/schema/index.ts) | Authoritative Zod schemas for `course.yaml`, module frontmatter, 8 exam question types, rubrics, and compiled runtime bundles |
 | [`packages/compiler`](packages/compiler/index.ts) | Single-source Markdown/YAML compiler, cloze/term extractor, static math/code/diagram/image bundler, and cross-workspace CLI (`workspace-cli.ts`) |
-| [`src/components/study`](src/components/study/MediaInspector.tsx) | Bilingual reading views, active-recall clozes, non-blocking Split Zoom inspector, comparison matrices, faded examples, and prerequisite DAG |
+| [`src/components/ai`](src/components/ai/AiTutorPanel.tsx) | BYOK AI Tutor sidebar (`AiTutorPanel`), floating `SelectionAskBar`, multi-provider `AiSettingsDialog`, and XSS-safe Markdown + KaTeX streaming renderer (`AiMarkdown`) |
+| [`src/components/study`](src/components/study/MediaInspector.tsx) | Bilingual reading views, active-recall clozes, concept flags & portal collection picker, non-blocking Split Zoom inspector, comparison matrices, faded examples, and prerequisite DAG |
 | [`src/components/exam`](src/components/exam/QuestionCard.tsx) | Full-width paper-style exam workbench, partial-credit blanks, composite sub-parts, bilingual rubric grading, and post-exam diagnostics |
-| [`src/engine`](src/engine/study-context.tsx) | Persistent study state (Dexie v2 + `localStorage`), `ts-fsrs` scheduling, bilingual MiniSearch, and local JSON / File System Access sync |
+| [`src/engine`](src/engine/study-context.tsx) | Persistent study state (Dexie v3 + `localStorage`), multi-group collections & flags, `ts-fsrs` scheduling, bilingual MiniSearch, zero-backend AI RAG/SSE client (`ai-client.ts`, `ai-config.ts`, `ai-rag.ts`), and local JSON / File System Access sync |
 | [`docs/authoring-guide.md`](docs/authoring-guide.md) | Complete Schema v1.0 syntax & authoring specification for humans and AI agents |
 | [`skills/`](skills/) | Portable `lecture-notes-making` and `course-exam-making` agent skills with cross-platform CLIs and `unittest` suites |
 
