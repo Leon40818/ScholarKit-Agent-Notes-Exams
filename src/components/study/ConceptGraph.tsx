@@ -23,6 +23,7 @@ import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
+import { computeSubsetLayers } from '@/lib/concept-topology';
 import { FLAG_META } from '@/lib/flags';
 import {
   MASTERY_LEVELS,
@@ -175,28 +176,15 @@ export function ConceptGraph() {
       selectedIds = keep;
     }
 
-    // Longest-path topological layer assignment
-    const layerMemo = new Map<string, number>();
-    const visiting = new Set<string>();
-    const getLayer = (id: string): number => {
-      if (layerMemo.has(id)) return layerMemo.get(id)!;
-      if (visiting.has(id)) return 0;
-      visiting.add(id);
-      const rec = fullMap.get(id);
-      const validPrereqs = (rec?.concept.prereqs ?? []).filter((p) => selectedIds.has(p));
-      const depth =
-        validPrereqs.length === 0 ? 0 : Math.max(...validPrereqs.map((p) => getLayer(p) + 1));
-      visiting.delete(id);
-      layerMemo.set(id, depth);
-      return depth;
-    };
+    // Shared canonical longest-path topological layer assignment (matches AI RAG topology layers 1:1)
+    const layerMemo = computeSubsetLayers(activeCourse, selectedIds);
 
     const byLayer = new Map<number, GraphNode[]>();
     for (const id of selectedIds) {
       const rec = fullMap.get(id)!;
       const c = rec.concept;
       const modInfo = moduleMetaMap.get(c.moduleId) ?? { order: 99, titleZh: rec.moduleTitle.zh };
-      const layer = getLayer(id);
+      const layer = layerMemo.get(id) ?? 0;
       const list = byLayer.get(layer) ?? [];
       list.push({
         id: c.id,
@@ -283,7 +271,7 @@ export function ConceptGraph() {
       worldH: totalH,
       maxLayer: computedMaxLayer,
     };
-  }, [activeCourse.concepts, moduleFilter, isolateNeighborhood, lockedId, moduleMetaMap]);
+  }, [activeCourse, moduleFilter, isolateNeighborhood, lockedId, moduleMetaMap]);
 
   // Measure canvas container for accurate fit/centering & minimap viewport box
   useEffect(() => {
@@ -579,10 +567,10 @@ export function ConceptGraph() {
       </div>
 
       {/* Faceted Toolbar: Search + Chapter Filter + Mastery Status Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 sm:px-3.5">
         {/* Left: Node Search & Module Scope */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex items-center">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <div className="relative flex min-w-0 flex-1 items-center sm:flex-none">
             <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <input
               type="text"
@@ -598,7 +586,7 @@ export function ConceptGraph() {
                 }
               }}
               placeholder="搜图谱节点（中/英）..."
-              className="h-8 w-44 sm:w-52 rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              className="h-9 w-full min-w-[140px] sm:h-8 sm:w-52 rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
             {searchQuery && (
               <button
@@ -618,7 +606,7 @@ export function ConceptGraph() {
               variant={searchMatches.length > 0 ? 'soft' : 'outline'}
               disabled={searchMatches.length === 0}
               onClick={handleJumpSearchMatch}
-              className="tabular-nums"
+              className="h-9 sm:h-8 shrink-0 tabular-nums"
             >
               <Crosshair className="h-3.5 w-3.5" />
               {searchMatches.length > 0 ? `定位 (${searchMatches.length})` : '无匹配'}
@@ -634,7 +622,7 @@ export function ConceptGraph() {
                 setIsolateNeighborhood(false);
               }}
               aria-label="按章节筛选图谱"
-              className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+              className="h-9 sm:h-8 max-w-full min-w-0 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
             >
               <option value="all">全部章节 ({Object.keys(activeCourse.concepts).length})</option>
               {activeCourse.modules.map((m) => (
@@ -656,7 +644,7 @@ export function ConceptGraph() {
             size="xs"
             variant={filterBarOpen || isConceptFilterActive ? 'soft' : 'outline'}
             onClick={toggleFilterBar}
-            className="h-8 px-2.5 text-xs"
+            className="h-9 sm:h-8 px-2.5 text-xs"
           >
             <Filter className="h-3.5 w-3.5" />
             多维筛选高亮
@@ -665,7 +653,7 @@ export function ConceptGraph() {
                 {activeFilterFacetCount}
               </span>
             )}
-            <kbd className="rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+            <kbd className="hidden sm:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
               \
             </kbd>
           </Button>
@@ -1028,7 +1016,7 @@ export function ConceptGraph() {
         {lockedNode && (
           <div
             data-graph-hud="true"
-            className="absolute bottom-3 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3.5 py-2 shadow-xl backdrop-blur-md text-xs"
+            className="absolute bottom-14 sm:bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] sm:max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3 py-2 sm:px-3.5 shadow-xl backdrop-blur-md text-xs"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="font-semibold text-foreground">{lockedNode.titleZh}</span>

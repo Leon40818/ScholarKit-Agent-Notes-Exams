@@ -10,11 +10,12 @@ import {
   Layers,
   Target,
 } from 'lucide-react';
-import type { CompiledBilingualBlock, CompiledModule, LanguageMode } from '@schema/index';
+import type { CompiledBilingualBlock, CompiledModule, LanguageMode, MasteryStatus } from '@schema/index';
 import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { computeMasterySummary } from '@/lib/mastery';
+import { MASTERY_STATUS_META, computeMasterySummary } from '@/lib/mastery';
+import { isShortcutBlockedTarget } from '@/lib/shortcuts';
 import { ConceptFilterBar } from './ConceptFilterBar';
 import { KnowledgeCard } from './KnowledgeCard';
 import { BilingualContent } from './BilingualContent';
@@ -104,6 +105,10 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     cramPriorityFilter,
     setCramPriorityFilter,
     getConceptStatus,
+    setConceptMastery,
+    toggleConceptInDefaultCollection,
+    activeConceptId,
+    setActiveConceptId,
     getModuleReadingPosition,
     saveModuleReadingPosition,
     inspectedMedia,
@@ -309,6 +314,169 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
     return { visibleBlocks: pruned };
   }, [module.blocks, readingMode, isConceptFilterActive, matchesConceptFilter]);
+
+  const visibleConceptIds = useMemo(
+    () => visibleBlocks.filter((b) => b.type === 'concept').map((b) => b.id),
+    [visibleBlocks],
+  );
+
+  // Clear stale activeConceptId when switching modules or when filtered out
+  useEffect(() => {
+    if (activeConceptId && !visibleConceptIds.includes(activeConceptId)) {
+      setActiveConceptId(null);
+    }
+  }, [activeConceptId, visibleConceptIds, setActiveConceptId]);
+
+  // Fast Module Card Keyboard Flow: j/k navigate, 1-5 rate, b bookmark, f flag, n note, a ask AI
+  useEffect(() => {
+    if (route.view !== 'module' || visibleConceptIds.length === 0) return;
+
+    const findFirstVisibleConceptInViewport = (): string => {
+      const vpHeight = window.innerHeight || 900;
+      for (const cid of visibleConceptIds) {
+        const el = document.getElementById(`concept-${cid}`);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom > 72 && rect.top < vpHeight - 48) {
+          return cid;
+        }
+      }
+      return visibleConceptIds[0];
+    };
+
+    const resolveTargetConceptId = (): string | null => {
+      if (activeConceptId && visibleConceptIds.includes(activeConceptId)) {
+        return activeConceptId;
+      }
+      const fallback = findFirstVisibleConceptInViewport();
+      if (fallback) {
+        setActiveConceptId(fallback);
+      }
+      return fallback ?? null;
+    };
+
+    const scrollConceptIntoCenter = (cid: string) => {
+      const el = document.getElementById(`concept-${cid}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (isShortcutBlockedTarget(e)) return;
+
+      const keyLower = e.key.toLowerCase();
+
+      if (e.code === 'KeyJ' || keyLower === 'j') {
+        e.preventDefault();
+        const curIdx = activeConceptId ? visibleConceptIds.indexOf(activeConceptId) : -1;
+        const nextIdx =
+          curIdx < 0
+            ? Math.max(0, visibleConceptIds.indexOf(findFirstVisibleConceptInViewport()))
+            : Math.min(visibleConceptIds.length - 1, curIdx + 1);
+        const nextId = visibleConceptIds[nextIdx];
+        if (nextId) {
+          setActiveConceptId(nextId);
+          scrollConceptIntoCenter(nextId);
+        }
+        return;
+      }
+
+      if (e.code === 'KeyK' || keyLower === 'k') {
+        e.preventDefault();
+        const curIdx = activeConceptId ? visibleConceptIds.indexOf(activeConceptId) : -1;
+        const prevIdx =
+          curIdx < 0
+            ? Math.max(0, visibleConceptIds.indexOf(findFirstVisibleConceptInViewport()))
+            : Math.max(0, curIdx - 1);
+        const prevId = visibleConceptIds[prevIdx];
+        if (prevId) {
+          setActiveConceptId(prevId);
+          scrollConceptIntoCenter(prevId);
+        }
+        return;
+      }
+
+      if (
+        (e.code >= 'Digit1' && e.code <= 'Digit5') ||
+        (e.key >= '1' && e.key <= '5')
+      ) {
+        const digitStr = e.code.startsWith('Digit') ? e.code.slice(5) : e.key;
+        const levelNum = Number(digitStr);
+        if (levelNum >= 1 && levelNum <= 5) {
+          e.preventDefault();
+          const targetId = resolveTargetConceptId();
+          if (!targetId) return;
+          const nextStatus = `level_${levelNum}` as MasteryStatus;
+          const currentStatus = getConceptStatus(targetId);
+          if (currentStatus === nextStatus) {
+            void setConceptMastery(targetId, 'unassessed');
+            showToast('已清除当前知识卡熟练度评分');
+          } else {
+            void setConceptMastery(targetId, nextStatus);
+            showToast(`已评熟练度：${MASTERY_STATUS_META[nextStatus].compactBadgeLabel}`);
+          }
+        }
+        return;
+      }
+
+      if (e.code === 'KeyB' || keyLower === 'b') {
+        e.preventDefault();
+        const targetId = resolveTargetConceptId();
+        if (!targetId) return;
+        void toggleConceptInDefaultCollection(targetId);
+        return;
+      }
+
+      if (e.code === 'KeyF' || keyLower === 'f') {
+        e.preventDefault();
+        const targetId = resolveTargetConceptId();
+        if (!targetId) return;
+        window.dispatchEvent(
+          new CustomEvent('scholarkit:concept-card-action', {
+            detail: { conceptId: targetId, action: 'flag' },
+          }),
+        );
+        return;
+      }
+
+      if (e.code === 'KeyN' || keyLower === 'n') {
+        e.preventDefault();
+        const targetId = resolveTargetConceptId();
+        if (!targetId) return;
+        window.dispatchEvent(
+          new CustomEvent('scholarkit:concept-card-action', {
+            detail: { conceptId: targetId, action: 'note' },
+          }),
+        );
+        return;
+      }
+
+      if (e.code === 'KeyA' || keyLower === 'a') {
+        e.preventDefault();
+        const targetId = resolveTargetConceptId();
+        if (!targetId) return;
+        const rec = activeCourse.concepts[targetId];
+        openAiTutor({
+          conceptId: targetId,
+          sourceLabel: rec?.concept.titleZh ?? targetId,
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    route.view,
+    visibleConceptIds,
+    activeConceptId,
+    setActiveConceptId,
+    getConceptStatus,
+    setConceptMastery,
+    toggleConceptInDefaultCollection,
+    activeCourse.concepts,
+    openAiTutor,
+    showToast,
+  ]);
 
   const moduleIdx = activeCourse.modules.findIndex((m) => m.meta.id === module.meta.id);
   const nextModule = moduleIdx >= 0 ? activeCourse.modules[moduleIdx + 1] : undefined;

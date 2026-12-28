@@ -10,6 +10,11 @@ import type {
   MasteryStatus,
   SearchDocument,
 } from '@schema/index';
+import {
+  formatTopologySummary,
+  getConceptTopologyNeighborhood,
+  type ConceptTopologyNeighborhood,
+} from '@/lib/concept-topology';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { MASTERY_STATUS_META, normalizeMasteryStatus } from '@/lib/mastery';
 import type { AiContextDepth } from './ai-config';
@@ -20,6 +25,7 @@ import {
 import { getPromptModeById, type AiPromptMode } from './ai-prompts';
 import type {
   AiMemoryRecord,
+  ConceptAnnotationRecord,
   ExamAttemptRecord,
   ExamDraftRecord,
   QuestionResponse,
@@ -46,6 +52,10 @@ export interface AiRagDiagnostics {
   skippedDeliveredCount: number;
   pinnedMemoryCount: number;
   dynamicMemoryCount: number;
+  topologyAncestors: string[];
+  topologyDescendants: string[];
+  topologySiblings: string[];
+  pinnedConceptCount: number;
   summary: string;
 }
 
@@ -56,6 +66,8 @@ export interface AiRagBuildInput {
   seed: AiContextSeed | null;
   enableNoteRag: boolean;
   getConceptNote?: (conceptId: string) => string;
+  getConceptAnnotations?: (conceptId: string) => readonly ConceptAnnotationRecord[];
+  pinnedConceptIds?: readonly string[];
   getExamDraft?: (examId: string) => ExamDraftRecord | null;
   examAttempts?: ExamAttemptRecord[];
   systemAddon?: string;
@@ -99,7 +111,10 @@ const MAX_RAG_CONCEPTS_BY_DEPTH: Record<AiContextDepth, number> = {
 
 const MAX_RAG_GLOSSARY = 5;
 const MAX_SEED_CONCEPTS_FULL = 8;
+const MAX_PINNED_CONCEPTS_FULL = 6;
 const MAX_PERSONAL_NOTE_CHARS = 220;
+const MAX_ANNOTATIONS_PER_CONCEPT = 2;
+const MAX_ANNOTATION_ITEM_CHARS = 160;
 
 interface AliasEntry {
   alias: string;
@@ -402,11 +417,36 @@ function formatTelemetryLine(
   return parts.length > 0 ? `- 学习状态：${parts.join(' | ')}` : null;
 }
 
+function formatCompactAnnotations(
+  annotations?: readonly ConceptAnnotationRecord[],
+): string | null {
+  if (!annotations || annotations.length === 0) return null;
+  const recent = annotations.slice(-MAX_ANNOTATIONS_PER_CONCEPT);
+  const items: string[] = [];
+  for (const ann of recent) {
+    const parts: string[] = [];
+    if (ann.quote && ann.quote.trim()) {
+      parts.push(`摘录「${clipText(ann.quote.trim(), 48)}」`);
+    }
+    if (ann.question && ann.question.trim()) {
+      parts.push(`问：${clipText(ann.question.trim(), 44)}`);
+    }
+    if (ann.answerExcerpt && ann.answerExcerpt.trim()) {
+      parts.push(`记：${ann.answerExcerpt.trim()}`);
+    }
+    if (parts.length > 0) {
+      items.push(`- ${clipText(parts.join(' | '), MAX_ANNOTATION_ITEM_CHARS)}`);
+    }
+  }
+  return items.length > 0 ? `**结构化问答批注**:\n${items.join('\n')}` : null;
+}
+
 function formatConceptDetail(
   concept: CompiledConceptBlock,
   moduleTitleZh: string,
   options: {
     personalNote?: string;
+    annotations?: readonly ConceptAnnotationRecord[];
     telemetryLine?: string | null;
     prereqSummaries?: string[];
     maxBodyChars?: number;
@@ -447,6 +487,10 @@ function formatConceptDetail(
     lines.push(
       `**用户个人批注**:\n${clipText(options.personalNote.trim(), MAX_PERSONAL_NOTE_CHARS)}`,
     );
+  }
+  const annBlock = formatCompactAnnotations(options.annotations);
+  if (annBlock) {
+    lines.push(annBlock);
   }
   return lines.join('\n');
 }
@@ -874,6 +918,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     seed,
     enableNoteRag,
     getConceptNote,
+    getConceptAnnotations,
     getExamDraft,
     examAttempts,
     systemAddon,
@@ -899,10 +944,23 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
       : input.deliveredConceptIds ?? [],
   );
 
-  // Determine initial seed concept IDs for memory & graph awareness
+  // Deduplicated valid cross-module pinned concept IDs carried within the thread
+  const validPinnedConceptIds = Array.from(
+    new Set(
+      (input.pinnedConceptIds ?? []).filter(
+        (cid): cid is string => typeof cid === 'string' && Boolean(course.concepts[cid]),
+      ),
+    ),
+  );
+  const pinnedConceptCount = validPinnedConceptIds.length;
+
+  // Determine initial seed + pinned concept IDs for memory & topology awareness
   const focusConceptIds = new Set<string>();
   if (seed?.conceptId && course.concepts[seed.conceptId]) {
     focusConceptIds.add(seed.conceptId);
+  }
+  for (const cid of validPinnedConceptIds) {
+    focusConceptIds.add(cid);
   }
   for (const cid of seed?.conceptIds ?? []) {
     if (course.concepts[cid]) focusConceptIds.add(cid);
@@ -1009,6 +1067,117 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     }
   }
 
+  const initialRankedRagConceptIds = Array.from(rrfScores.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([cid]) => cid);
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Topology-Aware Neighborhood Computation & Candidate Re-Ranking
+  // ───────────────────────────────────────────────────────────────────────────
+  const topologyAnchorIds: string[] = [];
+  if (seed?.conceptId && course.concepts[seed.conceptId]) {
+    topologyAnchorIds.push(seed.conceptId);
+  }
+  for (const pid of validPinnedConceptIds) {
+    if (!topologyAnchorIds.includes(pid) && topologyAnchorIds.length < 3) {
+      topologyAnchorIds.push(pid);
+    }
+  }
+  if (topologyAnchorIds.length === 0 && initialRankedRagConceptIds.length > 0) {
+    topologyAnchorIds.push(initialRankedRagConceptIds[0]);
+  }
+
+  const topologyNeighborhoods: ConceptTopologyNeighborhood[] = topologyAnchorIds
+    .map((cid) => getConceptTopologyNeighborhood(course, cid))
+    .filter((n): n is ConceptTopologyNeighborhood => n !== null);
+
+  const primaryTopology = topologyNeighborhoods[0] ?? null;
+
+  const topologyAncestors = Array.from(
+    new Set(topologyNeighborhoods.flatMap((n) => n.ancestorChain)),
+  );
+  const topologyDescendants = Array.from(
+    new Set(topologyNeighborhoods.flatMap((n) => n.descendantChain)),
+  );
+  const topologySiblings = Array.from(
+    new Set(
+      topologyNeighborhoods.flatMap((n) => [
+        ...n.sharedParentSiblings,
+        ...n.sameLayerPeers,
+      ]),
+    ),
+  );
+
+  // Mode-aware topology weighting:
+  // - Evolution chain (up to 2 key ancestors/descendants) prioritized in balanced/feynman/derivation/socratic
+  // - Confusable siblings/same-layer peers (up to 2) heavily prioritized in exam_trap/balanced/drill_from_errors
+  const isEvolutionPriorityMode =
+    promptMode.id === 'tutor_balanced' ||
+    promptMode.id === 'feynman_intuition' ||
+    promptMode.id === 'step_derivation' ||
+    promptMode.id === 'socratic_guide' ||
+    promptMode.ragBias === 'prereqs' ||
+    promptMode.ragBias === 'examples' ||
+    promptMode.ragBias === 'balanced';
+
+  const isSiblingPriorityMode =
+    promptMode.id === 'exam_trap' ||
+    promptMode.id === 'tutor_balanced' ||
+    promptMode.id === 'drill_from_errors' ||
+    promptMode.ragBias === 'comparisons' ||
+    promptMode.ragBias === 'wrong_drill' ||
+    promptMode.ragBias === 'balanced';
+
+  const boostedEvolutionIds: string[] = [];
+  const boostedSiblingIds: string[] = [];
+
+  if (primaryTopology && promptMode.ragBias !== 'concise') {
+    // Pick up to 2 highest-value evolution concepts (closest upstream direct parent + top downstream evolution)
+    const evoCandidates: string[] = [];
+    if (primaryTopology.ancestorChain.length > 0) {
+      evoCandidates.push(primaryTopology.ancestorChain[primaryTopology.ancestorChain.length - 1]);
+    }
+    if (primaryTopology.descendantChain.length > 0) {
+      evoCandidates.push(primaryTopology.descendantChain[0]);
+    }
+    if (evoCandidates.length < 2 && primaryTopology.ancestorChain.length > 1) {
+      evoCandidates.push(primaryTopology.ancestorChain[primaryTopology.ancestorChain.length - 2]);
+    }
+    if (evoCandidates.length < 2 && primaryTopology.descendantChain.length > 1) {
+      evoCandidates.push(primaryTopology.descendantChain[1]);
+    }
+
+    for (const cid of Array.from(new Set(evoCandidates)).slice(0, 2)) {
+      if (focusConceptIds.has(cid)) continue;
+      boostedEvolutionIds.push(cid);
+      if (enableNoteRag && isEvolutionPriorityMode) {
+        const weight =
+          promptMode.id === 'feynman_intuition' || promptMode.ragBias === 'prereqs'
+            ? 1.55
+            : 1.15;
+        addRrf(cid, 1, weight);
+      }
+    }
+
+    // Pick up to 2 highest-value confusable siblings (shared-parent first, then same-layer same-module peers)
+    const sibCandidates = Array.from(
+      new Set([...primaryTopology.sharedParentSiblings, ...primaryTopology.sameLayerPeers]),
+    );
+    for (const cid of sibCandidates.slice(0, 2)) {
+      if (focusConceptIds.has(cid)) continue;
+      boostedSiblingIds.push(cid);
+      if (enableNoteRag && isSiblingPriorityMode) {
+        const weight =
+          promptMode.id === 'exam_trap' || promptMode.ragBias === 'comparisons'
+            ? 1.85
+            : promptMode.id === 'drill_from_errors' || promptMode.ragBias === 'wrong_drill'
+              ? 1.45
+              : 1.2;
+        addRrf(cid, 1, weight);
+      }
+    }
+  }
+
   const rankedRagConceptIds = Array.from(rrfScores.entries())
     .sort((a, b) => b[1] - a[1])
     .map(([cid]) => cid);
@@ -1086,6 +1255,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
       sectionABlocks.push(
         formatConceptDetail(c, focusedConceptRec.moduleTitle.zh, {
           personalNote: getConceptNote?.(c.id),
+          annotations: getConceptAnnotations?.(c.id),
           telemetryLine: telLine,
           prereqSummaries,
           maxBodyChars: contextDepth === 'compact' ? 1200 : 2000,
@@ -1093,6 +1263,81 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
         }),
       );
     }
+  }
+
+  // Topology Evolution & Confusable Sibling Map for focused + primary pinned concepts
+  if (topologyNeighborhoods.length > 0) {
+    const topoBlocks: string[] = ['【知识拓扑脉络（演进与同列易混）】'];
+    for (const nb of topologyNeighborhoods.slice(0, 2)) {
+      const rec = course.concepts[nb.conceptId];
+      const heading = rec
+        ? `#### ${rec.concept.titleZh} (${rec.concept.titleEn})`
+        : `#### ${nb.conceptId}`;
+      topoBlocks.push(`${heading}\n${formatTopologySummary(nb, course)}`);
+    }
+    sectionABlocks.push(topoBlocks.join('\n\n'));
+  }
+
+  // Cross-module Pinned Concepts carryover (up to 6 full details + cross-chapter bridges)
+  const extraPinnedIds = validPinnedConceptIds
+    .filter((cid) => !includedConceptIds.has(cid))
+    .slice(0, MAX_PINNED_CONCEPTS_FULL);
+  if (extraPinnedIds.length > 0) {
+    const pinnedLines: string[] = [
+      `【跨章节置顶携带知识点（共 ${validPinnedConceptIds.length} 项）】`,
+    ];
+    for (const cid of extraPinnedIds) {
+      const rec = course.concepts[cid];
+      if (!rec) continue;
+      registerCitation(rec.concept);
+      const telLine = formatTelemetryLine(cid, input, telemetry);
+      if (deliveredSet.has(cid)) {
+        skippedDeliveredCount++;
+        pinnedLines.push(formatDeliveredAnchor(rec.concept, telLine));
+      } else {
+        pinnedLines.push(
+          formatConceptDetail(rec.concept, rec.moduleTitle.zh, {
+            personalNote: getConceptNote?.(cid),
+            annotations: getConceptAnnotations?.(cid),
+            telemetryLine: telLine,
+            maxBodyChars: contextDepth === 'compact' ? 520 : 880,
+            languageMode,
+          }),
+        );
+      }
+    }
+
+    // Detect cross-module direct bridges between focused/pinned concepts
+    const bridgeAnchorIds = Array.from(
+      new Set([
+        ...(seed?.conceptId && course.concepts[seed.conceptId] ? [seed.conceptId] : []),
+        ...validPinnedConceptIds,
+      ]),
+    );
+    if (bridgeAnchorIds.length >= 2) {
+      const bridgeNotes: string[] = [];
+      for (let i = 0; i < bridgeAnchorIds.length; i++) {
+        const aId = bridgeAnchorIds[i];
+        const aRec = course.concepts[aId];
+        if (!aRec) continue;
+        for (let j = 0; j < bridgeAnchorIds.length; j++) {
+          if (i === j) continue;
+          const bId = bridgeAnchorIds[j];
+          const bRec = course.concepts[bId];
+          if (!bRec) continue;
+          if (bRec.concept.prereqs.includes(aId)) {
+            bridgeNotes.push(
+              `- 跨章先修桥接：${aRec.concept.titleZh} [${aRec.moduleTitle.zh}] → ${bRec.concept.titleZh} [${bRec.moduleTitle.zh}]`,
+            );
+          }
+        }
+      }
+      if (bridgeNotes.length > 0) {
+        pinnedLines.push(`【置顶知识点跨章关联】\n${bridgeNotes.slice(0, 6).join('\n')}`);
+      }
+    }
+
+    sectionABlocks.push(pinnedLines.join('\n\n'));
   }
 
   // Focused Exam Question (with LIVE BUG #2 anti-spoiler protection)
@@ -1120,6 +1365,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
         sectionABlocks.push(
           formatConceptDetail(rec.concept, rec.moduleTitle.zh, {
             personalNote: getConceptNote?.(cid),
+            annotations: getConceptAnnotations?.(cid),
             telemetryLine: telLine,
             maxBodyChars: 1000,
             languageMode,
@@ -1178,6 +1424,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
           batchLines.push(
             formatConceptDetail(rec.concept, rec.moduleTitle.zh, {
               personalNote: getConceptNote?.(cid),
+              annotations: getConceptAnnotations?.(cid),
               telemetryLine: telLine,
               maxBodyChars: contextDepth === 'compact' ? 520 : 750,
               languageMode,
@@ -1215,13 +1462,35 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     sectionBBlocks.push(memLines.join('\n'));
   }
 
-  // Pick anchor concepts for 1-hop graph / comparison / example enrichment
+  // Pick anchor concepts for topology / comparison / example enrichment
   const primaryAnchorIds = Array.from(
-    new Set([...focusConceptIds, ...rankedRagConceptIds.slice(0, 3)]),
+    new Set([
+      ...focusConceptIds,
+      ...boostedSiblingIds,
+      ...boostedEvolutionIds,
+      ...rankedRagConceptIds.slice(0, 3),
+    ]),
   );
 
-  // 1-hop prereqs & reversePrereqs + learner notes up to 220 chars
-  const oneHopIds = new Set<string>();
+  // Topology Confusable Peers & Evolution Briefs (prioritizing siblings in exam_trap/balanced/drill)
+  if (boostedSiblingIds.length > 0 && isSiblingPriorityMode && promptMode.ragBias !== 'concise') {
+    const sibLines: string[] = ['【同列/同父易混节点速览（用于精准对比辨析）】'];
+    for (const sid of boostedSiblingIds) {
+      const rec = course.concepts[sid];
+      if (!rec) continue;
+      const brief = clipText(rec.concept.plainTextZh || rec.concept.plainTextEn, 150);
+      const tel = formatTelemetryLine(sid, input, telemetry);
+      const telPart = tel ? ` (${tel.replace(/^- 学习状态：/, '')})` : '';
+      const relTag = primaryTopology?.sharedParentSiblings.includes(sid) ? '同父兄弟' : '同列易混';
+      sibLines.push(
+        `- [${relTag}] **${rec.concept.titleZh}** (${rec.concept.titleEn}) [ID: ${sid}]${telPart}：${brief}`,
+      );
+    }
+    sectionBBlocks.push(sibLines.join('\n'));
+  }
+
+  // 1-hop prereqs & reversePrereqs + key evolution hops + learner notes up to 220 chars
+  const oneHopIds = new Set<string>(boostedEvolutionIds);
   for (const anchorId of primaryAnchorIds) {
     const rec = course.concepts[anchorId];
     if (!rec) continue;
@@ -1360,6 +1629,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
         ragFreshBlocks.push(
           formatConceptDetail(rec.concept, rec.moduleTitle.zh, {
             personalNote: getConceptNote?.(cid),
+            annotations: getConceptAnnotations?.(cid),
             telemetryLine: telLine,
             maxBodyChars:
               contextDepth === 'deep' ? 1350 : contextDepth === 'compact' ? 680 : 980,
@@ -1383,7 +1653,9 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
   const wrapperOverhead = 36; // `<turn_context>\n...\n</turn_context>`
   const usableBudget = Math.max(600, totalBudget - wrapperOverhead);
   const hasHeavyFocusedSeed =
-    resolvedWrongQuestions.length > 0 || (seed?.conceptIds?.length ?? 0) > 1;
+    resolvedWrongQuestions.length > 0 ||
+    (seed?.conceptIds?.length ?? 0) > 1 ||
+    extraPinnedIds.length > 0;
   const budgetA = Math.floor(usableBudget * (hasHeavyFocusedSeed ? 0.6 : 0.35));
   const budgetB = Math.floor(usableBudget * 0.2);
   const budgetC = usableBudget - budgetA - budgetB;
@@ -1410,6 +1682,14 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     `模式:${promptMode.shortLabel}`,
     `深度:${contextDepth}(${turnContextBlock.length}/${totalBudget}字)`,
     `笔记:${citedConcepts.length}条`,
+    ...(pinnedConceptCount > 0 ? [`置顶:${pinnedConceptCount}项`] : []),
+    ...(topologyAncestors.length > 0 ||
+    topologyDescendants.length > 0 ||
+    topologySiblings.length > 0
+      ? [
+          `拓扑:上${topologyAncestors.length}/下${topologyDescendants.length}/易混${topologySiblings.length}`,
+        ]
+      : []),
     ...(skippedDeliveredCount > 0 ? [`增量省略:${skippedDeliveredCount}条`] : []),
     ...(injectedMemoryIds.length > 0 ? [`记忆:${injectedMemoryIds.length}条`] : []),
   ].join(' · ');
@@ -1430,6 +1710,10 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
       skippedDeliveredCount,
       pinnedMemoryCount: memoryResult.pinnedMemories.length,
       dynamicMemoryCount: memoryResult.dynamicMemories.length,
+      topologyAncestors,
+      topologyDescendants,
+      topologySiblings,
+      pinnedConceptCount,
       summary: diagnosticsSummary,
     },
   };

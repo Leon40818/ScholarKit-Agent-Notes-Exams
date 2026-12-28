@@ -244,17 +244,29 @@ html[data-font="serif"] {
   right: 0;
 }
 
-@media (min-width: 1024px) {
+.sk-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (min-width: 768px) {
   .sk-drawer-aware-main {
-    padding-right: var(--sk-drawer-offset, 0px);
     transition: padding-right 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
+  html[data-drawer-push="true"] .sk-drawer-aware-main,
+  html[data-drawer-mode="push"] .sk-drawer-aware-main {
+    padding-right: var(--sk-drawer-offset, 0px);
+  }
+  html[data-drawer-push="true"] .sk-drawer-aware-main .sk-drawer-aware-main,
+  html[data-drawer-mode="push"] .sk-drawer-aware-main .sk-drawer-aware-main,
   .sk-drawer-aware-main .sk-drawer-aware-main {
     padding-right: 0;
   }
   .sk-drawer-aware-fixed-top {
-    right: var(--sk-drawer-offset, 0px);
     transition: right 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms ease;
+  }
+  html[data-drawer-push="true"] .sk-drawer-aware-fixed-top,
+  html[data-drawer-mode="push"] .sk-drawer-aware-fixed-top {
+    right: var(--sk-drawer-offset, 0px);
   }
   html[data-drawer-resizing="true"] {
     cursor: col-resize !important;

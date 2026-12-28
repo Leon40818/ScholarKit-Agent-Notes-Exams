@@ -7,6 +7,15 @@ export { FLAG_COLORS, normalizeFlagColor, type FlagColor };
 
 export type ConfidenceLevel = 'sure' | 'unsure' | 'guess';
 
+export interface ConceptAnnotationRecord {
+  id: string;
+  quote?: string;
+  question?: string;
+  answerExcerpt: string;
+  sourceThreadId?: string;
+  createdAt: string;
+}
+
 export interface ConceptProgressRecord {
   key: string; // `${courseId}:${conceptId}`
   courseId: string;
@@ -15,6 +24,7 @@ export interface ConceptProgressRecord {
   note: string;
   flagColor?: FlagColor | null;
   flagged?: boolean;
+  annotations?: ConceptAnnotationRecord[];
   updatedAt: string;
 }
 
@@ -140,6 +150,8 @@ export interface AiMessageRecord {
   contextLabel?: string;
   promptModeId?: string;
   diagnosticsSummary?: string;
+  selectedQuote?: string;
+  anchorConceptId?: string;
   error?: string;
   createdAt: number;
 }
@@ -151,6 +163,7 @@ export interface AiThreadRecord {
   anchorConceptId?: string;
   anchorExamId?: string;
   anchorQuestionId?: string;
+  pinnedConceptIds?: string[];
   promptModeId?: string;
   pinned?: boolean;
   messages: AiMessageRecord[];
@@ -226,6 +239,8 @@ export interface ProgressLoadOptions {
   sections?: ProgressSectionKey[];
   courseId?: string;
   stripReasoning?: boolean;
+  conceptIdsFilter?: string[];
+  filterDescription?: string;
 }
 
 export interface ProgressSnapshot {
@@ -233,6 +248,8 @@ export interface ProgressSnapshot {
   exportedAt: string;
   includedSections?: ProgressSectionKey[];
   exportedCourseId?: string;
+  conceptIdsFilter?: string[];
+  filterDescription?: string;
   conceptProgress: ConceptProgressRecord[];
   fsrsCards: StoredFsrsCard[];
   examAttempts: ExamAttemptRecord[];
@@ -367,6 +384,97 @@ export async function requestDurableBrowserStorage(): Promise<boolean> {
   }
 }
 
+export function normalizeConceptAnnotationRecord(
+  raw: unknown,
+): ConceptAnnotationRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const answerExcerpt = typeof obj.answerExcerpt === 'string' ? obj.answerExcerpt.trim() : '';
+  if (!id || !answerExcerpt) return null;
+
+  const quote =
+    typeof obj.quote === 'string' && obj.quote.trim().length > 0
+      ? obj.quote.trim().slice(0, 600)
+      : undefined;
+  const question =
+    typeof obj.question === 'string' && obj.question.trim().length > 0
+      ? obj.question.trim().slice(0, 400)
+      : undefined;
+  const sourceThreadId =
+    typeof obj.sourceThreadId === 'string' && obj.sourceThreadId.trim().length > 0
+      ? obj.sourceThreadId.trim()
+      : undefined;
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt.trim().length > 0
+      ? obj.createdAt.trim()
+      : new Date().toISOString();
+
+  const normalized: ConceptAnnotationRecord = {
+    id: id.slice(0, 120),
+    answerExcerpt: answerExcerpt.slice(0, 2000),
+    createdAt,
+  };
+  if (quote !== undefined) normalized.quote = quote;
+  if (question !== undefined) normalized.question = question;
+  if (sourceThreadId !== undefined) normalized.sourceThreadId = sourceThreadId;
+  return normalized;
+}
+
+export function normalizeConceptAnnotations(
+  raw: unknown,
+): ConceptAnnotationRecord[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const byId = new Map<string, ConceptAnnotationRecord>();
+  for (const item of raw) {
+    const normalized = normalizeConceptAnnotationRecord(item);
+    if (!normalized) continue;
+    byId.set(normalized.id, normalized);
+  }
+  if (byId.size === 0) return undefined;
+  return Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+function annotationsEqual(
+  a: ConceptAnnotationRecord[] | undefined,
+  b: ConceptAnnotationRecord[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.quote !== y.quote ||
+      x.question !== y.question ||
+      x.answerExcerpt !== y.answerExcerpt ||
+      x.sourceThreadId !== y.sourceThreadId ||
+      x.createdAt !== y.createdAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function mergeConceptAnnotations(
+  localAnns?: readonly ConceptAnnotationRecord[],
+  incomingAnns?: readonly ConceptAnnotationRecord[],
+): ConceptAnnotationRecord[] | undefined {
+  const byId = new Map<string, ConceptAnnotationRecord>();
+  for (const item of localAnns ?? []) {
+    const norm = normalizeConceptAnnotationRecord(item);
+    if (norm) byId.set(norm.id, norm);
+  }
+  for (const item of incomingAnns ?? []) {
+    const norm = normalizeConceptAnnotationRecord(item);
+    if (norm) byId.set(norm.id, norm);
+  }
+  if (byId.size === 0) return undefined;
+  return Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
 export function normalizeConceptProgressRecord(
   rec: ConceptProgressRecord,
 ): ConceptProgressRecord {
@@ -374,22 +482,31 @@ export function normalizeConceptProgressRecord(
   const flagColor = normalizeFlagColor(rec.flagColor, rec.flagged);
   const flagged = Boolean(flagColor);
   const note = typeof rec.note === 'string' ? rec.note : '';
+  const annotations =
+    rec.annotations !== undefined ? normalizeConceptAnnotations(rec.annotations) : undefined;
 
   if (
     status === rec.status &&
     flagColor === rec.flagColor &&
     flagged === rec.flagged &&
-    note === rec.note
+    note === rec.note &&
+    annotationsEqual(annotations, rec.annotations)
   ) {
     return rec;
   }
-  return {
+  const next: ConceptProgressRecord = {
     ...rec,
     status,
     note,
     flagColor,
     flagged,
   };
+  if (annotations && annotations.length > 0) {
+    next.annotations = annotations;
+  } else {
+    delete next.annotations;
+  }
+  return next;
 }
 
 function normalizeCollectionRecord(rec: ConceptCollectionRecord): ConceptCollectionRecord {
@@ -481,6 +598,12 @@ function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   if (typeof obj.diagnosticsSummary === 'string' && obj.diagnosticsSummary.trim()) {
     msg.diagnosticsSummary = obj.diagnosticsSummary.trim();
   }
+  if (typeof obj.selectedQuote === 'string' && obj.selectedQuote.trim()) {
+    msg.selectedQuote = obj.selectedQuote.trim().slice(0, 1200);
+  }
+  if (typeof obj.anchorConceptId === 'string' && obj.anchorConceptId.trim()) {
+    msg.anchorConceptId = obj.anchorConceptId.trim();
+  }
   if (typeof obj.error === 'string' && obj.error.trim()) {
     msg.error = obj.error.trim();
   }
@@ -549,6 +672,16 @@ export function normalizeAiThreadRecord(raw: unknown): AiThreadRecord | null {
   const updatedAt =
     typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : now;
 
+  const pinnedConceptIds = Array.isArray(obj.pinnedConceptIds)
+    ? Array.from(
+        new Set(
+          obj.pinnedConceptIds
+            .filter((cid): cid is string => typeof cid === 'string' && cid.trim().length > 0)
+            .map((cid) => cid.trim()),
+        ),
+      )
+    : undefined;
+
   const base: AiThreadRecord = {
     id,
     courseId,
@@ -566,6 +699,7 @@ export function normalizeAiThreadRecord(raw: unknown): AiThreadRecord | null {
       typeof obj.anchorQuestionId === 'string' && obj.anchorQuestionId.trim()
         ? obj.anchorQuestionId.trim()
         : undefined,
+    ...(pinnedConceptIds && pinnedConceptIds.length > 0 ? { pinnedConceptIds } : {}),
     promptModeId:
       typeof obj.promptModeId === 'string' && obj.promptModeId.trim()
         ? obj.promptModeId.trim()
@@ -833,18 +967,33 @@ function applyLoadFilters(
   const sections = options?.sections?.length ? new Set(options.sections) : null;
   const includeThreads =
     Boolean(options?.includeAiThreads) || Boolean(sections && sections.has('ai_threads'));
+  const hasConceptFilter = Array.isArray(options?.conceptIdsFilter);
+  const conceptIdsFilter = hasConceptFilter
+    ? Array.from(
+        new Set(
+          (options?.conceptIdsFilter ?? [])
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            .map((id) => id.trim()),
+        ),
+      )
+    : undefined;
+  const conceptSet = conceptIdsFilter ? new Set(conceptIdsFilter) : null;
+  const filterDescription =
+    typeof options?.filterDescription === 'string' && options.filterDescription.trim()
+      ? options.filterDescription.trim()
+      : undefined;
 
   const filterByCourse = <T extends { courseId: string }>(items: T[]): T[] =>
     courseId ? items.filter((item) => item.courseId === courseId) : items;
 
-  const conceptProgress = filterByCourse(snapshot.conceptProgress);
-  const fsrsCards = filterByCourse(snapshot.fsrsCards);
-  const examAttempts = filterByCourse(snapshot.examAttempts);
-  const wrongItems = filterByCourse(snapshot.wrongItems);
+  let conceptProgress = filterByCourse(snapshot.conceptProgress);
+  let fsrsCards = filterByCourse(snapshot.fsrsCards);
+  let examAttempts = filterByCourse(snapshot.examAttempts);
+  let wrongItems = filterByCourse(snapshot.wrongItems);
   const examDrafts = filterByCourse(snapshot.examDrafts ?? []);
   const readingPositions = filterByCourse(snapshot.readingPositions ?? []);
-  const collections = filterByCourse(snapshot.collections ?? []);
-  const aiMemories = (snapshot.aiMemories ?? []).filter((m) =>
+  let collections = filterByCourse(snapshot.collections ?? []);
+  let aiMemories = (snapshot.aiMemories ?? []).filter((m) =>
     courseId
       ? m.courseId === courseId ||
         (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference')
@@ -855,6 +1004,53 @@ function applyLoadFilters(
   );
 
   let aiThreads = includeThreads ? filterByCourse(snapshot.aiThreads ?? []) : undefined;
+
+  if (conceptSet) {
+    conceptProgress = conceptProgress.filter((rec) => conceptSet.has(rec.conceptId));
+    fsrsCards = fsrsCards.filter((card) => conceptSet.has(card.conceptId));
+    wrongItems = wrongItems.filter((item) =>
+      item.conceptIds.some((cid) => conceptSet.has(cid)),
+    );
+    collections = collections
+      .map((col) => ({
+        ...col,
+        conceptIds: col.conceptIds.filter((cid) => conceptSet.has(cid)),
+      }))
+      .filter((col) => col.conceptIds.length > 0);
+    aiMemories = aiMemories.filter(
+      (m) =>
+        (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference') ||
+        m.conceptIds.some((cid) => conceptSet.has(cid)),
+    );
+    // Keep examAttempts ONLY if linked to at least one retained wrongItem
+    const linkedByExam = new Map<string, Set<string>>();
+    for (const w of wrongItems) {
+      let qSet = linkedByExam.get(w.examId);
+      if (!qSet) {
+        qSet = new Set<string>();
+        linkedByExam.set(w.examId, qSet);
+      }
+      qSet.add(w.questionId);
+    }
+    examAttempts = examAttempts.filter((attempt) => {
+      const qSet = linkedByExam.get(attempt.examId);
+      if (!qSet || qSet.size === 0) return false;
+      const respKeys = Object.keys(attempt.responses ?? {});
+      return respKeys.some((qid) => qSet.has(qid));
+    });
+    if (aiThreads) {
+      aiThreads = aiThreads.filter((thread) => {
+        if (thread.anchorConceptId && conceptSet.has(thread.anchorConceptId)) return true;
+        if (thread.pinnedConceptIds?.some((cid) => conceptSet.has(cid))) return true;
+        return thread.messages.some(
+          (m) =>
+            (m.anchorConceptId && conceptSet.has(m.anchorConceptId)) ||
+            Boolean(m.citedConcepts?.some((c) => conceptSet.has(c.conceptId))),
+        );
+      });
+    }
+  }
+
   if (aiThreads && options?.stripReasoning) {
     aiThreads = aiThreads.map(stripReasoningFromThread);
   }
@@ -864,6 +1060,8 @@ function applyLoadFilters(
     exportedAt: snapshot.exportedAt,
     ...(courseId ? { exportedCourseId: courseId } : {}),
     ...(sections ? { includedSections: Array.from(sections) } : {}),
+    ...(conceptIdsFilter !== undefined ? { conceptIdsFilter } : {}),
+    ...(filterDescription ? { filterDescription } : {}),
     conceptProgress,
     fsrsCards,
     examAttempts,
@@ -1382,7 +1580,19 @@ export function mergeProgressSnapshots(
 
   // 1. conceptProgress: full replace vs partial field merge
   if (hasMasteryNotes && hasFlagsCollections) {
-    const incomingList = (incoming.conceptProgress ?? []).map(normalizeConceptProgressRecord);
+    const existingByKey = new Map<string, ConceptProgressRecord>();
+    for (const rec of nextConceptProgress) {
+      existingByKey.set(rec.key, rec);
+    }
+    const incomingList = (incoming.conceptProgress ?? []).map((rawRec) => {
+      const normalized = normalizeConceptProgressRecord(rawRec);
+      const local = existingByKey.get(normalized.key);
+      const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations);
+      if (mergedAnns && mergedAnns.length > 0) {
+        return { ...normalized, annotations: mergedAnns };
+      }
+      return normalized;
+    });
     nextConceptProgress = replaceScoped(
       nextConceptProgress,
       incomingList,
@@ -1390,7 +1600,7 @@ export function mergeProgressSnapshots(
       (r) => r.courseId,
     );
   } else if (hasFlagsCollections && !hasMasteryNotes) {
-    // Merge ONLY flagColor/flagged onto existing conceptProgress, preserving local status & note
+    // Merge ONLY flagColor/flagged onto existing conceptProgress, preserving local status, note & annotations
     const byKey = new Map<string, ConceptProgressRecord>();
     for (const rec of nextConceptProgress) {
       byKey.set(rec.key, { ...rec });
@@ -1421,7 +1631,7 @@ export function mergeProgressSnapshots(
     }
     nextConceptProgress = Array.from(byKey.values());
   } else if (hasMasteryNotes && !hasFlagsCollections) {
-    // Merge ONLY status/note onto existing conceptProgress, preserving local flagColor/flagged
+    // Merge status/note/annotations onto existing conceptProgress, preserving local flagColor/flagged
     const existingByKey = new Map<string, ConceptProgressRecord>();
     for (const rec of nextConceptProgress) {
       existingByKey.set(rec.key, rec);
@@ -1432,8 +1642,9 @@ export function mergeProgressSnapshots(
       if (scopedCourseId && rec.courseId !== scopedCourseId) {
         resultByKey.set(rec.key, rec);
       } else if (rec.flagColor) {
+        const { annotations: _clearedAnns, ...rest } = rec;
         resultByKey.set(rec.key, {
-          ...rec,
+          ...rest,
           status: 'unassessed',
           note: '',
         });
@@ -1444,11 +1655,18 @@ export function mergeProgressSnapshots(
       const normalized = normalizeConceptProgressRecord(rawRec);
       const local = existingByKey.get(rawRec.key);
       const preservedFlag = local ? normalizeFlagColor(local.flagColor, local.flagged) : null;
-      resultByKey.set(rawRec.key, {
+      const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations);
+      const nextRec: ConceptProgressRecord = {
         ...normalized,
         flagColor: preservedFlag,
         flagged: Boolean(preservedFlag),
-      });
+      };
+      if (mergedAnns && mergedAnns.length > 0) {
+        nextRec.annotations = mergedAnns;
+      } else {
+        delete nextRec.annotations;
+      }
+      resultByKey.set(rawRec.key, nextRec);
     }
     nextConceptProgress = Array.from(resultByKey.values());
   }
@@ -1707,4 +1925,56 @@ export async function replaceAllProgress(
   }
 
   return { appliedSections };
+}
+
+/**
+ * Cleanly clears all browser study/AI tables in `ScholarKitLocalDB` and Web Storage mirrors.
+ * Intended for "Local-File-Only Privacy Mode" ONLY after confirming successful write
+ * to the mounted local file. Does NOT touch `ScholarKitMountHandlesDB`.
+ */
+export async function clearBrowserStudyTables(): Promise<void> {
+  memoryAiThreadsStore.clear();
+  if (hasLocalStorage()) {
+    try {
+      localStorage.removeItem(LS_FALLBACK_KEY);
+      localStorage.removeItem(LS_EXAM_DRAFTS_KEY);
+      localStorage.removeItem(LS_READING_POS_KEY);
+      localStorage.removeItem(LS_COLLECTIONS_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  try {
+    await db.transaction(
+      'rw',
+      [
+        db.conceptProgress,
+        db.fsrsCards,
+        db.examAttempts,
+        db.wrongItems,
+        db.examDrafts,
+        db.readingPositions,
+        db.collections,
+        db.aiThreads,
+        db.aiMemories,
+        db.userSettings,
+      ],
+      async () => {
+        await Promise.all([
+          db.conceptProgress.clear(),
+          db.fsrsCards.clear(),
+          db.examAttempts.clear(),
+          db.wrongItems.clear(),
+          db.examDrafts.clear(),
+          db.readingPositions.clear(),
+          db.collections.clear(),
+          db.aiThreads.clear(),
+          db.aiMemories.clear(),
+          db.userSettings.clear(),
+        ]);
+      },
+    );
+  } catch {
+    // IndexedDB unavailable in restricted environments / Node tests
+  }
 }

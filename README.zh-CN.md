@@ -140,8 +140,9 @@ flowchart LR
 
 - **纯净 5 色 Lightroom 标旗 × 双态组合筛选栏（`5色标旗 × 组合筛选`）**：通过视口自适应弹窗（`FlagPickerPopover`）为任意知识卡标注**红 / 黄 / 绿 / 蓝 / 紫** 5 色旗标（支持键盘 `1–5` 快选，旧版单色标旗自动无损迁移至黄旗）；按 `\` 一键开关 Lightroom 风格**双态组合筛选栏（`ConceptFilterBar`）**，自由叠加 5 色旗标、`1–5` 熟练度比较器（`≥ / ≤ / =`）、收藏夹、优先级与学习信号（`有批注` / `有错题` / `待复习FSRS`），支持保存筛选预设并直接对命中子集一键启动 FSRS 抽背、组卷刷题或 AI 串讲。
 - **多分组自定义收藏夹（Multi-Group Custom Collections）**：卡片右上角采用双段式书签控件——左侧一键加入/移出默认 `重点收藏`，右侧小箭头展开视口自适应 Portal 分组选择器（支持多选归档与行内即时新建收藏夹）；配合独立 `我的收藏夹` 工作台，一键针对任意分组或已标旗集合启动定向 **FSRS 抽背**与**按考点组卷刷题**。
-- **多会话持久化 AI 助教 × 个人记忆库 × 双通道混合 RAG（BYOK AI Workspace v2）**：直连 **OpenAI 兼容**（OpenAI / DeepSeek / OpenRouter / **硅基流动 SiliconFlow 国内站与国际站**一键模板 / 本机免 Key Ollama / 自定义网关）、**Google Gemini** 与 **Anthropic Claude**，支持 `-1` 不限制输出 Token、思考模式与推理预算/强度控制及自定义 `extra_body` JSON。v2 全新升级：**IndexedDB v4 持久化多会话历史对话**、轻量级**个人记忆库（`AiMemoryDrawer`）**（覆盖`学习偏好`/`易错盲区`/`记忆口诀`/`考向重点`，内置**基于学习遥测的自动降温静音**——当未固定的易错记忆所关联考点全部达到 `4–5` 分且无未攻克错题时自动静音释放上下文）、针对 **KV Prefix Cache** 优化的**双通道混合 RAG**（词法检索 + 先修/对比/例题/错题偏置）、以及 **7 种内置教学模式**（标准助教、费曼直觉类比、苏格拉底启发、考官陷阱与辨析、严谨分步推导、考前速记与自测、**错题变式补题**）与自定义模式管理；API Key 严格隔离在浏览器 `localStorage` / `sessionStorage`，绝不写入 IndexedDB 或导出快照，并支持可选同源 `/api/ai-proxy` 代理。
-- **双标签导出与备份中心（`ExportCenterDialog`：模块化 JSON 备份 × AI Markdown 学习数据包）**：一方面支持按数据类别精细勾选导出/恢复**模块化 JSON 备份**（自动严格剔除 API Key），另一方面一键生成经凭据脱敏与 Token 估算的 **AI Markdown 学习数据包**（内置`错题变式补题包`、`薄弱点诊断与复习计划`、`纯净结构化学习上下文`三套模板），可直接粘贴至任意外部大模型开展变式刷题或复习规划。
+- **多会话持久化 AI 助教 × PDF 式回答划词批注 × 拓扑感知混合 RAG（BYOK AI Workspace v2.1）**：直连 **OpenAI 兼容**（OpenAI / DeepSeek / OpenRouter / **硅基流动 SiliconFlow 国内站与国际站**一键模板 / 本机免 Key Ollama / 自定义网关）、**Google Gemini** 与 **Anthropic Claude**，支持 `-1` 不限制输出 Token、思考模式与推理预算/强度控制及自定义 `extra_body` JSON。v2.1 全新升级：**IndexedDB v4 持久化多会话历史对话**、显式 **`+ 新对话`** 与**跨章串联知识点上下文（`+ 串联跨章知识点`）**、**PDF 式 AI 回答划词批注**（直接划选 AI 回复片段落回对应知识卡批注）、轻量级**个人记忆库（`AiMemoryDrawer`）**（覆盖`学习偏好`/`易错盲区`/`记忆口诀`/`考向重点`，内置**基于学习遥测的自动降温静音**）、针对 **KV Prefix Cache** 优化的**拓扑感知双通道混合 RAG**（自动注入多跳先修演进链 + 共享父节点/同层易混兄弟概念）、以及 **7 种内置教学模式**（含**错题变式补题**）与自定义模式管理；API Key 严格隔离在浏览器 `localStorage` / `sessionStorage`，绝不写入 IndexedDB 或导出快照，并支持可选同源 `/api/ai-proxy` 代理。
+- **三标签导出与备份中心 × 精细筛选导出 × 本地文件挂载（`ExportCenterDialog`）**：支持按数据类别精细勾选导出/恢复**模块化 JSON 备份**（严格剔除 API Key）、按**组合筛选条件精细过滤**并生成经凭据脱敏与 Token 估算的 **AI Markdown 学习数据包**（三大内置模板），并新增 Tab 3 **File System Access API 本地文件挂载**，支持写回自动同步与**「仅本地文件」隐私模式**（将数据仅保留在挂载的本地磁盘文件中）。
+- **独立侧栏折叠 × 全键盘工作流 × 三档响应式布局**：左右侧栏支持独立折叠（`[` / `]`），提供覆盖全流程的键盘快捷键（`j`/`k` 上下切卡、`1–5` 熟练度打分、`f` 标旗、`b` 收藏、`n` 批注、`a` 问 AI、`?` 弹出快捷键速查表），并全面适配 **Desktop / Tablet / Mobile 三档响应式布局**（平板端提供紧凑语言切换器与 AI 抽屉 Overlay/Split 切换，保障主阅读列舒适宽度）。
 
 #### 完整教学语法速查表（Schema v1.0）
 
@@ -248,12 +249,12 @@ flowchart LR
 | :--- | :--- |
 | **双语精读与主动回忆** | 四态语言透镜（`纯英` / `英+中` / `双栏` / `仅中文`）、解耦式 **精读 / 考前速记（Cram）**、全局与单卡挖空（`Alt+C`）、**5 级数字熟练度体系（`1–5`分）**（`1分·生疏` &rarr; `5分·精通`，OKLCH 5 步语义色阶，贯穿大纲 TOC / 总控看板 / 先修 DAG / `Cmd+K` 的加权熟练度进度与均分统计，自动无损迁移旧版 3 档进度）、**顶置行内个人批注**（一键在卡片标题正下方即时展开并自动聚焦、真正可展开/收起的双向开关与紧凑已保存预览条、本地 IndexedDB 自动持久化）、`:term` 双语 Hovercard、**零模糊非阻塞可调宽知识溯源抽屉**（`360px`–`72vw/1080px` 拖拽持久化调宽、CSS `@container` 自适应排版、抽屉内 `← 返回上一条` 先修历史回退） |
 | **5 色标旗、组合筛选与收藏夹** | **纯净 5 色 Lightroom 标旗**（红/黄/绿/蓝/紫，键盘 `1–5`，旧版无损迁移）+ **双态组合筛选栏**（`\` 快捷键，支持 5 色旗标、`1–5` 熟练度 `≥/≤/=`、收藏夹、优先级与`有批注`/`有错题`/`待复习FSRS`信号组合及筛选预设，直发范围 FSRS/组卷/AI 串讲）；**多分组自定义收藏夹**（`重点收藏` + 自定义色标分组），在 `我的收藏夹` 一键启动本组抽背与组卷 |
-| **多会话 AI 助教、记忆库与混合 RAG** | 右侧零模糊非阻塞双标签可调宽侧边栏（`原知识溯源 \| AI 助教`），支持 **IndexedDB v4 多会话持久化**、轻量**个人记忆库**（`学习偏好`/`易错盲区`/`记忆口诀`/`考向重点` + **基于学习遥测的自动降温静音**）、**KV 前缀缓存友好的双通道混合 RAG**、以及 **7 种内置教学模式**（含**错题变式补题**）+ 自定义模式；BYOK 支持 **OpenAI 兼容** / **Gemini** / **Anthropic** SSE 流式（`-1` 不限输出、思考参数、`extra_body`），Key 严格隔离在 `localStorage`/`sessionStorage`，附带划词条 **`SelectionAskBar`**、XSS 安全 KaTeX 与可选 `/api/ai-proxy` |
-| **阅读体验与视觉体系** | 顶栏随滚动自动收纳 + 顶部连续阅读进度条（支持一键图钉固定）、**专注阅读模式（Focus Mode）**、**OKLCH 纸墨浅色 / 石板深色**双主题（同步 `<head>` 防闪烁零 FOUC）、**无衬线 / 编辑衬线字体切换**、印刷友好样式表 |
+| **多会话 AI 助教、PDF 批注与拓扑 RAG** | 右侧零模糊非阻塞双标签可调宽侧边栏（`原知识溯源 \| AI 助教`），支持 **IndexedDB v4 多会话持久化**、显式 **`+ 新对话`** 与**跨章串联知识点上下文**、**PDF 式 AI 回答划词批注**、轻量**个人记忆库**（`学习偏好`/`易错盲区`/`记忆口诀`/`考向重点` + **基于学习遥测的自动降温静音**）、**KV 前缀缓存友好的拓扑感知双通道混合 RAG**（多跳先修演进链 + 共享父节点/同层易混兄弟概念）、以及 **7 种内置教学模式**（含**错题变式补题**）+ 自定义模式；BYOK 支持 **OpenAI 兼容** / **Gemini** / **Anthropic** SSE 流式（`-1` 不限输出、思考参数、`extra_body`），Key 严格隔离在 `localStorage`/`sessionStorage`，附带划词条 **`SelectionAskBar`**、XSS 安全 KaTeX 与可选 `/api/ai-proxy` |
+| **阅读体验、全键盘流与三档响应式** | 顶栏随滚动自动收纳 + 顶部连续阅读进度条（支持一键图钉固定）、**左右侧栏独立折叠（`[` / `]`）**、**全键盘学习流**（`j`/`k`、`1–5`、`f`、`b`、`n`、`a`、`?` 速查面板）、**Desktop / Tablet / Mobile 三档响应式布局**（平板紧凑语言切换器 + AI 抽屉 Overlay/Split 切换）、**专注阅读模式（Focus Mode）**、**OKLCH 纸墨浅色 / 石板深色**双主题（同步 `<head>` 防闪烁零 FOUC）、**无衬线 / 编辑衬线字体切换**、印刷友好样式表 |
 | **理工富媒体与看图** | 构建期 `katex@0.19` 数学公式、`shiki` 双主题代码高亮与一键复制、`beautiful-mermaid` 双主题矢量图、本地插图自动 Base64 离线内联、`25%–400%` 游标缩放拖拽、**非阻塞可调分屏「对照放大」**（上下 / 左右 / 全屏） |
 | **模拟考场工作台** | 标准试卷单列全宽流（默认 `layout: above`，兼容旧稿 `side`）、**8 类完整题型**（含多空部分给分与分小问 `composite` 综合大题）、随堂练习 / 全真限时模考、未完成草稿自动保存与一键续答、右键划除干扰项、三档置信度、双语 Rubric 勾选算分、全键盘流（`1–4`/`A–D`、`J/K`、`F`、`?`）、考后多维诊断 |
 | **科学巩固与检索发现** | `ts-fsrs` 间隔重复调度（按章节/薄弱点/卡片类型筛选）、**错题与低置信度薄弱本**、**跨章穿插抽题（Interleaving）**、`Cmd+K` 离线中英分面检索（`MiniSearch` + `Intl.Segmenter`）、带全局缩略图的先修依赖 DAG 图谱与课程总控看板 |
-| **数据持久化、备份与 AI 导出包** | **Dexie IndexedDB v4 + `localStorage`** 双引擎本地持久化（熟练度、批注、5 色标旗、多分组收藏、草稿、FSRS、AI 多会话与个人记忆库）、**双标签导出中心**（**模块化 JSON 备份/恢复**严格剔除 API Key + **AI Markdown 学习数据包**三大模板自动脱敏与 Token 估算），以及 **Chromium File System Access API** 本地文件绑定同步 |
+| **持久化、精细筛选导出与本地文件挂载** | **Dexie IndexedDB v4 + `localStorage`** 双引擎本地持久化（熟练度、批注、5 色标旗、多分组收藏、草稿、FSRS、AI 多会话与个人记忆库）、**三标签导出中心**（**模块化 JSON 备份/恢复**严格剔除 API Key + **组合筛选精细范围 AI Markdown 学习数据包**三大模板自动脱敏与 Token 估算 + **File System Access API 本地文件挂载**写回同步与**「仅本地文件」隐私模式**） |
 | **零外链双模产物** | **Studio** 多课静态工作台（`dist/studio/`）+ **Portable** 零外链离线单文件 HTML（`dist/portable/portable.html`）+ 按**单章（`module:<id>`）**与**单卷（`exam:<id>`）**定向切片导出 |
 | **AI Agent 技能体系** | 随附跨平台 [`lecture-notes-making`](skills/lecture-notes-making/SKILL.md) 与 [`course-exam-making`](skills/course-exam-making/SKILL.md) 技能，零配置自动发现引擎（`--engine-root` &rarr; `SCHOLARKIT_ROOT` &rarr; monorepo 根目录 &rarr; 当前工作目录），内置可选 OCR 桥接脚本（`prepare_lecture.py`）与 Python `unittest` 测试套件 |
 
@@ -379,15 +380,15 @@ ScholarKit-Agent-Notes-Exams/
 │   │   ├── ai/                   # 多会话 AI 助教侧栏、AiMemoryDrawer、AiPromptManagerDialog、划词提问条与配置弹窗
 │   │   ├── exam/                 # 单列全宽考场工作台、自动/Rubric 评分与多维考情诊断
 │   │   ├── retention/            # 课程总控看板、我的收藏夹工作台、ts-fsrs 抽认卡与错题薄弱本
-│   │   ├── shell/                # AppShell、ExportCenterDialog（模块化 JSON + AI 学习包）、Cmd+K 与双标签 ContextDrawer
+│   │   ├── shell/                # AppShell（三档响应式 + [/] 侧栏折叠）、三标签 ExportCenterDialog、ShortcutHelpDialog、Cmd+K 与 ContextDrawer
 │   │   ├── study/                # 知识卡、5 色 FlagPickerPopover、Lightroom 组合筛选栏 ConceptFilterBar、对照放大与 DAG
 │   │   └── ui/                   # Radix / shadcn 无障碍交互原语
-│   ├── engine/                   # Dexie v4 + localStorage 持久化、FSRS、检索、混合 AI RAG/记忆/模式/多会话、导出与同步
+│   ├── engine/                   # Dexie v4 + localStorage、本地文件挂载、FSRS、检索、拓扑感知 AI RAG/记忆/多会话与精细筛选导出
 │   ├── hooks/                    # 共享交互 Hooks（useAnchoredPopover）
-│   ├── lib/                      # 5 级熟练度色阶、5 色 Lightroom 标旗与组合筛选引擎
+│   ├── lib/                      # 5 级熟练度色阶、5 色标旗、组合筛选、概念拓扑（concept-topology）与全键盘快捷键引擎
 │   ├── entries/                  # Studio 与 Portable 双模构建入口
 │   └── styles/                   # Tailwind v4 OKLCH 纸墨/石板与 5 色标旗令牌、双字体栈与打印样式
-├── tests/                        # v2 核心单元测试（5 色标旗、组合筛选、记忆自动降温、混合 RAG 与 AI 导出包）
+├── tests/                        # 核心单元测试套件（`v2-core.test.ts` 与 `v3-core.test.ts`：拓扑 RAG、快捷键、本地挂载与精细筛选导出）
 └── skills/
     ├── lecture-notes-making/     # 双语课程讲义 AI 技能、course_tools.py、prepare_lecture.py 与测试
     └── course-exam-making/       # 大学模拟考试 AI 技能、exam_tools.py 与测试

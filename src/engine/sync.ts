@@ -8,6 +8,11 @@ import {
   type ProgressImportSnapshot,
   type ProgressSectionKey,
 } from './db';
+import {
+  getLiveCombinedSnapshot,
+  getLocalMountStatus,
+  writeSnapshotToMountedFile,
+} from './local-file-mount';
 
 interface FileHandleLike {
   name: string;
@@ -19,6 +24,8 @@ export interface ModularExportOptions {
   sections?: ProgressSectionKey[];
   stripReasoning?: boolean;
   courseId?: string;
+  conceptIdsFilter?: string[];
+  filterDescription?: string;
   mode?: 'bind' | 'download';
   fileName?: string;
 }
@@ -41,12 +48,16 @@ export const PROGRESS_SECTION_LABELS: Record<ProgressSectionKey, string> = {
 };
 
 let boundFileHandle: FileHandleLike | null = null;
+let legacyBoundSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let legacyBoundSyncResolvers: Array<(ok: boolean) => void> = [];
 
 export function supportsFileSystemAccess(): boolean {
   return typeof window !== 'undefined' && 'showSaveFilePicker' in window;
 }
 
 export function getBoundFileName(): string | null {
+  const mount = getLocalMountStatus();
+  if (mount.mounted && mount.fileName) return mount.fileName;
   return boundFileHandle?.name ?? null;
 }
 
@@ -72,6 +83,8 @@ export async function buildModularSnapshotPayload(
     sections: requested,
     courseId: options?.courseId,
     stripReasoning: options?.stripReasoning,
+    conceptIdsFilter: options?.conceptIdsFilter,
+    filterDescription: options?.filterDescription,
   });
 
   const payloadObj: ProgressImportSnapshot = {
@@ -79,6 +92,10 @@ export async function buildModularSnapshotPayload(
     exportedAt: snapshot.exportedAt,
     includedSections: requested,
     ...(snapshot.exportedCourseId ? { exportedCourseId: snapshot.exportedCourseId } : {}),
+    ...(snapshot.conceptIdsFilter !== undefined
+      ? { conceptIdsFilter: snapshot.conceptIdsFilter }
+      : {}),
+    ...(snapshot.filterDescription ? { filterDescription: snapshot.filterDescription } : {}),
   };
 
   const hasMastery = sectionSet.has('mastery_notes');
@@ -89,7 +106,7 @@ export async function buildModularSnapshotPayload(
     payloadObj.readingPositions = snapshot.readingPositions ?? [];
     payloadObj.collections = snapshot.collections ?? [];
   } else if (hasMastery) {
-    // Strip flagColor/flagged from mastery-only slice so flag fields stay minimal
+    // Strip flagColor/flagged from mastery-only slice while preserving annotations
     payloadObj.conceptProgress = snapshot.conceptProgress.map(
       (rec): ConceptProgressRecord => ({
         key: rec.key,
@@ -97,6 +114,9 @@ export async function buildModularSnapshotPayload(
         conceptId: rec.conceptId,
         status: rec.status,
         note: rec.note,
+        ...(rec.annotations && rec.annotations.length > 0
+          ? { annotations: rec.annotations }
+          : {}),
         updatedAt: rec.updatedAt,
       }),
     );
@@ -240,20 +260,56 @@ export async function exportModularProgressJson(
 }
 
 /**
- * Auto-syncs strictly Tier-1 core + memories + presets in compact JSON to the bound file.
- * Never writes Tier-2 `aiThreads`.
+ * Auto-syncs to the persistent mounted local file (if granted) as well as the legacy
+ * session `boundFileHandle`, using 400ms debouncing to prevent disk thrashing.
  */
 export async function syncToBoundFile(): Promise<boolean> {
-  if (!boundFileHandle) return false;
-  try {
-    const snapshot = await loadAllProgress({ includeAiThreads: false });
-    const writable = await boundFileHandle.createWritable();
-    await writable.write(JSON.stringify(snapshot));
-    await writable.close();
-    return true;
-  } catch {
-    return false;
+  const mountStatus = getLocalMountStatus();
+  const tasks: Array<Promise<boolean>> = [];
+
+  if (mountStatus.mounted && mountStatus.permissionState === 'granted') {
+    tasks.push(
+      getLiveCombinedSnapshot()
+        .then((snapshot) => writeSnapshotToMountedFile(snapshot))
+        .catch(() => false),
+    );
   }
+
+  if (boundFileHandle) {
+    tasks.push(
+      new Promise<boolean>((resolve) => {
+        legacyBoundSyncResolvers.push(resolve);
+        if (legacyBoundSyncTimer !== null) {
+          clearTimeout(legacyBoundSyncTimer);
+        }
+        legacyBoundSyncTimer = setTimeout(() => {
+          legacyBoundSyncTimer = null;
+          const resolvers = legacyBoundSyncResolvers;
+          legacyBoundSyncResolvers = [];
+          const handle = boundFileHandle;
+          if (!handle) {
+            for (const r of resolvers) r(false);
+            return;
+          }
+          void loadAllProgress({ includeAiThreads: false })
+            .then(async (snapshot) => {
+              const writable = await handle.createWritable();
+              await writable.write(JSON.stringify(snapshot));
+              await writable.close();
+              return true;
+            })
+            .catch(() => false)
+            .then((ok) => {
+              for (const r of resolvers) r(ok);
+            });
+        }, 400);
+      }),
+    );
+  }
+
+  if (tasks.length === 0) return false;
+  const results = await Promise.all(tasks);
+  return results.some(Boolean);
 }
 
 export function parseAndValidateProgressSnapshot(

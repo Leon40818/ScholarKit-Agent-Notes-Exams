@@ -6,27 +6,41 @@ import {
   BookMarked,
   Check,
   ChevronDown,
+  Edit3,
   Eye,
   EyeOff,
   Flag,
   FolderPlus,
+  History,
   Link2,
   MessageSquarePlus,
   MessageSquareText,
+  Pin,
   Plus,
+  Quote,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import type { CompiledConceptBlock, LanguageMode, MasteryStatus } from '@schema/index';
-import type { CollectionAccent } from '@/engine/db';
+import type { CollectionAccent, ConceptAnnotationRecord } from '@/engine/db';
 import { getDefaultCollectionId, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { FLAG_META } from '@/lib/flags';
 import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { FlagPickerPopover } from './FlagPickerPopover';
 import { BilingualContent } from './BilingualContent';
 import { cn } from '@/lib/utils';
+
+function formatAnnotationTimestamp(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 const COLLECTION_DOT_CLASS: Record<CollectionAccent, string> = {
   primary: 'bg-primary',
@@ -60,8 +74,13 @@ export function KnowledgeCard({
     languageMode,
     getConceptStatus,
     getConceptNote,
+    getConceptAnnotations,
     setConceptMastery,
     setConceptNote,
+    updateConceptAnnotation,
+    deleteConceptAnnotation,
+    activeConceptId,
+    setActiveConceptId,
     getConceptFlag,
     setConceptFlag,
     lastUsedFlagColor,
@@ -77,11 +96,16 @@ export function KnowledgeCard({
     activeCourse,
     route,
     navigate,
+    showToast,
   } = useStudy();
 
   const [localLang, setLocalLang] = useState<LanguageMode | null>(null);
   const [localClozeOverride, setLocalClozeOverride] = useState<boolean | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
+  const [annQuoteDraft, setAnnQuoteDraft] = useState('');
+  const [annQuestionDraft, setAnnQuestionDraft] = useState('');
+  const [annAnswerDraft, setAnnAnswerDraft] = useState('');
   const [localRevealSig, setLocalRevealSig] = useState(0);
   const [localHideSig, setLocalHideSig] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -110,7 +134,42 @@ export function KnowledgeCard({
   useEffect(() => {
     setPickerOpen(false);
     setFlagPickerOpen(false);
+    setEditingAnnId(null);
   }, [activeCourse.meta.id]);
+
+  // Respond to deterministic ModuleView keyboard workflow events (`f` / `n` / `a`)
+  useEffect(() => {
+    if (inDrawer) return;
+    const onCardAction = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          conceptId?: string;
+          action?: 'flag' | 'note' | 'ask';
+        }>
+      ).detail;
+      if (!detail || detail.conceptId !== concept.id) return;
+
+      if (detail.action === 'flag') {
+        setPickerOpen(false);
+        setFlagPickerOpen((v) => !v);
+      } else if (detail.action === 'note') {
+        setNoteOpen(true);
+        window.requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (!el) return;
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        });
+      } else if (detail.action === 'ask') {
+        openAiTutor({ conceptId: concept.id, sourceLabel: concept.titleZh });
+      }
+    };
+    window.addEventListener('scholarkit:concept-card-action', onCardAction);
+    return () => {
+      window.removeEventListener('scholarkit:concept-card-action', onCardAction);
+    };
+  }, [inDrawer, concept.id, concept.titleZh, openAiTutor]);
 
   // Focus textarea at end of text immediately when opening the inline personal note editor
   useEffect(() => {
@@ -130,6 +189,10 @@ export function KnowledgeCard({
   const status = getConceptStatus(concept.id);
   const note = getConceptNote(concept.id);
   const hasNote = Boolean(note.trim());
+  const annotations = getConceptAnnotations(concept.id);
+  const annotationCount = annotations.length;
+  const hasAnyPersonalNote = hasNote || annotationCount > 0;
+  const isActiveConcept = !inDrawer && activeConceptId === concept.id;
   const flagColor = getConceptFlag(concept.id);
   const flagMeta = flagColor ? FLAG_META[flagColor] : null;
   const flagged = flagColor !== null;
@@ -141,6 +204,42 @@ export function KnowledgeCard({
   const prio = PRIORITY_META[concept.priority];
   const contextRec = activeCourse.concepts[concept.id];
   const noteInputId = `concept-note-${inDrawer ? 'drawer-' : ''}${concept.id}`;
+
+  const beginEditAnnotation = (ann: ConceptAnnotationRecord) => {
+    setEditingAnnId(ann.id);
+    setAnnQuoteDraft(ann.quote ?? '');
+    setAnnQuestionDraft(ann.question ?? '');
+    setAnnAnswerDraft(ann.answerExcerpt);
+  };
+
+  const handleSaveEditedAnnotation = async (e: React.FormEvent, annId: string) => {
+    e.preventDefault();
+    const cleanedAnswer = annAnswerDraft.trim();
+    if (!cleanedAnswer) return;
+    await updateConceptAnnotation(concept.id, annId, {
+      quote: annQuoteDraft.trim() || undefined,
+      question: annQuestionDraft.trim() || undefined,
+      answerExcerpt: cleanedAnswer,
+    });
+    setEditingAnnId(null);
+    showToast('已更新 AI 问答批注');
+  };
+
+  const handleDeleteAnnotation = async (annId: string) => {
+    await deleteConceptAnnotation(concept.id, annId);
+    if (editingAnnId === annId) setEditingAnnId(null);
+    showToast('已删除 AI 问答批注');
+  };
+
+  const handleOpenSourceThread = (threadId: string) => {
+    (window as unknown as { __skPendingAiThreadId?: string }).__skPendingAiThreadId = threadId;
+    openAiTutor();
+    window.dispatchEvent(
+      new CustomEvent('scholarkit:open-ai-thread', {
+        detail: { threadId },
+      }),
+    );
+  };
 
   const handleToggleMastery = (target: AssessedMasteryStatus) => {
     const next: MasteryStatus = status === target ? 'unassessed' : target;
@@ -164,7 +263,8 @@ export function KnowledgeCard({
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
-      route.view === 'exam'
+      route.view === 'exam' ||
+      (!inDrawer && route.view === 'module')
     ) {
       return;
     }
@@ -175,7 +275,8 @@ export function KnowledgeCard({
       (target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' ||
-        target.isContentEditable)
+        target.isContentEditable ||
+        Boolean(target.closest('[data-sk-popover="true"]')))
     ) {
       return;
     }
@@ -204,11 +305,19 @@ export function KnowledgeCard({
     <article
       id={inDrawer ? undefined : `concept-${concept.id}`}
       data-concept-id={concept.id}
+      data-active-concept={isActiveConcept ? 'true' : undefined}
       tabIndex={-1}
+      onPointerDown={() => {
+        if (!inDrawer) setActiveConceptId(concept.id);
+      }}
+      onFocus={() => {
+        if (!inDrawer) setActiveConceptId(concept.id);
+      }}
       onKeyDown={handleCardKeyDown}
       className={cn(
-        '@container group rounded-xl border border-border border-l-[3.5px] bg-surface transition-colors focus:outline-none',
+        '@container group rounded-xl border border-border border-l-[3.5px] bg-surface transition-all focus:outline-none',
         prio.borderClass,
+        isActiveConcept && 'ring-2 ring-primary/40 border-primary/45',
         compact || inDrawer ? 'p-4' : 'p-5',
       )}
     >
@@ -374,24 +483,32 @@ export function KnowledgeCard({
             className={cn(
               'relative h-7 w-7 shrink-0',
               noteOpen && 'ring-1 ring-primary/40',
-              !noteOpen && hasNote && 'text-primary',
+              !noteOpen && hasAnyPersonalNote && 'text-primary',
             )}
             onClick={() => setNoteOpen((v) => !v)}
             title={
               noteOpen
                 ? '收起个人批注'
-                : hasNote
-                  ? '展开编辑个人批注'
+                : hasAnyPersonalNote
+                  ? annotationCount > 0
+                    ? `展开查看个人批注（含 ${annotationCount} 条 AI 问答批注）`
+                    : '展开编辑个人批注'
                   : '添加个人批注'
             }
-            aria-label={noteOpen ? '收起个人批注' : hasNote ? '编辑个人批注' : '添加个人批注'}
+            aria-label={
+              noteOpen
+                ? '收起个人批注'
+                : hasAnyPersonalNote
+                  ? '编辑个人批注'
+                  : '添加个人批注'
+            }
           >
-            {hasNote ? (
+            {hasAnyPersonalNote ? (
               <MessageSquareText className="h-3.5 w-3.5" />
             ) : (
               <MessageSquarePlus className="h-3.5 w-3.5" />
             )}
-            {hasNote && (
+            {hasAnyPersonalNote && (
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary"
@@ -710,70 +827,252 @@ export function KnowledgeCard({
         </div>
       </div>
 
-      {/* Top-Anchored Inline Personal Note Editor / Compact Summary */}
+      {/* Top-Anchored Inline Personal Note Editor + PDF-Style AI Q&A Annotations */}
       {noteOpen && (
         <div
           data-testid="concept-note-editor"
-          className="no-print mt-3 rounded-lg border border-primary/25 bg-primary-soft/20 p-3 space-y-2"
+          className="no-print mt-3 rounded-lg border border-primary/25 bg-primary-soft/20 p-3 space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor={noteInputId}
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-primary"
-            >
-              <MessageSquareText className="h-3.5 w-3.5 shrink-0" />
-              个人学习批注（自动本地保存）
-            </label>
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className="font-mono text-muted-foreground tabular-nums">
-                {note.length} 字
-              </span>
-              {note.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor={noteInputId}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-primary"
+              >
+                <MessageSquareText className="h-3.5 w-3.5 shrink-0" />
+                <span>个人学习批注（自动本地保存）</span>
+                {annotationCount > 0 && (
+                  <span className="rounded-full border border-primary/30 bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-primary tabular-nums">
+                    {annotationCount} 条 AI 问答批注
+                  </span>
+                )}
+              </label>
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {note.length} 字
+                </span>
+                {note.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void setConceptNote(concept.id, '')}
+                    className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft hover:text-sem-core transition-colors cursor-pointer"
+                  >
+                    清空手写
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => void setConceptNote(concept.id, '')}
-                  className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft hover:text-sem-core transition-colors cursor-pointer"
+                  onClick={() => {
+                    setEditingAnnId(null);
+                    setNoteOpen(false);
+                  }}
+                  className="rounded border border-border bg-surface px-2 py-0.5 font-medium text-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
                 >
-                  清空
+                  收起
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setNoteOpen(false)}
-                className="rounded border border-border bg-surface px-2 py-0.5 font-medium text-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
-              >
-                收起
-              </button>
+              </div>
             </div>
+            <textarea
+              ref={textareaRef}
+              id={noteInputId}
+              value={note}
+              onChange={(e) => void setConceptNote(concept.id, e.target.value)}
+              rows={3}
+              placeholder="记录自己的口诀、疑问、作业踩坑或老师课堂补充..."
+              className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            />
           </div>
-          <textarea
-            ref={textareaRef}
-            id={noteInputId}
-            value={note}
-            onChange={(e) => void setConceptNote(concept.id, e.target.value)}
-            rows={3}
-            placeholder="记录自己的口诀、疑问、作业踩坑或老师课堂补充..."
-            className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-          />
+
+          {annotationCount > 0 && (
+            <div className="space-y-2 border-t border-primary/20 pt-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-foreground/90">
+                <span className="inline-flex items-center gap-1.5">
+                  <Pin className="h-3 w-3 shrink-0 text-primary" />
+                  PDF 式 AI 问答批注 ({annotationCount})
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {annotations.map((ann) => {
+                  const isEditing = editingAnnId === ann.id;
+                  return (
+                    <div
+                      key={ann.id}
+                      data-testid="concept-pdf-annotation"
+                      data-annotation-id={ann.id}
+                      className="rounded-lg border border-border bg-surface p-2.5 text-xs shadow-2xs space-y-2"
+                    >
+                      {isEditing ? (
+                        <form
+                          onSubmit={(e) => void handleSaveEditedAnnotation(e, ann.id)}
+                          className="space-y-2"
+                        >
+                          <div className="space-y-1">
+                            <label className="text-[10.5px] font-medium text-muted-foreground">
+                              摘录原文（可选）
+                            </label>
+                            <input
+                              type="text"
+                              value={annQuoteDraft}
+                              onChange={(e) => setAnnQuoteDraft(e.target.value)}
+                              placeholder="原笔记中划选的句子或定义..."
+                              className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10.5px] font-medium text-muted-foreground">
+                              原提问 Q（可选）
+                            </label>
+                            <input
+                              type="text"
+                              value={annQuestionDraft}
+                              onChange={(e) => setAnnQuestionDraft(e.target.value)}
+                              placeholder="当时向 AI 助教提出的问题..."
+                              className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10.5px] font-medium text-muted-foreground">
+                              AI 解答摘录 A（支持 Markdown / $LaTeX$）
+                            </label>
+                            <textarea
+                              rows={3}
+                              required
+                              value={annAnswerDraft}
+                              onChange={(e) => setAnnAnswerDraft(e.target.value)}
+                              className="w-full resize-y rounded border border-border bg-surface-subtle/50 px-2 py-1.5 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => setEditingAnnId(null)}
+                              className="h-6 px-2 text-[11px]"
+                            >
+                              取消
+                            </Button>
+                            <Button
+                              type="submit"
+                              size="xs"
+                              disabled={!annAnswerDraft.trim()}
+                              className="h-6 px-2.5 text-[11px]"
+                            >
+                              <Check className="h-3 w-3" />
+                              保存修改
+                            </Button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          {ann.quote && (
+                            <blockquote className="flex items-start gap-1.5 rounded-r-md border-l-2 border-sem-warn/75 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11.5px] leading-snug text-foreground/90">
+                              <Quote className="mt-0.5 h-3 w-3 shrink-0 text-sem-warn" />
+                              <span className="min-w-0 break-words">
+                                摘录原文：“{ann.quote}”
+                              </span>
+                            </blockquote>
+                          )}
+
+                          {ann.question && (
+                            <div className="flex items-baseline gap-1.5 text-[11.5px] leading-snug">
+                              <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                                Q:
+                              </span>
+                              <span className="min-w-0 font-medium text-foreground break-words">
+                                {ann.question}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="flex items-start gap-1.5">
+                            <span className="mt-0.5 shrink-0 rounded bg-sem-ok-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sem-ok">
+                              A:
+                            </span>
+                            <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-0.5">
+                              <AiMarkdown
+                                content={ann.answerExcerpt}
+                                className="text-xs leading-relaxed space-y-1.5"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5 text-[10.5px] text-muted-foreground">
+                            <span className="font-mono tabular-nums">
+                              {formatAnnotationTimestamp(ann.createdAt)}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {ann.sourceThreadId && (
+                                <button
+                                  type="button"
+                                  data-testid="annotation-open-thread-btn"
+                                  onClick={() => handleOpenSourceThread(ann.sourceThreadId!)}
+                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-primary hover:bg-primary-soft/60 transition-colors cursor-pointer"
+                                  title="切换 AI 助教至该条批注对应的原对话"
+                                >
+                                  <History className="h-3 w-3 shrink-0" />
+                                  回看原对话
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-testid="annotation-edit-btn"
+                                onClick={() => beginEditAnnotation(ann)}
+                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="h-3 w-3 shrink-0" />
+                                编辑
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="annotation-delete-btn"
+                                onClick={() => void handleDeleteAnnotation(ann.id)}
+                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3 shrink-0" />
+                                删除
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {!noteOpen && hasNote && (
+      {!noteOpen && hasAnyPersonalNote && (
         <button
           type="button"
           data-testid="concept-note-preview"
           onClick={() => setNoteOpen(true)}
-          title="点击展开编辑个人批注"
+          title="点击展开查看与编辑个人批注及 AI 问答批注"
           className="mt-3 flex w-full items-start justify-between gap-2.5 rounded-lg border border-primary/20 bg-primary-soft/15 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary-soft/25 cursor-pointer"
         >
           <span className="flex min-w-0 flex-1 items-start gap-2">
             <MessageSquareText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-            <span className="min-w-0 flex-1 whitespace-pre-wrap text-xs leading-relaxed text-foreground/90 line-clamp-2">
-              {note.trim()}
+            <span className="min-w-0 flex-1 space-y-0.5">
+              {annotationCount > 0 && (
+                <span className="block text-[11px] font-medium text-primary">
+                  个人批注 · {annotationCount} 条 AI 问答批注
+                </span>
+              )}
+              <span className="block whitespace-pre-wrap text-xs leading-relaxed text-foreground/90 line-clamp-2">
+                {hasNote
+                  ? note.trim()
+                  : annotations[annotations.length - 1]?.question
+                    ? `Q: ${annotations[annotations.length - 1].question} — ${annotations[annotations.length - 1].answerExcerpt}`
+                    : annotations[annotations.length - 1]?.answerExcerpt}
+              </span>
             </span>
           </span>
           <span className="no-print shrink-0 text-[11px] font-medium text-primary">
-            编辑
+            {annotationCount > 0 ? '展开' : '编辑'}
           </span>
         </button>
       )}

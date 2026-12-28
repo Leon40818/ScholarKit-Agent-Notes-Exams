@@ -6,15 +6,29 @@ interface FloatingSelectionState {
   text: string;
   left: number;
   top: number;
+  placement: 'above' | 'below';
+  isCoarse: boolean;
   conceptId?: string;
   examId?: string;
   questionId?: string;
   sourceLabel?: string;
 }
 
-const BAR_ESTIMATED_WIDTH = 336;
-const BAR_ESTIMATED_HEIGHT = 38;
-const VIEWPORT_MARGIN = 12;
+const BAR_ESTIMATED_WIDTH = 348;
+const BAR_ESTIMATED_HEIGHT = 44;
+const VIEWPORT_MARGIN = 10;
+const COARSE_BELOW_OFFSET = 22;
+const FINE_OFFSET = 10;
+
+function detectCoarsePointer(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.matchMedia?.('(pointer: coarse)').matches) return true;
+  } catch {
+    // ignore matchMedia failures
+  }
+  return (navigator.maxTouchPoints ?? 0) > 0 && window.innerWidth < 1280;
+}
 
 function getElementFromNode(node: Node | null): HTMLElement | null {
   if (!node) return null;
@@ -35,16 +49,29 @@ function isIgnoredSelectionTarget(el: HTMLElement | null): boolean {
 }
 
 export function SelectionAskBar() {
-  const { activeCourse, drawerOpen, effectiveDrawerWidth, openAiTutor } = useStudy();
+  const {
+    activeCourse,
+    drawerOpen,
+    effectiveDrawerWidth,
+    shouldPushMainForDrawer,
+    viewportTier,
+    openAiTutor,
+  } = useStudy();
   const [selectionState, setSelectionState] = useState<FloatingSelectionState | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<number | null>(null);
+  const touchEvalTimerRef = useRef<number | null>(null);
   const isPointerSelectingRef = useRef(false);
+  const lastInputTouchRef = useRef(false);
 
   const dismiss = useCallback(() => {
     if (debounceRef.current !== null) {
       window.clearTimeout(debounceRef.current);
       debounceRef.current = null;
+    }
+    if (touchEvalTimerRef.current !== null) {
+      window.clearTimeout(touchEvalTimerRef.current);
+      touchEvalTimerRef.current = null;
     }
     setSelectionState(null);
   }, []);
@@ -137,51 +164,102 @@ export function SelectionAskBar() {
       sourceLabel = questionId.toUpperCase();
     }
 
-    const barWidth = barRef.current?.offsetWidth || BAR_ESTIMATED_WIDTH;
+    const isCoarse = detectCoarsePointer() || lastInputTouchRef.current;
+    const maxAvailWidth = Math.max(240, window.innerWidth - VIEWPORT_MARGIN * 2);
+    const barWidth = Math.min(
+      maxAvailWidth,
+      barRef.current?.offsetWidth || BAR_ESTIMATED_WIDTH,
+    );
     const barHeight = barRef.current?.offsetHeight || BAR_ESTIMATED_HEIGHT;
-    const rightLimit =
-      drawerOpen && window.innerWidth >= 1024
-        ? window.innerWidth - effectiveDrawerWidth
-        : window.innerWidth;
+    const rightLimit = shouldPushMainForDrawer
+      ? window.innerWidth - effectiveDrawerWidth
+      : window.innerWidth;
 
     const idealLeft = rect.left + rect.width / 2 - barWidth / 2;
     const maxLeft = Math.max(VIEWPORT_MARGIN, rightLimit - barWidth - VIEWPORT_MARGIN);
     const left = Math.min(maxLeft, Math.max(VIEWPORT_MARGIN, Math.round(idealLeft)));
 
-    // Position cleanly above selection; flip below if near top edge / header
-    const preferTop = rect.top - barHeight - 10;
-    const rawTop = preferTop < 62 ? rect.bottom + 10 : preferTop;
-    const maxTop = Math.max(VIEWPORT_MARGIN, window.innerHeight - barHeight - VIEWPORT_MARGIN);
+    // Bottom boundary respects mobile bottom sheet if open
+    const bottomReserve =
+      drawerOpen && viewportTier === 'mobile'
+        ? Math.round(window.innerHeight * 0.58) + VIEWPORT_MARGIN
+        : VIEWPORT_MARGIN;
+    const maxTop = Math.max(
+      VIEWPORT_MARGIN,
+      window.innerHeight - barHeight - bottomReserve,
+    );
+
+    let rawTop: number;
+    let placement: 'above' | 'below';
+    if (isCoarse) {
+      // On touch/iPad/Mobile, place BELOW selection with generous vertical clearance
+      // so the iOS/iPadOS native Copy/Lookup callout bar (above selection) never overlaps!
+      const preferBelow = rect.bottom + COARSE_BELOW_OFFSET;
+      if (preferBelow <= maxTop) {
+        rawTop = preferBelow;
+        placement = 'below';
+      } else {
+        rawTop = rect.top - barHeight - COARSE_BELOW_OFFSET;
+        placement = 'above';
+      }
+    } else {
+      // Desktop fine pointer: place cleanly above selection; flip below if near top edge / header
+      const preferAbove = rect.top - barHeight - FINE_OFFSET;
+      if (preferAbove < 62) {
+        rawTop = rect.bottom + FINE_OFFSET;
+        placement = 'below';
+      } else {
+        rawTop = preferAbove;
+        placement = 'above';
+      }
+    }
+
     const top = Math.min(maxTop, Math.max(VIEWPORT_MARGIN, Math.round(rawTop)));
 
     setSelectionState({
       text: rawText.slice(0, 800),
       left,
       top,
+      placement,
+      isCoarse,
       conceptId,
       examId,
       questionId,
       sourceLabel,
     });
-  }, [activeCourse.concepts, drawerOpen, effectiveDrawerWidth]);
+  }, [
+    activeCourse.concepts,
+    drawerOpen,
+    effectiveDrawerWidth,
+    shouldPushMainForDrawer,
+    viewportTier,
+  ]);
 
   useEffect(() => {
     const scheduleEvaluate = () => {
-      // Never pop up while the user is actively dragging a pointer selection
+      // Never pop up while the user is actively dragging a desktop mouse selection
       if (isPointerSelectingRef.current) return;
       if (debounceRef.current !== null) {
         window.clearTimeout(debounceRef.current);
       }
+      const delay = detectCoarsePointer() || lastInputTouchRef.current ? 130 : 65;
       debounceRef.current = window.setTimeout(() => {
         debounceRef.current = null;
         if (!isPointerSelectingRef.current) {
           evaluateSelection();
         }
-      }, 65);
+      }, delay);
     };
 
     const onPointerDown = (e: PointerEvent) => {
       if (barRef.current?.contains(e.target as Node)) return;
+      const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+      lastInputTouchRef.current = isTouch;
+      if (isTouch) {
+        // Do not prematurely wipe selection state while user adjusts iOS/iPadOS selection handles;
+        // selectionchange / touchend will smoothly update or clear when selection collapses.
+        return;
+      }
       isPointerSelectingRef.current = true;
       dismiss();
     };
@@ -195,6 +273,25 @@ export function SelectionAskBar() {
       }
     };
 
+    const onTouchStart = (e: TouchEvent) => {
+      if (barRef.current?.contains(e.target as Node)) return;
+      lastInputTouchRef.current = true;
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (barRef.current?.contains(e.target as Node)) return;
+      lastInputTouchRef.current = true;
+      isPointerSelectingRef.current = false;
+      if (touchEvalTimerRef.current !== null) {
+        window.clearTimeout(touchEvalTimerRef.current);
+      }
+      // Give iOS/Android selection handles a brief frame to settle before measuring rect
+      touchEvalTimerRef.current = window.setTimeout(() => {
+        touchEvalTimerRef.current = null;
+        evaluateSelection();
+      }, 120);
+    };
+
     const onPointerCancelOrBlur = () => {
       isPointerSelectingRef.current = false;
     };
@@ -206,11 +303,20 @@ export function SelectionAskBar() {
       }
     };
 
-    const onScrollOrResize = () => dismiss();
+    const onScrollOrResize = () => {
+      if (lastInputTouchRef.current || detectCoarsePointer()) {
+        // On touch devices, small rubber-band scrolls happen during selection; re-evaluate instead of vanishing
+        scheduleEvaluate();
+        return;
+      }
+      dismiss();
+    };
 
     document.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerFinish);
     document.addEventListener('mouseup', onPointerFinish);
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('pointercancel', onPointerCancelOrBlur);
     window.addEventListener('blur', onPointerCancelOrBlur);
     document.addEventListener('keyup', onKeyUp);
@@ -222,9 +328,14 @@ export function SelectionAskBar() {
       if (debounceRef.current !== null) {
         window.clearTimeout(debounceRef.current);
       }
+      if (touchEvalTimerRef.current !== null) {
+        window.clearTimeout(touchEvalTimerRef.current);
+      }
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerFinish);
       document.removeEventListener('mouseup', onPointerFinish);
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('pointercancel', onPointerCancelOrBlur);
       window.removeEventListener('blur', onPointerCancelOrBlur);
       document.removeEventListener('keyup', onKeyUp);
@@ -276,18 +387,23 @@ export function SelectionAskBar() {
       role="toolbar"
       aria-label="划词快捷向 AI 助教提问"
       data-testid="selection-ask-bar"
+      data-placement={selectionState.placement}
+      data-coarse-pointer={selectionState.isCoarse ? 'true' : 'false'}
       style={{ left: selectionState.left, top: selectionState.top }}
       onMouseDown={(e) => {
-        // Prevent losing selection before click handler fires
+        // Prevent losing selection before click handler fires on desktop
         e.preventDefault();
       }}
-      className="no-print fixed z-50 inline-flex items-center gap-0.5 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md dark:bg-surface-subtle/98 dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+      }}
+      className="no-print fixed z-50 inline-flex max-w-[calc(100vw-20px)] flex-wrap items-center gap-1 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md touch-manipulation dark:bg-surface-subtle/98 dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
     >
       <button
         type="button"
         data-testid="selection-ask-ai"
         onClick={() => triggerAction(undefined, false, undefined)}
-        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-92 transition-opacity cursor-pointer whitespace-nowrap"
+        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:opacity-92 transition-opacity cursor-pointer whitespace-nowrap"
       >
         <Sparkles className="h-3.5 w-3.5 shrink-0" />
         问 AI
@@ -303,7 +419,7 @@ export function SelectionAskBar() {
             'feynman_intuition',
           )
         }
-        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
         <BookOpen className="h-3 w-3 shrink-0" />
         通俗解释
@@ -319,7 +435,7 @@ export function SelectionAskBar() {
             'exam_trap',
           )
         }
-        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
         <Scale className="h-3 w-3 shrink-0" />
         易错对比
@@ -335,7 +451,7 @@ export function SelectionAskBar() {
             'cram_quiz',
           )
         }
-        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
         <HelpCircle className="h-3 w-3 shrink-0" />
         出 1 道题
