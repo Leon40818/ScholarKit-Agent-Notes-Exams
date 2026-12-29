@@ -1,4 +1,7 @@
-import type { AiMessageRecord } from '@/engine/db';
+import type { AiMessageRecord, AiQuotedExcerpt } from '@/engine/db';
+
+export const MAX_PENDING_QUOTES = 6;
+const MAX_PENDING_QUOTE_CHARS = 1800;
 
 export interface AiQaOutlineItem {
   turnIndex: number; // 1-based Q&A index (Q1, Q2, ...)
@@ -15,11 +18,18 @@ export interface AiQaOutlineItem {
   createdAt: string;
 }
 
+export type AiThreadSearchMatchField =
+  | 'question'
+  | 'content'
+  | 'reasoning'
+  | 'context'
+  | 'quote';
+
 export interface AiThreadSearchMatch {
   messageId: string;
   role: 'user' | 'assistant';
   turnIndex: number; // matching Q# index (0 if orphan)
-  matchedIn: Array<'question' | 'content' | 'reasoning' | 'context'>;
+  matchedIn: AiThreadSearchMatchField[];
   snippet: string; // concise ~90-char excerpt centered around first match
   matchCount: number;
 }
@@ -256,18 +266,26 @@ export function searchAiThreadMessages(
     const contextText = msg.contextLabel ?? '';
     const contentText = msg.content ?? '';
     const reasoningText = msg.role === 'assistant' ? (msg.reasoning ?? '') : '';
+    const quoteExcerpts = (msg.quotedExcerpts ?? [])
+      .map((q) => q.excerpt.trim())
+      .filter((text) => text.length > 0);
+    const quoteText = quoteExcerpts.join('\n');
 
     const combinedLower =
       msg.role === 'user'
-        ? `${contentText}\n${contextText}`.toLowerCase()
-        : `${contentText}\n${reasoningText}\n${contextText}`.toLowerCase();
+        ? `${contentText}\n${quoteText}\n${contextText}`.toLowerCase()
+        : `${contentText}\n${reasoningText}\n${quoteText}\n${contextText}`.toLowerCase();
 
     // Every query token must appear somewhere in this message's searchable fields
     const allTokensPresent = lowerTokens.every((tok) => combinedLower.includes(tok));
     if (!allTokensPresent) continue;
 
-    const matchedIn: Array<'question' | 'content' | 'reasoning' | 'context'> = [];
+    const matchedIn: AiThreadSearchMatchField[] = [];
     let matchCount = 0;
+    const bestQuoteExcerpt =
+      quoteExcerpts.find((excerpt) =>
+        lowerTokens.some((tok) => excerpt.toLowerCase().includes(tok)),
+      ) ?? quoteText;
 
     if (msg.role === 'user') {
       const qHits = countTokenOccurrences(contentText, lowerTokens);
@@ -275,12 +293,18 @@ export function searchAiThreadMessages(
         matchedIn.push('question');
         matchCount += qHits;
       }
+      const quoteHits = countTokenOccurrences(quoteText, lowerTokens);
+      if (quoteHits > 0) {
+        matchedIn.push('quote');
+        matchCount += quoteHits;
+      }
       const ctxHits = countTokenOccurrences(contextText, lowerTokens);
       if (ctxHits > 0) {
         matchedIn.push('context');
         matchCount += ctxHits;
       }
-      const snippetSource = qHits > 0 ? contentText : contextText;
+      const snippetSource =
+        qHits > 0 ? contentText : quoteHits > 0 ? bestQuoteExcerpt : contextText;
       matches.push({
         messageId: msg.id,
         role: 'user',
@@ -300,13 +324,24 @@ export function searchAiThreadMessages(
         matchedIn.push('reasoning');
         matchCount += rHits;
       }
+      const quoteHits = countTokenOccurrences(quoteText, lowerTokens);
+      if (quoteHits > 0) {
+        matchedIn.push('quote');
+        matchCount += quoteHits;
+      }
       const ctxHits = countTokenOccurrences(contextText, lowerTokens);
       if (ctxHits > 0) {
         matchedIn.push('context');
         matchCount += ctxHits;
       }
       const snippetSource =
-        cHits > 0 ? contentText : rHits > 0 ? reasoningText : contextText;
+        cHits > 0
+          ? contentText
+          : rHits > 0
+            ? reasoningText
+            : quoteHits > 0
+              ? bestQuoteExcerpt
+              : contextText;
       matches.push({
         messageId: msg.id,
         role: 'assistant',
@@ -428,4 +463,112 @@ export function resolveDefaultAnnotationTarget(
   }
 
   return '';
+}
+
+function normalizeQuoteWhitespace(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_PENDING_QUOTE_CHARS);
+}
+
+function createStableQuoteId(sourceMessageId: string, excerpt: string): string {
+  const input = `${sourceMessageId}\u0000${excerpt}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `qte-${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
+/**
+ * Append a quoted AI answer excerpt into the pending multi-quote composer tray.
+ * Normalizes whitespace, deduplicates by `sourceMessageId` + exact excerpt,
+ * enforces `MAX_PENDING_QUOTES`, and generates a deterministic `qte-...` ID.
+ */
+export function appendPendingQuote(
+  current: readonly AiQuotedExcerpt[],
+  incoming: Omit<AiQuotedExcerpt, 'id'>,
+): { next: AiQuotedExcerpt[]; status: 'added' | 'duplicate' | 'limit' } {
+  const sourceMessageId = incoming.sourceMessageId.trim();
+  const excerpt = normalizeQuoteWhitespace(incoming.excerpt);
+  if (!sourceMessageId || !excerpt) {
+    return { next: [...current], status: 'duplicate' };
+  }
+
+  const isDuplicate = current.some(
+    (item) =>
+      item.sourceMessageId.trim() === sourceMessageId &&
+      normalizeQuoteWhitespace(item.excerpt) === excerpt,
+  );
+  if (isDuplicate) {
+    return { next: [...current], status: 'duplicate' };
+  }
+
+  if (current.length >= MAX_PENDING_QUOTES) {
+    return { next: [...current], status: 'limit' };
+  }
+
+  const baseId = createStableQuoteId(sourceMessageId, excerpt);
+  let id = baseId;
+  let suffix = 2;
+  while (current.some((item) => item.id === id)) {
+    id = `${baseId}-${suffix}`;
+    suffix += 1;
+  }
+
+  const entry: AiQuotedExcerpt = {
+    id,
+    sourceMessageId,
+    sourceRole: incoming.sourceRole === 'user' ? 'user' : 'assistant',
+    excerpt,
+  };
+  if (
+    typeof incoming.turnIndex === 'number' &&
+    Number.isFinite(incoming.turnIndex) &&
+    incoming.turnIndex > 0
+  ) {
+    entry.turnIndex = Math.floor(incoming.turnIndex);
+  }
+
+  return {
+    next: [...current, entry],
+    status: 'added',
+  };
+}
+
+/**
+ * Format a user follow-up message for LLM transmission, prepending a structured
+ * reference block whenever `quotedExcerpts` is non-empty.
+ */
+export function formatUserMessageForModel(
+  content: string,
+  quotedExcerpts?: readonly AiQuotedExcerpt[],
+): string {
+  if (!quotedExcerpts || quotedExcerpts.length === 0) {
+    return content;
+  }
+
+  const validQuotes = quotedExcerpts
+    .map((q) => ({
+      turnIndex:
+        typeof q.turnIndex === 'number' && Number.isFinite(q.turnIndex) && q.turnIndex > 0
+          ? Math.floor(q.turnIndex)
+          : undefined,
+      excerpt: q.excerpt.trim(),
+    }))
+    .filter((q) => q.excerpt.length > 0);
+
+  if (validQuotes.length === 0) {
+    return content;
+  }
+
+  const quoteLines = validQuotes.map((q, idx) => {
+    const refTag = q.turnIndex ? `(引自 Q${q.turnIndex}) ` : '';
+    return `${idx + 1}. ${refTag}> ${q.excerpt}`;
+  });
+
+  return `[引用自先前 AI 回复的片段]\n${quoteLines.join('\n')}\n\n[基于上述引用的追问]\n${content}`;
 }

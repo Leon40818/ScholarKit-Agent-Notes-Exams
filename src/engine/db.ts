@@ -163,6 +163,14 @@ export interface AiMessageErrorInfo {
   suggestOpenSettings?: boolean;
 }
 
+export interface AiQuotedExcerpt {
+  id: string;
+  sourceMessageId: string;
+  sourceRole: 'assistant' | 'user';
+  turnIndex?: number;
+  excerpt: string;
+}
+
 export interface AiMessageRecord {
   id: string;
   role: 'user' | 'assistant';
@@ -179,6 +187,7 @@ export interface AiMessageRecord {
   promptModeId?: string;
   diagnosticsSummary?: string;
   selectedQuote?: string;
+  quotedExcerpts?: AiQuotedExcerpt[];
   anchorConceptId?: string;
   error?: string;
   createdAt: number;
@@ -562,7 +571,10 @@ function normalizeCollectionRecord(rec: ConceptCollectionRecord): ConceptCollect
   };
 }
 
-function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
+const MAX_QUOTED_EXCERPTS_PER_MESSAGE = 6;
+const MAX_QUOTED_EXCERPT_CHARS = 1800;
+
+export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : '';
@@ -630,6 +642,48 @@ function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   }
   if (typeof obj.selectedQuote === 'string' && obj.selectedQuote.trim()) {
     msg.selectedQuote = obj.selectedQuote.trim().slice(0, 1200);
+  }
+  if (Array.isArray(obj.quotedExcerpts)) {
+    const seenQuoteKeys = new Set<string>();
+    const normalizedQuotes: AiQuotedExcerpt[] = [];
+    for (const rawItem of obj.quotedExcerpts) {
+      if (normalizedQuotes.length >= MAX_QUOTED_EXCERPTS_PER_MESSAGE) break;
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const item = rawItem as Record<string, unknown>;
+      const sourceMessageId =
+        typeof item.sourceMessageId === 'string' ? item.sourceMessageId.trim().slice(0, 120) : '';
+      const excerpt =
+        typeof item.excerpt === 'string'
+          ? item.excerpt.trim().slice(0, MAX_QUOTED_EXCERPT_CHARS)
+          : '';
+      if (!sourceMessageId || !excerpt) continue;
+      const dedupKey = `${sourceMessageId}\u0000${excerpt}`;
+      if (seenQuoteKeys.has(dedupKey)) continue;
+      seenQuoteKeys.add(dedupKey);
+      const quoteId =
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 120)
+          : `qte-${normalizedQuotes.length + 1}`;
+      const sourceRole: 'assistant' | 'user' =
+        item.sourceRole === 'user' ? 'user' : 'assistant';
+      const normalizedQuote: AiQuotedExcerpt = {
+        id: quoteId,
+        sourceMessageId,
+        sourceRole,
+        excerpt,
+      };
+      if (
+        typeof item.turnIndex === 'number' &&
+        Number.isFinite(item.turnIndex) &&
+        item.turnIndex > 0
+      ) {
+        normalizedQuote.turnIndex = Math.floor(item.turnIndex);
+      }
+      normalizedQuotes.push(normalizedQuote);
+    }
+    if (normalizedQuotes.length > 0) {
+      msg.quotedExcerpts = normalizedQuotes;
+    }
   }
   if (typeof obj.anchorConceptId === 'string' && obj.anchorConceptId.trim()) {
     msg.anchorConceptId = obj.anchorConceptId.trim();

@@ -97,6 +97,7 @@ import {
   type AiMessageErrorInfo,
   type AiMessageRecord,
   type AiMessageTelemetry,
+  type AiQuotedExcerpt,
   type AiThreadRecord,
 } from '@/engine/db';
 import {
@@ -105,11 +106,15 @@ import {
   type AiContextSeed,
 } from '@/engine/study-context';
 import {
+  MAX_PENDING_QUOTES,
+  appendPendingQuote,
   buildAiQaOutline,
+  formatUserMessageForModel,
   resolveDefaultAnnotationTarget,
   searchAiThreadMessages,
   splitHighlightSegments,
   type AiThreadSearchMatch,
+  type AiThreadSearchMatchField,
 } from '@/lib/ai-thread-nav';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -257,9 +262,7 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
   );
 }
 
-function formatSearchMatchFieldLabel(
-  field: 'question' | 'content' | 'reasoning' | 'context',
-): string {
+function formatSearchMatchFieldLabel(field: AiThreadSearchMatchField): string {
   switch (field) {
     case 'question':
       return '提问';
@@ -269,6 +272,8 @@ function formatSearchMatchFieldLabel(
       return '思考链';
     case 'context':
       return '语境';
+    case 'quote':
+      return '引用';
   }
 }
 
@@ -532,6 +537,7 @@ export function AiTutorPanel() {
   const [savingAnnotation, setSavingAnnotation] = useState(false);
   const [answerSelection, setAnswerSelection] =
     useState<AnswerSelectionPopoverState | null>(null);
+  const [pendingQuotes, setPendingQuotes] = useState<AiQuotedExcerpt[]>([]);
   const [inlineMemoryDraft, setInlineMemoryDraft] = useState<InlineMemoryDraftState | null>(null);
   const [savingInlineMemory, setSavingInlineMemory] = useState(false);
 
@@ -550,7 +556,7 @@ export function AiTutorPanel() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
   const pinPopoverRef = useRef<HTMLDivElement>(null);
-  const answerSelBtnRef = useRef<HTMLButtonElement>(null);
+  const answerSelPopoverRef = useRef<HTMLDivElement>(null);
   const annotationFormRef = useRef<HTMLFormElement | null>(null);
   const inThreadSearchInputRef = useRef<HTMLInputElement | null>(null);
   const locateTimerRef = useRef<number | null>(null);
@@ -898,6 +904,7 @@ export function AiTutorPanel() {
     setInlineAnnotationDraft(null);
     setSavedAnnotationsByMsg({});
     setAnswerSelection(null);
+    setPendingQuotes([]);
     setEditingUserTurnId(null);
     setSwitchModelTurnId(null);
     setOpenTelemetryId(null);
@@ -938,6 +945,7 @@ export function AiTutorPanel() {
       setActivePromptModeId(workspace.activeThread.promptModeId);
     }
     setAnswerSelection(null);
+    setPendingQuotes([]);
     setInlineAnnotationDraft(null);
     setSavedAnnotationsByMsg({});
     setQaOutlineOpen(false);
@@ -999,11 +1007,11 @@ export function AiTutorPanel() {
     };
   }, [pinPopoverOpen]);
 
-  // Dismiss floating AI-answer selection annotate button on outside click or Escape
+  // Dismiss floating AI-answer selection dual-action popover on outside click or Escape
   useEffect(() => {
     if (!answerSelection) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (answerSelBtnRef.current?.contains(e.target as Node)) return;
+      if (answerSelPopoverRef.current?.contains(e.target as Node)) return;
       setAnswerSelection(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1142,6 +1150,19 @@ export function AiTutorPanel() {
     [],
   );
 
+  const locateMessageById = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      const exists = displayedMessages.some((m) => m.id === messageId);
+      if (!exists) {
+        showToast('原回复已不在当前对话中（可能已被删除）');
+        return;
+      }
+      scrollToMessageElement(messageId, { flashLocate: true });
+    },
+    [displayedMessages, scrollToMessageElement, showToast],
+  );
+
   // Jump & highlight whenever the active in-thread search match changes
   useEffect(() => {
     if (!inThreadSearchOpen || !inThreadSearchQuery.trim() || !activeSearchMatch) return;
@@ -1262,6 +1283,7 @@ export function AiTutorPanel() {
         setInlineMemoryDraft(null);
         setInlineAnnotationDraft(null);
         setAnswerSelection(null);
+        setPendingQuotes([]);
         setEditingUserTurnId(null);
         setSwitchModelTurnId(null);
         setOpenTelemetryId(null);
@@ -1321,6 +1343,7 @@ export function AiTutorPanel() {
       setInlineMemoryDraft(null);
       setInlineAnnotationDraft(null);
       setAnswerSelection(null);
+      setPendingQuotes([]);
       setEditingUserTurnId(null);
       setSwitchModelTurnId(null);
       setOpenTelemetryId(null);
@@ -1425,6 +1448,7 @@ export function AiTutorPanel() {
     setInlineMemoryDraft(null);
     setInlineAnnotationDraft(null);
     setAnswerSelection(null);
+    setPendingQuotes([]);
     setEditingUserTurnId(null);
     setSwitchModelTurnId(null);
     setOpenTelemetryId(null);
@@ -1629,7 +1653,7 @@ export function AiTutorPanel() {
       return;
     }
 
-    const btnWidth = 148;
+    const btnWidth = 216;
     const btnHeight = 32;
     const margin = 8;
     const left = Math.min(
@@ -1649,6 +1673,30 @@ export function AiTutorPanel() {
       top,
     });
   }, [displayedMessages]);
+
+  const handleQuoteFromSelection = useCallback(() => {
+    if (!answerSelection) return;
+    const { messageId, selectedText } = answerSelection;
+    const matchedOutline = qaOutline.find(
+      (item) => item.assistantMessageId === messageId,
+    );
+    const result = appendPendingQuote(pendingQuotes, {
+      sourceMessageId: messageId,
+      sourceRole: 'assistant',
+      ...(matchedOutline ? { turnIndex: matchedOutline.turnIndex } : {}),
+      excerpt: selectedText,
+    });
+    window.getSelection()?.removeAllRanges();
+    setAnswerSelection(null);
+    if (result.status === 'added') {
+      setPendingQuotes(result.next);
+    } else if (result.status === 'duplicate') {
+      showToast('该片段已在待发引用列表中');
+    } else if (result.status === 'limit') {
+      showToast(`最多同时引用 ${MAX_PENDING_QUOTES} 段回复片段`);
+    }
+    composerRef.current?.focus();
+  }, [answerSelection, qaOutline, pendingQuotes, showToast]);
 
   useEffect(() => {
     if (!drawerOpen || rightPanelTab !== 'ai') return;
@@ -1855,6 +1903,20 @@ export function AiTutorPanel() {
         : undefined;
       const anchorConceptId = effectiveSeed?.conceptId ?? targetThread.anchorConceptId;
 
+      const reusedUserMsg = options?.reuseLastUserTurn
+        ? baseThreadMessages[baseThreadMessages.length - 1]
+        : undefined;
+      const rawTurnQuotes: AiQuotedExcerpt[] = options?.reuseLastUserTurn
+        ? (reusedUserMsg?.quotedExcerpts ?? [])
+        : [...pendingQuotes];
+      const safeTurnQuotes: AiQuotedExcerpt[] = rawTurnQuotes
+        .map((q) => ({
+          ...q,
+          excerpt: redactSecrets(q.excerpt, secrets).trim().slice(0, 1800),
+        }))
+        .filter((q) => q.excerpt.length > 0)
+        .slice(0, MAX_PENDING_QUOTES);
+
       const nextMessagesBeforeAssistant: AiMessageRecord[] = options?.reuseLastUserTurn
         ? [...baseThreadMessages]
         : [
@@ -1867,6 +1929,7 @@ export function AiTutorPanel() {
               contextLabel,
               promptModeId: effectiveModeId,
               ...(selectedQuote ? { selectedQuote } : {}),
+              ...(safeTurnQuotes.length > 0 ? { quotedExcerpts: safeTurnQuotes } : {}),
               ...(anchorConceptId ? { anchorConceptId } : {}),
               createdAt: now,
             },
@@ -1897,6 +1960,7 @@ export function AiTutorPanel() {
       userScrolledUpRef.current = false;
       if (!options?.reuseLastUserTurn && !options?.replaceFromMessages) {
         setInput('');
+        setPendingQuotes([]);
       }
       setInlineMemoryDraft(null);
       setInlineAnnotationDraft(null);
@@ -1946,9 +2010,10 @@ export function AiTutorPanel() {
         },
       });
 
+      const modelUserPrompt = formatUserMessageForModel(trimmed, safeTurnQuotes);
       const llmUserMessage = rag.turnContextBlock
-        ? `${rag.turnContextBlock}\n\n${trimmed}`
-        : trimmed;
+        ? `${rag.turnContextBlock}\n\n${modelUserPrompt}`
+        : modelUserPrompt;
 
       const fallbackProfile = requestProfile.fallbackProfileId
         ? currentConfig.profiles.find((p) => p.id === requestProfile.fallbackProfileId) ?? null
@@ -2050,6 +2115,7 @@ export function AiTutorPanel() {
       getConceptFlag,
       wrongItems,
       fsrsCards,
+      pendingQuotes,
       showToast,
       finalizeStreamSession,
     ],
@@ -2322,7 +2388,11 @@ export function AiTutorPanel() {
     return workspace.threads.filter(
       (t) =>
         t.title.toLowerCase().includes(q) ||
-        t.messages.some((m) => m.content.toLowerCase().includes(q)),
+        t.messages.some(
+          (m) =>
+            m.content.toLowerCase().includes(q) ||
+            (m.quotedExcerpts ?? []).some((qe) => qe.excerpt.toLowerCase().includes(q)),
+        ),
     );
   }, [workspace.threads, threadSearch]);
 
@@ -3664,6 +3734,12 @@ export function AiTutorPanel() {
                     }}
                     className="w-full max-w-[94%] rounded-xl border border-border-strong bg-surface p-2.5 space-y-2"
                   >
+                    {turn.quotedExcerpts && turn.quotedExcerpts.length > 0 && (
+                      <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                        <Quote className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        <span>将保留原有的 {turn.quotedExcerpts.length} 段引用片段</span>
+                      </div>
+                    )}
                     <textarea
                       rows={3}
                       autoFocus
@@ -3717,6 +3793,40 @@ export function AiTutorPanel() {
                                 )
                               : turn.contextLabel}
                           </span>
+                        </div>
+                      )}
+                      {turn.quotedExcerpts && turn.quotedExcerpts.length > 0 && (
+                        <div
+                          data-testid="ai-user-quoted-excerpts"
+                          className="mb-1.5 space-y-1"
+                        >
+                          {turn.quotedExcerpts.map((q) => (
+                            <button
+                              key={q.id}
+                              type="button"
+                              data-testid="ai-user-quote-jump-btn"
+                              onClick={() => locateMessageById(q.sourceMessageId)}
+                              title={
+                                q.turnIndex
+                                  ? `点击回溯定位到 Q${q.turnIndex} 的原 AI 回复`
+                                  : '点击回溯定位到原 AI 回复'
+                              }
+                              className="block w-full rounded-r-md border-l-2 border-border-strong bg-surface/85 px-2 py-1 text-left text-[11px] hover:bg-surface transition-colors cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
+                                <Quote
+                                  className="h-2.5 w-2.5 shrink-0 text-muted-foreground"
+                                  strokeWidth={1.75}
+                                />
+                                <span>{q.turnIndex ? `引自 Q${q.turnIndex}` : '引用片段'}</span>
+                              </span>
+                              <span className="mt-0.5 line-clamp-2 block break-words leading-snug text-foreground/90">
+                                {userMatch && inThreadSearchQuery.trim()
+                                  ? renderHighlightedText(q.excerpt, inThreadSearchQuery)
+                                  : q.excerpt}
+                              </span>
+                            </button>
+                          ))}
                         </div>
                       )}
                       <p className="whitespace-pre-wrap break-words">
@@ -4763,6 +4873,75 @@ export function AiTutorPanel() {
       {/* Integrated Compact Multiline Composer */}
       <div className="shrink-0 border-t border-border bg-surface p-2.5">
         <div className="rounded-xl border border-border bg-background p-2 focus-within:border-primary transition-colors">
+          {/* Pending Multi-Quote Tray Above Composer */}
+          {pendingQuotes.length > 0 && (
+            <div
+              data-testid="ai-pending-quotes"
+              className="mb-2 rounded-lg border border-border bg-surface-subtle/55 p-2 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
+                  <Quote
+                    className="h-3 w-3 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                  />
+                  <span>
+                    已引用 {pendingQuotes.length} 段 AI 答复（随下一次提问发送）
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="ai-clear-pending-quotes-btn"
+                  onClick={() => setPendingQuotes([])}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
+                >
+                  清空
+                </button>
+              </div>
+              <div className="max-h-32 overflow-y-auto sk-scroll-pane space-y-1">
+                {pendingQuotes.map((q) => (
+                  <div
+                    key={q.id}
+                    data-testid="ai-pending-quote-item"
+                    className="flex items-start gap-1.5 rounded-md border border-border/80 bg-surface px-2 py-1 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => locateMessageById(q.sourceMessageId)}
+                      title={
+                        q.turnIndex
+                          ? `点击定位到 Q${q.turnIndex} 的原 AI 答复`
+                          : '点击定位到原 AI 答复'
+                      }
+                      className="min-w-0 flex-1 flex items-start gap-1.5 text-left hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      {q.turnIndex && (
+                        <span className="mt-0.5 shrink-0 rounded border border-border bg-surface-subtle px-1 font-mono text-[9.5px] font-medium text-muted-foreground">
+                          Q{q.turnIndex}
+                        </span>
+                      )}
+                      <span className="line-clamp-2 break-words leading-snug text-foreground/90">
+                        {q.excerpt}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="ai-remove-pending-quote-btn"
+                      onClick={() =>
+                        setPendingQuotes((prev) => prev.filter((item) => item.id !== q.id))
+                      }
+                      aria-label="移除引用片段"
+                      title="移除该引用"
+                      className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      <X className="h-3 w-3" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <textarea
             ref={composerRef}
             data-testid="ai-composer-input"
@@ -4771,9 +4950,11 @@ export function AiTutorPanel() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleComposerKeyDown}
             placeholder={
-              profileReady
-                ? `以「${activePromptMode.label}」模式提问（Enter 发送，Shift+Enter 换行）…`
-                : '请先点击上方「API 配置」填入密钥或本地 Ollama…'
+              !profileReady
+                ? '请先点击上方「API 配置」填入密钥或本地 Ollama…'
+                : pendingQuotes.length > 0
+                  ? `基于上方引用的 ${pendingQuotes.length} 段内容继续追问（Enter 发送，Shift+Enter 换行）...`
+                  : `以「${activePromptMode.label}」模式提问（Enter 发送，Shift+Enter 换行）…`
             }
             className="w-full resize-none bg-transparent px-1 py-0.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -4901,34 +5082,49 @@ export function AiTutorPanel() {
         </div>
       </div>
 
-      {/* Portal-Rendered Floating Mini Button for Highlighted Text Inside AI Answer Bubbles */}
+      {/* Portal-Rendered Dual-Action Selection Floating Bar for Highlighted Text Inside AI Answer Bubbles */}
       {answerSelection &&
         typeof document !== 'undefined' &&
         createPortal(
-          <button
-            ref={answerSelBtnRef}
-            type="button"
-            data-testid="ai-selection-annotate-btn"
+          <div
+            ref={answerSelPopoverRef}
+            data-testid="ai-selection-popover"
             style={{ left: answerSelection.left, top: answerSelection.top }}
             onMouseDown={(e) => {
               e.preventDefault();
             }}
-            onClick={() => {
-              const targetMsg = displayedMessages.find(
-                (m) => m.id === answerSelection.messageId && m.role === 'assistant',
-              );
-              const excerpt = answerSelection.selectedText;
-              window.getSelection()?.removeAllRanges();
-              setAnswerSelection(null);
-              if (targetMsg) {
-                openInlineAnnotationForm(targetMsg, excerpt);
-              }
-            }}
-            className="no-print fixed z-[60] inline-flex items-center gap-1.5 rounded-full border border-border-strong bg-foreground px-3 py-1.5 text-[11.5px] font-semibold text-background shadow-xl hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+            className="no-print fixed z-[60] inline-flex items-center rounded-full border border-border-strong bg-foreground p-0.5 text-background shadow-xl"
           >
-            <Highlighter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            <span>划选存为批注</span>
-          </button>,
+            <button
+              type="button"
+              data-testid="ai-selection-quote-btn"
+              onClick={handleQuoteFromSelection}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-background hover:bg-background/15 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Quote className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>引用追问</span>
+            </button>
+            <span aria-hidden="true" className="h-3.5 w-px bg-background/25" />
+            <button
+              type="button"
+              data-testid="ai-selection-annotate-btn"
+              onClick={() => {
+                const targetMsg = displayedMessages.find(
+                  (m) => m.id === answerSelection.messageId && m.role === 'assistant',
+                );
+                const excerpt = answerSelection.selectedText;
+                window.getSelection()?.removeAllRanges();
+                setAnswerSelection(null);
+                if (targetMsg) {
+                  openInlineAnnotationForm(targetMsg, excerpt);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-background hover:bg-background/15 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Highlighter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>存为批注</span>
+            </button>
+          </div>,
           document.body,
         )}
 

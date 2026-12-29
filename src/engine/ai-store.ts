@@ -32,6 +32,7 @@ import {
   registerAiSnapshotProvider,
 } from './local-file-mount';
 import { syncToBoundFile } from './sync';
+import { formatUserMessageForModel } from '@/lib/ai-thread-nav';
 
 export const AI_MEMORY_CHANGE_EVENT = 'scholarkit:ai-memory-changed';
 export const AI_WORKSPACE_RELOAD_EVENT = 'scholarkit:ai-workspace-reload';
@@ -83,7 +84,11 @@ export function buildHistoryWindow(
 
   for (let i = valid.length - 1; i >= 0; i--) {
     const msg = valid[i];
-    const len = msg.content.trim().length;
+    const formattedContent =
+      msg.role === 'user'
+        ? formatUserMessageForModel(msg.content.trim(), msg.quotedExcerpts)
+        : msg.content.trim();
+    const len = formattedContent.length;
     if (pickedReverse.length >= 2 && charSum + len > budget) {
       break;
     }
@@ -105,7 +110,10 @@ export function buildHistoryWindow(
 
   const rawChat: AiChatMessage[] = activeWindowRecords.map((m) => ({
     role: m.role,
-    content: m.content.trim(),
+    content:
+      m.role === 'user'
+        ? formatUserMessageForModel(m.content.trim(), m.quotedExcerpts)
+        : m.content.trim(),
   }));
   const historyMessages = sanitizeMessageHistory(rawChat);
 
@@ -578,6 +586,9 @@ export function useAiWorkspace(
           ? []
           : source.messages.map((m, idx) => ({
               ...m,
+              ...(m.quotedExcerpts
+                ? { quotedExcerpts: m.quotedExcerpts.map((q) => ({ ...q })) }
+                : {}),
               id: `${m.id}-fork-${idx}`,
             }));
       const record: AiThreadRecord = {
@@ -636,7 +647,12 @@ export function useAiWorkspace(
       threadId: string,
       messages: AiMessageRecord[],
     ): Promise<AiThreadRecord | null> => {
-      const cloned = messages.map((m) => ({ ...m }));
+      const cloned = messages.map((m) => ({
+        ...m,
+        ...(m.quotedExcerpts
+          ? { quotedExcerpts: m.quotedExcerpts.map((q) => ({ ...q })) }
+          : {}),
+      }));
       return updateThread(threadId, (prev) => ({
         ...prev,
         messages: cloned,
