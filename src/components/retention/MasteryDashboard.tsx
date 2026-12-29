@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
+  BarChart3,
   Bookmark,
   BookOpen,
   Download,
@@ -25,6 +26,7 @@ import {
   legacyMasteryFilterToState,
 } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { getLocalDateKey } from '@/lib/learning-analytics';
 import {
   MASTERY_LEVELS,
   computeMasterySummary,
@@ -41,6 +43,8 @@ export function MasteryDashboard() {
     collections,
     collectedConceptIds,
     dueFsrsCards,
+    fsrsReviewLogs,
+    dailyStudyStats,
     wrongItems,
     examAttempts,
     examDrafts,
@@ -70,6 +74,48 @@ export function MasteryDashboard() {
       bestScore,
     };
   }, [activeCourse.concepts, getConceptStatus, wrongItems, examAttempts]);
+
+  const analyticsPreview = useMemo(() => {
+    const now = Date.now();
+    const statMap = new Map(dailyStudyStats.map((s) => [s.date, s]));
+    const activeDates = new Set<string>();
+    for (const s of dailyStudyStats) {
+      if (
+        s.fsrsReviewed > 0 ||
+        s.examQuestions > 0 ||
+        s.aiTurns > 0 ||
+        s.conceptsAssessed > 0 ||
+        s.annotationsAdded > 0 ||
+        s.activeDurationSec > 0
+      ) {
+        activeDates.add(s.date);
+      }
+    }
+    for (const log of fsrsReviewLogs) {
+      activeDates.add(getLocalDateKey(log.reviewedAt));
+    }
+
+    let activeSecLast7d = 0;
+    for (let i = 0; i < 7; i++) {
+      const dk = getLocalDateKey(now - i * 86_400_000);
+      activeSecLast7d += statMap.get(dk)?.activeDurationSec ?? 0;
+    }
+
+    let streakDays = 0;
+    const todayKey = getLocalDateKey(now);
+    let offset = activeDates.has(todayKey) ? 0 : 1;
+    while (offset < 365 && activeDates.has(getLocalDateKey(now - offset * 86_400_000))) {
+      streakDays++;
+      offset++;
+    }
+
+    return {
+      dueTodayCount: dueFsrsCards.length,
+      currentStreakDays: streakDays,
+      activeMinutesLast7d: Math.round(activeSecLast7d / 60),
+      reviewLogCount: fsrsReviewLogs.length,
+    };
+  }, [dailyStudyStats, fsrsReviewLogs, dueFsrsCards.length]);
 
   const lastModule = useMemo(
     () =>
@@ -391,6 +437,44 @@ export function MasteryDashboard() {
             {examAttempts.length > 0 ? `已完成 ${examAttempts.length} 场测验` : '尚未完成模考'}
           </div>
         </button>
+      </section>
+
+      {/* Compact Analytics & Insights Preview Strip */}
+      <section
+        data-testid="dashboard-analytics-preview"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3"
+      >
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-subtle text-primary">
+            <BarChart3 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-foreground">学习统计与洞察</div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] text-muted-foreground tabular-nums">
+              <span>今日到期 {analyticsPreview.dueTodayCount} 张</span>
+              <span aria-hidden="true">·</span>
+              <span>连续学习 {analyticsPreview.currentStreakDays} 天</span>
+              <span aria-hidden="true">·</span>
+              <span>近 7 日专注 {analyticsPreview.activeMinutesLast7d} 分钟</span>
+              {analyticsPreview.reviewLogCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>累计复习 {analyticsPreview.reviewLogCount} 次</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+        <Button
+          size="xs"
+          variant="outline"
+          data-testid="dashboard-open-analytics-btn"
+          onClick={() => navigate({ view: 'analytics' })}
+          className="shrink-0"
+        >
+          查看完整统计与诊断
+          <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </Button>
       </section>
 
       {/* Modules & Exams Two-Column Overview */}

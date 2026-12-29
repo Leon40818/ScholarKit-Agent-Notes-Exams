@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookOpen,
@@ -8,15 +8,18 @@ import {
   RotateCw,
   Sparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import type { StoredFsrsCard } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
 import { deserializeCard, previewCardGrades, type ReviewGradeKey } from '@/engine/fsrs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { Progress } from '@/components/ui/progress';
 import { RichHtml } from '@/components/study/RichHtml';
 import { isWeakMastery } from '@/lib/mastery';
+import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import { cn } from '@/lib/utils';
 
 type CardTypeFilter = 'all' | 'concept' | 'cloze' | 'question';
@@ -82,6 +85,7 @@ export function FlashcardSession() {
   );
 
   const [scope, setScope] = useState<'due' | 'all'>('due');
+  const [pullBoosted, setPullBoosted] = useState(false);
   const [cardTypeFilter, setCardTypeFilter] = useState<CardTypeFilter>(
     initialScope.cardTypeFilter,
   );
@@ -91,6 +95,7 @@ export function FlashcardSession() {
   );
   const [flipped, setFlipped] = useState(false);
   const [sessionDoneCount, setSessionDoneCount] = useState(0);
+  const cardShownAtRef = useRef<number>(Date.now());
 
   // Sync saved scope when switching courses
   useEffect(() => {
@@ -153,19 +158,40 @@ export function FlashcardSession() {
     });
   }, [fsrsCards, selectedModuleIds, cardTypeFilter, activeCourse.concepts, scopedConceptSet]);
 
+  const queueNowMs = useMemo(
+    () => Date.now(),
+    [
+      unitScopedCards,
+      pullBoosted,
+      scope,
+      sessionDoneCount,
+    ],
+  );
+
+  const boostedUpcomingCount = useMemo(() => {
+    const cutoff = queueNowMs + 72 * 3_600_000;
+    return unitScopedCards.filter(
+      (c) => c.dueAt > queueNowMs && (c.priorityBoost ?? 0) > 0 && c.dueAt <= cutoff,
+    ).length;
+  }, [unitScopedCards, queueNowMs]);
+
   const scopedDueCards = useMemo(() => {
-    const now = Date.now();
-    return unitScopedCards
-      .filter((c) => c.dueAt <= now)
-      .sort((a, b) => a.dueAt - b.dueAt);
-  }, [unitScopedCards]);
+    return sortFsrsQueueByUrgency(unitScopedCards, queueNowMs, {
+      includeBoostedUpcomingHours: pullBoosted ? 72 : 0,
+    });
+  }, [unitScopedCards, queueNowMs, pullBoosted]);
 
   const queue = useMemo(() => {
     if (scope === 'due') return scopedDueCards;
-    return [...unitScopedCards].sort((a, b) => a.dueAt - b.dueAt);
-  }, [scope, scopedDueCards, unitScopedCards]);
+    return sortFsrsQueueByUrgency(unitScopedCards, queueNowMs);
+  }, [scope, scopedDueCards, unitScopedCards, queueNowMs]);
 
   const currentCard = queue[0] ?? null;
+
+  // Reset card viewing/thinking duration timer whenever active card changes
+  useEffect(() => {
+    cardShownAtRef.current = Date.now();
+  }, [currentCard?.id]);
 
   const gradePreviews = useMemo(() => {
     if (!currentCard) return [];
@@ -189,9 +215,10 @@ export function FlashcardSession() {
 
   const handleRate = async (grade: ReviewGradeKey) => {
     if (!currentCard) return;
+    const durationMs = Math.max(0, Math.min(120_000, Date.now() - cardShownAtRef.current));
     setFlipped(false);
     setSessionDoneCount((c) => c + 1);
-    await rateFsrsCard(currentCard.id, grade);
+    await rateFsrsCard(currentCard.id, grade, durationMs);
   };
 
   useEffect(() => {
@@ -268,31 +295,49 @@ export function FlashcardSession() {
           </p>
         </div>
 
-        {/* Due / All Queue Toggle */}
-        <div className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-          {(
-            [
-              ['due', `当前范围到期 (${scopedDueCards.length})`],
-              ['all', `当前范围全部 (${unitScopedCards.length})`],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => {
-                setScope(k);
-                setFlipped(false);
-              }}
-              className={cn(
-                'rounded-md px-2.5 py-1 transition-colors cursor-pointer tabular-nums',
-                scope === k
-                  ? 'bg-surface font-medium text-primary shadow-xs'
-                  : 'text-muted-foreground',
-              )}
-            >
-              {label}
-            </button>
-          ))}
+        {/* Due / All Queue Toggle + Boosted Upcoming Toggle */}
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+            {(
+              [
+                ['due', `当前范围到期 (${scopedDueCards.length})`],
+                ['all', `当前范围全部 (${unitScopedCards.length})`],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => {
+                  setScope(k);
+                  setFlipped(false);
+                }}
+                className={cn(
+                  'rounded-md px-2.5 py-1 transition-colors cursor-pointer tabular-nums',
+                  scope === k
+                    ? 'bg-surface font-medium text-primary shadow-xs'
+                    : 'text-muted-foreground',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <FilterCheckbox
+            data-testid="fsrs-pull-boosted-toggle"
+            checked={pullBoosted}
+            onChange={(checked) => {
+              setPullBoosted(checked);
+              setFlipped(false);
+            }}
+            size="xs"
+            tone="primary"
+            icon={<Zap className="h-3 w-3 text-sem-warn" strokeWidth={1.75} />}
+            label="提前拉取高优薄弱卡 (72h内)"
+            count={boostedUpcomingCount > 0 ? boostedUpcomingCount : undefined}
+            title="将带有薄弱加权且在未来 72 小时内到期的卡片提前拉入当前到期队列，按紧急度优先复习"
+            className="border-border/80 bg-surface-subtle/50"
+          />
         </div>
       </div>
 
@@ -542,6 +587,19 @@ export function FlashcardSession() {
               </Badge>
               {currentCardModLabel && (
                 <Badge variant="neutral">{currentCardModLabel}</Badge>
+              )}
+              {(currentCard.priorityBoost ?? 0) > 0 && (
+                <span
+                  data-testid="fsrs-priority-boost-pill"
+                  title={[
+                    currentCard.boostReason || '薄弱知识点优先强化',
+                    `连对 ${currentCard.consecutivePassCount ?? 0}/2 次自动解除`,
+                  ].join(' · ')}
+                  className="inline-flex items-center gap-1 rounded-full border border-sem-warn/45 bg-sem-warn-soft/55 px-2 py-0.5 text-[11px] font-medium text-sem-warn tabular-nums whitespace-nowrap"
+                >
+                  <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span>优先强化 +{currentCard.priorityBoost}</span>
+                </span>
               )}
               <span className="text-xs font-medium text-muted-foreground">
                 {currentCard.title}

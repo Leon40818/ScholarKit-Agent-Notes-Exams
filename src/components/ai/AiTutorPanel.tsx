@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   ArrowDown,
   ArrowRightLeft,
   ArrowUpRight,
@@ -21,6 +22,7 @@ import {
   Eraser,
   Eye,
   FileQuestion,
+  Flame,
   GitBranch,
   Highlighter,
   History,
@@ -30,6 +32,7 @@ import {
   Link2,
   ListOrdered,
   Loader2,
+  Minimize2,
   Pin,
   PinOff,
   Plus,
@@ -47,6 +50,7 @@ import {
   Wand2,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   AI_CONFIG_CHANGE_EVENT,
@@ -58,6 +62,7 @@ import {
   loadAiConfig,
   saveAiConfig,
   type AiConfigState,
+  type AiContextDepth,
   type AiModelCapability,
   type AiProfile,
 } from '@/engine/ai-config';
@@ -69,6 +74,11 @@ import {
   type AiStreamTelemetry,
   type AiTransportEvent,
 } from '@/engine/ai-client';
+import {
+  buildDegradedCompactionPayload,
+  detectRepeatAskStall,
+  runAiCompaction,
+} from '@/engine/ai-compaction';
 import {
   AI_MEMORY_KIND_LABELS,
   buildMemoryDistillPrompt,
@@ -87,7 +97,11 @@ import {
   type AiRagResult,
   type CitedConcept,
 } from '@/engine/ai-rag';
-import { buildHistoryWindow, useAiWorkspace } from '@/engine/ai-store';
+import {
+  HISTORY_CHAR_BUDGETS,
+  buildHistoryWindow,
+  useAiWorkspace,
+} from '@/engine/ai-store';
 import {
   GLOBAL_MEMORY_COURSE_ID,
   compactAiThreadReasoning,
@@ -116,8 +130,20 @@ import {
   type AiThreadSearchMatch,
   type AiThreadSearchMatchField,
 } from '@/lib/ai-thread-nav';
+import {
+  computeBudgetBuckets,
+  computeDualCacheMetrics,
+  computeTurnCacheHitRate,
+  estimateTextTokens,
+  formatCompactTokens,
+  formatContextUsedPercent,
+  inferModelContextLimit,
+} from '@/lib/context-metrics';
+import { masteryToScore } from '@/lib/mastery';
+import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { AiMarkdown } from './AiMarkdown';
 import { AiMemoryDrawer } from './AiMemoryDrawer';
 import { AiPromptManagerDialog } from './AiPromptManagerDialog';
@@ -221,6 +247,8 @@ interface InlineMemoryDraftState {
   content: string;
   conceptIds: string[];
   pinned: boolean;
+  syncWeakness: boolean;
+  boostFsrs: boolean;
 }
 
 interface InlineAnnotationDraftState {
@@ -291,14 +319,43 @@ function formatSec(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+const DEPTH_TOKEN_BUDGETS: Record<AiContextDepth, number> = {
+  compact: 5000,
+  standard: 9500,
+  deep: 15500,
+};
+
+const CONTEXT_BUCKET_TONE_CLASS: Record<string, string> = {
+  system: 'bg-foreground/65',
+  rag: 'bg-primary',
+  compaction: 'bg-sem-l4',
+  history: 'bg-sem-ok',
+  memories_draft: 'bg-sem-warn',
+};
+
+function formatWarmthCountdown(remainingSec: number): string {
+  const safe = Math.max(0, Math.floor(remainingSec));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}分${secs}秒`;
+}
+
 function formatCompactTelemetry(telemetry?: AiMessageTelemetry): string | null {
   if (!telemetry) return null;
   const parts: string[] = [];
   if (typeof telemetry.ttftMs === 'number' && Number.isFinite(telemetry.ttftMs)) {
     parts.push(`${formatSec(telemetry.ttftMs)} 首字`);
   }
-  if (typeof telemetry.tokensPerSec === 'number' && Number.isFinite(telemetry.tokensPerSec)) {
-    parts.push(`${telemetry.tokensPerSec} tok/s`);
+  const speed =
+    typeof telemetry.streamingTps === 'number' && Number.isFinite(telemetry.streamingTps)
+      ? telemetry.streamingTps
+      : telemetry.tokensPerSec;
+  if (typeof speed === 'number' && Number.isFinite(speed)) {
+    parts.push(`${speed} tok/s`);
+  }
+  const turnCache = computeTurnCacheHitRate(telemetry);
+  if (turnCache.hitPct !== null) {
+    parts.push(`缓存 ${formatContextUsedPercent(turnCache.hitPct)}`);
   }
   if (typeof telemetry.thinkingMs === 'number' && telemetry.thinkingMs > 0) {
     parts.push(`思考 ${formatSec(telemetry.thinkingMs)}`);
@@ -318,8 +375,13 @@ function mapStreamTelemetryToRecord(t?: AiStreamTelemetry): AiMessageTelemetry |
     outputChars: t.outputChars,
     estimatedOutputTokens: t.estimatedOutputTokens,
     tokensPerSec: t.tokensPerSec,
+    ...(t.streamingTps !== undefined ? { streamingTps: t.streamingTps } : {}),
+    ...(t.e2eTps !== undefined ? { e2eTps: t.e2eTps } : {}),
     ...(t.promptTokens !== undefined ? { promptTokens: t.promptTokens } : {}),
     ...(t.completionTokens !== undefined ? { completionTokens: t.completionTokens } : {}),
+    ...(t.cachedInputTokens !== undefined ? { cachedInputTokens: t.cachedInputTokens } : {}),
+    ...(t.cacheWriteTokens !== undefined ? { cacheWriteTokens: t.cacheWriteTokens } : {}),
+    ...(t.usageSource !== undefined ? { usageSource: t.usageSource } : {}),
     ...(t.usedFallback !== undefined ? { usedFallback: t.usedFallback } : {}),
     ...(t.usedKeyLabel ? { usedKeyLabel: t.usedKeyLabel } : {}),
   };
@@ -485,6 +547,9 @@ export function AiTutorPanel() {
     examAttempts,
     wrongItems,
     fsrsCards,
+    recordAiConceptAsk,
+    markConceptWeakness,
+    resolveConceptWeakness,
     aiContextSeed,
     clearAiContextSeed,
     openConceptDrawer,
@@ -549,6 +614,34 @@ export function AiTutorPanel() {
 
   const [isDistilling, setIsDistilling] = useState(false);
   const [pendingDistillDrafts, setPendingDistillDrafts] = useState<AiMemoryDraft[]>([]);
+
+  // Context window monitor, structured compaction & L1 repeat-ask stall states
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [isCompacting, setIsCompacting] = useState<'llm' | 'local' | null>(null);
+  const [dismissedCompactAtCount, setDismissedCompactAtCount] = useState<number | null>(null);
+  const [expandedAnchorIds, setExpandedAnchorIds] = useState<Record<string, boolean>>({});
+  const [warmthNowMs, setWarmthNowMs] = useState<number>(() => Date.now());
+  const [stallAddToWeakness, setStallAddToWeakness] = useState(true);
+  const [stallBoostFsrs, setStallBoostFsrs] = useState(true);
+  const [stallLowerMasteryTo2, setStallLowerMasteryTo2] = useState(false);
+  const [dismissedStallKey, setDismissedStallKey] = useState<string | null>(null);
+  const [confirmedStallKey, setConfirmedStallKey] = useState<string | null>(null);
+  const [autoWeaknessApplied, setAutoWeaknessApplied] = useState<{
+    key: string;
+    conceptId: string;
+    titleZh: string;
+  } | null>(null);
+  const autoWeaknessTriggeredRef = useRef<Set<string>>(new Set());
+
+  const contextPopover = useAnchoredPopover({
+    open: contextPopoverOpen,
+    onOpenChange: setContextPopoverOpen,
+    preferredWidth: 360,
+    minWidth: 296,
+    estimatedHeight: 420,
+    listChromeHeight: 160,
+    align: 'start',
+  });
 
   const workspace = useAiWorkspace(courseId, config.storageMode);
 
@@ -1042,6 +1135,295 @@ export function AiTutorPanel() {
     return persisted;
   }, [workspace.activeThread, workspace.activeThreadId, streamingView]);
 
+  const persistedThreadMessages = workspace.activeThread?.messages ?? [];
+
+  // Live active history window (compaction-aware & sliding-window-aware)
+  const activeHistoryWindow = useMemo(
+    () => buildHistoryWindow(persistedThreadMessages, config.contextDepth),
+    [persistedThreadMessages, config.contextDepth],
+  );
+
+  const activeCompactionAnchorMsg = useMemo(() => {
+    if (!activeHistoryWindow.activeCompactionAnchorId) return null;
+    return (
+      persistedThreadMessages.find(
+        (m) => m.id === activeHistoryWindow.activeCompactionAnchorId,
+      ) ?? null
+    );
+  }, [persistedThreadMessages, activeHistoryWindow.activeCompactionAnchorId]);
+
+  const dualCacheMetrics = useMemo(
+    () => computeDualCacheMetrics(persistedThreadMessages, warmthNowMs),
+    [persistedThreadMessages, warmthNowMs],
+  );
+
+  // Refresh 5-min prefix cache warmth countdown only when popover is open & warm
+  useEffect(() => {
+    if (!contextPopoverOpen) return;
+    setWarmthNowMs(Date.now());
+    if (!dualCacheMetrics.warmth.isWarm) return;
+    const timer = window.setInterval(() => {
+      setWarmthNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [contextPopoverOpen, dualCacheMetrics.warmth.isWarm, persistedThreadMessages.length]);
+
+  const latestAssistantTelemetry = useMemo(() => {
+    for (let i = persistedThreadMessages.length - 1; i >= 0; i--) {
+      const m = persistedThreadMessages[i];
+      if (
+        m.role === 'assistant' &&
+        m.kind !== 'context_divider' &&
+        m.kind !== 'compaction_anchor' &&
+        !m.error &&
+        !m.errorInfo &&
+        m.telemetry
+      ) {
+        return m.telemetry;
+      }
+    }
+    return null;
+  }, [persistedThreadMessages]);
+
+  const contextMonitorMetrics = useMemo(() => {
+    const modelLimitInfo = inferModelContextLimit(
+      activeProfile.model,
+      activeProfile.contextWindowOverride,
+    );
+    const depthBudgetTokens = DEPTH_TOKEN_BUDGETS[config.contextDepth] ?? 9500;
+    const effectiveBudgetTokens =
+      typeof activeProfile.contextWindowOverride === 'number' &&
+      Number.isFinite(activeProfile.contextWindowOverride) &&
+      activeProfile.contextWindowOverride > 0
+        ? modelLimitInfo.limitTokens
+        : Math.min(modelLimitInfo.limitTokens, depthBudgetTokens);
+
+    // Find latest boundary index to inspect post-boundary telemetry cleanly
+    let lastBoundaryIdx = -1;
+    for (let i = persistedThreadMessages.length - 1; i >= 0; i--) {
+      const k = persistedThreadMessages[i]?.kind;
+      if (k === 'context_divider' || k === 'compaction_anchor') {
+        lastBoundaryIdx = i;
+        break;
+      }
+    }
+    const postBoundaryMsgs =
+      lastBoundaryIdx >= 0
+        ? persistedThreadMessages.slice(lastBoundaryIdx + 1)
+        : persistedThreadMessages;
+
+    let latestPostBoundaryAssistant: AiMessageRecord | null = null;
+    for (let i = postBoundaryMsgs.length - 1; i >= 0; i--) {
+      const m = postBoundaryMsgs[i];
+      if (m.role === 'assistant' && !m.error && !m.errorInfo) {
+        latestPostBoundaryAssistant = m;
+        break;
+      }
+    }
+
+    const systemTokens =
+      estimateTextTokens(
+        `${activePromptMode.systemInstruction}\n${activeProfile.systemAddon ?? ''}`,
+      ) + 320;
+
+    // RAG / pinned concepts bucket estimate
+    const latestInspector = latestPostBoundaryAssistant
+      ? inspectorDetailMapRef.current.get(latestPostBoundaryAssistant.id)
+      : undefined;
+    let ragTokens = 0;
+    if (latestInspector && latestInspector.usedChars > 0) {
+      ragTokens = Math.max(80, Math.round(latestInspector.usedChars / 2.2));
+    } else {
+      const pinnedIds = Array.from(
+        new Set([
+          ...(workspace.activeThread?.pinnedConceptIds ?? []),
+          ...(aiContextSeed?.conceptId ? [aiContextSeed.conceptId] : []),
+          ...(aiContextSeed?.conceptIds ?? []),
+        ]),
+      ).slice(0, 6);
+      for (const cid of pinnedIds) {
+        const rec = activeCourse.concepts[cid];
+        if (!rec) continue;
+        ragTokens += estimateTextTokens(
+          `${rec.concept.titleZh} ${rec.concept.titleEn} ${rec.concept.plainTextZh.slice(0, 400)}`,
+        );
+      }
+      if (aiContextSeed?.selectedText) {
+        ragTokens += estimateTextTokens(aiContextSeed.selectedText);
+      }
+    }
+
+    const compactionTokens = activeCompactionAnchorMsg?.compaction
+      ? estimateTextTokens(activeCompactionAnchorMsg.compaction.rehydratedPromptText)
+      : 0;
+
+    // Avoid double-counting compaction prefix messages inside active history
+    const verbatimHistoryMsgs = activeHistoryWindow.activeCompactionAnchorId
+      ? activeHistoryWindow.historyMessages.slice(2)
+      : activeHistoryWindow.historyMessages;
+    const historyTokens = verbatimHistoryMsgs.reduce(
+      (sum, m) => sum + estimateTextTokens(m.content),
+      0,
+    );
+
+    const pinnedMemoryTokens = config.enablePersonalMemory
+      ? workspace.memories
+          .filter((m) => m.enabled && m.pinned)
+          .slice(0, 4)
+          .reduce((sum, m) => sum + estimateTextTokens(`${m.title} ${m.content}`), 0)
+      : 0;
+    const draftTokens =
+      estimateTextTokens(input) +
+      pendingQuotes.reduce((sum, q) => sum + estimateTextTokens(q.excerpt), 0);
+    const memoriesDraftTokens = pinnedMemoryTokens + draftTokens;
+
+    const estimatedTotalTokens =
+      systemTokens + ragTokens + compactionTokens + historyTokens + memoriesDraftTokens;
+
+    const hasActualPromptTokens =
+      typeof latestPostBoundaryAssistant?.telemetry?.promptTokens === 'number' &&
+      Number.isFinite(latestPostBoundaryAssistant.telemetry.promptTokens) &&
+      latestPostBoundaryAssistant.telemetry.promptTokens > 0 &&
+      latestPostBoundaryAssistant.telemetry.usageSource !== 'estimated';
+
+    const hasActiveContextData =
+      persistedThreadMessages.length > 0 ||
+      input.trim().length > 0 ||
+      pendingQuotes.length > 0;
+
+    const usageSource: 'actual' | 'estimated' = hasActualPromptTokens
+      ? 'actual'
+      : 'estimated';
+
+    const usedTokens = !hasActiveContextData
+      ? 0
+      : hasActualPromptTokens
+        ? Math.round(latestPostBoundaryAssistant!.telemetry!.promptTokens!) + draftTokens
+        : estimatedTotalTokens;
+
+    // When actual promptTokens exceeds depthBudget, scale bucket budget cleanly to model limit if needed
+    const displayBudgetTokens =
+      hasActualPromptTokens && usedTokens > effectiveBudgetTokens
+        ? Math.min(modelLimitInfo.limitTokens, Math.max(effectiveBudgetTokens, usedTokens))
+        : effectiveBudgetTokens;
+
+    const budget = computeBudgetBuckets({
+      used: usedTokens,
+      budget: hasActiveContextData ? displayBudgetTokens : 0,
+      compactThresholdRatio: 0.75,
+      categories: [
+        { key: 'system', label: '系统与指令', tokens: hasActiveContextData ? systemTokens : 0, tone: 'system' },
+        { key: 'rag', label: 'RAG / 串联知识', tokens: hasActiveContextData ? ragTokens : 0, tone: 'rag' },
+        { key: 'compaction', label: '压缩锚点', tokens: hasActiveContextData ? compactionTokens : 0, tone: 'compaction' },
+        { key: 'history', label: '活跃对话历史', tokens: hasActiveContextData ? historyTokens : 0, tone: 'history' },
+        { key: 'memories_draft', label: '个人记忆与草稿', tokens: hasActiveContextData ? memoriesDraftTokens : 0, tone: 'memories_draft' },
+      ],
+    });
+
+    const modelWindowRemaining = Math.max(0, modelLimitInfo.limitTokens - usedTokens);
+
+    return {
+      hasActiveContextData,
+      usageSource,
+      usedTokens,
+      effectiveBudgetTokens: displayBudgetTokens,
+      modelLimitInfo,
+      modelWindowRemaining,
+      budget,
+    };
+  }, [
+    activeProfile.model,
+    activeProfile.contextWindowOverride,
+    activeProfile.systemAddon,
+    config.contextDepth,
+    config.enablePersonalMemory,
+    persistedThreadMessages,
+    activePromptMode.systemInstruction,
+    workspace.activeThread?.pinnedConceptIds,
+    workspace.memories,
+    aiContextSeed,
+    activeCourse.concepts,
+    activeCompactionAnchorMsg,
+    activeHistoryWindow,
+    input,
+    pendingQuotes,
+  ]);
+
+  // L1 Repeat-Ask Stall Detection across recent turns (including across compaction anchors)
+  const activeStallConceptId = useMemo(() => {
+    if (aiContextSeed?.conceptId && activeCourse.concepts[aiContextSeed.conceptId]) {
+      return aiContextSeed.conceptId;
+    }
+    if (
+      workspace.activeThread?.anchorConceptId &&
+      activeCourse.concepts[workspace.activeThread.anchorConceptId]
+    ) {
+      return workspace.activeThread.anchorConceptId;
+    }
+    for (let i = persistedThreadMessages.length - 1; i >= 0; i--) {
+      const cid = persistedThreadMessages[i]?.anchorConceptId;
+      if (cid && activeCourse.concepts[cid]) return cid;
+    }
+    if (activeConceptId && activeCourse.concepts[activeConceptId]) {
+      return activeConceptId;
+    }
+    return undefined;
+  }, [
+    aiContextSeed?.conceptId,
+    workspace.activeThread?.anchorConceptId,
+    persistedThreadMessages,
+    activeConceptId,
+    activeCourse.concepts,
+  ]);
+
+  const repeatAskStall = useMemo(
+    () => detectRepeatAskStall(persistedThreadMessages, activeStallConceptId),
+    [persistedThreadMessages, activeStallConceptId],
+  );
+
+  const stallConceptTitle = repeatAskStall.conceptId
+    ? activeCourse.concepts[repeatAskStall.conceptId]?.concept.titleZh ??
+      repeatAskStall.conceptId
+    : '';
+  const stallMasteryScore = repeatAskStall.conceptId
+    ? masteryToScore(getConceptStatus(repeatAskStall.conceptId))
+    : 5;
+  const stallKey = repeatAskStall.stalled
+    ? `${workspace.activeThreadId ?? 'none'}:${repeatAskStall.conceptId}:${repeatAskStall.count}`
+    : null;
+  const isStallActiveForStrip = Boolean(
+    repeatAskStall.stalled &&
+      stallKey &&
+      stallMasteryScore <= 3 &&
+      dismissedStallKey !== stallKey &&
+      confirmedStallKey !== stallKey,
+  );
+
+  // Optional auto-add weakness when config.autoAddWeaknessFromAi is enabled
+  useEffect(() => {
+    if (!config.autoAddWeaknessFromAi || !isStallActiveForStrip || !stallKey) return;
+    if (autoWeaknessTriggeredRef.current.has(stallKey)) return;
+    autoWeaknessTriggeredRef.current.add(stallKey);
+    const cid = repeatAskStall.conceptId;
+    const titleZh = stallConceptTitle;
+    void markConceptWeakness(cid, {
+      source: 'ai_repeat_ask',
+      reason: `AI 对话连续追问 ${repeatAskStall.count} 次`,
+      boostFsrs: true,
+      boostLevel: 1,
+      lowerMasteryTo2: false,
+    });
+    setAutoWeaknessApplied({ key: stallKey, conceptId: cid, titleZh });
+  }, [
+    config.autoAddWeaknessFromAi,
+    isStallActiveForStrip,
+    stallKey,
+    repeatAskStall.conceptId,
+    repeatAskStall.count,
+    stallConceptTitle,
+    markConceptWeakness,
+  ]);
+
   // Auto-scroll conversation list when messages update unless user scrolled up
   useEffect(() => {
     const el = scrollRef.current;
@@ -1379,8 +1761,85 @@ export function AiTutorPanel() {
       createdAt: Date.now(),
     };
     await workspace.replaceThreadMessages(thread.id, [...thread.messages, divider]);
+    setContextPopoverOpen(false);
     showToast('已插入清除上下文分割线');
   }, [workspace, isStreaming, showToast]);
+
+  const handleRunCompaction = useCallback(
+    async (mode: 'llm' | 'local') => {
+      const thread = workspace.activeThread;
+      if (!thread || isStreaming || isCompacting !== null) return;
+      if (activeHistoryWindow.historyTurnsTotalSinceBoundary < 1) {
+        showToast('当前上下文窗口暂无可压缩的历史对话');
+        return;
+      }
+      setIsCompacting(mode);
+      try {
+        const currentConfig = loadAiConfig();
+        const currentProfile = getActiveAiProfile(currentConfig);
+        const payload =
+          mode === 'llm' && isProfileReady(currentProfile)
+            ? await runAiCompaction({
+                messages: thread.messages,
+                course: activeCourse,
+                getConceptStatus,
+                memories: workspace.memories,
+                wrongItems,
+                profile: currentProfile,
+                useCorsProxy: currentConfig.useCorsProxy,
+                corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+              })
+            : buildDegradedCompactionPayload({
+                messages: thread.messages,
+                course: activeCourse,
+                getConceptStatus,
+                memories: workspace.memories,
+                wrongItems,
+              });
+
+        const anchorMsg: AiMessageRecord = {
+          id: `cmp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          role: 'assistant',
+          kind: 'compaction_anchor',
+          content: '',
+          compaction: payload,
+          createdAt: Date.now(),
+        };
+        await workspace.replaceThreadMessages(thread.id, [...thread.messages, anchorMsg]);
+        setDismissedCompactAtCount(null);
+        setContextPopoverOpen(false);
+        showToast(
+          payload.mode === 'llm_summary'
+            ? `已完成 AI 语义压缩（归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`
+            : `已生成本地压缩锚点（0 Token，归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`,
+        );
+      } finally {
+        setIsCompacting(null);
+      }
+    },
+    [
+      workspace,
+      isStreaming,
+      isCompacting,
+      activeHistoryWindow.historyTurnsTotalSinceBoundary,
+      activeCourse,
+      getConceptStatus,
+      wrongItems,
+      showToast,
+    ],
+  );
+
+  const handleUndoCompaction = useCallback(
+    async (anchorMessageId: string) => {
+      const thread = workspace.activeThread;
+      if (!thread || isStreaming) return;
+      const nextMessages = thread.messages.filter((m) => m.id !== anchorMessageId);
+      if (nextMessages.length === thread.messages.length) return;
+      await workspace.replaceThreadMessages(thread.id, nextMessages);
+      showToast('已撤销压缩锚点，原历史对话已恢复为活跃上下文');
+    },
+    [workspace, isStreaming, showToast],
+  );
 
   const handleDeleteTurn = useCallback(
     async (messageId: string) => {
@@ -1472,7 +1931,12 @@ export function AiTutorPanel() {
       const idx = displayedMessages.findIndex((m) => m.id === assistantMessageId);
       if (idx <= 0) return undefined;
       for (let i = idx - 1; i >= 0; i--) {
-        if (displayedMessages[i]?.kind === 'context_divider') break;
+        if (
+          displayedMessages[i]?.kind === 'context_divider' ||
+          displayedMessages[i]?.kind === 'compaction_anchor'
+        ) {
+          break;
+        }
         if (displayedMessages[i]?.role === 'user') {
           return displayedMessages[i];
         }
@@ -1718,7 +2182,12 @@ export function AiTutorPanel() {
   const openInlineSaveMemory = (msg: AiMessageRecord, msgIdx: number) => {
     let prevUserText: string | undefined;
     for (let i = msgIdx - 1; i >= 0; i--) {
-      if (displayedMessages[i]?.kind === 'context_divider') break;
+      if (
+        displayedMessages[i]?.kind === 'context_divider' ||
+        displayedMessages[i]?.kind === 'compaction_anchor'
+      ) {
+        break;
+      }
       if (displayedMessages[i]?.role === 'user') {
         prevUserText = displayedMessages[i].content;
         break;
@@ -1752,6 +2221,8 @@ export function AiTutorPanel() {
       content: extracted.content,
       conceptIds,
       pinned: false,
+      syncWeakness: true,
+      boostFsrs: true,
     });
   };
 
@@ -1764,6 +2235,7 @@ export function AiTutorPanel() {
 
     setSavingInlineMemory(true);
     try {
+      const targetConceptIds = inlineMemoryDraft.isGlobal ? [] : inlineMemoryDraft.conceptIds;
       await workspace.saveMemory({
         courseId:
           inlineMemoryDraft.kind === 'preference' && inlineMemoryDraft.isGlobal
@@ -1772,13 +2244,36 @@ export function AiTutorPanel() {
         kind: inlineMemoryDraft.kind,
         title,
         content,
-        conceptIds: inlineMemoryDraft.isGlobal ? [] : inlineMemoryDraft.conceptIds,
+        conceptIds: targetConceptIds,
         sourceThreadId: workspace.activeThreadId ?? undefined,
         pinned: inlineMemoryDraft.pinned,
         enabled: true,
       });
+      if (
+        inlineMemoryDraft.kind === 'misconception' &&
+        targetConceptIds.length > 0 &&
+        inlineMemoryDraft.syncWeakness
+      ) {
+        await Promise.all(
+          targetConceptIds.map((cid) =>
+            markConceptWeakness(cid, {
+              source: 'ai_misconception',
+              reason: title,
+              boostFsrs: inlineMemoryDraft.boostFsrs,
+              boostLevel: 2,
+              lowerMasteryTo2: false,
+            }),
+          ),
+        );
+      }
       setInlineMemoryDraft(null);
-      showToast('已存入个人记忆库');
+      showToast(
+        inlineMemoryDraft.kind === 'misconception' &&
+          targetConceptIds.length > 0 &&
+          inlineMemoryDraft.syncWeakness
+          ? '已存入个人记忆并同步加入薄弱知识点本'
+          : '已存入个人记忆库',
+      );
     } finally {
       setSavingInlineMemory(false);
     }
@@ -1850,15 +2345,86 @@ export function AiTutorPanel() {
       }
 
       // Determine messages prior to the current user prompt for history window calculation
-      const baseThreadMessages = options?.replaceFromMessages ?? targetThread.messages;
-      const historySourceMessages = options?.reuseLastUserTurn
+      let baseThreadMessages = options?.replaceFromMessages ?? targetThread.messages;
+      let historySourceMessages = options?.reuseLastUserTurn
         ? baseThreadMessages.slice(0, -1)
         : baseThreadMessages;
 
-      const historyWindow = buildHistoryWindow(
+      let historyWindow = buildHistoryWindow(
         historySourceMessages,
         currentConfig.contextDepth,
       );
+
+      // Optional 85% auto-compaction before sending a new user turn
+      if (
+        currentConfig.autoCompactEnabled &&
+        !options?.reuseLastUserTurn &&
+        historyWindow.historyTurnsTotalSinceBoundary >= 1 &&
+        baseThreadMessages[baseThreadMessages.length - 1]?.kind !== 'compaction_anchor'
+      ) {
+        const autoLimitInfo = inferModelContextLimit(
+          requestProfile.model,
+          requestProfile.contextWindowOverride,
+        );
+        const autoDepthBudget = DEPTH_TOKEN_BUDGETS[currentConfig.contextDepth] ?? 9500;
+        const autoEffectiveBudget =
+          typeof requestProfile.contextWindowOverride === 'number' &&
+          Number.isFinite(requestProfile.contextWindowOverride) &&
+          requestProfile.contextWindowOverride > 0
+            ? autoLimitInfo.limitTokens
+            : Math.min(autoLimitInfo.limitTokens, autoDepthBudget);
+
+        const lastAssist = [...historySourceMessages]
+          .reverse()
+          .find(
+            (m) =>
+              m.role === 'assistant' &&
+              m.kind !== 'context_divider' &&
+              m.kind !== 'compaction_anchor' &&
+              !m.error &&
+              !m.errorInfo,
+          );
+        const estimatedPreTokens =
+          typeof lastAssist?.telemetry?.promptTokens === 'number' &&
+          lastAssist.telemetry.promptTokens > 0 &&
+          lastAssist.telemetry.usageSource !== 'estimated'
+            ? lastAssist.telemetry.promptTokens + estimateTextTokens(trimmed)
+            : historyWindow.historyMessages.reduce(
+                (sum, m) => sum + estimateTextTokens(m.content),
+                0,
+              ) +
+              estimateTextTokens(promptMode.systemInstruction) +
+              estimateTextTokens(trimmed) +
+              600;
+
+        if (autoEffectiveBudget > 0 && estimatedPreTokens / autoEffectiveBudget >= 0.85) {
+          const payload = await runAiCompaction({
+            messages: baseThreadMessages,
+            course: activeCourse,
+            getConceptStatus,
+            memories: workspace.memories,
+            wrongItems,
+            profile: requestProfile,
+            useCorsProxy: currentConfig.useCorsProxy,
+            corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+          });
+          const autoAnchor: AiMessageRecord = {
+            id: `cmp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            kind: 'compaction_anchor',
+            content: '',
+            compaction: payload,
+            createdAt: Date.now(),
+          };
+          baseThreadMessages = [...baseThreadMessages, autoAnchor];
+          historySourceMessages = baseThreadMessages;
+          historyWindow = buildHistoryWindow(
+            historySourceMessages,
+            currentConfig.contextDepth,
+          );
+          showToast('上下文已达 85%，已自动执行结构化压缩');
+        }
+      }
 
       const activeMemoriesForRag = currentConfig.enablePersonalMemory
         ? workspace.memories
@@ -1902,6 +2468,21 @@ export function AiTutorPanel() {
         ? redactSecrets(effectiveSeed.selectedText.trim(), secrets).slice(0, 1200)
         : undefined;
       const anchorConceptId = effectiveSeed?.conceptId ?? targetThread.anchorConceptId;
+
+      // L0 silent AI concept ask counter (non-destructive telemetry)
+      const relatedAskConceptIds = Array.from(
+        new Set(
+          [
+            anchorConceptId,
+            ...(effectiveSeed?.conceptIds ?? []),
+            ...(targetThread.pinnedConceptIds ?? []),
+            ...rag.citedConcepts.map((c) => c.conceptId),
+          ].filter((cid): cid is string => Boolean(cid && activeCourse.concepts[cid])),
+        ),
+      );
+      if (relatedAskConceptIds.length > 0 && !options?.reuseLastUserTurn) {
+        void recordAiConceptAsk(relatedAskConceptIds);
+      }
 
       const reusedUserMsg = options?.reuseLastUserTurn
         ? baseThreadMessages[baseThreadMessages.length - 1]
@@ -2115,6 +2696,7 @@ export function AiTutorPanel() {
       getConceptFlag,
       wrongItems,
       fsrsCards,
+      recordAiConceptAsk,
       pendingQuotes,
       showToast,
       finalizeStreamSession,
@@ -2129,7 +2711,12 @@ export function AiTutorPanel() {
       const persisted = thread.messages;
       let userIdx = -1;
       for (let i = Math.min(assistantIdx - 1, persisted.length - 1); i >= 0; i--) {
-        if (persisted[i]?.kind === 'context_divider') break;
+        if (
+          persisted[i]?.kind === 'context_divider' ||
+          persisted[i]?.kind === 'compaction_anchor'
+        ) {
+          break;
+        }
         if (persisted[i]?.role === 'user') {
           userIdx = i;
           break;
@@ -3713,6 +4300,168 @@ export function AiTutorPanel() {
             );
           }
 
+          // Compaction Anchor Card rendering
+          if (turn.kind === 'compaction_anchor' && turn.compaction) {
+            const cmp = turn.compaction;
+            const isExpanded = Boolean(expandedAnchorIds[turn.id]);
+            const isLlmMode = cmp.mode === 'llm_summary';
+            return (
+              <div
+                key={turn.id}
+                data-testid="ai-compaction-anchor-card"
+                className="my-1.5 rounded-xl border border-border-strong/80 bg-surface-subtle/50 px-3 py-2 text-xs space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedAnchorIds((prev) => ({
+                        ...prev,
+                        [turn.id]: !prev[turn.id],
+                      }))
+                    }
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                  >
+                    {isExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    )}
+                    <Minimize2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    <span className="inline-flex shrink-0 items-center rounded border border-border bg-surface px-1.5 py-0.2 text-[10px] font-medium text-foreground">
+                      {isLlmMode ? 'AI 语义压缩' : '本地降级锚点 · 0 Token'}
+                    </span>
+                    <span className="truncate text-[11px] text-muted-foreground tabular-nums">
+                      已压缩 {cmp.compactedTurnCount} 轮 · 回收 ~{cmp.savedCharsEstimate} 字
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="ai-undo-compaction-btn"
+                    disabled={isStreaming}
+                    onClick={() => void handleUndoCompaction(turn.id)}
+                    title="移除该压缩锚点，重新将上方原文对话纳入活跃上下文"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-45 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                    撤销压缩
+                  </button>
+                </div>
+
+                {isExpanded && (
+                  <div className="space-y-2 border-t border-border/70 pt-2 text-[11.5px] leading-relaxed">
+                    <div>
+                      <div className="text-[10.5px] font-semibold text-muted-foreground">
+                        [初始目标]
+                      </div>
+                      <p className="mt-0.5 text-foreground/90 break-words">
+                        {cmp.initialGoal}
+                      </p>
+                    </div>
+
+                    {cmp.phaseAnchors.length > 0 && (
+                      <div>
+                        <div className="text-[10.5px] font-semibold text-muted-foreground">
+                          阶段锚点链 ({cmp.phaseAnchors.length})
+                        </div>
+                        <ul className="mt-0.5 space-y-1 text-foreground/90">
+                          {cmp.phaseAnchors.map((pa) => (
+                            <li key={pa.cpId} className="flex items-baseline gap-1.5">
+                              <span className="shrink-0 rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
+                                {pa.cpId}
+                              </span>
+                              <span className="min-w-0 break-words">{pa.summary}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {cmp.resolvedTakeaways.length > 0 && (
+                      <div>
+                        <div className="text-[10.5px] font-semibold text-muted-foreground">
+                          已解决要点
+                        </div>
+                        <ul className="mt-0.5 list-disc pl-4 space-y-0.5 text-foreground/90">
+                          {cmp.resolvedTakeaways.map((item, i) => (
+                            <li key={i} className="break-words">{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {cmp.unresolvedBlockers.length > 0 && (
+                      <div>
+                        <div className="text-[10.5px] font-semibold text-sem-warn">
+                          未攻克卡点
+                        </div>
+                        <ul className="mt-0.5 list-disc pl-4 space-y-0.5 text-foreground/90">
+                          {cmp.unresolvedBlockers.map((item, i) => (
+                            <li key={i} className="break-words">{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {cmp.conceptPointers.length > 0 && (
+                      <div>
+                        <div className="text-[10.5px] font-semibold text-muted-foreground">
+                          知识点指针
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          {cmp.conceptPointers.map((ptr) => (
+                            <button
+                              key={ptr.conceptId}
+                              type="button"
+                              onClick={() => openConceptDrawer(ptr.conceptId)}
+                              title={ptr.oneLineAnchor}
+                              className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10.5px] text-foreground hover:border-primary/45 hover:bg-surface-subtle transition-colors cursor-pointer"
+                            >
+                              <BookOpen className="h-2.5 w-2.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                              <span className="max-w-[10rem] truncate">{ptr.titleZh}</span>
+                              <span className="font-mono text-[9.5px] text-muted-foreground">
+                                {ptr.masteryLabel}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          const showSlidingWindowDivider =
+            activeHistoryWindow.droppedTurnCount > 0 &&
+            activeHistoryWindow.firstKeptMessageId === turn.id;
+
+          const slidingWindowDividerNode = showSlidingWindowDivider ? (
+            <div
+              data-testid="ai-sliding-window-divider"
+              className="my-1.5 flex items-center gap-2 py-1 text-[10.5px] text-muted-foreground"
+            >
+              <span className="h-px flex-1 border-t border-dashed border-border-strong/85" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 tabular-nums">
+                <span>
+                  以下为当前发送给模型的上下文窗口 · 已滑出 {activeHistoryWindow.droppedTurnCount} 轮早期对话
+                </span>
+                <button
+                  type="button"
+                  disabled={isStreaming || isCompacting !== null}
+                  onClick={() => void handleRunCompaction(profileReady ? 'llm' : 'local')}
+                  className="rounded px-1.5 py-0.2 font-medium text-foreground hover:bg-surface-subtle disabled:opacity-45 cursor-pointer"
+                >
+                  压缩归档
+                </button>
+              </span>
+              <span className="h-px flex-1 border-t border-dashed border-border-strong/85" />
+            </div>
+          ) : null;
+
           // User Turn
           if (turn.role === 'user') {
             const isEditing = editingUserTurnId === turn.id;
@@ -3720,12 +4469,13 @@ export function AiTutorPanel() {
             const isActiveHit = activeSearchMatch?.messageId === turn.id;
             const isLocated = locatedMessageId === turn.id;
             return (
-              <div
-                key={turn.id}
-                data-ai-message-id={turn.id}
-                data-ai-located={isLocated ? 'true' : undefined}
-                className="group flex flex-col items-end space-y-1"
-              >
+              <React.Fragment key={turn.id}>
+                {slidingWindowDividerNode}
+                <div
+                  data-ai-message-id={turn.id}
+                  data-ai-located={isLocated ? 'true' : undefined}
+                  className="group flex flex-col items-end space-y-1"
+                >
                 {isEditing ? (
                   <form
                     onSubmit={(e) => {
@@ -3863,6 +4613,7 @@ export function AiTutorPanel() {
                   </>
                 )}
               </div>
+              </React.Fragment>
             );
           }
 
@@ -4247,7 +4998,7 @@ export function AiTutorPanel() {
                           }
                           title="点击查看本轮完整耗时与 Token 遥测"
                           className={cn(
-                            'inline-flex max-w-[14rem] items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors cursor-pointer',
+                            'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors cursor-pointer',
                             isTelemetryOpen
                               ? 'border-border-strong bg-surface text-foreground'
                               : 'border-border/75 bg-surface/75 text-muted-foreground hover:text-foreground',
@@ -4448,10 +5199,27 @@ export function AiTutorPanel() {
                         {turn.telemetry?.tokensPerSec != null && (
                           <span>吞吐：{turn.telemetry.tokensPerSec} tok/s</span>
                         )}
+                        {turn.telemetry?.streamingTps != null && (
+                          <span>稳态流式：{turn.telemetry.streamingTps} tok/s</span>
+                        )}
+                        {turn.telemetry?.e2eTps != null && (
+                          <span>端到端：{turn.telemetry.e2eTps} tok/s</span>
+                        )}
+                        {(() => {
+                          const turnCache = computeTurnCacheHitRate(turn.telemetry);
+                          return turnCache.hitPct !== null ? (
+                            <span className="col-span-2 text-sem-ok">
+                              本轮缓存命中：{formatContextUsedPercent(turnCache.hitPct)}（
+                              {formatCompactTokens(turnCache.cachedTokens)} /{' '}
+                              {formatCompactTokens(turnCache.totalInputTokens)}）
+                            </span>
+                          ) : null;
+                        })()}
                         {(turn.telemetry?.promptTokens !== undefined ||
                           turn.telemetry?.completionTokens !== undefined) ? (
                           <span className="col-span-2">
-                            Token 用量：输入 {turn.telemetry?.promptTokens ?? '-'} / 输出{' '}
+                            Token 用量（{turn.telemetry?.usageSource === 'estimated' ? '估算' : '实报'}）：输入{' '}
+                            {turn.telemetry?.promptTokens ?? '-'} / 输出{' '}
                             {turn.telemetry?.completionTokens ?? '-'}
                           </span>
                         ) : turn.telemetry?.estimatedOutputTokens !== undefined ? (
@@ -4787,6 +5555,42 @@ export function AiTutorPanel() {
                     </div>
                   )}
 
+                  {!inlineMemoryDraft.isGlobal &&
+                    inlineMemoryDraft.kind === 'misconception' &&
+                    inlineMemoryDraft.conceptIds.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-subtle/50 px-2 py-1.5">
+                        <FilterCheckbox
+                          size="xs"
+                          tone="primary"
+                          checked={inlineMemoryDraft.syncWeakness}
+                          onChange={(checked) =>
+                            setInlineMemoryDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    syncWeakness: checked,
+                                    boostFsrs: checked ? prev.boostFsrs : false,
+                                  }
+                                : prev,
+                            )
+                          }
+                          label="同步加入薄弱知识点本"
+                        />
+                        <FilterCheckbox
+                          size="xs"
+                          tone="primary"
+                          checked={inlineMemoryDraft.boostFsrs}
+                          disabled={!inlineMemoryDraft.syncWeakness}
+                          onChange={(checked) =>
+                            setInlineMemoryDraft((prev) =>
+                              prev ? { ...prev, boostFsrs: checked } : prev,
+                            )
+                          }
+                          label="提升关联 FSRS 复习权重"
+                        />
+                      </div>
+                    )}
+
                   <div className="flex items-center justify-between gap-2">
                     <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground cursor-pointer">
                       <input
@@ -4871,7 +5675,197 @@ export function AiTutorPanel() {
       </div>
 
       {/* Integrated Compact Multiline Composer */}
-      <div className="shrink-0 border-t border-border bg-surface p-2.5">
+      <div className="shrink-0 border-t border-border bg-surface p-2.5 space-y-2">
+        {/* 75% Compaction Warning Banner */}
+        {contextMonitorMetrics.budget.needsCompactionWarning &&
+          persistedThreadMessages.length >= 2 &&
+          dismissedCompactAtCount !== persistedThreadMessages.length &&
+          !isStreaming && (
+            <div
+              data-testid="ai-compaction-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sem-warn/40 bg-sem-warn-soft/45 px-2.5 py-1.5 text-[11px]"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">
+                <Minimize2 className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                <span className="min-w-0 break-words">
+                  当前上下文已达{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)}
+                  </strong>
+                  ，建议结构化压缩以保留学习目标并稳定前缀缓存。
+                </span>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="ai-banner-compact-llm-btn"
+                  disabled={!profileReady || isCompacting !== null}
+                  onClick={() => void handleRunCompaction('llm')}
+                  className="h-6 bg-surface px-2 text-[10.5px]"
+                >
+                  {isCompacting === 'llm' ? '压缩中…' : 'AI 语义压缩'}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="ai-banner-compact-local-btn"
+                  disabled={isCompacting !== null}
+                  onClick={() => void handleRunCompaction('local')}
+                  className="h-6 px-2 text-[10.5px]"
+                >
+                  {isCompacting === 'local' ? '生成中…' : '本地极速压缩 (0 Token)'}
+                </Button>
+                <button
+                  type="button"
+                  aria-label="暂时忽略压缩提醒"
+                  onClick={() => setDismissedCompactAtCount(persistedThreadMessages.length)}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.75} />
+                </button>
+              </div>
+            </div>
+          )}
+
+        {/* L1 Repeat-Ask Stall & Weakness Confirmation Strip */}
+        {(isStallActiveForStrip ||
+          (autoWeaknessApplied !== null && autoWeaknessApplied.key === stallKey)) && (
+          <div
+            data-testid="ai-stall-weakness-strip"
+            className="rounded-lg border border-border-strong bg-surface-subtle/60 px-2.5 py-2 text-[11px] space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                <AlertTriangle
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sem-warn"
+                  strokeWidth={1.75}
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="leading-snug text-foreground">
+                    {autoWeaknessApplied && autoWeaknessApplied.key === stallKey
+                      ? `已自动将「${autoWeaknessApplied.titleZh}」加入薄弱知识点本并提升 FSRS 复习优先级（近期连续追问 ${repeatAskStall.count} 次）。`
+                      : repeatAskStall.message}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭卡点提示条"
+                onClick={() => {
+                  if (stallKey) setDismissedStallKey(stallKey);
+                  setAutoWeaknessApplied(null);
+                }}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3 w-3" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="ai-stall-switch-mode-btn"
+                onClick={() => {
+                  handleSelectPromptMode(repeatAskStall.suggestedModeId);
+                  showToast(
+                    `已切换为「${
+                      repeatAskStall.suggestedModeId === 'step_derivation'
+                        ? '严谨分步推导'
+                        : '费曼直觉类比'
+                    }」模式`,
+                  );
+                }}
+                className="h-6 bg-surface px-2 text-[10.5px]"
+              >
+                <Sparkles className="h-3 w-3" strokeWidth={1.75} />
+                切换至「
+                {repeatAskStall.suggestedModeId === 'step_derivation'
+                  ? '严谨分步推导'
+                  : '费曼直觉类比'}
+                」
+              </Button>
+
+              {autoWeaknessApplied && autoWeaknessApplied.key === stallKey ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="ai-stall-undo-auto-weakness-btn"
+                  onClick={() => {
+                    void resolveConceptWeakness(autoWeaknessApplied.conceptId);
+                    if (stallKey) setDismissedStallKey(stallKey);
+                    setAutoWeaknessApplied(null);
+                    showToast(`已撤销「${autoWeaknessApplied.titleZh}」的薄弱标记`);
+                  }}
+                  className="h-6 px-2 text-[10.5px]"
+                >
+                  <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                  撤销标记
+                </Button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <FilterCheckbox
+                    size="xs"
+                    tone="primary"
+                    data-testid="ai-stall-chk-weakness"
+                    checked={stallAddToWeakness}
+                    onChange={(checked) => {
+                      setStallAddToWeakness(checked);
+                      if (!checked) setStallBoostFsrs(false);
+                    }}
+                    label="加入薄弱知识点本"
+                  />
+                  <FilterCheckbox
+                    size="xs"
+                    tone="primary"
+                    data-testid="ai-stall-chk-fsrs"
+                    checked={stallBoostFsrs}
+                    disabled={!stallAddToWeakness}
+                    onChange={setStallBoostFsrs}
+                    label="提升 FSRS 复习权重"
+                  />
+                  <FilterCheckbox
+                    size="xs"
+                    tone="neutral"
+                    data-testid="ai-stall-chk-lower-mastery"
+                    checked={stallLowerMasteryTo2}
+                    disabled={!stallAddToWeakness}
+                    onChange={setStallLowerMasteryTo2}
+                    label="熟练度调至 2分 (较弱)"
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-testid="ai-stall-confirm-weakness-btn"
+                    disabled={!stallAddToWeakness}
+                    onClick={() => {
+                      void markConceptWeakness(repeatAskStall.conceptId, {
+                        source: 'ai_repeat_ask',
+                        reason: `AI 对话连续追问 ${repeatAskStall.count} 次`,
+                        boostFsrs: stallBoostFsrs,
+                        boostLevel: 1,
+                        lowerMasteryTo2: stallLowerMasteryTo2,
+                      });
+                      if (stallKey) setConfirmedStallKey(stallKey);
+                      showToast(`已将「${stallConceptTitle}」加入薄弱知识点本`);
+                    }}
+                    className="h-6 bg-surface px-2 text-[10.5px]"
+                  >
+                    <Check className="h-3 w-3" strokeWidth={1.75} />
+                    确认标记
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="rounded-xl border border-border bg-background p-2 focus-within:border-primary transition-colors">
           {/* Pending Multi-Quote Tray Above Composer */}
           {pendingQuotes.length > 0 && (
@@ -5052,35 +6046,395 @@ export function AiTutorPanel() {
               </button>
             </div>
 
-            {isStreaming ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="destructive"
-                data-testid="ai-stop-btn"
-                onClick={abortAndPersistActiveStream}
-                className="h-7 shrink-0 px-2.5 text-xs"
-              >
-                <Square className="h-3 w-3 fill-current" strokeWidth={1.75} />
-                停止
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="xs"
-                variant={showOnboardingPrimary ? 'outline' : 'default'}
-                data-testid="ai-send-btn"
-                disabled={!input.trim()}
-                onClick={() => void sendQuestion(input)}
-                className="h-7 shrink-0 px-3 text-xs"
-              >
-                <Send className="h-3 w-3" strokeWidth={1.75} />
-                发送
-              </Button>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {/* Context Window Ring Meter Pill & Monitor Trigger */}
+              <div ref={contextPopover.anchorRef} className="relative inline-flex items-center">
+                {(() => {
+                  const pct = contextMonitorMetrics.budget.usedPct;
+                  const level = contextMonitorMetrics.budget.level;
+                  const r = 7.5;
+                  const circumference = 2 * Math.PI * r;
+                  const dashOffset =
+                    pct !== null
+                      ? circumference * (1 - Math.min(100, Math.max(0, pct)) / 100)
+                      : circumference;
+                  const strokeClass =
+                    level === 'critical' || level === 'overflow'
+                      ? 'text-sem-core'
+                      : level === 'warn'
+                        ? 'text-sem-warn'
+                        : pct !== null
+                          ? 'text-primary'
+                          : 'text-muted-foreground/40';
+                  return (
+                    <button
+                      type="button"
+                      data-testid="ai-context-meter-btn"
+                      aria-expanded={contextPopoverOpen}
+                      aria-label="查看当前会话上下文窗口监控"
+                      title={
+                        pct !== null
+                          ? `上下文已用 ${formatContextUsedPercent(pct)}（${
+                              contextMonitorMetrics.usageSource === 'actual' ? '实报' : '估算'
+                            } · ${formatCompactTokens(contextMonitorMetrics.usedTokens)} / ${formatCompactTokens(
+                              contextMonitorMetrics.effectiveBudgetTokens,
+                            )}）`
+                          : '点击查看上下文窗口构成与压缩工具'
+                      }
+                      onClick={() => {
+                        contextPopover.reposition();
+                        setContextPopoverOpen((v) => !v);
+                      }}
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap',
+                        contextPopoverOpen
+                          ? 'border-border-strong bg-surface-subtle text-foreground'
+                          : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+                      )}
+                    >
+                      <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 20 20"
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 -rotate-90"
+                      >
+                        <circle
+                          cx="10"
+                          cy="10"
+                          r={r}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          className="text-border"
+                        />
+                        <circle
+                          cx="10"
+                          cy="10"
+                          r={r}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeDasharray={circumference}
+                          strokeDashoffset={dashOffset}
+                          className={strokeClass}
+                        />
+                      </svg>
+                      <span className="font-mono text-[10.5px]">
+                        {formatContextUsedPercent(pct)}
+                      </span>
+                    </button>
+                  );
+                })()}
+              </div>
+
+              {isStreaming ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="destructive"
+                  data-testid="ai-stop-btn"
+                  onClick={abortAndPersistActiveStream}
+                  className="h-7 shrink-0 px-2.5 text-xs"
+                >
+                  <Square className="h-3 w-3 fill-current" strokeWidth={1.75} />
+                  停止
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={showOnboardingPrimary ? 'outline' : 'default'}
+                  data-testid="ai-send-btn"
+                  disabled={!input.trim()}
+                  onClick={() => void sendQuestion(input)}
+                  className="h-7 shrink-0 px-3 text-xs"
+                >
+                  <Send className="h-3 w-3" strokeWidth={1.75} />
+                  发送
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </div>
+
+      {/* ACV-Inspired Context Window Monitor Popover */}
+      {contextPopoverOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={contextPopover.popoverRef}
+            {...contextPopover.popoverProps}
+            data-testid="ai-context-monitor-popover"
+            className="no-print fixed z-[55] rounded-xl border border-border-strong bg-surface p-3 text-left text-foreground shadow-xl dark:shadow-[0_14px_36px_rgba(0,0,0,0.58)] dark:ring-1 dark:ring-white/10 space-y-3"
+          >
+            {/* 1. Top Summary */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="text-xs font-semibold text-foreground">
+                    上下文窗口监控
+                  </span>
+                  <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
+                    {contextMonitorMetrics.hasActiveContextData
+                      ? contextMonitorMetrics.usageSource === 'actual'
+                        ? '实报'
+                        : '估算'
+                      : '待统计'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
+                    {contextMonitorMetrics.modelLimitInfo.label}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="关闭上下文监控"
+                    onClick={() => setContextPopoverOpen(false)}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                <div className="font-mono text-sm font-semibold text-foreground">
+                  {contextMonitorMetrics.hasActiveContextData
+                    ? `${formatCompactTokens(contextMonitorMetrics.usedTokens)} / ${formatCompactTokens(
+                        contextMonitorMetrics.effectiveBudgetTokens,
+                      )}`
+                    : `— / ${formatCompactTokens(contextMonitorMetrics.effectiveBudgetTokens)}`}
+                  <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">
+                    ({formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)} · 当前预算)
+                  </span>
+                </div>
+                <span className="font-mono text-[10.5px] text-muted-foreground">
+                  模型上限 {formatCompactTokens(contextMonitorMetrics.modelLimitInfo.limitTokens)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 text-[10.5px] tabular-nums">
+                <div className="rounded-md border border-border bg-surface-subtle/45 px-2 py-1">
+                  <div className="text-muted-foreground">距 75% 压缩线</div>
+                  <div className="font-mono font-semibold text-foreground">
+                    {contextMonitorMetrics.hasActiveContextData
+                      ? `距压缩线余 ${formatCompactTokens(
+                          contextMonitorMetrics.budget.distToCompactTokens,
+                        )}`
+                      : '—'}
+                  </div>
+                </div>
+                <div className="rounded-md border border-border bg-surface-subtle/45 px-2 py-1">
+                  <div className="text-muted-foreground">模型总窗口余量</div>
+                  <div className="font-mono font-semibold text-foreground">
+                    模型总窗口余 {formatCompactTokens(contextMonitorMetrics.modelWindowRemaining)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Stacked Horizontal Bucket Bar */}
+            <div className="space-y-1.5">
+              <div className="relative h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
+                <div className="flex h-full w-full">
+                  {contextMonitorMetrics.budget.buckets.map((bucket) => {
+                    const widthPct =
+                      bucket.sharePct !== null ? Math.min(100, Math.max(0, bucket.sharePct)) : 0;
+                    if (widthPct <= 0) return null;
+                    return (
+                      <div
+                        key={bucket.key}
+                        style={{ width: `${widthPct}%` }}
+                        title={`${bucket.label}: ${formatCompactTokens(bucket.tokens)} (${formatContextUsedPercent(bucket.sharePct)})`}
+                        className={cn(
+                          'h-full transition-all',
+                          CONTEXT_BUCKET_TONE_CLASS[bucket.key] ?? 'bg-primary',
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+                <span
+                  aria-hidden="true"
+                  title="75% 压缩建议线"
+                  style={{ left: '75%' }}
+                  className="pointer-events-none absolute inset-y-0 w-px bg-foreground/60"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-muted-foreground tabular-nums">
+                {contextMonitorMetrics.budget.buckets.map((bucket) => (
+                  <span key={bucket.key} className="inline-flex items-center gap-1">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'h-1.5 w-1.5 rounded-full',
+                        CONTEXT_BUCKET_TONE_CLASS[bucket.key] ?? 'bg-primary',
+                      )}
+                    />
+                    <span>{bucket.label}</span>
+                    <span className="font-mono">
+                      {contextMonitorMetrics.hasActiveContextData
+                        ? formatCompactTokens(bucket.tokens)
+                        : '—'}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Cache & Speed Telemetry Row */}
+            <div className="rounded-lg border border-border bg-surface-subtle/40 px-2.5 py-2 space-y-1 text-[10.5px] tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                  <Zap className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
+                  {dualCacheMetrics.summaryText || '缓存命中 —'}
+                </span>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded px-1.5 py-0.2 text-[10px]',
+                    dualCacheMetrics.warmth.isWarm
+                      ? 'bg-sem-ok-soft/60 text-sem-ok font-medium'
+                      : 'bg-surface text-muted-foreground',
+                  )}
+                >
+                  <Flame className="h-2.5 w-2.5" strokeWidth={1.75} />
+                  {dualCacheMetrics.warmth.isWarm
+                    ? `前缀缓存热态 剩余 ${formatWarmthCountdown(dualCacheMetrics.warmth.remainingSec)}`
+                    : '冷态'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground font-mono text-[10px]">
+                <span>
+                  TTFT:{' '}
+                  {latestAssistantTelemetry?.ttftMs != null
+                    ? formatSec(latestAssistantTelemetry.ttftMs)
+                    : '—'}
+                </span>
+                <span>
+                  稳态:{' '}
+                  {latestAssistantTelemetry?.streamingTps != null
+                    ? `${latestAssistantTelemetry.streamingTps} tok/s`
+                    : latestAssistantTelemetry?.tokensPerSec != null
+                      ? `${latestAssistantTelemetry.tokensPerSec} tok/s`
+                      : '—'}
+                </span>
+                <span>
+                  端到端:{' '}
+                  {latestAssistantTelemetry?.e2eTps != null
+                    ? `${latestAssistantTelemetry.e2eTps} tok/s`
+                    : '—'}
+                </span>
+              </div>
+            </div>
+
+            {/* 4. Collapsible Audit Details */}
+            <details className="rounded-lg border border-border bg-surface-subtle/25 px-2.5 py-1.5 text-[10.5px]">
+              <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground select-none">
+                上下文构成与审计明细
+              </summary>
+              <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2 tabular-nums">
+                <div className="space-y-1">
+                  {contextMonitorMetrics.budget.buckets.map((bucket) => (
+                    <div
+                      key={bucket.key}
+                      className="flex items-center justify-between gap-2 text-muted-foreground"
+                    >
+                      <span>{bucket.label}</span>
+                      <span className="font-mono text-foreground">
+                        {formatCompactTokens(bucket.tokens)} ({formatContextUsedPercent(bucket.sharePct)})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="border-t border-border/60 pt-1.5 space-y-0.5 text-muted-foreground">
+                  <div className="flex items-center justify-between">
+                    <span>窗口保留轮次 / 边界后总轮次</span>
+                    <span className="font-mono text-foreground">
+                      {activeHistoryWindow.historyTurnsKept} /{' '}
+                      {activeHistoryWindow.historyTurnsTotalSinceBoundary}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>已滑出窗口早期轮次</span>
+                    <span className="font-mono text-foreground">
+                      {activeHistoryWindow.droppedTurnCount} 轮
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>当前深度历史字符预算</span>
+                    <span className="font-mono text-foreground">
+                      {activeHistoryWindow.usedChars} / {HISTORY_CHAR_BUDGETS[config.contextDepth]} 字
+                    </span>
+                  </div>
+                  {activeCompactionAnchorMsg?.compaction && (
+                    <div className="flex items-center justify-between">
+                      <span>活跃压缩锚点</span>
+                      <span className="font-mono text-foreground">
+                        {activeCompactionAnchorMsg.compaction.mode === 'llm_summary'
+                          ? 'AI 语义'
+                          : '本地降级'}{' '}
+                        · {activeCompactionAnchorMsg.compaction.compactedTurnCount} 轮 ·{' '}
+                        {activeCompactionAnchorMsg.compaction.conceptPointers.length} 指针
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </details>
+
+            {/* 5. Popover Footer Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/70 pt-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="ai-popover-compact-llm-btn"
+                  disabled={
+                    !profileReady ||
+                    isStreaming ||
+                    isCompacting !== null ||
+                    activeHistoryWindow.historyTurnsTotalSinceBoundary < 1
+                  }
+                  onClick={() => void handleRunCompaction('llm')}
+                  className="h-7 px-2 text-[11px]"
+                >
+                  {isCompacting === 'llm' ? '压缩中…' : 'AI 语义压缩'}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="ai-popover-compact-local-btn"
+                  disabled={
+                    isStreaming ||
+                    isCompacting !== null ||
+                    activeHistoryWindow.historyTurnsTotalSinceBoundary < 1
+                  }
+                  onClick={() => void handleRunCompaction('local')}
+                  className="h-7 px-2 text-[11px]"
+                >
+                  {isCompacting === 'local' ? '生成中…' : '本地极速压缩 (0 Token)'}
+                </Button>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                data-testid="ai-popover-clear-context-btn"
+                disabled={!canInsertDivider}
+                onClick={() => void handleInsertContextDivider()}
+                className="h-7 px-2 text-[11px] text-muted-foreground"
+              >
+                清空上下文
+              </Button>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Portal-Rendered Dual-Action Selection Floating Bar for Highlighted Text Inside AI Answer Bubbles */}
       {answerSelection &&
@@ -5148,6 +6502,7 @@ export function AiTutorPanel() {
         onToggleEnabled={workspace.toggleMemoryEnabled}
         onTogglePinned={workspace.toggleMemoryPinned}
         onDeleteMemory={workspace.deleteMemory}
+        onMarkConceptWeakness={markConceptWeakness}
         pendingDrafts={pendingDistillDrafts}
         onClearPendingDrafts={() => setPendingDistillDrafts([])}
         onShowToast={showToast}

@@ -12,10 +12,12 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Gauge,
   Infinity as InfinityIcon,
   KeyRound,
   Layers,
   Loader2,
+  Minimize2,
   Plus,
   Radio,
   RefreshCw,
@@ -28,6 +30,7 @@ import {
   Wrench,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   AI_PRESET_TEMPLATES,
@@ -76,6 +79,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { formatCompactTokens, inferModelContextLimit } from '@/lib/context-metrics';
 import { cn } from '@/lib/utils';
 
 type SettingsTabId = 'connection' | 'models' | 'thinking' | 'transport';
@@ -262,6 +266,9 @@ export function AiSettingsDialog({
     draft.profiles.find((p) => p.id === draft.activeProfileId) ?? draft.profiles[0];
 
   const [maxTokensInput, setMaxTokensInput] = useState<string>(String(activeProfile.maxTokens));
+  const [contextWindowInput, setContextWindowInput] = useState<string>(
+    activeProfile.contextWindowOverride != null ? String(activeProfile.contextWindowOverride) : '',
+  );
   const [thinkingBudgetInput, setThinkingBudgetInput] = useState<string>(
     activeProfile.thinkingBudget != null ? String(activeProfile.thinkingBudget) : '',
   );
@@ -273,6 +280,14 @@ export function AiSettingsDialog({
       lastPositiveMaxTokensRef.current = activeProfile.maxTokens;
     }
   }, [activeProfile.id, activeProfile.maxTokens]);
+
+  useEffect(() => {
+    setContextWindowInput(
+      activeProfile.contextWindowOverride != null
+        ? String(activeProfile.contextWindowOverride)
+        : '',
+    );
+  }, [activeProfile.id, activeProfile.contextWindowOverride]);
 
   useEffect(() => {
     setThinkingBudgetInput(
@@ -587,6 +602,39 @@ export function AiSettingsDialog({
     lastPositiveMaxTokensRef.current = clamped;
     updateActiveProfile({ maxTokens: clamped });
     setMaxTokensInput(String(clamped));
+  };
+
+  const handleContextWindowChange = (raw: string) => {
+    setContextWindowInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      updateActiveProfile({ contextWindowOverride: null });
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed >= 1024) {
+      updateActiveProfile({
+        contextWindowOverride: Math.round(Math.min(4_000_000, parsed)),
+      });
+    }
+  };
+
+  const handleContextWindowBlur = () => {
+    const trimmed = contextWindowInput.trim();
+    if (!trimmed) {
+      updateActiveProfile({ contextWindowOverride: null });
+      setContextWindowInput('');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      updateActiveProfile({ contextWindowOverride: null });
+      setContextWindowInput('');
+      return;
+    }
+    const clamped = Math.round(Math.min(4_000_000, Math.max(1024, parsed)));
+    updateActiveProfile({ contextWindowOverride: clamped });
+    setContextWindowInput(String(clamped));
   };
 
   const handleThinkingBudgetChange = (raw: string) => {
@@ -1528,6 +1576,66 @@ export function AiSettingsDialog({
                         </div>
                       )}
 
+                      {/* Row B2: Context Window Override | Effective Window (Pixel-Perfect Aligned) */}
+                      {(() => {
+                        const effectiveLimit = inferModelContextLimit(
+                          activeProfile.model,
+                          activeProfile.contextWindowOverride,
+                        );
+                        return (
+                          <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
+                            <div className="space-y-1.5">
+                              <FormFieldHeader
+                                label="上下文窗口上限覆盖 (Token)"
+                                htmlFor="ai-profile-context-window"
+                                action={
+                                  activeProfile.contextWindowOverride != null ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        updateActiveProfile({ contextWindowOverride: null });
+                                        setContextWindowInput('');
+                                      }}
+                                      className="inline-flex h-5 items-center rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                                    >
+                                      恢复自动推断
+                                    </button>
+                                  ) : null
+                                }
+                              />
+                              <input
+                                id="ai-profile-context-window"
+                                data-testid="ai-setting-context-window-override"
+                                type="number"
+                                min={1024}
+                                max={4000000}
+                                step={1024}
+                                value={contextWindowInput}
+                                onChange={(e) => handleContextWindowChange(e.target.value)}
+                                onBlur={handleContextWindowBlur}
+                                placeholder="留空则按模型自动推断，如 128000"
+                                className={cn(getInputClassName(), 'font-mono tabular-nums')}
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <FormFieldHeader label="当前生效窗口上限" />
+                              <div className="flex h-9 items-center justify-between gap-2 rounded-md border border-border/75 bg-surface-subtle/35 px-3 text-xs">
+                                <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                                  <Gauge className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                                  <span className="truncate font-medium text-foreground">
+                                    {effectiveLimit.label}
+                                  </span>
+                                </span>
+                                <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                                  {formatCompactTokens(effectiveLimit.limitTokens)} ({effectiveLimit.inferred ? '自动推断' : '手动覆盖'})
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {/* Online Model Fetch + Grouped Collapsible Catalog */}
                       <div className="border-t border-border/80 pt-3.5 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2117,6 +2225,60 @@ export function AiSettingsDialog({
                       )}
                     </section>
 
+                    {/* Prompt Caching & Usage Telemetry */}
+                    <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <Zap className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                        <span>提示词前缀缓存与用量实采</span>
+                      </div>
+
+                      {activeProfile.provider === 'anthropic' ? (
+                        <div className="flex items-start justify-between gap-3 pt-0.5">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <label
+                              htmlFor="ai-setting-anthropic-cache"
+                              className="block text-xs font-medium text-foreground cursor-pointer"
+                            >
+                              启用 Anthropic 显式提示词缓存 (cache_control: ephemeral)
+                            </label>
+                            <p className="text-[11px] leading-relaxed text-muted-foreground">
+                              开启后将在静态系统提示与稳定历史前缀附加{' '}
+                              <code className="font-mono">cache_control: ephemeral</code>，并解析{' '}
+                              <code className="font-mono">cache_read_input_tokens</code>。
+                            </p>
+                          </div>
+                          <LinearSwitch
+                            id="ai-setting-anthropic-cache"
+                            size="sm"
+                            data-testid="ai-setting-anthropic-prompt-cache"
+                            checked={Boolean(activeProfile.enableAnthropicPromptCache)}
+                            onCheckedChange={(checked) =>
+                              updateActiveProfile({ enableAnthropicPromptCache: checked })
+                            }
+                            aria-label="启用 Anthropic 显式提示词缓存"
+                          />
+                        </div>
+                      ) : activeProfile.provider === 'gemini' ? (
+                        <p
+                          data-testid="ai-setting-cache-helper-note"
+                          className="rounded-md border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground"
+                        >
+                          Google Gemini 流式响应将自动解析{' '}
+                          <code className="font-mono">usageMetadata.cachedContentTokenCount</code>{' '}
+                          并计入上下文监控面板，无需额外手动参数。
+                        </p>
+                      ) : (
+                        <p
+                          data-testid="ai-setting-cache-helper-note"
+                          className="rounded-md border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground"
+                        >
+                          OpenAI / DeepSeek / SiliconFlow 兼容接口已默认启用{' '}
+                          <code className="font-mono">stream_options.include_usage</code>{' '}
+                          实采真实 Token 与缓存命中率（若旧网关返回 HTTP 400 将自动剥离自愈）；SiliconFlow DeepSeek 前缀缓存默认自动生效，无需额外参数。
+                        </p>
+                      )}
+                    </section>
+
                     {/* Custom Headers JSON */}
                     <section className="rounded-xl border border-border bg-surface p-4 space-y-2">
                       <FormFieldHeader
@@ -2414,6 +2576,48 @@ export function AiSettingsDialog({
                             setDraft((prev) => ({ ...prev, enablePersonalMemory: checked }))
                           }
                           aria-label="自动注入个人记忆库"
+                        />
+                      </div>
+
+                      <div className="flex items-start justify-between gap-3 border-t border-border/75 pt-3">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <Minimize2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                            上下文达 85% 自动结构化压缩
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-muted-foreground">
+                            开启后，当发送前上下文占用达到 85% 时自动生成可撤销的结构化锚点（超时或异常自动降级 0 Token 本地压缩），默认关闭并在 75% 温和提醒。
+                          </p>
+                        </div>
+                        <LinearSwitch
+                          size="sm"
+                          data-testid="ai-setting-auto-compact"
+                          checked={Boolean(draft.autoCompactEnabled)}
+                          onCheckedChange={(checked) =>
+                            setDraft((prev) => ({ ...prev, autoCompactEnabled: checked }))
+                          }
+                          aria-label="上下文达 85% 自动结构化压缩"
+                        />
+                      </div>
+
+                      <div className="flex items-start justify-between gap-3 border-t border-border/75 pt-3">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <AlertTriangle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                            AI 发现误区/高频追问时自动加入薄弱本并提权 FSRS
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-muted-foreground">
+                            默认关闭（仅在卡壳或提炼误区时弹出可勾选确认条）；开启后将自动写入薄弱知识点本并提升 FSRS 复习优先级，且仍支持一键撤销且不降低熟练度。
+                          </p>
+                        </div>
+                        <LinearSwitch
+                          size="sm"
+                          data-testid="ai-setting-auto-weakness"
+                          checked={Boolean(draft.autoAddWeaknessFromAi)}
+                          onCheckedChange={(checked) =>
+                            setDraft((prev) => ({ ...prev, autoAddWeaknessFromAi: checked }))
+                          }
+                          aria-label="AI 发现误区或高频追问时自动加入薄弱本并提权 FSRS"
                         />
                       </div>
                     </section>

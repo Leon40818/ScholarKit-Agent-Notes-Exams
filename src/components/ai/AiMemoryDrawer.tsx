@@ -26,6 +26,7 @@ import {
   GLOBAL_MEMORY_COURSE_ID,
   type AiMemoryKind,
   type AiMemoryRecord,
+  type ConceptWeaknessSource,
 } from '@/engine/db';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -35,7 +36,7 @@ import {
   DialogTitle,
   SheetContent,
 } from '@/components/ui/dialog';
-import { FormFieldHeader } from '@/components/ui/filter-checkbox';
+import { FilterCheckbox, FormFieldHeader } from '@/components/ui/filter-checkbox';
 import { cn } from '@/lib/utils';
 
 const MEMORY_KINDS: readonly AiMemoryKind[] = [
@@ -66,6 +67,8 @@ const MAX_PINNED_INJECTED = 4;
 interface EditableDraftItem extends AiMemoryDraft {
   draftKey: string;
   selected: boolean;
+  syncWeakness: boolean;
+  boostFsrs: boolean;
 }
 
 interface MemoryFormState {
@@ -77,6 +80,8 @@ interface MemoryFormState {
   conceptIds: string[];
   tagsInput: string;
   pinned: boolean;
+  syncWeakness: boolean;
+  boostFsrs: boolean;
 }
 
 function createEmptyForm(): MemoryFormState {
@@ -89,6 +94,8 @@ function createEmptyForm(): MemoryFormState {
     conceptIds: [],
     tagsInput: '',
     pinned: false,
+    syncWeakness: true,
+    boostFsrs: true,
   };
 }
 
@@ -103,6 +110,16 @@ export interface AiMemoryDrawerProps {
   onToggleEnabled: (memoryId: string) => Promise<void>;
   onTogglePinned: (memoryId: string) => Promise<void>;
   onDeleteMemory: (memoryId: string) => Promise<void>;
+  onMarkConceptWeakness?: (
+    conceptId: string,
+    options: {
+      source: ConceptWeaknessSource;
+      reason: string;
+      boostFsrs?: boolean;
+      boostLevel?: 1 | 2 | 3;
+      lowerMasteryTo2?: boolean;
+    },
+  ) => Promise<void>;
   pendingDrafts?: AiMemoryDraft[];
   onClearPendingDrafts?: () => void;
   onShowToast?: (msg: string) => void;
@@ -119,6 +136,7 @@ export function AiMemoryDrawer({
   onToggleEnabled,
   onTogglePinned,
   onDeleteMemory,
+  onMarkConceptWeakness,
   pendingDrafts,
   onClearPendingDrafts,
   onShowToast,
@@ -148,6 +166,8 @@ export function AiMemoryDrawer({
               : courseId,
           draftKey: `draft-${idx}-${Date.now()}`,
           selected: true,
+          syncWeakness: true,
+          boostFsrs: true,
         })),
       );
       setFormOpen(false);
@@ -237,6 +257,8 @@ export function AiMemoryDrawer({
       conceptIds: [...m.conceptIds],
       tagsInput: m.tags.join(', '),
       pinned: m.pinned,
+      syncWeakness: true,
+      boostFsrs: true,
     });
     setConceptSearch('');
     setFormOpen(true);
@@ -294,9 +316,35 @@ export function AiMemoryDrawer({
         tags,
         pinned: form.pinned,
       });
+      if (
+        form.kind === 'misconception' &&
+        form.conceptIds.length > 0 &&
+        form.syncWeakness &&
+        onMarkConceptWeakness
+      ) {
+        await Promise.all(
+          form.conceptIds.map((cid) =>
+            onMarkConceptWeakness(cid, {
+              source: 'ai_misconception',
+              reason: title,
+              boostFsrs: form.boostFsrs,
+              boostLevel: 2,
+              lowerMasteryTo2: false,
+            }),
+          ),
+        );
+      }
       setFormOpen(false);
       setForm(createEmptyForm());
-      onShowToast?.(form.editingId ? '已更新个人记忆' : '已保存到个人记忆库');
+      onShowToast?.(
+        form.kind === 'misconception' && form.conceptIds.length > 0 && form.syncWeakness
+          ? form.editingId
+            ? '已更新记忆并同步薄弱知识点本'
+            : '已保存记忆并同步加入薄弱知识点本'
+          : form.editingId
+            ? '已更新个人记忆'
+            : '已保存到个人记忆库',
+      );
     } finally {
       setSavingForm(false);
     }
@@ -335,6 +383,25 @@ export function AiMemoryDrawer({
           pinned: draft.pinned,
           enabled: true,
         });
+        if (
+          draft.kind === 'misconception' &&
+          draft.conceptIds.length > 0 &&
+          draft.syncWeakness &&
+          onMarkConceptWeakness
+        ) {
+          const cleanTitle = draft.title.trim().slice(0, MAX_TITLE_LEN);
+          await Promise.all(
+            draft.conceptIds.map((cid) =>
+              onMarkConceptWeakness(cid, {
+                source: 'ai_misconception',
+                reason: cleanTitle,
+                boostFsrs: draft.boostFsrs,
+                boostLevel: 2,
+                lowerMasteryTo2: false,
+              }),
+            ),
+          );
+        }
       }
       const savedCount = selectedDrafts.length;
       setEditableDrafts([]);
@@ -651,6 +718,39 @@ export function AiMemoryDrawer({
                           ))}
                         </div>
                       )}
+
+                      {draft.kind === 'misconception' && draft.conceptIds.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-subtle/50 px-2 py-1.5">
+                          <FilterCheckbox
+                            size="xs"
+                            tone="primary"
+                            data-testid={`ai-draft-sync-weakness-${idx}`}
+                            checked={draft.syncWeakness}
+                            onChange={(checked) =>
+                              updateDraftItem(draft.draftKey, (prev) => ({
+                                ...prev,
+                                syncWeakness: checked,
+                                boostFsrs: checked ? prev.boostFsrs : false,
+                              }))
+                            }
+                            label="同步加入薄弱知识点本"
+                          />
+                          <FilterCheckbox
+                            size="xs"
+                            tone="primary"
+                            data-testid={`ai-draft-boost-fsrs-${idx}`}
+                            checked={draft.boostFsrs}
+                            disabled={!draft.syncWeakness}
+                            onChange={(checked) =>
+                              updateDraftItem(draft.draftKey, (prev) => ({
+                                ...prev,
+                                boostFsrs: checked,
+                              }))
+                            }
+                            label="提升关联 FSRS 复习权重"
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -916,6 +1016,43 @@ export function AiMemoryDrawer({
                   className="h-7 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                 />
               </div>
+
+              {/* Optional Misconception -> Weakness & FSRS Sync Controls */}
+              {form.kind === 'misconception' && form.conceptIds.length > 0 && (
+                <div
+                  data-testid="ai-memory-weakness-sync-box"
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-2"
+                >
+                  <FilterCheckbox
+                    size="xs"
+                    tone="primary"
+                    data-testid="ai-memory-sync-weakness"
+                    checked={form.syncWeakness}
+                    onChange={(checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        syncWeakness: checked,
+                        boostFsrs: checked ? prev.boostFsrs : false,
+                      }))
+                    }
+                    label="同步加入薄弱知识点本"
+                  />
+                  <FilterCheckbox
+                    size="xs"
+                    tone="primary"
+                    data-testid="ai-memory-boost-fsrs"
+                    checked={form.boostFsrs}
+                    disabled={!form.syncWeakness}
+                    onChange={(checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        boostFsrs: checked,
+                      }))
+                    }
+                    label="提升关联 FSRS 复习权重"
+                  />
+                </div>
+              )}
 
               {/* Pin + Submit */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

@@ -241,6 +241,9 @@ function createEmptyProgressSnapshot(): ProgressSnapshot {
     collections: [],
     aiMemories: [],
     userSettings: [],
+    fsrsReviewLogs: [],
+    dailyStudyStats: [],
+    studyReports: [],
     aiThreads: [],
   };
 }
@@ -274,6 +277,9 @@ export async function getLiveCombinedSnapshot(): Promise<ProgressSnapshot> {
         (s, idx, arr) => arr.findIndex((item) => item.key === s.key) === idx,
       ),
       aiMemories: aiPart.aiMemories ?? base.aiMemories ?? [],
+      fsrsReviewLogs: studyPart.fsrsReviewLogs ?? base.fsrsReviewLogs ?? [],
+      dailyStudyStats: studyPart.dailyStudyStats ?? base.dailyStudyStats ?? [],
+      studyReports: studyPart.studyReports ?? base.studyReports ?? [],
       aiThreads: aiPart.aiThreads ?? base.aiThreads ?? [],
     };
     if (
@@ -348,6 +354,11 @@ function summarizeImportedSnapshot(
   }
   if (appliedSections.includes('ai_memories_presets')) {
     parts.push(`${incoming.aiMemories?.length ?? 0} 条 AI 记忆`);
+  }
+  if (appliedSections.includes('analytics_logs')) {
+    parts.push(
+      `${incoming.fsrsReviewLogs?.length ?? 0} 条复习日志 / ${incoming.dailyStudyStats?.length ?? 0} 天统计`,
+    );
   }
   if (appliedSections.includes('ai_threads')) {
     parts.push(`${incoming.aiThreads?.length ?? 0} 条 AI 对话`);

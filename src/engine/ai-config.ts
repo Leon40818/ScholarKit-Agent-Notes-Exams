@@ -51,6 +51,8 @@ export interface AiProfile {
   fallbackProfileId: string | null;
   fallbackModel: string | null;
   systemAddon: string;
+  enableAnthropicPromptCache?: boolean;
+  contextWindowOverride?: number | null;
 }
 
 export interface AiConfigState {
@@ -62,6 +64,8 @@ export interface AiConfigState {
   enableNoteRag: boolean;
   contextDepth: AiContextDepth;
   enablePersonalMemory: boolean;
+  autoCompactEnabled: boolean;
+  autoAddWeaknessFromAi: boolean;
 }
 
 export interface AiPresetTemplate {
@@ -501,6 +505,8 @@ export function createProfileFromPreset(
       fallbackProfileId: null,
       fallbackModel: null,
       systemAddon: '',
+      enableAnthropicPromptCache: false,
+      contextWindowOverride: null,
       ...overrides,
     },
     0,
@@ -537,6 +543,8 @@ export function createDefaultAiConfig(): AiConfigState {
     fallbackProfileId: null,
     fallbackModel: null,
     systemAddon: '',
+    enableAnthropicPromptCache: false,
+    contextWindowOverride: null,
   };
   return {
     activeProfileId: defaultProfile.id,
@@ -547,6 +555,8 @@ export function createDefaultAiConfig(): AiConfigState {
     enableNoteRag: true,
     contextDepth: 'standard',
     enablePersonalMemory: true,
+    autoCompactEnabled: false,
+    autoAddWeaknessFromAi: false,
   };
 }
 
@@ -715,6 +725,13 @@ function normalizeContextDepth(raw: unknown): AiContextDepth {
     return raw;
   }
   return 'standard';
+}
+
+function normalizeContextWindowOverride(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(Math.min(10_000_000, Math.max(1024, num)));
 }
 
 const VALID_CAPABILITIES = new Set<AiModelCapability>([
@@ -887,6 +904,8 @@ export function normalizeProfile(raw: Partial<AiProfile>, fallbackIndex: number)
     fallbackProfileId,
     fallbackModel,
     systemAddon: typeof raw.systemAddon === 'string' ? raw.systemAddon : '',
+    enableAnthropicPromptCache: Boolean(raw.enableAnthropicPromptCache),
+    contextWindowOverride: normalizeContextWindowOverride(raw.contextWindowOverride),
   };
 }
 
@@ -925,6 +944,8 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
     contextDepth: normalizeContextDepth(obj.contextDepth),
     enablePersonalMemory:
       typeof obj.enablePersonalMemory === 'boolean' ? obj.enablePersonalMemory : true,
+    autoCompactEnabled: Boolean(obj.autoCompactEnabled),
+    autoAddWeaknessFromAi: Boolean(obj.autoAddWeaknessFromAi),
   };
 }
 

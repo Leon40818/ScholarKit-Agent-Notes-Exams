@@ -11,6 +11,7 @@ import { FlashcardSession } from '@/components/retention/FlashcardSession';
 import { CollectionsView } from '@/components/retention/CollectionsView';
 import { ErrorNotebook } from '@/components/retention/ErrorNotebook';
 import { MasteryDashboard } from '@/components/retention/MasteryDashboard';
+import { AnalyticsDashboard } from '@/components/retention/AnalyticsDashboard';
 
 export function App() {
   const { activeCourse, route } = useStudy();
@@ -42,6 +43,7 @@ export function App() {
     if (route.view === 'flashcards') return <FlashcardSession />;
     if (route.view === 'collections') return <CollectionsView />;
     if (route.view === 'errors') return <ErrorNotebook />;
+    if (route.view === 'analytics') return <AnalyticsDashboard />;
     if (route.view === 'graph') return <ConceptGraph />;
     return <MasteryDashboard />;
   };
