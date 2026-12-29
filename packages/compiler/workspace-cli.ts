@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { build as viteBuild } from 'vite';
 import YAML from 'yaml';
 import type { StudioBundle } from '@schema/index';
+import {
+  dehydratePortableBundle,
+  dehydrateStudioBundle,
+} from '@schema/bundle-codec';
 import { compileCourseDir, slicePortableCourse } from './index';
 
 const ENGINE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -144,7 +148,11 @@ async function cmdBuild(args: string[]) {
         generatedAt: new Date().toISOString(),
         courses: [course],
       };
-      await fs.writeFile(studioJsonPath, JSON.stringify(studioBundle), 'utf8');
+      await fs.writeFile(
+        studioJsonPath,
+        JSON.stringify(dehydrateStudioBundle(studioBundle)),
+        'utf8',
+      );
       process.env.SCHOLARKIT_STUDIO_BUNDLE = studioJsonPath;
 
       await viteBuild({
@@ -162,7 +170,11 @@ async function cmdBuild(args: string[]) {
     if (!skipPortable) {
       const portableJsonPath = path.join(tmpDir, 'portable-bundle.json');
       const portableBundle = slicePortableCourse(course, target);
-      await fs.writeFile(portableJsonPath, JSON.stringify(portableBundle), 'utf8');
+      await fs.writeFile(
+        portableJsonPath,
+        JSON.stringify(dehydratePortableBundle(portableBundle)),
+        'utf8',
+      );
       process.env.SCHOLARKIT_PORTABLE_BUNDLE = portableJsonPath;
 
       const tmpPortableOut = path.join(tmpDir, 'portable-dist');

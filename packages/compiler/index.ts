@@ -21,6 +21,10 @@ import {
   type StudioBundle,
 } from '@schema/index';
 import {
+  dehydratePortableBundle,
+  dehydrateStudioBundle,
+} from '@schema/bundle-codec';
+import {
   compileModuleMarkdown,
   inlineLocalImageAsset,
   renderMarkdownFragment,
@@ -538,7 +542,7 @@ async function main() {
       courses,
     };
     const outPath = path.join(GENERATED_DIR, 'studio-bundle.json');
-    await fs.writeFile(outPath, JSON.stringify(bundle), 'utf8');
+    await fs.writeFile(outPath, JSON.stringify(dehydrateStudioBundle(bundle)), 'utf8');
     console.log(
       `[scholarkit:compile] Built Studio bundle (${courses.length} course(s)) -> ${path.relative(ROOT_DIR, outPath)}`,
     );
@@ -594,7 +598,7 @@ async function main() {
       course: targetCourse,
     };
     const outPath = path.join(GENERATED_DIR, 'portable-bundle.json');
-    await fs.writeFile(outPath, JSON.stringify(portableBundle), 'utf8');
+    await fs.writeFile(outPath, JSON.stringify(dehydratePortableBundle(portableBundle)), 'utf8');
     console.log(
       `[scholarkit:portable] Prepared portable bundle (${targetType}:${targetId}) -> ${path.relative(ROOT_DIR, outPath)}`,
     );
