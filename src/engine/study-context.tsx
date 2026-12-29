@@ -36,7 +36,12 @@ import {
   normalizeMasteryStatus,
   type MasteryFilter,
 } from '@/lib/mastery';
-import { isShortcutBlockedTarget } from '@/lib/shortcuts';
+import {
+  formatShortcutCombo,
+  isShortcutBlockedTarget,
+  matchesShortcutEvent,
+  useShortcutBindings,
+} from '@/lib/shortcuts';
 import { getLocalDateKey } from '@/lib/learning-analytics';
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import {
@@ -1074,6 +1079,7 @@ export function StudyProvider({
     if (!shortcutHelpOpen && !drawerOpen && !hasDockedInspector) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (document.querySelector('[data-sk-shortcut-recording="true"]')) return;
       if (
         commandOpen ||
         (inspectedMedia && inspectorDock === 'fullscreen') ||
@@ -1156,29 +1162,37 @@ export function StudyProvider({
     setShortcutHelpOpen((prev) => !prev);
   }, []);
 
-  // Global shortcuts: Cmd/Ctrl+K, '/', Alt+C, Alt+A, '[', ']', '?'
+  const { bindings: shortcutBindings } = useShortcutBindings();
+
+  // Global shortcuts driven by customizable shortcut bindings
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
+      if (document.querySelector('[data-sk-shortcut-recording="true"]')) return;
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (matchesShortcutEvent(e, shortcutBindings['open-command-palette'])) {
+        const combo = shortcutBindings['open-command-palette'];
+        const hasModifier =
+          combo.includes('Mod+') || combo.includes('Ctrl+') || combo.includes('Alt+');
+        if (!hasModifier && isShortcutBlockedTarget(e)) return;
         e.preventDefault();
         setCommandOpen((prev) => !prev);
         return;
       }
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-cloze'])) {
         if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
         e.preventDefault();
+        const keyHint = formatShortcutCombo(shortcutBindings['toggle-cloze']);
         setPrefs((p) => {
           const next = !p.clozeEnabled;
-          showToast(next ? '已开启全页卡片挖空模式 (Alt+C)' : '已关闭全页挖空模式');
+          showToast(next ? `已开启全页卡片挖空模式 (${keyHint})` : '已关闭全页挖空模式');
           return { ...p, clozeEnabled: next };
         });
         return;
       }
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a') {
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-ai-tutor'])) {
         if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
         e.preventDefault();
         if (drawerOpen && rightPanelTab === 'ai') {
@@ -1189,25 +1203,24 @@ export function StudyProvider({
         return;
       }
 
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isShortcutBlockedTarget(e)) return;
 
-      if (e.key === '/') {
+      if (matchesShortcutEvent(e, shortcutBindings['quick-search'])) {
         e.preventDefault();
         setCommandOpen(true);
         return;
       }
-      if (e.key === '[') {
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-left-sidebar'])) {
         e.preventDefault();
         toggleLeftSidebar();
         return;
       }
-      if (e.key === ']') {
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-right-toc'])) {
         e.preventDefault();
         toggleRightToc();
         return;
       }
-      if (e.key === '?') {
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-shortcut-help'])) {
         e.preventDefault();
         toggleShortcutHelp();
       }
@@ -1215,6 +1228,7 @@ export function StudyProvider({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    shortcutBindings,
     showToast,
     drawerOpen,
     rightPanelTab,

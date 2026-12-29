@@ -19,6 +19,12 @@ import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { Progress } from '@/components/ui/progress';
 import { RichHtml } from '@/components/study/RichHtml';
 import { isWeakMastery } from '@/lib/mastery';
+import {
+  formatShortcutCombo,
+  isShortcutBlockedTarget,
+  matchesShortcutEvent,
+  useShortcutBindings,
+} from '@/lib/shortcuts';
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import { cn } from '@/lib/utils';
 
@@ -221,33 +227,26 @@ export function FlashcardSession() {
     await rateFsrsCard(currentCard.id, grade, durationMs);
   };
 
+  const { bindings: shortcutBindings } = useShortcutBindings();
+  const flipKeyLabel = formatShortcutCombo(shortcutBindings['flashcard-flip']);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!currentCard) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isShortcutBlockedTarget(e)) return;
       const target = e.target as HTMLElement | null;
       const activeEl = document.activeElement as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
       if (
         target?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"], [data-sk-popover="true"]') ||
         activeEl?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"], [data-sk-popover="true"]')
       ) {
         return;
       }
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
 
-      if (e.code === 'Space') {
+      if (matchesShortcutEvent(e, shortcutBindings['flashcard-flip'])) {
         e.preventDefault();
         setFlipped((v) => !v);
-      } else if (flipped) {
+      } else if (flipped && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         const map: Record<string, ReviewGradeKey> = {
           '1': 'again',
           '2': 'hard',
@@ -285,7 +284,7 @@ export function FlashcardSession() {
           <p className="mt-1 text-sm text-muted-foreground">
             支持按单元勾选要背诵的章节范围。按{' '}
             <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-              Space
+              {flipKeyLabel}
             </kbd>{' '}
             翻面，按{' '}
             <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
@@ -679,7 +678,9 @@ export function FlashcardSession() {
             <div className="border-t border-border bg-surface-subtle/40 px-6 py-4 text-center">
               <Button onClick={() => setFlipped(true)} className="w-full sm:w-auto px-8">
                 <RotateCw className="h-4 w-4" />
-                先在脑中完整复述，然后翻面核对 (Space)
+                {shortcutBindings['flashcard-flip']
+                  ? `先在脑中完整复述，然后翻面核对 (${flipKeyLabel})`
+                  : '先在脑中完整复述，然后翻面核对'}
               </Button>
             </div>
           )}

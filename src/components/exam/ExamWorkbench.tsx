@@ -23,6 +23,11 @@ import { MediaSplitLayout } from '@/components/study/MediaInspector';
 import { QuestionCard } from './QuestionCard';
 import { ExamReport } from './ExamReport';
 import { evaluateQuestion, hasQuestionAnswer } from './grading';
+import {
+  formatShortcutCombo,
+  matchesShortcutEvent,
+  useShortcutBindings,
+} from '@/lib/shortcuts';
 import { cn, formatTimer, isObjectiveType } from '@/lib/utils';
 
 export function ExamWorkbench({
@@ -52,6 +57,7 @@ export function ExamWorkbench({
   const questions = customQuestions ?? exam.questions;
   const displayTitle = customTitle ?? exam.title;
   const persistable = !customQuestions;
+  const { bindings: shortcutBindings } = useShortcutBindings();
 
   // Synchronously hydrate saved mid-exam draft on first render (zero flash)
   const initialDraft = useMemo(
@@ -359,10 +365,11 @@ export function ExamWorkbench({
     showToast,
   ]);
 
-  // Power-user keyboard shortcuts (disabled when typing, holding modifiers, or when any modal dialog is open)
+  // Power-user keyboard shortcuts (disabled when typing, recording shortcuts, or when any modal dialog is open)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || e.isComposing) return;
+      if (document.querySelector('[data-sk-shortcut-recording="true"]')) return;
 
       const target = e.target as HTMLElement | null;
       const activeEl = document.activeElement as HTMLElement | null;
@@ -383,8 +390,7 @@ export function ExamWorkbench({
         document.querySelector('[role="dialog"], [role="alertdialog"]'),
       );
 
-      const key = e.key.toLowerCase();
-      if (key === '?') {
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-shortcut-help'])) {
         if (hasModalDialog && !shortcutsOpen) return;
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -392,16 +398,25 @@ export function ExamWorkbench({
       }
       if (shortcutsOpen || hasModalDialog || showReport) return;
 
-      if (key === 'j' || e.key === 'ArrowRight') {
+      const noMods = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      const key = e.key.toLowerCase();
+
+      if (
+        matchesShortcutEvent(e, shortcutBindings['exam-next']) ||
+        (noMods && e.key === 'ArrowRight')
+      ) {
         e.preventDefault();
         setCurrentIndex((i) => Math.min(questions.length - 1, i + 1));
-      } else if (key === 'k' || e.key === 'ArrowLeft') {
+      } else if (
+        matchesShortcutEvent(e, shortcutBindings['exam-prev']) ||
+        (noMods && e.key === 'ArrowLeft')
+      ) {
         e.preventDefault();
         setCurrentIndex((i) => Math.max(0, i - 1));
-      } else if (key === 'f') {
+      } else if (matchesShortcutEvent(e, shortcutBindings['exam-flag'])) {
         e.preventDefault();
         updateCurrentResponse({ flagged: !currentResp.flagged });
-      } else if (key === 'enter' && mode === 'practice' && !currentResp.submitted) {
+      } else if (noMods && key === 'enter' && mode === 'practice' && !currentResp.submitted) {
         if (
           target?.closest(
             'button, a, summary, [role="button"], [role="menuitem"], [role="option"]',
@@ -411,7 +426,7 @@ export function ExamWorkbench({
         }
         e.preventDefault();
         handleCheckPractice();
-      } else if (isObjectiveType(currentQuestion.type) && currentQuestion.options) {
+      } else if (noMods && isObjectiveType(currentQuestion.type) && currentQuestion.options) {
         const numIdx = ['1', '2', '3', '4', '5'].indexOf(key);
         const byLetter = currentQuestion.options.find(
           (o) => o.key.toLowerCase() === key,
@@ -437,6 +452,7 @@ export function ExamWorkbench({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    shortcutBindings,
     confirmSubmitOpen,
     scratchpadOpen,
     shortcutsOpen,
@@ -897,13 +913,26 @@ export function ExamWorkbench({
           <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
             {[
               ['1–5 / A–D', '选择或勾选选项'],
-              ['J / →', '跳转下一题'],
-              ['K / ←', '返回上一题'],
-              ['F', '标记/取消存疑标旗'],
+              [
+                shortcutBindings['exam-next']
+                  ? `${formatShortcutCombo(shortcutBindings['exam-next'])} / →`
+                  : '→',
+                '跳转下一题',
+              ],
+              [
+                shortcutBindings['exam-prev']
+                  ? `${formatShortcutCombo(shortcutBindings['exam-prev'])} / ←`
+                  : '←',
+                '返回上一题',
+              ],
+              [formatShortcutCombo(shortcutBindings['exam-flag']), '标记/取消存疑标旗'],
               ['Enter', '随堂模式下检查本题'],
               ['Esc', '收起溯源抽屉 / 对照大图'],
               ['右键选项', '划除/恢复干扰项'],
-              ['?', '打开/关闭本快捷键浮层'],
+              [
+                formatShortcutCombo(shortcutBindings['toggle-shortcut-help']),
+                '打开/关闭本快捷键浮层',
+              ],
             ].map(([k, desc]) => (
               <div
                 key={k}

@@ -109,7 +109,7 @@ export function FlagPickerPopover({
       aria-label="选择旗标颜色"
       tabIndex={-1}
       data-testid="flag-picker-popover"
-      className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2 text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
+      className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2 text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
     >
       <div className="mb-1.5 flex items-center justify-between px-1.5">
         <span className="text-[11px] font-semibold text-foreground">旗帜色标</span>

@@ -853,7 +853,7 @@ export function KnowledgeCard({
                   ref={collectionPopover.popoverRef}
                   {...collectionPopover.popoverProps}
                   data-testid="concept-collection-popover"
-                  className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2.5 text-left text-foreground shadow-xl dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
+                  className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2.5 text-left text-foreground shadow-xl dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
                 >
                   <div className="mb-2 flex items-center justify-between gap-2 px-1">
                     <span className="text-[11px] font-semibold text-foreground">

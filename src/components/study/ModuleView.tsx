@@ -15,7 +15,12 @@ import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { MASTERY_STATUS_META, computeMasterySummary } from '@/lib/mastery';
-import { isShortcutBlockedTarget } from '@/lib/shortcuts';
+import {
+  isShortcutBlockedTarget,
+  matchesShortcutEvent,
+  useShortcutBindings,
+  type ShortcutActionId,
+} from '@/lib/shortcuts';
 import { ConceptFilterBar } from './ConceptFilterBar';
 import { KnowledgeCard } from './KnowledgeCard';
 import { BilingualContent } from './BilingualContent';
@@ -122,6 +127,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     matchesConceptFilter,
     resetConceptFilter,
   } = useConceptFilter();
+  const { bindings: shortcutBindings } = useShortcutBindings();
 
   const restoringRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
@@ -361,12 +367,9 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       if (isShortcutBlockedTarget(e)) return;
 
-      const keyLower = e.key.toLowerCase();
-
-      if (e.code === 'KeyJ' || keyLower === 'j') {
+      if (matchesShortcutEvent(e, shortcutBindings['card-next'])) {
         e.preventDefault();
         const curIdx = activeConceptId ? visibleConceptIds.indexOf(activeConceptId) : -1;
         const nextIdx =
@@ -381,7 +384,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (e.code === 'KeyK' || keyLower === 'k') {
+      if (matchesShortcutEvent(e, shortcutBindings['card-prev'])) {
         e.preventDefault();
         const curIdx = activeConceptId ? visibleConceptIds.indexOf(activeConceptId) : -1;
         const prevIdx =
@@ -396,13 +399,9 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (
-        (e.code >= 'Digit1' && e.code <= 'Digit5') ||
-        (e.key >= '1' && e.key <= '5')
-      ) {
-        const digitStr = e.code.startsWith('Digit') ? e.code.slice(5) : e.key;
-        const levelNum = Number(digitStr);
-        if (levelNum >= 1 && levelNum <= 5) {
+      for (let levelNum = 1; levelNum <= 5; levelNum++) {
+        const actionId = `card-mastery-${levelNum}` as ShortcutActionId;
+        if (matchesShortcutEvent(e, shortcutBindings[actionId])) {
           e.preventDefault();
           const targetId = resolveTargetConceptId();
           if (!targetId) return;
@@ -415,11 +414,11 @@ export function ModuleView({ module }: { module: CompiledModule }) {
             void setConceptMastery(targetId, nextStatus);
             showToast(`已评熟练度：${MASTERY_STATUS_META[nextStatus].compactBadgeLabel}`);
           }
+          return;
         }
-        return;
       }
 
-      if (e.code === 'KeyB' || keyLower === 'b') {
+      if (matchesShortcutEvent(e, shortcutBindings['card-bookmark'])) {
         e.preventDefault();
         const targetId = resolveTargetConceptId();
         if (!targetId) return;
@@ -427,7 +426,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (e.code === 'KeyF' || keyLower === 'f') {
+      if (matchesShortcutEvent(e, shortcutBindings['card-flag'])) {
         e.preventDefault();
         const targetId = resolveTargetConceptId();
         if (!targetId) return;
@@ -439,7 +438,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (e.code === 'KeyN' || keyLower === 'n') {
+      if (matchesShortcutEvent(e, shortcutBindings['card-note'])) {
         e.preventDefault();
         const targetId = resolveTargetConceptId();
         if (!targetId) return;
@@ -451,7 +450,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (e.code === 'KeyA' || keyLower === 'a') {
+      if (matchesShortcutEvent(e, shortcutBindings['card-ask-ai'])) {
         e.preventDefault();
         const targetId = resolveTargetConceptId();
         if (!targetId) return;
@@ -466,6 +465,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    shortcutBindings,
     route.view,
     visibleConceptIds,
     activeConceptId,

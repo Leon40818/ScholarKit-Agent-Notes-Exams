@@ -6168,7 +6168,7 @@ export function AiTutorPanel() {
             ref={contextPopover.popoverRef}
             {...contextPopover.popoverProps}
             data-testid="ai-context-monitor-popover"
-            className="no-print fixed z-[55] rounded-xl border border-border-strong bg-surface p-3 text-left text-foreground shadow-xl dark:shadow-[0_14px_36px_rgba(0,0,0,0.58)] dark:ring-1 dark:ring-white/10 space-y-3"
+            className="no-print fixed z-[55] rounded-xl border border-border-strong bg-surface p-3 text-left text-foreground shadow-xl dark:shadow-[0_14px_34px_rgba(18,22,30,0.48)] dark:ring-1 dark:ring-[#ECEFF4]/8 space-y-3"
           >
             {/* 1. Top Summary */}
             <div className="space-y-1.5">

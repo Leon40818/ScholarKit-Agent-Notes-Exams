@@ -7,7 +7,9 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -16,6 +18,7 @@ import {
   Flag,
   FolderOpen,
   GraduationCap,
+  HardDrive,
   Keyboard,
   Languages,
   LayoutDashboard,
@@ -57,7 +60,12 @@ import {
   MASTERY_STATUS_META,
   computeMasterySummary,
 } from '@/lib/mastery';
-import { isShortcutBlockedTarget } from '@/lib/shortcuts';
+import {
+  formatShortcutCombo,
+  isShortcutBlockedTarget,
+  matchesShortcutEvent,
+  useShortcutBindings,
+} from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
 
 const STATUS_DOT: Record<MasteryStatus, string> = {
@@ -161,6 +169,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [reconnectBannerDismissed, setReconnectBannerDismissed] = useState(false);
   const [reconnectingLocal, setReconnectingLocal] = useState(false);
   const [exportForcedTab, setExportForcedTab] = useState<ExportCenterDialogTab | null>(null);
+  const { bindings: shortcutBindings } = useShortcutBindings();
+
+  const leftSidebarKeyLabel = formatShortcutCombo(shortcutBindings['toggle-left-sidebar']);
+  const rightTocKeyLabel = formatShortcutCombo(shortcutBindings['toggle-right-toc']);
+  const filterBarKeyLabel = formatShortcutCombo(shortcutBindings['toggle-filter-bar']);
+  const cmdPaletteKeyLabel = formatShortcutCombo(shortcutBindings['open-command-palette']);
+  const quickSearchKeyLabel = formatShortcutCombo(shortcutBindings['quick-search']);
+  const aiTutorKeyLabel = formatShortcutCombo(shortcutBindings['toggle-ai-tutor']);
+  const clozeKeyLabel = formatShortcutCombo(shortcutBindings['toggle-cloze']);
+  const shortcutHelpKeyLabel = formatShortcutCombo(shortcutBindings['toggle-shortcut-help']);
 
   const hoverCloseTimerRef = useRef<number | null>(null);
   const flagJumpIdxRef = useRef<number>(-1);
@@ -298,14 +316,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
+      if (document.querySelector('[data-sk-shortcut-recording="true"]')) return;
 
-      // Alt + A: toggle AI Tutor drawer (works even when focus is inside right drawer, blocked in inputs)
-      if (
-        e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        (e.code === 'KeyA' || e.key.toLowerCase() === 'a')
-      ) {
+      // Toggle AI Tutor drawer (works even when focus is inside right drawer, blocked in inputs)
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-ai-tutor'])) {
         if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
         e.preventDefault();
         if (drawerOpen && rightPanelTab === 'ai') {
@@ -316,10 +330,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-      // '?' (Shift + Slash): toggle ShortcutHelpDialog
-      if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) {
+      // Toggle ShortcutHelpDialog
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-shortcut-help'])) {
         if (shortcutHelpOpen) {
           if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
           const otherModal = document.querySelector(
@@ -336,10 +348,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (e.shiftKey) return;
-
-      // '[' (BracketLeft): toggle left sidebar on desktop (>=1280px) or slide-out menu on <1280px
-      if (e.code === 'BracketLeft' || e.key === '[') {
+      // Toggle left sidebar on desktop (>=1280px) or slide-out menu on <1280px
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-left-sidebar'])) {
         if (route.view === 'exam' || route.view === 'flashcards') {
           if (!isShortcutBlockedTarget(e)) {
             e.preventDefault();
@@ -368,8 +378,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // ']' (BracketRight): toggle right TOC rail in module view
-      if (e.code === 'BracketRight' || e.key === ']') {
+      // Toggle right TOC rail in module view
+      if (matchesShortcutEvent(e, shortcutBindings['toggle-right-toc'])) {
         if (isShortcutBlockedTarget(e)) return;
         e.preventDefault();
         if (route.view === 'module') {
@@ -378,8 +388,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // '\' (Backslash): toggle Lightroom composable filter bar on filterable views
-      if (supportsFilterBarView && e.code === 'Backslash') {
+      // Toggle Lightroom composable filter bar on filterable views
+      if (supportsFilterBarView && matchesShortcutEvent(e, shortcutBindings['toggle-filter-bar'])) {
         if (isShortcutBlockedTarget(e)) return;
         e.preventDefault();
         toggleFilterBar();
@@ -389,6 +399,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [
+    shortcutBindings,
     route.view,
     viewportTier,
     mobileMenuOpen,
@@ -510,6 +521,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isLocalMountedGranted =
     localMountStatus.mounted && localMountStatus.permissionState === 'granted';
+  const isLocalPendingPermission =
+    localMountStatus.hasStoredHandle && localMountStatus.permissionState !== 'granted';
   const isFileProtocol =
     typeof window !== 'undefined' && window.location.protocol === 'file:';
 
@@ -765,46 +778,87 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           data-testid="storage-status-badge"
           onClick={openExportCenterOnLocalMount}
           className={cn(
-            'flex w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer',
+            'group flex w-full flex-col gap-1 rounded-xl border px-2.5 py-2 text-left transition-all duration-150 cursor-pointer',
             isLocalMountedGranted
-              ? 'border-sem-ok/35 bg-sem-ok-soft/45 text-foreground hover:bg-sem-ok-soft/75'
-              : localMountStatus.hasStoredHandle &&
-                  localMountStatus.permissionState !== 'granted'
-                ? 'border-sem-warn/35 bg-sem-warn-soft/45 text-foreground hover:bg-sem-warn-soft/75'
-                : 'border-transparent bg-surface-subtle/60 text-muted-foreground hover:border-border hover:text-foreground',
+              ? 'border-sem-ok/40 bg-sem-ok-soft/40 hover:border-sem-ok/65 hover:bg-sem-ok-soft/60'
+              : isLocalPendingPermission
+                ? 'border-sem-warn/45 bg-sem-warn-soft/45 hover:border-sem-warn/70 hover:bg-sem-warn-soft/65'
+                : 'border-border bg-surface hover:border-primary/50 hover:bg-surface-subtle/80 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
           )}
-          title="点击管理本地文件挂载与隐私同步设置"
+          title={
+            durableStorageGranted
+              ? '点击管理存储方式、本地文件挂载与隐私同步设置（浏览器已授予持久存储）'
+              : '点击管理存储方式、本地文件挂载与隐私同步设置'
+          }
         >
-          <span
-            className={cn(
-              'h-2 w-2 shrink-0 rounded-full',
-              isLocalMountedGranted
-                ? 'bg-sem-ok'
-                : localMountStatus.hasStoredHandle &&
-                    localMountStatus.permissionState !== 'granted'
-                  ? 'bg-sem-warn'
-                  : isFileProtocol
-                    ? 'bg-sem-warn'
-                    : 'bg-sem-ok',
-            )}
-          />
-          <span className="min-w-0 flex-1 truncate font-medium">
-            {isLocalMountedGranted
-              ? `本地挂载: ${localMountStatus.fileName ?? '本地文件'}`
-              : localMountStatus.hasStoredHandle &&
-                  localMountStatus.permissionState !== 'granted'
-                ? `待恢复挂载: ${localMountStatus.fileName ?? '本地文件'}`
-                : isFileProtocol
-                  ? '离线文件模式 · 可挂载本地文件'
-                  : durableStorageGranted
-                    ? '本机浏览器自动保存'
-                    : '本机浏览器自动保存'}
-          </span>
-          {isLocalMountedGranted && localMountStatus.localFileOnlyMode && (
-            <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 text-[9.5px] font-semibold text-primary">
-              仅本地
+          <div className="flex w-full items-center justify-between gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span
+                className={cn(
+                  'h-2 w-2 shrink-0 rounded-full',
+                  isLocalMountedGranted
+                    ? 'bg-sem-ok'
+                    : isLocalPendingPermission || isFileProtocol
+                      ? 'bg-sem-warn'
+                      : 'bg-sem-ok',
+                )}
+              />
+              {isLocalMountedGranted || isLocalPendingPermission || isFileProtocol ? (
+                <HardDrive
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0 transition-colors',
+                    isLocalMountedGranted
+                      ? 'text-sem-ok'
+                      : isLocalPendingPermission || isFileProtocol
+                        ? 'text-sem-warn'
+                        : 'text-muted-foreground',
+                  )}
+                  strokeWidth={1.75}
+                />
+              ) : (
+                <Database
+                  className="h-3.5 w-3.5 shrink-0 text-primary transition-colors"
+                  strokeWidth={1.75}
+                />
+              )}
+              <span className="truncate text-[11.5px] font-semibold leading-tight text-foreground">
+                {isLocalMountedGranted
+                  ? '已挂载本地文件'
+                  : isLocalPendingPermission
+                    ? '本地挂载待授权'
+                    : isFileProtocol
+                      ? '离线本地存储'
+                      : '浏览器本地存储'}
+              </span>
+              {isLocalMountedGranted && localMountStatus.localFileOnlyMode && (
+                <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-primary">
+                  仅本地
+                </span>
+              )}
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors group-hover:text-primary">
+              <span>
+                {isLocalMountedGranted
+                  ? '管理'
+                  : isLocalPendingPermission
+                    ? '恢复'
+                    : '设置'}
+              </span>
+              <ChevronRight
+                className="h-3 w-3 transition-transform duration-150 group-hover:translate-x-0.5"
+                strokeWidth={1.75}
+              />
             </span>
-          )}
+          </div>
+          <span className="truncate pl-3.5 text-[10.5px] leading-tight text-muted-foreground">
+            {isLocalMountedGranted
+              ? `${localMountStatus.fileName ?? '本地文件'} · 实时直存`
+              : isLocalPendingPermission
+                ? `点击恢复 ${localMountStatus.fileName ?? '本地文件'} 权限`
+                : isFileProtocol
+                  ? '点击挂载本地 JSON 持久化保存'
+                  : 'IndexedDB 自动保存 · 切换本地文件'}
+          </span>
         </button>
 
         <div className="flex items-center gap-1.5">
@@ -812,24 +866,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             size="xs"
             variant="soft"
             data-testid="sidebar-export-center-btn"
-            className="flex-1"
+            className="flex-1 h-8"
             onClick={() => {
               setMobileMenuOpen(false);
               openExportCenter('json');
             }}
             title="打开模块化 JSON 备份、本地挂载与 AI Markdown 导出中心"
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
             导出 / 备份
           </Button>
           <Button
             size="xs"
             variant="outline"
-            className="shrink-0"
+            className="shrink-0 h-8"
             onClick={() => fileInputRef.current?.click()}
             title="从本地 JSON 快速导入恢复"
           >
-            <Upload className="h-3.5 w-3.5" />
+            <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
             导入
           </Button>
           <input
@@ -933,8 +987,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={handleToggleLeftSidebarClick}
                   title={
                     leftSidebarCollapsed || focusMode
-                      ? '展开左侧栏 ([)'
-                      : '折叠左侧栏 ([)'
+                      ? shortcutBindings['toggle-left-sidebar']
+                        ? `展开左侧栏 (${leftSidebarKeyLabel})`
+                        : '展开左侧栏'
+                      : shortcutBindings['toggle-left-sidebar']
+                        ? `折叠左侧栏 (${leftSidebarKeyLabel})`
+                        : '折叠左侧栏'
                   }
                   aria-label={
                     leftSidebarCollapsed || focusMode
@@ -1009,7 +1067,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <button
                       type="button"
                       onClick={toggleClozeEnabled}
-                      title="全局开关本页全部卡片挖空（快捷键 Alt+C）"
+                      title={
+                        shortcutBindings['toggle-cloze']
+                          ? `全局开关本页全部卡片挖空（快捷键 ${clozeKeyLabel}）`
+                          : '全局开关本页全部卡片挖空'
+                      }
                       aria-label="切换全部挖空"
                       className={cn(
                         'inline-flex h-full min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[660px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
@@ -1056,7 +1118,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       aria-expanded={filterBarOpen}
                       aria-label="展开或收起多维组合筛选设置"
                       onClick={toggleFilterBar}
-                      title="点击展开或收起多维组合筛选面板（快捷键 \）"
+                      title={
+                        shortcutBindings['toggle-filter-bar']
+                          ? `点击展开或收起多维组合筛选面板（快捷键 ${filterBarKeyLabel}）`
+                          : '点击展开或收起多维组合筛选面板'
+                      }
                       className={cn(
                         'inline-flex h-full min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[560px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
                         filterBarOpen
@@ -1173,7 +1239,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     data-testid="topbar-filter-toggle"
                     aria-expanded={filterBarOpen}
                     onClick={toggleFilterBar}
-                    title="点击展开或收起多维组合筛选面板（快捷键 \）"
+                    title={
+                      shortcutBindings['toggle-filter-bar']
+                        ? `点击展开或收起多维组合筛选面板（快捷键 ${filterBarKeyLabel}）`
+                        : '点击展开或收起多维组合筛选面板'
+                    }
                     className={cn(
                       'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
                       filterBarOpen
@@ -1257,7 +1327,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   variant={drawerOpen && rightPanelTab === 'ai' ? 'soft' : 'outline'}
                   data-testid="open-ai-tutor-btn"
                   onClick={() => openAiTutor()}
-                  title="打开 AI 助教侧边栏（快捷键 Alt+A）"
+                  title={
+                    shortcutBindings['toggle-ai-tutor']
+                      ? `打开 AI 助教侧边栏（快捷键 ${aiTutorKeyLabel}）`
+                      : '打开 AI 助教侧边栏'
+                  }
                   aria-label="打开 AI 助教"
                   className={cn(
                     'h-9 min-w-[34px] px-1.5 @[740px]:px-2 xl:h-7 gap-1',
@@ -1274,14 +1348,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   variant="outline"
                   onClick={() => setCommandOpen(true)}
                   aria-label="全局检索"
-                  title="全局检索（⌘K / Ctrl+K 或 /）"
+                  title={
+                    [
+                      shortcutBindings['open-command-palette'] ? cmdPaletteKeyLabel : '',
+                      shortcutBindings['quick-search'] ? quickSearchKeyLabel : '',
+                    ].filter(Boolean).length > 0
+                      ? `全局检索（${[
+                          shortcutBindings['open-command-palette'] ? cmdPaletteKeyLabel : '',
+                          shortcutBindings['quick-search'] ? quickSearchKeyLabel : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' 或 ')}）`
+                      : '全局检索'
+                  }
                   className="h-9 min-w-[34px] px-1.5 @[780px]:px-2 xl:h-7 gap-1.5 text-muted-foreground"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden @[780px]:inline">检索</span>
-                  <kbd className="hidden @[960px]:inline rounded border border-border bg-surface-subtle px-1 font-mono text-[10px]">
-                    ⌘K
-                  </kbd>
+                  {shortcutBindings['open-command-palette'] && (
+                    <kbd className="hidden @[960px]:inline rounded border border-border bg-surface-subtle px-1 font-mono text-[10px]">
+                      {cmdPaletteKeyLabel}
+                    </kbd>
+                  )}
                 </Button>
                 <Button
                   size="icon"
@@ -1289,8 +1377,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   data-testid="open-shortcut-help-btn"
                   className="hidden @[680px]:inline-flex h-9 w-9 xl:h-8 xl:w-8"
                   onClick={toggleShortcutHelp}
-                  title="快捷键速查 (?)"
-                  aria-label="打开快捷键速查表"
+                  title={
+                    shortcutBindings['toggle-shortcut-help']
+                      ? `快捷键设置与速查 (${shortcutHelpKeyLabel})`
+                      : '快捷键设置与速查'
+                  }
+                  aria-label="打开快捷键设置与速查"
                 >
                   <Keyboard className="h-4 w-4" />
                 </Button>
@@ -1347,8 +1439,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     onClick={handleToggleRightTocClick}
                     title={
                       rightTocCollapsed || focusMode
-                        ? '展开右侧大纲 (])'
-                        : '折叠右侧大纲 (])'
+                        ? shortcutBindings['toggle-right-toc']
+                          ? `展开右侧大纲 (${rightTocKeyLabel})`
+                          : '展开右侧大纲'
+                        : shortcutBindings['toggle-right-toc']
+                          ? `折叠右侧大纲 (${rightTocKeyLabel})`
+                          : '折叠右侧大纲'
                     }
                     aria-label={
                       rightTocCollapsed || focusMode
@@ -1716,7 +1812,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="no-print pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-border-strong bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-lg"
+          className="no-print pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-border-strong bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-lg dark:border-primary/40 dark:bg-surface-subtle dark:text-foreground"
         >
           {toastMessage}
         </div>
@@ -1780,7 +1876,7 @@ function CompactLanguageSwitcher({
             role="menu"
             aria-label="双语视角切换"
             data-testid="compact-lang-popover"
-            className="no-print fixed z-[48] rounded-xl border border-border-strong bg-surface p-1.5 text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
+            className="no-print fixed z-[48] rounded-xl border border-border-strong bg-surface p-1.5 text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
           >
             <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground">
               双语阅读视角
