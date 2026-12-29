@@ -397,7 +397,7 @@ export function SelectionAskBar() {
       onPointerDown={(e) => {
         e.stopPropagation();
       }}
-      className="no-print fixed z-50 inline-flex max-w-[calc(100vw-20px)] flex-wrap items-center gap-1 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md touch-manipulation dark:bg-surface-subtle/98 dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] dark:ring-1 dark:ring-white/10"
+      className="no-print fixed z-50 inline-flex max-w-[calc(100vw-20px)] flex-wrap items-center gap-1 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md touch-manipulation dark:bg-surface/98 dark:shadow-[0_10px_26px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
     >
       <button
         type="button"

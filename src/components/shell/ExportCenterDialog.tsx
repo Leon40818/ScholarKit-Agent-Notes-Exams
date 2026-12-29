@@ -858,11 +858,16 @@ export function ExportCenterDialog({
   };
 
   const fsaSupported = supportsLocalFileMount();
+  const isMountedGranted =
+    localMountStatus.mounted && localMountStatus.permissionState === 'granted';
+  const isMountPending = !isMountedGranted && localMountStatus.hasStoredHandle;
+  const isBrowserStorageActive =
+    !isMountedGranted && !localMountStatus.localFileOnlyMode;
   const mountPermissionBadge = (() => {
     if (!fsaSupported || localMountStatus.permissionState === 'unsupported') {
       return { label: '浏览器不支持直连', variant: 'neutral' as const };
     }
-    if (localMountStatus.mounted && localMountStatus.permissionState === 'granted') {
+    if (isMountedGranted) {
       return { label: '已授权自动写回', variant: 'ok' as const };
     }
     if (localMountStatus.hasStoredHandle && localMountStatus.permissionState === 'prompt') {
@@ -955,14 +960,17 @@ export function ExportCenterDialog({
               className={cn(
                 'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
                 activeTab === 'local_mount'
-                  ? 'border-border/80 bg-surface text-foreground font-semibold shadow-xs'
+                  ? 'border-border-strong/75 bg-surface text-foreground font-semibold shadow-xs'
                   : 'border-transparent text-muted-foreground hover:text-foreground',
               )}
             >
               <HardDrive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>本地文件挂载</span>
-              {localMountStatus.mounted && localMountStatus.permissionState === 'granted' && (
+              <span>保存方式与挂载</span>
+              {isMountedGranted && (
                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-ok" />
+              )}
+              {isMountPending && (
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-warn" />
               )}
             </button>
           </div>
@@ -1518,36 +1526,131 @@ export function ExportCenterDialog({
               </div>
             </div>
           ) : (
-            /* Tab 3: Local File Mounting (Privacy · Zero Server) */
+            /* Tab 3: Storage Mode & Local File Mounting (Privacy · Zero Server) */
             <div
               role="tabpanel"
-              aria-label="本地文件挂载（隐私 · 零服务器）"
+              aria-label="保存方式与挂载"
               data-testid="export-panel-local-mount"
               className="space-y-4"
             >
-              {/* Browser Capability Banner */}
-              {fsaSupported ? (
-                <div className="flex items-start gap-2.5 rounded-xl border border-sem-ok/30 bg-sem-ok-soft/45 px-3.5 py-2.5 text-xs">
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sem-ok" />
-                  <div className="space-y-0.5 leading-relaxed">
-                    <div className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
-                      <span>本地文件挂载（隐私 · 零服务器）</span>
-                      <Badge variant="ok" className="text-[10px]">
-                        File System Access API 可用
-                      </Badge>
+              {/* Current Storage Mode Comparison Header */}
+              <div
+                data-testid="storage-mode-overview"
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              >
+                {/* Option 1: Browser IndexedDB */}
+                <div
+                  className={cn(
+                    'flex flex-col justify-between gap-2 rounded-xl border p-3.5 transition-colors',
+                    isBrowserStorageActive
+                      ? 'border-primary/45 bg-primary-soft/25'
+                      : 'border-border bg-surface-subtle/35',
+                  )}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Database
+                          className={cn(
+                            'h-4 w-4 shrink-0',
+                            isBrowserStorageActive ? 'text-primary' : 'text-muted-foreground',
+                          )}
+                          strokeWidth={1.75}
+                        />
+                        <span className="text-xs font-semibold text-foreground leading-snug">
+                          本机浏览器存储 (IndexedDB)
+                        </span>
+                      </div>
+                      {isBrowserStorageActive ? (
+                        <Badge variant="ok" className="shrink-0 text-[10px]">
+                          当前使用中
+                        </Badge>
+                      ) : localMountStatus.localFileOnlyMode ? (
+                        <Badge variant="neutral" className="shrink-0 text-[10px]">
+                          已清空副本
+                        </Badge>
+                      ) : (
+                        <Badge variant="neutral" className="shrink-0 text-[10px]">
+                          本地镜像缓存
+                        </Badge>
+                      )}
                     </div>
-                    <p className="text-[11.5px] text-muted-foreground">
-                      直接挂载您电脑上的 <code className="font-mono">.scholarkit.json</code>{' '}
-                      文件：后续每一次标旗、评分、批注、错题与 AI 记忆都会自动防抖写回该本地文件，零服务器存储开销。
+                    <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                      零配置开箱即用，熟练度、标旗、批注、错题与 FSRS 复习进度自动保存在当前浏览器中，无需手动选文件。
                     </p>
                   </div>
+                  <div className="border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+                    适合单设备即开即学 · 清空浏览器站点数据前请先导出 JSON 备份
+                  </div>
                 </div>
-              ) : (
+
+                {/* Option 2: Mounted Local JSON File */}
+                <div
+                  className={cn(
+                    'flex flex-col justify-between gap-2 rounded-xl border p-3.5 transition-colors',
+                    isMountedGranted
+                      ? 'border-sem-ok/45 bg-sem-ok-soft/35'
+                      : isMountPending
+                        ? 'border-sem-warn/45 bg-sem-warn-soft/35'
+                        : 'border-border bg-surface-subtle/35',
+                  )}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <HardDrive
+                          className={cn(
+                            'h-4 w-4 shrink-0',
+                            isMountedGranted
+                              ? 'text-sem-ok'
+                              : isMountPending
+                                ? 'text-sem-warn'
+                                : 'text-muted-foreground',
+                          )}
+                          strokeWidth={1.75}
+                        />
+                        <span className="text-xs font-semibold text-foreground leading-snug">
+                          本地 JSON 文件直存 (.scholarkit.json)
+                        </span>
+                      </div>
+                      {isMountedGranted ? (
+                        <Badge variant="ok" className="shrink-0 text-[10px]">
+                          当前使用中
+                        </Badge>
+                      ) : isMountPending ? (
+                        <Badge variant="warn" className="shrink-0 text-[10px]">
+                          待恢复授权
+                        </Badge>
+                      ) : !fsaSupported ? (
+                        <Badge variant="neutral" className="shrink-0 text-[10px]">
+                          浏览器不支持
+                        </Badge>
+                      ) : (
+                        <Badge variant="neutral" className="shrink-0 text-[10px]">
+                          未挂载
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                      直接读写硬盘上的独立 JSON 文件，放入 OneDrive / iCloud / Git 即可免费跨设备同步，支持「仅本地文件」隐私隔离。
+                    </p>
+                  </div>
+                  <div className="border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+                    跨设备可迁移 · 零服务器成本 · 数据文件完全由你掌控
+                  </div>
+                </div>
+              </div>
+
+              {/* Browser Capability Notice (Only shown as prominent warning when unsupported) */}
+              {!fsaSupported && (
                 <div
                   data-testid="local-mount-unsupported-banner"
                   className="flex items-start gap-2.5 rounded-xl border border-sem-warn/35 bg-sem-warn-soft/50 px-3.5 py-3 text-xs"
                 >
-                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-sem-warn" />
+                  <ShieldAlert
+                    className="mt-0.5 h-4 w-4 shrink-0 text-sem-warn"
+                    strokeWidth={1.75}
+                  />
                   <div className="space-y-1 leading-relaxed">
                     <div className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
                       <span>当前浏览器暂不支持本地文件直连挂载</span>
@@ -1572,10 +1675,13 @@ export function ExportCenterDialog({
                     <HardDrive
                       className={cn(
                         'h-4 w-4 shrink-0',
-                        localMountStatus.mounted && localMountStatus.permissionState === 'granted'
+                        isMountedGranted
                           ? 'text-sem-ok'
-                          : 'text-muted-foreground',
+                          : isMountPending
+                            ? 'text-sem-warn'
+                            : 'text-muted-foreground',
                       )}
+                      strokeWidth={1.75}
                     />
                     <div className="min-w-0">
                       <div className="truncate text-xs font-semibold text-foreground">
@@ -1587,6 +1693,12 @@ export function ExportCenterDialog({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {fsaSupported && (
+                      <Badge variant="neutral" className="text-[10px]">
+                        <ShieldCheck className="h-3 w-3 text-sem-ok" strokeWidth={1.75} />
+                        File System Access API 可用
+                      </Badge>
+                    )}
                     <Badge variant={mountPermissionBadge.variant}>
                       {mountPermissionBadge.label}
                     </Badge>
@@ -1602,29 +1714,35 @@ export function ExportCenterDialog({
                   </p>
                 )}
 
-                {/* Mount Action Buttons — Single Primary CTA */}
+                {/* Mount Action Buttons — Strictly 1 Primary CTA per state */}
                 <div className="flex flex-wrap items-center gap-2">
-                  {localMountStatus.hasStoredHandle &&
-                    localMountStatus.permissionState !== 'granted' && (
-                      <Button
-                        size="sm"
-                        variant="default"
-                        data-testid="local-mount-reconnect-btn"
-                        disabled={!fsaSupported || Boolean(busyAction)}
-                        onClick={() => void handleReconnectMount()}
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        重新授权读取
-                      </Button>
-                    )}
+                  {isMountPending && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      data-testid="local-mount-reconnect-btn"
+                      disabled={!fsaSupported || Boolean(busyAction)}
+                      onClick={() => void handleReconnectMount()}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      重新授权读取
+                    </Button>
+                  )}
+                  {isMountedGranted && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      data-testid="local-mount-sync-now-btn"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => void handleSyncMountNow()}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      立即写入本地文件
+                    </Button>
+                  )}
                   <Button
                     size="sm"
-                    variant={
-                      localMountStatus.hasStoredHandle &&
-                      localMountStatus.permissionState !== 'granted'
-                        ? 'outline'
-                        : 'default'
-                    }
+                    variant={isMountPending || isMountedGranted ? 'outline' : 'default'}
                     data-testid="local-mount-open-btn"
                     disabled={!fsaSupported || Boolean(busyAction)}
                     onClick={() => void handleMountExisting()}
@@ -1642,18 +1760,6 @@ export function ExportCenterDialog({
                     <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     新建并挂载本地数据文件
                   </Button>
-                  {localMountStatus.mounted && localMountStatus.permissionState === 'granted' && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      data-testid="local-mount-sync-now-btn"
-                      disabled={Boolean(busyAction)}
-                      onClick={() => void handleSyncMountNow()}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      立即写入本地文件
-                    </Button>
-                  )}
                   {(localMountStatus.mounted || localMountStatus.hasStoredHandle) && (
                     <Button
                       size="sm"
