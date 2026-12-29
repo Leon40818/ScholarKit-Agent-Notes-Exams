@@ -1,14 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   AlertCircle,
+  ArrowDown,
   ArrowRightLeft,
+  ArrowUpRight,
   BookOpen,
   Bookmark,
+  BookmarkCheck,
   BookmarkPlus,
   Brain,
   Check,
   ChevronDown,
+  ChevronUp,
+  ChevronsDown,
+  ChevronsUp,
   Copy,
   Edit3,
   Eraser,
@@ -21,6 +28,7 @@ import {
   KeyRound,
   Layers,
   Link2,
+  ListOrdered,
   Loader2,
   Pin,
   PinOff,
@@ -91,7 +99,18 @@ import {
   type AiMessageTelemetry,
   type AiThreadRecord,
 } from '@/engine/db';
-import { useStudy, type AiContextSeed } from '@/engine/study-context';
+import {
+  revealConceptAnnotation,
+  useStudy,
+  type AiContextSeed,
+} from '@/engine/study-context';
+import {
+  buildAiQaOutline,
+  resolveDefaultAnnotationTarget,
+  searchAiThreadMessages,
+  splitHighlightSegments,
+  type AiThreadSearchMatch,
+} from '@/lib/ai-thread-nav';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { AiMarkdown } from './AiMarkdown';
@@ -213,6 +232,44 @@ interface AnswerSelectionPopoverState {
   selectedText: string;
   left: number;
   top: number;
+}
+
+interface SavedAnnotationFeedback {
+  conceptId: string;
+  conceptTitle: string;
+  moduleId: string;
+  annotationId: string;
+}
+
+function renderHighlightedText(text: string, query: string): React.ReactNode {
+  const segments = splitHighlightSegments(text, query);
+  return segments.map((seg, idx) =>
+    seg.hit ? (
+      <mark
+        key={idx}
+        className="rounded-xs bg-sem-warn-soft px-0.5 text-foreground"
+      >
+        {seg.text}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{seg.text}</React.Fragment>
+    ),
+  );
+}
+
+function formatSearchMatchFieldLabel(
+  field: 'question' | 'content' | 'reasoning' | 'context',
+): string {
+  switch (field) {
+    case 'question':
+      return '提问';
+    case 'content':
+      return '回答';
+    case 'reasoning':
+      return '思考链';
+    case 'context':
+      return '语境';
+  }
 }
 
 function formatRelativeTime(ts: number): string {
@@ -411,6 +468,9 @@ export function AiTutorPanel() {
     activeCourse,
     searchEngine,
     languageMode,
+    activeConceptId,
+    route,
+    navigate,
     getConceptNote,
     getConceptAnnotations,
     addConceptAnnotation,
@@ -423,6 +483,7 @@ export function AiTutorPanel() {
     aiContextSeed,
     clearAiContextSeed,
     openConceptDrawer,
+    drawerConceptId,
     drawerOpen,
     rightPanelTab,
     showToast,
@@ -434,13 +495,23 @@ export function AiTutorPanel() {
   const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
   const [promptManagerOpen, setPromptManagerOpen] = useState(false);
 
-  // Top bar popovers
+  // Top bar popovers & thread navigation / search
   const [threadPopoverOpen, setThreadPopoverOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState('');
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [modelSwitcherOpen, setModelSwitcherOpen] = useState(false);
   const [modelSwitcherSearch, setModelSwitcherSearch] = useState('');
+  const [qaOutlineOpen, setQaOutlineOpen] = useState(false);
+  const [qaOutlineFilter, setQaOutlineFilter] = useState('');
+  const [inThreadSearchOpen, setInThreadSearchOpen] = useState(false);
+  const [inThreadSearchQuery, setInThreadSearchQuery] = useState('');
+  const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(0);
+  const [locatedMessageId, setLocatedMessageId] = useState<string | null>(null);
+  const [forcedReasoningOpenIds, setForcedReasoningOpenIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [showScrollJumpPill, setShowScrollJumpPill] = useState(false);
 
   // Cross-chapter pin popover
   const [pinPopoverOpen, setPinPopoverOpen] = useState(false);
@@ -453,6 +524,9 @@ export function AiTutorPanel() {
   const [transportEvent, setTransportEvent] = useState<AiTransportEvent | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [annotatedMessageId, setAnnotatedMessageId] = useState<string | null>(null);
+  const [savedAnnotationsByMsg, setSavedAnnotationsByMsg] = useState<
+    Record<string, SavedAnnotationFeedback>
+  >({});
   const [inlineAnnotationDraft, setInlineAnnotationDraft] =
     useState<InlineAnnotationDraftState | null>(null);
   const [savingAnnotation, setSavingAnnotation] = useState(false);
@@ -477,6 +551,9 @@ export function AiTutorPanel() {
   const topBarRef = useRef<HTMLDivElement>(null);
   const pinPopoverRef = useRef<HTMLDivElement>(null);
   const answerSelBtnRef = useRef<HTMLButtonElement>(null);
+  const annotationFormRef = useRef<HTMLFormElement | null>(null);
+  const inThreadSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const locateTimerRef = useRef<number | null>(null);
   const pendingOpenThreadIdRef = useRef<string | null>(null);
   const userScrolledUpRef = useRef(false);
   const lastHandledNonceRef = useRef<number | null>(null);
@@ -520,6 +597,11 @@ export function AiTutorPanel() {
     }
     return map;
   }, [activeCourse.modules]);
+
+  const currentModuleConceptIds = useMemo(() => {
+    if (route.view !== 'module') return [];
+    return activeCourse.modules.find((m) => m.meta.id === route.moduleId)?.conceptIds ?? [];
+  }, [route, activeCourse.modules]);
 
   const orderedCourseConcepts = useMemo(() => {
     const list: Array<{
@@ -801,11 +883,20 @@ export function AiTutorPanel() {
     setInput('');
     setThreadPopoverOpen(false);
     setModelSwitcherOpen(false);
+    setQaOutlineOpen(false);
+    setQaOutlineFilter('');
+    setInThreadSearchOpen(false);
+    setInThreadSearchQuery('');
+    setActiveSearchMatchIdx(0);
+    setLocatedMessageId(null);
+    setForcedReasoningOpenIds({});
+    setShowScrollJumpPill(false);
     setPinPopoverOpen(false);
     setPinSearch('');
     setRenamingThreadId(null);
     setInlineMemoryDraft(null);
     setInlineAnnotationDraft(null);
+    setSavedAnnotationsByMsg({});
     setAnswerSelection(null);
     setEditingUserTurnId(null);
     setSwitchModelTurnId(null);
@@ -819,6 +910,14 @@ export function AiTutorPanel() {
     };
   }, [courseId, abortAndPersistActiveStream]);
 
+  useEffect(() => {
+    return () => {
+      if (locateTimerRef.current !== null) {
+        window.clearTimeout(locateTimerRef.current);
+      }
+    };
+  }, []);
+
   // Abort & persist partial content if user closes the right drawer mid-stream
   useEffect(() => {
     if (!drawerOpen && activeStreamRef.current) {
@@ -828,6 +927,7 @@ export function AiTutorPanel() {
       setAnswerSelection(null);
       setPinPopoverOpen(false);
       setModelSwitcherOpen(false);
+      setQaOutlineOpen(false);
       setSwitchModelTurnId(null);
     }
   }, [drawerOpen, abortAndPersistActiveStream]);
@@ -839,18 +939,26 @@ export function AiTutorPanel() {
     }
     setAnswerSelection(null);
     setInlineAnnotationDraft(null);
+    setSavedAnnotationsByMsg({});
+    setQaOutlineOpen(false);
+    setQaOutlineFilter('');
+    setActiveSearchMatchIdx(0);
+    setLocatedMessageId(null);
+    setForcedReasoningOpenIds({});
+    setShowScrollJumpPill(false);
     setEditingUserTurnId(null);
     setSwitchModelTurnId(null);
     setOpenTelemetryId(null);
   }, [workspace.activeThreadId]);
 
-  // Close top bar popovers (thread / model switcher) on outside click or Escape
+  // Close top bar popovers (thread / model switcher / Q&A outline) on outside click or Escape
   useEffect(() => {
-    if (!threadPopoverOpen && !modelSwitcherOpen) return;
+    if (!threadPopoverOpen && !modelSwitcherOpen && !qaOutlineOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (topBarRef.current?.contains(e.target as Node)) return;
       setThreadPopoverOpen(false);
       setModelSwitcherOpen(false);
+      setQaOutlineOpen(false);
       setRenamingThreadId(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -858,6 +966,7 @@ export function AiTutorPanel() {
         e.stopPropagation();
         setThreadPopoverOpen(false);
         setModelSwitcherOpen(false);
+        setQaOutlineOpen(false);
         setRenamingThreadId(null);
       }
     };
@@ -867,7 +976,7 @@ export function AiTutorPanel() {
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [threadPopoverOpen, modelSwitcherOpen]);
+  }, [threadPopoverOpen, modelSwitcherOpen, qaOutlineOpen]);
 
   // Close cross-chapter pin concept popover on outside click or Escape
   useEffect(() => {
@@ -931,6 +1040,188 @@ export function AiTutorPanel() {
     if (!el || userScrolledUpRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [displayedMessages, transportEvent]);
+
+  // Auto-scroll the inline annotation form into view immediately when opened
+  useEffect(() => {
+    if (!inlineAnnotationDraft?.messageId) return;
+    const raf = window.requestAnimationFrame(() => {
+      annotationFormRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [inlineAnnotationDraft?.messageId]);
+
+  // Q&A outline & in-thread search derived indexes
+  const qaOutline = useMemo(
+    () => buildAiQaOutline(displayedMessages),
+    [displayedMessages],
+  );
+
+  const filteredQaOutline = useMemo(() => {
+    const q = qaOutlineFilter.trim().toLowerCase();
+    if (!q) return qaOutline;
+    return qaOutline.filter(
+      (item) =>
+        `q${item.turnIndex}`.includes(q) ||
+        item.questionPreview.toLowerCase().includes(q) ||
+        item.answerPreview.toLowerCase().includes(q) ||
+        (item.modelName?.toLowerCase().includes(q) ?? false) ||
+        (item.contextLabel?.toLowerCase().includes(q) ?? false),
+    );
+  }, [qaOutline, qaOutlineFilter]);
+
+  const searchMatches = useMemo<AiThreadSearchMatch[]>(
+    () =>
+      inThreadSearchOpen
+        ? searchAiThreadMessages(displayedMessages, inThreadSearchQuery)
+        : [],
+    [inThreadSearchOpen, displayedMessages, inThreadSearchQuery],
+  );
+
+  const searchMatchByMsgId = useMemo(() => {
+    const map = new Map<string, AiThreadSearchMatch>();
+    for (const m of searchMatches) {
+      map.set(m.messageId, m);
+    }
+    return map;
+  }, [searchMatches]);
+
+  const safeActiveMatchIdx =
+    searchMatches.length > 0
+      ? Math.min(activeSearchMatchIdx, searchMatches.length - 1)
+      : -1;
+
+  const activeSearchMatch =
+    safeActiveMatchIdx >= 0 ? searchMatches[safeActiveMatchIdx] : null;
+
+  useEffect(() => {
+    setActiveSearchMatchIdx(0);
+  }, [inThreadSearchQuery]);
+
+  const scrollToMessageElement = useCallback(
+    (
+      messageId: string,
+      options?: { flashLocate?: boolean; openReasoning?: boolean },
+    ) => {
+      if (!messageId) return;
+      userScrolledUpRef.current = true;
+      if (options?.openReasoning) {
+        setForcedReasoningOpenIds((prev) =>
+          prev[messageId] ? prev : { ...prev, [messageId]: true },
+        );
+      }
+      if (options?.flashLocate) {
+        if (locateTimerRef.current !== null) {
+          window.clearTimeout(locateTimerRef.current);
+        }
+        setLocatedMessageId(messageId);
+        locateTimerRef.current = window.setTimeout(() => {
+          setLocatedMessageId((prev) => (prev === messageId ? null : prev));
+          locateTimerRef.current = null;
+        }, 2200);
+      }
+      window.requestAnimationFrame(() => {
+        const container = scrollRef.current;
+        if (!container) return;
+        const safeId = messageId.replace(/"/g, '\\"');
+        const target = container.querySelector<HTMLElement>(
+          `[data-ai-message-id="${safeId}"]`,
+        );
+        if (!target) return;
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const nextTop = Math.max(
+          0,
+          container.scrollTop + (targetRect.top - containerRect.top) - 12,
+        );
+        container.scrollTo({ top: nextTop, behavior: 'smooth' });
+      });
+    },
+    [],
+  );
+
+  // Jump & highlight whenever the active in-thread search match changes
+  useEffect(() => {
+    if (!inThreadSearchOpen || !inThreadSearchQuery.trim() || !activeSearchMatch) return;
+    scrollToMessageElement(activeSearchMatch.messageId, {
+      openReasoning: activeSearchMatch.matchedIn.includes('reasoning'),
+    });
+  }, [
+    inThreadSearchOpen,
+    inThreadSearchQuery,
+    activeSearchMatch,
+    scrollToMessageElement,
+  ]);
+
+  const openInThreadSearch = useCallback(() => {
+    setQaOutlineOpen(false);
+    setThreadPopoverOpen(false);
+    setModelSwitcherOpen(false);
+    setPinPopoverOpen(false);
+    setInThreadSearchOpen(true);
+    window.requestAnimationFrame(() => {
+      inThreadSearchInputRef.current?.focus();
+      inThreadSearchInputRef.current?.select();
+    });
+  }, []);
+
+  const closeInThreadSearch = useCallback(() => {
+    setInThreadSearchOpen(false);
+    setInThreadSearchQuery('');
+    setActiveSearchMatchIdx(0);
+  }, []);
+
+  const goNextSearchMatch = useCallback(() => {
+    if (searchMatches.length === 0) return;
+    if (searchMatches.length === 1) {
+      const only = searchMatches[0];
+      scrollToMessageElement(only.messageId, {
+        openReasoning: only.matchedIn.includes('reasoning'),
+      });
+      return;
+    }
+    setActiveSearchMatchIdx((prev) => (prev + 1) % searchMatches.length);
+  }, [searchMatches, scrollToMessageElement]);
+
+  const goPrevSearchMatch = useCallback(() => {
+    if (searchMatches.length === 0) return;
+    if (searchMatches.length === 1) {
+      const only = searchMatches[0];
+      scrollToMessageElement(only.messageId, {
+        openReasoning: only.matchedIn.includes('reasoning'),
+      });
+      return;
+    }
+    setActiveSearchMatchIdx(
+      (prev) => (prev - 1 + searchMatches.length) % searchMatches.length,
+    );
+  }, [searchMatches, scrollToMessageElement]);
+
+  const scrollToThreadBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    userScrolledUpRef.current = false;
+    setShowScrollJumpPill(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, []);
+
+  const handleJumpToSavedAnnotation = useCallback(
+    (saved: SavedAnnotationFeedback) => {
+      const onTargetModule =
+        route.view === 'module' && route.moduleId === saved.moduleId;
+      revealConceptAnnotation(saved.conceptId, saved.annotationId);
+      if (!onTargetModule) {
+        navigate({
+          view: 'module',
+          moduleId: saved.moduleId,
+          anchor: `concept-${saved.conceptId}`,
+        });
+      }
+    },
+    [route, navigate],
+  );
 
   const handleSaveConfig = useCallback(
     (next: AiConfigState) => {
@@ -1168,26 +1459,26 @@ export function AiTutorPanel() {
   );
 
   const resolveDefaultAnnotationConceptId = useCallback(
-    (msg: AiMessageRecord, prevUserMsg?: AiMessageRecord): string => {
-      const candidates = [
-        prevUserMsg?.anchorConceptId,
-        aiContextSeed?.conceptId,
-        msg.citedConcepts?.[0]?.conceptId,
-        workspace.activeThread?.pinnedConceptIds?.[0],
-        workspace.activeThread?.anchorConceptId,
-        orderedCourseConcepts[0]?.id,
-      ];
-      for (const cid of candidates) {
-        if (cid && activeCourse.concepts[cid]) return cid;
-      }
-      return '';
-    },
+    (msg: AiMessageRecord, prevUserMsg?: AiMessageRecord): string =>
+      resolveDefaultAnnotationTarget({
+        validConceptIds: activeCourse.concepts,
+        prevUserAnchorConceptId: prevUserMsg?.anchorConceptId,
+        seedConceptId: aiContextSeed?.conceptId,
+        activeConceptId,
+        currentModuleConceptIds,
+        citedConceptIds: (msg.citedConcepts ?? []).map((c) => c.conceptId),
+        threadPinnedConceptIds: workspace.activeThread?.pinnedConceptIds,
+        threadAnchorConceptId: workspace.activeThread?.anchorConceptId,
+        orderedCourseConceptIds: orderedCourseConcepts.map((c) => c.id),
+      }),
     [
+      activeCourse.concepts,
       aiContextSeed?.conceptId,
+      activeConceptId,
+      currentModuleConceptIds,
       workspace.activeThread?.pinnedConceptIds,
       workspace.activeThread?.anchorConceptId,
       orderedCourseConcepts,
-      activeCourse.concepts,
     ],
   );
 
@@ -1224,11 +1515,12 @@ export function AiTutorPanel() {
     if (!inlineAnnotationDraft) return;
     const excerpt = inlineAnnotationDraft.answerExcerpt.trim();
     const targetConceptId = inlineAnnotationDraft.targetConceptId;
-    if (!excerpt || !targetConceptId || !activeCourse.concepts[targetConceptId]) return;
+    const rec = targetConceptId ? activeCourse.concepts[targetConceptId] : undefined;
+    if (!excerpt || !targetConceptId || !rec) return;
 
     setSavingAnnotation(true);
     try {
-      await addConceptAnnotation(targetConceptId, {
+      const created = await addConceptAnnotation(targetConceptId, {
         quote: inlineAnnotationDraft.quote.trim() || undefined,
         question: inlineAnnotationDraft.question.trim() || undefined,
         answerExcerpt: excerpt,
@@ -1237,11 +1529,27 @@ export function AiTutorPanel() {
       const msgId = inlineAnnotationDraft.messageId;
       setInlineAnnotationDraft(null);
       setAnnotatedMessageId(msgId);
+      setSavedAnnotationsByMsg((prev) => ({
+        ...prev,
+        [msgId]: {
+          conceptId: targetConceptId,
+          conceptTitle: rec.concept.titleZh,
+          moduleId: rec.concept.moduleId,
+          annotationId: created.id,
+        },
+      }));
       window.setTimeout(
         () => setAnnotatedMessageId((prev) => (prev === msgId ? null : prev)),
         1800,
       );
-      showToast('已添加为知识点 PDF 式批注');
+
+      const isVisibleOnPage =
+        (route.view === 'module' && rec.concept.moduleId === route.moduleId) ||
+        (drawerOpen && drawerConceptId === targetConceptId);
+      if (isVisibleOnPage) {
+        revealConceptAnnotation(targetConceptId, created.id);
+      }
+      showToast(`已批注至「${rec.concept.titleZh}」`);
     } finally {
       setSavingAnnotation(false);
     }
@@ -1262,26 +1570,44 @@ export function AiTutorPanel() {
     const toEl = (n: Node | null): HTMLElement | null =>
       !n ? null : n.nodeType === Node.ELEMENT_NODE ? (n as HTMLElement) : n.parentElement;
 
+    const range = sel.getRangeAt(0);
     const anchorEl = toEl(sel.anchorNode);
     const focusEl = toEl(sel.focusNode);
+    const commonEl = toEl(range.commonAncestorContainer);
     if (
-      !anchorEl ||
-      !focusEl ||
-      anchorEl.closest('input, textarea, select, button, form') ||
-      focusEl.closest('input, textarea, select, button, form')
+      (!anchorEl && !focusEl && !commonEl) ||
+      anchorEl?.closest('input, textarea, select, button, form') ||
+      focusEl?.closest('input, textarea, select, button, form')
     ) {
       setAnswerSelection(null);
       return;
     }
 
-    const anchorBubble = anchorEl.closest<HTMLElement>('[data-ai-answer-bubble]');
-    const focusBubble = focusEl.closest<HTMLElement>('[data-ai-answer-bubble]');
-    if (!anchorBubble || !focusBubble || anchorBubble !== focusBubble) {
+    const anchorBubble = anchorEl?.closest<HTMLElement>('[data-ai-answer-bubble]') ?? null;
+    const focusBubble = focusEl?.closest<HTMLElement>('[data-ai-answer-bubble]') ?? null;
+    const commonBubble = commonEl?.closest<HTMLElement>('[data-ai-answer-bubble]') ?? null;
+
+    let targetBubble: HTMLElement | null = null;
+    if (anchorBubble && focusBubble) {
+      if (anchorBubble !== focusBubble) {
+        setAnswerSelection(null);
+        return;
+      }
+      targetBubble = anchorBubble;
+    } else if (commonBubble) {
+      targetBubble = commonBubble;
+    } else if (anchorBubble && !focusBubble && range.intersectsNode(anchorBubble)) {
+      targetBubble = anchorBubble;
+    } else if (focusBubble && !anchorBubble && range.intersectsNode(focusBubble)) {
+      targetBubble = focusBubble;
+    }
+
+    if (!targetBubble) {
       setAnswerSelection(null);
       return;
     }
 
-    const messageId = anchorBubble.getAttribute('data-ai-answer-bubble');
+    const messageId = targetBubble.getAttribute('data-ai-answer-bubble');
     if (!messageId) {
       setAnswerSelection(null);
       return;
@@ -1293,7 +1619,6 @@ export function AiTutorPanel() {
       return;
     }
 
-    const range = sel.getRangeAt(0);
     let rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) {
       const rects = range.getClientRects();
@@ -2042,9 +2367,18 @@ export function AiTutorPanel() {
 
   const showOnboardingPrimary = !profileReady && displayedMessages.length === 0;
 
+  const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      openInThreadSearch();
+    }
+  };
+
   return (
     <div
       data-testid="ai-tutor-panel"
+      onKeyDown={handlePanelKeyDown}
       className="flex h-full min-h-0 min-w-0 flex-col overflow-x-hidden bg-surface text-foreground"
     >
       {/* Calm Neutral Top Status Bar + Quick Model Switcher + Uniform Utility Chrome */}
@@ -2068,6 +2402,7 @@ export function AiTutorPanel() {
               aria-expanded={modelSwitcherOpen}
               onClick={() => {
                 setThreadPopoverOpen(false);
+                setQaOutlineOpen(false);
                 setPinPopoverOpen(false);
                 setModelSwitcherOpen((v) => !v);
               }}
@@ -2123,6 +2458,7 @@ export function AiTutorPanel() {
             onClick={() => {
               setPinPopoverOpen(false);
               setModelSwitcherOpen(false);
+              setQaOutlineOpen(false);
               setThreadPopoverOpen((v) => !v);
             }}
             title={
@@ -2207,6 +2543,56 @@ export function AiTutorPanel() {
             <span>笔记 RAG</span>
           </button>
 
+          {/* In-Thread Search Toggle */}
+          <button
+            type="button"
+            data-testid="ai-inthread-search-toggle"
+            aria-expanded={inThreadSearchOpen}
+            onClick={() => {
+              if (inThreadSearchOpen) {
+                closeInThreadSearch();
+              } else {
+                openInThreadSearch();
+              }
+            }}
+            title="搜索当前对话中的提问、回答或思考链（面板内 Ctrl+F）"
+            className={cn(
+              'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+              inThreadSearchOpen
+                ? 'border-border-strong bg-surface-subtle text-foreground'
+                : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
+            )}
+          >
+            <Search className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span>搜对话</span>
+          </button>
+
+          {/* Q&A Outline Quick-Jump Popover Toggle */}
+          <button
+            type="button"
+            data-testid="ai-qa-outline-toggle"
+            aria-expanded={qaOutlineOpen}
+            onClick={() => {
+              setThreadPopoverOpen(false);
+              setModelSwitcherOpen(false);
+              setPinPopoverOpen(false);
+              setQaOutlineOpen((v) => !v);
+            }}
+            title={`展开问答目录快速跳转（共 ${qaOutline.length} 轮问答）`}
+            className={cn(
+              'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+              qaOutlineOpen
+                ? 'border-border-strong bg-surface-subtle text-foreground'
+                : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
+            )}
+          >
+            <ListOrdered className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span>问答目录</span>
+            <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+              ({qaOutline.length})
+            </span>
+          </button>
+
           {/* API Settings */}
           <button
             type="button"
@@ -2218,6 +2604,169 @@ export function AiTutorPanel() {
             <span>API 配置</span>
           </button>
         </div>
+
+        {/* Q&A Outline Popover (Full-Panel-Width Safe for 360px Narrow Drawer) */}
+        {qaOutlineOpen && (
+          <div
+            data-testid="ai-qa-outline-popover"
+            data-sk-popover="true"
+            className="absolute left-2.5 right-2.5 top-full z-30 mt-1.5 rounded-xl border border-border-strong bg-surface p-2.5 shadow-xl space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-foreground">
+                <ListOrdered className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <span>问答目录（共 {qaOutline.length} 轮）</span>
+              </span>
+              <div className="flex items-center gap-1">
+                {qaOutline.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQaOutlineOpen(false);
+                        scrollToMessageElement(qaOutline[0].userMessageId, {
+                          flashLocate: true,
+                        });
+                      }}
+                      title="跳转到首轮提问"
+                      className="inline-flex h-6 items-center gap-0.5 rounded border border-border bg-surface px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                    >
+                      <ChevronsUp className="h-3 w-3" strokeWidth={1.75} />
+                      <span>首轮</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQaOutlineOpen(false);
+                        const last = qaOutline[qaOutline.length - 1];
+                        scrollToMessageElement(
+                          last.assistantMessageId ?? last.userMessageId,
+                          { flashLocate: true },
+                        );
+                      }}
+                      title="跳转到最新一轮"
+                      className="inline-flex h-6 items-center gap-0.5 rounded border border-border bg-surface px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                    >
+                      <ChevronsDown className="h-3 w-3" strokeWidth={1.75} />
+                      <span>最新</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setQaOutlineOpen(false)}
+                  aria-label="关闭问答目录"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+                strokeWidth={1.75}
+              />
+              <input
+                type="text"
+                autoFocus
+                data-testid="ai-qa-outline-filter"
+                value={qaOutlineFilter}
+                onChange={(e) => setQaOutlineFilter(e.target.value)}
+                placeholder="按提问、回答或模型快速筛选…"
+                className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 pl-7 pr-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="max-h-[min(27rem,calc(100vh-14rem))] overflow-y-auto sk-scroll-pane space-y-1">
+              {filteredQaOutline.length === 0 ? (
+                <div className="py-5 text-center text-[11px] text-muted-foreground">
+                  {qaOutline.length === 0 ? '当前会话暂无问答记录' : '未匹配到符合条件的问答轮次'}
+                </div>
+              ) : (
+                filteredQaOutline.map((item) => {
+                  const isAnnotatedInSession = Boolean(
+                    item.assistantMessageId &&
+                      savedAnnotationsByMsg[item.assistantMessageId],
+                  );
+                  return (
+                    <React.Fragment key={item.userMessageId}>
+                      {item.precededByDivider && (
+                        <div className="flex items-center gap-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          <span className="h-px flex-1 border-t border-dashed border-border" />
+                          <span>— 上下文分割线 —</span>
+                          <span className="h-px flex-1 border-t border-dashed border-border" />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`ai-qa-outline-item-${item.turnIndex}`}
+                        onClick={() => {
+                          setQaOutlineOpen(false);
+                          scrollToMessageElement(item.userMessageId, {
+                            flashLocate: true,
+                          });
+                        }}
+                        className="w-full rounded-lg border border-border/75 bg-surface px-2.5 py-1.5 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/70 cursor-pointer space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="shrink-0 rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] font-semibold text-foreground tabular-nums">
+                              Q{item.turnIndex}
+                            </span>
+                            {item.contextLabel && (
+                              <span className="truncate rounded border border-border/70 bg-surface-subtle/60 px-1 py-0.2 text-[9.5px] text-muted-foreground max-w-[7rem]">
+                                {item.contextLabel}
+                              </span>
+                            )}
+                            {item.modelName && (
+                              <span className="truncate font-mono text-[9.5px] text-muted-foreground max-w-[6.5rem]">
+                                {item.modelName}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {item.hasReasoning && (
+                              <span title="含深度思考过程">
+                                <Brain
+                                  className="h-3 w-3 text-muted-foreground"
+                                  strokeWidth={1.75}
+                                />
+                              </span>
+                            )}
+                            {isAnnotatedInSession && (
+                              <span title="本会话已批注至知识卡">
+                                <BookmarkCheck
+                                  className="h-3 w-3 text-sem-ok"
+                                  strokeWidth={1.75}
+                                />
+                              </span>
+                            )}
+                            {item.hasError && (
+                              <span title="本轮响应出错">
+                                <AlertCircle
+                                  className="h-3 w-3 text-sem-core"
+                                  strokeWidth={1.75}
+                                />
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="truncate text-xs font-medium text-foreground">
+                          {item.questionPreview || '（空提问）'}
+                        </div>
+                        <div className="truncate text-[11px] text-muted-foreground">
+                          {item.answerPreview || '（尚无回答）'}
+                        </div>
+                      </button>
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Quick Model/Profile Switcher Popover */}
         {modelSwitcherOpen && (
@@ -2517,6 +3066,86 @@ export function AiTutorPanel() {
         )}
       </div>
 
+      {/* Compact In-Thread Search Bar */}
+      {inThreadSearchOpen && (
+        <div
+          data-testid="ai-inthread-search-bar"
+          className="flex shrink-0 items-center gap-1.5 border-b border-border bg-surface px-3 py-1.5"
+        >
+          <Search
+            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+            strokeWidth={1.75}
+          />
+          <input
+            ref={inThreadSearchInputRef}
+            type="text"
+            data-testid="ai-inthread-search-input"
+            value={inThreadSearchQuery}
+            onChange={(e) => setInThreadSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeInThreadSearch();
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                if (e.shiftKey) {
+                  goPrevSearchMatch();
+                } else {
+                  goNextSearchMatch();
+                }
+              }
+            }}
+            placeholder="搜索本会话提问、回答或思考链..."
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-surface-subtle/50 px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+          />
+          <span
+            data-testid="ai-inthread-search-count"
+            className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap"
+          >
+            {inThreadSearchQuery.trim()
+              ? searchMatches.length > 0
+                ? `${safeActiveMatchIdx + 1} / ${searchMatches.length}`
+                : '无匹配'
+              : ''}
+          </span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              data-testid="ai-inthread-search-prev"
+              disabled={searchMatches.length === 0}
+              onClick={goPrevSearchMatch}
+              title="上一处匹配（Shift+Enter）"
+              aria-label="上一处匹配"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              data-testid="ai-inthread-search-next"
+              disabled={searchMatches.length === 0}
+              onClick={goNextSearchMatch}
+              title="下一处匹配（Enter）"
+              aria-label="下一处匹配"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              onClick={closeInThreadSearch}
+              title="关闭搜索（Esc）"
+              aria-label="关闭会话内搜索"
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Slim 1-Line Session-Mode Privacy Banner */}
       {config.storageMode === 'session' && (
         <div
@@ -2604,6 +3233,7 @@ export function AiTutorPanel() {
             onClick={() => {
               setThreadPopoverOpen(false);
               setModelSwitcherOpen(false);
+              setQaOutlineOpen(false);
               setPinPopoverOpen((v) => !v);
             }}
             className={cn(
@@ -2870,23 +3500,28 @@ export function AiTutorPanel() {
         </div>
       )}
 
-      {/* Scrollable Message Stream */}
-      <div
-        ref={scrollRef}
-        data-testid="ai-message-list"
-        onMouseUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
-        onPointerUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
-        onTouchEnd={() => window.setTimeout(evaluateAnswerBubbleSelection, 120)}
-        onKeyUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
-        onScroll={() => {
-          const el = scrollRef.current;
-          if (!el) return;
-          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-          userScrolledUpRef.current = distFromBottom > 48;
-          if (answerSelection) setAnswerSelection(null);
-        }}
-        className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-3 py-3 space-y-3"
-      >
+      {/* Scrollable Message Stream + Floating Long-Thread Quick-Jump Pill */}
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div
+          ref={scrollRef}
+          data-testid="ai-message-list"
+          onMouseUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
+          onPointerUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
+          onTouchEnd={() => window.setTimeout(evaluateAnswerBubbleSelection, 120)}
+          onKeyUp={() => window.requestAnimationFrame(evaluateAnswerBubbleSelection)}
+          onScroll={() => {
+            const el = scrollRef.current;
+            if (!el) return;
+            const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+            userScrolledUpRef.current = distFromBottom > 48;
+            const shouldShowJump = distFromBottom > 160;
+            setShowScrollJumpPill((prev) =>
+              prev === shouldShowJump ? prev : shouldShowJump,
+            );
+            if (answerSelection) setAnswerSelection(null);
+          }}
+          className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-3 py-3 space-y-3"
+        >
         {showOnboardingPrimary && (
           <div
             data-testid="ai-onboarding-card"
@@ -3011,8 +3646,16 @@ export function AiTutorPanel() {
           // User Turn
           if (turn.role === 'user') {
             const isEditing = editingUserTurnId === turn.id;
+            const userMatch = searchMatchByMsgId.get(turn.id);
+            const isActiveHit = activeSearchMatch?.messageId === turn.id;
+            const isLocated = locatedMessageId === turn.id;
             return (
-              <div key={turn.id} className="group flex flex-col items-end space-y-1">
+              <div
+                key={turn.id}
+                data-ai-message-id={turn.id}
+                data-ai-located={isLocated ? 'true' : undefined}
+                className="group flex flex-col items-end space-y-1"
+              >
                 {isEditing ? (
                   <form
                     onSubmit={(e) => {
@@ -3052,14 +3695,35 @@ export function AiTutorPanel() {
                   </form>
                 ) : (
                   <>
-                    <div className="max-w-[90%] rounded-2xl rounded-tr-sm border border-border bg-surface-subtle px-3 py-2 text-[13px] leading-relaxed text-foreground">
+                    <div
+                      className={cn(
+                        'max-w-[90%] rounded-2xl rounded-tr-sm border border-border bg-surface-subtle px-3 py-2 text-[13px] leading-relaxed text-foreground transition-shadow',
+                        (isActiveHit || isLocated) &&
+                          'ring-2 ring-primary/55 border-primary/50',
+                        !isActiveHit &&
+                          !isLocated &&
+                          userMatch &&
+                          'border-primary/35',
+                      )}
+                    >
                       {turn.contextLabel && (
                         <div className="mb-1 inline-flex items-center gap-1 rounded border border-border/80 bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                           <BookOpen className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                          <span className="truncate max-w-[180px]">{turn.contextLabel}</span>
+                          <span className="truncate max-w-[180px]">
+                            {userMatch && inThreadSearchQuery.trim()
+                              ? renderHighlightedText(
+                                  turn.contextLabel,
+                                  inThreadSearchQuery,
+                                )
+                              : turn.contextLabel}
+                          </span>
                         </div>
                       )}
-                      <p className="whitespace-pre-wrap break-words">{turn.content}</p>
+                      <p className="whitespace-pre-wrap break-words">
+                        {userMatch && inThreadSearchQuery.trim()
+                          ? renderHighlightedText(turn.content, inThreadSearchQuery)
+                          : turn.content}
+                      </p>
                     </div>
                     {!isStreaming && (
                       <div className="flex items-center gap-1 pr-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
@@ -3101,13 +3765,27 @@ export function AiTutorPanel() {
           const isTelemetryOpen = openTelemetryId === turn.id;
           const compactTelemetryText = formatCompactTelemetry(turn.telemetry);
           const prevUserMsgForTurn = findPrevUserMessage(turn.id);
+          const assistantMatch = searchMatchByMsgId.get(turn.id);
+          const isActiveHit = activeSearchMatch?.messageId === turn.id;
+          const isLocated = locatedMessageId === turn.id;
+          const savedAnnFeedback = savedAnnotationsByMsg[turn.id];
+          const isReasoningExpanded =
+            forcedReasoningOpenIds[turn.id] ?? Boolean(turn.streaming && !turn.content);
+
+          const citedIdsForTurn = (turn.citedConcepts ?? []).map((c) => c.conceptId);
+          const citedSetForTurn = new Set(citedIdsForTurn);
+          const currentModuleRecommendedId =
+            currentModuleConceptIds.find((cid) => citedSetForTurn.has(cid)) ??
+            currentModuleConceptIds[0];
 
           const recommendedAnnotationConceptIds = Array.from(
             new Set(
               [
                 prevUserMsgForTurn?.anchorConceptId,
                 aiContextSeed?.conceptId,
-                ...(turn.citedConcepts ?? []).map((c) => c.conceptId),
+                activeConceptId ?? undefined,
+                currentModuleRecommendedId,
+                ...citedIdsForTurn,
                 ...activeThreadPinnedIds,
                 workspace.activeThread?.anchorConceptId,
               ].filter((cid): cid is string => Boolean(cid && activeCourse.concepts[cid])),
@@ -3127,8 +3805,37 @@ export function AiTutorPanel() {
             <div
               key={turn.id}
               data-testid="ai-assistant-message"
-              className="rounded-xl border border-border bg-surface-subtle/30 p-3 space-y-2"
+              data-ai-message-id={turn.id}
+              data-ai-located={isLocated ? 'true' : undefined}
+              className={cn(
+                'rounded-xl border border-border bg-surface-subtle/30 p-3 space-y-2 transition-shadow',
+                (isActiveHit || isLocated) && 'ring-2 ring-primary/55 border-primary/50',
+                !isActiveHit && !isLocated && assistantMatch && 'border-primary/35',
+              )}
             >
+              {/* Non-Intrusive Search Match Excerpt Strip (Never Disrupts Markdown/KaTeX) */}
+              {assistantMatch && inThreadSearchQuery.trim() && (
+                <div
+                  data-testid="ai-search-match-excerpt"
+                  className="rounded-lg border border-border-strong/80 bg-surface px-2.5 py-1.5 text-[11px] space-y-1"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                      <Search className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                      <span>命中摘录</span>
+                      <span className="font-normal text-muted-foreground">
+                        （{assistantMatch.matchedIn.map(formatSearchMatchFieldLabel).join(' / ')}）
+                      </span>
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums">
+                      {assistantMatch.matchCount} 处
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] leading-snug text-foreground/90 break-words">
+                    {renderHighlightedText(assistantMatch.snippet, inThreadSearchQuery)}
+                  </p>
+                </div>
+              )}
               {/* Live Transport Event Banner (during streaming) */}
               {turn.streaming && transportEvent && (
                 <div
@@ -3329,7 +4036,15 @@ export function AiTutorPanel() {
               {/* Collapsible Reasoning Block */}
               {turn.reasoning && turn.reasoning.trim().length > 0 && (
                 <details
-                  open={turn.streaming && !turn.content}
+                  open={isReasoningExpanded}
+                  onToggle={(e) => {
+                    const nextOpen = (e.currentTarget as HTMLDetailsElement).open;
+                    setForcedReasoningOpenIds((prev) =>
+                      prev[turn.id] === nextOpen
+                        ? prev
+                        : { ...prev, [turn.id]: nextOpen },
+                    );
+                  }}
                   className="rounded-lg border border-border/80 bg-surface px-2.5 py-1.5 text-xs"
                 >
                   <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground select-none">
@@ -3337,7 +4052,11 @@ export function AiTutorPanel() {
                     <span>深度思考过程</span>
                   </summary>
                   <div className="mt-1.5 border-t border-border/60 pt-1.5 whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted-foreground">
-                    {turn.reasoning}
+                    {assistantMatch &&
+                    assistantMatch.matchedIn.includes('reasoning') &&
+                    inThreadSearchQuery.trim()
+                      ? renderHighlightedText(turn.reasoning, inThreadSearchQuery)
+                      : turn.reasoning}
                   </div>
                 </details>
               )}
@@ -3558,6 +4277,30 @@ export function AiTutorPanel() {
                     </div>
                   </div>
 
+                  {/* Inline Confirmation Pill & Jump-to-Card Link After Saving Annotation */}
+                  {savedAnnFeedback && (
+                    <div className="flex flex-wrap items-center pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="ai-annotation-saved-link"
+                        onClick={() => handleJumpToSavedAnnotation(savedAnnFeedback)}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary/50 hover:bg-surface-subtle transition-colors cursor-pointer"
+                      >
+                        <BookmarkCheck
+                          className="h-3 w-3 shrink-0 text-sem-ok"
+                          strokeWidth={1.75}
+                        />
+                        <span className="truncate">
+                          已批注至「{savedAnnFeedback.conceptTitle}」 · 查看批注
+                        </span>
+                        <ArrowUpRight
+                          className="h-3 w-3 shrink-0 text-muted-foreground"
+                          strokeWidth={1.75}
+                        />
+                      </button>
+                    </div>
+                  )}
+
                   {/* Pinned Telemetry Detail Popover */}
                   {isTelemetryOpen && (
                     <div
@@ -3676,6 +4419,7 @@ export function AiTutorPanel() {
               {/* Compact Inline PDF-Style Concept Annotation Form */}
               {isInlineAnnotationOpen && inlineAnnotationDraft && (
                 <form
+                  ref={annotationFormRef}
                   data-testid="ai-annotation-form"
                   onSubmit={(e) => void handleSubmitInlineAnnotation(e)}
                   className="mt-1.5 rounded-lg border border-border-strong bg-surface p-2.5 space-y-2"
@@ -3974,6 +4718,46 @@ export function AiTutorPanel() {
             </div>
           );
         })}
+        </div>
+
+        {/* Floating Long-Thread Quick-Jump Pill (Docked Inside Message Wrapper Above Composer) */}
+        {showScrollJumpPill && qaOutline.length >= 2 && (
+          <div
+            data-testid="ai-scroll-jump-bar"
+            className="pointer-events-none absolute inset-x-3 bottom-2.5 z-10 flex justify-center"
+          >
+            <div className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface/95 px-2 py-1 text-[11px] shadow-md backdrop-blur-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setThreadPopoverOpen(false);
+                  setModelSwitcherOpen(false);
+                  setPinPopoverOpen(false);
+                  setQaOutlineOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ListOrdered
+                  className="h-3 w-3 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
+                <span>问答目录 ({qaOutline.length})</span>
+              </button>
+              <span aria-hidden="true" className="h-3 w-px bg-border" />
+              <button
+                type="button"
+                onClick={scrollToThreadBottom}
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>回到底部</span>
+                <ArrowDown
+                  className="h-3 w-3 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Integrated Compact Multiline Composer */}
@@ -4117,33 +4901,36 @@ export function AiTutorPanel() {
         </div>
       </div>
 
-      {/* Floating Mini Button for Highlighted Text Inside AI Answer Bubbles */}
-      {answerSelection && (
-        <button
-          ref={answerSelBtnRef}
-          type="button"
-          data-testid="ai-selection-annotate-btn"
-          style={{ left: answerSelection.left, top: answerSelection.top }}
-          onMouseDown={(e) => {
-            e.preventDefault();
-          }}
-          onClick={() => {
-            const targetMsg = displayedMessages.find(
-              (m) => m.id === answerSelection.messageId && m.role === 'assistant',
-            );
-            const excerpt = answerSelection.selectedText;
-            window.getSelection()?.removeAllRanges();
-            setAnswerSelection(null);
-            if (targetMsg) {
-              openInlineAnnotationForm(targetMsg, excerpt);
-            }
-          }}
-          className="no-print fixed z-50 inline-flex items-center gap-1.5 rounded-full border border-border-strong bg-foreground px-3 py-1.5 text-[11.5px] font-semibold text-background shadow-xl hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
-        >
-          <Highlighter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>划选存为批注</span>
-        </button>
-      )}
+      {/* Portal-Rendered Floating Mini Button for Highlighted Text Inside AI Answer Bubbles */}
+      {answerSelection &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <button
+            ref={answerSelBtnRef}
+            type="button"
+            data-testid="ai-selection-annotate-btn"
+            style={{ left: answerSelection.left, top: answerSelection.top }}
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={() => {
+              const targetMsg = displayedMessages.find(
+                (m) => m.id === answerSelection.messageId && m.role === 'assistant',
+              );
+              const excerpt = answerSelection.selectedText;
+              window.getSelection()?.removeAllRanges();
+              setAnswerSelection(null);
+              if (targetMsg) {
+                openInlineAnnotationForm(targetMsg, excerpt);
+              }
+            }}
+            className="no-print fixed z-[60] inline-flex items-center gap-1.5 rounded-full border border-border-strong bg-foreground px-3 py-1.5 text-[11.5px] font-semibold text-background shadow-xl hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+          >
+            <Highlighter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span>划选存为批注</span>
+          </button>,
+          document.body,
+        )}
 
       {/* BYOK Settings Modal */}
       <AiSettingsDialog

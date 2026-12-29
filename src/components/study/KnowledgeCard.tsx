@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -15,18 +15,24 @@ import {
   Link2,
   MessageSquarePlus,
   MessageSquareText,
-  Pin,
+  PenLine,
   Plus,
-  Quote,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { CompiledConceptBlock, LanguageMode, MasteryStatus } from '@schema/index';
 import type { CollectionAccent, ConceptAnnotationRecord } from '@/engine/db';
-import { getDefaultCollectionId, useStudy } from '@/engine/study-context';
+import {
+  REVEAL_CONCEPT_ANNOTATION_EVENT,
+  getDefaultCollectionId,
+  useStudy,
+  type PendingRevealAnnotationPayload,
+  type RevealConceptAnnotationDetail,
+} from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { AiMarkdown } from '@/components/ai/AiMarkdown';
+import { stripMarkdownForPreview } from '@/lib/ai-thread-nav';
 import { FLAG_META } from '@/lib/flags';
 import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
@@ -102,6 +108,9 @@ export function KnowledgeCard({
   const [localLang, setLocalLang] = useState<LanguageMode | null>(null);
   const [localClozeOverride, setLocalClozeOverride] = useState<boolean | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [handwrittenEditorOpen, setHandwrittenEditorOpen] = useState(false);
+  const [highlightedAnnId, setHighlightedAnnId] = useState<string | null>(null);
+  const [highlightedNotePanel, setHighlightedNotePanel] = useState(false);
   const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
   const [annQuoteDraft, setAnnQuoteDraft] = useState('');
   const [annQuestionDraft, setAnnQuestionDraft] = useState('');
@@ -112,8 +121,11 @@ export function KnowledgeCard({
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const notePanelRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const flagWrapRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const collectionPopover = useAnchoredPopover({
     open: pickerOpen,
@@ -135,7 +147,96 @@ export function KnowledgeCard({
     setPickerOpen(false);
     setFlagPickerOpen(false);
     setEditingAnnId(null);
+    setHandwrittenEditorOpen(false);
+    setHighlightedAnnId(null);
+    setHighlightedNotePanel(false);
   }, [activeCourse.meta.id]);
+
+  // Clear pending highlight timer on unmount
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const revealTargetAnnotation = useCallback(
+    (annotationId?: string) => {
+      setNoteOpen(true);
+      setHandwrittenEditorOpen(false);
+      setEditingAnnId(null);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      setHighlightedAnnId(annotationId ?? null);
+      setHighlightedNotePanel(!annotationId);
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedAnnId(null);
+        setHighlightedNotePanel(false);
+        highlightTimerRef.current = null;
+      }, 2600);
+
+      if (!inDrawer) {
+        setActiveConceptId(concept.id);
+      }
+
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const shouldScroll =
+            !inDrawer || !document.getElementById(`concept-${concept.id}`);
+          if (!shouldScroll) return;
+          const rootEl = cardRef.current;
+          const targetAnnEl =
+            annotationId && rootEl
+              ? rootEl.querySelector<HTMLElement>(
+                  `[data-annotation-id="${annotationId.replace(/"/g, '\\"')}"]`,
+                )
+              : null;
+          const scrollTarget = targetAnnEl ?? notePanelRef.current ?? rootEl;
+          scrollTarget?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+    },
+    [concept.id, inDrawer, setActiveConceptId],
+  );
+
+  // Listen for live AI-annotation reveal events & consume pending cross-module reveal on mount
+  useEffect(() => {
+    const consumePendingIfMatched = () => {
+      if (inDrawer) return;
+      const win = window as unknown as {
+        __skPendingRevealAnnotation?: PendingRevealAnnotationPayload;
+      };
+      const pending = win.__skPendingRevealAnnotation;
+      if (!pending || pending.conceptId !== concept.id) return;
+      delete win.__skPendingRevealAnnotation;
+      if (Date.now() - pending.timestamp <= 8000) {
+        revealTargetAnnotation(pending.annotationId);
+      }
+    };
+
+    consumePendingIfMatched();
+
+    const onReveal = (evt: Event) => {
+      const detail = (evt as CustomEvent<RevealConceptAnnotationDetail>).detail;
+      if (!detail || detail.conceptId !== concept.id) return;
+      if (!inDrawer) {
+        const win = window as unknown as {
+          __skPendingRevealAnnotation?: PendingRevealAnnotationPayload;
+        };
+        if (win.__skPendingRevealAnnotation?.conceptId === concept.id) {
+          delete win.__skPendingRevealAnnotation;
+        }
+      }
+      revealTargetAnnotation(detail.annotationId);
+    };
+
+    window.addEventListener(REVEAL_CONCEPT_ANNOTATION_EVENT, onReveal);
+    return () => {
+      window.removeEventListener(REVEAL_CONCEPT_ANNOTATION_EVENT, onReveal);
+    };
+  }, [concept.id, inDrawer, revealTargetAnnotation]);
 
   // Respond to deterministic ModuleView keyboard workflow events (`f` / `n` / `a`)
   useEffect(() => {
@@ -154,6 +255,7 @@ export function KnowledgeCard({
         setFlagPickerOpen((v) => !v);
       } else if (detail.action === 'note') {
         setNoteOpen(true);
+        setHandwrittenEditorOpen(true);
         window.requestAnimationFrame(() => {
           const el = textareaRef.current;
           if (!el) return;
@@ -171,9 +273,9 @@ export function KnowledgeCard({
     };
   }, [inDrawer, concept.id, concept.titleZh, openAiTutor]);
 
-  // Focus textarea at end of text immediately when opening the inline personal note editor
+  // Focus textarea at end of text ONLY when the inline handwritten editor is explicitly open
   useEffect(() => {
-    if (!noteOpen) return;
+    if (!noteOpen || !handwrittenEditorOpen) return;
     const raf = window.requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
@@ -182,7 +284,7 @@ export function KnowledgeCard({
       el.setSelectionRange(len, len);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [noteOpen]);
+  }, [noteOpen, handwrittenEditorOpen]);
 
   const effectiveLang = localLang ?? languageMode;
   const isMasked = localClozeOverride ?? clozeEnabled;
@@ -191,6 +293,7 @@ export function KnowledgeCard({
   const hasNote = Boolean(note.trim());
   const annotations = getConceptAnnotations(concept.id);
   const annotationCount = annotations.length;
+  const totalAnnotationCount = (hasNote ? 1 : 0) + annotationCount;
   const hasAnyPersonalNote = hasNote || annotationCount > 0;
   const isActiveConcept = !inDrawer && activeConceptId === concept.id;
   const flagColor = getConceptFlag(concept.id);
@@ -301,8 +404,20 @@ export function KnowledgeCard({
     }
   };
 
+  const handleToggleNotePanel = () => {
+    if (noteOpen) {
+      setNoteOpen(false);
+      setHandwrittenEditorOpen(false);
+      setEditingAnnId(null);
+      return;
+    }
+    setNoteOpen(true);
+    setHandwrittenEditorOpen(!hasNote && annotationCount === 0);
+  };
+
   return (
     <article
+      ref={cardRef}
       id={inDrawer ? undefined : `concept-${concept.id}`}
       data-concept-id={concept.id}
       data-active-concept={isActiveConcept ? 'true' : undefined}
@@ -342,13 +457,13 @@ export function KnowledgeCard({
                   flagMeta.badgeClass,
                 )}
               >
-                <Flag className="h-2.5 w-2.5 fill-current" />
+                <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                 {flagMeta.label}
               </span>
             )}
             {concept.sourceRef && (
               <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-muted-foreground font-mono break-words">
-                <BookMarked className="mt-0.5 h-3 w-3 shrink-0" />
+                <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
                 <span>{concept.sourceRef}</span>
               </span>
             )}
@@ -364,7 +479,7 @@ export function KnowledgeCard({
                       onClick={() => openConceptDrawer(pid, { fromDrawer: inDrawer })}
                       className="inline-flex items-center gap-0.5 rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary-soft cursor-pointer"
                     >
-                      <Link2 className="h-2.5 w-2.5 shrink-0" />
+                      <Link2 className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                       <span>{pRec ? pRec.concept.titleZh : pid}</span>
                     </button>
                   );
@@ -409,9 +524,9 @@ export function KnowledgeCard({
               title="切换本卡主动回忆挖空"
             >
               {isMasked ? (
-                <Eye className="h-3.5 w-3.5 shrink-0" />
+                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               ) : (
-                <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               )}
               {isMasked ? '取消挖空' : '单卡挖空'}
             </Button>
@@ -485,28 +600,28 @@ export function KnowledgeCard({
               noteOpen && 'ring-1 ring-primary/40',
               !noteOpen && hasAnyPersonalNote && 'text-primary',
             )}
-            onClick={() => setNoteOpen((v) => !v)}
+            onClick={handleToggleNotePanel}
             title={
               noteOpen
                 ? '收起个人批注'
                 : hasAnyPersonalNote
                   ? annotationCount > 0
-                    ? `展开查看个人批注（含 ${annotationCount} 条 AI 问答批注）`
-                    : '展开编辑个人批注'
+                    ? `展开查看个人批注（共 ${totalAnnotationCount} 条）`
+                    : '展开查看个人批注'
                   : '添加个人批注'
             }
             aria-label={
               noteOpen
                 ? '收起个人批注'
                 : hasAnyPersonalNote
-                  ? '编辑个人批注'
+                  ? '查看个人批注'
                   : '添加个人批注'
             }
           >
             {hasAnyPersonalNote ? (
-              <MessageSquareText className="h-3.5 w-3.5" />
+              <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
             ) : (
-              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <MessageSquarePlus className="h-3.5 w-3.5" strokeWidth={1.75} />
             )}
             {hasAnyPersonalNote && (
               <span
@@ -542,7 +657,7 @@ export function KnowledgeCard({
                 }
                 aria-label={flagMeta ? `切换旗标颜色（当前${flagMeta.label}）` : '选择旗标颜色'}
               >
-                <Flag className={cn('h-3.5 w-3.5', flagged && 'fill-current')} />
+                <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
               </Button>
             ) : (
               <div
@@ -575,7 +690,7 @@ export function KnowledgeCard({
                       : 'hover:bg-surface hover:text-foreground',
                   )}
                 >
-                  <Flag className={cn('h-3.5 w-3.5 shrink-0', flagged && 'fill-current')} />
+                  <Flag className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                 </button>
                 <span
                   aria-hidden="true"
@@ -606,6 +721,7 @@ export function KnowledgeCard({
                       'h-3 w-3 shrink-0 transition-transform duration-150',
                       flagPickerOpen && 'rotate-180',
                     )}
+                    strokeWidth={1.75}
                   />
                 </button>
               </div>
@@ -656,7 +772,7 @@ export function KnowledgeCard({
                     : 'hover:bg-surface hover:text-foreground',
                 )}
               >
-                <Bookmark className={cn('h-3.5 w-3.5 shrink-0', collected && 'fill-current')} />
+                <Bookmark className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                 {conceptCollectionIds.length > 1 && (
                   <span className="font-mono text-[10px] font-semibold leading-none tabular-nums">
                     {conceptCollectionIds.length}
@@ -693,6 +809,7 @@ export function KnowledgeCard({
                     'h-3 w-3 shrink-0 transition-transform duration-150',
                     pickerOpen && 'rotate-180',
                   )}
+                  strokeWidth={1.75}
                 />
               </button>
             </div>
@@ -821,226 +938,304 @@ export function KnowledgeCard({
             title="向 AI 助教提问本知识点"
             aria-label="向 AI 助教提问本知识点"
           >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
             {!inDrawer && <span className="hidden @[40rem]:inline text-[11px]">问 AI</span>}
           </Button>
         </div>
       </div>
 
-      {/* Top-Anchored Inline Personal Note Editor + PDF-Style AI Q&A Annotations */}
+      {/* Unified Personal Annotation Stream (Handwritten Note + AI Q&A Annotations) */}
       {noteOpen && (
         <div
+          ref={notePanelRef}
           data-testid="concept-note-editor"
-          className="no-print mt-3 rounded-lg border border-primary/25 bg-primary-soft/20 p-3 space-y-3"
+          className={cn(
+            'no-print mt-3 rounded-xl border border-border-strong/75 bg-surface-subtle/35 p-3 space-y-2.5 transition-shadow',
+            highlightedNotePanel && 'ring-2 ring-primary/45 border-primary/45',
+          )}
         >
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor={noteInputId}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-primary"
-              >
-                <MessageSquareText className="h-3.5 w-3.5 shrink-0" />
-                <span>个人学习批注（自动本地保存）</span>
-                {annotationCount > 0 && (
-                  <span className="rounded-full border border-primary/30 bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-primary tabular-nums">
-                    {annotationCount} 条 AI 问答批注
-                  </span>
-                )}
-              </label>
-              <div className="flex items-center gap-2 text-[11px]">
-                <span className="font-mono text-muted-foreground tabular-nums">
-                  {note.length} 字
+          {/* Unified Section Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <MessageSquareText
+                className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+              />
+              <span className="text-xs font-semibold text-foreground">个人批注</span>
+              {totalAnnotationCount > 0 && (
+                <span className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
+                  共 {totalAnnotationCount} 条
                 </span>
-                {note.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void setConceptNote(concept.id, '')}
-                    className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft hover:text-sem-core transition-colors cursor-pointer"
-                  >
-                    清空手写
-                  </button>
-                )}
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {!handwrittenEditorOpen && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditingAnnId(null);
-                    setNoteOpen(false);
-                  }}
-                  className="rounded border border-border bg-surface px-2 py-0.5 font-medium text-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
+                  data-testid="concept-add-handwritten-btn"
+                  onClick={() => setHandwrittenEditorOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
                 >
-                  收起
+                  <PenLine className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{hasNote ? '编辑手写批注' : '+ 添加手写批注'}</span>
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAnnId(null);
+                  setHandwrittenEditorOpen(false);
+                  setNoteOpen(false);
+                }}
+                className="rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+              >
+                收起
+              </button>
             </div>
-            <textarea
-              ref={textareaRef}
-              id={noteInputId}
-              value={note}
-              onChange={(e) => void setConceptNote(concept.id, e.target.value)}
-              rows={3}
-              placeholder="记录自己的口诀、疑问、作业踩坑或老师课堂补充..."
-              className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-            />
           </div>
 
-          {annotationCount > 0 && (
-            <div className="space-y-2 border-t border-primary/20 pt-2.5">
-              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-foreground/90">
-                <span className="inline-flex items-center gap-1.5">
-                  <Pin className="h-3 w-3 shrink-0 text-primary" />
-                  PDF 式 AI 问答批注 ({annotationCount})
-                </span>
+          {/* Unified Handwritten Note Card */}
+          {(hasNote || handwrittenEditorOpen) && (
+            <div
+              data-testid="concept-handwritten-note-card"
+              className="rounded-lg border border-border bg-surface p-2.5 text-xs space-y-2 transition-shadow"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-1.5 text-[11px]">
+                <label
+                  htmlFor={noteInputId}
+                  className="inline-flex items-center gap-1.5 font-medium text-foreground"
+                >
+                  <PenLine className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>手写批注</span>
+                  {handwrittenEditorOpen && (
+                    <span className="font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
+                      {note.length} 字 · 自动保存
+                    </span>
+                  )}
+                </label>
+                <div className="flex flex-wrap items-center gap-1">
+                  {handwrittenEditorOpen ? (
+                    <>
+                      {note.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void setConceptNote(concept.id, '')}
+                          className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                          清空
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setHandwrittenEditorOpen(false)}
+                        className="inline-flex items-center gap-0.5 rounded border border-border bg-surface-subtle px-2 py-0.5 font-medium text-foreground hover:bg-surface transition-colors cursor-pointer"
+                      >
+                        <Check className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        完成
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setHandwrittenEditorOpen(true)}
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                      >
+                        <Edit3 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void setConceptNote(concept.id, '');
+                          setHandwrittenEditorOpen(false);
+                        }}
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        删除
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-2">
-                {annotations.map((ann) => {
-                  const isEditing = editingAnnId === ann.id;
-                  return (
-                    <div
-                      key={ann.id}
-                      data-testid="concept-pdf-annotation"
-                      data-annotation-id={ann.id}
-                      className="rounded-lg border border-border bg-surface p-2.5 text-xs shadow-2xs space-y-2"
-                    >
-                      {isEditing ? (
-                        <form
-                          onSubmit={(e) => void handleSaveEditedAnnotation(e, ann.id)}
-                          className="space-y-2"
-                        >
-                          <div className="space-y-1">
-                            <label className="text-[10.5px] font-medium text-muted-foreground">
-                              摘录原文（可选）
-                            </label>
-                            <input
-                              type="text"
-                              value={annQuoteDraft}
-                              onChange={(e) => setAnnQuoteDraft(e.target.value)}
-                              placeholder="原笔记中划选的句子或定义..."
-                              className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[10.5px] font-medium text-muted-foreground">
-                              原提问 Q（可选）
-                            </label>
-                            <input
-                              type="text"
-                              value={annQuestionDraft}
-                              onChange={(e) => setAnnQuestionDraft(e.target.value)}
-                              placeholder="当时向 AI 助教提出的问题..."
-                              className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[10.5px] font-medium text-muted-foreground">
-                              AI 解答摘录 A（支持 Markdown / $LaTeX$）
-                            </label>
-                            <textarea
-                              rows={3}
-                              required
-                              value={annAnswerDraft}
-                              onChange={(e) => setAnnAnswerDraft(e.target.value)}
-                              className="w-full resize-y rounded border border-border bg-surface-subtle/50 px-2 py-1.5 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
-                            />
-                          </div>
-                          <div className="flex items-center justify-end gap-1.5">
-                            <Button
+              {handwrittenEditorOpen ? (
+                <textarea
+                  ref={textareaRef}
+                  id={noteInputId}
+                  value={note}
+                  onChange={(e) => void setConceptNote(concept.id, e.target.value)}
+                  rows={3}
+                  placeholder="记录自己的口诀、疑问、作业踩坑或老师课堂补充..."
+                  className="w-full resize-y rounded-md border border-border bg-surface-subtle/40 px-2.5 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                />
+              ) : (
+                <div className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
+                  {note}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Unified AI Q&A Annotation Cards */}
+          {annotationCount > 0 && (
+            <div className="space-y-2">
+              {annotations.map((ann) => {
+                const isEditing = editingAnnId === ann.id;
+                const isHighlighted = highlightedAnnId === ann.id;
+                return (
+                  <div
+                    key={ann.id}
+                    data-testid="concept-pdf-annotation"
+                    data-annotation-id={ann.id}
+                    className={cn(
+                      'rounded-lg border border-border bg-surface p-2.5 text-xs space-y-2 transition-shadow',
+                      isHighlighted && 'ring-2 ring-primary/50 border-primary/50',
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-1.5 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Sparkles
+                          className="h-3 w-3 shrink-0 text-primary"
+                          strokeWidth={1.75}
+                        />
+                        <span className="font-medium text-foreground">AI 问答批注</span>
+                        <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                          {formatAnnotationTimestamp(ann.createdAt)}
+                        </span>
+                      </span>
+
+                      {!isEditing && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {ann.sourceThreadId && (
+                            <button
                               type="button"
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => setEditingAnnId(null)}
-                              className="h-6 px-2 text-[11px]"
+                              data-testid="annotation-open-thread-btn"
+                              onClick={() => handleOpenSourceThread(ann.sourceThreadId!)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                              title="切换 AI 助教至该条批注对应的原对话"
                             >
-                              取消
-                            </Button>
-                            <Button
-                              type="submit"
-                              size="xs"
-                              disabled={!annAnswerDraft.trim()}
-                              className="h-6 px-2.5 text-[11px]"
-                            >
-                              <Check className="h-3 w-3" />
-                              保存修改
-                            </Button>
-                          </div>
-                        </form>
-                      ) : (
-                        <>
-                          {ann.quote && (
-                            <blockquote className="flex items-start gap-1.5 rounded-r-md border-l-2 border-sem-warn/75 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11.5px] leading-snug text-foreground/90">
-                              <Quote className="mt-0.5 h-3 w-3 shrink-0 text-sem-warn" />
-                              <span className="min-w-0 break-words">
-                                摘录原文：“{ann.quote}”
-                              </span>
-                            </blockquote>
+                              <History className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              回看原对话
+                            </button>
                           )}
-
-                          {ann.question && (
-                            <div className="flex items-baseline gap-1.5 text-[11.5px] leading-snug">
-                              <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
-                                Q:
-                              </span>
-                              <span className="min-w-0 font-medium text-foreground break-words">
-                                {ann.question}
-                              </span>
-                            </div>
-                          )}
-
-                          <div className="flex items-start gap-1.5">
-                            <span className="mt-0.5 shrink-0 rounded bg-sem-ok-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sem-ok">
-                              A:
-                            </span>
-                            <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-0.5">
-                              <AiMarkdown
-                                content={ann.answerExcerpt}
-                                className="text-xs leading-relaxed space-y-1.5"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5 text-[10.5px] text-muted-foreground">
-                            <span className="font-mono tabular-nums">
-                              {formatAnnotationTimestamp(ann.createdAt)}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1">
-                              {ann.sourceThreadId && (
-                                <button
-                                  type="button"
-                                  data-testid="annotation-open-thread-btn"
-                                  onClick={() => handleOpenSourceThread(ann.sourceThreadId!)}
-                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-primary hover:bg-primary-soft/60 transition-colors cursor-pointer"
-                                  title="切换 AI 助教至该条批注对应的原对话"
-                                >
-                                  <History className="h-3 w-3 shrink-0" />
-                                  回看原对话
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                data-testid="annotation-edit-btn"
-                                onClick={() => beginEditAnnotation(ann)}
-                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-                              >
-                                <Edit3 className="h-3 w-3 shrink-0" />
-                                编辑
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="annotation-delete-btn"
-                                onClick={() => void handleDeleteAnnotation(ann.id)}
-                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="h-3 w-3 shrink-0" />
-                                删除
-                              </button>
-                            </div>
-                          </div>
-                        </>
+                          <button
+                            type="button"
+                            data-testid="annotation-edit-btn"
+                            onClick={() => beginEditAnnotation(ann)}
+                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="annotation-delete-btn"
+                            onClick={() => void handleDeleteAnnotation(ann.id)}
+                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            删除
+                          </button>
+                        </div>
                       )}
                     </div>
-                  );
-                })}
-              </div>
+
+                    {isEditing ? (
+                      <form
+                        onSubmit={(e) => void handleSaveEditedAnnotation(e, ann.id)}
+                        className="space-y-2"
+                      >
+                        <div className="space-y-1">
+                          <label className="text-[10.5px] font-medium text-muted-foreground">
+                            摘录原文（可选）
+                          </label>
+                          <input
+                            type="text"
+                            value={annQuoteDraft}
+                            onChange={(e) => setAnnQuoteDraft(e.target.value)}
+                            placeholder="原笔记中划选的句子或定义..."
+                            className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10.5px] font-medium text-muted-foreground">
+                            原提问 Q（可选）
+                          </label>
+                          <input
+                            type="text"
+                            value={annQuestionDraft}
+                            onChange={(e) => setAnnQuestionDraft(e.target.value)}
+                            placeholder="当时向 AI 助教提出的问题..."
+                            className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10.5px] font-medium text-muted-foreground">
+                            AI 解答摘录 A（支持 Markdown / $LaTeX$）
+                          </label>
+                          <textarea
+                            rows={3}
+                            required
+                            value={annAnswerDraft}
+                            onChange={(e) => setAnnAnswerDraft(e.target.value)}
+                            className="w-full resize-y rounded border border-border bg-surface-subtle/50 px-2 py-1.5 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => setEditingAnnId(null)}
+                            className="h-6 px-2 text-[11px]"
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            type="submit"
+                            size="xs"
+                            variant="outline"
+                            disabled={!annAnswerDraft.trim()}
+                            className="h-6 border-border-strong px-2.5 text-[11px]"
+                          >
+                            <Check className="h-3 w-3" strokeWidth={1.75} />
+                            保存修改
+                          </Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="space-y-2">
+                        {ann.quote && (
+                          <blockquote className="rounded-r border-l-2 border-border-strong bg-surface-subtle/60 px-2.5 py-1 text-[11.5px] leading-snug text-muted-foreground break-words">
+                            “{ann.quote}”
+                          </blockquote>
+                        )}
+
+                        {ann.question && (
+                          <div className="flex items-baseline gap-1.5 text-xs leading-snug">
+                            <span className="shrink-0 rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] font-semibold text-muted-foreground">
+                              Q
+                            </span>
+                            <span className="min-w-0 font-medium text-foreground break-words">
+                              {ann.question}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="min-w-0 overflow-x-auto overflow-y-hidden">
+                          <AiMarkdown
+                            content={ann.answerExcerpt}
+                            className="text-xs leading-relaxed space-y-1.5 text-foreground"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1050,29 +1245,42 @@ export function KnowledgeCard({
         <button
           type="button"
           data-testid="concept-note-preview"
-          onClick={() => setNoteOpen(true)}
+          onClick={() => {
+            setNoteOpen(true);
+            setHandwrittenEditorOpen(hasNote && annotationCount === 0);
+          }}
           title="点击展开查看与编辑个人批注及 AI 问答批注"
-          className="mt-3 flex w-full items-start justify-between gap-2.5 rounded-lg border border-primary/20 bg-primary-soft/15 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary-soft/25 cursor-pointer"
+          className="mt-3 flex w-full items-start justify-between gap-2.5 rounded-lg border border-border-strong/70 bg-surface-subtle/40 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-surface-subtle/70 cursor-pointer"
         >
           <span className="flex min-w-0 flex-1 items-start gap-2">
-            <MessageSquareText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+            <MessageSquareText
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
+              strokeWidth={1.75}
+            />
             <span className="min-w-0 flex-1 space-y-0.5">
-              {annotationCount > 0 && (
-                <span className="block text-[11px] font-medium text-primary">
-                  个人批注 · {annotationCount} 条 AI 问答批注
-                </span>
-              )}
-              <span className="block whitespace-pre-wrap text-xs leading-relaxed text-foreground/90 line-clamp-2">
+              <span className="block text-[11px] font-medium text-muted-foreground">
+                {hasNote && annotationCount > 0
+                  ? `个人批注 · 手写 + ${annotationCount} 条 AI 问答`
+                  : annotationCount > 0
+                    ? `个人批注 · ${annotationCount} 条 AI 问答`
+                    : '个人批注 · 手写批注'}
+              </span>
+              <span className="line-clamp-2 break-words text-xs leading-relaxed text-foreground/90">
                 {hasNote
                   ? note.trim()
-                  : annotations[annotations.length - 1]?.question
-                    ? `Q: ${annotations[annotations.length - 1].question} — ${annotations[annotations.length - 1].answerExcerpt}`
-                    : annotations[annotations.length - 1]?.answerExcerpt}
+                  : (() => {
+                      const latest = annotations[annotations.length - 1];
+                      if (!latest) return '';
+                      const cleanExcerpt = stripMarkdownForPreview(latest.answerExcerpt, 160);
+                      return latest.question
+                        ? `Q: ${latest.question} — ${cleanExcerpt}`
+                        : cleanExcerpt;
+                    })()}
               </span>
             </span>
           </span>
-          <span className="no-print shrink-0 text-[11px] font-medium text-primary">
-            {annotationCount > 0 ? '展开' : '编辑'}
+          <span className="no-print shrink-0 text-[11px] font-medium text-muted-foreground">
+            展开
           </span>
         </button>
       )}
