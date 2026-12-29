@@ -1,23 +1,55 @@
-export type AiProvider = 'openai-compatible' | 'gemini' | 'anthropic';
+export type AiProvider = 'openai-compatible' | 'openai-responses' | 'gemini' | 'anthropic';
 export type AiStorageMode = 'local' | 'session';
 export type AiThinkingMode = 'default' | 'enabled' | 'disabled';
 export type AiReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high' | 'max';
 export type AiContextDepth = 'compact' | 'standard' | 'deep';
+export type AiPresetCategory = 'official' | 'cloud' | 'local';
+export type AiModelCapability = 'reasoning' | 'vision' | 'function-call' | 'free';
+
+export interface AiApiKeyEntry {
+  id: string;
+  key: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface AiModelEntry {
+  id: string;
+  name?: string;
+  group?: string;
+  capabilities?: AiModelCapability[];
+}
 
 export interface AiProfile {
   id: string;
   name: string;
   provider: AiProvider;
   baseUrl: string;
+  /** Synced with the first enabled key in `apiKeys` for lossless backward compatibility. */
   apiKey: string;
+  apiKeys: AiApiKeyEntry[];
   model: string;
+  models: AiModelEntry[];
+  temperatureEnabled: boolean;
   temperature: number;
+  topPEnabled: boolean;
+  topP: number;
+  frequencyPenaltyEnabled: boolean;
+  frequencyPenalty: number;
+  presencePenaltyEnabled: boolean;
+  presencePenalty: number;
   /** `-1` means unlimited (omit parameter from request); otherwise integer in [128, 65536]. */
   maxTokens: number;
   thinkingMode: AiThinkingMode;
   thinkingBudget: number | null;
   reasoningEffort: AiReasoningEffort;
   extraBodyJson: string;
+  customHeadersJson: string;
+  streamEnabled: boolean;
+  timeoutSec: number;
+  retryCount: number;
+  fallbackProfileId: string | null;
+  fallbackModel: string | null;
   systemAddon: string;
 }
 
@@ -37,6 +69,8 @@ export interface AiPresetTemplate {
   label: string;
   badge: string;
   description: string;
+  category: AiPresetCategory;
+  docsUrl?: string;
   provider: AiProvider;
   baseUrl: string;
   defaultModel: string;
@@ -52,79 +86,50 @@ export const AI_CONFIG_CHANGE_EVENT = 'scholarkit:ai-config-changed';
 export const DEFAULT_CORS_PROXY_URL = '/api/ai-proxy';
 export const DEFAULT_CORS_PROXY_HEALTH_URL = '/api/ai-proxy/health';
 
+const KEY_ROTATION_STORAGE_KEY = 'scholarkit:ai-key-rotation:v1';
+const keyRotationMemoryCursors = new Map<string, number>();
+
 export const AI_PRESET_TEMPLATES: AiPresetTemplate[] = [
   {
     key: 'openai',
     label: 'OpenAI',
-    badge: 'OpenAI',
-    description: '官方 GPT-4o / o 系列接口',
+    badge: 'OpenAI Chat',
+    description: '官方 GPT-4o / GPT-5 / o 系列 Chat Completions 接口',
+    category: 'official',
+    docsUrl: 'https://platform.openai.com/api-keys',
     provider: 'openai-compatible',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+  },
+  {
+    key: 'openai-responses',
+    label: 'OpenAI Responses',
+    badge: 'Responses',
+    description: 'OpenAI 新一代 Responses API（原生推理与指令分离）',
+    category: 'official',
+    docsUrl: 'https://platform.openai.com/docs/api-reference/responses',
+    provider: 'openai-responses',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
   },
   {
     key: 'deepseek',
     label: 'DeepSeek',
-    badge: 'OpenAI 兼容',
+    badge: 'OpenAI Chat',
     description: '支持 deepseek-chat 与 deepseek-reasoner 思考链',
+    category: 'official',
+    docsUrl: 'https://platform.deepseek.com/api_keys',
     provider: 'openai-compatible',
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
-  },
-  {
-    key: 'openrouter',
-    label: 'OpenRouter',
-    badge: 'OpenAI 兼容',
-    description: '单 Key 聚合多厂商模型',
-    provider: 'openai-compatible',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
-  },
-  {
-    key: 'siliconflow',
-    label: 'SiliconFlow 国内站',
-    badge: 'OpenAI 兼容',
-    description: '国内低延迟 Qwen / DeepSeek 托管',
-    provider: 'openai-compatible',
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    defaultModel: 'deepseek-ai/DeepSeek-V3.2',
-  },
-  {
-    key: 'siliconflow-intl',
-    label: 'SiliconFlow 国际站',
-    badge: 'OpenAI 兼容',
-    description: '国际站低延迟，适配 DeepSeek 1214 / V3.2 混合思考调节',
-    provider: 'openai-compatible',
-    baseUrl: 'https://api.siliconflow.com/v1',
-    defaultModel: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
-    defaultMaxTokens: -1,
-    defaultThinkingMode: 'enabled',
-    defaultThinkingBudget: 4096,
-  },
-  {
-    key: 'ollama',
-    label: '本地 Ollama',
-    badge: '本机免 Key',
-    description: '完全离线运行本机大模型，无需 API Key',
-    provider: 'openai-compatible',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'qwen2.5:7b',
-    allowsEmptyKey: true,
-  },
-  {
-    key: 'custom-openai',
-    label: '自定义 OpenAI 兼容',
-    badge: 'OpenAI 兼容',
-    description: '兼容 OneAPI / NewAPI / vLLM / LiteLLM 等网关',
-    provider: 'openai-compatible',
-    baseUrl: 'https://api.example.com/v1',
-    defaultModel: 'gpt-4o-mini',
   },
   {
     key: 'gemini',
     label: 'Google Gemini',
     badge: 'Gemini SSE',
     description: 'Google Generative Language 官方流式接口',
+    category: 'official',
+    docsUrl: 'https://aistudio.google.com/apikey',
     provider: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     defaultModel: 'gemini-2.5-flash',
@@ -134,39 +139,372 @@ export const AI_PRESET_TEMPLATES: AiPresetTemplate[] = [
     label: 'Anthropic Claude',
     badge: 'Anthropic',
     description: 'Claude Messages 直连浏览器流式接口',
+    category: 'official',
+    docsUrl: 'https://console.anthropic.com/settings/keys',
     provider: 'anthropic',
     baseUrl: 'https://api.anthropic.com',
     defaultModel: 'claude-3-5-sonnet-latest',
   },
+  {
+    key: 'xai',
+    label: 'xAI Grok',
+    badge: 'OpenAI Chat',
+    description: 'xAI 官方 Grok 推理与对话模型接口',
+    category: 'official',
+    docsUrl: 'https://console.x.ai/',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.x.ai/v1',
+    defaultModel: 'grok-3-mini',
+  },
+  {
+    key: 'moonshot',
+    label: 'Moonshot Kimi',
+    badge: 'OpenAI Chat',
+    description: '月之暗面 Kimi 长上下文官方接口',
+    category: 'official',
+    docsUrl: 'https://platform.moonshot.cn/console/api-keys',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    defaultModel: 'kimi-k2-0711-preview',
+  },
+  {
+    key: 'zhipu',
+    label: '智谱 BigModel',
+    badge: 'OpenAI Chat',
+    description: '智谱开放平台 GLM 系列模型接口',
+    category: 'official',
+    docsUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    provider: 'openai-compatible',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4-flash',
+  },
+  {
+    key: 'dashscope',
+    label: '阿里云百炼 DashScope',
+    badge: 'OpenAI Chat',
+    description: '通义千问 Qwen / QwQ OpenAI 兼容模式',
+    category: 'official',
+    docsUrl: 'https://bailian.console.aliyun.com/',
+    provider: 'openai-compatible',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+  },
+  {
+    key: 'openrouter',
+    label: 'OpenRouter',
+    badge: '云聚合',
+    description: '单 Key 聚合多厂商模型与免费额度模型',
+    category: 'cloud',
+    docsUrl: 'https://openrouter.ai/keys',
+    provider: 'openai-compatible',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+  },
+  {
+    key: 'siliconflow',
+    label: 'SiliconFlow 国内站',
+    badge: '云托管',
+    description: '国内低延迟 Qwen / DeepSeek 托管',
+    category: 'cloud',
+    docsUrl: 'https://cloud.siliconflow.cn/account/ak',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'deepseek-ai/DeepSeek-V3.2',
+  },
+  {
+    key: 'siliconflow-intl',
+    label: 'SiliconFlow 国际站',
+    badge: '云托管',
+    description: '国际站低延迟，适配 DeepSeek 1214 / V3.2 混合思考调节',
+    category: 'cloud',
+    docsUrl: 'https://cloud.siliconflow.com/account/ak',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.siliconflow.com/v1',
+    defaultModel: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    defaultMaxTokens: -1,
+    defaultThinkingMode: 'enabled',
+    defaultThinkingBudget: 4096,
+  },
+  {
+    key: 'groq',
+    label: 'Groq',
+    badge: '高速推理',
+    description: 'LPU 超低延迟开源模型托管服务',
+    category: 'cloud',
+    docsUrl: 'https://console.groq.com/keys',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+  },
+  {
+    key: 'together',
+    label: 'Together AI',
+    badge: '云托管',
+    description: '高吞吐开源大模型云端推理平台',
+    category: 'cloud',
+    docsUrl: 'https://api.together.xyz/settings/api-keys',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.together.xyz/v1',
+    defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+  },
+  {
+    key: 'custom-openai',
+    label: '自定义 OpenAI 兼容',
+    badge: '自定义网关',
+    description: '兼容 OneAPI / NewAPI / vLLM / LiteLLM 等网关',
+    category: 'cloud',
+    provider: 'openai-compatible',
+    baseUrl: 'https://api.example.com/v1',
+    defaultModel: 'gpt-4o-mini',
+  },
+  {
+    key: 'ollama',
+    label: '本地 Ollama',
+    badge: '本机免 Key',
+    description: '完全离线运行本机大模型，无需 API Key',
+    category: 'local',
+    docsUrl: 'https://ollama.com/library',
+    provider: 'openai-compatible',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'qwen2.5:7b',
+    allowsEmptyKey: true,
+  },
+  {
+    key: 'lmstudio',
+    label: '本地 LM Studio',
+    badge: '本机免 Key',
+    description: '连接本机 LM Studio Local Server（默认 1234 端口）',
+    category: 'local',
+    docsUrl: 'https://lmstudio.ai/docs',
+    provider: 'openai-compatible',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    defaultModel: 'local-model',
+    allowsEmptyKey: true,
+  },
 ];
 
 export const PROVIDER_LABEL: Record<AiProvider, string> = {
-  'openai-compatible': 'OpenAI 兼容',
-  gemini: 'Gemini',
-  anthropic: 'Anthropic',
+  'openai-compatible': 'OpenAI Chat',
+  'openai-responses': 'OpenAI Responses',
+  gemini: 'Google Gemini',
+  anthropic: 'Anthropic Claude',
 };
+
+export function deriveModelGroupName(modelId: string, fallback = '其他'): string {
+  const trimmed = typeof modelId === 'string' ? modelId.trim() : '';
+  if (!trimmed) return fallback;
+  const slashIdx = trimmed.indexOf('/');
+  if (slashIdx > 0) {
+    return trimmed.slice(0, slashIdx).trim() || fallback;
+  }
+  const dashIdx = trimmed.indexOf('-');
+  if (dashIdx > 0) {
+    return trimmed.slice(0, dashIdx).trim() || fallback;
+  }
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx > 0) {
+    return trimmed.slice(0, colonIdx).trim() || fallback;
+  }
+  return trimmed;
+}
+
+const REASONING_MODEL_PATTERN =
+  /deepseek-r1|deepseek-reasoner|1214|v3\.2|v4\.1|qwq|thinking|claude-3[.-]7|claude-4|claude-(?:sonnet|opus|haiku)-4|gemini-2\.5|gemini-3|gpt-5|(^|[/:-])o[134]($|[-._:])/i;
+const VISION_MODEL_PATTERN =
+  /gpt-4o|gpt-4\.1|gpt-5|claude-3|claude-4|claude-(?:sonnet|opus|haiku)-4|gemini|vision|(^|[/._-])vl($|[/._-])/i;
+const FUNCTION_CALL_CANDIDATE_PATTERN =
+  /gpt-4|gpt-5|(^|[/:-])o[34]($|[-._:])|claude-3|claude-4|claude-(?:sonnet|opus|haiku)-4|gemini|deepseek|qwen|glm-4|kimi|moonshot|grok|llama-3|mistral/i;
+const NON_CHAT_MODEL_PATTERN = /r1-distill|embed|rerank|whisper|tts|dall-e|moderation/i;
+const FREE_MODEL_PATTERN = /(?::free|-free)(?:$|\b)/i;
+
+export function inferModelCapabilities(modelId: string): AiModelCapability[] {
+  const id = typeof modelId === 'string' ? modelId.trim() : '';
+  if (!id) return [];
+  const caps: AiModelCapability[] = [];
+  if (REASONING_MODEL_PATTERN.test(id)) {
+    caps.push('reasoning');
+  }
+  if (VISION_MODEL_PATTERN.test(id)) {
+    caps.push('vision');
+  }
+  if (FUNCTION_CALL_CANDIDATE_PATTERN.test(id) && !NON_CHAT_MODEL_PATTERN.test(id)) {
+    caps.push('function-call');
+  }
+  if (FREE_MODEL_PATTERN.test(id)) {
+    caps.push('free');
+  }
+  return caps;
+}
+
+export function createModelEntry(id: string, name?: string): AiModelEntry {
+  const cleanId = id.trim();
+  const cleanName = name?.trim();
+  return {
+    id: cleanId,
+    ...(cleanName && cleanName !== cleanId ? { name: cleanName } : {}),
+    group: deriveModelGroupName(cleanId),
+    capabilities: inferModelCapabilities(cleanId),
+  };
+}
+
+export function maskApiKey(key: string): string {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  if (!trimmed) return '';
+  if (trimmed.length <= 4) return '****';
+  if (trimmed.length <= 10) {
+    return `${trimmed.slice(0, 2)}***${trimmed.slice(-2)}`;
+  }
+  return `${trimmed.slice(0, 6)}...${trimmed.slice(-4)}`;
+}
+
+export function parseMultiApiKeysInput(raw: string): string[] {
+  if (typeof raw !== 'string') return [];
+  const parts = raw.split(/[\r\n,，]+/);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    const cleaned = part.trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function getEnabledApiKeys(
+  profile: Pick<AiProfile, 'apiKey' | 'apiKeys'> | null | undefined,
+): AiApiKeyEntry[] {
+  if (!profile) return [];
+  if (Array.isArray(profile.apiKeys) && profile.apiKeys.length > 0) {
+    return profile.apiKeys.filter(
+      (entry) => Boolean(entry && entry.enabled && typeof entry.key === 'string' && entry.key.trim().length > 0),
+    );
+  }
+  const single = typeof profile.apiKey === 'string' ? profile.apiKey.trim() : '';
+  if (single) {
+    return [{ id: 'key-primary', key: single, label: '默认 Key', enabled: true }];
+  }
+  return [];
+}
+
+function readRotationCursor(profileId: string): number {
+  const mem = keyRotationMemoryCursors.get(profileId);
+  if (mem !== undefined) return mem;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(KEY_ROTATION_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const val = parsed?.[profileId];
+        if (typeof val === 'number' && Number.isInteger(val) && val >= 0) {
+          keyRotationMemoryCursors.set(profileId, val);
+          return val;
+        }
+      }
+    } catch {
+      // ignore restricted sessionStorage
+    }
+  }
+  return 0;
+}
+
+function writeRotationCursor(profileId: string, nextCursor: number): void {
+  keyRotationMemoryCursors.set(profileId, nextCursor);
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(KEY_ROTATION_STORAGE_KEY);
+      const parsed: Record<string, number> = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+      parsed[profileId] = nextCursor;
+      window.sessionStorage.setItem(KEY_ROTATION_STORAGE_KEY, JSON.stringify(parsed));
+    } catch {
+      // ignore restricted sessionStorage
+    }
+  }
+}
+
+export function resetApiKeyRotationCursors(): void {
+  keyRotationMemoryCursors.clear();
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(KEY_ROTATION_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function selectRotatingApiKey(profile: AiProfile): {
+  key: string;
+  entry: AiApiKeyEntry | null;
+  poolSize: number;
+} {
+  const enabled = getEnabledApiKeys(profile);
+  if (enabled.length === 0) {
+    return { key: '', entry: null, poolSize: 0 };
+  }
+  if (enabled.length === 1) {
+    return { key: enabled[0].key, entry: enabled[0], poolSize: 1 };
+  }
+  const cursor = readRotationCursor(profile.id);
+  const idx = cursor % enabled.length;
+  const entry = enabled[idx];
+  writeRotationCursor(profile.id, (idx + 1) % enabled.length);
+  return { key: entry.key, entry, poolSize: enabled.length };
+}
+
+export function getOrderedFallbackKeys(
+  profile: AiProfile,
+  failedKeyId: string | null,
+): AiApiKeyEntry[] {
+  const enabled = getEnabledApiKeys(profile);
+  if (enabled.length === 0) return [];
+  if (!failedKeyId) return [...enabled];
+  const failedIdx = enabled.findIndex((entry) => entry.id === failedKeyId);
+  if (failedIdx < 0) return [...enabled];
+  if (enabled.length === 1) return [];
+  return [...enabled.slice(failedIdx + 1), ...enabled.slice(0, failedIdx)];
+}
 
 export function createProfileFromPreset(
   preset: AiPresetTemplate,
   overrides?: Partial<AiProfile>,
 ): AiProfile {
   const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  return {
-    id: `${preset.key}-${suffix}`,
-    name: preset.label,
-    provider: preset.provider,
-    baseUrl: preset.baseUrl,
-    apiKey: '',
-    model: preset.defaultModel,
-    temperature: 0.4,
-    maxTokens: preset.defaultMaxTokens ?? 2048,
-    thinkingMode: preset.defaultThinkingMode ?? 'default',
-    thinkingBudget: preset.defaultThinkingBudget ?? null,
-    reasoningEffort: preset.defaultReasoningEffort ?? '',
-    extraBodyJson: '',
-    systemAddon: '',
-    ...overrides,
-  };
+  const model = overrides?.model?.trim() || preset.defaultModel;
+  return normalizeProfile(
+    {
+      id: `${preset.key}-${suffix}`,
+      name: preset.label,
+      provider: preset.provider,
+      baseUrl: preset.baseUrl,
+      apiKey: '',
+      apiKeys: [],
+      model,
+      models: [createModelEntry(model)],
+      temperatureEnabled: false,
+      temperature: 0.4,
+      topPEnabled: false,
+      topP: 0.9,
+      frequencyPenaltyEnabled: false,
+      frequencyPenalty: 0,
+      presencePenaltyEnabled: false,
+      presencePenalty: 0,
+      maxTokens: preset.defaultMaxTokens ?? 2048,
+      thinkingMode: preset.defaultThinkingMode ?? 'default',
+      thinkingBudget: preset.defaultThinkingBudget ?? null,
+      reasoningEffort: preset.defaultReasoningEffort ?? '',
+      extraBodyJson: '',
+      customHeadersJson: '',
+      streamEnabled: true,
+      timeoutSec: 45,
+      retryCount: 2,
+      fallbackProfileId: null,
+      fallbackModel: null,
+      systemAddon: '',
+      ...overrides,
+    },
+    0,
+  );
 }
 
 export function createDefaultAiConfig(): AiConfigState {
@@ -176,13 +514,28 @@ export function createDefaultAiConfig(): AiConfigState {
     provider: 'openai-compatible',
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
+    apiKeys: [],
     model: 'gpt-4o-mini',
+    models: [createModelEntry('gpt-4o-mini')],
+    temperatureEnabled: false,
     temperature: 0.4,
+    topPEnabled: false,
+    topP: 0.9,
+    frequencyPenaltyEnabled: false,
+    frequencyPenalty: 0,
+    presencePenaltyEnabled: false,
+    presencePenalty: 0,
     maxTokens: 2048,
     thinkingMode: 'default',
     thinkingBudget: null,
     reasoningEffort: '',
     extraBodyJson: '',
+    customHeadersJson: '',
+    streamEnabled: true,
+    timeoutSec: 45,
+    retryCount: 2,
+    fallbackProfileId: null,
+    fallbackModel: null,
     systemAddon: '',
   };
   return {
@@ -232,6 +585,74 @@ export function parseExtraBodyJson(raw: string): ExtraBodyParseResult {
   return { ok: true, value: parsed as Record<string, unknown> };
 }
 
+export type CustomHeadersParseResult =
+  | { ok: true; value: Record<string, string> | null }
+  | { ok: false; error: string };
+
+const FORBIDDEN_HEADER_NAMES = new Set([
+  'host',
+  'content-length',
+  'origin',
+  'referer',
+  'cookie',
+  'proxy-authorization',
+]);
+const PROTO_POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const VALID_HEADER_NAME_REGEX = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * Validates optional user-supplied custom HTTP headers JSON.
+ * Ensures a plain object with safe string header names/values,
+ * blocking control characters, prototype pollution keys, and unsafe browser headers.
+ */
+export function parseCustomHeadersJson(raw: string): CustomHeadersParseResult {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) {
+    return { ok: true, value: null };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      error: detail
+        ? `自定义请求头 JSON 语法无效：${detail}`
+        : '自定义请求头 JSON 语法无效，请检查 JSON 对象格式',
+    };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      error: '自定义请求头必须是 JSON 对象（例如 {"X-Title": "ScholarKit"}）',
+    };
+  }
+
+  const out: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(parsed as Record<string, unknown>)) {
+    if (PROTO_POLLUTION_KEYS.has(rawKey)) {
+      return { ok: false, error: `自定义请求头包含非法键名：${rawKey}` };
+    }
+    const key = rawKey.trim();
+    if (!key || !VALID_HEADER_NAME_REGEX.test(key)) {
+      return { ok: false, error: `自定义请求头名称非法：「${rawKey}」` };
+    }
+    if (FORBIDDEN_HEADER_NAMES.has(key.toLowerCase())) {
+      return { ok: false, error: `出于安全限制，不允许覆盖请求头：${key}` };
+    }
+    if (typeof rawVal !== 'string') {
+      return { ok: false, error: `请求头「${key}」的值必须是字符串` };
+    }
+    if (/[\r\n\u0000-\u001F\u007F]/.test(rawVal)) {
+      return { ok: false, error: `请求头「${key}」的值包含非法换行或控制字符` };
+    }
+    out[key] = rawVal;
+  }
+
+  return { ok: true, value: Object.keys(out).length > 0 ? out : null };
+}
+
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num)) return fallback;
@@ -239,7 +660,12 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
 }
 
 function normalizeProvider(raw: unknown): AiProvider {
-  if (raw === 'gemini' || raw === 'anthropic' || raw === 'openai-compatible') {
+  if (
+    raw === 'gemini' ||
+    raw === 'anthropic' ||
+    raw === 'openai-compatible' ||
+    raw === 'openai-responses'
+  ) {
     return raw;
   }
   return 'openai-compatible';
@@ -291,6 +717,107 @@ function normalizeContextDepth(raw: unknown): AiContextDepth {
   return 'standard';
 }
 
+const VALID_CAPABILITIES = new Set<AiModelCapability>([
+  'reasoning',
+  'vision',
+  'function-call',
+  'free',
+]);
+
+function normalizeApiKeys(rawKeys: unknown, rawApiKey: unknown): {
+  apiKeys: AiApiKeyEntry[];
+  apiKey: string;
+} {
+  const legacyKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+  const seenKeys = new Set<string>();
+  const normalized: AiApiKeyEntry[] = [];
+
+  if (Array.isArray(rawKeys)) {
+    for (let i = 0; i < rawKeys.length; i++) {
+      const item = rawKeys[i];
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Partial<AiApiKeyEntry>;
+      const key = typeof obj.key === 'string' ? obj.key.trim() : '';
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const id =
+        typeof obj.id === 'string' && obj.id.trim()
+          ? obj.id.trim()
+          : `key-${i + 1}`;
+      const label =
+        typeof obj.label === 'string' && obj.label.trim()
+          ? obj.label.trim().slice(0, 48)
+          : normalized.length === 0
+            ? '默认 Key'
+            : `Key ${normalized.length + 1}`;
+      normalized.push({
+        id,
+        key,
+        label,
+        enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
+      });
+    }
+  }
+
+  // Legacy migration or single-key input when `apiKeys` is absent/empty
+  if (normalized.length === 0 && legacyKey) {
+    normalized.push({
+      id: 'key-primary',
+      key: legacyKey,
+      label: '默认 Key',
+      enabled: true,
+    });
+  }
+
+  const firstEnabled = normalized.find((entry) => entry.enabled);
+  return {
+    apiKeys: normalized,
+    apiKey: firstEnabled ? firstEnabled.key : '',
+  };
+}
+
+function normalizeModels(rawModels: unknown, activeModel: string): AiModelEntry[] {
+  const seen = new Set<string>();
+  const out: AiModelEntry[] = [];
+
+  if (Array.isArray(rawModels)) {
+    for (const item of rawModels) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Partial<AiModelEntry>;
+      const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined;
+      const group =
+        typeof obj.group === 'string' && obj.group.trim()
+          ? obj.group.trim()
+          : deriveModelGroupName(id);
+      const capabilities = Array.isArray(obj.capabilities)
+        ? Array.from(
+            new Set(
+              obj.capabilities.filter(
+                (c): c is AiModelCapability =>
+                  typeof c === 'string' && VALID_CAPABILITIES.has(c as AiModelCapability),
+              ),
+            ),
+          )
+        : inferModelCapabilities(id);
+      out.push({
+        id,
+        ...(name && name !== id ? { name } : {}),
+        group,
+        capabilities,
+      });
+    }
+  }
+
+  if (out.length === 0 && activeModel.trim()) {
+    out.push(createModelEntry(activeModel));
+  }
+
+  return out;
+}
+
 export function normalizeProfile(raw: Partial<AiProfile>, fallbackIndex: number): AiProfile {
   const provider = normalizeProvider(raw.provider);
   const defaultBase =
@@ -306,25 +833,59 @@ export function normalizeProfile(raw: Partial<AiProfile>, fallbackIndex: number)
         ? 'claude-3-5-sonnet-latest'
         : 'gpt-4o-mini';
 
+  const id =
+    typeof raw.id === 'string' && raw.id.trim()
+      ? raw.id.trim()
+      : `profile-${fallbackIndex + 1}`;
+  const model =
+    typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : defaultModel;
+  const { apiKeys, apiKey } = normalizeApiKeys(raw.apiKeys, raw.apiKey);
+  const models = normalizeModels(raw.models, model);
+  const temperature = clampNumber(raw.temperature, 0, 2, 0.4);
+  const temperatureEnabled =
+    typeof raw.temperatureEnabled === 'boolean'
+      ? raw.temperatureEnabled
+      : raw.temperature !== undefined && Number.isFinite(Number(raw.temperature)) && Number(raw.temperature) !== 0.4;
+
+  const rawFallbackProfileId =
+    typeof raw.fallbackProfileId === 'string' ? raw.fallbackProfileId.trim() : '';
+  const fallbackProfileId =
+    rawFallbackProfileId && rawFallbackProfileId !== id ? rawFallbackProfileId : null;
+  const rawFallbackModel =
+    typeof raw.fallbackModel === 'string' ? raw.fallbackModel.trim() : '';
+  const fallbackModel = rawFallbackModel || null;
+
   return {
-    id:
-      typeof raw.id === 'string' && raw.id.trim()
-        ? raw.id.trim()
-        : `profile-${fallbackIndex + 1}`,
+    id,
     name:
       typeof raw.name === 'string' && raw.name.trim()
         ? raw.name.trim()
         : `配置 ${fallbackIndex + 1}`,
     provider,
     baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : defaultBase,
-    apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
-    model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : defaultModel,
-    temperature: clampNumber(raw.temperature, 0, 2, 0.4),
+    apiKey,
+    apiKeys,
+    model,
+    models,
+    temperatureEnabled,
+    temperature,
+    topPEnabled: Boolean(raw.topPEnabled),
+    topP: clampNumber(raw.topP, 0, 1, 0.9),
+    frequencyPenaltyEnabled: Boolean(raw.frequencyPenaltyEnabled),
+    frequencyPenalty: clampNumber(raw.frequencyPenalty, -2, 2, 0),
+    presencePenaltyEnabled: Boolean(raw.presencePenaltyEnabled),
+    presencePenalty: clampNumber(raw.presencePenalty, -2, 2, 0),
     maxTokens: normalizeMaxTokens(raw.maxTokens),
     thinkingMode: normalizeThinkingMode(raw.thinkingMode),
     thinkingBudget: normalizeThinkingBudget(raw.thinkingBudget),
     reasoningEffort: normalizeReasoningEffort(raw.reasoningEffort),
     extraBodyJson: typeof raw.extraBodyJson === 'string' ? raw.extraBodyJson : '',
+    customHeadersJson: typeof raw.customHeadersJson === 'string' ? raw.customHeadersJson : '',
+    streamEnabled: typeof raw.streamEnabled === 'boolean' ? raw.streamEnabled : true,
+    timeoutSec: Math.round(clampNumber(raw.timeoutSec, 10, 180, 45)),
+    retryCount: Math.round(clampNumber(raw.retryCount, 0, 3, 2)),
+    fallbackProfileId,
+    fallbackModel,
     systemAddon: typeof raw.systemAddon === 'string' ? raw.systemAddon : '',
   };
 }
@@ -372,31 +933,53 @@ export function isHttpOrigin(): boolean {
   return window.location.protocol === 'http:' || window.location.protocol === 'https:';
 }
 
+function parseCandidateBaseUrl(raw: string): URL | null {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return null;
+  const candidate = trimmed.endsWith('#') ? trimmed.slice(0, -1).trim() : trimmed;
+  if (!candidate) return null;
+  try {
+    return new URL(candidate);
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+}
+
 export function isLocalOllamaProfile(
   profile: Pick<AiProfile, 'provider' | 'baseUrl' | 'name' | 'id'> | null | undefined,
 ): boolean {
   if (!profile || profile.provider !== 'openai-compatible') return false;
-  try {
-    const parsed = new URL(profile.baseUrl);
-    const host = parsed.hostname.toLowerCase();
-    const isLocalHost =
-      host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
-    if (!isLocalHost) return false;
-    return (
-      parsed.port === '11434' ||
-      /ollama/i.test(profile.name) ||
-      /ollama/i.test(profile.id)
-    );
-  } catch {
+  const parsed = parseCandidateBaseUrl(profile.baseUrl);
+  if (!parsed || !isLoopbackHost(parsed.hostname)) return false;
+  return (
+    parsed.port === '11434' ||
+    /ollama/i.test(profile.name) ||
+    /ollama/i.test(profile.id)
+  );
+}
+
+export function allowsEmptyApiKey(
+  profile: Pick<AiProfile, 'provider' | 'baseUrl' | 'name' | 'id'> | null | undefined,
+): boolean {
+  if (!profile) return false;
+  if (profile.provider !== 'openai-compatible' && profile.provider !== 'openai-responses') {
     return false;
   }
+  const parsed = parseCandidateBaseUrl(profile.baseUrl);
+  if (!parsed) return false;
+  return isLoopbackHost(parsed.hostname);
 }
 
 export function isProfileReady(profile: AiProfile | null | undefined): boolean {
   if (!profile) return false;
   if (!profile.baseUrl.trim() || !profile.model.trim()) return false;
-  if (profile.apiKey.trim().length > 0) return true;
-  return isLocalOllamaProfile(profile);
+  if (getEnabledApiKeys(profile).length > 0) return true;
+  return allowsEmptyApiKey(profile);
 }
 
 export function getActiveAiProfile(config: AiConfigState): AiProfile {
@@ -507,29 +1090,194 @@ export type UrlValidationResult =
   | { ok: true; url: string }
   | { ok: false; error: string };
 
+export type AiBaseUrlValidationResult =
+  | { ok: true; url: string; rawOverride: boolean }
+  | { ok: false; error: string };
+
 /**
  * Validates that an upstream AI API base URL uses strictly `http:` or `https:`.
+ * Supports a trailing `#` suffix to force verbatim endpoint resolution without auto-appending paths.
  */
-export function validateAiBaseUrl(raw: string): UrlValidationResult {
-  const trimmed = raw.trim();
+export function validateAiBaseUrl(raw: string): AiBaseUrlValidationResult {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed) {
     return { ok: false, error: '请填写有效的 API Base URL（以 https:// 或 http:// 开头）' };
   }
   if (/[\u0000-\u001F\u007F]/.test(trimmed)) {
     return { ok: false, error: 'Base URL 包含非法控制字符' };
   }
+  const rawOverride = trimmed.endsWith('#');
+  const candidate = rawOverride ? trimmed.slice(0, -1).trim() : trimmed;
+  if (!candidate) {
+    return { ok: false, error: '请填写有效的 API Base URL（# 之前不能为空）' };
+  }
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(candidate);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return {
         ok: false,
         error: `不支持的 Base URL 协议 (${parsed.protocol})，仅允许 https:// 或 http://`,
       };
     }
-    return { ok: true, url: trimmed.replace(/\/+$/, '') };
+    return {
+      ok: true,
+      url: rawOverride ? candidate : candidate.replace(/\/+$/, ''),
+      rawOverride,
+    };
   } catch {
     return { ok: false, error: 'Base URL 格式无效，请填写完整的 https:// 或 http:// 地址' };
   }
+}
+
+export function hasApiVersionSegment(pathname: string): boolean {
+  return /\/v\d+(?:alpha|beta)?(?:\/|$)/i.test(pathname);
+}
+
+export function resolveProviderEndpointUrl(params: {
+  provider: AiProvider;
+  baseUrl: string;
+  model?: string;
+  operation: 'chat' | 'models';
+  stream?: boolean;
+}): AiBaseUrlValidationResult {
+  const checked = validateAiBaseUrl(params.baseUrl);
+  if (!checked.ok) return checked;
+
+  const { url: base, rawOverride } = checked;
+
+  if (rawOverride) {
+    if (params.operation === 'chat') {
+      return { ok: true, url: base, rawOverride: true };
+    }
+    const clean = base.replace(/\/+$/, '');
+    if (/\/(?:chat\/completions|responses|messages)$/.test(clean)) {
+      return {
+        ok: true,
+        url: clean.replace(/\/(?:chat\/completions|responses|messages)$/, '/models'),
+        rawOverride: true,
+      };
+    }
+    if (clean.endsWith('/models')) {
+      return { ok: true, url: clean, rawOverride: true };
+    }
+    return { ok: true, url: `${clean}/models`, rawOverride: true };
+  }
+
+  const parsed = new URL(base);
+  const normalizedPathname = parsed.pathname.replace(/\/+$/, '');
+  const isRootPath = normalizedPathname === '' || normalizedPathname === '/';
+
+  if (params.provider === 'gemini') {
+    const baseWithVer = hasApiVersionSegment(normalizedPathname) ? base : `${base}/v1beta`;
+    if (params.operation === 'models') {
+      const modelsUrl = normalizedPathname.endsWith('/models') ? base : `${baseWithVer}/models`;
+      return { ok: true, url: modelsUrl, rawOverride: false };
+    }
+    const cleanModel = (params.model ?? '').trim().replace(/^models\//, '');
+    if (!cleanModel) {
+      return { ok: false, error: '请填写有效的 Gemini 模型名称' };
+    }
+    const suffix = params.stream === false ? ':generateContent' : ':streamGenerateContent?alt=sse';
+    const chatUrl = `${baseWithVer}/models/${encodeURIComponent(cleanModel)}${suffix}`;
+    return { ok: true, url: chatUrl, rawOverride: false };
+  }
+
+  if (params.provider === 'anthropic') {
+    if (params.operation === 'models') {
+      if (normalizedPathname.endsWith('/messages')) {
+        return {
+          ok: true,
+          url: base.replace(/\/messages$/, '/models'),
+          rawOverride: false,
+        };
+      }
+      if (normalizedPathname.endsWith('/models')) {
+        return { ok: true, url: base, rawOverride: false };
+      }
+      if (normalizedPathname.endsWith('/v1')) {
+        return { ok: true, url: `${base}/models`, rawOverride: false };
+      }
+      return { ok: true, url: `${base}/v1/models`, rawOverride: false };
+    }
+
+    if (normalizedPathname.endsWith('/messages')) {
+      return { ok: true, url: base, rawOverride: false };
+    }
+    if (normalizedPathname.endsWith('/v1')) {
+      return { ok: true, url: `${base}/messages`, rawOverride: false };
+    }
+    return { ok: true, url: `${base}/v1/messages`, rawOverride: false };
+  }
+
+  if (params.provider === 'openai-responses') {
+    if (params.operation === 'models') {
+      if (normalizedPathname.endsWith('/responses')) {
+        return {
+          ok: true,
+          url: base.replace(/\/responses$/, '/models'),
+          rawOverride: false,
+        };
+      }
+      if (normalizedPathname.endsWith('/models')) {
+        return { ok: true, url: base, rawOverride: false };
+      }
+      return {
+        ok: true,
+        url: isRootPath ? `${base}/v1/models` : `${base}/models`,
+        rawOverride: false,
+      };
+    }
+
+    if (normalizedPathname.endsWith('/responses')) {
+      return { ok: true, url: base, rawOverride: false };
+    }
+    return {
+      ok: true,
+      url: isRootPath ? `${base}/v1/responses` : `${base}/responses`,
+      rawOverride: false,
+    };
+  }
+
+  // Default: openai-compatible
+  if (params.operation === 'models') {
+    if (normalizedPathname.endsWith('/chat/completions')) {
+      return {
+        ok: true,
+        url: base.replace(/\/chat\/completions$/, '/models'),
+        rawOverride: false,
+      };
+    }
+    if (normalizedPathname.endsWith('/models')) {
+      return { ok: true, url: base, rawOverride: false };
+    }
+    return {
+      ok: true,
+      url: isRootPath ? `${base}/v1/models` : `${base}/models`,
+      rawOverride: false,
+    };
+  }
+
+  if (normalizedPathname.endsWith('/chat/completions')) {
+    return { ok: true, url: base, rawOverride: false };
+  }
+  return {
+    ok: true,
+    url: isRootPath ? `${base}/v1/chat/completions` : `${base}/chat/completions`,
+    rawOverride: false,
+  };
+}
+
+export function previewProviderEndpointUrl(
+  profile: Pick<AiProfile, 'provider' | 'baseUrl' | 'model' | 'streamEnabled'>,
+): string | null {
+  const resolved = resolveProviderEndpointUrl({
+    provider: profile.provider,
+    baseUrl: profile.baseUrl,
+    model: profile.model,
+    operation: 'chat',
+    stream: profile.streamEnabled,
+  });
+  return resolved.ok ? resolved.url : null;
 }
 
 /**

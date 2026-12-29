@@ -712,6 +712,10 @@ export interface ConceptFilterContextValue {
   conceptFilter: ConceptFilterState;
   setConceptFilter: React.Dispatch<React.SetStateAction<ConceptFilterState>>;
   resetConceptFilter: () => void;
+  filterEnabled: boolean;
+  setFilterEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+  toggleFilterEnabled: () => void;
+  hasConfiguredFilters: boolean;
   isConceptFilterActive: boolean;
   activeFilterFacetCount: number;
   filterBarOpen: boolean;
@@ -758,6 +762,7 @@ export function StudyProvider({
   const [conceptFilter, setConceptFilter] = useState<ConceptFilterState>(() =>
     cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
   );
+  const [filterEnabled, setFilterEnabled] = useState(true);
   const [filterBarOpen, setFilterBarOpen] = useState(false);
   const [customFilterPresets, setCustomFilterPresets] = useState<FilterPresetRecord[]>([]);
   const [lastUsedFlagColor, setLastUsedFlagColor] = useState<FlagColor>(() =>
@@ -2371,7 +2376,12 @@ export function StudyProvider({
   );
 
   const resetConceptFilter = useCallback(() => {
+    setFilterEnabled(true);
     setConceptFilter(cloneConceptFilter(DEFAULT_CONCEPT_FILTER));
+  }, []);
+
+  const toggleFilterEnabled = useCallback(() => {
+    setFilterEnabled((prev) => !prev);
   }, []);
 
   const toggleFilterBar = useCallback(() => {
@@ -2443,15 +2453,18 @@ export function StudyProvider({
     (presetId: string) => {
       const found = filterPresets.find((p) => p.id === presetId);
       if (!found) return;
+      setFilterEnabled(true);
       setConceptFilter(cloneConceptFilter(found.filter));
     },
     [filterPresets],
   );
 
   const matchesConceptFilter = useCallback(
-    (conceptId: string, overrideFilter?: ConceptFilterState): boolean =>
-      evaluateConceptFilter(conceptId, overrideFilter ?? conceptFilter, courseFilterEnv),
-    [conceptFilter, courseFilterEnv],
+    (conceptId: string, overrideFilter?: ConceptFilterState): boolean => {
+      if (!overrideFilter && !filterEnabled) return true;
+      return evaluateConceptFilter(conceptId, overrideFilter ?? conceptFilter, courseFilterEnv);
+    },
+    [conceptFilter, courseFilterEnv, filterEnabled],
   );
 
   const computeCourseFacetCounts = useCallback(
@@ -2464,7 +2477,8 @@ export function StudyProvider({
     () => countActiveFacets(conceptFilter),
     [conceptFilter],
   );
-  const isConceptFilterActive = activeFilterFacetCount > 0;
+  const hasConfiguredFilters = activeFilterFacetCount > 0;
+  const isConceptFilterActive = filterEnabled && activeFilterFacetCount > 0;
 
   // Thin lens routing legacy `cramPriorityFilter` directly over `conceptFilter.priorities`
   const cramPriorityFilter = useMemo<CramPriorityFilter>(() => {
@@ -2540,6 +2554,7 @@ export function StudyProvider({
   const matchesMasteryFilter = useCallback(
     (conceptId: string, filter?: MasteryFilter): boolean => {
       if (filter === undefined) {
+        if (!filterEnabled) return true;
         return evaluateConceptFilter(conceptId, conceptFilter, courseFilterEnv);
       }
       const normalized = normalizeMasteryFilter(filter);
@@ -2550,6 +2565,7 @@ export function StudyProvider({
     [
       conceptFilter,
       courseFilterEnv,
+      filterEnabled,
       getConceptStatus,
       isConceptCollected,
       isConceptFlagged,
@@ -2570,6 +2586,10 @@ export function StudyProvider({
       conceptFilter,
       setConceptFilter,
       resetConceptFilter,
+      filterEnabled,
+      setFilterEnabled,
+      toggleFilterEnabled,
+      hasConfiguredFilters,
       isConceptFilterActive,
       activeFilterFacetCount,
       filterBarOpen,
@@ -2586,6 +2606,9 @@ export function StudyProvider({
     [
       conceptFilter,
       resetConceptFilter,
+      filterEnabled,
+      toggleFilterEnabled,
+      hasConfiguredFilters,
       isConceptFilterActive,
       activeFilterFacetCount,
       filterBarOpen,
@@ -2608,6 +2631,7 @@ export function StudyProvider({
       closeMediaInspector({ preserveScroll: false });
       closeRightPanel();
       clearAiContextSeed();
+      setFilterEnabled(true);
       setConceptFilter(cloneConceptFilter(DEFAULT_CONCEPT_FILTER));
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });

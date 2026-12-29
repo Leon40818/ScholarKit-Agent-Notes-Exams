@@ -82,11 +82,11 @@ export function WorkedExample({ block }: { block: CompiledExampleBlock }) {
                 <>
                   <Button
                     size="xs"
-                    variant="default"
+                    variant="secondary"
                     onClick={() => setVisibleSteps((v) => Math.min(block.steps.length, v + 1))}
                   >
                     推进下一步
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
                   </Button>
                   <Button
                     size="xs"

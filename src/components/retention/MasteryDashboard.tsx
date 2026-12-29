@@ -50,7 +50,7 @@ export function MasteryDashboard() {
     navigate,
     lastVisitedModuleId,
   } = useStudy();
-  const { setConceptFilter, resetConceptFilter } = useConceptFilter();
+  const { setConceptFilter, setFilterEnabled, resetConceptFilter } = useConceptFilter();
   const [glossaryQuery, setGlossaryQuery] = useState('');
 
   const metrics = useMemo(() => {
@@ -96,6 +96,7 @@ export function MasteryDashboard() {
   }, [examDrafts, activeCourse.exams]);
 
   const jumpWithMasteryFilter = (filter: MasteryFilter) => {
+    setFilterEnabled(true);
     setConceptFilter(
       legacyMasteryFilterToState(
         filter,
@@ -109,6 +110,7 @@ export function MasteryDashboard() {
   };
 
   const jumpWithFlagColor = (color: FlagColor) => {
+    setFilterEnabled(true);
     setConceptFilter({
       ...cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
       flagMode: 'colors',
@@ -218,12 +220,12 @@ export function MasteryDashboard() {
           )}
           {activeCourse.exams.length > 0 && (
             <Button variant="outline" onClick={startInterleavedMix}>
-              <Shuffle className="h-4 w-4" />
+              <Shuffle className="h-4 w-4" strokeWidth={1.75} />
               跨章穿插抽题 (Interleaving)
             </Button>
           )}
-          <Button variant="soft" onClick={() => navigate({ view: 'flashcards' })}>
-            <Sparkles className="h-4 w-4" />
+          <Button variant="outline" onClick={() => navigate({ view: 'flashcards' })}>
+            <Sparkles className="h-4 w-4" strokeWidth={1.75} />
             FSRS 间隔复习 ({dueFsrsCards.length})
           </Button>
           <Button
@@ -231,7 +233,7 @@ export function MasteryDashboard() {
             data-testid="dashboard-export-center-btn"
             onClick={() => openExportCenter('ai_pack')}
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4" strokeWidth={1.75} />
             备份 / 导出给 AI
           </Button>
         </div>
@@ -274,7 +276,7 @@ export function MasteryDashboard() {
             }}
             className="inline-flex items-center gap-1 rounded-full border border-sem-warn/35 bg-sem-warn-soft px-2.5 py-0.5 text-[11px] font-medium text-sem-warn hover:opacity-85 cursor-pointer tabular-nums"
           >
-            <Flag className="h-2.5 w-2.5 fill-current" />
+            <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
             已标旗 {flaggedConceptIds.length}
           </button>
           {FLAG_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
@@ -290,7 +292,7 @@ export function MasteryDashboard() {
                   meta.badgeClass,
                 )}
               >
-                <Flag className="h-2.5 w-2.5 fill-current" />
+                <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                 {meta.label} {flaggedCountByColor[color]}
               </button>
             );
@@ -304,7 +306,7 @@ export function MasteryDashboard() {
             }}
             className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft px-2.5 py-0.5 text-[11px] font-medium text-primary hover:opacity-85 cursor-pointer tabular-nums"
           >
-            <Bookmark className="h-2.5 w-2.5 fill-current" />
+            <Bookmark className="h-2.5 w-2.5" strokeWidth={1.75} />
             已收藏 {collectedConceptIds.length}
           </button>
         </div>

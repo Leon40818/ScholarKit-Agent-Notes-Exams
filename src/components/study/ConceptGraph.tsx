@@ -3,6 +3,8 @@ import {
   ArrowUpRight,
   Bookmark,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   Eye,
   Filter,
@@ -75,10 +77,14 @@ export function ConceptGraph() {
     navigate,
   } = useStudy();
   const {
+    filterEnabled,
+    toggleFilterEnabled,
+    hasConfiguredFilters,
     isConceptFilterActive,
     activeFilterFacetCount,
     filterBarOpen,
     toggleFilterBar,
+    resetConceptFilter,
     matchesConceptFilter,
   } = useConceptFilter();
 
@@ -635,28 +641,90 @@ export function ConceptGraph() {
           )}
         </div>
 
-        {/* Right: Composable Filter Trigger */}
+        {/* Right: Segmented Dual Filter Control */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
             高亮节点 {matchedGraphCount} / {nodes.length}
           </span>
-          <Button
-            size="xs"
-            variant={filterBarOpen || isConceptFilterActive ? 'soft' : 'outline'}
-            onClick={toggleFilterBar}
-            className="h-9 sm:h-8 px-2.5 text-xs"
-          >
-            <Filter className="h-3.5 w-3.5" />
-            多维筛选高亮
-            {activeFilterFacetCount > 0 && (
-              <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] text-primary-foreground">
-                {activeFilterFacetCount}
-              </span>
+          <div className="inline-flex h-9 sm:h-8 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+            <button
+              type="button"
+              data-testid="graph-filter-toggle"
+              aria-expanded={filterBarOpen}
+              onClick={toggleFilterBar}
+              title="点击展开或收起多维组合筛选面板（快捷键 \）"
+              className={cn(
+                'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
+                filterBarOpen
+                  ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
+                  : isConceptFilterActive
+                    ? 'bg-surface font-medium text-foreground shadow-xs'
+                    : 'text-foreground/85 hover:bg-surface hover:text-foreground',
+              )}
+            >
+              <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>筛选</span>
+              {activeFilterFacetCount > 0 && (
+                <span
+                  className={cn(
+                    'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
+                    filterEnabled
+                      ? 'bg-foreground text-background'
+                      : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  {activeFilterFacetCount}
+                </span>
+              )}
+              {filterBarOpen ? (
+                <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+              ) : (
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+              )}
+            </button>
+
+            {hasConfiguredFilters && (
+              <>
+                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+                <button
+                  type="button"
+                  data-testid="graph-filter-enable-toggle"
+                  aria-pressed={filterEnabled}
+                  title={
+                    filterEnabled
+                      ? '当前筛选已启用，点击暂停（保留已选条件）'
+                      : '当前筛选已暂停，点击重新启用'
+                  }
+                  onClick={toggleFilterEnabled}
+                  className={cn(
+                    'inline-flex h-full items-center gap-1 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
+                    filterEnabled
+                      ? 'text-foreground hover:bg-surface font-medium'
+                      : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'h-1.5 w-1.5 shrink-0 rounded-full',
+                      filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
+                    )}
+                  />
+                  <span>{filterEnabled ? '已启用' : '已暂停'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="graph-filter-reset"
+                  onClick={resetConceptFilter}
+                  title="清空全部筛选条件"
+                  aria-label="清空全部筛选条件"
+                  className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.75} />
+                </button>
+              </>
             )}
-            <kbd className="hidden sm:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
-              \
-            </kbd>
-          </Button>
+          </div>
         </div>
       </div>
 
@@ -896,7 +964,7 @@ export function ConceptGraph() {
                               className={cn('inline-flex items-center', flagMeta.textClass)}
                               title={flagMeta.label}
                             >
-                              <Flag className="h-2.5 w-2.5 fill-current" />
+                              <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                             </span>
                           )}
                           {isConceptCollected(n.id) && (
@@ -904,7 +972,7 @@ export function ConceptGraph() {
                               className="inline-flex items-center text-primary"
                               title="已收藏"
                             >
-                              <Bookmark className="h-2.5 w-2.5 fill-current" />
+                              <Bookmark className="h-2.5 w-2.5" strokeWidth={1.75} />
                             </span>
                           )}
                           {MASTERY_STATUS_META[status].level > 0 && (
@@ -1031,8 +1099,8 @@ export function ConceptGraph() {
               </span>
             </div>
             <div className="flex items-center gap-1.5">
-              <Button size="xs" variant="soft" onClick={() => openConceptDrawer(lockedNode.id)}>
-                <BookOpen className="h-3.5 w-3.5" />
+              <Button size="xs" variant="outline" onClick={() => openConceptDrawer(lockedNode.id)}>
+                <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
                 预览知识卡
               </Button>
               <Button
@@ -1047,14 +1115,15 @@ export function ConceptGraph() {
                 }
               >
                 前往本章
-                <ArrowUpRight className="h-3.5 w-3.5" />
+                <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
               </Button>
               <Button
                 size="xs"
-                variant={isolateNeighborhood ? 'default' : 'outline'}
+                variant={isolateNeighborhood ? 'secondary' : 'outline'}
+                className={cn(isolateNeighborhood && 'border-foreground/50 font-semibold')}
                 onClick={() => setIsolateNeighborhood((v) => !v)}
               >
-                <Focus className="h-3.5 w-3.5" />
+                <Focus className="h-3.5 w-3.5" strokeWidth={1.75} />
                 {isolateNeighborhood ? '恢复全图' : '仅看上下游'}
               </Button>
               <Button

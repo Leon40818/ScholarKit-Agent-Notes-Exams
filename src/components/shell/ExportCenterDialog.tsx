@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Brain,
   Check,
   Copy,
   Database,
@@ -11,11 +12,13 @@ import {
   FolderOpen,
   FolderSync,
   HardDrive,
+  Package,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Target,
   Unplug,
   Upload,
 } from 'lucide-react';
@@ -71,6 +74,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { cn } from '@/lib/utils';
 
 export type ExportCenterDialogTab = ExportCenterTab | 'local_mount';
@@ -117,39 +121,58 @@ const JSON_SLICE_ITEMS: readonly JsonSliceDescriptor[] = [
 
 const AI_TEMPLATES: Array<{
   id: AiPackTemplateId;
+  Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   title: string;
   subtitle: string;
 }> = [
   {
     id: 'drill_from_errors',
-    title: '🎯 基于错题变式补题',
+    Icon: Target,
+    title: '基于错题变式补题',
     subtitle: '附带定向命题指令，先出题再统一解析，直接贴给 ChatGPT / DeepSeek / Claude / Gemini',
   },
   {
     id: 'weakness_diagnosis',
-    title: '🧠 薄弱点诊断与急救',
+    Icon: Brain,
+    title: '薄弱点诊断与急救',
     subtitle: '综合熟练度、标旗、错题与批注，要求外部 AI 输出最小闭环补强路线',
   },
   {
     id: 'raw_context',
-    title: '📦 纯净资料包',
+    Icon: Package,
+    title: '纯净资料包',
     subtitle: '不附加固定任务指令，仅输出干净的 Markdown 讲义与学习状态，方便自由提问',
   },
 ];
 
 const DRILL_COUNT_OPTIONS = [3, 5, 8, 10] as const;
 
-const COMPARATOR_OPTIONS: Array<{ key: RatingComparator; symbol: string; title: string }> = [
-  { key: 'gte', symbol: '≥', title: '大于等于' },
-  { key: 'lte', symbol: '≤', title: '小于等于' },
-  { key: 'eq', symbol: '=', title: '等于' },
-];
-
 const COMPARATOR_SYMBOL: Record<RatingComparator, string> = {
   gte: '≥',
   lte: '≤',
   eq: '=',
 };
+
+const ALL_MASTERY_NUMS: readonly MasteryLevel[] = [1, 2, 3, 4, 5];
+const WEAK_LEVELS: readonly MasteryLevel[] = [1, 2, 3];
+const PROFICIENT_LEVELS: readonly MasteryLevel[] = [4, 5];
+
+function comparatorToLevels(
+  comparator: RatingComparator,
+  level: MasteryLevel,
+): MasteryLevel[] {
+  if (comparator === 'gte') return ALL_MASTERY_NUMS.filter((n) => n >= level);
+  if (comparator === 'lte') return ALL_MASTERY_NUMS.filter((n) => n <= level);
+  return [level];
+}
+
+function sameLevels(a: readonly MasteryLevel[], b: readonly MasteryLevel[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 const PRIORITY_OPTIONS: Array<{ key: Priority; label: string; dotClass: string }> = [
   { key: 'core', label: '核心', dotClass: 'bg-sem-core' },
@@ -160,7 +183,7 @@ const PRIORITY_OPTIONS: Array<{ key: Priority; label: string; dotClass: string }
 const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: string }> = [
   { key: 'has_note', label: '有批注' },
   { key: 'has_wrong', label: '有错题' },
-  { key: 'fsrs_due', label: '待复习FSRS' },
+  { key: 'fsrs_due', label: '待复习 FSRS' },
 ];
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -203,6 +226,15 @@ function summarizeGranularFilter(
 
   if (filter.mastery.mode === 'unassessed_only') {
     parts.push('仅未评');
+  } else if (filter.mastery.mode === 'levels') {
+    const levels = filter.mastery.selectedLevels ?? [];
+    if (levels.length > 0) {
+      parts.push(
+        `熟练度 ${levels.join('/')}分${filter.mastery.includeUnassessed ? ' (+未评)' : ''}`,
+      );
+    } else if (filter.mastery.includeUnassessed) {
+      parts.push('仅未评');
+    }
   } else if (filter.mastery.mode === 'comparator') {
     const sym = COMPARATOR_SYMBOL[filter.mastery.comparator];
     parts.push(
@@ -854,7 +886,7 @@ export function ExportCenterDialog({
           <div
             role="tablist"
             aria-label="导出与备份模式"
-            className="mt-3 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-xs"
+            className="mt-3 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
           >
             <button
               type="button"
@@ -863,13 +895,13 @@ export function ExportCenterDialog({
               data-testid="export-tab-json"
               onClick={() => setActiveTab('json')}
               className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
                 activeTab === 'json'
-                  ? 'bg-primary text-primary-foreground font-medium shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
+                  ? 'border-border/80 bg-surface text-foreground font-semibold shadow-xs'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
               )}
             >
-              <Database className="h-3.5 w-3.5 shrink-0" />
+              <Database className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               程序备份 (JSON)
             </button>
             <button
@@ -879,13 +911,13 @@ export function ExportCenterDialog({
               data-testid="export-tab-ai-pack"
               onClick={() => setActiveTab('ai_pack')}
               className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
                 activeTab === 'ai_pack'
-                  ? 'bg-primary text-primary-foreground font-medium shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
+                  ? 'border-border/80 bg-surface text-foreground font-semibold shadow-xs'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
               )}
             >
-              <FileText className="h-3.5 w-3.5 shrink-0" />
+              <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               导出给 AI 大模型 (Markdown)
             </button>
             <button
@@ -895,22 +927,16 @@ export function ExportCenterDialog({
               data-testid="export-tab-local-mount"
               onClick={() => setActiveTab('local_mount')}
               className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
                 activeTab === 'local_mount'
-                  ? 'bg-primary text-primary-foreground font-medium shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
+                  ? 'border-border/80 bg-surface text-foreground font-semibold shadow-xs'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
               )}
             >
-              <HardDrive className="h-3.5 w-3.5 shrink-0" />
+              <HardDrive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               <span>本地文件挂载</span>
               {localMountStatus.mounted && localMountStatus.permissionState === 'granted' && (
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'h-2 w-2 rounded-full',
-                    activeTab === 'local_mount' ? 'bg-primary-foreground' : 'bg-sem-ok',
-                  )}
-                />
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-ok" />
               )}
             </button>
           </div>
@@ -1039,7 +1065,7 @@ export function ExportCenterDialog({
                   </Button>
                   <Button
                     size="sm"
-                    variant="soft"
+                    variant="outline"
                     data-testid="export-json-bind-btn"
                     disabled={Boolean(busyAction)}
                     onClick={() => void handleBindSyncFile()}
@@ -1049,7 +1075,7 @@ export function ExportCenterDialog({
                         : '当前浏览器不支持文件句柄绑定，将改为直接下载核心进度 JSON'
                     }
                   >
-                    <FolderSync className="h-3.5 w-3.5" />
+                    <FolderSync className="h-3.5 w-3.5" strokeWidth={1.75} />
                     绑定本地自动同步文件（仅核心进度与记忆）
                   </Button>
                   <Button
@@ -1088,6 +1114,7 @@ export function ExportCenterDialog({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {AI_TEMPLATES.map((tpl) => {
                     const active = templateId === tpl.id;
+                    const TemplateIcon = tpl.Icon;
                     return (
                       <button
                         key={tpl.id}
@@ -1102,7 +1129,13 @@ export function ExportCenterDialog({
                             : 'border-border bg-surface-subtle/40 hover:border-primary/40',
                         )}
                       >
-                        <div className="text-xs font-semibold text-foreground">{tpl.title}</div>
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                          <TemplateIcon
+                            className="h-3.5 w-3.5 shrink-0 text-primary"
+                            strokeWidth={1.75}
+                          />
+                          <span>{tpl.title}</span>
+                        </div>
                         <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
                           {tpl.subtitle}
                         </p>
@@ -1112,8 +1145,8 @@ export function ExportCenterDialog({
                 </div>
 
                 {templateId === 'drill_from_errors' && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/25 bg-primary-soft/20 px-3 py-2 text-xs">
-                    <span className="font-medium text-primary">变式补题数量：</span>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-subtle/50 px-3 py-2 text-xs">
+                    <span className="font-medium text-foreground">变式补题数量：</span>
                     {DRILL_COUNT_OPTIONS.map((cnt) => (
                       <button
                         key={cnt}
@@ -1122,8 +1155,8 @@ export function ExportCenterDialog({
                         className={cn(
                           'rounded-md border px-2.5 py-0.5 font-mono text-xs transition-colors cursor-pointer tabular-nums',
                           drillQuestionCount === cnt
-                            ? 'border-primary bg-primary text-primary-foreground font-semibold'
-                            : 'border-border bg-surface text-foreground hover:border-primary/40',
+                            ? 'border-foreground/60 bg-surface font-semibold text-foreground shadow-xs'
+                            : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
                         )}
                       >
                         {cnt} 题
@@ -1205,37 +1238,30 @@ export function ExportCenterDialog({
                       </span>
                     </label>
                     {includeFlagged && (
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {FLAG_COLORS.map((color) => {
                           const meta = FLAG_META[color];
                           const active = selectedFlagColors.includes(color);
                           return (
-                            <button
+                            <FilterCheckbox
                               key={color}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() =>
+                              size="xs"
+                              checked={active}
+                              onChange={() =>
                                 setSelectedFlagColors((prev) =>
                                   prev.includes(color)
                                     ? prev.filter((c) => c !== color)
                                     : [...prev, color],
                                 )
                               }
-                              className={cn(
-                                'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer',
-                                active
-                                  ? meta.activePillClass
-                                  : 'border-border bg-surface text-foreground/80 hover:bg-surface-subtle',
-                              )}
-                            >
-                              <Flag
-                                className={cn(
-                                  'h-2.5 w-2.5 fill-current',
-                                  active ? 'text-current' : meta.textClass,
-                                )}
-                              />
-                              {meta.shortLabel}
-                            </button>
+                              icon={
+                                <Flag
+                                  className={cn('h-3 w-3 shrink-0', meta.textClass)}
+                                  strokeWidth={1.75}
+                                />
+                              }
+                              label={meta.label}
+                            />
                           );
                         })}
                         {selectedFlagColors.length === 0 && (
@@ -1394,22 +1420,23 @@ export function ExportCenterDialog({
                 </div>
               )}
 
-              {/* 3 AI Pack Actions */}
+              {/* 3 AI Pack Actions — Single Primary CTA */}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
+                  variant="default"
                   data-testid="ai-pack-copy-btn"
                   onClick={() => void handleCopyAiMarkdown()}
                 >
                   {copiedJustNow ? (
                     <>
-                      <Check className="h-3.5 w-3.5" />
+                      <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                       已复制 Markdown
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3.5 w-3.5" />
-                      一键复制 Markdown
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      一键复制完整 Markdown
                     </>
                   )}
                 </Button>
@@ -1419,16 +1446,16 @@ export function ExportCenterDialog({
                   data-testid="ai-pack-download-btn"
                   onClick={handleDownloadAiMarkdown}
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
                   下载 .md 文件
                 </Button>
                 <Button
                   size="sm"
-                  variant="soft"
+                  variant="outline"
                   data-testid="ai-pack-send-in-app-btn"
                   onClick={handleSendToInAppAi}
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
                   直接发给站内 AI 助教
                 </Button>
               </div>
@@ -1518,25 +1545,44 @@ export function ExportCenterDialog({
                   </p>
                 )}
 
-                {/* Mount Action Buttons */}
+                {/* Mount Action Buttons — Single Primary CTA */}
                 <div className="flex flex-wrap items-center gap-2">
+                  {localMountStatus.hasStoredHandle &&
+                    localMountStatus.permissionState !== 'granted' && (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        data-testid="local-mount-reconnect-btn"
+                        disabled={!fsaSupported || Boolean(busyAction)}
+                        onClick={() => void handleReconnectMount()}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        重新授权读取
+                      </Button>
+                    )}
                   <Button
                     size="sm"
+                    variant={
+                      localMountStatus.hasStoredHandle &&
+                      localMountStatus.permissionState !== 'granted'
+                        ? 'outline'
+                        : 'default'
+                    }
                     data-testid="local-mount-open-btn"
                     disabled={!fsaSupported || Boolean(busyAction)}
                     onClick={() => void handleMountExisting()}
                   >
-                    <FolderOpen className="h-3.5 w-3.5" />
+                    <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
                     打开并挂载已有本地文件 (.json)
                   </Button>
                   <Button
                     size="sm"
-                    variant="soft"
+                    variant="outline"
                     data-testid="local-mount-new-btn"
                     disabled={!fsaSupported || Boolean(busyAction)}
                     onClick={() => void handleMountNew()}
                   >
-                    <FilePlus2 className="h-3.5 w-3.5" />
+                    <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     新建并挂载本地数据文件
                   </Button>
                   {localMountStatus.mounted && localMountStatus.permissionState === 'granted' && (
@@ -1547,23 +1593,10 @@ export function ExportCenterDialog({
                       disabled={Boolean(busyAction)}
                       onClick={() => void handleSyncMountNow()}
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
                       立即写入本地文件
                     </Button>
                   )}
-                  {localMountStatus.hasStoredHandle &&
-                    localMountStatus.permissionState !== 'granted' && (
-                      <Button
-                        size="sm"
-                        variant="default"
-                        data-testid="local-mount-reconnect-btn"
-                        disabled={!fsaSupported || Boolean(busyAction)}
-                        onClick={() => void handleReconnectMount()}
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        重新授权读取
-                      </Button>
-                    )}
                   {(localMountStatus.mounted || localMountStatus.hasStoredHandle) && (
                     <Button
                       size="sm"
@@ -1573,7 +1606,7 @@ export function ExportCenterDialog({
                       onClick={() => void handleUnmountLocalFile()}
                       className="text-muted-foreground hover:text-sem-core"
                     >
-                      <Unplug className="h-3.5 w-3.5" />
+                      <Unplug className="h-3.5 w-3.5" strokeWidth={1.75} />
                       解除挂载（保留硬盘原文件）
                     </Button>
                   )}
@@ -1651,7 +1684,10 @@ function GranularExportFilterSection({
   onChangeFilter: React.Dispatch<React.SetStateAction<ConceptFilterState>>;
   moduleIds: string[];
   onChangeModuleIds: React.Dispatch<React.SetStateAction<string[]>>;
-  modules: Array<{ meta: { id: string; week?: number; order: number; title: { zh: string } }; conceptIds: string[] }>;
+  modules: Array<{
+    meta: { id: string; week?: number; order: number; title: { zh: string } };
+    conceptIds: string[];
+  }>;
   collections: Array<{ id: string; name: string; conceptIds: string[] }>;
   matchedCount: number;
   totalCount: number;
@@ -1682,32 +1718,97 @@ function GranularExportFilterSection({
     });
   };
 
-  const selectComparator = (comparator: RatingComparator) => {
-    onChangeFilter((prev) => ({
-      ...prev,
-      mastery: {
-        ...prev.mastery,
-        comparator,
-      },
-    }));
-  };
+  const currentSelectedLevels: MasteryLevel[] =
+    filter.mastery.mode === 'levels'
+      ? (filter.mastery.selectedLevels ?? [])
+      : filter.mastery.mode === 'comparator'
+        ? comparatorToLevels(filter.mastery.comparator, filter.mastery.level)
+        : [];
+
+  const isUnassessedChecked =
+    filter.mastery.mode === 'unassessed_only' ||
+    ((filter.mastery.mode === 'levels' || filter.mastery.mode === 'comparator') &&
+      filter.mastery.includeUnassessed);
 
   const toggleMasteryLevel = (level: MasteryLevel) => {
     onChangeFilter((prev) => {
-      if (prev.mastery.mode === 'comparator' && prev.mastery.level === level) {
+      const baseLevels: MasteryLevel[] =
+        prev.mastery.mode === 'levels'
+          ? [...(prev.mastery.selectedLevels ?? [])]
+          : prev.mastery.mode === 'comparator'
+            ? comparatorToLevels(prev.mastery.comparator, prev.mastery.level)
+            : [];
+
+      const exists = baseLevels.includes(level);
+      const nextLevels = (
+        exists ? baseLevels.filter((n) => n !== level) : [...baseLevels, level]
+      ).sort((a, b) => a - b);
+
+      const keepUnassessed =
+        prev.mastery.mode === 'unassessed_only'
+          ? true
+          : prev.mastery.mode === 'levels' || prev.mastery.mode === 'comparator'
+            ? prev.mastery.includeUnassessed
+            : false;
+
+      if (nextLevels.length === 0 && !keepUnassessed) {
         return {
           ...prev,
-          mastery: { ...prev.mastery, mode: 'any', includeUnassessed: false },
+          mastery: {
+            ...prev.mastery,
+            mode: 'any',
+            selectedLevels: [],
+            includeUnassessed: false,
+          },
+        };
+      }
+      if (nextLevels.length === 0 && keepUnassessed) {
+        return {
+          ...prev,
+          mastery: {
+            ...prev.mastery,
+            mode: 'unassessed_only',
+            selectedLevels: [],
+            includeUnassessed: true,
+          },
         };
       }
       return {
         ...prev,
         mastery: {
           ...prev.mastery,
-          mode: 'comparator',
-          level,
-          includeUnassessed:
-            prev.mastery.mode === 'comparator' ? prev.mastery.includeUnassessed : false,
+          mode: 'levels',
+          selectedLevels: nextLevels,
+          includeUnassessed: keepUnassessed,
+        },
+      };
+    });
+  };
+
+  const applyQuickLevels = (targetLevels: readonly MasteryLevel[]) => {
+    onChangeFilter((prev) => {
+      const activeExact =
+        prev.mastery.mode === 'levels' &&
+        !prev.mastery.includeUnassessed &&
+        sameLevels(prev.mastery.selectedLevels ?? [], targetLevels);
+      if (activeExact) {
+        return {
+          ...prev,
+          mastery: {
+            ...prev.mastery,
+            mode: 'any',
+            selectedLevels: [],
+            includeUnassessed: false,
+          },
+        };
+      }
+      return {
+        ...prev,
+        mastery: {
+          ...prev.mastery,
+          mode: 'levels',
+          selectedLevels: [...targetLevels],
+          includeUnassessed: false,
         },
       };
     });
@@ -1718,7 +1819,35 @@ function GranularExportFilterSection({
       if (prev.mastery.mode === 'unassessed_only') {
         return {
           ...prev,
-          mastery: { ...prev.mastery, mode: 'any', includeUnassessed: false },
+          mastery: {
+            ...prev.mastery,
+            mode: 'any',
+            selectedLevels: [],
+            includeUnassessed: false,
+          },
+        };
+      }
+      if (prev.mastery.mode === 'levels') {
+        const nextInc = !prev.mastery.includeUnassessed;
+        const levels = prev.mastery.selectedLevels ?? [];
+        if (levels.length === 0 && !nextInc) {
+          return {
+            ...prev,
+            mastery: {
+              ...prev.mastery,
+              mode: 'any',
+              selectedLevels: [],
+              includeUnassessed: false,
+            },
+          };
+        }
+        return {
+          ...prev,
+          mastery: {
+            ...prev.mastery,
+            mode: levels.length === 0 ? 'unassessed_only' : 'levels',
+            includeUnassessed: nextInc,
+          },
         };
       }
       if (prev.mastery.mode === 'comparator') {
@@ -1729,7 +1858,12 @@ function GranularExportFilterSection({
       }
       return {
         ...prev,
-        mastery: { ...prev.mastery, mode: 'unassessed_only', includeUnassessed: true },
+        mastery: {
+          ...prev.mastery,
+          mode: 'unassessed_only',
+          selectedLevels: [],
+          includeUnassessed: true,
+        },
       };
     });
   };
@@ -1767,6 +1901,15 @@ function GranularExportFilterSection({
     }));
   };
 
+  const isWeakQuickActive =
+    filter.mastery.mode === 'levels' &&
+    !filter.mastery.includeUnassessed &&
+    sameLevels(filter.mastery.selectedLevels ?? [], WEAK_LEVELS);
+  const isProficientQuickActive =
+    filter.mastery.mode === 'levels' &&
+    !filter.mastery.includeUnassessed &&
+    sameLevels(filter.mastery.selectedLevels ?? [], PROFICIENT_LEVELS);
+
   return (
     <div className="rounded-xl border border-border bg-surface-subtle/35 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1778,14 +1921,14 @@ function GranularExportFilterSection({
             onChange={(e) => onToggleEnabled(e.target.checked)}
             className="h-3.5 w-3.5 rounded border-border accent-primary"
           />
-          <Filter className="h-3.5 w-3.5 text-primary" />
+          <Filter className="h-3.5 w-3.5 text-foreground/80" strokeWidth={1.75} />
           <span>按精细组合规则限定导出粒度</span>
         </label>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="xs"
-            variant="soft"
+            variant="outline"
             type="button"
             data-testid="export-import-active-filter-btn"
             onClick={onImportActivePageFilter}
@@ -1800,7 +1943,7 @@ function GranularExportFilterSection({
               onClick={onReset}
               className="text-muted-foreground hover:text-sem-core"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
               清空规则
             </Button>
           )}
@@ -1810,10 +1953,10 @@ function GranularExportFilterSection({
       {enabled && (
         <div className="space-y-2.5 border-t border-border/70 pt-2.5 text-xs">
           {/* Live Match Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary-soft/20 px-2.5 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5">
             <span
               data-testid="export-granular-matched-count"
-              className="font-mono text-[11.5px] font-semibold text-primary tabular-nums"
+              className="font-mono text-[11.5px] font-semibold text-foreground tabular-nums"
             >
               当前规则命中 {matchedCount} / {totalCount} 个知识点
             </span>
@@ -1828,253 +1971,209 @@ function GranularExportFilterSection({
             )}
           </div>
 
-          {/* 1. 5-Color Flags */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="w-14 shrink-0 text-[11px] font-medium text-muted-foreground">
-              5 色旗帜
-            </span>
-            <button
-              type="button"
-              aria-pressed={filter.flagMode === 'any_flagged'}
-              onClick={() => toggleFlagSpecial('any_flagged')}
-              className={cn(
-                'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                filter.flagMode === 'any_flagged'
-                  ? 'border-sem-warn bg-sem-warn text-white dark:text-background font-medium'
-                  : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
-              )}
-            >
-              全部已标旗
-            </button>
-            <button
-              type="button"
-              aria-pressed={filter.flagMode === 'unflagged'}
-              onClick={() => toggleFlagSpecial('unflagged')}
-              className={cn(
-                'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                filter.flagMode === 'unflagged'
-                  ? 'border-primary bg-primary-soft text-primary font-medium'
-                  : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
-              )}
-            >
-              未标旗
-            </button>
-            {FLAG_COLORS.map((color) => {
-              const meta = FLAG_META[color];
-              const active =
-                filter.flagMode === 'colors' && filter.flagColors.includes(color);
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  data-testid={`export-granular-flag-${color}`}
-                  aria-pressed={active}
-                  onClick={() => toggleFlagColor(color)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                    active
-                      ? meta.activePillClass
-                      : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {/* 1. 旗帜色标 */}
+            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
+              <legend className="sr-only">旗帜色标</legend>
+              <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
+                旗帜色标
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <FilterCheckbox
+                  size="xs"
+                  checked={filter.flagMode === 'any_flagged'}
+                  onChange={() => toggleFlagSpecial('any_flagged')}
+                  icon={<Flag className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />}
+                  label="全部已标旗"
+                />
+                <FilterCheckbox
+                  size="xs"
+                  checked={filter.flagMode === 'unflagged'}
+                  onChange={() => toggleFlagSpecial('unflagged')}
+                  label="未标旗"
+                />
+                <span aria-hidden="true" className="mx-0.5 hidden sm:inline-block h-3.5 w-px bg-border" />
+                {FLAG_COLORS.map((color) => {
+                  const meta = FLAG_META[color];
+                  const active =
+                    filter.flagMode === 'colors' && filter.flagColors.includes(color);
+                  return (
+                    <FilterCheckbox
+                      key={color}
+                      size="xs"
+                      data-testid={`export-granular-flag-${color}`}
+                      checked={active}
+                      onChange={() => toggleFlagColor(color)}
+                      icon={
+                        <Flag
+                          className={cn('h-3 w-3 shrink-0', meta.textClass)}
+                          strokeWidth={1.75}
+                        />
+                      }
+                      label={meta.label}
+                    />
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 2. 熟练度 */}
+            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
+              <legend className="sr-only">熟练度</legend>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">熟练度</span>
+                  {filter.mastery.mode === 'comparator' && (
+                    <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
+                      预设：{COMPARATOR_SYMBOL[filter.mastery.comparator]}
+                      {filter.mastery.level}分
+                    </span>
                   )}
-                >
-                  <Flag
-                    className={cn(
-                      'h-2.5 w-2.5 fill-current',
-                      active ? 'text-current' : meta.textClass,
-                    )}
-                  />
-                  {meta.shortLabel}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* 2. Mastery Comparator */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="w-14 shrink-0 text-[11px] font-medium text-muted-foreground">
-              熟练度
-            </span>
-            <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5">
-              {COMPARATOR_OPTIONS.map((opt) => {
-                const isSelectedComp = filter.mastery.comparator === opt.key;
-                const isActive = filter.mastery.mode === 'comparator' && isSelectedComp;
-                return (
+                </div>
+                <div className="flex items-center gap-2 text-[11px]">
                   <button
-                    key={opt.key}
                     type="button"
-                    data-testid={`export-granular-comp-${opt.key}`}
-                    aria-pressed={isActive}
-                    title={opt.title}
-                    onClick={() => selectComparator(opt.key)}
+                    onClick={() => applyQuickLevels(WEAK_LEVELS)}
                     className={cn(
-                      'rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
-                      isActive
-                        ? 'bg-primary text-primary-foreground font-semibold'
-                        : isSelectedComp
-                          ? 'bg-primary-soft/60 text-primary font-medium'
-                          : 'text-muted-foreground hover:text-foreground',
+                      'cursor-pointer transition-colors hover:text-foreground',
+                      isWeakQuickActive
+                        ? 'font-semibold text-foreground underline underline-offset-2'
+                        : 'text-muted-foreground',
                     )}
                   >
-                    {opt.symbol}
+                    薄弱 1–3
                   </button>
-                );
-              })}
-            </div>
-            <div className="inline-flex items-center gap-1">
-              {MASTERY_LEVELS.map((lv) => {
-                const active =
-                  filter.mastery.mode === 'comparator' && filter.mastery.level === lv.level;
-                return (
+                  <span aria-hidden="true" className="text-border-strong">
+                    ·
+                  </span>
                   <button
+                    type="button"
+                    onClick={() => applyQuickLevels(PROFICIENT_LEVELS)}
+                    className={cn(
+                      'cursor-pointer transition-colors hover:text-foreground',
+                      isProficientQuickActive
+                        ? 'font-semibold text-foreground underline underline-offset-2'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    熟练 4–5
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {MASTERY_LEVELS.map((lv) => (
+                  <FilterCheckbox
                     key={lv.level}
-                    type="button"
+                    size="xs"
                     data-testid={`export-granular-level-${lv.level}`}
-                    aria-pressed={active}
-                    onClick={() => toggleMasteryLevel(lv.level)}
-                    className={cn(
-                      'h-6 min-w-[1.6rem] rounded-md border px-1.5 font-mono text-[11px] transition-colors cursor-pointer tabular-nums',
-                      active
-                        ? 'border-primary bg-primary text-primary-foreground font-semibold'
-                        : 'border-border bg-surface text-foreground/85 hover:border-primary/40',
-                    )}
-                  >
-                    {lv.level}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              data-testid="export-granular-unassessed"
-              aria-pressed={
-                filter.mastery.mode === 'unassessed_only' ||
-                (filter.mastery.mode === 'comparator' && filter.mastery.includeUnassessed)
-              }
-              onClick={toggleUnassessed}
-              className={cn(
-                'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                filter.mastery.mode === 'unassessed_only' ||
-                  (filter.mastery.mode === 'comparator' && filter.mastery.includeUnassessed)
-                  ? 'border-primary bg-primary-soft text-primary font-medium'
-                  : 'border-border bg-surface text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {filter.mastery.mode === 'comparator' ? '+含未评' : '未评'}
-            </button>
-          </div>
+                    checked={currentSelectedLevels.includes(lv.level)}
+                    onChange={() => toggleMasteryLevel(lv.level)}
+                    icon={
+                      <span
+                        aria-hidden="true"
+                        className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
+                      />
+                    }
+                    label={`${lv.level}分 ${lv.label}`}
+                  />
+                ))}
+                <FilterCheckbox
+                  size="xs"
+                  data-testid="export-granular-unassessed"
+                  checked={isUnassessedChecked}
+                  onChange={toggleUnassessed}
+                  label="未评估"
+                />
+              </div>
+            </fieldset>
 
-          {/* 3. Priority & Study Signals */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="w-14 shrink-0 text-[11px] font-medium text-muted-foreground">
+            {/* 3. 重要度 */}
+            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0">
+              <legend className="sr-only">重要度</legend>
+              <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
                 重要度
-              </span>
-              {PRIORITY_OPTIONS.map((p) => {
-                const active = filter.priorities.includes(p.key);
-                return (
-                  <button
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {PRIORITY_OPTIONS.map((p) => (
+                  <FilterCheckbox
                     key={p.key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => togglePriority(p.key)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                      active
-                        ? 'border-primary bg-primary-soft text-primary font-medium'
-                        : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
-                    )}
-                  >
-                    <span className={cn('h-1.5 w-1.5 rounded-full', p.dotClass)} />
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
+                    size="xs"
+                    checked={filter.priorities.includes(p.key)}
+                    onChange={() => togglePriority(p.key)}
+                    icon={
+                      <span
+                        aria-hidden="true"
+                        className={cn('h-1.5 w-1.5 rounded-full', p.dotClass)}
+                      />
+                    }
+                    label={p.label}
+                  />
+                ))}
+              </div>
+            </fieldset>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-muted-foreground">学习信号</span>
-              {SIGNAL_OPTIONS.map((sig) => {
-                const active = filter.signals.includes(sig.key);
-                return (
-                  <button
+            {/* 4. 学习信号 */}
+            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0">
+              <legend className="sr-only">学习信号</legend>
+              <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
+                学习信号
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {SIGNAL_OPTIONS.map((sig) => (
+                  <FilterCheckbox
                     key={sig.key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleSignal(sig.key)}
-                    className={cn(
-                      'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                      active
-                        ? 'border-primary bg-primary-soft text-primary font-medium'
-                        : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
-                    )}
-                  >
-                    {sig.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                    size="xs"
+                    checked={filter.signals.includes(sig.key)}
+                    onChange={() => toggleSignal(sig.key)}
+                    label={sig.label}
+                  />
+                ))}
+              </div>
+            </fieldset>
 
-          {/* 4. Module Multi-Select */}
-          {modules.length > 0 && (
-            <div className="flex flex-wrap items-start gap-1.5">
-              <span className="w-14 shrink-0 pt-0.5 text-[11px] font-medium text-muted-foreground">
-                指定章节
-              </span>
-              <div className="flex flex-1 flex-wrap gap-1">
-                {modules.map((mod) => {
-                  const active = moduleIds.includes(mod.meta.id);
-                  return (
-                    <button
+            {/* 5. 指定章节 */}
+            {modules.length > 0 && (
+              <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
+                <legend className="sr-only">指定章节</legend>
+                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
+                  指定章节
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {modules.map((mod) => (
+                    <FilterCheckbox
                       key={mod.meta.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleModule(mod.meta.id)}
-                      className={cn(
-                        'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                        active
-                          ? 'border-primary bg-primary-soft text-primary font-medium'
-                          : 'border-border bg-surface text-foreground/80 hover:bg-surface-subtle',
-                      )}
-                    >
-                      {mod.meta.week ? `W${mod.meta.week} ` : ''}
-                      {mod.meta.title.zh}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                      size="xs"
+                      checked={moduleIds.includes(mod.meta.id)}
+                      onChange={() => toggleModule(mod.meta.id)}
+                      label={`${mod.meta.week ? `W${mod.meta.week} ` : ''}${mod.meta.title.zh}`}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+            )}
 
-          {/* 5. Collections Multi-Select */}
-          {collections.length > 0 && (
-            <div className="flex flex-wrap items-start gap-1.5">
-              <span className="w-14 shrink-0 pt-0.5 text-[11px] font-medium text-muted-foreground">
-                收藏夹
-              </span>
-              <div className="flex flex-1 flex-wrap gap-1">
-                {collections.map((col) => {
-                  const active = filter.collectionIds.includes(col.id);
-                  return (
-                    <button
+            {/* 6. 收藏夹 */}
+            {collections.length > 0 && (
+              <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
+                <legend className="sr-only">收藏夹</legend>
+                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
+                  收藏夹
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {collections.map((col) => (
+                    <FilterCheckbox
                       key={col.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleCollection(col.id)}
-                      className={cn(
-                        'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                        active
-                          ? 'border-primary bg-primary-soft text-primary font-medium'
-                          : 'border-border bg-surface text-foreground/80 hover:bg-surface-subtle',
-                      )}
-                    >
-                      {col.name} ({col.conceptIds.length})
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                      size="xs"
+                      checked={filter.collectionIds.includes(col.id)}
+                      onChange={() => toggleCollection(col.id)}
+                      label={col.name}
+                      count={col.conceptIds.length}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+            )}
+          </div>
         </div>
       )}
     </div>

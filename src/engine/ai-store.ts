@@ -62,7 +62,18 @@ export function buildHistoryWindow(
   contextDepth: AiContextDepth = 'standard',
 ): HistoryWindowResult {
   const budget = HISTORY_CHAR_BUDGETS[contextDepth] ?? HISTORY_CHAR_BUDGETS.standard;
-  const valid = messages.filter((m) => !m.error && m.content.trim().length > 0);
+  // Respect explicit "Clear Context" dividers: only messages after the latest divider enter LLM context
+  let lastDividerIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.kind === 'context_divider') {
+      lastDividerIdx = i;
+      break;
+    }
+  }
+  const afterDivider = lastDividerIdx >= 0 ? messages.slice(lastDividerIdx + 1) : messages;
+  const valid = afterDivider.filter(
+    (m) => m.kind !== 'context_divider' && !m.error && !m.errorInfo && m.content.trim().length > 0,
+  );
   if (valid.length === 0) {
     return { historyMessages: [], deliveredConceptIds: [], usedChars: 0 };
   }
@@ -200,6 +211,10 @@ export interface AiWorkspaceState {
   updateThread: (
     threadId: string,
     updater: (prev: AiThreadRecord) => AiThreadRecord,
+  ) => Promise<AiThreadRecord | null>;
+  replaceThreadMessages: (
+    threadId: string,
+    messages: AiMessageRecord[],
   ) => Promise<AiThreadRecord | null>;
   setThreadPinnedConcepts: (threadId: string, conceptIds: string[]) => Promise<void>;
   addPinnedConceptToThread: (threadId: string, conceptId: string) => Promise<void>;
@@ -616,6 +631,22 @@ export function useAiWorkspace(
     [persistThreadIfEnabled],
   );
 
+  const replaceThreadMessages = useCallback(
+    async (
+      threadId: string,
+      messages: AiMessageRecord[],
+    ): Promise<AiThreadRecord | null> => {
+      const cloned = messages.map((m) => ({ ...m }));
+      return updateThread(threadId, (prev) => ({
+        ...prev,
+        messages: cloned,
+        messageCount: cloned.length,
+        updatedAt: Date.now(),
+      }));
+    },
+    [updateThread],
+  );
+
   const setThreadPinnedConcepts = useCallback(
     async (threadId: string, conceptIds: string[]) => {
       const cleaned = Array.from(
@@ -922,6 +953,7 @@ export function useAiWorkspace(
     createThread,
     forkOrCreateThread,
     updateThread,
+    replaceThreadMessages,
     setThreadPinnedConcepts,
     addPinnedConceptToThread,
     removePinnedConceptFromThread,

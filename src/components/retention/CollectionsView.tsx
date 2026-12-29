@@ -4,6 +4,8 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
   FileCheck2,
@@ -84,6 +86,11 @@ export function CollectionsView() {
     conceptFilter,
     setConceptFilter,
     resetConceptFilter,
+    filterEnabled,
+    setFilterEnabled,
+    toggleFilterEnabled,
+    hasConfiguredFilters,
+    isConceptFilterActive,
     filterBarOpen,
     toggleFilterBar,
     activeFilterFacetCount,
@@ -231,8 +238,11 @@ export function CollectionsView() {
   }, [activeIds, getConceptFlag]);
 
   const visibleIds = useMemo(
-    () => activeIds.filter((cid) => evaluateConceptFilter(cid, scopedFilter, courseFilterEnv)),
-    [activeIds, scopedFilter, courseFilterEnv],
+    () =>
+      !filterEnabled
+        ? activeIds
+        : activeIds.filter((cid) => evaluateConceptFilter(cid, scopedFilter, courseFilterEnv)),
+    [activeIds, filterEnabled, scopedFilter, courseFilterEnv],
   );
 
   const visibleIdSet = useMemo(() => new Set(visibleIds), [visibleIds]);
@@ -269,6 +279,7 @@ export function CollectionsView() {
     setSelectedId(ALL_FLAGGED_VIEW_ID);
     setEditingId(null);
     setConfirmDeleteId(null);
+    setFilterEnabled(true);
     setConceptFilter((prev) => {
       const alreadySingle =
         prev.flagMode === 'colors' &&
@@ -380,7 +391,7 @@ export function CollectionsView() {
 
         <Button
           size="sm"
-          variant={createOpen ? 'outline' : 'default'}
+          variant="outline"
           data-testid="collections-new-btn"
           onClick={() => setCreateOpen((v) => !v)}
         >
@@ -478,7 +489,7 @@ export function CollectionsView() {
                 : 'border-border bg-surface-subtle/70 text-foreground/85 hover:border-primary/40',
             )}
           >
-            <Bookmark className={cn('h-3.5 w-3.5', isVirtualCollected && 'fill-current')} />
+            <Bookmark className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>全部已收藏</span>
             <span className="font-mono text-[11px] opacity-80">
               ({collectedConceptIds.length})
@@ -497,7 +508,7 @@ export function CollectionsView() {
                 : 'border-border bg-surface-subtle/70 text-foreground/85 hover:border-sem-warn/50',
             )}
           >
-            <Flag className={cn('h-3.5 w-3.5', isVirtualFlagged && 'fill-current')} />
+            <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>全部已标旗</span>
             <span className="font-mono text-[11px] opacity-80">
               ({flaggedConceptIds.length})
@@ -560,7 +571,7 @@ export function CollectionsView() {
                     isSelected ? meta.activePillClass : meta.badgeClass,
                   )}
                 >
-                  <Flag className="h-2.5 w-2.5 fill-current" />
+                  <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                   <span>{meta.label}</span>
                   <span className="font-mono">{flaggedCountByColor[color]}</span>
                 </button>
@@ -640,10 +651,10 @@ export function CollectionsView() {
                   />
                 )}
                 {isVirtualFlagged && (
-                  <Flag className="h-4 w-4 shrink-0 text-sem-warn fill-current" />
+                  <Flag className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
                 )}
                 {isVirtualCollected && (
-                  <Bookmark className="h-4 w-4 shrink-0 text-primary fill-current" />
+                  <Bookmark className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
                 )}
                 <h2 className="text-base font-semibold text-foreground">{activeGroupName}</h2>
                 <Badge variant="neutral" className="font-mono tabular-nums">
@@ -705,12 +716,12 @@ export function CollectionsView() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
-              variant="soft"
+              variant="outline"
               data-testid="collection-launch-fsrs"
               disabled={matchingFsrsCards.length === 0}
               onClick={() => launchScopedFsrs()}
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
               仅抽本组 FSRS 记忆卡 ({matchingFsrsCards.length} 张)
             </Button>
             <Button
@@ -720,32 +731,94 @@ export function CollectionsView() {
               disabled={matchingExamQuestions.length === 0 || activeCourse.exams.length === 0}
               onClick={() => launchScopedExam()}
             >
-              <FileCheck2 className="h-3.5 w-3.5" />
+              <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} />
               按本组考点组卷刷题 ({matchingExamQuestions.length} 题)
             </Button>
           </div>
         </div>
 
-        {/* Sub-bar: Filter Trigger + Color Breakdown in Group + Cloze Quick Switch */}
+        {/* Sub-bar: Segmented Filter Control + Color Breakdown in Group + Cloze Quick Switch */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="xs"
-              variant={filterBarOpen || activeFilterFacetCount > 0 ? 'soft' : 'outline'}
-              onClick={toggleFilterBar}
-              className="h-7 px-2.5 text-[11px]"
-            >
-              <Filter className="h-3 w-3" />
-              组合筛选
-              {activeFilterFacetCount > 0 && (
-                <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] text-primary-foreground">
-                  {activeFilterFacetCount}
-                </span>
+            <div className="inline-flex h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
+              <button
+                type="button"
+                data-testid="collections-filter-toggle"
+                aria-expanded={filterBarOpen}
+                onClick={toggleFilterBar}
+                title="点击展开或收起组合筛选设置面板（快捷键 \）"
+                className={cn(
+                  'inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
+                  filterBarOpen
+                    ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
+                    : isConceptFilterActive
+                      ? 'bg-surface font-medium text-foreground shadow-xs'
+                      : 'text-foreground/85 hover:bg-surface hover:text-foreground',
+                )}
+              >
+                <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>筛选</span>
+                {activeFilterFacetCount > 0 && (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
+                      filterEnabled
+                        ? 'bg-foreground text-background'
+                        : 'bg-muted text-muted-foreground',
+                    )}
+                  >
+                    {activeFilterFacetCount}
+                  </span>
+                )}
+                {filterBarOpen ? (
+                  <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                )}
+              </button>
+
+              {hasConfiguredFilters && (
+                <>
+                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+                  <button
+                    type="button"
+                    data-testid="collections-filter-enable-toggle"
+                    aria-pressed={filterEnabled}
+                    title={
+                      filterEnabled
+                        ? '当前筛选已启用，点击暂停（保留已选条件）'
+                        : '当前筛选已暂停，点击重新启用'
+                    }
+                    onClick={toggleFilterEnabled}
+                    className={cn(
+                      'inline-flex h-full items-center gap-1 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
+                      filterEnabled
+                        ? 'text-foreground hover:bg-surface font-medium'
+                        : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'h-1.5 w-1.5 shrink-0 rounded-full',
+                        filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
+                      )}
+                    />
+                    <span>{filterEnabled ? '已启用' : '已暂停'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="collections-filter-reset"
+                    onClick={resetConceptFilter}
+                    title="清空全部筛选条件"
+                    aria-label="清空全部筛选条件"
+                    className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                  >
+                    <X className="h-3 w-3" strokeWidth={1.75} />
+                  </button>
+                </>
               )}
-              <kbd className="rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
-                \
-              </kbd>
-            </Button>
+            </div>
 
             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
               显示 {visibleIds.length} / {activeIds.length}
@@ -761,7 +834,7 @@ export function CollectionsView() {
                     meta.badgeClass,
                   )}
                 >
-                  <Flag className="h-2.5 w-2.5 fill-current" />
+                  <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                   {meta.shortLabel} {groupFlagCounts[color]}
                 </span>
               );
@@ -775,11 +848,15 @@ export function CollectionsView() {
               className={cn(
                 'inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors cursor-pointer',
                 clozeEnabled
-                  ? 'bg-primary text-primary-foreground font-medium'
+                  ? 'bg-surface text-foreground font-medium shadow-xs ring-1 ring-border-strong'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {clozeEnabled ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {clozeEnabled ? (
+                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+              ) : (
+                <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+              )}
               全部挖空
             </button>
             {clozeEnabled && (
@@ -879,7 +956,7 @@ export function CollectionsView() {
                           itemFlagMeta.badgeClass,
                         )}
                       >
-                        <Flag className="h-2.5 w-2.5 fill-current" />
+                        <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                         {itemFlagMeta.label}
                       </span>
                     )}

@@ -141,6 +141,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     conceptFilter,
     setConceptFilter,
     resetConceptFilter,
+    filterEnabled,
+    setFilterEnabled,
+    toggleFilterEnabled,
+    hasConfiguredFilters,
     isConceptFilterActive,
     activeFilterFacetCount,
     filterBarOpen,
@@ -222,9 +226,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   const isWeakFilterActive =
-    conceptFilter.mastery.mode === 'comparator' &&
-    conceptFilter.mastery.comparator === 'lte' &&
-    conceptFilter.mastery.level === 3;
+    filterEnabled &&
+    ((conceptFilter.mastery.mode === 'comparator' &&
+      conceptFilter.mastery.comparator === 'lte' &&
+      conceptFilter.mastery.level === 3) ||
+      (conceptFilter.mastery.mode === 'levels' &&
+        !conceptFilter.mastery.includeUnassessed &&
+        (conceptFilter.mastery.selectedLevels?.length ?? 0) === 3 &&
+        conceptFilter.mastery.selectedLevels?.[0] === 1 &&
+        conceptFilter.mastery.selectedLevels?.[1] === 2 &&
+        conceptFilter.mastery.selectedLevels?.[2] === 3));
 
   useEffect(() => {
     flagJumpIdxRef.current = -1;
@@ -860,9 +871,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {clozeEnabled && (
                     <span className="rounded bg-primary-soft px-1 text-[9px] text-primary">挖空</span>
                   )}
-                  {isConceptFilterActive && (
+                  {isConceptFilterActive ? (
                     <span className="rounded bg-sem-warn-soft px-1 text-[9px] text-sem-warn">已筛</span>
-                  )}
+                  ) : hasConfiguredFilters ? (
+                    <span className="rounded bg-surface-subtle px-1 text-[9px] text-muted-foreground">
+                      筛选已暂停
+                    </span>
+                  ) : null}
                 </button>
               </div>
             )}
@@ -987,14 +1002,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       className={cn(
                         'inline-flex h-full min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[660px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
                         clozeEnabled
-                          ? 'bg-primary text-primary-foreground font-medium shadow-xs'
+                          ? 'bg-surface text-foreground font-medium shadow-xs ring-1 ring-border-strong'
                           : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
                       {clozeEnabled ? (
-                        <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                        <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                       ) : (
-                        <Eye className="h-3.5 w-3.5 shrink-0" />
+                        <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                       )}
                       <span className="hidden @[660px]:inline @[1120px]:hidden">挖空</span>
                       <span className="hidden @[1120px]:inline">全部挖空</span>
@@ -1021,44 +1036,88 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     )}
                   </div>
 
-                  {/* Compact Composable Filter Trigger Pill */}
+                  {/* Segmented Dual Control: Configure/Expand + Enable/Pause + Clear */}
                   <div className="inline-flex h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
                     <button
                       type="button"
                       data-testid="topbar-filter-toggle"
                       aria-expanded={filterBarOpen}
-                      aria-label="展开或收起多维组合筛选"
+                      aria-label="展开或收起多维组合筛选设置"
                       onClick={toggleFilterBar}
-                      title="展开/收起多维组合筛选面板（快捷键 \）"
+                      title="点击展开或收起多维组合筛选面板（快捷键 \）"
                       className={cn(
                         'inline-flex h-full min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[560px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
-                        filterBarOpen || isConceptFilterActive
-                          ? 'bg-primary-soft font-medium text-primary shadow-xs'
-                          : 'text-foreground/85 hover:bg-surface hover:text-foreground',
+                        filterBarOpen
+                          ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
+                          : isConceptFilterActive
+                            ? 'bg-surface font-medium text-foreground shadow-xs'
+                            : 'text-foreground/85 hover:bg-surface hover:text-foreground',
                       )}
                     >
-                      <Filter className="h-3.5 w-3.5 @[560px]:h-3 @[560px]:w-3 shrink-0" />
+                      <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                       <span className="hidden @[560px]:inline">筛选</span>
                       {activeFilterFacetCount > 0 && (
-                        <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
+                            filterEnabled
+                              ? 'bg-foreground text-background'
+                              : 'bg-muted text-muted-foreground',
+                          )}
+                        >
                           {activeFilterFacetCount}
                         </span>
                       )}
-                      <kbd className="hidden @[920px]:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
-                        \
-                      </kbd>
+                      {filterBarOpen ? (
+                        <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                      ) : (
+                        <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                      )}
                     </button>
-                    {isConceptFilterActive && (
-                      <button
-                        type="button"
-                        data-testid="topbar-filter-reset"
-                        onClick={resetConceptFilter}
-                        title="一键清空全部筛选条件"
-                        aria-label="清空全部筛选条件"
-                        className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+
+                    {hasConfiguredFilters && (
+                      <>
+                        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+                        <button
+                          type="button"
+                          data-testid="topbar-filter-enable-toggle"
+                          aria-pressed={filterEnabled}
+                          aria-label={filterEnabled ? '暂停筛选（保留已选条件）' : '启用筛选'}
+                          title={
+                            filterEnabled
+                              ? '当前筛选已启用，点击暂停（保留已选条件）'
+                              : '当前筛选已暂停，点击重新启用'
+                          }
+                          onClick={toggleFilterEnabled}
+                          className={cn(
+                            'inline-flex h-full items-center gap-1 rounded-md px-1.5 whitespace-nowrap transition-colors cursor-pointer',
+                            filterEnabled
+                              ? 'text-foreground hover:bg-surface font-medium'
+                              : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                          )}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'h-1.5 w-1.5 shrink-0 rounded-full',
+                              filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
+                            )}
+                          />
+                          <span className="hidden @[700px]:inline text-[11px]">
+                            {filterEnabled ? '已启用' : '已暂停'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="topbar-filter-reset"
+                          onClick={resetConceptFilter}
+                          title="清空全部筛选条件"
+                          aria-label="清空全部筛选条件"
+                          className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                        >
+                          <X className="h-3 w-3" strokeWidth={1.75} />
+                        </button>
+                      </>
                     )}
                   </div>
 
@@ -1094,7 +1153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               )}
 
-              {/* Compact Filter Pill on Collections & Graph views too */}
+              {/* Segmented Dual Control on Collections & Graph views too */}
               {(route.view === 'collections' || route.view === 'graph') && (
                 <div className="inline-flex h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
                   <button
@@ -1102,36 +1161,79 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     data-testid="topbar-filter-toggle"
                     aria-expanded={filterBarOpen}
                     onClick={toggleFilterBar}
-                    title="展开/收起多维组合筛选面板（快捷键 \）"
+                    title="点击展开或收起多维组合筛选面板（快捷键 \）"
                     className={cn(
                       'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
-                      filterBarOpen || isConceptFilterActive
-                        ? 'bg-primary-soft font-medium text-primary shadow-xs'
-                        : 'text-foreground/85 hover:bg-surface hover:text-foreground',
+                      filterBarOpen
+                        ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
+                        : isConceptFilterActive
+                          ? 'bg-surface font-medium text-foreground shadow-xs'
+                          : 'text-foreground/85 hover:bg-surface hover:text-foreground',
                     )}
                   >
-                    <Filter className="h-3 w-3 shrink-0" />
+                    <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span>筛选</span>
                     {activeFilterFacetCount > 0 && (
-                      <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
+                      <span
+                        className={cn(
+                          'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
+                          filterEnabled
+                            ? 'bg-foreground text-background'
+                            : 'bg-muted text-muted-foreground',
+                        )}
+                      >
                         {activeFilterFacetCount}
                       </span>
                     )}
-                    <kbd className="hidden @[560px]:inline rounded border border-border bg-surface px-1 font-mono text-[10px] text-muted-foreground">
-                      \
-                    </kbd>
+                    {filterBarOpen ? (
+                      <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                    ) : (
+                      <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                    )}
                   </button>
-                  {isConceptFilterActive && (
-                    <button
-                      type="button"
-                      data-testid="topbar-filter-reset"
-                      onClick={resetConceptFilter}
-                      title="一键清空全部筛选条件"
-                      aria-label="清空全部筛选条件"
-                      className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
+                  {hasConfiguredFilters && (
+                    <>
+                      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+                      <button
+                        type="button"
+                        data-testid="topbar-filter-enable-toggle"
+                        aria-pressed={filterEnabled}
+                        aria-label={filterEnabled ? '暂停筛选（保留已选条件）' : '启用筛选'}
+                        title={
+                          filterEnabled
+                            ? '当前筛选已启用，点击暂停（保留已选条件）'
+                            : '当前筛选已暂停，点击重新启用'
+                        }
+                        onClick={toggleFilterEnabled}
+                        className={cn(
+                          'inline-flex h-full items-center gap-1 rounded-md px-1.5 whitespace-nowrap transition-colors cursor-pointer',
+                          filterEnabled
+                            ? 'text-foreground hover:bg-surface font-medium'
+                            : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'h-1.5 w-1.5 shrink-0 rounded-full',
+                            filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
+                          )}
+                        />
+                        <span className="text-[11px]">
+                          {filterEnabled ? '已启用' : '已暂停'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="topbar-filter-reset"
+                        onClick={resetConceptFilter}
+                        title="清空全部筛选条件"
+                        aria-label="清空全部筛选条件"
+                        className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.75} />
+                      </button>
+                    </>
                   )}
                 </div>
               )}
@@ -1323,9 +1425,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="no-print mx-auto mb-5 flex max-w-[920px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/30 bg-primary-soft/45 px-3.5 py-2.5 text-xs text-foreground shadow-xs"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <FolderOpen className="h-4 w-4 shrink-0 text-primary" />
+                    <FolderOpen className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
                     <span className="leading-relaxed">
-                      📁 检测到您上次挂载的本地学习文件「
+                      检测到您上次挂载的本地学习文件「
                       <strong className="font-semibold">
                         {localMountStatus.fileName ?? '本地学习文件'}
                       </strong>
@@ -1335,9 +1437,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <div className="flex shrink-0 items-center gap-1.5">
                     <Button
                       size="xs"
+                      variant="outline"
                       data-testid="local-mount-banner-reconnect-btn"
                       disabled={reconnectingLocal}
                       onClick={() => void handleReconnectFromBanner()}
+                      className="border-primary/45 text-primary hover:bg-primary-soft/50"
                     >
                       {reconnectingLocal ? '正在恢复...' : '恢复读取并自动写回'}
                     </Button>
@@ -1390,24 +1494,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {moduleMasterySummary.weak > 0 && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      setFilterEnabled(true);
                       setConceptFilter((prev) =>
                         isWeakFilterActive
                           ? {
                               ...prev,
-                              mastery: { ...prev.mastery, mode: 'any', includeUnassessed: false },
+                              mastery: {
+                                ...prev.mastery,
+                                mode: 'any',
+                                selectedLevels: [],
+                                includeUnassessed: false,
+                              },
                             }
                           : {
                               ...prev,
                               mastery: {
-                                mode: 'comparator',
-                                comparator: 'lte',
-                                level: 3,
+                                ...prev.mastery,
+                                mode: 'levels',
+                                selectedLevels: [1, 2, 3],
                                 includeUnassessed: false,
                               },
                             },
-                      )
-                    }
+                      );
+                    }}
                     className="text-[11px] font-medium text-sem-core hover:underline cursor-pointer"
                   >
                     {isWeakFilterActive
@@ -1424,13 +1534,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <button
                         type="button"
                         data-testid="toc-flag-filter-toggle"
-                        onClick={() =>
+                        onClick={() => {
+                          setFilterEnabled(true);
                           setConceptFilter((prev) => ({
                             ...prev,
                             flagMode: prev.flagMode === 'any_flagged' ? 'any' : 'any_flagged',
                             flagColors: [],
-                          }))
-                        }
+                          }));
+                        }}
                         className={cn(
                           'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer tabular-nums',
                           conceptFilter.flagMode === 'any_flagged'
@@ -1443,7 +1554,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             : '点击仅显示本章已标旗知识点'
                         }
                       >
-                        <Flag className="h-2.5 w-2.5 shrink-0 fill-current" />
+                        <Flag className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                         已标旗 ({filteredModuleFlaggedIds.length}
                         {isConceptFilterActive &&
                         filteredModuleFlaggedIds.length !== moduleFlaggedIds.length
@@ -1490,7 +1601,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             type="button"
                             aria-pressed={active}
                             title={`按${meta.label}筛选 (${moduleFlagCountsByColor[color]})`}
-                            onClick={() =>
+                            onClick={() => {
+                              setFilterEnabled(true);
                               setConceptFilter((prev) => {
                                 const current = prev.flagMode === 'colors' ? prev.flagColors : [];
                                 const next = current.includes(color)
@@ -1501,14 +1613,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                   flagMode: next.length > 0 ? 'colors' : 'any',
                                   flagColors: next,
                                 };
-                              })
-                            }
+                              });
+                            }}
                             className={cn(
                               'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium transition-colors cursor-pointer tabular-nums',
                               active ? meta.activePillClass : meta.badgeClass,
                             )}
                           >
-                            <Flag className="h-2.5 w-2.5 fill-current" />
+                            <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                             <span>{meta.shortLabel}</span>
                             <span className="font-mono">{moduleFlagCountsByColor[color]}</span>
                           </button>
@@ -1565,7 +1677,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             aria-label={itemFlagMeta.label}
                             className={cn('mt-0.5 shrink-0', itemFlagMeta.textClass)}
                           >
-                            <Flag className="h-3 w-3 fill-current" />
+                            <Flag className="h-3 w-3" strokeWidth={1.75} />
                           </span>
                         )}
                       </a>
@@ -1592,7 +1704,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed bottom-5 right-5 z-50 rounded-lg border border-border-strong bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-lg"
+          className="no-print pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-border-strong bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-lg"
         >
           {toastMessage}
         </div>
@@ -1738,7 +1850,7 @@ function NavItem({
             title={`已标旗 ${flaggedCount} 个知识点`}
             className="inline-flex items-center gap-0.5 rounded-full border border-sem-warn/30 bg-sem-warn-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-sem-warn tabular-nums"
           >
-            <Flag className="h-2.5 w-2.5 fill-current" />
+            <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
             {flaggedCount}
           </span>
         )}

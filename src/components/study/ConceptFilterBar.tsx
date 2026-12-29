@@ -26,6 +26,7 @@ import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import { MASTERY_LEVELS } from '@/lib/mastery';
 import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Button } from '@/components/ui/button';
+import { FilterCheckbox, LinearSwitch } from '@/components/ui/filter-checkbox';
 import { cn } from '@/lib/utils';
 
 export interface ConceptFilterBarProps {
@@ -37,12 +38,6 @@ export interface ConceptFilterBarProps {
   className?: string;
 }
 
-const COMPARATOR_OPTIONS: Array<{ key: RatingComparator; symbol: string; title: string }> = [
-  { key: 'gte', symbol: '≥', title: '大于等于' },
-  { key: 'lte', symbol: '≤', title: '小于等于' },
-  { key: 'eq', symbol: '=', title: '等于' },
-];
-
 const PRIORITY_OPTIONS: Array<{ key: Priority; label: string; dotClass: string }> = [
   { key: 'core', label: '核心', dotClass: 'bg-sem-core' },
   { key: 'important', label: '重要', dotClass: 'bg-sem-warn' },
@@ -52,7 +47,7 @@ const PRIORITY_OPTIONS: Array<{ key: Priority; label: string; dotClass: string }
 const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: string }> = [
   { key: 'has_note', label: '有批注' },
   { key: 'has_wrong', label: '有错题' },
-  { key: 'fsrs_due', label: '待复习FSRS' },
+  { key: 'fsrs_due', label: '待复习 FSRS' },
 ];
 
 const COMPARATOR_SYMBOL: Record<RatingComparator, string> = {
@@ -60,6 +55,27 @@ const COMPARATOR_SYMBOL: Record<RatingComparator, string> = {
   lte: '≤',
   eq: '=',
 };
+
+const ALL_MASTERY_NUMS: readonly MasteryLevel[] = [1, 2, 3, 4, 5];
+const WEAK_LEVELS: readonly MasteryLevel[] = [1, 2, 3];
+const PROFICIENT_LEVELS: readonly MasteryLevel[] = [4, 5];
+
+function comparatorToLevels(
+  comparator: RatingComparator,
+  level: MasteryLevel,
+): MasteryLevel[] {
+  if (comparator === 'gte') return ALL_MASTERY_NUMS.filter((n) => n >= level);
+  if (comparator === 'lte') return ALL_MASTERY_NUMS.filter((n) => n <= level);
+  return [level];
+}
+
+function sameLevels(a: readonly MasteryLevel[], b: readonly MasteryLevel[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export function ConceptFilterBar({
   scope,
@@ -69,17 +85,13 @@ export function ConceptFilterBar({
   onLaunchAiReview,
   className,
 }: ConceptFilterBarProps) {
-  const {
-    activeCourse,
-    collections,
-    fsrsCards,
-    navigate,
-    openAiTutor,
-  } = useStudy();
+  const { activeCourse, collections, fsrsCards, navigate, openAiTutor } = useStudy();
   const {
     conceptFilter,
     setConceptFilter,
     resetConceptFilter,
+    filterEnabled,
+    setFilterEnabled,
     filterBarOpen,
     setFilterBarOpen,
     filterPresets,
@@ -111,7 +123,15 @@ export function ConceptFilterBar({
     ) {
       count++;
     }
-    if (effectiveFilter.mastery.mode !== 'any') count++;
+    if (
+      effectiveFilter.mastery.mode === 'comparator' ||
+      effectiveFilter.mastery.mode === 'unassessed_only' ||
+      (effectiveFilter.mastery.mode === 'levels' &&
+        ((effectiveFilter.mastery.selectedLevels?.length ?? 0) > 0 ||
+          effectiveFilter.mastery.includeUnassessed))
+    ) {
+      count++;
+    }
     if (effectiveFilter.priorities.length > 0) count++;
     if (scope !== 'collection' && effectiveFilter.collectionIds.length > 0) count++;
     if (effectiveFilter.signals.length > 0) count++;
@@ -119,7 +139,7 @@ export function ConceptFilterBar({
     return count;
   }, [effectiveFilter, scope]);
 
-  const isEffectiveActive = effectiveActiveCount > 0;
+  const hasConfiguredScopedFilters = effectiveActiveCount > 0;
 
   const facetCounts = useMemo(
     () => computeFacetCounts(conceptIds, effectiveFilter, courseFilterEnv),
@@ -127,14 +147,20 @@ export function ConceptFilterBar({
   );
 
   const matchedIds = useMemo(
-    () => conceptIds.filter((cid) => evaluateConceptFilter(cid, effectiveFilter, courseFilterEnv)),
+    () =>
+      conceptIds.filter((cid) =>
+        evaluateConceptFilter(cid, effectiveFilter, courseFilterEnv),
+      ),
     [conceptIds, effectiveFilter, courseFilterEnv],
   );
 
   const matchedIdSet = useMemo(() => new Set(matchedIds), [matchedIds]);
 
   const matchedFsrsCount = useMemo(
-    () => fsrsCards.filter((card) => Boolean(card.conceptId && matchedIdSet.has(card.conceptId))).length,
+    () =>
+      fsrsCards.filter((card) =>
+        Boolean(card.conceptId && matchedIdSet.has(card.conceptId)),
+      ).length,
     [fsrsCards, matchedIdSet],
   );
 
@@ -197,9 +223,19 @@ export function ConceptFilterBar({
     });
   };
 
+  // Helper ensuring any filter edit while paused immediately re-enables filtering
+  const updateFilterAndEnable = (
+    updater: (prev: ConceptFilterState) => ConceptFilterState,
+  ) => {
+    if (!filterEnabled) {
+      setFilterEnabled(true);
+    }
+    setConceptFilter(updater);
+  };
+
   // Facet mutators
   const toggleFlagModeSpecial = (mode: 'any_flagged' | 'unflagged') => {
-    setConceptFilter((prev) => ({
+    updateFilterAndEnable((prev) => ({
       ...prev,
       flagMode: prev.flagMode === mode ? 'any' : mode,
       flagColors: [],
@@ -207,7 +243,7 @@ export function ConceptFilterBar({
   };
 
   const toggleFlagColor = (color: FlagColor) => {
-    setConceptFilter((prev) => {
+    updateFilterAndEnable((prev) => {
       const currentColors = prev.flagMode === 'colors' ? prev.flagColors : [];
       const exists = currentColors.includes(color);
       const nextColors = exists
@@ -221,24 +257,93 @@ export function ConceptFilterBar({
     });
   };
 
-  const selectComparator = (comparator: RatingComparator) => {
-    setConceptFilter((prev) => ({
-      ...prev,
-      mastery: {
-        ...prev.mastery,
-        comparator,
-      },
-    }));
-  };
+  const currentSelectedLevels = useMemo<MasteryLevel[]>(() => {
+    if (effectiveFilter.mastery.mode === 'levels') {
+      return effectiveFilter.mastery.selectedLevels ?? [];
+    }
+    if (effectiveFilter.mastery.mode === 'comparator') {
+      return comparatorToLevels(
+        effectiveFilter.mastery.comparator,
+        effectiveFilter.mastery.level,
+      );
+    }
+    return [];
+  }, [effectiveFilter.mastery]);
+
+  const isUnassessedChecked =
+    effectiveFilter.mastery.mode === 'unassessed_only' ||
+    ((effectiveFilter.mastery.mode === 'levels' ||
+      effectiveFilter.mastery.mode === 'comparator') &&
+      effectiveFilter.mastery.includeUnassessed);
 
   const toggleMasteryLevel = (level: MasteryLevel) => {
-    setConceptFilter((prev) => {
-      if (prev.mastery.mode === 'comparator' && prev.mastery.level === level) {
+    updateFilterAndEnable((prev) => {
+      const baseLevels: MasteryLevel[] =
+        prev.mastery.mode === 'levels'
+          ? [...(prev.mastery.selectedLevels ?? [])]
+          : prev.mastery.mode === 'comparator'
+            ? comparatorToLevels(prev.mastery.comparator, prev.mastery.level)
+            : [];
+
+      const exists = baseLevels.includes(level);
+      const nextLevels = (
+        exists ? baseLevels.filter((n) => n !== level) : [...baseLevels, level]
+      ).sort((a, b) => a - b);
+
+      const keepUnassessed =
+        prev.mastery.mode === 'unassessed_only'
+          ? true
+          : prev.mastery.mode === 'levels' || prev.mastery.mode === 'comparator'
+            ? prev.mastery.includeUnassessed
+            : false;
+
+      if (nextLevels.length === 0 && !keepUnassessed) {
         return {
           ...prev,
           mastery: {
             ...prev.mastery,
             mode: 'any',
+            selectedLevels: [],
+            includeUnassessed: false,
+          },
+        };
+      }
+      if (nextLevels.length === 0 && keepUnassessed) {
+        return {
+          ...prev,
+          mastery: {
+            ...prev.mastery,
+            mode: 'unassessed_only',
+            selectedLevels: [],
+            includeUnassessed: true,
+          },
+        };
+      }
+      return {
+        ...prev,
+        mastery: {
+          ...prev.mastery,
+          mode: 'levels',
+          selectedLevels: nextLevels,
+          includeUnassessed: keepUnassessed,
+        },
+      };
+    });
+  };
+
+  const applyQuickMasteryLevels = (targetLevels: readonly MasteryLevel[]) => {
+    updateFilterAndEnable((prev) => {
+      const activeExact =
+        prev.mastery.mode === 'levels' &&
+        !prev.mastery.includeUnassessed &&
+        sameLevels(prev.mastery.selectedLevels ?? [], targetLevels);
+      if (activeExact) {
+        return {
+          ...prev,
+          mastery: {
+            ...prev.mastery,
+            mode: 'any',
+            selectedLevels: [],
             includeUnassessed: false,
           },
         };
@@ -247,21 +352,48 @@ export function ConceptFilterBar({
         ...prev,
         mastery: {
           ...prev.mastery,
-          mode: 'comparator',
-          level,
-          includeUnassessed:
-            prev.mastery.mode === 'comparator' ? prev.mastery.includeUnassessed : false,
+          mode: 'levels',
+          selectedLevels: [...targetLevels],
+          includeUnassessed: false,
         },
       };
     });
   };
 
   const toggleUnassessed = () => {
-    setConceptFilter((prev) => {
+    updateFilterAndEnable((prev) => {
       if (prev.mastery.mode === 'unassessed_only') {
         return {
           ...prev,
-          mastery: { ...prev.mastery, mode: 'any', includeUnassessed: false },
+          mastery: {
+            ...prev.mastery,
+            mode: 'any',
+            selectedLevels: [],
+            includeUnassessed: false,
+          },
+        };
+      }
+      if (prev.mastery.mode === 'levels') {
+        const nextInc = !prev.mastery.includeUnassessed;
+        const levels = prev.mastery.selectedLevels ?? [];
+        if (levels.length === 0 && !nextInc) {
+          return {
+            ...prev,
+            mastery: {
+              ...prev.mastery,
+              mode: 'any',
+              selectedLevels: [],
+              includeUnassessed: false,
+            },
+          };
+        }
+        return {
+          ...prev,
+          mastery: {
+            ...prev.mastery,
+            mode: levels.length === 0 ? 'unassessed_only' : 'levels',
+            includeUnassessed: nextInc,
+          },
         };
       }
       if (prev.mastery.mode === 'comparator') {
@@ -275,13 +407,18 @@ export function ConceptFilterBar({
       }
       return {
         ...prev,
-        mastery: { ...prev.mastery, mode: 'unassessed_only', includeUnassessed: true },
+        mastery: {
+          ...prev.mastery,
+          mode: 'unassessed_only',
+          selectedLevels: [],
+          includeUnassessed: true,
+        },
       };
     });
   };
 
   const togglePriority = (priority: Priority) => {
-    setConceptFilter((prev) => ({
+    updateFilterAndEnable((prev) => ({
       ...prev,
       priorities: prev.priorities.includes(priority)
         ? prev.priorities.filter((p) => p !== priority)
@@ -290,7 +427,7 @@ export function ConceptFilterBar({
   };
 
   const toggleCollection = (colId: string) => {
-    setConceptFilter((prev) => ({
+    updateFilterAndEnable((prev) => ({
       ...prev,
       collectionIds: prev.collectionIds.includes(colId)
         ? prev.collectionIds.filter((id) => id !== colId)
@@ -299,7 +436,7 @@ export function ConceptFilterBar({
   };
 
   const toggleSignal = (sig: StudySignalFilter) => {
-    setConceptFilter((prev) => ({
+    updateFilterAndEnable((prev) => ({
       ...prev,
       signals: prev.signals.includes(sig)
         ? prev.signals.filter((s) => s !== sig)
@@ -320,7 +457,7 @@ export function ConceptFilterBar({
     }
   };
 
-  // Build removable active predicate chips for Reading State
+  // Build removable active predicate chips for collapsed reading state
   const activeChips = useMemo(() => {
     const chips: Array<{
       id: string;
@@ -333,16 +470,21 @@ export function ConceptFilterBar({
       chips.push({
         id: 'flag-any',
         label: '全部已标旗',
-        toneClass: 'border-sem-warn/35 bg-sem-warn-soft/75 text-sem-warn',
-        onRemove: () => setConceptFilter((p) => ({ ...p, flagMode: 'any', flagColors: [] })),
+        toneClass: 'border-sem-warn/35 bg-sem-warn-soft/55 text-sem-warn',
+        onRemove: () =>
+          setConceptFilter((p) => ({ ...p, flagMode: 'any', flagColors: [] })),
       });
     } else if (effectiveFilter.flagMode === 'unflagged') {
       chips.push({
         id: 'flag-none',
         label: '未标旗',
-        onRemove: () => setConceptFilter((p) => ({ ...p, flagMode: 'any', flagColors: [] })),
+        onRemove: () =>
+          setConceptFilter((p) => ({ ...p, flagMode: 'any', flagColors: [] })),
       });
-    } else if (effectiveFilter.flagMode === 'colors' && effectiveFilter.flagColors.length > 0) {
+    } else if (
+      effectiveFilter.flagMode === 'colors' &&
+      effectiveFilter.flagColors.length > 0
+    ) {
       const label =
         effectiveFilter.flagColors.length === 1
           ? FLAG_META[effectiveFilter.flagColors[0]].label
@@ -350,36 +492,70 @@ export function ConceptFilterBar({
       const toneClass =
         effectiveFilter.flagColors.length === 1
           ? FLAG_META[effectiveFilter.flagColors[0]].badgeClass
-          : 'border-primary/35 bg-primary-soft/65 text-primary';
+          : undefined;
       chips.push({
         id: 'flag-colors',
         label,
         toneClass,
-        onRemove: () => setConceptFilter((p) => ({ ...p, flagMode: 'any', flagColors: [] })),
+        onRemove: () =>
+          setConceptFilter((p) => ({ ...p, flagMode: 'any', flagColors: [] })),
       });
     }
 
     if (effectiveFilter.mastery.mode === 'unassessed_only') {
       chips.push({
         id: 'mastery-unassessed',
-        label: '仅未评',
+        label: '未评估',
         onRemove: () =>
           setConceptFilter((p) => ({
             ...p,
-            mastery: { ...p.mastery, mode: 'any', includeUnassessed: false },
+            mastery: {
+              ...p.mastery,
+              mode: 'any',
+              selectedLevels: [],
+              includeUnassessed: false,
+            },
           })),
       });
+    } else if (effectiveFilter.mastery.mode === 'levels') {
+      const levels = effectiveFilter.mastery.selectedLevels ?? [];
+      if (levels.length > 0 || effectiveFilter.mastery.includeUnassessed) {
+        const levelPart = levels.length > 0 ? `${levels.join('/')}分` : '';
+        const unassessedPart = effectiveFilter.mastery.includeUnassessed
+          ? levelPart
+            ? '+未评'
+            : '未评估'
+          : '';
+        chips.push({
+          id: 'mastery-levels',
+          label: `熟练度 ${levelPart}${unassessedPart}`,
+          onRemove: () =>
+            setConceptFilter((p) => ({
+              ...p,
+              mastery: {
+                ...p.mastery,
+                mode: 'any',
+                selectedLevels: [],
+                includeUnassessed: false,
+              },
+            })),
+        });
+      }
     } else if (effectiveFilter.mastery.mode === 'comparator') {
       const sym = COMPARATOR_SYMBOL[effectiveFilter.mastery.comparator];
       const suffix = effectiveFilter.mastery.includeUnassessed ? '+未评' : '';
       chips.push({
         id: 'mastery-comp',
-        label: `${sym}${effectiveFilter.mastery.level}分${suffix}`,
-        toneClass: 'border-primary/35 bg-primary-soft/65 text-primary',
+        label: `熟练度 ${sym}${effectiveFilter.mastery.level}分${suffix}`,
         onRemove: () =>
           setConceptFilter((p) => ({
             ...p,
-            mastery: { ...p.mastery, mode: 'any', includeUnassessed: false },
+            mastery: {
+              ...p.mastery,
+              mode: 'any',
+              selectedLevels: [],
+              includeUnassessed: false,
+            },
           })),
       });
     }
@@ -391,7 +567,6 @@ export function ConceptFilterBar({
       chips.push({
         id: 'priorities',
         label: labels.join('/'),
-        toneClass: 'border-sem-core/30 bg-sem-core-soft/60 text-sem-core',
         onRemove: () => setConceptFilter((p) => ({ ...p, priorities: [] })),
       });
     }
@@ -409,7 +584,6 @@ export function ConceptFilterBar({
       chips.push({
         id: 'collections',
         label: `${modePrefix}${names.slice(0, 2).join('/')}${names.length > 2 ? ` 等${names.length}个` : ''}`,
-        toneClass: 'border-primary/30 bg-primary-soft/55 text-primary',
         onRemove: () => setConceptFilter((p) => ({ ...p, collectionIds: [] })),
       });
     }
@@ -439,9 +613,18 @@ export function ConceptFilterBar({
     return chips;
   }, [collections, effectiveFilter, scope, setConceptFilter]);
 
+  const isWeakQuickActive =
+    effectiveFilter.mastery.mode === 'levels' &&
+    !effectiveFilter.mastery.includeUnassessed &&
+    sameLevels(effectiveFilter.mastery.selectedLevels ?? [], WEAK_LEVELS);
+  const isProficientQuickActive =
+    effectiveFilter.mastery.mode === 'levels' &&
+    !effectiveFilter.mastery.includeUnassessed &&
+    sameLevels(effectiveFilter.mastery.selectedLevels ?? [], PROFICIENT_LEVELS);
+
   // Reading State (collapsed)
   if (!filterBarOpen) {
-    if (!isEffectiveActive) {
+    if (!hasConfiguredScopedFilters) {
       return null;
     }
 
@@ -449,43 +632,88 @@ export function ConceptFilterBar({
       <div
         data-testid="concept-filter-active-strip"
         className={cn(
-          'no-print mt-3 flex min-h-8 flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-surface px-3 py-1.5 text-xs shadow-xs',
+          'no-print mt-3 flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs shadow-xs transition-colors',
+          filterEnabled
+            ? 'border-border-strong/75 bg-surface'
+            : 'border-border bg-surface-subtle/60',
           className,
         )}
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <Filter className="h-3.5 w-3.5 shrink-0 text-primary" />
-          {activeChips.map((chip) => (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <LinearSwitch
+              checked={filterEnabled}
+              onCheckedChange={setFilterEnabled}
+              size="xs"
+              data-testid="filter-enable-switch"
+              aria-label={filterEnabled ? '暂停筛选' : '启用筛选'}
+              title={
+                filterEnabled
+                  ? '点击暂停筛选（保留已选规则）'
+                  : '点击重新启用已配置的筛选规则'
+              }
+            />
             <span
-              key={chip.id}
               className={cn(
-                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium',
-                chip.toneClass ?? 'border-border bg-surface-subtle text-foreground',
+                'text-[11px] font-medium whitespace-nowrap',
+                filterEnabled ? 'text-foreground' : 'text-muted-foreground',
               )}
             >
-              <span>{chip.label}</span>
-              <button
-                type="button"
-                onClick={chip.onRemove}
-                aria-label={`移除筛选条件 ${chip.label}`}
-                className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer"
-              >
-                <X className="h-2.5 w-2.5" />
-              </button>
+              {filterEnabled ? '启用筛选' : '筛选已暂停'}
             </span>
-          ))}
+          </div>
+
+          <span aria-hidden="true" className="h-3.5 w-px bg-border" />
+
+          <div
+            className={cn(
+              'flex flex-wrap items-center gap-1.5 transition-opacity',
+              !filterEnabled && 'opacity-60',
+            )}
+          >
+            {activeChips.map((chip) => (
+              <span
+                key={chip.id}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                  chip.toneClass ?? 'border-border bg-surface-subtle text-foreground',
+                )}
+              >
+                <span>{chip.label}</span>
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  aria-label={`移除筛选条件 ${chip.label}`}
+                  className="inline-flex h-3.5 w-3.5 items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" strokeWidth={1.75} />
+                </button>
+              </span>
+            ))}
+          </div>
+
           <span
             data-testid="concept-filter-hit-count"
-            className="ml-0.5 font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap"
+            className="font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap"
           >
-            命中 <strong className="text-foreground">{facetCounts.matched}</strong> / {facetCounts.total}
+            {filterEnabled ? (
+              <>
+                命中 <strong className="text-foreground">{facetCounts.matched}</strong> /{' '}
+                {facetCounts.total}
+              </>
+            ) : (
+              <>
+                已暂停（命中 <strong className="text-foreground">{facetCounts.matched}</strong> /{' '}
+                {facetCounts.total}）
+              </>
+            )}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <Button
             size="xs"
-            variant="soft"
+            variant="outline"
             data-testid="filter-handoff-fsrs"
             disabled={matchedIds.length === 0 || matchedFsrsCount === 0}
             title={
@@ -496,7 +724,7 @@ export function ConceptFilterBar({
             onClick={handleLaunchFsrs}
             className="h-6 px-2 text-[11px]"
           >
-            <Sparkles className="h-3 w-3" />
+            <Sparkles className="h-3 w-3" strokeWidth={1.75} />
             FSRS 抽背
           </Button>
           <Button
@@ -512,7 +740,7 @@ export function ConceptFilterBar({
             onClick={handleLaunchExam}
             className="h-6 px-2 text-[11px]"
           >
-            <FileCheck2 className="h-3 w-3" />
+            <FileCheck2 className="h-3 w-3" strokeWidth={1.75} />
             专项组卷
           </Button>
           <Button
@@ -526,20 +754,21 @@ export function ConceptFilterBar({
                 : `向 AI 助教发起 ${matchedIds.length} 个知识点的集中复盘`
             }
             onClick={handleLaunchAiReview}
-            className="h-6 px-2 text-[11px] text-primary hover:border-primary/40"
+            className="h-6 px-2 text-[11px]"
           >
-            <Wand2 className="h-3 w-3" />
+            <Wand2 className="h-3 w-3" strokeWidth={1.75} />
             AI 集中复盘
           </Button>
           <span aria-hidden="true" className="h-3.5 w-px bg-border" />
           <Button
             size="xs"
-            variant="ghost"
+            variant="outline"
             data-testid="concept-filter-expand-btn"
             onClick={() => setFilterBarOpen(true)}
             className="h-6 px-2 text-[11px]"
           >
-            展开筛选
+            <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+            展开设置
           </Button>
           <Button
             size="xs"
@@ -557,7 +786,9 @@ export function ConceptFilterBar({
 
   // Editing State (expanded)
   const showHiddenUnassessedNotice =
-    effectiveFilter.mastery.mode === 'comparator' &&
+    (effectiveFilter.mastery.mode === 'comparator' ||
+      (effectiveFilter.mastery.mode === 'levels' &&
+        (effectiveFilter.mastery.selectedLevels?.length ?? 0) > 0)) &&
     !effectiveFilter.mastery.includeUnassessed &&
     facetCounts.hiddenUnassessedCount > 0;
 
@@ -570,33 +801,74 @@ export function ConceptFilterBar({
         className,
       )}
     >
-      {/* Top Header: Hit Counter + Presets + Handoffs + Collapse */}
+      {/* Top Header: Title + Enable/Pause Switch + Hit Counter + Presets + Keyword + Handoffs + Collapse */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Filter className="h-3.5 w-3.5 text-primary" />
+            <Filter className="h-3.5 w-3.5 text-foreground/80" strokeWidth={1.75} />
             组合筛选
           </span>
+
+          <div className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-subtle/70 px-2 py-0.5">
+            <LinearSwitch
+              checked={filterEnabled}
+              onCheckedChange={setFilterEnabled}
+              size="xs"
+              data-testid="filter-enable-switch"
+              aria-label={filterEnabled ? '暂停筛选' : '启用筛选'}
+              title={
+                filterEnabled
+                  ? '点击暂停筛选（保留下方已勾选条件）'
+                  : '点击启用下方已勾选的筛选条件'
+              }
+            />
+            <span
+              className={cn(
+                'text-[11px] font-medium whitespace-nowrap',
+                filterEnabled ? 'text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              {filterEnabled ? '启用筛选' : '已暂停'}
+            </span>
+          </div>
+
           <span
             data-testid="concept-filter-hit-count"
-            className="rounded-full border border-border bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums"
+            className="rounded-md border border-border bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap"
           >
-            命中 <strong className="text-foreground">{facetCounts.matched}</strong> / {facetCounts.total}
+            {filterEnabled ? (
+              <>
+                命中 <strong className="text-foreground">{facetCounts.matched}</strong> /{' '}
+                {facetCounts.total}
+              </>
+            ) : (
+              <>
+                已暂停（命中 <strong className="text-foreground">{facetCounts.matched}</strong> /{' '}
+                {facetCounts.total}）
+              </>
+            )}
           </span>
 
           {/* Presets Dropdown Toggle */}
           <div className="relative">
             <Button
               size="xs"
-              variant={presetMenuOpen ? 'soft' : 'outline'}
+              variant="outline"
               data-testid="filter-presets-toggle"
               aria-expanded={presetMenuOpen}
               onClick={() => setPresetMenuOpen((v) => !v)}
-              className="h-6 px-2 text-[11px]"
+              className={cn(
+                'h-6 px-2 text-[11px]',
+                presetMenuOpen && 'border-foreground/40 bg-surface-subtle font-medium',
+              )}
             >
               预设方案 ({filterPresets.length})
               <ChevronDown
-                className={cn('h-3 w-3 transition-transform', presetMenuOpen && 'rotate-180')}
+                className={cn(
+                  'h-3 w-3 transition-transform',
+                  presetMenuOpen && 'rotate-180',
+                )}
+                strokeWidth={1.75}
               />
             </Button>
 
@@ -613,7 +885,7 @@ export function ConceptFilterBar({
                     className="hover:text-foreground cursor-pointer"
                     aria-label="关闭预设面板"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                 </div>
 
@@ -645,7 +917,7 @@ export function ConceptFilterBar({
                           aria-label={`删除预设 ${preset.name}`}
                           className="shrink-0 rounded p-1 text-muted-foreground hover:bg-sem-core-soft hover:text-sem-core cursor-pointer"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3 w-3" strokeWidth={1.75} />
                         </button>
                       )}
                     </div>
@@ -667,20 +939,55 @@ export function ConceptFilterBar({
                   <Button
                     type="submit"
                     size="xs"
-                    variant="soft"
-                    disabled={!presetDraftName.trim() || !isEffectiveActive || savingPreset}
+                    variant="outline"
+                    disabled={
+                      !presetDraftName.trim() || !hasConfiguredScopedFilters || savingPreset
+                    }
                     title={
-                      !isEffectiveActive
-                        ? '请先选择至少一个筛选条件后再保存预设'
+                      !hasConfiguredScopedFilters
+                        ? '请先勾选至少一个筛选条件后再保存预设'
                         : '保存为自定义预设'
                     }
                     className="h-7 shrink-0 px-2"
                   >
-                    <Save className="h-3 w-3" />
+                    <Save className="h-3 w-3" strokeWidth={1.75} />
                     保存
                   </Button>
                 </form>
               </div>
+            )}
+          </div>
+
+          {/* Inline Page Keyword Filter */}
+          <div className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-2 h-3 w-3 text-muted-foreground"
+              strokeWidth={1.75}
+            />
+            <input
+              type="text"
+              data-testid="filter-keyword-input"
+              value={effectiveFilter.query}
+              onChange={(e) =>
+                updateFilterAndEnable((prev) => ({ ...prev, query: e.target.value }))
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="本页关键词（中/英/批注）..."
+              className="h-6 w-44 sm:w-48 rounded-md border border-border bg-background pl-6 pr-6 text-[11px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            />
+            {effectiveFilter.query && (
+              <button
+                type="button"
+                aria-label="清空本页关键词"
+                onClick={() => setConceptFilter((prev) => ({ ...prev, query: '' }))}
+                className="absolute right-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3 w-3" strokeWidth={1.75} />
+              </button>
             )}
           </div>
         </div>
@@ -689,7 +996,7 @@ export function ConceptFilterBar({
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="xs"
-            variant="soft"
+            variant="outline"
             data-testid="filter-handoff-fsrs"
             disabled={matchedIds.length === 0 || matchedFsrsCount === 0}
             title={
@@ -700,7 +1007,7 @@ export function ConceptFilterBar({
             onClick={handleLaunchFsrs}
             className="h-6 px-2 text-[11px]"
           >
-            <Sparkles className="h-3 w-3" />
+            <Sparkles className="h-3 w-3" strokeWidth={1.75} />
             FSRS 抽背 ({matchedFsrsCount})
           </Button>
           <Button
@@ -716,7 +1023,7 @@ export function ConceptFilterBar({
             onClick={handleLaunchExam}
             className="h-6 px-2 text-[11px]"
           >
-            <FileCheck2 className="h-3 w-3" />
+            <FileCheck2 className="h-3 w-3" strokeWidth={1.75} />
             专项组卷 ({matchedExamQuestions.length})
           </Button>
           <Button
@@ -730,13 +1037,13 @@ export function ConceptFilterBar({
                 : `向 AI 助教发起 ${matchedIds.length} 个知识点的集中复盘`
             }
             onClick={handleLaunchAiReview}
-            className="h-6 px-2 text-[11px] text-primary hover:border-primary/40"
+            className="h-6 px-2 text-[11px]"
           >
-            <Wand2 className="h-3 w-3" />
+            <Wand2 className="h-3 w-3" strokeWidth={1.75} />
             AI 集中复盘
           </Button>
 
-          {isEffectiveActive && (
+          {hasConfiguredScopedFilters && (
             <Button
               size="xs"
               variant="ghost"
@@ -744,7 +1051,7 @@ export function ConceptFilterBar({
               onClick={resetConceptFilter}
               className="h-6 px-2 text-[11px] text-muted-foreground hover:text-sem-core"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
               清空
             </Button>
           )}
@@ -757,378 +1064,298 @@ export function ConceptFilterBar({
             title="收起筛选面板（快捷键 \）"
             className="h-6 px-2 text-[11px]"
           >
-            <ChevronUp className="h-3.5 w-3.5" />
+            <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
             收起
           </Button>
         </div>
       </div>
 
-      {/* Facet Rows */}
-      <div className="space-y-2.5 text-xs">
-        {/* Row 1: Flags + Mastery Scale */}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          {/* Flag Colors Toolbar */}
-          <div
-            role="toolbar"
-            aria-label="旗帜色标筛选"
-            className="flex flex-wrap items-center gap-1"
-          >
-            <span className="mr-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-              旗帜色标:
-            </span>
-            <button
-              type="button"
-              aria-pressed={effectiveFilter.flagMode === 'any_flagged'}
-              data-testid="filter-flag-any"
-              onClick={() => toggleFlagModeSpecial('any_flagged')}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                effectiveFilter.flagMode === 'any_flagged'
-                  ? 'border-sem-warn bg-sem-warn text-white dark:text-background font-semibold'
-                  : 'border-border bg-surface-subtle text-foreground/85 hover:border-sem-warn/50',
-              )}
-            >
-              <Flag className="h-2.5 w-2.5 fill-current" />
-              全部已标旗
-              <span className="font-mono opacity-80">{facetCounts.anyFlagged}</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={effectiveFilter.flagMode === 'unflagged'}
-              data-testid="filter-flag-unflagged"
-              onClick={() => toggleFlagModeSpecial('unflagged')}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                effectiveFilter.flagMode === 'unflagged'
-                  ? 'border-primary bg-primary-soft text-primary font-semibold'
-                  : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
-              )}
-            >
-              未标旗
-              <span className="font-mono opacity-80">{facetCounts.unflagged}</span>
-            </button>
-            {FLAG_COLORS.map((color) => {
-              const meta = FLAG_META[color];
-              const active =
-                effectiveFilter.flagMode === 'colors' &&
-                effectiveFilter.flagColors.includes(color);
-              const count = facetCounts.flagColors[color];
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`filter-flag-color-${color}`}
-                  title={`${meta.label} (${count})`}
-                  onClick={() => toggleFlagColor(color)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                    active
-                      ? meta.activePillClass
-                      : 'border-border bg-surface-subtle text-foreground/85 hover:bg-surface',
-                  )}
-                >
-                  <Flag
-                    className={cn(
-                      'h-2.5 w-2.5 fill-current',
-                      active ? 'text-current' : meta.textClass,
-                    )}
-                  />
-                  <span>{meta.shortLabel}</span>
-                  <span className="font-mono opacity-80">{count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Mastery Comparator Toolbar */}
-          <div
-            role="toolbar"
-            aria-label="熟练度标尺筛选"
-            className="flex flex-wrap items-center gap-1"
-          >
-            <span className="mr-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-              熟练度标尺:
-            </span>
-            <div className="inline-flex items-center rounded-md border border-border bg-surface-subtle p-0.5">
-              {COMPARATOR_OPTIONS.map((opt) => {
-                const isSelected = effectiveFilter.mastery.comparator === opt.key;
-                const active =
-                  effectiveFilter.mastery.mode === 'comparator' && isSelected;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    aria-pressed={active}
-                    data-testid={`filter-mastery-comp-${opt.key}`}
-                    title={`熟练度${opt.title}`}
-                    onClick={() => selectComparator(opt.key)}
-                    className={cn(
-                      'rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
-                      active
-                        ? 'bg-primary text-primary-foreground font-semibold'
-                        : isSelected
-                          ? 'bg-surface text-foreground font-medium shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {opt.symbol}
-                  </button>
-                );
-              })}
-            </div>
-
-            {MASTERY_LEVELS.map((lv) => {
-              const active =
-                effectiveFilter.mastery.mode === 'comparator' &&
-                effectiveFilter.mastery.level === lv.level;
-              const count = facetCounts.masteryLevels[lv.level];
-              return (
-                <button
-                  key={lv.level}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`filter-mastery-level-${lv.level}`}
-                  title={`${lv.scoreLabel} (${count})`}
-                  onClick={() => toggleMasteryLevel(lv.level)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer tabular-nums',
-                    active
-                      ? lv.activeButtonClass
-                      : 'border-border bg-surface-subtle text-foreground/85 hover:bg-surface',
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'h-1.5 w-1.5 rounded-full',
-                      active ? 'bg-current opacity-85' : lv.dotClass,
-                    )}
-                  />
-                  <span>{lv.level}</span>
-                  <span className="text-[10px] opacity-75">({count})</span>
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              aria-pressed={
-                effectiveFilter.mastery.mode === 'unassessed_only' ||
-                (effectiveFilter.mastery.mode === 'comparator' &&
-                  effectiveFilter.mastery.includeUnassessed)
-              }
-              data-testid="filter-mastery-unassessed"
-              onClick={toggleUnassessed}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                effectiveFilter.mastery.mode === 'unassessed_only' ||
-                  (effectiveFilter.mastery.mode === 'comparator' &&
-                    effectiveFilter.mastery.includeUnassessed)
-                  ? 'border-primary bg-primary-soft text-primary font-semibold'
-                  : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
-              )}
-            >
-              未评
-              <span className="font-mono opacity-80">{facetCounts.unassessed}</span>
-            </button>
-
-            {showHiddenUnassessedNotice && (
-              <span
-                data-testid="filter-hidden-unassessed-notice"
-                className="inline-flex items-center gap-1 rounded-md border border-sem-warn/35 bg-sem-warn-soft/55 px-2 py-0.5 text-[11px] text-sem-warn tabular-nums"
-              >
-                已隐藏 {facetCounts.hiddenUnassessedCount} 个未评 ·
-                <button
-                  type="button"
-                  data-testid="filter-include-unassessed-btn"
-                  onClick={() =>
-                    setConceptFilter((prev) => ({
-                      ...prev,
-                      mastery: { ...prev.mastery, includeUnassessed: true },
-                    }))
-                  }
-                  className="font-semibold underline underline-offset-2 hover:opacity-80 cursor-pointer"
-                >
-                  +包含
-                </button>
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Row 2: Priority + Learning Signals + Keyword Search */}
-        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {/* Priority Toolbar */}
-            <div
-              role="toolbar"
-              aria-label="重要度筛选"
-              className="flex flex-wrap items-center gap-1"
-            >
-              <span className="mr-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-                重要度:
-              </span>
-              {PRIORITY_OPTIONS.map((opt) => {
-                const active = effectiveFilter.priorities.includes(opt.key);
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    aria-pressed={active}
-                    data-testid={`filter-priority-${opt.key}`}
-                    onClick={() => togglePriority(opt.key)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                      active
-                        ? 'border-primary bg-primary-soft text-primary font-semibold'
-                        : 'border-border bg-surface-subtle text-foreground/85 hover:bg-surface',
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn('h-1.5 w-1.5 rounded-full', opt.dotClass)}
-                    />
-                    <span>{opt.label}</span>
-                    <span className="font-mono opacity-80">{facetCounts.priorities[opt.key]}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Study Signals Toolbar (AND) */}
-            <div
-              role="toolbar"
-              aria-label="学习信号筛选"
-              className="flex flex-wrap items-center gap-1"
-            >
-              <span className="mr-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-                学习信号:
-              </span>
-              {SIGNAL_OPTIONS.map((sig) => {
-                const active = effectiveFilter.signals.includes(sig.key);
-                return (
-                  <button
-                    key={sig.key}
-                    type="button"
-                    aria-pressed={active}
-                    data-testid={`filter-signal-${sig.key}`}
-                    onClick={() => toggleSignal(sig.key)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                      active
-                        ? 'border-primary bg-primary text-primary-foreground font-semibold'
-                        : 'border-border bg-surface-subtle text-foreground/85 hover:bg-surface',
-                    )}
-                  >
-                    <span>{sig.label}</span>
-                    <span className="font-mono opacity-80">{facetCounts.signals[sig.key]}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Inline Page Keyword Filter */}
-          <div className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
-            <input
-              type="text"
-              data-testid="filter-keyword-input"
-              value={effectiveFilter.query}
-              onChange={(e) =>
-                setConceptFilter((prev) => ({ ...prev, query: e.target.value }))
-              }
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.currentTarget.blur();
-                }
-              }}
-              placeholder="本页关键词（中/英/批注）..."
-              className="h-7 w-52 rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-            />
-            {effectiveFilter.query && (
+      {/* Orthogonal Facet Fieldset Groups */}
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        {/* Group 1: Flag Colors */}
+        <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 min-w-0">
+          <legend className="sr-only">旗帜色标</legend>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-muted-foreground">旗帜色标</span>
+            {effectiveFilter.flagMode !== 'any' && (
               <button
                 type="button"
-                aria-label="清空本页关键词"
-                onClick={() => setConceptFilter((prev) => ({ ...prev, query: '' }))}
-                className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                onClick={() =>
+                  setConceptFilter((prev) => ({
+                    ...prev,
+                    flagMode: 'any',
+                    flagColors: [],
+                  }))
+                }
+                className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                重置
               </button>
             )}
           </div>
-        </div>
-
-        {/* Row 3: Collections Multi-Select (hidden when scope === 'collection') */}
-        {scope !== 'collection' && collections.length > 0 && (
-          <div
-            role="toolbar"
-            aria-label="收藏夹筛选"
-            className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2"
-          >
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-              <Bookmark className="h-3 w-3" />
-              收藏夹:
-            </span>
-            {collections.map((col) => {
-              const active = effectiveFilter.collectionIds.includes(col.id);
-              const count = facetCounts.collectionIds[col.id] ?? 0;
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <FilterCheckbox
+              size="xs"
+              data-testid="filter-flag-any"
+              checked={effectiveFilter.flagMode === 'any_flagged'}
+              onChange={() => toggleFlagModeSpecial('any_flagged')}
+              icon={
+                <Flag
+                  className="h-3 w-3 shrink-0 text-sem-warn"
+                  strokeWidth={1.75}
+                />
+              }
+              label="全部已标旗"
+              count={facetCounts.anyFlagged}
+            />
+            <FilterCheckbox
+              size="xs"
+              data-testid="filter-flag-unflagged"
+              checked={effectiveFilter.flagMode === 'unflagged'}
+              onChange={() => toggleFlagModeSpecial('unflagged')}
+              label="未标旗"
+              count={facetCounts.unflagged}
+            />
+            <span
+              aria-hidden="true"
+              className="mx-0.5 hidden sm:inline-block h-3.5 w-px bg-border"
+            />
+            {FLAG_COLORS.map((color) => {
+              const meta = FLAG_META[color];
+              const checked =
+                effectiveFilter.flagMode === 'colors' &&
+                effectiveFilter.flagColors.includes(color);
               return (
-                <button
-                  key={col.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`filter-collection-${col.id}`}
-                  onClick={() => toggleCollection(col.id)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                    active
-                      ? 'border-primary bg-primary-soft text-primary font-semibold'
-                      : 'border-border bg-surface-subtle text-foreground/85 hover:bg-surface',
-                  )}
-                >
-                  <span>{col.name}</span>
-                  <span className="font-mono opacity-80">{count}</span>
-                </button>
+                <FilterCheckbox
+                  key={color}
+                  size="xs"
+                  data-testid={`filter-flag-color-${color}`}
+                  checked={checked}
+                  onChange={() => toggleFlagColor(color)}
+                  icon={
+                    <Flag
+                      className={cn('h-3 w-3 shrink-0', meta.textClass)}
+                      strokeWidth={1.75}
+                    />
+                  }
+                  label={meta.label}
+                  count={facetCounts.flagColors[color]}
+                />
               );
             })}
-
-            {effectiveFilter.collectionIds.length > 1 && (
-              <div className="ml-1 inline-flex items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[10.5px]">
-                <button
-                  type="button"
-                  aria-pressed={effectiveFilter.collectionMatchMode === 'any'}
-                  onClick={() =>
-                    setConceptFilter((prev) => ({ ...prev, collectionMatchMode: 'any' }))
-                  }
-                  className={cn(
-                    'rounded px-1.5 py-0.5 cursor-pointer transition-colors',
-                    effectiveFilter.collectionMatchMode === 'any'
-                      ? 'bg-surface font-semibold text-primary shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  任一
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={effectiveFilter.collectionMatchMode === 'all'}
-                  onClick={() =>
-                    setConceptFilter((prev) => ({ ...prev, collectionMatchMode: 'all' }))
-                  }
-                  className={cn(
-                    'rounded px-1.5 py-0.5 cursor-pointer transition-colors',
-                    effectiveFilter.collectionMatchMode === 'all'
-                      ? 'bg-surface font-semibold text-primary shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  全部
-                </button>
-              </div>
-            )}
           </div>
+        </fieldset>
+
+        {/* Group 2: Mastery Levels */}
+        <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 min-w-0">
+          <legend className="sr-only">熟练度</legend>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-muted-foreground">熟练度</span>
+              {effectiveFilter.mastery.mode === 'comparator' && (
+                <span className="rounded border border-border bg-surface px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
+                  预设：{COMPARATOR_SYMBOL[effectiveFilter.mastery.comparator]}
+                  {effectiveFilter.mastery.level}分
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => applyQuickMasteryLevels(WEAK_LEVELS)}
+                className={cn(
+                  'cursor-pointer transition-colors hover:text-foreground',
+                  isWeakQuickActive
+                    ? 'font-semibold text-foreground underline underline-offset-2'
+                    : 'text-muted-foreground',
+                )}
+              >
+                薄弱 1–3
+              </button>
+              <span aria-hidden="true" className="text-border-strong">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => applyQuickMasteryLevels(PROFICIENT_LEVELS)}
+                className={cn(
+                  'cursor-pointer transition-colors hover:text-foreground',
+                  isProficientQuickActive
+                    ? 'font-semibold text-foreground underline underline-offset-2'
+                    : 'text-muted-foreground',
+                )}
+              >
+                熟练 4–5
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {MASTERY_LEVELS.map((lv) => {
+              const checked = currentSelectedLevels.includes(lv.level);
+              return (
+                <FilterCheckbox
+                  key={lv.level}
+                  size="xs"
+                  data-testid={`filter-mastery-level-${lv.level}`}
+                  checked={checked}
+                  onChange={() => toggleMasteryLevel(lv.level)}
+                  icon={
+                    <span
+                      aria-hidden="true"
+                      className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
+                    />
+                  }
+                  label={`${lv.level}分 ${lv.label}`}
+                  count={facetCounts.masteryLevels[lv.level]}
+                />
+              );
+            })}
+            <FilterCheckbox
+              size="xs"
+              data-testid="filter-mastery-unassessed"
+              checked={isUnassessedChecked}
+              onChange={toggleUnassessed}
+              label="未评估"
+              count={facetCounts.unassessed}
+            />
+          </div>
+
+          {showHiddenUnassessedNotice && (
+            <div
+              data-testid="filter-hidden-unassessed-notice"
+              className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-sem-warn/35 bg-sem-warn-soft/50 px-2 py-0.5 text-[11px] text-sem-warn tabular-nums"
+            >
+              <span>已隐藏 {facetCounts.hiddenUnassessedCount} 个未评</span>
+              <button
+                type="button"
+                data-testid="filter-include-unassessed-btn"
+                onClick={() =>
+                  updateFilterAndEnable((prev) => ({
+                    ...prev,
+                    mastery: { ...prev.mastery, includeUnassessed: true },
+                  }))
+                }
+                className="font-semibold underline underline-offset-2 hover:opacity-80 cursor-pointer"
+              >
+                +包含未评
+              </button>
+            </div>
+          )}
+        </fieldset>
+
+        {/* Group 3: Priority */}
+        <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 min-w-0">
+          <legend className="sr-only">重要度</legend>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-muted-foreground">重要度</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            {PRIORITY_OPTIONS.map((opt) => (
+              <FilterCheckbox
+                key={opt.key}
+                size="xs"
+                data-testid={`filter-priority-${opt.key}`}
+                checked={effectiveFilter.priorities.includes(opt.key)}
+                onChange={() => togglePriority(opt.key)}
+                icon={
+                  <span
+                    aria-hidden="true"
+                    className={cn('h-1.5 w-1.5 rounded-full', opt.dotClass)}
+                  />
+                }
+                label={opt.label}
+                count={facetCounts.priorities[opt.key]}
+              />
+            ))}
+          </div>
+        </fieldset>
+
+        {/* Group 4: Study Signals */}
+        <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 min-w-0">
+          <legend className="sr-only">学习信号</legend>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-muted-foreground">学习信号</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            {SIGNAL_OPTIONS.map((sig) => (
+              <FilterCheckbox
+                key={sig.key}
+                size="xs"
+                data-testid={`filter-signal-${sig.key}`}
+                checked={effectiveFilter.signals.includes(sig.key)}
+                onChange={() => toggleSignal(sig.key)}
+                label={sig.label}
+                count={facetCounts.signals[sig.key]}
+              />
+            ))}
+          </div>
+        </fieldset>
+
+        {/* Group 5: Collections (hidden when scope === 'collection') */}
+        {scope !== 'collection' && collections.length > 0 && (
+          <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 min-w-0 md:col-span-2">
+            <legend className="sr-only">所属收藏夹</legend>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+                <Bookmark className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                所属收藏夹
+              </span>
+              {effectiveFilter.collectionIds.length > 1 && (
+                <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    aria-pressed={effectiveFilter.collectionMatchMode === 'any'}
+                    onClick={() =>
+                      updateFilterAndEnable((prev) => ({
+                        ...prev,
+                        collectionMatchMode: 'any',
+                      }))
+                    }
+                    className={cn(
+                      'rounded px-1.5 py-0.5 cursor-pointer transition-colors',
+                      effectiveFilter.collectionMatchMode === 'any'
+                        ? 'bg-surface-subtle font-semibold text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    任一
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={effectiveFilter.collectionMatchMode === 'all'}
+                    onClick={() =>
+                      updateFilterAndEnable((prev) => ({
+                        ...prev,
+                        collectionMatchMode: 'all',
+                      }))
+                    }
+                    className={cn(
+                      'rounded px-1.5 py-0.5 cursor-pointer transition-colors',
+                      effectiveFilter.collectionMatchMode === 'all'
+                        ? 'bg-surface-subtle font-semibold text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    全部
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              {collections.map((col) => (
+                <FilterCheckbox
+                  key={col.id}
+                  size="xs"
+                  data-testid={`filter-collection-${col.id}`}
+                  checked={effectiveFilter.collectionIds.includes(col.id)}
+                  onChange={() => toggleCollection(col.id)}
+                  label={col.name}
+                  count={facetCounts.collectionIds[col.id] ?? 0}
+                />
+              ))}
+            </div>
+          </fieldset>
         )}
       </div>
     </section>

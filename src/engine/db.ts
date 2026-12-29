@@ -140,10 +140,38 @@ export interface AiMessageCitedConcept {
   moduleId: string;
 }
 
+export type AiMessageKind = 'message' | 'context_divider';
+
+export interface AiMessageTelemetry {
+  ttftMs?: number | null;
+  totalMs?: number;
+  thinkingMs?: number | null;
+  outputChars?: number;
+  estimatedOutputTokens?: number;
+  tokensPerSec?: number | null;
+  promptTokens?: number;
+  completionTokens?: number;
+  usedFallback?: boolean;
+  usedKeyLabel?: string;
+}
+
+export interface AiMessageErrorInfo {
+  category: string;
+  title: string;
+  detail: string;
+  status?: number;
+  suggestOpenSettings?: boolean;
+}
+
 export interface AiMessageRecord {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  kind?: AiMessageKind;
+  modelName?: string;
+  providerLabel?: string;
+  telemetry?: AiMessageTelemetry;
+  errorInfo?: AiMessageErrorInfo;
   reasoning?: string;
   citedConcepts?: AiMessageCitedConcept[];
   injectedMemoryIds?: string[];
@@ -155,6 +183,8 @@ export interface AiMessageRecord {
   error?: string;
   createdAt: number;
 }
+
+export type AiTurnMessage = AiMessageRecord;
 
 export interface AiThreadRecord {
   id: string;
@@ -607,6 +637,81 @@ function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   if (typeof obj.error === 'string' && obj.error.trim()) {
     msg.error = obj.error.trim();
   }
+  if (obj.kind === 'context_divider' || obj.kind === 'message') {
+    msg.kind = obj.kind;
+  }
+  if (typeof obj.modelName === 'string' && obj.modelName.trim()) {
+    msg.modelName = obj.modelName.trim().slice(0, 120);
+  }
+  if (typeof obj.providerLabel === 'string' && obj.providerLabel.trim()) {
+    msg.providerLabel = obj.providerLabel.trim().slice(0, 80);
+  }
+  if (obj.telemetry && typeof obj.telemetry === 'object' && !Array.isArray(obj.telemetry)) {
+    const rawTel = obj.telemetry as Record<string, unknown>;
+    const tel: AiMessageTelemetry = {};
+    if (rawTel.ttftMs === null || (typeof rawTel.ttftMs === 'number' && Number.isFinite(rawTel.ttftMs))) {
+      tel.ttftMs = rawTel.ttftMs;
+    }
+    if (typeof rawTel.totalMs === 'number' && Number.isFinite(rawTel.totalMs)) {
+      tel.totalMs = rawTel.totalMs;
+    }
+    if (
+      rawTel.thinkingMs === null ||
+      (typeof rawTel.thinkingMs === 'number' && Number.isFinite(rawTel.thinkingMs))
+    ) {
+      tel.thinkingMs = rawTel.thinkingMs;
+    }
+    if (typeof rawTel.outputChars === 'number' && Number.isFinite(rawTel.outputChars)) {
+      tel.outputChars = rawTel.outputChars;
+    }
+    if (
+      typeof rawTel.estimatedOutputTokens === 'number' &&
+      Number.isFinite(rawTel.estimatedOutputTokens)
+    ) {
+      tel.estimatedOutputTokens = rawTel.estimatedOutputTokens;
+    }
+    if (
+      rawTel.tokensPerSec === null ||
+      (typeof rawTel.tokensPerSec === 'number' && Number.isFinite(rawTel.tokensPerSec))
+    ) {
+      tel.tokensPerSec = rawTel.tokensPerSec;
+    }
+    if (typeof rawTel.promptTokens === 'number' && Number.isFinite(rawTel.promptTokens)) {
+      tel.promptTokens = rawTel.promptTokens;
+    }
+    if (typeof rawTel.completionTokens === 'number' && Number.isFinite(rawTel.completionTokens)) {
+      tel.completionTokens = rawTel.completionTokens;
+    }
+    if (typeof rawTel.usedFallback === 'boolean') {
+      tel.usedFallback = rawTel.usedFallback;
+    }
+    if (typeof rawTel.usedKeyLabel === 'string' && rawTel.usedKeyLabel.trim()) {
+      tel.usedKeyLabel = rawTel.usedKeyLabel.trim().slice(0, 64);
+    }
+    if (Object.keys(tel).length > 0) {
+      msg.telemetry = tel;
+    }
+  }
+  if (obj.errorInfo && typeof obj.errorInfo === 'object' && !Array.isArray(obj.errorInfo)) {
+    const rawErr = obj.errorInfo as Record<string, unknown>;
+    const category = typeof rawErr.category === 'string' ? rawErr.category.trim() : '';
+    const title = typeof rawErr.title === 'string' ? rawErr.title.trim() : '';
+    const detail = typeof rawErr.detail === 'string' ? rawErr.detail.trim() : '';
+    if (category && title) {
+      const errInfo: AiMessageErrorInfo = {
+        category: category.slice(0, 40),
+        title: title.slice(0, 120),
+        detail: detail.slice(0, 600),
+      };
+      if (typeof rawErr.status === 'number' && Number.isFinite(rawErr.status)) {
+        errInfo.status = rawErr.status;
+      }
+      if (typeof rawErr.suggestOpenSettings === 'boolean') {
+        errInfo.suggestOpenSettings = rawErr.suggestOpenSettings;
+      }
+      msg.errorInfo = errInfo;
+    }
+  }
   return msg;
 }
 
@@ -630,7 +735,7 @@ export function compactAiThreadReasoning(
   let keptAssistantTurns = 0;
   const keepReasoningIdx = new Set<number>();
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'assistant') {
+    if (messages[i].role === 'assistant' && messages[i].kind !== 'context_divider') {
       if (keptAssistantTurns < maxFullTurns) {
         keepReasoningIdx.add(i);
       }

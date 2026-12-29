@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Hand,
   MousePointerClick,
+  MoveHorizontal,
   PanelTop,
   Scan,
   ZoomIn,
@@ -384,16 +385,19 @@ export function DiagramViewport({
           ) : (
             <>
               {isWideOverflow && (
-                <span className="hidden md:inline">↔ 拖动或滚动浏览 · Ctrl+滚轮缩放</span>
+                <span className="hidden md:inline-flex items-center gap-1">
+                  <MoveHorizontal className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  拖动或滚动浏览 · Ctrl+滚轮缩放
+                </span>
               )}
               {onRequestExpand && (
                 <Button
                   size="xs"
-                  variant={isExpanded ? 'default' : 'soft'}
+                  variant={isExpanded ? 'secondary' : 'outline'}
                   onClick={onRequestExpand}
                   title="在非阻塞分屏视图中放大对照，不遮挡题干与作答区"
                 >
-                  <PanelTop className="h-3.5 w-3.5" />
+                  <PanelTop className="h-3.5 w-3.5" strokeWidth={1.75} />
                   {isExpanded ? '正在对照' : expandLabel}
                 </Button>
               )}

@@ -138,11 +138,11 @@ flowchart LR
   <em><strong>零模糊自带 API 的 AI 助教侧边栏 × 零后端笔记 RAG：</strong>右侧可调宽双标签侧边栏（<code>原知识溯源 | AI 助教</code>）与左侧讲义并排停靠、全程零遮罩无模糊；划选文本自动锁定聚焦引文卡片，客户端 <code>MiniSearch</code> 课程笔记 RAG 自动检索相关知识点与术语表，在流式 XSS 安全 KaTeX 回复上方附上可点击的<strong><code>参考笔记</code></strong>溯源胶囊。</em>
 </p>
 
-- **纯净 5 色 Lightroom 标旗 × 双态组合筛选栏（`5色标旗 × 组合筛选`）**：通过视口自适应弹窗（`FlagPickerPopover`）为任意知识卡标注**红 / 黄 / 绿 / 蓝 / 紫** 5 色旗标（支持键盘 `1–5` 快选，旧版单色标旗自动无损迁移至黄旗）；按 `\` 一键开关 Lightroom 风格**双态组合筛选栏（`ConceptFilterBar`）**，自由叠加 5 色旗标、`1–5` 熟练度比较器（`≥ / ≤ / =`）、收藏夹、优先级与学习信号（`有批注` / `有错题` / `待复习FSRS`），支持保存筛选预设并直接对命中子集一键启动 FSRS 抽背、组卷刷题或 AI 串讲。
+- **纯净 5 色 Lightroom 标旗 × 鼠标优先双控线性复选筛选（`5色标旗 × 双控组合筛选`）**：通过视口自适应弹窗（`FlagPickerPopover`）为任意知识卡标注**红 / 黄 / 绿 / 蓝 / 紫** 5 色旗标（支持键盘 `1–5` 快选，旧版单色标旗自动无损迁移至黄旗）；直接从顶栏鼠标优先双控开关（`topbar-filter-toggle` 或 `\`）展开 **5 组正交线性复选框筛选栏**（5 色旗标、`1–5` 熟练度与未评估切换、优先级、`有批注`/`有错题`/`待复习FSRS` 学习信号、自定义收藏夹），并与 `Cmd+K` 命令面板的 **4 组线性复选框**保持一致体验，支持保存筛选预设并直接对命中子集一键启动 FSRS 抽背、组卷刷题或 AI 串讲。
 - **多分组自定义收藏夹（Multi-Group Custom Collections）**：卡片右上角采用双段式书签控件——左侧一键加入/移出默认 `重点收藏`，右侧小箭头展开视口自适应 Portal 分组选择器（支持多选归档与行内即时新建收藏夹）；配合独立 `我的收藏夹` 工作台，一键针对任意分组或已标旗集合启动定向 **FSRS 抽背**与**按考点组卷刷题**。
-- **多会话持久化 AI 助教 × PDF 式回答划词批注 × 拓扑感知混合 RAG（BYOK AI Workspace v2.1）**：直连 **OpenAI 兼容**（OpenAI / DeepSeek / OpenRouter / **硅基流动 SiliconFlow 国内站与国际站**一键模板 / 本机免 Key Ollama / 自定义网关）、**Google Gemini** 与 **Anthropic Claude**，支持 `-1` 不限制输出 Token、思考模式与推理预算/强度控制及自定义 `extra_body` JSON。v2.1 全新升级：**IndexedDB v4 持久化多会话历史对话**、显式 **`+ 新对话`** 与**跨章串联知识点上下文（`+ 串联跨章知识点`）**、**PDF 式 AI 回答划词批注**（直接划选 AI 回复片段落回对应知识卡批注）、轻量级**个人记忆库（`AiMemoryDrawer`）**（覆盖`学习偏好`/`易错盲区`/`记忆口诀`/`考向重点`，内置**基于学习遥测的自动降温静音**）、针对 **KV Prefix Cache** 优化的**拓扑感知双通道混合 RAG**（自动注入多跳先修演进链 + 共享父节点/同层易混兄弟概念）、以及 **7 种内置教学模式**（含**错题变式补题**）与自定义模式管理；API Key 严格隔离在浏览器 `localStorage` / `sessionStorage`，绝不写入 IndexedDB 或导出快照，并支持可选同源 `/api/ai-proxy` 代理。
+- **v2.2 工业级净室 AI 服务商工作台 × 清除上下文 × 响应遥测（Cherry 启发净室 MIT 实现）**：受 Cherry Studio 架构与 UX 启发并以 100% 原创 MIT TypeScript/React 净室实现，`AiSettingsDialog` 全面升级为 **Master–Detail 供应商配置工作台**，原生支持 **4 大协议**（**OpenAI Chat**、**OpenAI Responses**、**Google Gemini**、**Anthropic Claude**）及主流官方/云托管/本机 Ollama 与 LM Studio 模板——具备协议感知端点 URL 自动归一化与 `#` 原样覆写实时预览、**多 API Key 轮询池**与分 Key 并发健康检查、在线 `/models` 列表拉取与家族分组/能力标签（`推理`/`视觉`/`函数调用`/`免费`）、采样参数显式开关（`temperature`/`top_p`/惩罚项按需发送）、`-1` 不限输出 Token、思考参数与自定义 `extra_body`/请求头 JSON，以及 **4 层首包前容灾故障转移**（思考参数 400 自动修复 &rarr; 同渠道多 Key 切换 &rarr; 瞬时退避重试 &rarr; 跨渠道/跨模型备用切换）。在零模糊 IndexedDB v4 多会话侧边栏中，新增非破坏性**「清除上下文」分割线**、实时 **`TTFT` / 总耗时 / `tokens/s` 响应遥测**、**PDF 式 AI 回答划词批注**、带**学习遥测自动降温静音**的轻量**个人记忆库**、针对 **KV Prefix Cache** 优化的**拓扑感知双通道混合 RAG** 及 **7 种内置教学模式**；API Key 严格隔离在 `localStorage` / `sessionStorage`，绝不写入 IndexedDB 或导出快照，并支持可选同源 `/api/ai-proxy`（含安全 `GET /models`）。
+- **中性优先层级 × 100% 线性图标 × 独立侧栏折叠 × 三档响应式**：全站贯彻克制的中性优先视觉体系、**单主操作（Single Primary CTA）层级**与 **100% Lucide 线性图标规范（零 Emoji 图标）**；左右侧栏支持独立折叠（`[` / `]`），覆盖全流程键盘快捷键（`j`/`k`、`1–5`、`f`、`b`、`n`、`a`、`?`），并完整适配 **Desktop / Tablet / Mobile 三档响应式布局**。
 - **三标签导出与备份中心 × 精细筛选导出 × 本地文件挂载（`ExportCenterDialog`）**：支持按数据类别精细勾选导出/恢复**模块化 JSON 备份**（严格剔除 API Key）、按**组合筛选条件精细过滤**并生成经凭据脱敏与 Token 估算的 **AI Markdown 学习数据包**（三大内置模板），并新增 Tab 3 **File System Access API 本地文件挂载**，支持写回自动同步与**「仅本地文件」隐私模式**（将数据仅保留在挂载的本地磁盘文件中）。
-- **独立侧栏折叠 × 全键盘工作流 × 三档响应式布局**：左右侧栏支持独立折叠（`[` / `]`），提供覆盖全流程的键盘快捷键（`j`/`k` 上下切卡、`1–5` 熟练度打分、`f` 标旗、`b` 收藏、`n` 批注、`a` 问 AI、`?` 弹出快捷键速查表），并全面适配 **Desktop / Tablet / Mobile 三档响应式布局**（平板端提供紧凑语言切换器与 AI 抽屉 Overlay/Split 切换，保障主阅读列舒适宽度）。
 
 #### 完整教学语法速查表（Schema v1.0）
 
@@ -248,9 +248,9 @@ flowchart LR
 | 能力维度 | 详细特性 |
 | :--- | :--- |
 | **双语精读与主动回忆** | 四态语言透镜（`纯英` / `英+中` / `双栏` / `仅中文`）、解耦式 **精读 / 考前速记（Cram）**、全局与单卡挖空（`Alt+C`）、**5 级数字熟练度体系（`1–5`分）**（`1分·生疏` &rarr; `5分·精通`，OKLCH 5 步语义色阶，贯穿大纲 TOC / 总控看板 / 先修 DAG / `Cmd+K` 的加权熟练度进度与均分统计，自动无损迁移旧版 3 档进度）、**顶置行内个人批注**（一键在卡片标题正下方即时展开并自动聚焦、真正可展开/收起的双向开关与紧凑已保存预览条、本地 IndexedDB 自动持久化）、`:term` 双语 Hovercard、**零模糊非阻塞可调宽知识溯源抽屉**（`360px`–`72vw/1080px` 拖拽持久化调宽、CSS `@container` 自适应排版、抽屉内 `← 返回上一条` 先修历史回退） |
-| **5 色标旗、组合筛选与收藏夹** | **纯净 5 色 Lightroom 标旗**（红/黄/绿/蓝/紫，键盘 `1–5`，旧版无损迁移）+ **双态组合筛选栏**（`\` 快捷键，支持 5 色旗标、`1–5` 熟练度 `≥/≤/=`、收藏夹、优先级与`有批注`/`有错题`/`待复习FSRS`信号组合及筛选预设，直发范围 FSRS/组卷/AI 串讲）；**多分组自定义收藏夹**（`重点收藏` + 自定义色标分组），在 `我的收藏夹` 一键启动本组抽背与组卷 |
-| **多会话 AI 助教、PDF 批注与拓扑 RAG** | 右侧零模糊非阻塞双标签可调宽侧边栏（`原知识溯源 \| AI 助教`），支持 **IndexedDB v4 多会话持久化**、显式 **`+ 新对话`** 与**跨章串联知识点上下文**、**PDF 式 AI 回答划词批注**、轻量**个人记忆库**（`学习偏好`/`易错盲区`/`记忆口诀`/`考向重点` + **基于学习遥测的自动降温静音**）、**KV 前缀缓存友好的拓扑感知双通道混合 RAG**（多跳先修演进链 + 共享父节点/同层易混兄弟概念）、以及 **7 种内置教学模式**（含**错题变式补题**）+ 自定义模式；BYOK 支持 **OpenAI 兼容** / **Gemini** / **Anthropic** SSE 流式（`-1` 不限输出、思考参数、`extra_body`），Key 严格隔离在 `localStorage`/`sessionStorage`，附带划词条 **`SelectionAskBar`**、XSS 安全 KaTeX 与可选 `/api/ai-proxy` |
-| **阅读体验、全键盘流与三档响应式** | 顶栏随滚动自动收纳 + 顶部连续阅读进度条（支持一键图钉固定）、**左右侧栏独立折叠（`[` / `]`）**、**全键盘学习流**（`j`/`k`、`1–5`、`f`、`b`、`n`、`a`、`?` 速查面板）、**Desktop / Tablet / Mobile 三档响应式布局**（平板紧凑语言切换器 + AI 抽屉 Overlay/Split 切换）、**专注阅读模式（Focus Mode）**、**OKLCH 纸墨浅色 / 石板深色**双主题（同步 `<head>` 防闪烁零 FOUC）、**无衬线 / 编辑衬线字体切换**、印刷友好样式表 |
+| **5 色标旗、线性筛选与收藏夹** | **纯净 5 色 Lightroom 标旗**（红/黄/绿/蓝/紫，键盘 `1–5`，旧版无损迁移）+ **鼠标优先双控组合筛选栏**（`topbar-filter-toggle` / `\`，含 **5 组正交线性复选框**：旗标、`1–5` 熟练度、优先级、学习信号、收藏夹）+ `Cmd+K` **4 组线性复选框**、筛选预设与范围任务直发；**多分组自定义收藏夹**（`重点收藏` + 自定义色标分组），在 `我的收藏夹` 一键启动本组抽背与组卷 |
+| **工业级 AI 工作台、容灾与遥测（v2.2）** | **Master–Detail `AiSettingsDialog`** 完整覆盖 **4 协议**（**OpenAI Chat** / **OpenAI Responses** / **Gemini** / **Anthropic**），支持 `#` 原样覆写与实时端点预览、**多 Key 轮询池**与分 Key 健康检查、在线 `/models` 发现（家族分组 + 能力标签）、显式采样开关与 **4 层首包前容灾故障转移**；右侧零模糊双标签侧栏（`原知识溯源 \| AI 助教`）支持 IndexedDB v4 多会话、**清除上下文分割线**、**`TTFT`/`tokens/s` 遥测**、**PDF 式划词批注**、自动降温**个人记忆库**、**KV 缓存友好拓扑 RAG**、7 种内置教学模式、Key 严格隔离与可选 `/api/ai-proxy` |
+| **阅读体验、设计系统与全键盘流** | **中性优先表面色板**、**单主操作 CTA 层级**、**100% Lucide 线性图标（零 Emoji 图标）**、顶栏随滚动自动收纳 + 连续阅读进度条与图钉固定、**左右侧栏独立折叠（`[` / `]`）**、**全键盘学习流**（`j`/`k`、`1–5`、`f`、`b`、`n`、`a`、`?`）、**Desktop / Tablet / Mobile 三档响应式**、**专注阅读模式**、**OKLCH 浅/深零 FOUC 双主题**、**无衬线 / 衬线字体切换**、印刷友好样式表 |
 | **理工富媒体与看图** | 构建期 `katex@0.19` 数学公式、`shiki` 双主题代码高亮与一键复制、`beautiful-mermaid` 双主题矢量图、本地插图自动 Base64 离线内联、`25%–400%` 游标缩放拖拽、**非阻塞可调分屏「对照放大」**（上下 / 左右 / 全屏） |
 | **模拟考场工作台** | 标准试卷单列全宽流（默认 `layout: above`，兼容旧稿 `side`）、**8 类完整题型**（含多空部分给分与分小问 `composite` 综合大题）、随堂练习 / 全真限时模考、未完成草稿自动保存与一键续答、右键划除干扰项、三档置信度、双语 Rubric 勾选算分、全键盘流（`1–4`/`A–D`、`J/K`、`F`、`?`）、考后多维诊断 |
 | **科学巩固与检索发现** | `ts-fsrs` 间隔重复调度（按章节/薄弱点/卡片类型筛选）、**错题与低置信度薄弱本**、**跨章穿插抽题（Interleaving）**、`Cmd+K` 离线中英分面检索（`MiniSearch` + `Intl.Segmenter`）、带全局缩略图的先修依赖 DAG 图谱与课程总控看板 |
@@ -382,13 +382,14 @@ ScholarKit-Agent-Notes-Exams/
 │   │   ├── retention/            # 课程总控看板、我的收藏夹工作台、ts-fsrs 抽认卡与错题薄弱本
 │   │   ├── shell/                # AppShell（三档响应式 + [/] 侧栏折叠）、三标签 ExportCenterDialog、ShortcutHelpDialog、Cmd+K 与 ContextDrawer
 │   │   ├── study/                # 知识卡、5 色 FlagPickerPopover、Lightroom 组合筛选栏 ConceptFilterBar、对照放大与 DAG
-│   │   └── ui/                   # Radix / shadcn 无障碍交互原语
-│   ├── engine/                   # Dexie v4 + localStorage、本地文件挂载、FSRS、检索、拓扑感知 AI RAG/记忆/多会话与精细筛选导出
+│   │   └── ui/                   # Radix / shadcn 无障碍交互原语与线性 FilterCheckbox
+│   ├── engine/                   # Dexie v4 + localStorage、本地文件挂载、FSRS、检索、4 协议 AI 客户端/容灾/RAG/记忆与精细筛选导出
 │   ├── hooks/                    # 共享交互 Hooks（useAnchoredPopover）
 │   ├── lib/                      # 5 级熟练度色阶、5 色标旗、组合筛选、概念拓扑（concept-topology）与全键盘快捷键引擎
 │   ├── entries/                  # Studio 与 Portable 双模构建入口
 │   └── styles/                   # Tailwind v4 OKLCH 纸墨/石板与 5 色标旗令牌、双字体栈与打印样式
-├── tests/                        # 核心单元测试套件（`v2-core.test.ts` 与 `v3-core.test.ts`：拓扑 RAG、快捷键、本地挂载与精细筛选导出）
+├── tests/                        # 核心单元测试套件（`v2-core`、`v3-core`、`v4-api-and-filter`：4 协议 AI、容灾、线性筛选与拓扑 RAG）
+├── NOTICE.md                     # MIT 开源许可声明、Cherry Studio 架构/交互设计灵感致谢与第三方开源清单
 └── skills/
     ├── lecture-notes-making/     # 双语课程讲义 AI 技能、course_tools.py、prepare_lecture.py 与测试
     └── course-exam-making/       # 大学模拟考试 AI 技能、exam_tools.py 与测试
@@ -424,6 +425,9 @@ python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --c
 python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id llm-systems-mock
 ```
 
-## 开源许可
+## 致谢与开源合规
 
-本项目基于 [MIT License](LICENSE) 开源。Copyright (c) 2026 Leon40818.
+本项目基于 **[MIT License](LICENSE)** 开源（Copyright (c) 2026 Leon40818），完整合规声明与核心依赖致谢请参阅 **[NOTICE.md](NOTICE.md)**。
+
+- **架构与交互设计灵感致谢**：衷心致谢 **[Cherry Studio](https://github.com/CherryHQ/cherry-studio)**（基于 **AGPL-3.0** 协议）为 ScholarKit v2.2 的工业级 AI 服务商配置模式（Master–Detail 供应商工作台、协议感知端点归一化与 `#` 原样覆写、多 API Key 轮询池与分 Key 健康检查、在线 `/models` 发现、显式采样参数开关、多层级首包前容灾故障转移、清除上下文分割线、响应遥测及中性优先设计原则）提供的架构与 UX 设计灵感。
+- **净室 MIT 声明**：**ScholarKit 未复制、移植或改写任何 Cherry Studio 的源代码、资源或衍生文件。** 项目全部 TypeScript/React 代码均为基于 MIT 协议独立编写的 100% 原创净室实现。
