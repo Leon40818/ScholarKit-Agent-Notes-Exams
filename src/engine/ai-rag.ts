@@ -503,36 +503,99 @@ function formatDeliveredAnchor(
   return `- [已提供上下文] ${concept.titleZh} (${concept.titleEn}) [ID: ${concept.id}]${suffix}（见前文）`;
 }
 
-function formatExampleBlock(example: CompiledExampleBlock, maxChars = 750): string {
-  const parts: string[] = [`#### 例题/演算：${example.title} (${example.kind})`];
-  if (example.introHtml) {
-    const intro = htmlToReadableText(example.introHtml);
-    if (intro) parts.push(intro);
+function formatExampleBlock(
+  example: CompiledExampleBlock,
+  maxChars = 750,
+  languageMode?: LanguageMode,
+): string {
+  const headingTitle =
+    languageMode === 'zh'
+      ? example.titleZh || example.title
+      : languageMode === 'en'
+        ? example.titleEn || example.title
+        : example.title;
+  const parts: string[] = [`#### 例题/演算：${headingTitle} (${example.kind})`];
+
+  const introEn = example.introHtml ? htmlToReadableText(example.introHtml) : '';
+  const introZh = example.introZhHtml ? htmlToReadableText(example.introZhHtml) : '';
+  if (languageMode === 'zh' && introZh) {
+    parts.push(introZh);
+  } else if (introEn && introZh && languageMode !== 'en') {
+    parts.push(`${introEn}\n（中文）${introZh}`);
+  } else if (introEn || introZh) {
+    parts.push(introEn || introZh);
   }
+
   if (example.steps && example.steps.length > 0) {
     for (const step of example.steps) {
-      const body = htmlToReadableText(step.bodyHtml);
-      if (body) {
-        parts.push(`- Step ${step.index} (${step.label}): ${body}`);
+      const bodyEn = htmlToReadableText(step.bodyHtml);
+      const bodyZh = step.bodyZhHtml ? htmlToReadableText(step.bodyZhHtml) : '';
+      if (languageMode === 'zh' && bodyZh) {
+        parts.push(`- Step ${step.index} (${step.labelZh || step.label}): ${bodyZh}`);
+      } else if (bodyEn && bodyZh && languageMode !== 'en') {
+        const labelPart = step.labelZh ? `${step.label} / ${step.labelZh}` : step.label;
+        parts.push(`- Step ${step.index} (${labelPart}): ${bodyEn} | ${bodyZh}`);
+      } else if (bodyEn || bodyZh) {
+        parts.push(`- Step ${step.index} (${step.label}): ${bodyEn || bodyZh}`);
       }
     }
   }
-  if (example.bodyHtml) {
-    const body = htmlToReadableText(example.bodyHtml);
-    if (body) parts.push(body);
+
+  const bodyEn = example.bodyHtml ? htmlToReadableText(example.bodyHtml) : '';
+  const bodyZh = example.bodyZhHtml ? htmlToReadableText(example.bodyZhHtml) : '';
+  if (languageMode === 'zh' && bodyZh) {
+    parts.push(bodyZh);
+  } else if (bodyEn && bodyZh && languageMode !== 'en') {
+    parts.push(`${bodyEn}\n（中文）${bodyZh}`);
+  } else if (bodyEn || bodyZh) {
+    parts.push(bodyEn || bodyZh);
   }
+
   return clipText(parts.join('\n'), maxChars);
 }
 
-function formatComparisonBlock(cmp: CompiledCompareBlock, maxChars = 650): string {
-  const lines: string[] = [`#### 易混对比矩阵：${cmp.title}`];
+function formatComparisonBlock(
+  cmp: CompiledCompareBlock,
+  maxChars = 650,
+  languageMode?: LanguageMode,
+): string {
+  const headingTitle =
+    languageMode === 'zh'
+      ? cmp.titleZh || cmp.title
+      : languageMode === 'en'
+        ? cmp.titleEn || cmp.title
+        : cmp.title;
+  const lines: string[] = [`#### 易混对比矩阵：${headingTitle}`];
   if (cmp.headers.length > 0) {
-    lines.push(`| 维度 | ${cmp.headers.join(' | ')} |`);
+    const renderedHeaders = cmp.headers.map((h, idx) => {
+      const zh = cmp.headersZh?.[idx];
+      if (!zh || zh === h) return h;
+      if (languageMode === 'zh') return zh;
+      if (languageMode === 'en') return h;
+      return `${h} (${zh})`;
+    });
+    lines.push(`| 维度 | ${renderedHeaders.join(' | ')} |`);
   }
   for (const row of cmp.rows) {
-    const cells = row.cellsHtml.map((h) => htmlToReadableText(h).replace(/\n+/g, ' '));
+    const cells = row.cellsHtml.map((h, idx) => {
+      const enText = htmlToReadableText(h).replace(/\n+/g, ' ');
+      const zhHtml = row.cellsZhHtml?.[idx];
+      const zhText = zhHtml ? htmlToReadableText(zhHtml).replace(/\n+/g, ' ') : '';
+      if (!zhText) return enText;
+      if (languageMode === 'zh') return zhText;
+      if (languageMode === 'en') return enText;
+      return enText ? `${enText} / ${zhText}` : zhText;
+    });
+    const dimLabel =
+      row.dimensionZh && row.dimensionZh !== row.dimension
+        ? languageMode === 'zh'
+          ? row.dimensionZh
+          : languageMode === 'en'
+            ? row.dimension
+            : `${row.dimension} (${row.dimensionZh})`
+        : row.dimension;
     const prefix = row.isKeyDiff ? '★ ' : '';
-    lines.push(`| ${prefix}${row.dimension} | ${cells.join(' | ')} |`);
+    lines.push(`| ${prefix}${dimLabel} | ${cells.join(' | ')} |`);
   }
   return clipText(lines.join('\n'), maxChars);
 }
@@ -1535,7 +1598,9 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     sectionBBlocks.push(
       relatedComparisons
         .slice(0, cmpLimit)
-        .map((cmp) => formatComparisonBlock(cmp, promptMode.ragBias === 'comparisons' ? 850 : 520))
+        .map((cmp) =>
+          formatComparisonBlock(cmp, promptMode.ragBias === 'comparisons' ? 850 : 520, languageMode),
+        )
         .join('\n\n'),
     );
   }
@@ -1556,7 +1621,9 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     sectionBBlocks.push(
       relatedExamples
         .slice(0, exLimit)
-        .map((ex) => formatExampleBlock(ex, promptMode.ragBias === 'examples' ? 950 : 520))
+        .map((ex) =>
+          formatExampleBlock(ex, promptMode.ragBias === 'examples' ? 950 : 520, languageMode),
+        )
         .join('\n\n'),
     );
   }

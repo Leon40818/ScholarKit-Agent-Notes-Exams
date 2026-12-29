@@ -26,22 +26,24 @@ import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { RichHtml } from '@/components/study/RichHtml';
 import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import {
   aggregateWeakConcepts,
+  type WeakConceptEntry,
   type WeakConceptReason,
 } from '@/lib/weakness-engine';
 import { cn } from '@/lib/utils';
 
 type NotebookTab = 'errors' | 'weak_concepts';
 
-const WEAK_REASON_META: Record<
+const WEAK_REASON_BADGE_VARIANT: Record<
   WeakConceptReason,
-  { label: string; badgeVariant: 'core' | 'warn' | 'primary' | 'neutral' }
+  'core' | 'warn' | 'primary' | 'neutral'
 > = {
-  ai_misconception: { label: 'AI 盲区', badgeVariant: 'core' },
-  ai_repeat_ask: { label: '高频追问', badgeVariant: 'warn' },
-  low_mastery: { label: '低熟练度', badgeVariant: 'neutral' },
-  unresolved_wrong: { label: '错题关联', badgeVariant: 'core' },
+  ai_misconception: 'core',
+  ai_repeat_ask: 'warn',
+  low_mastery: 'neutral',
+  unresolved_wrong: 'core',
 };
 
 const WEAK_REASON_ORDER: readonly WeakConceptReason[] = [
@@ -51,7 +53,79 @@ const WEAK_REASON_ORDER: readonly WeakConceptReason[] = [
   'unresolved_wrong',
 ];
 
+function getWeakReasonLabel(reason: WeakConceptReason, locale: UiLocale): string {
+  switch (reason) {
+    case 'ai_misconception':
+      return locale === 'en' ? 'AI Misconception' : 'AI 盲区';
+    case 'ai_repeat_ask':
+      return locale === 'en' ? 'Repeated Questions' : '高频追问';
+    case 'low_mastery':
+      return locale === 'en' ? 'Low Mastery' : '低熟练度';
+    case 'unresolved_wrong':
+      return locale === 'en' ? 'Wrong Item Link' : '错题关联';
+  }
+}
+
+function getMasteryLevelDesc(level: number, locale: UiLocale): string {
+  switch (level) {
+    case 1:
+      return locale === 'en' ? '1/5 · Unfamiliar (not mastered)' : '1分 · 生疏（未掌握）';
+    case 2:
+      return locale === 'en' ? '2/5 · Weak (vague, error-prone)' : '2分 · 较弱（有印象但易错）';
+    case 3:
+      return locale === 'en' ? '3/5 · Moderate (understood but fuzzy)' : '3分 · 一般（理解但尚模糊）';
+    case 4:
+      return locale === 'en' ? '4/5 · Proficient (mostly mastered)' : '4分 · 较熟（基本掌握）';
+    case 5:
+      return locale === 'en' ? '5/5 · Mastered (can apply & transfer)' : '5分 · 精通（完全掌握可迁移）';
+    default:
+      return locale === 'en' ? 'Unassessed' : '未评估';
+  }
+}
+
+function formatWeakReasonSummaries(entry: WeakConceptEntry, locale: UiLocale): string[] {
+  if (locale !== 'en') return entry.reasonSummaries;
+  const summaries: string[] = [];
+
+  if (entry.reasons.includes('ai_misconception')) {
+    const firstTitle =
+      entry.activeMisconceptionMemories[0]?.title ??
+      entry.activeWeaknessSignals.find((s) => s.source === 'ai_misconception')?.reason;
+    summaries.push(firstTitle ? `AI misconception: ${firstTitle}` : 'AI-flagged misconception');
+  }
+
+  if (entry.reasons.includes('ai_repeat_ask')) {
+    summaries.push(
+      entry.aiAskCount >= 2
+        ? `Repeated AI questions (${entry.aiAskCount}×)`
+        : 'AI follow-up sticking point',
+    );
+  }
+
+  if (entry.reasons.includes('low_mastery')) {
+    summaries.push(
+      entry.masteryStatus === 'level_1' ? 'Mastery 1/5 (Unfamiliar)' : 'Mastery 2/5 (Weak)',
+    );
+  }
+
+  if (entry.reasons.includes('unresolved_wrong')) {
+    summaries.push(
+      entry.unresolvedWrongCount > 0
+        ? `${entry.unresolvedWrongCount} unresolved mistake(s)`
+        : 'Linked to unresolved wrong item',
+    );
+  }
+
+  const manualSignals = entry.activeWeaknessSignals.filter((s) => s.source === 'manual');
+  if (manualSignals.length > 0) {
+    summaries.push(`Manual weakness flag: ${manualSignals[0].reason}`);
+  }
+
+  return summaries;
+}
+
 export function ErrorNotebook() {
+  const { locale, t, pickText } = useI18n();
   const {
     activeCourse,
     conceptProgress,
@@ -167,7 +241,10 @@ export function ErrorNotebook() {
     navigate({
       view: 'exam',
       examId: activeItems[0].examId,
-      customTitle: `错题本专项穿插重刷 (${qs.length} 题)`,
+      customTitle:
+        locale === 'en'
+          ? `Wrong Items Interleaved Drill (${qs.length} Qs)`
+          : `错题本专项穿插重刷 (${qs.length} 题)`,
       customQuestions: qs,
     });
   };
@@ -180,9 +257,11 @@ export function ErrorNotebook() {
       wrongItemIds,
       conceptIds,
       promptModeId: 'drill_from_errors',
-      sourceLabel: '错题变式补题',
+      sourceLabel: locale === 'en' ? 'Wrong-Item Variant Drill' : '错题变式补题',
       promptPreset:
-        '请基于我当前的错题记录与薄弱知识点，为我针对性补充 5 道高质量变式练习题（不照搬原题干，先出题再在文末附逐项解析与易错点对照）。',
+        locale === 'en'
+          ? 'Based on my current wrong items and weak concepts, generate 5 high-quality variant practice questions (do not copy the original stems verbatim; present the questions first, then include item-by-item explanations and common-pitfall comparisons at the end).'
+          : '请基于我当前的错题记录与薄弱知识点，为我针对性补充 5 道高质量变式练习题（不照搬原题干，先出题再在文末附逐项解析与易错点对照）。',
       autoSubmit: true,
     });
   };
@@ -198,7 +277,10 @@ export function ErrorNotebook() {
     navigate({
       view: 'flashcards',
       conceptIds: targetIds,
-      scopeLabel: `薄弱知识点定向强化 (${targetIds.length} 项)`,
+      scopeLabel:
+        locale === 'en'
+          ? `Weak Concepts Targeted Drill (${targetIds.length} items)`
+          : `薄弱知识点定向强化 (${targetIds.length} 项)`,
     });
   };
 
@@ -208,13 +290,19 @@ export function ErrorNotebook() {
         <div>
           <div className="flex items-center gap-1.5 text-xs font-medium text-sem-core">
             <AlertOctagon className="h-4 w-4" strokeWidth={1.75} />
-            智能错题与薄弱知识点攻克中心
+            {locale === 'en'
+              ? 'Smart Error & Weak-Concept Mastery Hub'
+              : '智能错题与薄弱知识点攻克中心'}
           </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">错题与薄弱本</h1>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">{t('errors.title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {activeTab === 'errors'
-              ? '自动汇总模拟卷中答错以及标记为「蒙的」的题目，支持一键打包穿插重刷或交由 AI 变式补题。'
-              : '自动融合 AI 盲区记忆、高频追问、低熟练度评分与未攻克错题，精准定位考前最值得投入的薄弱知识点。'}
+              ? locale === 'en'
+                ? 'Automatically gathers missed and low-confidence ("guessed") mock exam questions for one-click interleaved drills or AI variant practice.'
+                : '自动汇总模拟卷中答错以及标记为「蒙的」的题目，支持一键打包穿插重刷或交由 AI 变式补题。'
+              : locale === 'en'
+                ? 'Fuses AI misconception memories, repeated questions, low mastery ratings, and unresolved mistakes to pinpoint your highest-impact weak concepts.'
+                : '自动融合 AI 盲区记忆、高频追问、低熟练度评分与未攻克错题，精准定位考前最值得投入的薄弱知识点。'}
           </p>
         </div>
 
@@ -229,11 +317,11 @@ export function ErrorNotebook() {
                     onClick={launchAiDrillFromErrors}
                   >
                     <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-                    AI 基于错题补充出题
+                    {locale === 'en' ? 'AI Variant Drill' : 'AI 基于错题补充出题'}
                   </Button>
                   <Button variant="default" onClick={launchWrongDrill}>
                     <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
-                    一键重刷未攻克错题 ({activeItems.length})
+                    {t('errors.practiceWrong')} ({activeItems.length})
                   </Button>
                 </>
               )}
@@ -244,7 +332,7 @@ export function ErrorNotebook() {
                   onClick={() => openExportCenter('ai_pack')}
                 >
                   <Download className="h-4 w-4" strokeWidth={1.75} />
-                  导出错题给外部 AI
+                  {locale === 'en' ? 'Export Errors for AI' : '导出错题给外部 AI'}
                 </Button>
               )}
             </>
@@ -255,7 +343,7 @@ export function ErrorNotebook() {
                 onClick={() => openExportCenter('ai_pack')}
               >
                 <Download className="h-4 w-4" strokeWidth={1.75} />
-                导出薄弱点给外部 AI
+                {locale === 'en' ? 'Export Weaknesses for AI' : '导出薄弱点给外部 AI'}
               </Button>
               <Button
                 variant="default"
@@ -264,7 +352,7 @@ export function ErrorNotebook() {
                 onClick={launchFocusedWeakFlashcards}
               >
                 <Layers className="h-4 w-4" strokeWidth={1.75} />
-                定向闪卡强化
+                {locale === 'en' ? 'Targeted Flashcard Drill' : '定向闪卡强化'}
                 {filteredWeakEntries.length > 0 ? ` (${filteredWeakEntries.length})` : ''}
               </Button>
             </>
@@ -275,7 +363,11 @@ export function ErrorNotebook() {
       {/* Dual-Tab Workspace Switcher */}
       <div
         role="tablist"
-        aria-label="错题本与薄弱知识点本切换"
+        aria-label={
+          locale === 'en'
+            ? 'Switch between Wrong Items and Weak Concepts'
+            : '错题本与薄弱知识点本切换'
+        }
         data-testid="error-notebook-tabs"
         className="inline-flex rounded-lg border border-border bg-surface-subtle p-1 text-xs"
       >
@@ -293,7 +385,7 @@ export function ErrorNotebook() {
           )}
         >
           <AlertOctagon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>错题本</span>
+          <span>{locale === 'en' ? 'Wrong Items' : '错题本'}</span>
           <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] text-muted-foreground">
             {activeItems.length}
           </span>
@@ -313,7 +405,7 @@ export function ErrorNotebook() {
           )}
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>薄弱知识点本</span>
+          <span>{locale === 'en' ? 'Weak Concepts' : '薄弱知识点本'}</span>
           <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] text-muted-foreground">
             {weakAggregation.totalCount}
           </span>
@@ -325,16 +417,18 @@ export function ErrorNotebook() {
         wrongItems.length === 0 ? (
           <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
             <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
-            <h2 className="text-base font-semibold">目前还没有错题记录</h2>
+            <h2 className="text-base font-semibold">{t('errors.emptyAll')}</h2>
             <p className="text-sm text-muted-foreground">
-              去完成一套随堂练习或全真模考吧！答错或标记「蒙的」的题目都会自动归档到这里。
+              {locale === 'en'
+                ? 'Complete a practice quiz or full mock exam — any missed or "guessed" questions will automatically appear here.'
+                : '去完成一套随堂练习或全真模考吧！答错或标记「蒙的」的题目都会自动归档到这里。'}
             </p>
             {activeCourse.exams[0] && (
               <Button
                 variant="soft"
                 onClick={() => navigate({ view: 'exam', examId: activeCourse.exams[0].id })}
               >
-                前往模拟练习卷
+                {locale === 'en' ? 'Go to Practice Exam' : '前往模拟练习卷'}
               </Button>
             )}
           </div>
@@ -355,10 +449,18 @@ export function ErrorNotebook() {
                       </span>
                       <span className="text-xs text-muted-foreground">{entry.examTitle}</span>
                       {item.wrongCount > 0 && (
-                        <Badge variant="core">答错 {item.wrongCount} 次</Badge>
+                        <Badge variant="core">
+                          {locale === 'en'
+                            ? `Missed ${item.wrongCount}×`
+                            : `答错 ${item.wrongCount} 次`}
+                        </Badge>
                       )}
                       {item.lowConfidenceCount > 0 && (
-                        <Badge variant="warn">蒙对/犹豫 {item.lowConfidenceCount} 次</Badge>
+                        <Badge variant="warn">
+                          {locale === 'en'
+                            ? `Guessed / Unsure ${item.lowConfidenceCount}×`
+                            : `蒙对/犹豫 ${item.lowConfidenceCount} 次`}
+                        </Badge>
                       )}
                     </div>
                     <div className="flex items-center gap-2">
@@ -373,14 +475,14 @@ export function ErrorNotebook() {
                           })
                         }
                       >
-                        去重做
+                        {locale === 'en' ? 'Retry' : '去重做'}
                       </Button>
                       <Button
                         size="xs"
                         variant="outline"
                         onClick={() => void toggleWrongResolved(item.id, true)}
                       >
-                        标记已攻克
+                        {t('errors.markResolved')}
                       </Button>
                     </div>
                   </div>
@@ -389,22 +491,32 @@ export function ErrorNotebook() {
 
                   <details className="rounded-lg border border-border bg-surface-subtle/60 px-3.5 py-2">
                     <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-                      查看参考解析与原知识点
+                      {locale === 'en'
+                        ? 'View explanation & linked concepts'
+                        : '查看参考解析与原知识点'}
                     </summary>
                     <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
                       <RichHtml html={entry.question.explanationHtml} className="text-xs" />
                       <div className="flex flex-wrap gap-1.5">
-                        {entry.question.conceptIds.map((cid) => (
-                          <Button
-                            key={cid}
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => openConceptDrawer(cid)}
-                          >
-                            <BookOpen className="h-3 w-3" strokeWidth={1.75} />
-                            {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
-                          </Button>
-                        ))}
+                        {entry.question.conceptIds.map((cid) => {
+                          const concept = activeCourse.concepts[cid]?.concept;
+                          return (
+                            <Button
+                              key={cid}
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => openConceptDrawer(cid)}
+                            >
+                              <BookOpen className="h-3 w-3" strokeWidth={1.75} />
+                              {pickText(
+                                concept
+                                  ? { en: concept.titleEn, zh: concept.titleZh }
+                                  : undefined,
+                                cid,
+                              )}
+                            </Button>
+                          );
+                        })}
                       </div>
                     </div>
                   </details>
@@ -415,7 +527,9 @@ export function ErrorNotebook() {
             {resolvedItems.length > 0 && (
               <details className="rounded-xl border border-border bg-surface-subtle/40 p-4">
                 <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">
-                  已攻克的错题归档（{resolvedItems.length}）
+                  {locale === 'en'
+                    ? `Resolved Mistakes Archive (${resolvedItems.length})`
+                    : `已攻克的错题归档（${resolvedItems.length}）`}
                 </summary>
                 <div className="mt-3 space-y-2">
                   {resolvedItems.map((item) => {
@@ -435,7 +549,7 @@ export function ErrorNotebook() {
                           variant="ghost"
                           onClick={() => void toggleWrongResolved(item.id, false)}
                         >
-                          重新激活
+                          {t('errors.reopen')}
                         </Button>
                       </div>
                     );
@@ -454,7 +568,7 @@ export function ErrorNotebook() {
           <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs font-medium text-muted-foreground">
-                按归因筛选:
+                {locale === 'en' ? 'Filter by cause:' : '按归因筛选:'}
               </span>
               {WEAK_REASON_ORDER.map((reason) => (
                 <FilterCheckbox
@@ -462,7 +576,7 @@ export function ErrorNotebook() {
                   data-testid={`weak-filter-${reason}`}
                   checked={selectedReasons.includes(reason)}
                   onChange={(checked) => toggleReasonFilter(reason, checked)}
-                  label={WEAK_REASON_META[reason].label}
+                  label={getWeakReasonLabel(reason, locale)}
                   count={weakAggregation.countsByReason[reason]}
                   size="sm"
                   tone="neutral"
@@ -476,7 +590,7 @@ export function ErrorNotebook() {
                 variant="ghost"
                 onClick={() => setSelectedReasons([])}
               >
-                清除筛选
+                {locale === 'en' ? 'Clear filters' : '清除筛选'}
               </Button>
             )}
           </section>
@@ -484,22 +598,30 @@ export function ErrorNotebook() {
           {weakAggregation.totalCount === 0 ? (
             <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
               <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
-              <h2 className="text-base font-semibold">当前暂无薄弱知识点</h2>
+              <h2 className="text-base font-semibold">
+                {locale === 'en' ? 'No Weak Concepts Right Now' : '当前暂无薄弱知识点'}
+              </h2>
               <p className="text-sm text-muted-foreground">
-                随着你在讲义中评估熟练度、在模考中产生错题、或在 AI 助教中提炼易错盲区与高频追问，薄弱知识点会自动汇总到这里并联动 FSRS 加权复习。
+                {locale === 'en'
+                  ? 'As you rate mastery in lectures, miss exam questions, or log misconceptions and repeat questions in AI Tutor, weak concepts will aggregate here and boost FSRS reviews.'
+                  : '随着你在讲义中评估熟练度、在模考中产生错题、或在 AI 助教中提炼易错盲区与高频追问，薄弱知识点会自动汇总到这里并联动 FSRS 加权复习。'}
               </p>
             </div>
           ) : filteredWeakEntries.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle/35 p-8 text-center space-y-2.5">
               <p className="text-sm font-medium text-foreground">
-                当前筛选条件下没有匹配的薄弱知识点
+                {locale === 'en'
+                  ? 'No weak concepts match the selected filters'
+                  : '当前筛选条件下没有匹配的薄弱知识点'}
               </p>
               <Button
                 size="xs"
                 variant="outline"
                 onClick={() => setSelectedReasons([])}
               >
-                显示全部 {weakAggregation.totalCount} 个薄弱知识点
+                {locale === 'en'
+                  ? `Show all ${weakAggregation.totalCount} weak concepts`
+                  : `显示全部 ${weakAggregation.totalCount} 个薄弱知识点`}
               </Button>
             </div>
           ) : (
@@ -511,6 +633,24 @@ export function ErrorNotebook() {
                   void setConceptMastery(entry.conceptId, next);
                 };
 
+                const moduleLabel = pickText(
+                  activeCourse.concepts[entry.conceptId]?.moduleTitle,
+                  entry.moduleTitleZh,
+                );
+                const primaryTitle = pickText(
+                  { en: entry.titleEn, zh: entry.titleZh },
+                  entry.conceptId,
+                );
+                const secondaryTitle =
+                  locale === 'en'
+                    ? entry.titleZh && entry.titleZh !== primaryTitle
+                      ? entry.titleZh
+                      : ''
+                    : entry.titleEn && entry.titleEn !== primaryTitle
+                      ? entry.titleEn
+                      : '';
+                const summaries = formatWeakReasonSummaries(entry, locale);
+
                 return (
                   <article
                     key={entry.conceptId}
@@ -521,39 +661,50 @@ export function ErrorNotebook() {
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="neutral">{entry.moduleTitleZh}</Badge>
+                          <Badge variant="neutral">{moduleLabel}</Badge>
                           <span className="inline-flex items-center rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono text-[10.5px] font-semibold text-foreground tabular-nums">
-                            严重度 {entry.severityScore}
+                            {locale === 'en'
+                              ? `Severity ${entry.severityScore}`
+                              : `严重度 ${entry.severityScore}`}
                           </span>
                           {entry.reasons.map((r) => (
-                            <Badge key={r} variant={WEAK_REASON_META[r].badgeVariant}>
-                              {WEAK_REASON_META[r].label}
+                            <Badge key={r} variant={WEAK_REASON_BADGE_VARIANT[r]}>
+                              {getWeakReasonLabel(r, locale)}
                             </Badge>
                           ))}
                           {entry.reasons.length === 0 && (
-                            <Badge variant="warn">手动标记</Badge>
+                            <Badge variant="warn">
+                              {locale === 'en' ? 'Manual Flag' : '手动标记'}
+                            </Badge>
                           )}
                         </div>
 
                         <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
-                          <span>{entry.titleZh}</span>
-                          <span className="text-xs font-normal text-muted-foreground">
-                            {entry.titleEn}
-                          </span>
+                          <span>{primaryTitle}</span>
+                          {secondaryTitle && (
+                            <span className="text-xs font-normal text-muted-foreground">
+                              {secondaryTitle}
+                            </span>
+                          )}
                         </h3>
                       </div>
 
                       {/* Inline 1–5 Mastery Quick Rating */}
                       <div
                         role="group"
-                        aria-label={`调整 ${entry.titleZh} 熟练度`}
+                        aria-label={
+                          locale === 'en'
+                            ? `Adjust mastery for ${primaryTitle}`
+                            : `调整 ${primaryTitle} 熟练度`
+                        }
                         className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
                       >
                         <span className="px-1 text-[10px] font-medium text-muted-foreground">
-                          熟练度
+                          {locale === 'en' ? 'Mastery' : '熟练度'}
                         </span>
                         {MASTERY_LEVELS.map((item) => {
                           const active = entry.masteryStatus === item.status;
+                          const desc = getMasteryLevelDesc(item.level, locale);
                           return (
                             <button
                               key={item.status}
@@ -562,8 +713,12 @@ export function ErrorNotebook() {
                               onClick={() => handleMasteryClick(item.status)}
                               title={
                                 active
-                                  ? `${item.desc}，再次点击重置为未评估`
-                                  : `${item.desc}（点击切换熟练度）`
+                                  ? locale === 'en'
+                                    ? `${desc} — click again to reset to unassessed`
+                                    : `${desc}，再次点击重置为未评估`
+                                  : locale === 'en'
+                                    ? `${desc} (click to set mastery)`
+                                    : `${desc}（点击切换熟练度）`
                               }
                               className={cn(
                                 'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
@@ -584,26 +739,32 @@ export function ErrorNotebook() {
                       {entry.aiAskCount > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle/70 px-2 py-0.5 text-[11px] tabular-nums">
                           <MessageSquare className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          追问 {entry.aiAskCount} 次
+                          {locale === 'en'
+                            ? `Asked AI ${entry.aiAskCount}×`
+                            : `追问 ${entry.aiAskCount} 次`}
                         </span>
                       )}
                       {entry.unresolvedWrongCount > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-md border border-sem-core/30 bg-sem-core-soft/45 px-2 py-0.5 text-[11px] text-sem-core tabular-nums">
                           <AlertOctagon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          未攻克错题 {entry.unresolvedWrongCount} 次
+                          {locale === 'en'
+                            ? `Unresolved mistakes: ${entry.unresolvedWrongCount}`
+                            : `未攻克错题 ${entry.unresolvedWrongCount} 次`}
                         </span>
                       )}
                       {entry.maxPriorityBoost > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-md border border-sem-warn/35 bg-sem-warn-soft/50 px-2 py-0.5 text-[11px] text-sem-warn tabular-nums">
                           <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          FSRS 优先强化 +{entry.maxPriorityBoost}
+                          {locale === 'en'
+                            ? `FSRS Priority Boost +${entry.maxPriorityBoost}`
+                            : `FSRS 优先强化 +${entry.maxPriorityBoost}`}
                         </span>
                       )}
                     </div>
 
-                    {entry.reasonSummaries.length > 0 && (
+                    {summaries.length > 0 && (
                       <ul className="space-y-0.5 text-xs leading-relaxed text-muted-foreground">
-                        {entry.reasonSummaries.map((summary, i) => (
+                        {summaries.map((summary, i) => (
                           <li key={i} className="flex items-baseline gap-1.5">
                             <span
                               aria-hidden="true"
@@ -623,7 +784,7 @@ export function ErrorNotebook() {
                         onClick={() => openConceptDrawer(entry.conceptId)}
                       >
                         <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        查看知识卡
+                        {locale === 'en' ? 'View Concept Card' : '查看知识卡'}
                       </Button>
                       <Button
                         size="xs"
@@ -632,13 +793,19 @@ export function ErrorNotebook() {
                           openAiTutor({
                             conceptId: entry.conceptId,
                             promptModeId: 'socratic_guide',
-                            sourceLabel: `靶向攻克 · ${entry.titleZh}`,
-                            promptPreset: `请针对我的薄弱知识点「${entry.titleZh}（${entry.titleEn}）」进行靶向诊断与苏格拉底式引导：先帮我定位最容易混淆的误区，再出 1 道检验题确认我真正掌握。`,
+                            sourceLabel:
+                              locale === 'en'
+                                ? `Targeted Coaching · ${primaryTitle}`
+                                : `靶向攻克 · ${entry.titleZh}`,
+                            promptPreset:
+                              locale === 'en'
+                                ? `Run a targeted diagnosis and Socratic coaching session for my weak concept "${entry.titleEn} (${entry.titleZh})": first identify the most common confusion or pitfall, then give me 1 check question to confirm real mastery.`
+                                : `请针对我的薄弱知识点「${entry.titleZh}（${entry.titleEn}）」进行靶向诊断与苏格拉底式引导：先帮我定位最容易混淆的误区，再出 1 道检验题确认我真正掌握。`,
                           })
                         }
                       >
                         <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        AI 靶向攻克
+                        {locale === 'en' ? 'AI Targeted Coaching' : 'AI 靶向攻克'}
                       </Button>
                       <Button
                         size="xs"
@@ -646,11 +813,15 @@ export function ErrorNotebook() {
                         data-testid={`weak-resolve-btn-${entry.conceptId}`}
                         onClick={() => {
                           void resolveConceptWeakness(entry.conceptId);
-                          showToast(`已将「${entry.titleZh}」的薄弱信号标为已攻克`);
+                          showToast(
+                            locale === 'en'
+                              ? `Marked weakness signals for "${primaryTitle}" as resolved`
+                              : `已将「${entry.titleZh}」的薄弱信号标为已攻克`,
+                          );
                         }}
                       >
                         <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        标为已攻克
+                        {t('errors.markResolved')}
                       </Button>
                     </div>
                   </article>

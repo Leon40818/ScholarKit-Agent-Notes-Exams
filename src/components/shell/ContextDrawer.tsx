@@ -16,6 +16,7 @@ import {
   DRAWER_TABLET_SPLIT_MIN_WIDTH,
   useStudy,
 } from '@/engine/study-context';
+import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
 import { ComparisonMatrix } from '@/components/study/ComparisonMatrix';
@@ -42,6 +43,7 @@ export function ContextDrawer() {
     activeCourse,
     navigate,
   } = useStudy();
+  const { locale, t, pickText } = useI18n();
 
   const record = drawerConceptId ? activeCourse.concepts[drawerConceptId] : null;
   const isAiTab = rightPanelTab === 'ai';
@@ -175,7 +177,7 @@ export function ContextDrawer() {
   return (
     <aside
       role="complementary"
-      aria-label={isAiTab ? 'AI 助教侧边栏' : '原知识点溯源预览'}
+      aria-label={isAiTab ? t('ai.panelTitle') : t('ai.sourceTab')}
       data-testid="context-drawer"
       data-drawer-tab={rightPanelTab}
       data-drawer-concept={record?.concept.id ?? ''}
@@ -202,14 +204,22 @@ export function ContextDrawer() {
           role="separator"
           tabIndex={0}
           aria-orientation="vertical"
-          aria-label="拖拽或按左右方向键调整侧栏宽度，双击复位"
+          aria-label={
+            locale === 'en'
+              ? 'Drag or press Left/Right arrow keys to resize panel, double-click to reset'
+              : '拖拽或按左右方向键调整侧栏宽度，双击复位'
+          }
           aria-valuemin={minResizeWidth}
           aria-valuemax={maxDrawerWidth}
           aria-valuenow={effectiveDrawerWidth}
           aria-valuetext={`${effectiveDrawerWidth}px`}
           data-testid="context-drawer-resize-handle"
           data-dragging={dragging ? 'true' : 'false'}
-          title="左右拖拽调整侧栏宽度（双击复位）"
+          title={
+            locale === 'en'
+              ? `${t('ai.resizeHint')} (double-click to reset)`
+              : `${t('ai.resizeHint')}（双击复位）`
+          }
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -230,7 +240,15 @@ export function ContextDrawer() {
           <button
             type="button"
             onClick={() => setMobileExpanded((v) => !v)}
-            aria-label={mobileExpanded ? '切换为半屏对照' : '切换为全屏展开'}
+            aria-label={
+              mobileExpanded
+                ? locale === 'en'
+                  ? 'Collapse to half-screen view'
+                  : '切换为半屏对照'
+                : locale === 'en'
+                  ? 'Expand to full-screen view'
+                  : '切换为全屏展开'
+            }
             className="flex w-full shrink-0 items-center justify-center pt-2 pb-1 cursor-pointer focus:outline-none"
           >
             <span
@@ -244,7 +262,7 @@ export function ContextDrawer() {
         <div className="flex min-w-0 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface px-3 pt-1">
           <div
             role="tablist"
-            aria-label="右侧辅助面板切换"
+            aria-label={locale === 'en' ? 'Side panel tabs' : '右侧辅助面板切换'}
             className="flex min-w-0 flex-1 items-center gap-0.5"
           >
             <button
@@ -266,7 +284,7 @@ export function ContextDrawer() {
               )}
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              原知识溯源
+              {t('ai.sourceTab')}
             </button>
 
             <button
@@ -288,7 +306,7 @@ export function ContextDrawer() {
               )}
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              AI 助教
+              {t('ai.panelTitle')}
             </button>
           </div>
 
@@ -305,8 +323,12 @@ export function ContextDrawer() {
                 }
                 title={
                   tabletDrawerMode === 'overlay'
-                    ? '当前为浮层覆盖模式，点击切为分屏并排（主内容仍保留 ≥ 520px）'
-                    : '当前为分屏并排模式，点击切为浮层覆盖'
+                    ? locale === 'en'
+                      ? 'Overlay mode active; click to switch to side-by-side split'
+                      : '当前为浮层覆盖模式，点击切为分屏并排（主内容仍保留 ≥ 520px）'
+                    : locale === 'en'
+                      ? 'Split mode active; click to switch to overlay'
+                      : '当前为分屏并排模式，点击切为浮层覆盖'
                 }
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface-subtle px-1.5 text-[11px] font-medium text-foreground hover:border-primary/40 transition-colors cursor-pointer whitespace-nowrap"
               >
@@ -322,7 +344,7 @@ export function ContextDrawer() {
                       : 'text-muted-foreground',
                   )}
                 >
-                  浮层
+                  {locale === 'en' ? 'Overlay' : '浮层'}
                 </span>
                 <span className="text-muted-foreground/60">/</span>
                 <span
@@ -332,7 +354,7 @@ export function ContextDrawer() {
                       : 'text-muted-foreground',
                   )}
                 >
-                  分屏
+                  {locale === 'en' ? 'Split' : '分屏'}
                 </span>
               </button>
             )}
@@ -344,18 +366,26 @@ export function ContextDrawer() {
                 data-testid="mobile-sheet-expand-toggle"
                 aria-pressed={mobileExpanded}
                 onClick={() => setMobileExpanded((v) => !v)}
-                title={mobileExpanded ? '收起为半屏对照视图' : '展开为全屏视图'}
+                title={
+                  mobileExpanded
+                    ? locale === 'en'
+                      ? 'Collapse to half-screen view'
+                      : '收起为半屏对照视图'
+                    : locale === 'en'
+                      ? 'Expand to full-screen view'
+                      : '展开为全屏视图'
+                }
                 className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-1 text-[11px] font-medium text-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
               >
                 {mobileExpanded ? (
                   <>
                     <Minimize2 className="h-3 w-3 shrink-0 text-primary" />
-                    <span>半屏对照</span>
+                    <span>{locale === 'en' ? 'Half View' : '半屏对照'}</span>
                   </>
                 ) : (
                   <>
                     <Maximize2 className="h-3 w-3 shrink-0 text-primary" />
-                    <span>全屏展开</span>
+                    <span>{locale === 'en' ? 'Full Screen' : '全屏展开'}</span>
                   </>
                 )}
               </button>
@@ -366,8 +396,8 @@ export function ContextDrawer() {
               variant="ghost"
               data-testid="context-drawer-close"
               onClick={closeRightPanel}
-              title="关闭右侧面板 (Esc)"
-              aria-label="关闭右侧面板"
+              title={`${t('common.close')} (Esc)`}
+              aria-label={t('common.close')}
               className="h-7 w-7 shrink-0"
             >
               <X className="h-4 w-4" />
@@ -395,14 +425,14 @@ export function ContextDrawer() {
                     onClick={goBackConceptDrawer}
                     data-testid="context-drawer-back"
                     className="inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-                    title="返回上一条溯源知识点"
+                    title={locale === 'en' ? 'Return to previous concept' : '返回上一条溯源知识点'}
                   >
                     <ArrowLeft className="h-3 w-3 shrink-0" />
-                    返回上一条
+                    {locale === 'en' ? t('common.back') : '返回上一条'}
                   </button>
                 )}
                 <h2 className="truncate text-xs font-semibold text-foreground">
-                  {record.moduleTitle.zh}
+                  {pickText(record.moduleTitle)}
                 </h2>
               </div>
 
@@ -417,7 +447,7 @@ export function ContextDrawer() {
                   navigate({ view: 'module', moduleId: modId, anchor: `concept-${cid}` });
                 }}
               >
-                前往本章
+                {locale === 'en' ? 'Open Module' : '前往本章'}
                 <ArrowUpRight className="h-3 w-3 shrink-0" />
               </Button>
             </div>
@@ -437,9 +467,13 @@ export function ContextDrawer() {
             ) : (
               <div className="rounded-xl border border-dashed border-border-strong bg-surface-subtle/40 p-6 text-center space-y-3">
                 <BookOpen className="mx-auto h-7 w-7 text-muted-foreground" />
-                <div className="text-sm font-semibold text-foreground">尚未选中溯源知识点</div>
+                <div className="text-sm font-semibold text-foreground">
+                  {locale === 'en' ? 'No source concept selected' : '尚未选中溯源知识点'}
+                </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  点击正文中的双语术语、先修知识链接、题目关联考点，或 AI 回复顶部的「参考笔记」标签，即可在此不离场预览原知识卡。
+                  {locale === 'en'
+                    ? 'Click any bilingual term, prerequisite link, exam concept tag, or AI reference pill to inspect the original knowledge card without leaving your current view.'
+                    : '点击正文中的双语术语、先修知识链接、题目关联考点，或 AI 回复顶部的「参考笔记」标签，即可在此不离场预览原知识卡。'}
                 </p>
                 {seedConceptRecord && (
                   <Button
@@ -449,7 +483,9 @@ export function ContextDrawer() {
                     onClick={() => openConceptDrawer(seedConceptRecord.concept.id)}
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    查看当前语境：{seedConceptRecord.concept.titleZh}
+                    {locale === 'en'
+                      ? `Open current context: ${seedConceptRecord.concept.titleEn}`
+                      : `查看当前语境：${seedConceptRecord.concept.titleZh}`}
                   </Button>
                 )}
               </div>

@@ -9,6 +9,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 const MIN_ZOOM = 0.25;
@@ -55,7 +56,7 @@ export function DiagramViewport({
   initialZoom,
   onZoomChange,
   onRequestExpand,
-  expandLabel = '对照放大',
+  expandLabel,
   isExpanded = false,
   className,
 }: {
@@ -69,6 +70,9 @@ export function DiagramViewport({
   isExpanded?: boolean;
   className?: string;
 }) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+  const resolvedExpandLabel = expandLabel ?? (isEn ? 'Compare' : '对照放大');
   const viewportRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
@@ -300,8 +304,8 @@ export function DiagramViewport({
               type="button"
               onClick={() => zoomTo(zoom - 0.25)}
               disabled={zoom <= MIN_ZOOM}
-              aria-label="缩小图表"
-              title="缩小 (-25%)"
+              aria-label={isEn ? 'Zoom out diagram' : '缩小图表'}
+              title={isEn ? 'Zoom out (-25%)' : '缩小 (-25%)'}
               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -310,7 +314,7 @@ export function DiagramViewport({
               type="button"
               data-diagram-zoom-pct={mode}
               onClick={() => zoomTo(1)}
-              title="点击重置为 100% 原尺寸"
+              title={isEn ? 'Click to reset to 100% scale' : '点击重置为 100% 原尺寸'}
               className="min-w-[3.2rem] px-1.5 text-center font-mono text-[11px] font-semibold text-foreground tabular-nums hover:text-primary cursor-pointer"
             >
               {Math.round(zoom * 100)}%
@@ -319,8 +323,8 @@ export function DiagramViewport({
               type="button"
               onClick={() => zoomTo(zoom + 0.25)}
               disabled={zoom >= MAX_ZOOM}
-              aria-label="放大图表"
-              title="放大 (+25%)"
+              aria-label={isEn ? 'Zoom in diagram' : '放大图表'}
+              title={isEn ? 'Zoom in (+25%)' : '放大 (+25%)'}
               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -334,10 +338,10 @@ export function DiagramViewport({
             size="xs"
             variant="outline"
             onClick={() => zoomTo(computeFitScale())}
-            title="缩放至完整适配当前视口"
+            title={isEn ? 'Scale to fit current viewport' : '缩放至完整适配当前视口'}
           >
             <Scan className="h-3 w-3" />
-            适配
+            {isEn ? 'Fit' : '适配'}
           </Button>
 
           {isPaneMode && (
@@ -353,7 +357,7 @@ export function DiagramViewport({
                 )}
               >
                 <MousePointerClick className="h-3 w-3" />
-                滚轮缩放
+                {isEn ? 'Wheel zoom' : '滚轮缩放'}
               </button>
               <button
                 type="button"
@@ -366,7 +370,7 @@ export function DiagramViewport({
                 )}
               >
                 <Hand className="h-3 w-3" />
-                滚轮平移
+                {isEn ? 'Wheel pan' : '滚轮平移'}
               </button>
             </div>
           )}
@@ -379,7 +383,9 @@ export function DiagramViewport({
                 {Math.round(dims.width)} × {Math.round(dims.height)} px
               </span>
               <span className="hidden xl:inline">
-                拖动平移 · {wheelMode === 'zoom' ? '滚轮缩放' : '滚轮滚动'} · 双击切换比例
+                {isEn
+                  ? `Drag to pan · ${wheelMode === 'zoom' ? 'Wheel to zoom' : 'Wheel to scroll'} · Double-click to toggle zoom`
+                  : `拖动平移 · ${wheelMode === 'zoom' ? '滚轮缩放' : '滚轮滚动'} · 双击切换比例`}
               </span>
             </>
           ) : (
@@ -387,7 +393,7 @@ export function DiagramViewport({
               {isWideOverflow && (
                 <span className="hidden md:inline-flex items-center gap-1">
                   <MoveHorizontal className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  拖动或滚动浏览 · Ctrl+滚轮缩放
+                  {isEn ? 'Drag or scroll · Ctrl+wheel zoom' : '拖动或滚动浏览 · Ctrl+滚轮缩放'}
                 </span>
               )}
               {onRequestExpand && (
@@ -395,10 +401,14 @@ export function DiagramViewport({
                   size="xs"
                   variant={isExpanded ? 'secondary' : 'outline'}
                   onClick={onRequestExpand}
-                  title="在非阻塞分屏视图中放大对照，不遮挡题干与作答区"
+                  title={
+                    isEn
+                      ? 'Open in non-blocking split view alongside notes and questions'
+                      : '在非阻塞分屏视图中放大对照，不遮挡题干与作答区'
+                  }
                 >
                   <PanelTop className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {isExpanded ? '正在对照' : expandLabel}
+                  {isExpanded ? (isEn ? 'Comparing' : '正在对照') : resolvedExpandLabel}
                 </Button>
               )}
             </>

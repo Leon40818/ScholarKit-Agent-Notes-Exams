@@ -80,43 +80,53 @@ import {
 } from '@/components/ui/dialog';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
 import { formatCompactTokens, inferModelContextLimit } from '@/lib/context-metrics';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 type SettingsTabId = 'connection' | 'models' | 'thinking' | 'transport';
 type PresetCategoryFilter = 'all' | AiPresetCategory;
 
-const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> = [
-  { id: 'connection', label: '连接与密钥' },
-  { id: 'models', label: '模型与参数' },
-  { id: 'thinking', label: '思考与扩展' },
-  { id: 'transport', label: '传输与隐私' },
+const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; labelZh: string; labelEn: string }> = [
+  { id: 'connection', labelZh: '连接与密钥', labelEn: 'Connection & Keys' },
+  { id: 'models', labelZh: '模型与参数', labelEn: 'Models & Params' },
+  { id: 'thinking', labelZh: '思考与扩展', labelEn: 'Thinking & Extras' },
+  { id: 'transport', labelZh: '传输与隐私', labelEn: 'Transport & Privacy' },
 ];
 
-const PRESET_CATEGORIES: ReadonlyArray<{ id: PresetCategoryFilter; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'official', label: '官方' },
-  { id: 'cloud', label: '云聚合' },
-  { id: 'local', label: '本地' },
+const PRESET_CATEGORIES: ReadonlyArray<{
+  id: PresetCategoryFilter;
+  labelZh: string;
+  labelEn: string;
+}> = [
+  { id: 'all', labelZh: '全部', labelEn: 'All' },
+  { id: 'official', labelZh: '官方', labelEn: 'Official' },
+  { id: 'cloud', labelZh: '云聚合', labelEn: 'Cloud' },
+  { id: 'local', labelZh: '本地', labelEn: 'Local' },
 ];
 
 const CAPABILITY_META: ReadonlyArray<{
   key: AiModelCapability;
-  label: string;
+  labelZh: string;
+  labelEn: string;
   Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
-  { key: 'reasoning', label: '深度推理', Icon: Brain },
-  { key: 'vision', label: '视觉理解', Icon: Eye },
-  { key: 'function-call', label: '工具调用', Icon: Wrench },
-  { key: 'free', label: '免费额度', Icon: Sparkles },
+  { key: 'reasoning', labelZh: '深度推理', labelEn: 'Reasoning', Icon: Brain },
+  { key: 'vision', labelZh: '视觉理解', labelEn: 'Vision', Icon: Eye },
+  { key: 'function-call', labelZh: '工具调用', labelEn: 'Tool Calling', Icon: Wrench },
+  { key: 'free', labelZh: '免费额度', labelEn: 'Free Tier', Icon: Sparkles },
 ];
 
-const REASONING_EFFORT_OPTIONS: ReadonlyArray<{ value: AiReasoningEffort; label: string }> = [
-  { value: '', label: '默认（不传）' },
-  { value: 'minimal', label: 'minimal' },
-  { value: 'low', label: 'low' },
-  { value: 'medium', label: 'medium' },
-  { value: 'high', label: 'high' },
-  { value: 'max', label: 'max' },
+const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
+  value: AiReasoningEffort;
+  labelZh: string;
+  labelEn: string;
+}> = [
+  { value: '', labelZh: '默认（不传）', labelEn: 'Default (omit)' },
+  { value: 'minimal', labelZh: 'minimal', labelEn: 'minimal' },
+  { value: 'low', labelZh: 'low', labelEn: 'low' },
+  { value: 'medium', labelZh: 'medium', labelEn: 'medium' },
+  { value: 'high', labelZh: 'high', labelEn: 'high' },
+  { value: 'max', labelZh: 'max', labelEn: 'max' },
 ];
 
 const DEFAULT_BASE_URL_BY_PROVIDER: Record<AiProvider, string> = {
@@ -198,6 +208,8 @@ export function AiSettingsDialog({
   config: AiConfigState;
   onSave: (next: AiConfigState) => void;
 }) {
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
   const [draft, setDraft] = useState<AiConfigState>(config);
   const [activeTab, setActiveTab] = useState<SettingsTabId>('connection');
   const [sidebarSearch, setSidebarSearch] = useState('');
@@ -454,7 +466,7 @@ export function AiSettingsDialog({
     const copy: AiProfile = {
       ...source,
       id: `${source.id.slice(0, 20)}-copy-${suffix}`,
-      name: `${source.name} 副本`,
+      name: isEn ? `${source.name} Copy` : `${source.name} 副本`,
       apiKeys: (source.apiKeys ?? []).map((entry, idx) => ({
         ...entry,
         id: `key-${suffix}-${idx + 1}`,
@@ -823,7 +835,11 @@ export function AiSettingsDialog({
         signal: controller.signal,
       });
       if (summary.totalCount === 0) {
-        setTestErrorBanner('当前配置未填写可用的 API Key，且该端点不允许免 Key 访问');
+        setTestErrorBanner(
+          isEn
+            ? 'No active API key is configured, and this endpoint does not allow keyless access.'
+            : '当前配置未填写可用的 API Key，且该端点不允许免 Key 访问',
+        );
       } else {
         setHealthSummary(summary);
       }
@@ -886,15 +902,17 @@ export function AiSettingsDialog({
         <div className="shrink-0 border-b border-border bg-surface px-5 py-3.5 pr-12">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle className="text-sm font-semibold text-foreground">
-              AI 助教 API 配置
+              {isEn ? 'AI Tutor API Settings' : 'AI 助教 API 配置'}
             </DialogTitle>
             <span className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
               <ShieldCheck className="h-3 w-3 text-sem-ok" strokeWidth={1.75} />
-              BYOK 仅存本机浏览器
+              {isEn ? 'BYOK · Local Browser Only' : 'BYOK 仅存本机浏览器'}
             </span>
           </div>
           <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
-            支持 OpenAI Chat、OpenAI Responses、Anthropic Claude 与 Google Gemini 协议，多 Key 自动轮询与故障降级。
+            {isEn
+              ? 'Supports OpenAI Chat, OpenAI Responses, Anthropic Claude, and Google Gemini with multi-key rotation and automatic failover.'
+              : '支持 OpenAI Chat、OpenAI Responses、Anthropic Claude 与 Google Gemini 协议，多 Key 自动轮询与故障降级。'}
           </DialogDescription>
         </div>
 
@@ -917,14 +935,16 @@ export function AiSettingsDialog({
                     data-testid="ai-profile-search"
                     value={sidebarSearch}
                     onChange={(e) => setSidebarSearch(e.target.value)}
-                    placeholder="搜索配置、协议或模型…"
+                    placeholder={
+                      isEn ? 'Search profiles, protocols, or models...' : '搜索配置、协议或模型…'
+                    }
                     className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                   />
                   {sidebarSearch && (
                     <button
                       type="button"
                       onClick={() => setSidebarSearch('')}
-                      aria-label="清空配置搜索"
+                      aria-label={isEn ? 'Clear profile search' : '清空配置搜索'}
                       className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
                     >
                       <X className="h-3 w-3" strokeWidth={1.75} />
@@ -939,7 +959,7 @@ export function AiSettingsDialog({
               >
                 {filteredProfiles.length === 0 ? (
                   <div className="px-2 py-4 text-center text-[11px] text-muted-foreground">
-                    未匹配到配置或模型
+                    {isEn ? 'No matching profiles or models' : '未匹配到配置或模型'}
                   </div>
                 ) : (
                   filteredProfiles.map(({ profile, matchedModelId }) => {
@@ -967,7 +987,15 @@ export function AiSettingsDialog({
                         >
                           <span
                             aria-hidden="true"
-                            title={ready ? '配置就绪' : '缺少密钥或必填项'}
+                            title={
+                              ready
+                                ? isEn
+                                  ? 'Profile ready'
+                                  : '配置就绪'
+                                : isEn
+                                  ? 'Missing key or required field'
+                                  : '缺少密钥或必填项'
+                            }
                             className={cn(
                               'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
                               ready ? 'bg-sem-ok' : 'bg-border-strong',
@@ -987,7 +1015,7 @@ export function AiSettingsDialog({
                             </span>
                             {matchedModelId && (
                               <span className="mt-0.5 block truncate font-mono text-[10px] text-primary">
-                                命中: {matchedModelId}
+                                {isEn ? `Match: ${matchedModelId}` : `命中: ${matchedModelId}`}
                               </span>
                             )}
                           </span>
@@ -997,8 +1025,10 @@ export function AiSettingsDialog({
                           <button
                             type="button"
                             onClick={() => handleDuplicateProfile(profile)}
-                            title="复制此配置"
-                            aria-label={`复制配置 ${profile.name}`}
+                            title={isEn ? 'Duplicate profile' : '复制此配置'}
+                            aria-label={
+                              isEn ? `Duplicate profile ${profile.name}` : `复制配置 ${profile.name}`
+                            }
                             className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                           >
                             <Copy className="h-3 w-3" strokeWidth={1.75} />
@@ -1007,8 +1037,10 @@ export function AiSettingsDialog({
                             <button
                               type="button"
                               onClick={() => handleDeleteProfile(profile.id)}
-                              title="删除此配置"
-                              aria-label={`删除配置 ${profile.name}`}
+                              title={isEn ? 'Delete profile' : '删除此配置'}
+                              aria-label={
+                                isEn ? `Delete profile ${profile.name}` : `删除配置 ${profile.name}`
+                              }
                               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
                             >
                               <Trash2 className="h-3 w-3" strokeWidth={1.75} />
@@ -1034,7 +1066,7 @@ export function AiSettingsDialog({
                   className="h-8 w-full justify-center text-xs font-medium"
                 >
                   <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  新增配置
+                  {isEn ? 'Add Profile' : '新增配置'}
                 </Button>
               </div>
             </aside>
@@ -1045,7 +1077,7 @@ export function AiSettingsDialog({
               <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/25 px-5 py-2">
                 <div
                   role="tablist"
-                  aria-label="AI 配置分区"
+                  aria-label={isEn ? 'AI settings sections' : 'AI 配置分区'}
                   className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5"
                 >
                   {SETTINGS_TABS.map((tab) => {
@@ -1065,7 +1097,7 @@ export function AiSettingsDialog({
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        <span>{tab.label}</span>
+                        <span>{isEn ? tab.labelEn : tab.labelZh}</span>
                         {tabHasError[tab.id] && (
                           <span
                             className="h-1.5 w-1.5 rounded-full bg-sem-core"
@@ -1086,7 +1118,7 @@ export function AiSettingsDialog({
                     aria-hidden="true"
                   />
                   <span className="max-w-[14rem] truncate font-mono">
-                    {activeProfile.model || '未填模型'}
+                    {activeProfile.model || (isEn ? 'No model set' : '未填模型')}
                   </span>
                 </div>
               </div>
@@ -1096,7 +1128,7 @@ export function AiSettingsDialog({
                 {/* ================= TAB 1: 连接与密钥 ================= */}
                 {activeTab === 'connection' && (
                   <>
-                    {/* Categorized Preset Picker (applies to current profile, or creates new when triggered by + 新增配置) */}
+                    {/* Categorized Preset Picker */}
                     <section
                       className={cn(
                         'rounded-xl border p-3.5 space-y-2.5',
@@ -1108,7 +1140,13 @@ export function AiSettingsDialog({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-semibold text-foreground">
-                            {presetCreateMode ? '选择服务商模板以新建配置档' : '快速套用服务商模板'}
+                            {presetCreateMode
+                              ? isEn
+                                ? 'Choose a Provider Template to Create Profile'
+                                : '选择服务商模板以新建配置档'
+                              : isEn
+                                ? 'Quick Provider Templates'
+                                : '快速套用服务商模板'}
                           </span>
                           {presetCreateMode && (
                             <button
@@ -1117,14 +1155,14 @@ export function AiSettingsDialog({
                               className="inline-flex items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:text-foreground cursor-pointer"
                             >
                               <X className="h-3 w-3" strokeWidth={1.75} />
-                              取消新建
+                              {isEn ? 'Cancel New' : '取消新建'}
                             </button>
                           )}
                         </div>
 
                         <div
                           role="tablist"
-                          aria-label="预设服务商分类"
+                          aria-label={isEn ? 'Provider preset categories' : '预设服务商分类'}
                           className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
                         >
                           {PRESET_CATEGORIES.map((cat) => {
@@ -1144,7 +1182,7 @@ export function AiSettingsDialog({
                                     : 'text-muted-foreground hover:text-foreground',
                                 )}
                               >
-                                {cat.label}
+                                {isEn ? cat.labelEn : cat.labelZh}
                               </button>
                             );
                           })}
@@ -1197,19 +1235,25 @@ export function AiSettingsDialog({
                       {/* Row A: Profile Name | Provider Protocol */}
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
-                          <FormFieldHeader label="配置名称" htmlFor="ai-profile-name" />
+                          <FormFieldHeader
+                            label={isEn ? 'Profile Name' : '配置名称'}
+                            htmlFor="ai-profile-name"
+                          />
                           <input
                             id="ai-profile-name"
                             type="text"
                             value={activeProfile.name}
                             onChange={(e) => updateActiveProfile({ name: e.target.value })}
-                            placeholder="例如：DeepSeek 常用"
+                            placeholder={isEn ? 'e.g. DeepSeek Main' : '例如：DeepSeek 常用'}
                             className={getInputClassName()}
                           />
                         </div>
 
                         <div className="space-y-1.5">
-                          <FormFieldHeader label="接口协议" htmlFor="ai-profile-provider" />
+                          <FormFieldHeader
+                            label={isEn ? 'API Protocol' : '接口协议'}
+                            htmlFor="ai-profile-provider"
+                          />
                           <select
                             id="ai-profile-provider"
                             data-testid="ai-setting-provider"
@@ -1241,7 +1285,7 @@ export function AiSettingsDialog({
                               <button
                                 type="button"
                                 onClick={() => void handleCopyText('baseurl', activeProfile.baseUrl)}
-                                title="复制 Base URL"
+                                title={isEn ? 'Copy Base URL' : '复制 Base URL'}
                                 className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                               >
                                 {copiedTarget === 'baseurl' ? (
@@ -1249,7 +1293,7 @@ export function AiSettingsDialog({
                                 ) : (
                                   <Copy className="h-3 w-3" strokeWidth={1.75} />
                                 )}
-                                复制
+                                {t('common.copy')}
                               </button>
                               <button
                                 type="button"
@@ -1258,11 +1302,15 @@ export function AiSettingsDialog({
                                     baseUrl: DEFAULT_BASE_URL_BY_PROVIDER[activeProfile.provider],
                                   })
                                 }
-                                title="重置为该协议默认官方地址"
+                                title={
+                                  isEn
+                                    ? 'Reset to default official endpoint for this protocol'
+                                    : '重置为该协议默认官方地址'
+                                }
                                 className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                               >
                                 <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                                重置
+                                {t('common.reset')}
                               </button>
                             </>
                           }
@@ -1290,20 +1338,23 @@ export function AiSettingsDialog({
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
                                 <span className="text-[10.5px] font-medium text-muted-foreground">
-                                  最终请求地址：
+                                  {isEn ? 'Resolved Request URL:' : '最终请求地址：'}
                                 </span>
                                 <code
                                   data-testid="ai-setting-endpoint-preview"
                                   className="block break-all font-mono text-[11px] text-foreground"
                                 >
-                                  {endpointPreview ?? '请填写有效的 Base URL 与模型名'}
+                                  {endpointPreview ??
+                                    (isEn
+                                      ? 'Enter a valid Base URL and model ID'
+                                      : '请填写有效的 Base URL 与模型名')}
                                 </code>
                               </div>
                               {endpointPreview && (
                                 <button
                                   type="button"
                                   onClick={() => void handleCopyText('endpoint', endpointPreview)}
-                                  title="复制最终请求地址"
+                                  title={isEn ? 'Copy resolved request URL' : '复制最终请求地址'}
                                   className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-surface px-1.5 text-[10.5px] text-muted-foreground hover:text-foreground cursor-pointer"
                                 >
                                   {copiedTarget === 'endpoint' ? (
@@ -1311,13 +1362,22 @@ export function AiSettingsDialog({
                                   ) : (
                                     <Copy className="h-3 w-3" strokeWidth={1.75} />
                                   )}
-                                  复制
+                                  {t('common.copy')}
                                 </button>
                               )}
                             </div>
                             <p className="text-[10.5px] text-muted-foreground">
-                              末尾加 <code className="font-mono text-foreground">#</code>{' '}
-                              可禁用自动路径补全，按原样直出。
+                              {isEn ? (
+                                <>
+                                  Append <code className="font-mono text-foreground">#</code> to
+                                  disable automatic path completion and send verbatim.
+                                </>
+                              ) : (
+                                <>
+                                  末尾加 <code className="font-mono text-foreground">#</code>{' '}
+                                  可禁用自动路径补全，按原样直出。
+                                </>
+                              )}
                             </p>
                           </div>
                         )}
@@ -1331,15 +1391,21 @@ export function AiSettingsDialog({
                           action={
                             localEmptyKeyAllowed ? (
                               <span className="text-[11px] font-medium text-sem-ok">
-                                本地服务可留空
+                                {isEn ? 'Optional for local server' : '本地服务可留空'}
                               </span>
                             ) : (
                               <span className="text-[11px] text-muted-foreground tabular-nums">
                                 {totalKeysCount > 1
-                                  ? `Key 池：已启用 ${enabledKeys.length}/${totalKeysCount}`
+                                  ? isEn
+                                    ? `Key Pool: ${enabledKeys.length}/${totalKeysCount} active`
+                                    : `Key 池：已启用 ${enabledKeys.length}/${totalKeysCount}`
                                   : enabledKeys.length === 1
-                                    ? '已配置主 Key'
-                                    : '未填写'}
+                                    ? isEn
+                                      ? 'Primary key set'
+                                      : '已配置主 Key'
+                                    : isEn
+                                      ? 'Not set'
+                                      : '未填写'}
                               </span>
                             )
                           }
@@ -1355,7 +1421,9 @@ export function AiSettingsDialog({
                             onChange={(e) => handlePrimaryApiKeyChange(e.target.value)}
                             placeholder={
                               localEmptyKeyAllowed
-                                ? '可留空（本地模型无需密钥）'
+                                ? isEn
+                                  ? 'Optional (no key needed for local model)'
+                                  : '可留空（本地模型无需密钥）'
                                 : 'sk-...'
                             }
                             className={cn(getInputClassName(), 'pr-9 font-mono')}
@@ -1363,7 +1431,15 @@ export function AiSettingsDialog({
                           <button
                             type="button"
                             onClick={() => setShowKey((v) => !v)}
-                            aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
+                            aria-label={
+                              showKey
+                                ? isEn
+                                  ? 'Hide API Key'
+                                  : '隐藏 API Key'
+                                : isEn
+                                  ? 'Show API Key'
+                                  : '显示 API Key'
+                            }
                             className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                           >
                             {showKey ? (
@@ -1391,10 +1467,12 @@ export function AiSettingsDialog({
                                 <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
                               )}
                               <KeyRound className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                              <span>多 Key 轮询池</span>
+                              <span>{isEn ? 'Multi-Key Rotation Pool' : '多 Key 轮询池'}</span>
                             </span>
                             <span className="text-[11px] font-normal text-muted-foreground tabular-nums">
-                              已启用 {enabledKeys.length} / {totalKeysCount}，401/429 自动轮换
+                              {isEn
+                                ? `${enabledKeys.length}/${totalKeysCount} enabled · auto-rotates on 401/429`
+                                : `已启用 ${enabledKeys.length} / ${totalKeysCount}，401/429 自动轮换`}
                             </span>
                           </button>
 
@@ -1408,12 +1486,18 @@ export function AiSettingsDialog({
                                   data-testid="ai-multikey-batch-input"
                                   value={multiKeyInput}
                                   onChange={(e) => setMultiKeyInput(e.target.value)}
-                                  placeholder="批量粘贴多个 API Key（支持逗号或换行分隔，自动去重）…"
+                                  placeholder={
+                                    isEn
+                                      ? 'Paste multiple API keys (comma or newline separated, auto-deduplicated)...'
+                                      : '批量粘贴多个 API Key（支持逗号或换行分隔，自动去重）…'
+                                  }
                                   className="w-full resize-y rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                                 />
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[10.5px] text-muted-foreground">
-                                    每次请求按轮询顺序分配已启用 Key，遇 401/429 自动切换下一把。
+                                    {isEn
+                                      ? 'Requests round-robin through enabled keys and fail over on 401/429.'
+                                      : '每次请求按轮询顺序分配已启用 Key，遇 401/429 自动切换下一把。'}
                                   </span>
                                   <Button
                                     type="button"
@@ -1425,7 +1509,7 @@ export function AiSettingsDialog({
                                     className="h-7 shrink-0 px-2.5 text-[11px]"
                                   >
                                     <Plus className="h-3 w-3" strokeWidth={1.75} />
-                                    导入至 Key 池
+                                    {isEn ? 'Import to Pool' : '导入至 Key 池'}
                                   </Button>
                                 </div>
                               </div>
@@ -1450,7 +1534,11 @@ export function AiSettingsDialog({
                                         onCheckedChange={(checked) =>
                                           handleToggleKeyEntry(entry.id, checked)
                                         }
-                                        aria-label={`启用或停用 ${entry.label}`}
+                                        aria-label={
+                                          isEn
+                                            ? `Enable or disable ${entry.label}`
+                                            : `启用或停用 ${entry.label}`
+                                        }
                                       />
                                       <input
                                         type="text"
@@ -1458,7 +1546,7 @@ export function AiSettingsDialog({
                                         onChange={(e) =>
                                           handleRenameKeyEntry(entry.id, e.target.value)
                                         }
-                                        aria-label="Key 标签"
+                                        aria-label={isEn ? 'Key label' : 'Key 标签'}
                                         className="h-7 w-28 rounded border border-border/80 bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                                       />
                                       <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
@@ -1467,8 +1555,10 @@ export function AiSettingsDialog({
                                       <button
                                         type="button"
                                         onClick={() => handleDeleteKeyEntry(entry.id)}
-                                        aria-label={`删除 ${entry.label}`}
-                                        title="移除此 Key"
+                                        aria-label={
+                                          isEn ? `Remove ${entry.label}` : `删除 ${entry.label}`
+                                        }
+                                        title={isEn ? 'Remove key' : '移除此 Key'}
                                         className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
                                       >
                                         <Trash2 className="h-3 w-3" strokeWidth={1.75} />
@@ -1493,7 +1583,7 @@ export function AiSettingsDialog({
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="默认模型 (Model)"
+                            label={isEn ? 'Default Model' : '默认模型 (Model)'}
                             htmlFor="ai-profile-model"
                             action={
                               <button
@@ -1508,7 +1598,7 @@ export function AiSettingsDialog({
                                 className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
                               >
                                 <Plus className="h-3 w-3" strokeWidth={1.75} />
-                                加入列表
+                                {isEn ? 'Add to List' : '加入列表'}
                               </button>
                             }
                           />
@@ -1525,7 +1615,7 @@ export function AiSettingsDialog({
 
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="最大回复 Token"
+                            label={isEn ? 'Max Output Tokens' : '最大回复 Token'}
                             htmlFor="ai-profile-maxtokens"
                             action={
                               <button
@@ -1541,7 +1631,7 @@ export function AiSettingsDialog({
                                 )}
                               >
                                 <InfinityIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                                不限 (-1)
+                                {isEn ? 'Unlimited (-1)' : '不限 (-1)'}
                               </button>
                             }
                           />
@@ -1571,12 +1661,14 @@ export function AiSettingsDialog({
                         >
                           <InfinityIcon className="h-3.5 w-3.5 shrink-0 text-foreground" strokeWidth={1.75} />
                           <span>
-                            不限制（请求时省略 max_tokens，由模型按自身上限输出；Anthropic 自动兜底 8192+）
+                            {isEn
+                              ? 'Unlimited: omits max_tokens so the model uses its native output ceiling (Anthropic defaults to 8192+).'
+                              : '不限制（请求时省略 max_tokens，由模型按自身上限输出；Anthropic 自动兜底 8192+）'}
                           </span>
                         </div>
                       )}
 
-                      {/* Row B2: Context Window Override | Effective Window (Pixel-Perfect Aligned) */}
+                      {/* Row B2: Context Window Override | Effective Window */}
                       {(() => {
                         const effectiveLimit = inferModelContextLimit(
                           activeProfile.model,
@@ -1586,7 +1678,11 @@ export function AiSettingsDialog({
                           <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                             <div className="space-y-1.5">
                               <FormFieldHeader
-                                label="上下文窗口上限覆盖 (Token)"
+                                label={
+                                  isEn
+                                    ? 'Context Window Override (Tokens)'
+                                    : '上下文窗口上限覆盖 (Token)'
+                                }
                                 htmlFor="ai-profile-context-window"
                                 action={
                                   activeProfile.contextWindowOverride != null ? (
@@ -1598,7 +1694,7 @@ export function AiSettingsDialog({
                                       }}
                                       className="inline-flex h-5 items-center rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                                     >
-                                      恢复自动推断
+                                      {isEn ? 'Auto-detect' : '恢复自动推断'}
                                     </button>
                                   ) : null
                                 }
@@ -1613,13 +1709,19 @@ export function AiSettingsDialog({
                                 value={contextWindowInput}
                                 onChange={(e) => handleContextWindowChange(e.target.value)}
                                 onBlur={handleContextWindowBlur}
-                                placeholder="留空则按模型自动推断，如 128000"
+                                placeholder={
+                                  isEn
+                                    ? 'Leave blank to auto-detect, e.g. 128000'
+                                    : '留空则按模型自动推断，如 128000'
+                                }
                                 className={cn(getInputClassName(), 'font-mono tabular-nums')}
                               />
                             </div>
 
                             <div className="space-y-1.5">
-                              <FormFieldHeader label="当前生效窗口上限" />
+                              <FormFieldHeader
+                                label={isEn ? 'Effective Window Limit' : '当前生效窗口上限'}
+                              />
                               <div className="flex h-9 items-center justify-between gap-2 rounded-md border border-border/75 bg-surface-subtle/35 px-3 text-xs">
                                 <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
                                   <Gauge className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
@@ -1628,7 +1730,15 @@ export function AiSettingsDialog({
                                   </span>
                                 </span>
                                 <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                                  {formatCompactTokens(effectiveLimit.limitTokens)} ({effectiveLimit.inferred ? '自动推断' : '手动覆盖'})
+                                  {formatCompactTokens(effectiveLimit.limitTokens)} (
+                                  {effectiveLimit.inferred
+                                    ? isEn
+                                      ? 'auto'
+                                      : '自动推断'
+                                    : isEn
+                                      ? 'override'
+                                      : '手动覆盖'}
+                                  )
                                 </span>
                               </div>
                             </div>
@@ -1640,7 +1750,9 @@ export function AiSettingsDialog({
                       <div className="border-t border-border/80 pt-3.5 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-foreground">
-                            模型目录（{(activeProfile.models ?? []).length}）
+                            {isEn
+                              ? `Model Catalog (${(activeProfile.models ?? []).length})`
+                              : `模型目录（${(activeProfile.models ?? []).length}）`}
                           </span>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <div className="relative">
@@ -1652,7 +1764,7 @@ export function AiSettingsDialog({
                                 type="text"
                                 value={modelSearch}
                                 onChange={(e) => setModelSearch(e.target.value)}
-                                placeholder="筛选模型…"
+                                placeholder={isEn ? 'Filter models...' : '筛选模型…'}
                                 className="h-7 w-36 rounded-md border border-border bg-surface pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                               />
                             </div>
@@ -1667,12 +1779,12 @@ export function AiSettingsDialog({
                               {fetchingModels ? (
                                 <>
                                   <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
-                                  拉取中…
+                                  {isEn ? 'Fetching...' : '拉取中…'}
                                 </>
                               ) : (
                                 <>
                                   <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
-                                  拉取在线模型
+                                  {isEn ? 'Fetch Models' : '拉取在线模型'}
                                 </>
                               )}
                             </Button>
@@ -1711,7 +1823,11 @@ export function AiSettingsDialog({
                                 handleAddModelToCatalog(newModelIdInput);
                               }
                             }}
-                            placeholder="手动输入模型 ID 加入目录（如 deepseek-ai/DeepSeek-V3.2）"
+                            placeholder={
+                              isEn
+                                ? 'Add a custom model ID (e.g. deepseek-ai/DeepSeek-V3.2)'
+                                : '手动输入模型 ID 加入目录（如 deepseek-ai/DeepSeek-V3.2）'
+                            }
                             className="h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                           />
                           <Button
@@ -1723,7 +1839,7 @@ export function AiSettingsDialog({
                             className="h-8 shrink-0 px-2.5 text-xs"
                           >
                             <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            添加
+                            {isEn ? 'Add' : '添加'}
                           </Button>
                         </div>
 
@@ -1731,7 +1847,13 @@ export function AiSettingsDialog({
                         <div className="max-h-52 overflow-y-auto sk-scroll-pane rounded-lg border border-border bg-surface-subtle/20 divide-y divide-border/70">
                           {groupedModels.length === 0 ? (
                             <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                              {modelSearch ? '未筛选到匹配模型' : '目录为空，可点击「拉取在线模型」或手动添加'}
+                              {modelSearch
+                                ? isEn
+                                  ? 'No matching models'
+                                  : '未筛选到匹配模型'
+                                : isEn
+                                  ? 'Catalog is empty. Click "Fetch Models" or add a model ID above.'
+                                  : '目录为空，可点击「拉取在线模型」或手动添加'}
                             </div>
                           ) : (
                             groupedModels.map(([groupName, entries]) => {
@@ -1799,35 +1921,46 @@ export function AiSettingsDialog({
                                             </button>
 
                                             <div className="flex shrink-0 items-center gap-1">
-                                              {CAPABILITY_META.map(({ key, label, Icon }) => {
-                                                const active = caps.includes(key);
-                                                return (
-                                                  <button
-                                                    key={key}
-                                                    type="button"
-                                                    onClick={() =>
-                                                      handleToggleModelCapability(entry.id, key)
-                                                    }
-                                                    title={`${label}（点击切换标记）`}
-                                                    aria-pressed={active}
-                                                    className={cn(
-                                                      'inline-flex h-5 w-5 items-center justify-center rounded border transition-colors cursor-pointer',
-                                                      active
-                                                        ? 'border-foreground/30 bg-surface-subtle text-foreground'
-                                                        : 'border-transparent text-muted-foreground/35 hover:border-border hover:text-muted-foreground',
-                                                    )}
-                                                  >
-                                                    <Icon className="h-3 w-3" strokeWidth={1.75} />
-                                                  </button>
-                                                );
-                                              })}
+                                              {CAPABILITY_META.map(
+                                                ({ key, labelZh, labelEn, Icon }) => {
+                                                  const active = caps.includes(key);
+                                                  const capLabel = isEn ? labelEn : labelZh;
+                                                  return (
+                                                    <button
+                                                      key={key}
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleToggleModelCapability(entry.id, key)
+                                                      }
+                                                      title={
+                                                        isEn
+                                                          ? `${capLabel} (click to toggle)`
+                                                          : `${capLabel}（点击切换标记）`
+                                                      }
+                                                      aria-pressed={active}
+                                                      className={cn(
+                                                        'inline-flex h-5 w-5 items-center justify-center rounded border transition-colors cursor-pointer',
+                                                        active
+                                                          ? 'border-foreground/30 bg-surface-subtle text-foreground'
+                                                          : 'border-transparent text-muted-foreground/35 hover:border-border hover:text-muted-foreground',
+                                                      )}
+                                                    >
+                                                      <Icon className="h-3 w-3" strokeWidth={1.75} />
+                                                    </button>
+                                                  );
+                                                },
+                                              )}
                                               <button
                                                 type="button"
                                                 onClick={() =>
                                                   handleRemoveModelFromCatalog(entry.id)
                                                 }
-                                                title="从目录移除"
-                                                aria-label={`移除模型 ${entry.id}`}
+                                                title={isEn ? 'Remove from catalog' : '从目录移除'}
+                                                aria-label={
+                                                  isEn
+                                                    ? `Remove model ${entry.id}`
+                                                    : `移除模型 ${entry.id}`
+                                                }
                                                 className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
                                               >
                                                 <X className="h-3 w-3" strokeWidth={1.75} />
@@ -1850,10 +1983,14 @@ export function AiSettingsDialog({
                     <section className="rounded-xl border border-border bg-surface p-4 space-y-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-foreground">
-                          采样参数（默认不传，按需显式开启）
+                          {isEn
+                            ? 'Sampling Parameters (opt-in)'
+                            : '采样参数（默认不传，按需显式开启）'}
                         </span>
                         <span className="text-[11px] text-muted-foreground">
-                          关闭时请求省略对应字段，避免推理模型报错
+                          {isEn
+                            ? 'Disabled fields are omitted to avoid reasoning-model errors'
+                            : '关闭时请求省略对应字段，避免推理模型报错'}
                         </span>
                       </div>
 
@@ -1861,14 +1998,16 @@ export function AiSettingsDialog({
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="温度 (Temperature)"
+                            label={isEn ? 'Temperature' : '温度 (Temperature)'}
                             htmlFor="ai-profile-temp"
                             action={
                               <>
                                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                   {activeProfile.temperatureEnabled
                                     ? activeProfile.temperature.toFixed(2)
-                                    : '模型默认'}
+                                    : isEn
+                                      ? 'Model default'
+                                      : '模型默认'}
                                 </span>
                                 <LinearSwitch
                                   size="xs"
@@ -1877,7 +2016,9 @@ export function AiSettingsDialog({
                                   onCheckedChange={(checked) =>
                                     updateActiveProfile({ temperatureEnabled: checked })
                                   }
-                                  aria-label="启用自定义温度"
+                                  aria-label={
+                                    isEn ? 'Enable custom temperature' : '启用自定义温度'
+                                  }
                                 />
                               </>
                             }
@@ -1898,7 +2039,9 @@ export function AiSettingsDialog({
                               />
                             ) : (
                               <span className="truncate text-[11px] text-muted-foreground">
-                                使用模型默认温度（请求不传）
+                                {isEn
+                                  ? 'Use model default temperature (omitted)'
+                                  : '使用模型默认温度（请求不传）'}
                               </span>
                             )}
                           </div>
@@ -1913,7 +2056,9 @@ export function AiSettingsDialog({
                                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                   {activeProfile.topPEnabled
                                     ? activeProfile.topP.toFixed(2)
-                                    : '模型默认'}
+                                    : isEn
+                                      ? 'Model default'
+                                      : '模型默认'}
                                 </span>
                                 <LinearSwitch
                                   size="xs"
@@ -1922,7 +2067,7 @@ export function AiSettingsDialog({
                                   onCheckedChange={(checked) =>
                                     updateActiveProfile({ topPEnabled: checked })
                                   }
-                                  aria-label="启用自定义 Top-P"
+                                  aria-label={isEn ? 'Enable custom Top-P' : '启用自定义 Top-P'}
                                 />
                               </>
                             }
@@ -1943,7 +2088,9 @@ export function AiSettingsDialog({
                               />
                             ) : (
                               <span className="truncate text-[11px] text-muted-foreground">
-                                使用模型默认 Top-P（请求不传）
+                                {isEn
+                                  ? 'Use model default Top-P (omitted)'
+                                  : '使用模型默认 Top-P（请求不传）'}
                               </span>
                             )}
                           </div>
@@ -1954,14 +2101,16 @@ export function AiSettingsDialog({
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="频率惩罚 (Frequency Penalty)"
+                            label={isEn ? 'Frequency Penalty' : '频率惩罚 (Frequency Penalty)'}
                             htmlFor="ai-profile-freq"
                             action={
                               <>
                                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                   {activeProfile.frequencyPenaltyEnabled
                                     ? activeProfile.frequencyPenalty.toFixed(1)
-                                    : '模型默认'}
+                                    : isEn
+                                      ? 'Model default'
+                                      : '模型默认'}
                                 </span>
                                 <LinearSwitch
                                   size="xs"
@@ -1969,7 +2118,7 @@ export function AiSettingsDialog({
                                   onCheckedChange={(checked) =>
                                     updateActiveProfile({ frequencyPenaltyEnabled: checked })
                                   }
-                                  aria-label="启用频率惩罚"
+                                  aria-label={isEn ? 'Enable frequency penalty' : '启用频率惩罚'}
                                 />
                               </>
                             }
@@ -1992,7 +2141,9 @@ export function AiSettingsDialog({
                               />
                             ) : (
                               <span className="truncate text-[11px] text-muted-foreground">
-                                使用模型默认频率惩罚（请求不传）
+                                {isEn
+                                  ? 'Use model default frequency penalty (omitted)'
+                                  : '使用模型默认频率惩罚（请求不传）'}
                               </span>
                             )}
                           </div>
@@ -2000,14 +2151,16 @@ export function AiSettingsDialog({
 
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="存在惩罚 (Presence Penalty)"
+                            label={isEn ? 'Presence Penalty' : '存在惩罚 (Presence Penalty)'}
                             htmlFor="ai-profile-pres"
                             action={
                               <>
                                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                   {activeProfile.presencePenaltyEnabled
                                     ? activeProfile.presencePenalty.toFixed(1)
-                                    : '模型默认'}
+                                    : isEn
+                                      ? 'Model default'
+                                      : '模型默认'}
                                 </span>
                                 <LinearSwitch
                                   size="xs"
@@ -2015,7 +2168,7 @@ export function AiSettingsDialog({
                                   onCheckedChange={(checked) =>
                                     updateActiveProfile({ presencePenaltyEnabled: checked })
                                   }
-                                  aria-label="启用存在惩罚"
+                                  aria-label={isEn ? 'Enable presence penalty' : '启用存在惩罚'}
                                 />
                               </>
                             }
@@ -2038,7 +2191,9 @@ export function AiSettingsDialog({
                               />
                             ) : (
                               <span className="truncate text-[11px] text-muted-foreground">
-                                使用模型默认存在惩罚（请求不传）
+                                {isEn
+                                  ? 'Use model default presence penalty (omitted)'
+                                  : '使用模型默认存在惩罚（请求不传）'}
                               </span>
                             )}
                           </div>
@@ -2048,7 +2203,7 @@ export function AiSettingsDialog({
                       {/* System Prompt Addon */}
                       <div className="space-y-1.5 pt-1">
                         <FormFieldHeader
-                          label="补充系统提示词（可选）"
+                          label={isEn ? 'System Prompt Addon (optional)' : '补充系统提示词（可选）'}
                           htmlFor="ai-profile-addon"
                         />
                         <textarea
@@ -2056,7 +2211,11 @@ export function AiSettingsDialog({
                           rows={2}
                           value={activeProfile.systemAddon}
                           onChange={(e) => updateActiveProfile({ systemAddon: e.target.value })}
-                          placeholder="例如：优先用生活类比解释抽象公式；回答尽量控制在 300 字以内…"
+                          placeholder={
+                            isEn
+                              ? 'e.g. Prefer everyday analogies for abstract formulas; keep replies concise...'
+                              : '例如：优先用生活类比解释抽象公式；回答尽量控制在 300 字以内…'
+                          }
                           className="w-full resize-y rounded-md border border-border bg-surface px-2.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                         />
                       </div>
@@ -2072,19 +2231,19 @@ export function AiSettingsDialog({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                           <Brain className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} />
-                          思考模式与推理强度
+                          {isEn ? 'Thinking Mode & Reasoning Effort' : '思考模式与推理强度'}
                         </span>
                         <div
                           role="radiogroup"
-                          aria-label="思考模式"
+                          aria-label={isEn ? 'Thinking mode' : '思考模式'}
                           data-testid="ai-setting-thinking-mode"
                           className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
                         >
                           {(
                             [
-                              ['default', '默认'],
-                              ['enabled', '开启思考'],
-                              ['disabled', '关闭思考'],
+                              ['default', isEn ? 'Default' : '默认'],
+                              ['enabled', isEn ? 'Enabled' : '开启思考'],
+                              ['disabled', isEn ? 'Disabled' : '关闭思考'],
                             ] as Array<[AiThinkingMode, string]>
                           ).map(([mode, label]) => (
                             <button
@@ -2109,7 +2268,7 @@ export function AiSettingsDialog({
 
                       {activeProfile.thinkingMode !== 'disabled' && (
                         <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
-                          {/* Left Col: thinking_budget — header -> h-9 input -> chip row -> 1-line helper */}
+                          {/* Left Col: thinking_budget */}
                           <div
                             className={cn(
                               'space-y-1.5',
@@ -2120,7 +2279,8 @@ export function AiSettingsDialog({
                               htmlFor="ai-profile-thinking-budget"
                               label={
                                 <>
-                                  思考预算 (<code className="font-mono text-[11px]">thinking_budget</code>)
+                                  {isEn ? 'Thinking Budget' : '思考预算'} (
+                                  <code className="font-mono text-[11px]">thinking_budget</code>)
                                 </>
                               }
                             />
@@ -2134,16 +2294,20 @@ export function AiSettingsDialog({
                               value={thinkingBudgetInput}
                               onChange={(e) => handleThinkingBudgetChange(e.target.value)}
                               onBlur={handleThinkingBudgetBlur}
-                              placeholder="留空由模型决定（128–65536）"
+                              placeholder={
+                                isEn
+                                  ? 'Blank for model default (128-65536)'
+                                  : '留空由模型决定（128–65536）'
+                              }
                               className={cn(getInputClassName(), 'font-mono tabular-nums')}
                             />
                             <div className="flex min-h-7 flex-wrap items-center gap-1">
                               {(
                                 [
-                                  [null, '默认'],
-                                  [1024, '低 1024'],
-                                  [4096, '中 4096'],
-                                  [16384, '高 16384'],
+                                  [null, isEn ? 'Default' : '默认'],
+                                  [1024, isEn ? 'Low 1024' : '低 1024'],
+                                  [4096, isEn ? 'Med 4096' : '中 4096'],
+                                  [16384, isEn ? 'High 16384' : '高 16384'],
                                 ] as Array<[number | null, string]>
                               ).map(([budgetVal, label]) => {
                                 const selected = activeProfile.thinkingBudget === budgetVal;
@@ -2170,18 +2334,20 @@ export function AiSettingsDialog({
                               })}
                             </div>
                             <p className="text-[11px] leading-4 text-muted-foreground">
-                              适配硅基流动 DeepSeek 1214 / V3.2、Gemini 与 Anthropic Claude。
+                              {isEn
+                                ? 'Supported by SiliconFlow DeepSeek, Gemini, and Anthropic Claude.'
+                                : '适配硅基流动 DeepSeek 1214 / V3.2、Gemini 与 Anthropic Claude。'}
                             </p>
                           </div>
 
-                          {/* Right Col: reasoning_effort — header -> h-9 select -> summary bar -> 1-line helper */}
+                          {/* Right Col: reasoning_effort */}
                           {supportsReasoningEffort && (
                             <div className="space-y-1.5">
                               <FormFieldHeader
                                 htmlFor="ai-profile-reasoning-effort"
                                 label={
                                   <>
-                                    推理强度 (
+                                    {isEn ? 'Reasoning Effort' : '推理强度'} (
                                     <code className="font-mono text-[11px]">reasoning_effort</code>)
                                   </>
                                 }
@@ -2199,25 +2365,31 @@ export function AiSettingsDialog({
                               >
                                 {REASONING_EFFORT_OPTIONS.map((opt) => (
                                   <option key={opt.value || 'default'} value={opt.value}>
-                                    {opt.label}
+                                    {isEn ? opt.labelEn : opt.labelZh}
                                   </option>
                                 ))}
                               </select>
                               <div className="flex h-7 items-center rounded-md border border-border/75 bg-surface-subtle/35 px-2.5 text-[11px] text-muted-foreground">
                                 {activeProfile.reasoningEffort ? (
                                   <span>
-                                    当前挡位：
+                                    {isEn ? 'Active tier: ' : '当前挡位：'}
                                     <code className="font-mono font-semibold text-foreground">
                                       {activeProfile.reasoningEffort}
                                     </code>
-                                    （随请求发送）
+                                    {isEn ? ' (sent with request)' : '（随请求发送）'}
                                   </span>
                                 ) : (
-                                  <span>当前挡位：默认（请求不传 reasoning_effort）</span>
+                                  <span>
+                                    {isEn
+                                      ? 'Active tier: default (omits reasoning_effort)'
+                                      : '当前挡位：默认（请求不传 reasoning_effort）'}
+                                  </span>
                                 )}
                               </div>
                               <p className="text-[11px] leading-4 text-muted-foreground">
-                                适配 OpenAI o 系列 / GPT-5 与支持 reasoning_effort 的兼容网关。
+                                {isEn
+                                  ? 'For OpenAI o-series / GPT-5 and compatible gateways supporting reasoning_effort.'
+                                  : '适配 OpenAI o 系列 / GPT-5 与支持 reasoning_effort 的兼容网关。'}
                               </p>
                             </div>
                           )}
@@ -2229,7 +2401,9 @@ export function AiSettingsDialog({
                     <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                         <Zap className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                        <span>提示词前缀缓存与用量实采</span>
+                        <span>
+                          {isEn ? 'Prompt Prefix Caching & Usage Telemetry' : '提示词前缀缓存与用量实采'}
+                        </span>
                       </div>
 
                       {activeProfile.provider === 'anthropic' ? (
@@ -2239,12 +2413,25 @@ export function AiSettingsDialog({
                               htmlFor="ai-setting-anthropic-cache"
                               className="block text-xs font-medium text-foreground cursor-pointer"
                             >
-                              启用 Anthropic 显式提示词缓存 (cache_control: ephemeral)
+                              {isEn
+                                ? 'Enable Anthropic Explicit Prompt Caching (cache_control: ephemeral)'
+                                : '启用 Anthropic 显式提示词缓存 (cache_control: ephemeral)'}
                             </label>
                             <p className="text-[11px] leading-relaxed text-muted-foreground">
-                              开启后将在静态系统提示与稳定历史前缀附加{' '}
-                              <code className="font-mono">cache_control: ephemeral</code>，并解析{' '}
-                              <code className="font-mono">cache_read_input_tokens</code>。
+                              {isEn ? (
+                                <>
+                                  Attaches{' '}
+                                  <code className="font-mono">cache_control: ephemeral</code> to
+                                  static system prompts and stable history prefixes, and reads{' '}
+                                  <code className="font-mono">cache_read_input_tokens</code>.
+                                </>
+                              ) : (
+                                <>
+                                  开启后将在静态系统提示与稳定历史前缀附加{' '}
+                                  <code className="font-mono">cache_control: ephemeral</code>，并解析{' '}
+                                  <code className="font-mono">cache_read_input_tokens</code>。
+                                </>
+                              )}
                             </p>
                           </div>
                           <LinearSwitch
@@ -2255,7 +2442,11 @@ export function AiSettingsDialog({
                             onCheckedChange={(checked) =>
                               updateActiveProfile({ enableAnthropicPromptCache: checked })
                             }
-                            aria-label="启用 Anthropic 显式提示词缓存"
+                            aria-label={
+                              isEn
+                                ? 'Enable Anthropic explicit prompt caching'
+                                : '启用 Anthropic 显式提示词缓存'
+                            }
                           />
                         </div>
                       ) : activeProfile.provider === 'gemini' ? (
@@ -2263,18 +2454,43 @@ export function AiSettingsDialog({
                           data-testid="ai-setting-cache-helper-note"
                           className="rounded-md border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground"
                         >
-                          Google Gemini 流式响应将自动解析{' '}
-                          <code className="font-mono">usageMetadata.cachedContentTokenCount</code>{' '}
-                          并计入上下文监控面板，无需额外手动参数。
+                          {isEn ? (
+                            <>
+                              Google Gemini streams automatically report{' '}
+                              <code className="font-mono">
+                                usageMetadata.cachedContentTokenCount
+                              </code>{' '}
+                              into the context monitor with no extra configuration.
+                            </>
+                          ) : (
+                            <>
+                              Google Gemini 流式响应将自动解析{' '}
+                              <code className="font-mono">
+                                usageMetadata.cachedContentTokenCount
+                              </code>{' '}
+                              并计入上下文监控面板，无需额外手动参数。
+                            </>
+                          )}
                         </p>
                       ) : (
                         <p
                           data-testid="ai-setting-cache-helper-note"
                           className="rounded-md border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground"
                         >
-                          OpenAI / DeepSeek / SiliconFlow 兼容接口已默认启用{' '}
-                          <code className="font-mono">stream_options.include_usage</code>{' '}
-                          实采真实 Token 与缓存命中率（若旧网关返回 HTTP 400 将自动剥离自愈）；SiliconFlow DeepSeek 前缀缓存默认自动生效，无需额外参数。
+                          {isEn ? (
+                            <>
+                              OpenAI-compatible endpoints automatically enable{' '}
+                              <code className="font-mono">stream_options.include_usage</code> for
+                              real token and cache-hit telemetry (auto-strips on HTTP 400 for legacy
+                              gateways).
+                            </>
+                          ) : (
+                            <>
+                              OpenAI / DeepSeek / SiliconFlow 兼容接口已默认启用{' '}
+                              <code className="font-mono">stream_options.include_usage</code>{' '}
+                              实采真实 Token 与缓存命中率（若旧网关返回 HTTP 400 将自动剥离自愈）；SiliconFlow DeepSeek 前缀缓存默认自动生效，无需额外参数。
+                            </>
+                          )}
                         </p>
                       )}
                     </section>
@@ -2286,7 +2502,8 @@ export function AiSettingsDialog({
                           <span className="inline-flex items-center gap-1.5">
                             <Code2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
                             <span>
-                              自定义 HTTP 请求头 (<code className="font-mono text-[11px]">customHeaders</code> JSON)
+                              {isEn ? 'Custom HTTP Headers' : '自定义 HTTP 请求头'} (
+                              <code className="font-mono text-[11px]">customHeaders</code> JSON)
                             </span>
                           </span>
                         }
@@ -2294,7 +2511,13 @@ export function AiSettingsDialog({
                         action={
                           activeProfile.customHeadersJson.trim() ? (
                             <Badge variant={customHeadersValidation.ok ? 'default' : 'core'}>
-                              {customHeadersValidation.ok ? '已配置' : 'JSON 语法错误'}
+                              {customHeadersValidation.ok
+                                ? isEn
+                                  ? 'Configured'
+                                  : '已配置'
+                                : isEn
+                                  ? 'Invalid JSON'
+                                  : 'JSON 语法错误'}
                             </Badge>
                           ) : null
                         }
@@ -2325,8 +2548,20 @@ export function AiSettingsDialog({
                         </p>
                       )}
                       <p className="text-[11px] text-muted-foreground">
-                        适用于 OpenRouter (<code className="font-mono">X-Title</code>) 或企业网关鉴权头；出于安全限制自动禁止覆盖{' '}
-                        <code className="font-mono">Host</code> / <code className="font-mono">Cookie</code> 等敏感头。
+                        {isEn ? (
+                          <>
+                            Useful for OpenRouter (<code className="font-mono">X-Title</code>) or
+                            gateway auth headers; restricted headers like{' '}
+                            <code className="font-mono">Host</code> /{' '}
+                            <code className="font-mono">Cookie</code> are blocked automatically.
+                          </>
+                        ) : (
+                          <>
+                            适用于 OpenRouter (<code className="font-mono">X-Title</code>) 或企业网关鉴权头；出于安全限制自动禁止覆盖{' '}
+                            <code className="font-mono">Host</code> /{' '}
+                            <code className="font-mono">Cookie</code> 等敏感头。
+                          </>
+                        )}
                       </p>
                     </section>
 
@@ -2337,7 +2572,8 @@ export function AiSettingsDialog({
                           <span className="inline-flex items-center gap-1.5">
                             <Code2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
                             <span>
-                              自定义请求体参数 (<code className="font-mono text-[11px]">extra_body</code> JSON)
+                              {isEn ? 'Extra Request Body' : '自定义请求体参数'} (
+                              <code className="font-mono text-[11px]">extra_body</code> JSON)
                             </span>
                           </span>
                         }
@@ -2345,7 +2581,13 @@ export function AiSettingsDialog({
                         action={
                           activeProfile.extraBodyJson.trim() ? (
                             <Badge variant={extraBodyValidation.ok ? 'default' : 'core'}>
-                              {extraBodyValidation.ok ? '已配置' : 'JSON 语法错误'}
+                              {extraBodyValidation.ok
+                                ? isEn
+                                  ? 'Configured'
+                                  : '已配置'
+                                : isEn
+                                  ? 'Invalid JSON'
+                                  : 'JSON 语法错误'}
                             </Badge>
                           ) : null
                         }
@@ -2374,11 +2616,23 @@ export function AiSettingsDialog({
                         </p>
                       )}
                       <p className="text-[11px] text-muted-foreground">
-                        合法 JSON 对象将浅合并进请求体（自动保护{' '}
-                        <code className="font-mono">messages</code> /{' '}
-                        <code className="font-mono">contents</code> /{' '}
-                        <code className="font-mono">input</code> /{' '}
-                        <code className="font-mono">stream</code> 不被覆盖）。
+                        {isEn ? (
+                          <>
+                            Shallow-merged into the JSON request body while protecting{' '}
+                            <code className="font-mono">messages</code> /{' '}
+                            <code className="font-mono">contents</code> /{' '}
+                            <code className="font-mono">input</code> /{' '}
+                            <code className="font-mono">stream</code>.
+                          </>
+                        ) : (
+                          <>
+                            合法 JSON 对象将浅合并进请求体（自动保护{' '}
+                            <code className="font-mono">messages</code> /{' '}
+                            <code className="font-mono">contents</code> /{' '}
+                            <code className="font-mono">input</code> /{' '}
+                            <code className="font-mono">stream</code> 不被覆盖）。
+                          </>
+                        )}
                       </p>
                     </section>
                   </>
@@ -2390,16 +2644,24 @@ export function AiSettingsDialog({
                     {/* Transport Reliability & Fallback Strategy */}
                     <section className="rounded-xl border border-border bg-surface p-4 space-y-3.5">
                       <span className="block text-xs font-semibold text-foreground">
-                        传输可靠性与故障降级
+                        {isEn ? 'Transport Reliability & Failover' : '传输可靠性与故障降级'}
                       </span>
 
                       {/* Row T1: Stream Enabled | Timeout Sec */}
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
-                          <FormFieldHeader label="流式输出 (SSE Stream)" />
+                          <FormFieldHeader
+                            label={isEn ? 'Streaming Output (SSE)' : '流式输出 (SSE Stream)'}
+                          />
                           <div className="flex h-9 items-center justify-between rounded-md border border-border bg-surface-subtle/35 px-3">
                             <span className="text-xs text-foreground">
-                              {activeProfile.streamEnabled ? '逐字流式返回（推荐）' : '等待完整 JSON 返回'}
+                              {activeProfile.streamEnabled
+                                ? isEn
+                                  ? 'Token-by-token stream (recommended)'
+                                  : '逐字流式返回（推荐）'
+                                : isEn
+                                  ? 'Wait for full JSON response'
+                                  : '等待完整 JSON 返回'}
                             </span>
                             <LinearSwitch
                               size="sm"
@@ -2408,14 +2670,16 @@ export function AiSettingsDialog({
                               onCheckedChange={(checked) =>
                                 updateActiveProfile({ streamEnabled: checked })
                               }
-                              aria-label="开启流式输出"
+                              aria-label={isEn ? 'Enable streaming output' : '开启流式输出'}
                             />
                           </div>
                         </div>
 
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="请求超时 (秒，10–180)"
+                            label={
+                              isEn ? 'Request Timeout (sec, 10-180)' : '请求超时 (秒，10–180)'
+                            }
                             htmlFor="ai-profile-timeout"
                           />
                           <input
@@ -2437,7 +2701,9 @@ export function AiSettingsDialog({
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="首字前自动重试次数"
+                            label={
+                              isEn ? 'Pre-First-Token Auto Retries' : '首字前自动重试次数'
+                            }
                             htmlFor="ai-profile-retry"
                           />
                           <select
@@ -2449,17 +2715,23 @@ export function AiSettingsDialog({
                             }
                             className={getInputClassName()}
                           >
-                            <option value="0">0 次（不重试）</option>
-                            <option value="1">1 次</option>
-                            <option value="2">2 次（推荐）</option>
-                            <option value="3">3 次</option>
+                            <option value="0">{isEn ? '0 (no retry)' : '0 次（不重试）'}</option>
+                            <option value="1">{isEn ? '1 retry' : '1 次'}</option>
+                            <option value="2">
+                              {isEn ? '2 retries (recommended)' : '2 次（推荐）'}
+                            </option>
+                            <option value="3">{isEn ? '3 retries' : '3 次'}</option>
                           </select>
                         </div>
 
                         <div className="space-y-1.5">
-                          <FormFieldHeader label="容错保护机制" />
+                          <FormFieldHeader
+                            label={isEn ? 'Failover Safety Guard' : '容错保护机制'}
+                          />
                           <div className="flex h-9 items-center rounded-md border border-border/75 bg-surface-subtle/35 px-3 text-[11px] text-muted-foreground">
-                            仅在尚未输出首字时重试/轮换，已输出内容绝不重复覆写。
+                            {isEn
+                              ? 'Retries and rotations only happen before the first token arrives.'
+                              : '仅在尚未输出首字时重试/轮换，已输出内容绝不重复覆写。'}
                           </div>
                         </div>
                       </div>
@@ -2468,7 +2740,7 @@ export function AiSettingsDialog({
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="故障降级备用渠道"
+                            label={isEn ? 'Fallback Profile' : '故障降级备用渠道'}
                             htmlFor="ai-profile-fallback-profile"
                           />
                           <select
@@ -2482,10 +2754,12 @@ export function AiSettingsDialog({
                             }
                             className={getInputClassName()}
                           >
-                            <option value="">不启用跨渠道降级</option>
+                            <option value="">
+                              {isEn ? 'Disabled (no cross-profile failover)' : '不启用跨渠道降级'}
+                            </option>
                             {otherProfiles.map((p) => (
                               <option key={p.id} value={p.id}>
-                                {p.name}（{p.model}）
+                                {isEn ? `${p.name} (${p.model})` : `${p.name}（${p.model}）`}
                               </option>
                             ))}
                           </select>
@@ -2493,7 +2767,9 @@ export function AiSettingsDialog({
 
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="同渠道备用模型（可选）"
+                            label={
+                              isEn ? 'Same-Profile Fallback Model (optional)' : '同渠道备用模型（可选）'
+                            }
                             htmlFor="ai-profile-fallback-model"
                           />
                           <input
@@ -2506,7 +2782,11 @@ export function AiSettingsDialog({
                                 fallbackModel: e.target.value.trim() ? e.target.value : null,
                               })
                             }
-                            placeholder="例如：gpt-4o-mini（主渠道失败时降级）"
+                            placeholder={
+                              isEn
+                                ? 'e.g. gpt-4o-mini (used if primary model fails)'
+                                : '例如：gpt-4o-mini（主渠道失败时降级）'
+                            }
                             className={cn(getInputClassName(), 'font-mono')}
                           />
                         </div>
@@ -2518,19 +2798,19 @@ export function AiSettingsDialog({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                           <Layers className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} />
-                          上下文深度
+                          {isEn ? 'Context Depth' : '上下文深度'}
                         </span>
                         <div
                           role="radiogroup"
-                          aria-label="上下文深度"
+                          aria-label={isEn ? 'Context depth' : '上下文深度'}
                           data-testid="ai-setting-context-depth"
                           className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
                         >
                           {(
                             [
-                              ['compact', '精简 5k'],
-                              ['standard', '标准 9.5k'],
-                              ['deep', '深度 15.5k'],
+                              ['compact', isEn ? 'Compact 5k' : '精简 5k'],
+                              ['standard', isEn ? 'Standard 9.5k' : '标准 9.5k'],
+                              ['deep', isEn ? 'Deep 15.5k' : '深度 15.5k'],
                             ] as Array<[AiContextDepth, string]>
                           ).map(([depth, label]) => (
                             <button
@@ -2555,17 +2835,21 @@ export function AiSettingsDialog({
                         </div>
                       </div>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        控制每轮注入的课程笔记 RAG 预算与多轮历史窗口长度；已发送知识点会自动启用窗口增量去重。
+                        {isEn
+                          ? 'Controls per-turn course RAG budget and multi-turn history window; already-delivered concepts are automatically deduplicated.'
+                          : '控制每轮注入的课程笔记 RAG 预算与多轮历史窗口长度；已发送知识点会自动启用窗口增量去重。'}
                       </p>
 
                       <div className="flex items-start justify-between gap-3 border-t border-border/75 pt-3">
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                             <Bookmark className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                            自动注入个人记忆库
+                            {isEn ? 'Auto-Inject Personal Memory Bank' : '自动注入个人记忆库'}
                           </div>
                           <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            结合知识点批注与已启用的个人记忆卡，并在关联知识点达 Lv4+ 且无未攻克错题时自动冷却易错记忆。
+                            {isEn
+                              ? 'Includes concept annotations and enabled personal memory cards, and auto-cools misconceptions once mastered at Lv4+ with no unresolved errors.'
+                              : '结合知识点批注与已启用的个人记忆卡，并在关联知识点达 Lv4+ 且无未攻克错题时自动冷却易错记忆。'}
                           </p>
                         </div>
                         <LinearSwitch
@@ -2575,7 +2859,9 @@ export function AiSettingsDialog({
                           onCheckedChange={(checked) =>
                             setDraft((prev) => ({ ...prev, enablePersonalMemory: checked }))
                           }
-                          aria-label="自动注入个人记忆库"
+                          aria-label={
+                            isEn ? 'Auto-inject personal memory bank' : '自动注入个人记忆库'
+                          }
                         />
                       </div>
 
@@ -2583,10 +2869,14 @@ export function AiSettingsDialog({
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                             <Minimize2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                            上下文达 85% 自动结构化压缩
+                            {isEn
+                              ? 'Auto-Compact Context at 85% Usage'
+                              : '上下文达 85% 自动结构化压缩'}
                           </div>
                           <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            开启后，当发送前上下文占用达到 85% 时自动生成可撤销的结构化锚点（超时或异常自动降级 0 Token 本地压缩），默认关闭并在 75% 温和提醒。
+                            {isEn
+                              ? 'Automatically creates a reversible structured anchor at 85% budget (falling back to 0-token local compaction on timeout). Off by default with a gentle 75% banner.'
+                              : '开启后，当发送前上下文占用达到 85% 时自动生成可撤销的结构化锚点（超时或异常自动降级 0 Token 本地压缩），默认关闭并在 75% 温和提醒。'}
                           </p>
                         </div>
                         <LinearSwitch
@@ -2596,7 +2886,11 @@ export function AiSettingsDialog({
                           onCheckedChange={(checked) =>
                             setDraft((prev) => ({ ...prev, autoCompactEnabled: checked }))
                           }
-                          aria-label="上下文达 85% 自动结构化压缩"
+                          aria-label={
+                            isEn
+                              ? 'Auto-compact context at 85% usage'
+                              : '上下文达 85% 自动结构化压缩'
+                          }
                         />
                       </div>
 
@@ -2604,10 +2898,14 @@ export function AiSettingsDialog({
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                             <AlertTriangle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                            AI 发现误区/高频追问时自动加入薄弱本并提权 FSRS
+                            {isEn
+                              ? 'Auto-Log Weaknesses & Boost FSRS on Repeated Questions'
+                              : 'AI 发现误区/高频追问时自动加入薄弱本并提权 FSRS'}
                           </div>
                           <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            默认关闭（仅在卡壳或提炼误区时弹出可勾选确认条）；开启后将自动写入薄弱知识点本并提升 FSRS 复习优先级，且仍支持一键撤销且不降低熟练度。
+                            {isEn
+                              ? 'Off by default (shows a confirmation strip instead). When enabled, automatically adds repeated-ask concepts to Weaknesses and boosts FSRS priority with one-click undo.'
+                              : '默认关闭（仅在卡壳或提炼误区时弹出可勾选确认条）；开启后将自动写入薄弱知识点本并提升 FSRS 复习优先级，且仍支持一键撤销且不降低熟练度。'}
                           </p>
                         </div>
                         <LinearSwitch
@@ -2617,7 +2915,11 @@ export function AiSettingsDialog({
                           onCheckedChange={(checked) =>
                             setDraft((prev) => ({ ...prev, autoAddWeaknessFromAi: checked }))
                           }
-                          aria-label="AI 发现误区或高频追问时自动加入薄弱本并提权 FSRS"
+                          aria-label={
+                            isEn
+                              ? 'Auto-log weaknesses and boost FSRS on repeated questions'
+                              : 'AI 发现误区或高频追问时自动加入薄弱本并提权 FSRS'
+                          }
                         />
                       </div>
                     </section>
@@ -2627,17 +2929,20 @@ export function AiSettingsDialog({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                           <ShieldCheck className="h-4 w-4 text-sem-ok" strokeWidth={1.75} />
-                          密钥保存位置与隐私隔离
+                          {isEn ? 'Key Storage & Privacy Isolation' : '密钥保存位置与隐私隔离'}
                         </span>
                         <div
                           role="radiogroup"
-                          aria-label="API Key 存储方式"
+                          aria-label={isEn ? 'API key storage mode' : 'API Key 存储方式'}
                           className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
                         >
                           {(
                             [
-                              ['local', '持久保存 (localStorage)'],
-                              ['session', '仅当前标签页 (sessionStorage)'],
+                              ['local', isEn ? 'Persistent (localStorage)' : '持久保存 (localStorage)'],
+                              [
+                                'session',
+                                isEn ? 'This Tab Only (sessionStorage)' : '仅当前标签页 (sessionStorage)',
+                              ],
                             ] as Array<[AiStorageMode, string]>
                           ).map(([mode, label]) => (
                             <button
@@ -2662,7 +2967,9 @@ export function AiSettingsDialog({
                         </div>
                       </div>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        API Key 仅存本机浏览器，导出进度备份时自动剔除；切换保存位置时会立即清除另一存储区中的旧副本。
+                        {isEn
+                          ? 'API keys stay strictly in browser storage and are stripped from JSON progress backups. Switching storage modes immediately clears the other store.'
+                          : 'API Key 仅存本机浏览器，导出进度备份时自动剔除；切换保存位置时会立即清除另一存储区中的旧副本。'}
                       </p>
                     </section>
 
@@ -2672,24 +2979,32 @@ export function AiSettingsDialog({
                         <div className="flex flex-wrap items-center gap-2">
                           <Server className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
                           <span className="text-xs font-semibold text-foreground">
-                            可选同源 CORS 代理
+                            {isEn ? 'Optional Same-Origin CORS Proxy' : '可选同源 CORS 代理'}
                           </span>
                           {!httpOrigin ? (
-                            <Badge variant="neutral">file:// 离线模式已禁用</Badge>
+                            <Badge variant="neutral">
+                              {isEn ? 'Disabled in file:// offline mode' : 'file:// 离线模式已禁用'}
+                            </Badge>
                           ) : proxyHealth === 'probing' ? (
-                            <Badge variant="neutral">探测中…</Badge>
+                            <Badge variant="neutral">
+                              {isEn ? 'Probing...' : '探测中…'}
+                            </Badge>
                           ) : proxyHealth === 'available' ? (
                             <Badge variant="ok" data-testid="ai-proxy-available">
                               <Radio className="h-2.5 w-2.5" strokeWidth={1.75} />
-                              当前站点代理可用
+                              {isEn ? 'Site proxy available' : '当前站点代理可用'}
                             </Badge>
                           ) : (
-                            <Badge variant="neutral">未检测到同源代理</Badge>
+                            <Badge variant="neutral">
+                              {isEn ? 'No same-origin proxy detected' : '未检测到同源代理'}
+                            </Badge>
                           )}
                         </div>
 
                         <div className="inline-flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">通过同源代理转发</span>
+                          <span className="text-xs text-muted-foreground">
+                            {isEn ? 'Route via proxy' : '通过同源代理转发'}
+                          </span>
                           <LinearSwitch
                             size="sm"
                             disabled={!httpOrigin}
@@ -2697,7 +3012,7 @@ export function AiSettingsDialog({
                             onCheckedChange={(checked) =>
                               setDraft((prev) => ({ ...prev, useCorsProxy: checked }))
                             }
-                            aria-label="通过同源代理转发"
+                            aria-label={isEn ? 'Route via same-origin proxy' : '通过同源代理转发'}
                           />
                         </div>
                       </div>
@@ -2705,7 +3020,7 @@ export function AiSettingsDialog({
                       {httpOrigin && draft.useCorsProxy && (
                         <div className="space-y-1.5">
                           <FormFieldHeader
-                            label="代理端点路径"
+                            label={isEn ? 'Proxy Endpoint Path' : '代理端点路径'}
                             htmlFor="ai-cors-proxy-url"
                           />
                           <input
@@ -2731,7 +3046,9 @@ export function AiSettingsDialog({
                       )}
 
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        若目标服务商未开放浏览器 CORS 跨域头，可在已部署同源代理的站点启用此项；离线单文件模式仅支持允许直连的接口或本地服务。
+                        {isEn
+                          ? 'Enable on hosted sites with a same-origin proxy when a provider blocks browser CORS; offline single-file bundles connect directly to CORS-enabled or local endpoints.'
+                          : '若目标服务商未开放浏览器 CORS 跨域头，可在已部署同源代理的站点启用此项；离线单文件模式仅支持允许直连的接口或本地服务。'}
                       </p>
                     </section>
                   </>
@@ -2768,16 +3085,26 @@ export function AiSettingsDialog({
                             )}
                             <span>
                               {healthSummary.status === 'ok'
-                                ? '连通性检测通过'
+                                ? isEn
+                                  ? 'Connection Verified'
+                                  : '连通性检测通过'
                                 : healthSummary.status === 'partial'
-                                  ? '部分 Key 可用'
-                                  : '连通性检测失败'}
-                              （{healthSummary.passedCount}/{healthSummary.totalCount}）
+                                  ? isEn
+                                    ? 'Some Keys Available'
+                                    : '部分 Key 可用'
+                                  : isEn
+                                    ? 'Connection Check Failed'
+                                    : '连通性检测失败'}
+                              {isEn
+                                ? ` (${healthSummary.passedCount}/${healthSummary.totalCount})`
+                                : `（${healthSummary.passedCount}/${healthSummary.totalCount}）`}
                             </span>
                           </div>
                           {healthSummary.minLatencyMs !== null && (
                             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                              最快 {healthSummary.minLatencyMs} ms
+                              {isEn
+                                ? `Fastest ${healthSummary.minLatencyMs} ms`
+                                : `最快 ${healthSummary.minLatencyMs} ms`}
                             </span>
                           )}
                         </div>
@@ -2821,7 +3148,13 @@ export function AiSettingsDialog({
                                 {poolEntry && (
                                   <div className="flex shrink-0 items-center gap-1.5">
                                     <span className="text-[10.5px] text-muted-foreground">
-                                      {poolEntry.enabled ? '启用' : '已停用'}
+                                      {poolEntry.enabled
+                                        ? isEn
+                                          ? 'Enabled'
+                                          : '启用'
+                                        : isEn
+                                          ? 'Disabled'
+                                          : '已停用'}
                                     </span>
                                     <LinearSwitch
                                       size="xs"
@@ -2829,7 +3162,11 @@ export function AiSettingsDialog({
                                       onCheckedChange={(checked) =>
                                         handleToggleKeyEntry(poolEntry.id, checked)
                                       }
-                                      aria-label={`切换 ${item.label} 启用状态`}
+                                      aria-label={
+                                        isEn
+                                          ? `Toggle ${item.label} status`
+                                          : `切换 ${item.label} 启用状态`
+                                      }
                                     />
                                   </div>
                                 )}
@@ -2858,8 +3195,10 @@ export function AiSettingsDialog({
                 {testing ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
-                    停止测试
+                    {isEn ? 'Stop Test' : '停止测试'}
                   </>
+                ) : isEn ? (
+                  'Test Connection'
                 ) : (
                   '测试连通性'
                 )}
@@ -2880,7 +3219,7 @@ export function AiSettingsDialog({
                     rel="noreferrer"
                     className="hidden sm:inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    <span>获取密钥文档</span>
+                    <span>{isEn ? 'API Key Docs' : '获取密钥文档'}</span>
                     <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
                   </a>
                 );
@@ -2894,7 +3233,7 @@ export function AiSettingsDialog({
                 variant="ghost"
                 onClick={() => onOpenChange(false)}
               >
-                取消
+                {t('common.cancel')}
               </Button>
               <Button
                 type="submit"
@@ -2903,7 +3242,7 @@ export function AiSettingsDialog({
                 data-testid="ai-save-settings-btn"
                 disabled={!canSave}
               >
-                保存配置
+                {isEn ? 'Save Settings' : '保存配置'}
               </Button>
             </div>
           </div>

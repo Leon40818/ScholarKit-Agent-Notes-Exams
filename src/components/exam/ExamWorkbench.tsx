@@ -23,6 +23,7 @@ import { MediaSplitLayout } from '@/components/study/MediaInspector';
 import { QuestionCard } from './QuestionCard';
 import { ExamReport } from './ExamReport';
 import { evaluateQuestion, hasQuestionAnswer } from './grading';
+import { useI18n } from '@/lib/i18n';
 import {
   formatShortcutCombo,
   matchesShortcutEvent,
@@ -58,6 +59,18 @@ export function ExamWorkbench({
   const displayTitle = customTitle ?? exam.title;
   const persistable = !customQuestions;
   const { bindings: shortcutBindings } = useShortcutBindings();
+  const { locale, t } = useI18n();
+
+  const formatCombo = useCallback(
+    (combo: string | undefined) => {
+      if (!combo || !combo.trim()) return t('shortcuts.unbound');
+      const formatted = formatShortcutCombo(combo);
+      return locale === 'en' && /[\u4e00-\u9fff]/.test(formatted)
+        ? t('shortcuts.unbound')
+        : formatted;
+    },
+    [locale, t],
+  );
 
   // Synchronously hydrate saved mid-exam draft on first render (zero flash)
   const initialDraft = useMemo(
@@ -218,16 +231,24 @@ export function ExamWorkbench({
     setPaletteFilter('all');
     setAttemptId(`${exam.id}-${Date.now()}`);
     setStartedAt(new Date().toISOString());
-    showToast('已清空本卷进度，重新开始作答');
-  }, [clearExamDraftState, exam.id, showToast]);
+    showToast(
+      locale === 'en'
+        ? 'Exam progress cleared. Starting over.'
+        : '已清空本卷进度，重新开始作答',
+    );
+  }, [clearExamDraftState, exam.id, locale, showToast]);
 
   const handleExitExam = useCallback(() => {
     if (persistable && !finished && hasMeaningfulProgress(latestRef.current)) {
       flushDraftNow();
-      showToast('已自动保存当前作答进度，下次进入可继续');
+      showToast(
+        locale === 'en'
+          ? 'Progress saved automatically. You can resume next time.'
+          : '已自动保存当前作答进度，下次进入可继续',
+      );
     }
     navigate({ view: 'dashboard' });
-  }, [persistable, finished, hasMeaningfulProgress, flushDraftNow, showToast, navigate]);
+  }, [persistable, finished, hasMeaningfulProgress, flushDraftNow, locale, showToast, navigate]);
 
   const currentQuestion = questions[currentIndex] ?? questions[0];
   const currentResp: QuestionResponse = responses[currentQuestion.id] ?? {
@@ -348,7 +369,11 @@ export function ExamWorkbench({
       skipPersistOnUnmountRef.current = true;
       await clearExamDraftState(exam.id);
     }
-    showToast('交卷完成，已生成考情诊断报告');
+    showToast(
+      locale === 'en'
+        ? 'Exam submitted. Diagnostic report is ready.'
+        : '交卷完成，已生成考情诊断报告',
+    );
   }, [
     questions,
     responses,
@@ -359,6 +384,7 @@ export function ExamWorkbench({
     startedAt,
     elapsedSec,
     persistable,
+    locale,
     recordQuestionOutcome,
     saveExamAttempt,
     clearExamDraftState,
@@ -492,6 +518,12 @@ export function ExamWorkbench({
   const isSplitActive =
     !showReport && Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
   const isSplitLeft = isSplitActive && inspectorDock === 'left';
+  const prevKeyLabel = shortcutBindings['exam-prev']
+    ? formatCombo(shortcutBindings['exam-prev'])
+    : '←';
+  const nextKeyLabel = shortcutBindings['exam-next']
+    ? formatCombo(shortcutBindings['exam-next'])
+    : '→';
 
   return (
     <div
@@ -514,8 +546,8 @@ export function ExamWorkbench({
             onClick={handleExitExam}
             className="shrink-0"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            退出
+            <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {locale === 'en' ? 'Exit' : '退出'}
           </Button>
           <span className="truncate text-sm font-semibold text-foreground">
             {displayTitle}
@@ -536,7 +568,7 @@ export function ExamWorkbench({
                     : 'text-muted-foreground',
                 )}
               >
-                随堂练习
+                {locale === 'en' ? 'Practice' : '随堂练习'}
               </button>
               <button
                 type="button"
@@ -548,7 +580,7 @@ export function ExamWorkbench({
                     : 'text-muted-foreground',
                 )}
               >
-                全真模考
+                {locale === 'en' ? 'Timed Exam' : '全真模考'}
               </button>
             </div>
           )}
@@ -561,21 +593,38 @@ export function ExamWorkbench({
               isCriticalTime && 'border-sem-core/50 bg-sem-core-soft text-sem-core font-semibold',
             )}
           >
-            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
             {hideTimer ? (
-              <span>已隐藏</span>
+              <span>{locale === 'en' ? 'Hidden' : '已隐藏'}</span>
             ) : (
               <span>
-                {mode === 'exam' ? `剩余 ${formatTimer(remainingSec)}` : formatTimer(elapsedSec)}
+                {mode === 'exam'
+                  ? locale === 'en'
+                    ? `${formatTimer(remainingSec)} left`
+                    : `剩余 ${formatTimer(remainingSec)}`
+                  : formatTimer(elapsedSec)}
               </span>
             )}
             <button
               type="button"
               onClick={() => setHideTimer((v) => !v)}
-              title="显示/隐藏计时器"
+              title={locale === 'en' ? 'Show/hide timer' : '显示/隐藏计时器'}
+              aria-label={
+                locale === 'en'
+                  ? hideTimer
+                    ? 'Show timer'
+                    : 'Hide timer'
+                  : hideTimer
+                    ? '显示计时器'
+                    : '隐藏计时器'
+              }
               className="ml-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
             >
-              {hideTimer ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+              {hideTimer ? (
+                <Eye className="h-3 w-3" strokeWidth={1.75} />
+              ) : (
+                <EyeOff className="h-3 w-3" strokeWidth={1.75} />
+              )}
             </button>
           </div>
 
@@ -583,21 +632,21 @@ export function ExamWorkbench({
             size="icon"
             variant="ghost"
             onClick={() => setScratchpadOpen(true)}
-            title="数字草稿纸"
-            aria-label="打开草稿纸"
+            title={locale === 'en' ? 'Exam scratchpad' : '数字草稿纸'}
+            aria-label={locale === 'en' ? 'Open scratchpad' : '打开草稿纸'}
             className="hidden sm:inline-flex"
           >
-            <NotebookPen className="h-4 w-4" />
+            <NotebookPen className="h-4 w-4" strokeWidth={1.75} />
           </Button>
           <Button
             size="icon"
             variant="ghost"
             onClick={() => setShortcutsOpen(true)}
-            title="快捷键说明 (?)"
-            aria-label="查看快捷键"
+            title={locale === 'en' ? 'Keyboard shortcuts (?)' : '快捷键说明 (?)'}
+            aria-label={locale === 'en' ? 'View keyboard shortcuts' : '查看快捷键'}
             className="hidden sm:inline-flex"
           >
-            <Keyboard className="h-4 w-4" />
+            <Keyboard className="h-4 w-4" strokeWidth={1.75} />
           </Button>
 
           {!finished ? (
@@ -607,17 +656,23 @@ export function ExamWorkbench({
                   size="icon"
                   variant="ghost"
                   onClick={() => void handleRestartExam()}
-                  title="清空进度并重新开始本卷"
-                  aria-label="重新开始本卷"
+                  title={
+                    locale === 'en'
+                      ? 'Clear progress and restart exam'
+                      : '清空进度并重新开始本卷'
+                  }
+                  aria-label={locale === 'en' ? 'Restart exam' : '重新开始本卷'}
                   className="hidden sm:inline-flex"
                 >
-                  <RotateCcw className="h-4 w-4" />
+                  <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
                 </Button>
               )}
               <Button size="xs" onClick={() => setConfirmSubmitOpen(true)}>
-                <Send className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">交卷结算</span>
-                <span className="sm:hidden">交卷</span>
+                <Send className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span className="hidden sm:inline">
+                  {locale === 'en' ? t('exam.submitExam') : '交卷结算'}
+                </span>
+                <span className="sm:hidden">{locale === 'en' ? 'Submit' : '交卷'}</span>
               </Button>
             </>
           ) : (
@@ -628,8 +683,8 @@ export function ExamWorkbench({
                   variant="outline"
                   onClick={() => void handleRestartExam()}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  再刷一次
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {locale === 'en' ? t('exam.retakeExam') : '再刷一次'}
                 </Button>
               )}
               <Button
@@ -637,7 +692,13 @@ export function ExamWorkbench({
                 variant={showReport ? 'outline' : 'default'}
                 onClick={() => setShowReport((v) => !v)}
               >
-                {showReport ? '逐题复盘' : '诊断报告'}
+                {showReport
+                  ? locale === 'en'
+                    ? 'Review questions'
+                    : '逐题复盘'
+                  : locale === 'en'
+                    ? 'View report'
+                    : '诊断报告'}
               </Button>
             </div>
           )}
@@ -657,7 +718,10 @@ export function ExamWorkbench({
             navigate({
               view: 'exam',
               examId: exam.id,
-              customTitle: `${displayTitle} · 错题与存疑专项重刷`,
+              customTitle:
+                locale === 'en'
+                  ? `${displayTitle} · Mistakes & Low-Confidence Drill`
+                  : `${displayTitle} · 错题与存疑专项重刷`,
               customQuestions: wrongQs,
             });
           }}
@@ -679,26 +743,48 @@ export function ExamWorkbench({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-2.5 text-xs"
                 >
                   <div className="flex items-center gap-2 text-primary font-medium">
-                    <History className="h-3.5 w-3.5 shrink-0" />
+                    <History className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span>
-                      已自动恢复上次未完成的{mode === 'exam' ? '全真模考' : '随堂练习'}进度（已答{' '}
-                      <span className="font-mono tabular-nums">
-                        {summary.answered}/{questions.length}
-                      </span>{' '}
-                      题 · 用时 <span className="font-mono tabular-nums">{formatTimer(elapsedSec)}</span>）
+                      {locale === 'en' ? (
+                        <>
+                          Resumed your unfinished {mode === 'exam' ? 'timed exam' : 'practice'}{' '}
+                          draft (
+                          <span className="font-mono tabular-nums">
+                            {summary.answered}/{questions.length}
+                          </span>{' '}
+                          answered · elapsed{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatTimer(elapsedSec)}
+                          </span>
+                          )
+                        </>
+                      ) : (
+                        <>
+                          已自动恢复上次未完成的{mode === 'exam' ? '全真模考' : '随堂练习'}
+                          进度（已答{' '}
+                          <span className="font-mono tabular-nums">
+                            {summary.answered}/{questions.length}
+                          </span>{' '}
+                          题 · 用时{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatTimer(elapsedSec)}
+                          </span>
+                          ）
+                        </>
+                      )}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button size="xs" variant="outline" onClick={() => void handleRestartExam()}>
-                      <RotateCcw className="h-3 w-3" />
-                      重新开始本卷
+                      <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                      {locale === 'en' ? 'Restart exam' : '重新开始本卷'}
                     </Button>
                     <Button
                       size="xs"
                       variant="ghost"
                       onClick={() => setResumedBannerOpen(false)}
                     >
-                      知道了
+                      {locale === 'en' ? 'Dismiss' : '知道了'}
                     </Button>
                   </div>
                 </div>
@@ -724,14 +810,18 @@ export function ExamWorkbench({
                   disabled={currentIndex === 0}
                   onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
                 >
-                  <ChevronLeft className="h-4 w-4" />
-                  上一题 (K)
+                  <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
+                  {locale === 'en'
+                    ? `${t('exam.prevQuestion')} (${prevKeyLabel})`
+                    : `上一题 (${prevKeyLabel})`}
                 </Button>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  已作答 {summary.answered} / {questions.length} · 标旗 {summary.flagged}
+                  {locale === 'en'
+                    ? `Answered ${summary.answered} / ${questions.length} · Flagged ${summary.flagged}`
+                    : `已作答 ${summary.answered} / ${questions.length} · 标旗 ${summary.flagged}`}
                 </span>
                 <Button
-                  variant={currentIndex === questions.length - 1 ? 'soft' : 'default'}
+                  variant={currentIndex === questions.length - 1 ? 'soft' : 'secondary'}
                   size="sm"
                   onClick={() => {
                     if (currentIndex === questions.length - 1) {
@@ -741,8 +831,14 @@ export function ExamWorkbench({
                     }
                   }}
                 >
-                  {currentIndex === questions.length - 1 ? '完成并交卷' : '下一题 (J)'}
-                  <ChevronRight className="h-4 w-4" />
+                  {currentIndex === questions.length - 1
+                    ? locale === 'en'
+                      ? 'Finish & submit'
+                      : '完成并交卷'
+                    : locale === 'en'
+                      ? `${t('exam.nextQuestion')} (${nextKeyLabel})`
+                      : `下一题 (${nextKeyLabel})`}
+                  <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
                 </Button>
               </div>
             </div>
@@ -761,7 +857,9 @@ export function ExamWorkbench({
               )}
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-foreground">答题卡导航</h3>
+                <h3 className="text-xs font-semibold text-foreground">
+                  {locale === 'en' ? 'Question Navigator' : '答题卡导航'}
+                </h3>
                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                   {summary.answered}/{questions.length}
                 </span>
@@ -771,9 +869,19 @@ export function ExamWorkbench({
               <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-surface-subtle p-0.5 text-[11px]">
                 {(
                   [
-                    ['all', `全部 ${questions.length}`],
-                    ['unanswered', `未答 ${summary.unanswered}`],
-                    ['flagged', `标旗 ${summary.flagged}`],
+                    ['all', locale === 'en' ? `All ${questions.length}` : `全部 ${questions.length}`],
+                    [
+                      'unanswered',
+                      locale === 'en'
+                        ? `Unanswered ${summary.unanswered}`
+                        : `未答 ${summary.unanswered}`,
+                    ],
+                    [
+                      'flagged',
+                      locale === 'en'
+                        ? `Flagged ${summary.flagged}`
+                        : `标旗 ${summary.flagged}`,
+                    ],
                   ] as const
                 ).map(([f, label]) => (
                   <button
@@ -814,6 +922,7 @@ export function ExamWorkbench({
                       key={q.id}
                       type="button"
                       onClick={() => setCurrentIndex(idx)}
+                      aria-label={locale === 'en' ? `Question ${idx + 1}` : `第 ${idx + 1} 题`}
                       className={cn(
                         'relative flex h-9 items-center justify-center rounded-lg border font-mono text-xs tabular-nums transition-all cursor-pointer',
                         styleCls,
@@ -822,7 +931,10 @@ export function ExamWorkbench({
                     >
                       {idx + 1}
                       {flagged && (
-                        <Flag className="absolute -right-1 -top-1 h-3 w-3 fill-sem-warn text-sem-warn" />
+                        <Flag
+                          className="absolute -right-1 -top-1 h-3 w-3 fill-sem-warn text-sem-warn"
+                          strokeWidth={1.75}
+                        />
                       )}
                     </button>
                   );
@@ -833,15 +945,18 @@ export function ExamWorkbench({
               <div className="flex flex-wrap gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2.5 w-2.5 rounded-sm bg-primary-soft border border-primary/50" />
-                  已答
+                  {locale === 'en' ? 'Answered' : '已答'}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2.5 w-2.5 rounded-sm bg-surface-subtle border border-border" />
-                  未答
+                  {locale === 'en' ? 'Unanswered' : '未答'}
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <Flag className="h-2.5 w-2.5 fill-sem-warn text-sem-warn" />
-                  标旗
+                  <Flag
+                    className="h-2.5 w-2.5 fill-sem-warn text-sem-warn"
+                    strokeWidth={1.75}
+                  />
+                  {locale === 'en' ? 'Flagged' : '标旗'}
                 </span>
               </div>
 
@@ -849,9 +964,10 @@ export function ExamWorkbench({
                 <Button
                   className="w-full"
                   size="sm"
+                  variant="outline"
                   onClick={() => setConfirmSubmitOpen(true)}
                 >
-                  交卷并生成诊断报告
+                  {locale === 'en' ? 'Submit & generate report' : '交卷并生成诊断报告'}
                 </Button>
               )}
             </aside>
@@ -862,29 +978,41 @@ export function ExamWorkbench({
       {/* Failsafe Submission Gate Dialog */}
       <Dialog open={confirmSubmitOpen} onOpenChange={setConfirmSubmitOpen}>
         <DialogContent>
-          <DialogTitle>确认交卷并结算成绩？</DialogTitle>
+          <DialogTitle>
+            {locale === 'en' ? 'Submit exam and grade responses?' : '确认交卷并结算成绩？'}
+          </DialogTitle>
           <DialogDescription className="mt-1.5">
-            交卷后将锁定本轮作答并生成知识点与认知能力诊断报告（主观题可在复盘中继续勾选 Rubric 自评）。
+            {locale === 'en'
+              ? 'Submitting locks your answers and generates a concept and cognitive-level diagnostic report (you can still self-grade subjective rubrics during review).'
+              : '交卷后将锁定本轮作答并生成知识点与认知能力诊断报告（主观题可在复盘中继续勾选 Rubric 自评）。'}
           </DialogDescription>
           <div className="mt-4 grid grid-cols-3 gap-2.5 text-center tabular-nums">
             <div className="rounded-lg border border-border bg-surface-subtle p-3">
               <div className="text-lg font-bold text-primary">{summary.answered}</div>
-              <div className="text-[11px] text-muted-foreground">已作答</div>
+              <div className="text-[11px] text-muted-foreground">
+                {locale === 'en' ? 'Answered' : '已作答'}
+              </div>
             </div>
             <div className="rounded-lg border border-border bg-surface-subtle p-3">
               <div className="text-lg font-bold text-sem-core">{summary.unanswered}</div>
-              <div className="text-[11px] text-muted-foreground">未作答</div>
+              <div className="text-[11px] text-muted-foreground">
+                {locale === 'en' ? 'Unanswered' : '未作答'}
+              </div>
             </div>
             <div className="rounded-lg border border-border bg-surface-subtle p-3">
               <div className="text-lg font-bold text-sem-warn">{summary.flagged}</div>
-              <div className="text-[11px] text-muted-foreground">存疑标旗</div>
+              <div className="text-[11px] text-muted-foreground">
+                {locale === 'en' ? 'Flagged' : '存疑标旗'}
+              </div>
             </div>
           </div>
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="outline" onClick={() => setConfirmSubmitOpen(false)}>
-              继续检查
+              {locale === 'en' ? 'Keep checking' : '继续检查'}
             </Button>
-            <Button onClick={() => void finalizeExam()}>确认交卷</Button>
+            <Button onClick={() => void finalizeExam()}>
+              {locale === 'en' ? 'Confirm submit' : '确认交卷'}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -892,15 +1020,23 @@ export function ExamWorkbench({
       {/* Scratchpad Modal */}
       <Dialog open={scratchpadOpen} onOpenChange={setScratchpadOpen}>
         <DialogContent>
-          <DialogTitle>数字草稿纸 · Exam Scratchpad</DialogTitle>
+          <DialogTitle>
+            {locale === 'en' ? 'Exam Scratchpad' : '数字草稿纸 · Exam Scratchpad'}
+          </DialogTitle>
           <DialogDescription className="mt-1">
-            用于推演前驱图边、计算 LSN 或列提纲，本场考试期间保持不清空。
+            {locale === 'en'
+              ? 'Draft precedence graph edges, calculate LSNs, or outline answers. Preserved for the duration of this exam session.'
+              : '用于推演前驱图边、计算 LSN 或列提纲，本场考试期间保持不清空。'}
           </DialogDescription>
           <textarea
             rows={8}
             value={scratchpadText}
             onChange={(e) => setScratchpadText(e.target.value)}
-            placeholder="例如：T1 -> T2 (X: R1->W2), T2 -> T1 (Y: R2->W1) => 有环..."
+            placeholder={
+              locale === 'en'
+                ? 'e.g. T1 -> T2 (X: R1->W2), T2 -> T1 (Y: R2->W1) => cycle detected...'
+                : '例如：T1 -> T2 (X: R1->W2), T2 -> T1 (Y: R2->W1) => 有环...'
+            }
             className="mt-3 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
           />
         </DialogContent>
@@ -909,37 +1045,56 @@ export function ExamWorkbench({
       {/* Shortcuts Help Modal */}
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
         <DialogContent>
-          <DialogTitle>刷题快捷键一览</DialogTitle>
+          <DialogTitle>
+            {locale === 'en' ? 'Exam Keyboard Shortcuts' : '刷题快捷键一览'}
+          </DialogTitle>
           <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
             {[
-              ['1–5 / A–D', '选择或勾选选项'],
+              [
+                '1–5 / A–D',
+                locale === 'en' ? 'Select or toggle option' : '选择或勾选选项',
+              ],
               [
                 shortcutBindings['exam-next']
-                  ? `${formatShortcutCombo(shortcutBindings['exam-next'])} / →`
+                  ? `${formatCombo(shortcutBindings['exam-next'])} / →`
                   : '→',
-                '跳转下一题',
+                locale === 'en' ? 'Next question' : '跳转下一题',
               ],
               [
                 shortcutBindings['exam-prev']
-                  ? `${formatShortcutCombo(shortcutBindings['exam-prev'])} / ←`
+                  ? `${formatCombo(shortcutBindings['exam-prev'])} / ←`
                   : '←',
-                '返回上一题',
+                locale === 'en' ? 'Previous question' : '返回上一题',
               ],
-              [formatShortcutCombo(shortcutBindings['exam-flag']), '标记/取消存疑标旗'],
-              ['Enter', '随堂模式下检查本题'],
-              ['Esc', '收起溯源抽屉 / 对照大图'],
-              ['右键选项', '划除/恢复干扰项'],
               [
-                formatShortcutCombo(shortcutBindings['toggle-shortcut-help']),
-                '打开/关闭本快捷键浮层',
+                formatCombo(shortcutBindings['exam-flag']),
+                locale === 'en' ? 'Flag / unflag question' : '标记/取消存疑标旗',
+              ],
+              [
+                'Enter',
+                locale === 'en' ? 'Check answer in practice mode' : '随堂模式下检查本题',
+              ],
+              [
+                'Esc',
+                locale === 'en'
+                  ? 'Close source drawer / media zoom'
+                  : '收起溯源抽屉 / 对照大图',
+              ],
+              [
+                locale === 'en' ? 'Right-click option' : '右键选项',
+                locale === 'en' ? 'Strike out / restore distractor' : '划除/恢复干扰项',
+              ],
+              [
+                formatCombo(shortcutBindings['toggle-shortcut-help']),
+                locale === 'en' ? 'Toggle this shortcuts overlay' : '打开/关闭本快捷键浮层',
               ],
             ].map(([k, desc]) => (
               <div
-                key={k}
-                className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle px-3 py-2"
+                key={desc}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle px-3 py-2"
               >
                 <span className="text-muted-foreground">{desc}</span>
-                <Badge variant="default" className="font-mono">
+                <Badge variant="default" className="font-mono shrink-0">
                   {k}
                 </Badge>
               </div>

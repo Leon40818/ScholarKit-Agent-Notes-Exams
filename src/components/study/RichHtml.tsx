@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { useStudy } from '@/engine/study-context';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 interface HoverState {
@@ -35,6 +36,8 @@ export function RichHtml({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const { activeCourse, openConceptDrawer, openMediaInspector } = useStudy();
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
   const [hoverTerm, setHoverTerm] = useState<HoverState | null>(null);
   const closeTimerRef = useRef<number | null>(null);
 
@@ -45,7 +48,10 @@ export function RichHtml({
     const buttons = el.querySelectorAll<HTMLElement>('.sk-cloze');
     buttons.forEach((btn) => {
       const hint = btn.getAttribute('data-hint');
-      btn.setAttribute('data-hint-label', hint ? `[${hint}]` : '[点击揭晓]');
+      btn.setAttribute(
+        'data-hint-label',
+        hint ? `[${hint}]` : isEn ? '[Click to reveal]' : '[点击揭晓]',
+      );
       btn.setAttribute('aria-pressed', btn.getAttribute('data-revealed') === 'true' ? 'true' : 'false');
     });
     if (onClozeStatsChange) {
@@ -54,9 +60,19 @@ export function RichHtml({
     }
 
     // Wrap Shiki <pre> blocks once with a crisp top-right Copy button
+    const copyLabel = isEn ? 'Copy code' : '复制代码';
     const codeBlocks = el.querySelectorAll<HTMLPreElement>('pre.shiki');
     codeBlocks.forEach((pre) => {
-      if (pre.parentElement?.classList.contains('sk-code-wrap')) return;
+      const existingWrap = pre.parentElement?.classList.contains('sk-code-wrap')
+        ? pre.parentElement
+        : null;
+      if (existingWrap) {
+        const existingBtn = existingWrap.querySelector<HTMLButtonElement>('.sk-code-copy-btn');
+        if (existingBtn && !existingBtn.getAttribute('data-copied')) {
+          existingBtn.textContent = copyLabel;
+        }
+        return;
+      }
       const wrap = document.createElement('div');
       wrap.className = 'sk-code-wrap';
       pre.parentNode?.insertBefore(wrap, pre);
@@ -65,19 +81,20 @@ export function RichHtml({
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'sk-code-copy-btn no-print';
-      copyBtn.textContent = '复制代码';
+      copyBtn.textContent = copyLabel;
       copyBtn.addEventListener('click', async () => {
         const text = pre.textContent ?? '';
+        const enNow = document.documentElement.lang === 'en';
         try {
           await navigator.clipboard.writeText(text);
           copyBtn.setAttribute('data-copied', 'true');
-          copyBtn.textContent = '已复制 ✓';
+          copyBtn.textContent = enNow ? 'Copied' : '已复制';
           window.setTimeout(() => {
             copyBtn.removeAttribute('data-copied');
-            copyBtn.textContent = '复制代码';
+            copyBtn.textContent = enNow ? 'Copy code' : '复制代码';
           }, 1600);
         } catch {
-          copyBtn.textContent = '复制失败';
+          copyBtn.textContent = enNow ? 'Copy failed' : '复制失败';
         }
       });
       wrap.appendChild(copyBtn);
@@ -92,7 +109,7 @@ export function RichHtml({
       table.parentNode?.insertBefore(wrap, table);
       wrap.appendChild(table);
     });
-  }, [html, masked, onClozeStatsChange]);
+  }, [html, masked, isEn, onClozeStatsChange]);
 
   // Batch reveal all clozes on signal
   useEffect(() => {
@@ -180,7 +197,7 @@ export function RichHtml({
           kind: 'mermaid',
           svgLight,
           svgDark,
-          title: '流程图对照放大视图',
+          title: isEn ? 'Diagram Split View' : '流程图对照放大视图',
         });
       }
       return;
@@ -197,8 +214,8 @@ export function RichHtml({
         id: `inline-img:${hashQuick(imgEl.src)}`,
         kind: 'image',
         src: imgEl.src,
-        alt: imgEl.alt || '插图对照预览',
-        title: imgEl.alt || '插图对照预览',
+        alt: imgEl.alt || (isEn ? 'Image Preview' : '插图对照预览'),
+        title: imgEl.alt || (isEn ? 'Image Preview' : '插图对照预览'),
         aspectRatio: ratio,
       });
     }
@@ -293,7 +310,7 @@ export function RichHtml({
               className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              在右侧抽屉展开原知识卡
+              {isEn ? 'Open concept card in drawer' : '在右侧抽屉展开原知识卡'}
             </button>
           )}
         </div>

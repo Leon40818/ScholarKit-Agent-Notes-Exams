@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { Progress } from '@/components/ui/progress';
 import { RichHtml } from '@/components/study/RichHtml';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { isWeakMastery } from '@/lib/mastery';
 import {
   formatShortcutCombo,
@@ -35,6 +36,57 @@ const FLASHCARD_SCOPE_KEY = 'scholarkit:flashcards-scope:v1';
 interface SavedFlashcardScope {
   selectedModuleIds: string[];
   cardTypeFilter: CardTypeFilter;
+}
+
+function formatLocalizedRelativeDue(dueAtMs: number, nowMs: number, locale: UiLocale): string {
+  const diffSec = Math.round((dueAtMs - nowMs) / 1000);
+  if (diffSec <= 45) return locale === 'en' ? 'Now' : '立即复习';
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) {
+    return locale === 'en' ? `in ${diffMin}m` : `${diffMin} 分钟后`;
+  }
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) {
+    return locale === 'en' ? `in ${diffHr}h` : `${diffHr} 小时后`;
+  }
+  const diffDay = Math.round(diffHr / 24);
+  return locale === 'en' ? `in ${diffDay}d` : `${diffDay} 天后`;
+}
+
+function getCardTypeFilterLabel(
+  type: CardTypeFilter,
+  locale: UiLocale,
+  t: (key: string) => string,
+): string {
+  switch (type) {
+    case 'all':
+      return t('common.all');
+    case 'concept':
+      return locale === 'en' ? 'Core Concepts' : '核心概念';
+    case 'cloze':
+      return locale === 'en' ? 'Cloze Recall' : '挖空回忆';
+    case 'question':
+      return locale === 'en' ? 'Wrong Items' : '错题回炉';
+  }
+}
+
+function getCardBadgeLabel(cardType: StoredFsrsCard['cardType'], locale: UiLocale): string {
+  if (cardType === 'question') return locale === 'en' ? 'Wrong Item' : '错题回炉';
+  if (cardType === 'cloze') return locale === 'en' ? 'Cloze Recall' : '挖空回忆';
+  return locale === 'en' ? 'Core Concept' : '核心概念';
+}
+
+function getGradeLabel(key: ReviewGradeKey, t: (key: string) => string): string {
+  switch (key) {
+    case 'again':
+      return t('flashcards.gradeAgain');
+    case 'hard':
+      return t('flashcards.gradeHard');
+    case 'good':
+      return t('flashcards.gradeGood');
+    case 'easy':
+      return t('flashcards.gradeEasy');
+  }
 }
 
 function loadFlashcardScope(courseId: string, validModuleIds: string[]): SavedFlashcardScope {
@@ -61,6 +113,7 @@ function loadFlashcardScope(courseId: string, validModuleIds: string[]): SavedFl
 }
 
 export function FlashcardSession() {
+  const { locale, t, pickText } = useI18n();
   const {
     fsrsCards,
     rateFsrsCard,
@@ -143,7 +196,7 @@ export function FlashcardSession() {
         id: mod.meta.id,
         week: mod.meta.week,
         order: mod.meta.order,
-        titleZh: mod.meta.title.zh,
+        title: mod.meta.title,
         totalCards: modCards.length,
         dueCards: dueCount,
         weakConceptCount,
@@ -199,9 +252,13 @@ export function FlashcardSession() {
     cardShownAtRef.current = Date.now();
   }, [currentCard?.id]);
 
-  const gradePreviews = useMemo(() => {
-    if (!currentCard) return [];
-    return previewCardGrades(deserializeCard(currentCard.cardJson));
+  const { gradePreviews, previewNowMs } = useMemo(() => {
+    if (!currentCard) return { gradePreviews: [], previewNowMs: Date.now() };
+    const now = new Date();
+    return {
+      gradePreviews: previewCardGrades(deserializeCard(currentCard.cardJson), now),
+      previewNowMs: now.getTime(),
+    };
   }, [currentCard]);
 
   const toggleModuleSelection = (moduleId: string) => {
@@ -265,11 +322,22 @@ export function FlashcardSession() {
 
   const totalSession = sessionDoneCount + queue.length;
   const pct = totalSession > 0 ? Math.round((sessionDoneCount / totalSession) * 100) : 100;
-  const currentCardModLabel = currentCard
-    ? activeCourse.modules.find((m) => getCardModuleIds(currentCard).includes(m.meta.id))?.meta
-        .title.zh
+  const currentCardMod = currentCard
+    ? activeCourse.modules.find((m) => getCardModuleIds(currentCard).includes(m.meta.id))
     : null;
+  const currentCardModLabel = currentCardMod ? pickText(currentCardMod.meta.title) : null;
+  const currentCardTitle = useMemo(() => {
+    if (!currentCard) return '';
+    if (currentCard.cardType === 'concept' && currentCard.conceptId) {
+      const concept = activeCourse.concepts[currentCard.conceptId]?.concept;
+      if (concept) {
+        return pickText({ en: concept.titleEn, zh: concept.titleZh }, currentCard.title);
+      }
+    }
+    return currentCard.title;
+  }, [currentCard, activeCourse.concepts, pickText]);
   const hasWeakModules = moduleStats.some((m) => m.weakConceptCount > 0);
+  const cardTypeOptions: readonly CardTypeFilter[] = ['all', 'concept', 'cloze', 'question'];
 
   return (
     <div className="mx-auto max-w-3xl space-y-5 pb-12">
@@ -277,20 +345,40 @@ export function FlashcardSession() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
-            <Sparkles className="h-4 w-4" />
-            FSRS 间隔重复记忆引擎（ts-fsrs · 目标留存率 90%）
+            <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+            {locale === 'en'
+              ? 'FSRS Spaced Repetition Engine (ts-fsrs · 90% Target Retention)'
+              : 'FSRS 间隔重复记忆引擎（ts-fsrs · 目标留存率 90%）'}
           </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">主动回忆抽认卡</h1>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            {locale === 'en' ? 'Active Recall Flashcards' : '主动回忆抽认卡'}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            支持按单元勾选要背诵的章节范围。按{' '}
-            <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-              {flipKeyLabel}
-            </kbd>{' '}
-            翻面，按{' '}
-            <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-              1–4
-            </kbd>{' '}
-            评级调度下次复习。
+            {locale === 'en' ? (
+              <>
+                Select course units to focus your review. Press{' '}
+                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
+                  {flipKeyLabel}
+                </kbd>{' '}
+                to flip, and{' '}
+                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
+                  1–4
+                </kbd>{' '}
+                to rate and schedule your next review.
+              </>
+            ) : (
+              <>
+                支持按单元勾选要背诵的章节范围。按{' '}
+                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
+                  {flipKeyLabel}
+                </kbd>{' '}
+                翻面，按{' '}
+                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
+                  1–4
+                </kbd>{' '}
+                评级调度下次复习。
+              </>
+            )}
           </p>
         </div>
 
@@ -299,8 +387,18 @@ export function FlashcardSession() {
           <div className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
             {(
               [
-                ['due', `当前范围到期 (${scopedDueCards.length})`],
-                ['all', `当前范围全部 (${unitScopedCards.length})`],
+                [
+                  'due',
+                  locale === 'en'
+                    ? `Due in Scope (${scopedDueCards.length})`
+                    : `当前范围到期 (${scopedDueCards.length})`,
+                ],
+                [
+                  'all',
+                  locale === 'en'
+                    ? `All in Scope (${unitScopedCards.length})`
+                    : `当前范围全部 (${unitScopedCards.length})`,
+                ],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -332,9 +430,17 @@ export function FlashcardSession() {
             size="xs"
             tone="primary"
             icon={<Zap className="h-3 w-3 text-sem-warn" strokeWidth={1.75} />}
-            label="提前拉取高优薄弱卡 (72h内)"
+            label={
+              locale === 'en'
+                ? 'Pull high-priority weak cards (72h)'
+                : '提前拉取高优薄弱卡 (72h内)'
+            }
             count={boostedUpcomingCount > 0 ? boostedUpcomingCount : undefined}
-            title="将带有薄弱加权且在未来 72 小时内到期的卡片提前拉入当前到期队列，按紧急度优先复习"
+            title={
+              locale === 'en'
+                ? 'Pull priority-boosted weak cards due within the next 72 hours into the active due queue, sorted by urgency'
+                : '将带有薄弱加权且在未来 72 小时内到期的卡片提前拉入当前到期队列，按紧急度优先复习'
+            }
             className="border-border/80 bg-surface-subtle/50"
           />
         </div>
@@ -348,11 +454,23 @@ export function FlashcardSession() {
         >
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 text-xs font-medium text-primary">
-              <Bookmark className="h-4 w-4 shrink-0 fill-current" />
+              <Bookmark className="h-4 w-4 shrink-0 fill-current" strokeWidth={1.75} />
               <span>
-                当前处于专项记忆卡模式：<strong>{scopedLabel || '自定义知识点集合'}</strong>（涉及{' '}
-                <span className="font-mono tabular-nums">{scopedConceptSet.size}</span> 个知识点 ·{' '}
-                <span className="font-mono tabular-nums">{unitScopedCards.length}</span> 张卡）
+                {locale === 'en' ? (
+                  <>
+                    Focused deck mode: <strong>{scopedLabel || 'Custom Concept Set'}</strong> (
+                    <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
+                    concepts ·{' '}
+                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> cards)
+                  </>
+                ) : (
+                  <>
+                    当前处于专项记忆卡模式：<strong>{scopedLabel || '自定义知识点集合'}</strong>
+                    （涉及 <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
+                    个知识点 ·{' '}
+                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> 张卡）
+                  </>
+                )}
               </span>
             </div>
             <Button
@@ -364,22 +482,17 @@ export function FlashcardSession() {
                 navigate({ view: 'flashcards' });
               }}
             >
-              <X className="h-3.5 w-3.5" />
-              恢复全课复习
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {locale === 'en' ? 'Restore Full Course' : '恢复全课复习'}
             </Button>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-primary/15 pt-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-[11px] text-muted-foreground">卡片类型:</span>
-              {(
-                [
-                  ['all', '全部'],
-                  ['concept', '核心概念'],
-                  ['cloze', '挖空回忆'],
-                  ['question', '错题回炉'],
-                ] as Array<[CardTypeFilter, string]>
-              ).map(([k, label]) => (
+              <span className="mr-1 text-[11px] text-muted-foreground">
+                {locale === 'en' ? 'Card type:' : '卡片类型:'}
+              </span>
+              {cardTypeOptions.map((k) => (
                 <button
                   key={k}
                   type="button"
@@ -394,7 +507,7 @@ export function FlashcardSession() {
                       : 'text-muted-foreground hover:bg-surface hover:text-foreground',
                   )}
                 >
-                  {label}
+                  {getCardTypeFilterLabel(k, locale, t)}
                 </button>
               ))}
             </div>
@@ -404,13 +517,15 @@ export function FlashcardSession() {
         <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Layers className="h-3.5 w-3.5 text-primary" />
-            按单元划分背诵范围（可多选）
+            <Layers className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+            {locale === 'en'
+              ? 'Filter Study Scope by Unit (multi-select)'
+              : '按单元划分背诵范围（可多选）'}
           </div>
           <div className="flex items-center gap-1.5">
             {hasWeakModules && (
               <Button size="xs" variant="outline" onClick={selectWeakModules}>
-                仅选含薄弱点单元
+                {locale === 'en' ? 'Weak Units Only' : '仅选含薄弱点单元'}
               </Button>
             )}
             {selectedModuleIds.length > 0 && (
@@ -422,7 +537,9 @@ export function FlashcardSession() {
                   setFlipped(false);
                 }}
               >
-                恢复全课 ({activeCourse.modules.length} 单元)
+                {locale === 'en'
+                  ? `All Units (${activeCourse.modules.length})`
+                  : `恢复全课 (${activeCourse.modules.length} 单元)`}
               </Button>
             )}
           </div>
@@ -443,8 +560,8 @@ export function FlashcardSession() {
                 : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
             )}
           >
-            {selectedModuleIds.length === 0 && <Check className="h-3.5 w-3.5" />}
-            <span>全部单元</span>
+            {selectedModuleIds.length === 0 && <Check className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            <span>{locale === 'en' ? 'All Units' : '全部单元'}</span>
             <span className="opacity-75">({fsrsCards.length})</span>
           </button>
 
@@ -470,12 +587,12 @@ export function FlashcardSession() {
                       : 'border-border-strong bg-background',
                   )}
                 >
-                  {checked && <Check className="h-2.5 w-2.5" />}
+                  {checked && <Check className="h-2.5 w-2.5" strokeWidth={1.75} />}
                 </span>
                 <span className="font-mono text-[11px] opacity-75">
                   {mod.week ? `W${mod.week}` : `U${mod.order}`}
                 </span>
-                <span>{mod.titleZh}</span>
+                <span>{pickText(mod.title)}</span>
                 <span className="text-[11px] text-muted-foreground">
                   {mod.dueCards}/{mod.totalCards}
                 </span>
@@ -487,15 +604,10 @@ export function FlashcardSession() {
         {/* Card Type Sub-Filter */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[11px] text-muted-foreground">卡片类型:</span>
-            {(
-              [
-                ['all', '全部'],
-                ['concept', '核心概念'],
-                ['cloze', '挖空回忆'],
-                ['question', '错题回炉'],
-              ] as Array<[CardTypeFilter, string]>
-            ).map(([k, label]) => (
+            <span className="mr-1 text-[11px] text-muted-foreground">
+              {locale === 'en' ? 'Card type:' : '卡片类型:'}
+            </span>
+            {cardTypeOptions.map((k) => (
               <button
                 key={k}
                 type="button"
@@ -510,14 +622,18 @@ export function FlashcardSession() {
                     : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
                 )}
               >
-                {label}
+                {getCardTypeFilterLabel(k, locale, t)}
               </button>
             ))}
           </div>
           <span className="text-[11px] text-muted-foreground tabular-nums">
             {selectedModuleIds.length === 0
-              ? `当前范围：全部 ${activeCourse.modules.length} 个单元`
-              : `当前范围：已选 ${selectedModuleIds.length} 个单元 · 共 ${unitScopedCards.length} 张卡`}
+              ? locale === 'en'
+                ? `Scope: All ${activeCourse.modules.length} units`
+                : `当前范围：全部 ${activeCourse.modules.length} 个单元`
+              : locale === 'en'
+                ? `Scope: ${selectedModuleIds.length} units · ${unitScopedCards.length} cards`
+                : `当前范围：已选 ${selectedModuleIds.length} 个单元 · 共 ${unitScopedCards.length} 张卡`}
           </span>
         </div>
       </section>
@@ -526,8 +642,16 @@ export function FlashcardSession() {
       {/* Session Progress */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
-          <span>本轮已完成 {sessionDoneCount} 张</span>
-          <span>当前范围队列剩余 {queue.length} 张</span>
+          <span>
+            {locale === 'en'
+              ? `Reviewed ${sessionDoneCount} this session`
+              : `本轮已完成 ${sessionDoneCount} 张`}
+          </span>
+          <span>
+            {locale === 'en'
+              ? `${queue.length} remaining in queue`
+              : `当前范围队列剩余 ${queue.length} 张`}
+          </span>
         </div>
         <Progress value={pct} />
       </div>
@@ -535,15 +659,25 @@ export function FlashcardSession() {
       {/* Active Flashcard */}
       {!currentCard ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
-          <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" />
-          <h2 className="text-lg font-semibold">所选范围的闪卡已全部复习完毕！</h2>
+          <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
+          <h2 className="text-lg font-semibold">
+            {sessionDoneCount > 0 ? t('flashcards.sessionComplete') : t('flashcards.emptyQueue')}
+          </h2>
           <p className="text-sm text-muted-foreground">
-            当前选定单元中的到期卡片均已按 FSRS 遗忘曲线排入后续计划。你可以切换「当前范围全部」提前加练，或勾选其他单元。
+            {sessionDoneCount > 0
+              ? locale === 'en'
+                ? `You completed ${sessionDoneCount} card(s) this session. All due cards in the selected scope are now scheduled on your FSRS curve — switch to "All in Scope" to practice ahead, or choose other units.`
+                : `本轮已完成 ${sessionDoneCount} 张卡片复习！当前选定单元中的到期卡片均已按 FSRS 遗忘曲线排入后续计划。你可以切换「当前范围全部」提前加练，或勾选其他单元。`
+              : locale === 'en'
+                ? 'All due cards in the selected units are scheduled on the FSRS curve. Switch to "All in Scope" to practice ahead, or select other units.'
+                : '当前选定单元中的到期卡片均已按 FSRS 遗忘曲线排入后续计划。你可以切换「当前范围全部」提前加练，或勾选其他单元。'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
             {scope === 'due' && unitScopedCards.length > 0 && (
               <Button variant="soft" onClick={() => setScope('all')}>
-                提前浏览本范围全部 {unitScopedCards.length} 张卡
+                {locale === 'en'
+                  ? `Preview all ${unitScopedCards.length} cards in scope`
+                  : `提前浏览本范围全部 ${unitScopedCards.length} 张卡`}
               </Button>
             )}
             {scopedConceptSet ? (
@@ -554,12 +688,12 @@ export function FlashcardSession() {
                   navigate({ view: 'flashcards' });
                 }}
               >
-                恢复全课复习
+                {locale === 'en' ? 'Restore Full Course' : '恢复全课复习'}
               </Button>
             ) : (
               selectedModuleIds.length > 0 && (
                 <Button variant="outline" onClick={() => setSelectedModuleIds([])}>
-                  切换到全部单元
+                  {locale === 'en' ? 'Switch to All Units' : '切换到全部单元'}
                 </Button>
               )
             )}
@@ -578,11 +712,7 @@ export function FlashcardSession() {
                       : 'ok'
                 }
               >
-                {currentCard.cardType === 'question'
-                  ? '错题回炉'
-                  : currentCard.cardType === 'cloze'
-                    ? '挖空回忆'
-                    : '核心概念'}
+                {getCardBadgeLabel(currentCard.cardType, locale)}
               </Badge>
               {currentCardModLabel && (
                 <Badge variant="neutral">{currentCardModLabel}</Badge>
@@ -591,23 +721,34 @@ export function FlashcardSession() {
                 <span
                   data-testid="fsrs-priority-boost-pill"
                   title={[
-                    currentCard.boostReason || '薄弱知识点优先强化',
-                    `连对 ${currentCard.consecutivePassCount ?? 0}/2 次自动解除`,
+                    currentCard.boostReason ||
+                      (locale === 'en'
+                        ? 'Weak concept priority boost'
+                        : '薄弱知识点优先强化'),
+                    locale === 'en'
+                      ? `Auto-clears after ${currentCard.consecutivePassCount ?? 0}/2 consecutive passes`
+                      : `连对 ${currentCard.consecutivePassCount ?? 0}/2 次自动解除`,
                   ].join(' · ')}
                   className="inline-flex items-center gap-1 rounded-full border border-sem-warn/45 bg-sem-warn-soft/55 px-2 py-0.5 text-[11px] font-medium text-sem-warn tabular-nums whitespace-nowrap"
                 >
                   <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  <span>优先强化 +{currentCard.priorityBoost}</span>
+                  <span>
+                    {locale === 'en'
+                      ? `Priority Boost +${currentCard.priorityBoost}`
+                      : `优先强化 +${currentCard.priorityBoost}`}
+                  </span>
                 </span>
               )}
               <span className="text-xs font-medium text-muted-foreground">
-                {currentCard.title}
+                {currentCardTitle}
               </span>
             </div>
 
             <div className="flex items-center gap-2">
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                已复习 {currentCard.reps} 次
+                {locale === 'en'
+                  ? `Reviewed ${currentCard.reps}×`
+                  : `已复习 ${currentCard.reps} 次`}
               </span>
               {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
                 <Button
@@ -615,8 +756,8 @@ export function FlashcardSession() {
                   variant="ghost"
                   onClick={() => openConceptDrawer(currentCard.conceptId)}
                 >
-                  <BookOpen className="h-3.5 w-3.5" />
-                  原知识卡
+                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {locale === 'en' ? 'Concept Card' : '原知识卡'}
                 </Button>
               )}
             </div>
@@ -625,7 +766,7 @@ export function FlashcardSession() {
           {/* Front Prompt */}
           <div className="p-6 sm:p-8 min-h-[180px]">
             <p className="mb-3 text-[11px] font-semibold text-muted-foreground">
-              正面提问 · Prompt
+              {locale === 'en' ? 'Front · Prompt' : '正面提问 · Prompt'}
             </p>
             <RichHtml html={currentCard.frontHtml} />
           </div>
@@ -635,7 +776,7 @@ export function FlashcardSession() {
             <div className="border-t border-border bg-surface-subtle/35 p-6 sm:p-8 space-y-6">
               <div>
                 <p className="mb-3 text-[11px] font-semibold text-primary">
-                  背面核对 · Reference Recall
+                  {locale === 'en' ? 'Back · Reference Recall' : '背面核对 · Reference Recall'}
                 </p>
                 <RichHtml html={currentCard.backHtml} />
               </div>
@@ -661,13 +802,13 @@ export function FlashcardSession() {
                       )}
                     >
                       <span className="text-sm font-semibold">
-                        {g.labelZh}{' '}
+                        {getGradeLabel(g.key, t)}{' '}
                         <kbd className="ml-1 rounded border border-current/25 px-1 font-mono text-[10px]">
                           {g.shortcut}
                         </kbd>
                       </span>
                       <span className="mt-1 text-[11px] text-muted-foreground">
-                        {g.nextDueLabel}
+                        {formatLocalizedRelativeDue(g.dueAt, previewNowMs, locale)}
                       </span>
                     </button>
                   );
@@ -677,10 +818,14 @@ export function FlashcardSession() {
           ) : (
             <div className="border-t border-border bg-surface-subtle/40 px-6 py-4 text-center">
               <Button onClick={() => setFlipped(true)} className="w-full sm:w-auto px-8">
-                <RotateCw className="h-4 w-4" />
+                <RotateCw className="h-4 w-4" strokeWidth={1.75} />
                 {shortcutBindings['flashcard-flip']
-                  ? `先在脑中完整复述，然后翻面核对 (${flipKeyLabel})`
-                  : '先在脑中完整复述，然后翻面核对'}
+                  ? locale === 'en'
+                    ? `Recall mentally, then flip to check (${flipKeyLabel})`
+                    : `先在脑中完整复述，然后翻面核对 (${flipKeyLabel})`
+                  : locale === 'en'
+                    ? 'Recall mentally, then flip to check'
+                    : '先在脑中完整复述，然后翻面核对'}
               </Button>
             </div>
           )}

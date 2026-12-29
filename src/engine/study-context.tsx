@@ -42,6 +42,31 @@ import {
   matchesShortcutEvent,
   useShortcutBindings,
 } from '@/lib/shortcuts';
+import {
+  UI_LOCALE_CHANGE_EVENT,
+  UI_LOCALE_STORAGE_KEY,
+  applyLocaleToDocument,
+  isUiLocale,
+  loadUiLocale,
+  normalizeUiLocale,
+  saveUiLocale,
+  type UiLocale,
+} from '@/lib/i18n';
+import {
+  APPEARANCE_CHANGE_EVENT,
+  APPEARANCE_STORAGE_KEY,
+  applyAppearanceToDocument,
+  bodyFontToLegacyFontPreset,
+  getActiveThemePreset,
+  legacyFontPresetToBodyFont,
+  loadAppearanceConfig,
+  normalizeAppearanceConfig,
+  resetAppearanceConfig,
+  saveAppearanceConfig,
+  type AppearanceConfig,
+  type ThemeMode,
+  type ThemePreset,
+} from '@/lib/appearance';
 import { getLocalDateKey } from '@/lib/learning-analytics';
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import {
@@ -184,6 +209,7 @@ export type TabletDrawerMode = 'overlay' | 'split';
 export type ViewportTier = 'mobile' | 'tablet' | 'desktop';
 
 export type {
+  AppearanceConfig,
   ConceptAnnotationRecord,
   ConceptFilterEnv,
   ConceptFilterState,
@@ -191,6 +217,9 @@ export type {
   FilterPresetRecord,
   FlagColor,
   LocalMountStatus,
+  ThemeMode,
+  ThemePreset,
+  UiLocale,
 };
 
 export const DEFAULT_COLLECTION_NAME = '重点收藏';
@@ -199,7 +228,6 @@ export function getDefaultCollectionId(courseId: string): string {
   return `${courseId}:default`;
 }
 
-export type ThemeMode = 'light' | 'dark';
 export type FontPreset = 'sans' | 'serif';
 export type CramPriorityFilter = 'all' | 'core' | 'core_important';
 export type { MasteryFilter };
@@ -599,9 +627,18 @@ interface StudyContextValue {
   navigate: (next: AppRoute) => void;
 
   theme: ThemeMode;
+  setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   fontPreset: FontPreset;
   setFontPreset: (preset: FontPreset) => void;
+  uiLocale: UiLocale;
+  setUiLocale: (locale: UiLocale) => void;
+  toggleUiLocale: () => void;
+  appearance: AppearanceConfig;
+  setAppearance: (next: AppearanceConfig) => void;
+  updateAppearance: (patch: Partial<AppearanceConfig>) => void;
+  resetAppearance: () => void;
+  activeThemePreset: ThemePreset;
   readingMode: ReadingMode;
   setReadingMode: (mode: ReadingMode) => void;
   languageMode: LanguageMode;
@@ -829,6 +866,18 @@ export function StudyProvider({
   const [route, setRoute] = useState<AppRoute>(initialSession.route);
   const [prefs, setPrefs] = useState<StudyPrefs>(() =>
     loadInitialPrefs(activeCourse.meta.defaultLanguageMode),
+  );
+  const [uiLocale, setUiLocaleState] = useState<UiLocale>(() => loadUiLocale());
+  const uiLocaleRef = useRef<UiLocale>(uiLocale);
+  uiLocaleRef.current = uiLocale;
+  const [appearance, setAppearanceState] = useState<AppearanceConfig>(() =>
+    loadAppearanceConfig(prefs.fontPreset),
+  );
+  const appearanceRef = useRef<AppearanceConfig>(appearance);
+  appearanceRef.current = appearance;
+  const activeThemePreset = useMemo(
+    () => getActiveThemePreset(prefs.theme, appearance),
+    [prefs.theme, appearance],
   );
   const [conceptFilter, setConceptFilter] = useState<ConceptFilterState>(() =>
     cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
@@ -1126,17 +1175,128 @@ export function StudyProvider({
     return () => clearTimeout(t);
   }, [toastMessage]);
 
-  // Apply theme & font preset to documentElement
+  // Apply theme, multi-theme tokens & 3-domain typography to documentElement
   useEffect(() => {
-    const html = document.documentElement;
-    html.classList.toggle('dark', prefs.theme === 'dark');
-    html.setAttribute('data-font', prefs.fontPreset);
+    applyAppearanceToDocument(prefs.theme, appearance);
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
     } catch {
       // ignore
     }
-  }, [prefs]);
+  }, [prefs, appearance]);
+
+  // Keep html[lang] in sync & listen for cross-component / cross-tab i18n & appearance updates
+  useEffect(() => {
+    applyLocaleToDocument(uiLocale);
+  }, [uiLocale]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const onLocaleChanged = (event: Event) => {
+      const custom = event as CustomEvent<{ locale?: UiLocale }>;
+      const next =
+        custom.detail && isUiLocale(custom.detail.locale)
+          ? custom.detail.locale
+          : loadUiLocale();
+      setUiLocaleState((prev) => (prev === next ? prev : next));
+    };
+
+    const onAppearanceChanged = (event: Event) => {
+      const custom = event as CustomEvent<{ config?: AppearanceConfig }>;
+      const next = custom.detail?.config
+        ? normalizeAppearanceConfig(custom.detail.config)
+        : loadAppearanceConfig();
+      if (JSON.stringify(next) === JSON.stringify(appearanceRef.current)) return;
+      appearanceRef.current = next;
+      setAppearanceState(next);
+      const nextLegacyFont = bodyFontToLegacyFontPreset(next.bodyFont);
+      setPrefs((p) => (p.fontPreset === nextLegacyFont ? p : { ...p, fontPreset: nextLegacyFont }));
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === UI_LOCALE_STORAGE_KEY) {
+        const nextLocale = loadUiLocale();
+        uiLocaleRef.current = nextLocale;
+        setUiLocaleState((prev) => (prev === nextLocale ? prev : nextLocale));
+      }
+      if (event.key === null || event.key === APPEARANCE_STORAGE_KEY) {
+        const nextAppearance = loadAppearanceConfig();
+        if (JSON.stringify(nextAppearance) !== JSON.stringify(appearanceRef.current)) {
+          appearanceRef.current = nextAppearance;
+          setAppearanceState(nextAppearance);
+        }
+        const nextLegacyFont = bodyFontToLegacyFontPreset(nextAppearance.bodyFont);
+        setPrefs((p) => (p.fontPreset === nextLegacyFont ? p : { ...p, fontPreset: nextLegacyFont }));
+      }
+    };
+
+    window.addEventListener(UI_LOCALE_CHANGE_EVENT, onLocaleChanged);
+    window.addEventListener(APPEARANCE_CHANGE_EVENT, onAppearanceChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(UI_LOCALE_CHANGE_EVENT, onLocaleChanged);
+      window.removeEventListener(APPEARANCE_CHANGE_EVENT, onAppearanceChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const setUiLocale = useCallback((next: UiLocale) => {
+    const normalized = normalizeUiLocale(next);
+    uiLocaleRef.current = normalized;
+    setUiLocaleState(normalized);
+    saveUiLocale(normalized);
+  }, []);
+
+  const toggleUiLocale = useCallback(() => {
+    const next: UiLocale = uiLocaleRef.current === 'zh-CN' ? 'en' : 'zh-CN';
+    uiLocaleRef.current = next;
+    setUiLocaleState(next);
+    saveUiLocale(next);
+  }, []);
+
+  const setAppearance = useCallback((next: AppearanceConfig) => {
+    const normalized = normalizeAppearanceConfig(next);
+    appearanceRef.current = normalized;
+    setAppearanceState(normalized);
+    saveAppearanceConfig(normalized);
+    const nextLegacyFont = bodyFontToLegacyFontPreset(normalized.bodyFont);
+    setPrefs((p) => (p.fontPreset === nextLegacyFont ? p : { ...p, fontPreset: nextLegacyFont }));
+  }, []);
+
+  const updateAppearance = useCallback((patch: Partial<AppearanceConfig>) => {
+    const merged = normalizeAppearanceConfig({ ...appearanceRef.current, ...patch });
+    appearanceRef.current = merged;
+    setAppearanceState(merged);
+    saveAppearanceConfig(merged);
+    const nextLegacyFont = bodyFontToLegacyFontPreset(merged.bodyFont);
+    setPrefs((p) => (p.fontPreset === nextLegacyFont ? p : { ...p, fontPreset: nextLegacyFont }));
+  }, []);
+
+  const resetAppearance = useCallback(() => {
+    const fresh = resetAppearanceConfig();
+    appearanceRef.current = fresh;
+    setAppearanceState(fresh);
+    const nextLegacyFont = bodyFontToLegacyFontPreset(fresh.bodyFont);
+    setPrefs((p) => (p.fontPreset === nextLegacyFont ? p : { ...p, fontPreset: nextLegacyFont }));
+  }, []);
+
+  const setTheme = useCallback((nextTheme: ThemeMode) => {
+    applyAppearanceToDocument(nextTheme, appearanceRef.current);
+    setPrefs((p) => (p.theme === nextTheme ? p : { ...p, theme: nextTheme }));
+  }, []);
+
+  const setFontPreset = useCallback((fontPreset: FontPreset) => {
+    setPrefs((p) => (p.fontPreset === fontPreset ? p : { ...p, fontPreset }));
+    const prev = appearanceRef.current;
+    const targetBodyFont = legacyFontPresetToBodyFont(fontPreset);
+    if (prev.bodyFont !== targetBodyFont) {
+      const next = normalizeAppearanceConfig({ ...prev, bodyFont: targetBodyFont });
+      appearanceRef.current = next;
+      setAppearanceState(next);
+      saveAppearanceConfig(next);
+    }
+  }, []);
 
   const toggleLeftSidebar = useCallback(() => {
     setPrefs((p) => ({ ...p, leftSidebarCollapsed: !p.leftSidebarCollapsed }));
@@ -3252,14 +3412,23 @@ export function StudyProvider({
     route,
     navigate,
     theme: prefs.theme,
+    setTheme,
     toggleTheme: () =>
       setPrefs((p) => {
         const nextTheme: ThemeMode = p.theme === 'dark' ? 'light' : 'dark';
-        document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+        applyAppearanceToDocument(nextTheme, appearance);
         return { ...p, theme: nextTheme };
       }),
     fontPreset: prefs.fontPreset,
-    setFontPreset: (fontPreset) => setPrefs((p) => ({ ...p, fontPreset })),
+    setFontPreset,
+    uiLocale,
+    setUiLocale,
+    toggleUiLocale,
+    appearance,
+    setAppearance,
+    updateAppearance,
+    resetAppearance,
+    activeThemePreset,
     readingMode: prefs.readingMode,
     setReadingMode: (readingMode) => setPrefs((p) => ({ ...p, readingMode })),
     languageMode: prefs.languageMode,

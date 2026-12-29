@@ -17,6 +17,7 @@ import {
 import type { CompiledQuestion, CompiledQuestionMedia, CompiledQuestionPart } from '@schema/index';
 import type { ConfidenceLevel, QuestionResponse } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DiagramViewport } from '@/components/study/DiagramViewport';
@@ -25,36 +26,126 @@ import { RichHtml } from '@/components/study/RichHtml';
 import { hasQuestionAnswer, updatePartRubricSelection } from './grading';
 import { cn, isObjectiveType } from '@/lib/utils';
 
-const TYPE_LABEL: Record<CompiledQuestion['type'], string> = {
-  single_choice: '单选题',
-  multi_choice: '多选题',
-  true_false: '判断题',
-  roman_combo: '组合选择题',
-  fill_blank: '填空题',
-  code_trace: '代码追踪 · 自评',
-  short_answer: '简答 / 论述 · 自评',
-  composite: '综合大题 · 分小问',
-};
+function getTypeLabel(type: CompiledQuestion['type'], locale: UiLocale): string {
+  if (locale === 'en') {
+    switch (type) {
+      case 'single_choice':
+        return 'Single Choice';
+      case 'multi_choice':
+        return 'Multiple Choice';
+      case 'true_false':
+        return 'True / False';
+      case 'roman_combo':
+        return 'Combination Choice';
+      case 'fill_blank':
+        return 'Fill in the Blank';
+      case 'code_trace':
+        return 'Code Trace · Self-Graded';
+      case 'short_answer':
+        return 'Short Answer · Self-Graded';
+      case 'composite':
+        return 'Composite · Multi-Part';
+    }
+  }
+  switch (type) {
+    case 'single_choice':
+      return '单选题';
+    case 'multi_choice':
+      return '多选题';
+    case 'true_false':
+      return '判断题';
+    case 'roman_combo':
+      return '组合选择题';
+    case 'fill_blank':
+      return '填空题';
+    case 'code_trace':
+      return '代码追踪 · 自评';
+    case 'short_answer':
+      return '简答 / 论述 · 自评';
+    case 'composite':
+      return '综合大题 · 分小问';
+  }
+}
 
-const PART_KIND_LABEL: Record<CompiledQuestionPart['kind'], string> = {
-  fill_blank: '填空 · 自动判分',
-  calculation: '计算推导 · 自评',
-  code_trace: '代码追踪 · 自评',
-  short_answer: '简答论述 · 自评',
-};
+function getPartKindLabel(kind: CompiledQuestionPart['kind'], locale: UiLocale): string {
+  if (locale === 'en') {
+    switch (kind) {
+      case 'fill_blank':
+        return 'Fill-in · Auto-Graded';
+      case 'calculation':
+        return 'Calculation · Self-Graded';
+      case 'code_trace':
+        return 'Code Trace · Self-Graded';
+      case 'short_answer':
+        return 'Short Answer · Self-Graded';
+    }
+  }
+  switch (kind) {
+    case 'fill_blank':
+      return '填空 · 自动判分';
+    case 'calculation':
+      return '计算推导 · 自评';
+    case 'code_trace':
+      return '代码追踪 · 自评';
+    case 'short_answer':
+      return '简答论述 · 自评';
+  }
+}
 
-const COGNITIVE_LABEL: Record<CompiledQuestion['cognitiveLevel'], string> = {
-  recall: '记忆提取',
-  understanding: '概念理解',
-  application: '应用推演',
-  analysis: '分析诊断',
-};
+function getCognitiveLabel(level: CompiledQuestion['cognitiveLevel'], locale: UiLocale): string {
+  if (locale === 'en') {
+    switch (level) {
+      case 'recall':
+        return 'Recall';
+      case 'understanding':
+        return 'Understanding';
+      case 'application':
+        return 'Application';
+      case 'analysis':
+        return 'Analysis';
+    }
+  }
+  switch (level) {
+    case 'recall':
+      return '记忆提取';
+    case 'understanding':
+      return '概念理解';
+    case 'application':
+      return '应用推演';
+    case 'analysis':
+      return '分析诊断';
+  }
+}
 
-const CONFIDENCE_OPTIONS: Array<{ value: ConfidenceLevel; label: string }> = [
-  { value: 'sure', label: '确定' },
-  { value: 'unsure', label: '犹豫' },
-  { value: 'guess', label: '蒙的' },
-];
+function getConfidenceLabel(value: ConfidenceLevel, locale: UiLocale): string {
+  if (locale === 'en') {
+    switch (value) {
+      case 'sure':
+        return 'Confident';
+      case 'unsure':
+        return 'Unsure';
+      case 'guess':
+        return 'Guess';
+    }
+  }
+  switch (value) {
+    case 'sure':
+      return '确定';
+    case 'unsure':
+      return '犹豫';
+    case 'guess':
+      return '蒙的';
+  }
+}
+
+const CONFIDENCE_VALUES: readonly ConfidenceLevel[] = ['sure', 'unsure', 'guess'];
+
+function formatMarks(marks: number, locale: UiLocale): string {
+  if (locale === 'en') {
+    return `${marks} ${marks === 1 ? 'pt' : 'pts'}`;
+  }
+  return `${marks} 分`;
+}
 
 function MediaFigureCard({
   questionId,
@@ -67,12 +158,19 @@ function MediaFigureCard({
   isExpanded: boolean;
   onToggleInspect: (m: CompiledQuestionMedia, aspectRatio?: number) => void;
 }) {
+  const { locale } = useI18n();
   const kindLabel =
     media.type === 'image'
-      ? '题目插图'
+      ? locale === 'en'
+        ? 'Figure'
+        : '题目插图'
       : media.type === 'mermaid'
-        ? '结构 / 流程图'
-        : '代码材料';
+        ? locale === 'en'
+          ? 'Diagram'
+          : '结构 / 流程图'
+        : locale === 'en'
+          ? 'Code Exhibit'
+          : '代码材料';
   const KindIcon =
     media.type === 'image'
       ? ImageIcon
@@ -90,7 +188,7 @@ function MediaFigureCard({
     >
       <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-subtle/60 px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
-          <KindIcon className="h-3.5 w-3.5 shrink-0 text-primary" />
+          <KindIcon className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
           <span className="truncate">{media.caption || media.alt || kindLabel}</span>
         </div>
         <span className="shrink-0 text-[11px] text-muted-foreground">{kindLabel}</span>
@@ -100,7 +198,7 @@ function MediaFigureCard({
         <ImageViewport
           key={`${questionId}:${media.id}`}
           src={media.dataUri}
-          alt={media.alt || media.caption || '题目插图'}
+          alt={media.alt || media.caption || (locale === 'en' ? 'Question figure' : '题目插图')}
           mode="inline"
           isExpanded={isExpanded}
           onRequestExpand={(aspectRatio) => onToggleInspect(media, aspectRatio)}
@@ -156,6 +254,7 @@ export function QuestionCard({
     openMediaInspector,
     closeMediaInspector,
   } = useStudy();
+  const { locale, t, pickText } = useI18n();
   const [showHint, setShowHint] = React.useState(false);
   const resolvedExamId = examId || question.examId;
 
@@ -191,8 +290,11 @@ export function QuestionCard({
         id: inspectId,
         kind: 'image',
         src: media.dataUri,
-        alt: media.alt || media.caption || '题目插图',
-        title: media.caption || media.alt || '题目插图对照视图',
+        alt: media.alt || media.caption || (locale === 'en' ? 'Question figure' : '题目插图'),
+        title:
+          media.caption ||
+          media.alt ||
+          (locale === 'en' ? 'Question Figure Comparison' : '题目插图对照视图'),
         aspectRatio,
       });
     } else if (media.type === 'mermaid' && (media.svgLight || media.svgDark)) {
@@ -201,7 +303,9 @@ export function QuestionCard({
         kind: 'mermaid',
         svgLight: media.svgLight,
         svgDark: media.svgDark,
-        title: media.caption || '题目流程图对照视图',
+        title:
+          media.caption ||
+          (locale === 'en' ? 'Question Diagram Comparison' : '题目流程图对照视图'),
         aspectRatio,
       });
     }
@@ -341,8 +445,14 @@ export function QuestionCard({
               onClick={() => setShowHint((v) => !v)}
               className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary cursor-pointer"
             >
-              <Lightbulb className="h-3.5 w-3.5" />
-              {showHint ? '收起解题思路提示' : '需要一点提示？'}
+              <Lightbulb className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {showHint
+                ? locale === 'en'
+                  ? 'Hide hint'
+                  : '收起解题思路提示'
+                : locale === 'en'
+                  ? 'Need a hint?'
+                  : '需要一点提示？'}
             </button>
             {showHint && (
               <p className="mt-1.5 rounded-lg bg-primary-soft/50 px-3 py-2 text-xs text-foreground">
@@ -359,10 +469,18 @@ export function QuestionCard({
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>
               {question.type === 'multi_choice'
-                ? '可多选；按数字或字母键快速勾选'
-                : '单选；按 1–4 / A–D 快速作答'}
+                ? locale === 'en'
+                  ? 'Multiple answers allowed; press 1–4 / A–D to toggle'
+                  : '可多选；按数字或字母键快速勾选'
+                : locale === 'en'
+                  ? 'Single choice; press 1–4 / A–D to answer'
+                  : '单选；按 1–4 / A–D 快速作答'}
             </span>
-            <span>右键选项或点删除线可排除干扰项</span>
+            <span>
+              {locale === 'en'
+                ? 'Right-click or strike out distractors'
+                : '右键选项或点删除线可排除干扰项'}
+            </span>
           </div>
 
           {question.options.map((opt, oIdx) => {
@@ -434,14 +552,26 @@ export function QuestionCard({
                     <button
                       type="button"
                       onClick={(e) => toggleEliminate(e, opt.key)}
-                      title={isEliminated ? '恢复选项' : '划除干扰项（右键亦可）'}
-                      aria-label={`排除选项 ${opt.key} (快捷键位置 ${oIdx + 1})`}
+                      title={
+                        isEliminated
+                          ? locale === 'en'
+                            ? 'Restore option'
+                            : '恢复选项'
+                          : locale === 'en'
+                            ? 'Strike out distractor (or right-click)'
+                            : '划除干扰项（右键亦可）'
+                      }
+                      aria-label={
+                        locale === 'en'
+                          ? `Eliminate option ${opt.key} (shortcut ${oIdx + 1})`
+                          : `排除选项 ${opt.key} (快捷键位置 ${oIdx + 1})`
+                      }
                       className={cn(
                         'mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer',
                         isEliminated && 'text-sem-core bg-sem-core-soft',
                       )}
                     >
-                      <Strikethrough className="h-3.5 w-3.5" />
+                      <Strikethrough className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
                   )}
                 </div>
@@ -462,7 +592,9 @@ export function QuestionCard({
         <div className="rounded-xl border border-border bg-surface p-4 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
-              按图示编号逐空作答（共 {question.blanks.length} 空 · 支持按空部分给分）
+              {locale === 'en'
+                ? `Fill in each numbered blank (${question.blanks.length} blanks · partial credit supported)`
+                : `按图示编号逐空作答（共 ${question.blanks.length} 空 · 支持按空部分给分）`}
             </span>
             {revealFeedback && (
               <Badge
@@ -475,8 +607,9 @@ export function QuestionCard({
                 }
                 className="tabular-nums"
               >
-                答对 {correctBlankCount} / {question.blanks.length} 空 · 得{' '}
-                {response.earnedMarks ?? 0} / {question.marks} 分
+                {locale === 'en'
+                  ? `${correctBlankCount} / ${question.blanks.length} correct · ${response.earnedMarks ?? 0} / ${question.marks} pts`
+                  : `答对 ${correctBlankCount} / ${question.blanks.length} 空 · 得 ${response.earnedMarks ?? 0} / ${question.marks} 分`}
               </Badge>
             )}
           </div>
@@ -510,11 +643,11 @@ export function QuestionCard({
                     <div className="flex items-center gap-1.5">
                       {!revealFeedback && blank.hint && (
                         <span className="text-[11px] text-muted-foreground">
-                          提示：{blank.hint}
+                          {locale === 'en' ? `Hint: ${blank.hint}` : `提示：${blank.hint}`}
                         </span>
                       )}
                       <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                        {blank.marks} 分
+                        {formatMarks(blank.marks, locale)}
                       </span>
                       {revealFeedback && (
                         <span
@@ -525,11 +658,13 @@ export function QuestionCard({
                         >
                           {ok ? (
                             <>
-                              <CheckCircle2 className="h-3.5 w-3.5" />+{blank.marks} 分
+                              <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />+
+                              {formatMarks(blank.marks, locale)}
                             </>
                           ) : (
                             <>
-                              <XCircle className="h-3.5 w-3.5" />0 分
+                              <XCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              {formatMarks(0, locale)}
                             </>
                           )}
                         </span>
@@ -549,19 +684,26 @@ export function QuestionCard({
                         onCheckPractice();
                       }
                     }}
-                    placeholder={blank.placeholder || '输入该空对应的英文术语或数值...'}
+                    placeholder={
+                      blank.placeholder ||
+                      (locale === 'en'
+                        ? 'Enter the matching term or value...'
+                        : '输入该空对应的英文术语或数值...')
+                    }
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:border-primary focus:outline-none disabled:opacity-75"
                   />
 
                   {revealFeedback && (
                     <p className="text-xs text-sem-ok font-medium">
-                      标准参考答案：
+                      {locale === 'en' ? 'Reference answer: ' : '标准参考答案：'}
                       <code className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-foreground">
                         {blank.acceptedAnswers[0]}
                       </code>
                       {blank.acceptedAnswers.length > 1 && (
                         <span className="ml-2 font-normal text-muted-foreground">
-                          （亦接受：{blank.acceptedAnswers.slice(1).join(' / ')}）
+                          {locale === 'en'
+                            ? `(also accepted: ${blank.acceptedAnswers.slice(1).join(' / ')})`
+                            : `（亦接受：${blank.acceptedAnswers.slice(1).join(' / ')}）`}
                         </span>
                       )}
                     </p>
@@ -577,7 +719,9 @@ export function QuestionCard({
       {question.type === 'fill_blank' && !isMultiBlank && !hasParts && (
         <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
           <label className="block text-xs font-medium text-muted-foreground">
-            填写你的最终答案（忽略多余空格）
+            {locale === 'en'
+              ? 'Enter your final answer (extra whitespace ignored)'
+              : '填写你的最终答案（忽略多余空格）'}
           </label>
           <input
             type="text"
@@ -590,12 +734,13 @@ export function QuestionCard({
                 onCheckPractice();
               }
             }}
-            placeholder="例如：T2 -> T1 -> T3"
+            placeholder={locale === 'en' ? 'e.g., T2 -> T1 -> T3' : '例如：T2 -> T1 -> T3'}
             className="w-full rounded-lg border border-border bg-background px-3.5 py-2.5 font-mono text-sm text-foreground focus:border-primary focus:outline-none disabled:opacity-75"
           />
           {revealFeedback && question.acceptedAnswers && (
             <p className="text-xs text-sem-ok font-medium">
-              标准参考答案：<code className="font-mono">{question.acceptedAnswers[0]}</code>
+              {locale === 'en' ? 'Reference answer: ' : '标准参考答案：'}
+              <code className="font-mono">{question.acceptedAnswers[0]}</code>
             </p>
           )}
         </div>
@@ -619,9 +764,9 @@ export function QuestionCard({
                     <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-primary text-primary-foreground px-1.5 font-mono text-xs font-semibold">
                       {part.label}
                     </span>
-                    <Badge variant="neutral">{PART_KIND_LABEL[part.kind]}</Badge>
+                    <Badge variant="neutral">{getPartKindLabel(part.kind, locale)}</Badge>
                     <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                      {part.marks} 分
+                      {formatMarks(part.marks, locale)}
                     </span>
                   </div>
                   {revealFeedback && (
@@ -635,7 +780,9 @@ export function QuestionCard({
                       }
                       className="tabular-nums"
                     >
-                      小问得分：{partEarned} / {part.marks} 分
+                      {locale === 'en'
+                        ? `Part score: ${partEarned} / ${part.marks} pts`
+                        : `小问得分：${partEarned} / ${part.marks} 分`}
                     </Badge>
                   )}
                 </div>
@@ -663,7 +810,7 @@ export function QuestionCard({
                           <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="font-medium text-foreground">{blank.label}</span>
                             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                              {blank.marks} 分
+                              {formatMarks(blank.marks, locale)}
                               {revealFeedback && (ok ? ' · ✓' : ' · ✕')}
                             </span>
                           </div>
@@ -674,12 +821,15 @@ export function QuestionCard({
                             onChange={(e) =>
                               updatePartBlankValue(part.id, blank.id, e.target.value)
                             }
-                            placeholder={blank.placeholder || '填写答案...'}
+                            placeholder={
+                              blank.placeholder ||
+                              (locale === 'en' ? 'Enter answer...' : '填写答案...')
+                            }
                             className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:border-primary focus:outline-none disabled:opacity-75"
                           />
                           {revealFeedback && (
                             <p className="text-xs text-sem-ok font-medium">
-                              参考答案：
+                              {locale === 'en' ? 'Reference: ' : '参考答案：'}
                               <code className="font-mono">{blank.acceptedAnswers[0]}</code>
                             </p>
                           )}
@@ -702,7 +852,9 @@ export function QuestionCard({
                           onCheckPractice();
                         }
                       }}
-                      placeholder="填写本小问答案..."
+                      placeholder={
+                        locale === 'en' ? 'Enter answer for this part...' : '填写本小问答案...'
+                      }
                       className={cn(
                         'w-full rounded-lg border bg-background px-3.5 py-2 font-mono text-sm text-foreground focus:border-primary focus:outline-none disabled:opacity-75',
                         revealFeedback
@@ -714,7 +866,7 @@ export function QuestionCard({
                     />
                     {revealFeedback && part.acceptedAnswers && (
                       <p className="text-xs text-sem-ok font-medium">
-                        标准参考答案：
+                        {locale === 'en' ? 'Reference answer: ' : '标准参考答案：'}
                         <code className="font-mono">{part.acceptedAnswers[0]}</code>
                       </p>
                     )}
@@ -728,7 +880,11 @@ export function QuestionCard({
                       rows={3}
                       value={response.partDrafts?.[part.id] ?? ''}
                       onChange={(e) => updatePartDraft(part.id, e.target.value)}
-                      placeholder={`在此写下 ${part.label} 的英文要点、计算步骤或推理...`}
+                      placeholder={
+                        locale === 'en'
+                          ? `Write your key points, derivation steps, or reasoning for ${part.label}...`
+                          : `在此写下 ${part.label} 的英文要点、计算步骤或推理...`
+                      }
                       className="w-full rounded-lg border border-border bg-background px-3.5 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                     />
 
@@ -746,7 +902,9 @@ export function QuestionCard({
                         {part.referenceAnswerZhHtml && (
                           <details className="rounded-lg border border-border bg-surface-subtle/40 px-3.5 py-2">
                             <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-                              展开 {part.label} 忠实中文译文对照
+                              {locale === 'en'
+                                ? `Show Chinese translation for ${part.label}`
+                                : `展开 ${part.label} 忠实中文译文对照`}
                             </summary>
                             <div className="mt-2 border-t border-border/60 pt-2">
                               <RichHtml html={part.referenceAnswerZhHtml} className="text-sm" />
@@ -758,10 +916,12 @@ export function QuestionCard({
                           <div className="rounded-lg border border-primary/25 bg-primary-soft/25 p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                               <span className="text-xs font-semibold text-foreground">
-                                {part.label} 评分点自评（点击勾选得分）
+                                {locale === 'en'
+                                  ? `${part.label} Rubric Self-Grader (click earned criteria)`
+                                  : `${part.label} 评分点自评（点击勾选得分）`}
                               </span>
                               <span className="font-mono text-xs font-semibold text-primary tabular-nums">
-                                {partEarned} / {part.marks} 分
+                                {partEarned} / {formatMarks(part.marks, locale)}
                               </span>
                             </div>
                             <div className="space-y-1.5">
@@ -787,19 +947,19 @@ export function QuestionCard({
                                           : 'border-border-strong bg-background',
                                       )}
                                     >
-                                      {checked && <Check className="h-3 w-3" />}
+                                      {checked && <Check className="h-3 w-3" strokeWidth={1.75} />}
                                     </span>
                                     <div className="min-w-0 flex-1">
                                       <div className="flex items-center justify-between gap-2">
                                         <span className="text-xs font-medium text-foreground">
-                                          {item.criterionZh}
+                                          {locale === 'en' ? item.criterionEn : item.criterionZh}
                                         </span>
                                         <span className="shrink-0 font-mono text-[11px] font-semibold text-primary tabular-nums">
-                                          +{item.marks} 分
+                                          +{formatMarks(item.marks, locale)}
                                         </span>
                                       </div>
                                       <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                        {item.criterionEn}
+                                        {locale === 'en' ? item.criterionZh : item.criterionEn}
                                       </p>
                                     </div>
                                   </button>
@@ -823,15 +983,23 @@ export function QuestionCard({
         <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-foreground">
-              你的作答草稿（先主动写出英文要点或推理，再对照 Rubric 逐条自评）
+              {locale === 'en'
+                ? 'Your draft answer (write key points or reasoning first, then self-grade against the rubric)'
+                : '你的作答草稿（先主动写出英文要点或推理，再对照 Rubric 逐条自评）'}
             </label>
-            <span className="text-[11px] text-muted-foreground">自动本地保存</span>
+            <span className="text-[11px] text-muted-foreground">
+              {locale === 'en' ? 'Auto-saved locally' : '自动本地保存'}
+            </span>
           </div>
           <textarea
             rows={5}
             value={response.draftText ?? ''}
             onChange={(e) => onUpdateResponse({ draftText: e.target.value })}
-            placeholder="在此写下你的英文答案要点、推导过程或代码分析..."
+            placeholder={
+              locale === 'en'
+                ? 'Write your answer points, derivation, or code trace here...'
+                : '在此写下你的英文答案要点、推导过程或代码分析...'
+            }
             className="w-full rounded-lg border border-border bg-background px-3.5 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
           />
 
@@ -849,7 +1017,7 @@ export function QuestionCard({
               {question.referenceAnswerZhHtml && (
                 <details className="rounded-lg border border-border bg-surface-subtle/40 px-4 py-2.5">
                   <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-                    展开忠实中文译文对照
+                    {locale === 'en' ? 'Show Chinese translation' : '展开忠实中文译文对照'}
                   </summary>
                   <div className="mt-2.5 pt-2.5 border-t border-border/60">
                     <RichHtml html={question.referenceAnswerZhHtml} className="text-sm" />
@@ -861,10 +1029,14 @@ export function QuestionCard({
                 <div className="rounded-lg border border-primary/25 bg-primary-soft/25 p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold text-foreground">
-                      逐条评分点自评（Rubric Self-Grader）
+                      {locale === 'en'
+                        ? 'Rubric Self-Grader (click earned criteria)'
+                        : '逐条评分点自评（Rubric Self-Grader）'}
                     </p>
                     <Badge variant="primary" className="tabular-nums">
-                      自评得分：{response.earnedMarks ?? 0} / {question.marks} 分
+                      {locale === 'en'
+                        ? `Self-score: ${response.earnedMarks ?? 0} / ${question.marks} pts`
+                        : `自评得分：${response.earnedMarks ?? 0} / ${question.marks} 分`}
                     </Badge>
                   </div>
                   <div className="space-y-2">
@@ -890,19 +1062,19 @@ export function QuestionCard({
                                 : 'border-border-strong bg-background',
                             )}
                           >
-                            {checked && <Check className="h-3 w-3" />}
+                            {checked && <Check className="h-3 w-3" strokeWidth={1.75} />}
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-medium text-foreground">
-                                {item.criterionZh}
+                                {locale === 'en' ? item.criterionEn : item.criterionZh}
                               </span>
                               <span className="shrink-0 font-mono text-[11px] font-semibold text-primary tabular-nums">
-                                +{item.marks} 分
+                                +{formatMarks(item.marks, locale)}
                               </span>
                             </div>
                             <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              {item.criterionEn}
+                              {locale === 'en' ? item.criterionZh : item.criterionEn}
                             </p>
                           </div>
                         </button>
@@ -921,14 +1093,24 @@ export function QuestionCard({
         <div className="flex items-center justify-between gap-3 pt-1">
           <span className="text-xs text-muted-foreground">
             {needsSelfGrade
-              ? '写完答案或草稿后点击核对：填空小问自动判分，简答小问逐条勾选 Rubric 自评'
-              : '按 Enter 或点击按钮立即判分并查看解析'}
+              ? locale === 'en'
+                ? 'After drafting, click to check: fill-in parts auto-grade and open parts use the rubric'
+                : '写完答案或草稿后点击核对：填空小问自动判分，简答小问逐条勾选 Rubric 自评'
+              : locale === 'en'
+                ? 'Press Enter or click to check and view explanation'
+                : '按 Enter 或点击按钮立即判分并查看解析'}
           </span>
           <Button
             onClick={onCheckPractice}
             disabled={!needsSelfGrade && !hasAnswerInput}
           >
-            {needsSelfGrade ? '核对参考答案并自评' : '检查本题答案 (Enter)'}
+            {needsSelfGrade
+              ? locale === 'en'
+                ? 'Check Reference & Self-Grade'
+                : '核对参考答案并自评'
+              : locale === 'en'
+                ? 'Check Answer (Enter)'
+                : '检查本题答案 (Enter)'}
           </Button>
         </div>
       )}
@@ -939,22 +1121,32 @@ export function QuestionCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               {response.isCorrect ? (
-                <CheckCircle2 className="h-4.5 w-4.5 text-sem-ok" />
+                <CheckCircle2 className="h-4.5 w-4.5 text-sem-ok" strokeWidth={1.75} />
               ) : (needsSelfGrade || isMultiBlank) && (response.earnedMarks ?? 0) > 0 ? (
-                <HelpCircle className="h-4.5 w-4.5 text-sem-warn" />
+                <HelpCircle className="h-4.5 w-4.5 text-sem-warn" strokeWidth={1.75} />
               ) : (
-                <XCircle className="h-4.5 w-4.5 text-sem-core" />
+                <XCircle className="h-4.5 w-4.5 text-sem-core" strokeWidth={1.75} />
               )}
               <span className="text-sm font-semibold text-foreground">
                 {response.isCorrect
                   ? needsSelfGrade
-                    ? '大题已达标（≥ 75%）'
-                    : '回答正确'
+                    ? locale === 'en'
+                      ? 'Target met (≥ 75%)'
+                      : '大题已达标（≥ 75%）'
+                    : locale === 'en'
+                      ? 'Correct'
+                      : '回答正确'
                   : needsSelfGrade
-                    ? '请对照上方参考答案与 Rubric 完成自评勾选'
+                    ? locale === 'en'
+                      ? 'Compare with the reference answer above and check earned rubric criteria'
+                      : '请对照上方参考答案与 Rubric 完成自评勾选'
                     : isMultiBlank && (response.earnedMarks ?? 0) > 0
-                      ? '部分空位正确 — 失分项已自动收入错题与 FSRS 复习队列'
-                      : '回答有误 — 已自动收入错题与 FSRS 复习队列'}
+                      ? locale === 'en'
+                        ? 'Partially correct — missed blanks added to Error Notebook & FSRS queue'
+                        : '部分空位正确 — 失分项已自动收入错题与 FSRS 复习队列'
+                      : locale === 'en'
+                        ? 'Incorrect — added to Error Notebook & FSRS review queue'
+                        : '回答有误 — 已自动收入错题与 FSRS 复习队列'}
               </span>
             </div>
             <Badge
@@ -967,46 +1159,64 @@ export function QuestionCard({
               }
               className="tabular-nums"
             >
-              得分 {response.earnedMarks ?? 0} / {question.marks}
+              {locale === 'en'
+                ? `Score ${response.earnedMarks ?? 0} / ${question.marks}`
+                : `得分 ${response.earnedMarks ?? 0} / ${question.marks}`}
             </Badge>
           </div>
 
           {isHypercorrection && (
             <div className="flex items-center gap-2 rounded-lg border border-sem-core/30 bg-sem-core-soft px-3 py-2 text-xs text-sem-core">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
               <span>
-                高置信度误判提醒：你标记为「确定」但答错了，这类误区记忆修复效果最强，建议立刻点开右侧原知识卡核对边界条件！
+                {locale === 'en'
+                  ? 'High-confidence miss: you marked "Confident" yet missed this item — the strongest opportunity for memory repair. Open the linked concept card to verify boundary conditions.'
+                  : '高置信度误判提醒：你标记为「确定」但答错了，这类误区记忆修复效果最强，建议立刻点开右侧原知识卡核对边界条件！'}
               </span>
             </div>
           )}
 
           {isLuckyGuess && (
             <div className="flex items-center gap-2 rounded-lg border border-sem-warn/30 bg-sem-warn-soft px-3 py-2 text-xs text-sem-warn">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
               <span>
-                低置信度蒙对提醒：虽答对了但标记为「蒙的」，系统已同步记入薄弱队列，避免考前产生虚假熟练感。
+                {locale === 'en'
+                  ? 'Low-confidence lucky guess: correct answer but marked "Guess". Logged into your weakness queue to prevent false fluency.'
+                  : '低置信度蒙对提醒：虽答对了但标记为「蒙的」，系统已同步记入薄弱队列，避免考前产生虚假熟练感。'}
               </span>
             </div>
           )}
 
           <div className="rounded-lg bg-surface-subtle/70 p-3.5">
-            <p className="mb-1.5 text-xs font-semibold text-foreground">核心中文解析</p>
+            <p className="mb-1.5 text-xs font-semibold text-foreground">
+              {locale === 'en' ? t('exam.explanation') : '核心中文解析'}
+            </p>
             <RichHtml html={question.explanationHtml} className="text-sm" />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="text-xs text-muted-foreground">点击不离场查阅原知识点：</span>
-            {question.conceptIds.map((cid) => (
-              <Button
-                key={cid}
-                size="xs"
-                variant="soft"
-                onClick={() => openConceptDrawer(cid)}
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
-              </Button>
-            ))}
+            <span className="text-xs text-muted-foreground">
+              {locale === 'en'
+                ? 'Inspect linked concepts in drawer:'
+                : '点击不离场查阅原知识点：'}
+            </span>
+            {question.conceptIds.map((cid) => {
+              const concept = activeCourse.concepts[cid]?.concept;
+              const chipLabel = concept
+                ? pickText({ en: concept.titleEn, zh: concept.titleZh }, cid)
+                : cid;
+              return (
+                <Button
+                  key={cid}
+                  size="xs"
+                  variant="soft"
+                  onClick={() => openConceptDrawer(cid)}
+                >
+                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {chipLabel}
+                </Button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1026,13 +1236,15 @@ export function QuestionCard({
           <span className="font-mono text-sm font-semibold text-primary tabular-nums">
             Q{index + 1} / {total}
           </span>
-          <Badge variant="default">{TYPE_LABEL[question.type]}</Badge>
+          <Badge variant="default">{getTypeLabel(question.type, locale)}</Badge>
           {question.media && question.media.length > 0 && (
-            <Badge variant="primary">图文结合</Badge>
+            <Badge variant="primary">
+              {locale === 'en' ? 'With Media' : '图文结合'}
+            </Badge>
           )}
-          <Badge variant="neutral">{COGNITIVE_LABEL[question.cognitiveLevel]}</Badge>
+          <Badge variant="neutral">{getCognitiveLabel(question.cognitiveLevel, locale)}</Badge>
           <span className="text-xs text-muted-foreground tabular-nums">
-            {question.marks} 分
+            {formatMarks(question.marks, locale)}
           </span>
           {question.sourceRef && (
             <span className="font-mono text-[11px] text-muted-foreground">
@@ -1045,22 +1257,22 @@ export function QuestionCard({
           {/* Confidence Picker */}
           <div
             role="group"
-            aria-label="答题置信度"
+            aria-label={locale === 'en' ? 'Answer confidence' : '答题置信度'}
             className="inline-flex items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
           >
-            {CONFIDENCE_OPTIONS.map((c) => (
+            {CONFIDENCE_VALUES.map((val) => (
               <button
-                key={c.value}
+                key={val}
                 type="button"
-                onClick={() => onUpdateResponse({ confidence: c.value })}
+                onClick={() => onUpdateResponse({ confidence: val })}
                 className={cn(
                   'rounded px-2 py-0.5 transition-colors cursor-pointer',
-                  response.confidence === c.value
+                  response.confidence === val
                     ? 'bg-surface font-medium text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {c.label}
+                {getConfidenceLabel(val, locale)}
               </button>
             ))}
           </div>
@@ -1071,8 +1283,14 @@ export function QuestionCard({
             onClick={() => onUpdateResponse({ flagged: !response.flagged })}
             className={response.flagged ? 'text-sem-warn bg-sem-warn-soft' : ''}
           >
-            <Flag className="h-3.5 w-3.5" />
-            {response.flagged ? '已标旗' : '标旗 (F)'}
+            <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {response.flagged
+              ? locale === 'en'
+                ? 'Flagged'
+                : '已标旗'
+              : locale === 'en'
+                ? 'Flag (F)'
+                : '标旗 (F)'}
           </Button>
 
           <Button
@@ -1087,10 +1305,14 @@ export function QuestionCard({
                 sourceLabel: `Q${index + 1}`,
               })
             }
-            title="向 AI 助教提问本题思路或解析"
+            title={
+              locale === 'en'
+                ? 'Ask AI Tutor about this question or solution'
+                : '向 AI 助教提问本题思路或解析'
+            }
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            问 AI
+            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {t('study.askAi')}
           </Button>
         </div>
       </div>

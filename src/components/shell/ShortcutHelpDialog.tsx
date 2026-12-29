@@ -13,7 +13,10 @@ import {
   useShortcutBindings,
   type ShortcutActionId,
   type ShortcutDefinition,
+  type ShortcutGroupId,
+  type ShortcutScope,
 } from '@/lib/shortcuts';
+import { useI18n } from '@/lib/i18n';
 import { useStudy } from '@/engine/study-context';
 import {
   Dialog,
@@ -31,13 +34,142 @@ interface PendingConflictState {
   conflicts: ShortcutDefinition[];
 }
 
+const EN_GROUP_TITLES: Record<ShortcutGroupId, string> = {
+  navigation: 'Navigation & Layout',
+  cards: 'Concept Card Flow',
+  study_ai: 'Study, Review & AI',
+};
+
+const EN_SCOPE_LABELS: Record<ShortcutScope, string> = {
+  global: 'Global',
+  module: 'Module View',
+  filterable: 'Filterable View',
+  exam: 'Mock Exam',
+  flashcards: 'Flashcards',
+};
+
+const EN_SHORTCUT_COPY: Record<ShortcutActionId, { label: string; description: string }> = {
+  'toggle-left-sidebar': {
+    label: 'Toggle Left Sidebar',
+    description: 'Expand or collapse the course navigation sidebar for wider reading',
+  },
+  'toggle-right-toc': {
+    label: 'Toggle Right Outline',
+    description: 'Quickly show or hide the current module outline rail',
+  },
+  'toggle-filter-bar': {
+    label: 'Toggle Composable Filter Bar',
+    description: 'Filter concepts by flags, mastery levels, collections, and study signals',
+  },
+  'open-command-palette': {
+    label: 'Open Command Palette',
+    description: 'Jump quickly to modules, concepts, terms, mock exams, and actions',
+  },
+  'quick-search': {
+    label: 'Quick Bilingual Search',
+    description: 'Open global bilingual search when not typing in an input field',
+  },
+  'card-next': {
+    label: 'Next Concept Card',
+    description: 'Move focus to the next concept card and scroll it smoothly into view',
+  },
+  'card-prev': {
+    label: 'Previous Concept Card',
+    description: 'Move focus to the previous concept card and scroll it into view',
+  },
+  'card-flag': {
+    label: 'Toggle Concept Flag',
+    description: 'Flag or unflag the active concept card using your last selected flag color',
+  },
+  'card-bookmark': {
+    label: 'Toggle Bookmark',
+    description: 'Add or remove the active concept card from your default collection',
+  },
+  'card-note': {
+    label: 'Edit Personal Note',
+    description: 'Expand and focus the personal annotation input for the active card',
+  },
+  'card-ask-ai': {
+    label: 'Ask AI About Active Card',
+    description: 'Open AI Tutor preloaded with the active concept context and prerequisites',
+  },
+  'card-mastery-1': {
+    label: 'Rate Mastery 1/5',
+    description: 'Mark the active concept as level 1 (Unfamiliar / Needs restudy)',
+  },
+  'card-mastery-2': {
+    label: 'Rate Mastery 2/5',
+    description: 'Mark the active concept as level 2 (Weak / Error-prone)',
+  },
+  'card-mastery-3': {
+    label: 'Rate Mastery 3/5',
+    description: 'Mark the active concept as level 3 (Developing / Partial recall)',
+  },
+  'card-mastery-4': {
+    label: 'Rate Mastery 4/5',
+    description: 'Mark the active concept as level 4 (Proficient / Can explain)',
+  },
+  'card-mastery-5': {
+    label: 'Rate Mastery 5/5',
+    description: 'Mark the active concept as level 5 (Mastered / Ready to transfer)',
+  },
+  'toggle-ai-tutor': {
+    label: 'Toggle AI Tutor Panel',
+    description: 'Open the AI Tutor drawer or close the active right side panel',
+  },
+  'toggle-cloze': {
+    label: 'Toggle Full-Page Cloze Mode',
+    description: 'Switch between standard reading and active recall cloze masking',
+  },
+  'flashcard-flip': {
+    label: 'Flip Flashcard',
+    description: 'Reveal the answer side during an FSRS spaced repetition session',
+  },
+  'exam-next': {
+    label: 'Next Exam Question',
+    description: 'Advance to the next question in the mock exam workspace',
+  },
+  'exam-prev': {
+    label: 'Previous Exam Question',
+    description: 'Return to the previous question in the mock exam workspace',
+  },
+  'exam-flag': {
+    label: 'Flag / Unflag Exam Question',
+    description: 'Mark or unmark the active exam question for later review',
+  },
+  'toggle-shortcut-help': {
+    label: 'Toggle Keyboard Shortcuts',
+    description: 'Open or close the keyboard shortcut customization dialog',
+  },
+  'close-layer': {
+    label: 'Close Active Layer',
+    description: 'Dismiss open dialogs, shortcut panel, right drawer, or split viewer in order',
+  },
+};
+
 export function ShortcutHelpDialog() {
   const { shortcutHelpOpen, setShortcutHelpOpen, showToast } = useStudy();
   const { bindings, setBinding, resetBinding, resetAll, customizedCount } = useShortcutBindings();
+  const { locale, t } = useI18n();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
   const [pendingConflict, setPendingConflict] = useState<PendingConflictState | null>(null);
+
+  const getItemLabel = (def: ShortcutDefinition) =>
+    locale === 'en' ? (EN_SHORTCUT_COPY[def.id]?.label ?? def.label) : def.label;
+
+  const getItemDescription = (def: ShortcutDefinition) =>
+    locale === 'en' ? (EN_SHORTCUT_COPY[def.id]?.description ?? def.description) : def.description;
+
+  const getScopeLabel = (scope: ShortcutScope) =>
+    locale === 'en' ? EN_SCOPE_LABELS[scope] : SHORTCUT_SCOPE_LABELS[scope];
+
+  const getGroupTitle = (groupId: ShortcutGroupId, fallbackTitle: string) =>
+    locale === 'en' ? EN_GROUP_TITLES[groupId] : fallbackTitle;
+
+  const formatComboDisplay = (combo: string) =>
+    combo ? formatShortcutCombo(combo) : t('shortcuts.unbound');
 
   // Reset transient UI state whenever the dialog closes
   useEffect(() => {
@@ -64,6 +196,7 @@ export function ShortcutHelpDialog() {
         return;
       }
 
+      const itemLabel = locale === 'en' ? (EN_SHORTCUT_COPY[def.id]?.label ?? def.label) : def.label;
       const noMods = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
 
       // Bare Escape cancels recording cleanly without closing the dialog
@@ -77,7 +210,11 @@ export function ShortcutHelpDialog() {
         setBinding(recordingId, '');
         setRecordingId(null);
         setPendingConflict(null);
-        showToast(`已解除「${def.label}」快捷键绑定`);
+        showToast(
+          locale === 'en'
+            ? `Unbound shortcut for "${itemLabel}"`
+            : `已解除「${itemLabel}」快捷键绑定`,
+        );
         return;
       }
 
@@ -109,13 +246,17 @@ export function ShortcutHelpDialog() {
       setRecordingId(null);
       setPendingConflict(null);
       if (result.applied) {
-        showToast(`已更新「${def.label}」快捷键为 ${formatShortcutCombo(combo)}`);
+        showToast(
+          locale === 'en'
+            ? `Updated "${itemLabel}" shortcut to ${formatShortcutCombo(combo)}`
+            : `已更新「${itemLabel}」快捷键为 ${formatShortcutCombo(combo)}`,
+        );
       }
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [shortcutHelpOpen, recordingId, bindings, setBinding, showToast]);
+  }, [shortcutHelpOpen, recordingId, bindings, setBinding, showToast, locale]);
 
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -123,13 +264,18 @@ export function ShortcutHelpDialog() {
       const items = SHORTCUT_DEFINITIONS.filter((def) => {
         if (def.group !== groupMeta.id) return false;
         if (!q) return true;
-        const currentFormatted = formatShortcutCombo(bindings[def.id] ?? '').toLowerCase();
+        const currentFormatted = formatComboDisplay(bindings[def.id] ?? '').toLowerCase();
         const defaultFormatted = formatShortcutCombo(def.defaultCombo).toLowerCase();
-        const scopeLabel = SHORTCUT_SCOPE_LABELS[def.scope].toLowerCase();
+        const enCopy = EN_SHORTCUT_COPY[def.id];
+        const zhScope = SHORTCUT_SCOPE_LABELS[def.scope].toLowerCase();
+        const enScope = EN_SCOPE_LABELS[def.scope].toLowerCase();
         return (
           def.label.toLowerCase().includes(q) ||
           def.description.toLowerCase().includes(q) ||
-          scopeLabel.includes(q) ||
+          (enCopy?.label.toLowerCase().includes(q) ?? false) ||
+          (enCopy?.description.toLowerCase().includes(q) ?? false) ||
+          zhScope.includes(q) ||
+          enScope.includes(q) ||
           currentFormatted.includes(q) ||
           defaultFormatted.includes(q) ||
           (bindings[def.id] ?? '').toLowerCase().includes(q)
@@ -140,7 +286,7 @@ export function ShortcutHelpDialog() {
         items,
       };
     }).filter((group) => group.items.length > 0);
-  }, [searchQuery, bindings]);
+  }, [searchQuery, bindings, locale]);
 
   const handleStartRecording = (id: ShortcutActionId) => {
     if (recordingId === id) {
@@ -157,7 +303,12 @@ export function ShortcutHelpDialog() {
       setPendingConflict(null);
     }
     resetBinding(item.id);
-    showToast(`已还原「${item.label}」为默认快捷键 ${formatShortcutCombo(item.defaultCombo)}`);
+    const label = getItemLabel(item);
+    showToast(
+      locale === 'en'
+        ? `Restored "${label}" to ${formatShortcutCombo(item.defaultCombo)}`
+        : `已还原「${label}」为默认快捷键 ${formatShortcutCombo(item.defaultCombo)}`,
+    );
   };
 
   const handleUnbindSingle = (item: ShortcutDefinition) => {
@@ -166,14 +317,23 @@ export function ShortcutHelpDialog() {
       setPendingConflict(null);
     }
     setBinding(item.id, '');
-    showToast(`已解除「${item.label}」快捷键绑定`);
+    const label = getItemLabel(item);
+    showToast(
+      locale === 'en'
+        ? `Unbound shortcut for "${label}"`
+        : `已解除「${label}」快捷键绑定`,
+    );
   };
 
   const handleResetAll = () => {
     setRecordingId(null);
     setPendingConflict(null);
     resetAll();
-    showToast('已将全部快捷键还原为默认设置');
+    showToast(
+      locale === 'en'
+        ? 'Restored all keyboard shortcuts to defaults'
+        : '已将全部快捷键还原为默认设置',
+    );
   };
 
   const handleConfirmConflictReplace = () => {
@@ -183,13 +343,21 @@ export function ShortcutHelpDialog() {
       resolveConflictsByUnbinding: true,
     });
     if (res.applied) {
+      const defLabel = getItemLabel(def);
       const unboundNames = res.unboundIds
-        .map((id) => SHORTCUT_DEFINITION_MAP[id]?.label ?? id)
-        .join('、');
+        .map((id) => {
+          const item = SHORTCUT_DEFINITION_MAP[id];
+          return item ? getItemLabel(item) : id;
+        })
+        .join(locale === 'en' ? ', ' : '、');
       showToast(
-        unboundNames
-          ? `已将「${def.label}」设为 ${formatShortcutCombo(pendingConflict.combo)}，并解绑「${unboundNames}」`
-          : `已更新「${def.label}」快捷键为 ${formatShortcutCombo(pendingConflict.combo)}`,
+        locale === 'en'
+          ? unboundNames
+            ? `Bound "${defLabel}" to ${formatShortcutCombo(pendingConflict.combo)} and unbound ${unboundNames}`
+            : `Updated "${defLabel}" to ${formatShortcutCombo(pendingConflict.combo)}`
+          : unboundNames
+            ? `已将「${defLabel}」设为 ${formatShortcutCombo(pendingConflict.combo)}，并解绑「${unboundNames}」`
+            : `已更新「${defLabel}」快捷键为 ${formatShortcutCombo(pendingConflict.combo)}`,
       );
       setPendingConflict(null);
     }
@@ -219,10 +387,10 @@ export function ShortcutHelpDialog() {
         <div className="border-b border-border bg-surface-subtle/50 px-5 pt-4 pb-3 pr-12">
           <DialogTitle className="flex items-center gap-2 text-base">
             <Keyboard className="h-4 w-4 text-primary" strokeWidth={1.75} />
-            快捷键设置与速查
+            {t('shortcuts.title')}
           </DialogTitle>
           <DialogDescription className="mt-1 text-xs">
-            点击任意按键即可实时录制自定义快捷键，自动执行作用域冲突检测并保存在本地浏览器。
+            {t('shortcuts.subtitle')}
           </DialogDescription>
         </div>
 
@@ -238,15 +406,15 @@ export function ShortcutHelpDialog() {
               data-testid="shortcut-search-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索功能名称、说明或按键..."
-              aria-label="搜索快捷键"
+              placeholder={t('shortcuts.searchPlaceholder')}
+              aria-label={t('shortcuts.searchPlaceholder')}
               className="h-8 w-full rounded-lg border border-border bg-surface-subtle/60 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                aria-label="清空搜索词"
+                aria-label={locale === 'en' ? 'Clear search' : '清空搜索词'}
                 className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
               >
                 <X className="h-3 w-3" strokeWidth={1.75} />
@@ -257,7 +425,7 @@ export function ShortcutHelpDialog() {
           <div className="flex shrink-0 items-center gap-2">
             {customizedCount > 0 && (
               <Badge variant="primary" className="text-[11px] tabular-nums">
-                已自定义 {customizedCount} 项
+                {t('shortcuts.customizedCount', { count: customizedCount })}
               </Badge>
             )}
             <Button
@@ -269,7 +437,7 @@ export function ShortcutHelpDialog() {
               className="h-8 gap-1.5"
             >
               <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-              全部还原默认
+              {t('shortcuts.resetAll')}
             </Button>
           </div>
         </div>
@@ -278,13 +446,14 @@ export function ShortcutHelpDialog() {
         <div className="flex-1 overflow-y-auto sk-scroll-pane px-5 py-4 space-y-5 sk-safe-bottom">
           {filteredGroups.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-subtle/30 px-4 py-8 text-center text-xs text-muted-foreground">
-              未找到与「{searchQuery}」匹配的快捷键功能。
+              {t('shortcuts.noMatches')}
+              {searchQuery.trim() ? ` (${searchQuery.trim()})` : ''}
             </div>
           ) : (
             filteredGroups.map((group) => (
               <section key={group.id} className="space-y-2">
                 <h3 className="text-xs font-semibold tracking-wide text-primary">
-                  {group.title}
+                  {getGroupTitle(group.id, group.title)}
                 </h3>
                 <div className="divide-y divide-border/70 rounded-xl border border-border bg-surface-subtle/25">
                   {group.items.map((item) => {
@@ -296,7 +465,9 @@ export function ShortcutHelpDialog() {
                     const hasLockedConflict = Boolean(
                       rowConflict?.conflicts.some((c) => !c.customizable),
                     );
-                    const formattedCombo = formatShortcutCombo(currentCombo);
+                    const formattedCombo = formatComboDisplay(currentCombo);
+                    const itemLabel = getItemLabel(item);
+                    const itemDesc = getItemDescription(item);
 
                     return (
                       <div key={item.id} className="group/row px-3.5 py-2.5 space-y-2">
@@ -304,19 +475,19 @@ export function ShortcutHelpDialog() {
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-xs font-medium text-foreground">
-                                {item.label}
+                                {itemLabel}
                               </span>
                               <Badge variant="neutral" className="text-[10px] py-0">
-                                {SHORTCUT_SCOPE_LABELS[item.scope]}
+                                {getScopeLabel(item.scope)}
                               </Badge>
                               {customized && (
                                 <Badge variant="primary" className="text-[10px] py-0">
-                                  已修改
+                                  {t('shortcuts.modifiedBadge')}
                                 </Badge>
                               )}
                             </div>
                             <p className="text-[11px] leading-relaxed text-muted-foreground">
-                              {item.description}
+                              {itemDesc}
                             </p>
                           </div>
 
@@ -325,7 +496,7 @@ export function ShortcutHelpDialog() {
                               <>
                                 <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                                   <Lock className="h-2.5 w-2.5" strokeWidth={1.75} />
-                                  系统固定
+                                  {t('shortcuts.systemLocked')}
                                 </span>
                                 <kbd className="inline-flex min-h-[1.75rem] min-w-[2.25rem] items-center justify-center rounded-md border border-border-strong/70 bg-surface-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
                                   {formattedCombo}
@@ -335,7 +506,9 @@ export function ShortcutHelpDialog() {
                               <>
                                 {isRecording && (
                                   <span className="hidden sm:inline text-[10.5px] text-muted-foreground">
-                                    Esc 取消 · Backspace 解绑
+                                    {locale === 'en'
+                                      ? 'Esc to cancel · Backspace to unbind'
+                                      : 'Esc 取消 · Backspace 解绑'}
                                   </span>
                                 )}
                                 <button
@@ -345,8 +518,10 @@ export function ShortcutHelpDialog() {
                                   onClick={() => handleStartRecording(item.id)}
                                   title={
                                     isRecording
-                                      ? '请按下新快捷键（Esc 取消，Backspace 解绑）'
-                                      : '点击录制新的快捷键组合'
+                                      ? `${t('shortcuts.recordingPrompt')} (${t('shortcuts.escCancel')})`
+                                      : locale === 'en'
+                                        ? 'Click to record a new key combination'
+                                        : '点击录制新的快捷键组合'
                                   }
                                   className={cn(
                                     'inline-flex min-h-[1.75rem] min-w-[2.5rem] items-center justify-center rounded-md border px-2 py-0.5 text-[11px] transition-all cursor-pointer select-none',
@@ -357,15 +532,19 @@ export function ShortcutHelpDialog() {
                                         : 'border-dashed border-border-strong bg-surface/60 italic text-muted-foreground hover:border-primary/60 hover:text-primary',
                                   )}
                                 >
-                                  {isRecording ? '请按下新快捷键…' : formattedCombo}
+                                  {isRecording ? t('shortcuts.recordingPrompt') : formattedCombo}
                                 </button>
 
                                 {!isRecording && currentCombo && (
                                   <button
                                     type="button"
                                     onClick={() => handleUnbindSingle(item)}
-                                    title="解除当前绑定"
-                                    aria-label={`解除「${item.label}」绑定`}
+                                    title={locale === 'en' ? 'Unbind shortcut' : '解除当前绑定'}
+                                    aria-label={
+                                      locale === 'en'
+                                        ? `Unbind "${itemLabel}"`
+                                        : `解除「${itemLabel}」绑定`
+                                    }
                                     className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground/70 opacity-60 transition-all hover:bg-surface-subtle hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100 cursor-pointer"
                                   >
                                     <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -377,8 +556,12 @@ export function ShortcutHelpDialog() {
                                     type="button"
                                     data-testid={`shortcut-reset-${item.id}`}
                                     onClick={() => handleResetSingle(item)}
-                                    title={`还原默认: ${formatShortcutCombo(item.defaultCombo)}`}
-                                    aria-label={`还原「${item.label}」为默认快捷键`}
+                                    title={`${t('shortcuts.resetSingle')}: ${formatShortcutCombo(item.defaultCombo)}`}
+                                    aria-label={
+                                      locale === 'en'
+                                        ? `Reset "${itemLabel}" to default`
+                                        : `还原「${itemLabel}」为默认快捷键`
+                                    }
                                     className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border/70 bg-surface text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary cursor-pointer"
                                   >
                                     <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -401,16 +584,24 @@ export function ShortcutHelpDialog() {
                                 strokeWidth={1.75}
                               />
                               <span className="leading-snug">
-                                按键冲突：
+                                {t('shortcuts.conflictTitle')}
+                                {locale === 'en' ? ': ' : '：'}
                                 <kbd className="mx-1 inline-flex items-center rounded border border-border-strong/70 bg-surface px-1 py-0.2 font-mono text-[10.5px] font-semibold">
                                   {formatShortcutCombo(rowConflict.combo)}
                                 </kbd>
-                                已被「
+                                {locale === 'en' ? ' is already assigned to ' : ' 已被「'}
                                 {rowConflict.conflicts
-                                  .map((c) => `${c.label}（${SHORTCUT_SCOPE_LABELS[c.scope]}）`)
-                                  .join('、')}
-                                」占用
-                                {hasLockedConflict ? '（系统固定键不可覆盖）' : ''}
+                                  .map(
+                                    (c) =>
+                                      `${getItemLabel(c)} (${getScopeLabel(c.scope)})`,
+                                  )
+                                  .join(locale === 'en' ? ', ' : '、')}
+                                {locale === 'en' ? '' : '」占用'}
+                                {hasLockedConflict
+                                  ? locale === 'en'
+                                    ? ' (system-locked shortcut cannot be overwritten)'
+                                    : '（系统固定键不可覆盖）'
+                                  : ''}
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
@@ -421,7 +612,7 @@ export function ShortcutHelpDialog() {
                                   data-testid="shortcut-conflict-replace-btn"
                                   onClick={handleConfirmConflictReplace}
                                 >
-                                  替换并解绑原功能
+                                  {t('shortcuts.replaceAndUnbind')}
                                 </Button>
                               )}
                               <Button
@@ -430,7 +621,7 @@ export function ShortcutHelpDialog() {
                                 data-testid="shortcut-conflict-cancel-btn"
                                 onClick={() => setPendingConflict(null)}
                               >
-                                取消
+                                {t('shortcuts.cancel')}
                               </Button>
                             </div>
                           </div>
@@ -446,13 +637,30 @@ export function ShortcutHelpDialog() {
           {/* Footer Hint */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11px] text-muted-foreground">
             <span>
-              提示：录制时按 <kbd className="font-mono font-semibold text-foreground">Esc</kbd> 取消，按{' '}
-              <kbd className="font-mono font-semibold text-foreground">Backspace</kbd> 解绑；在输入框或弹窗内自动静默。
+              {locale === 'en' ? (
+                <>
+                  Tip: Press <kbd className="font-mono font-semibold text-foreground">Esc</kbd> to
+                  cancel recording or{' '}
+                  <kbd className="font-mono font-semibold text-foreground">Backspace</kbd> to
+                  unbind; shortcuts pause automatically inside text inputs.
+                </>
+              ) : (
+                <>
+                  提示：录制时按 <kbd className="font-mono font-semibold text-foreground">Esc</kbd>{' '}
+                  取消，按{' '}
+                  <kbd className="font-mono font-semibold text-foreground">Backspace</kbd>{' '}
+                  解绑；在输入框或弹窗内自动静默。
+                </>
+              )}
             </span>
             <span className="shrink-0 font-mono">
               {bindings['toggle-shortcut-help']
-                ? `按 ${toggleHelpKeyLabel} 或 Esc 关闭`
-                : '按 Esc 关闭'}
+                ? locale === 'en'
+                  ? `Press ${toggleHelpKeyLabel} or Esc to close`
+                  : `按 ${toggleHelpKeyLabel} 或 Esc 关闭`
+                : locale === 'en'
+                  ? 'Press Esc to close'
+                  : '按 Esc 关闭'}
             </span>
           </div>
         </div>

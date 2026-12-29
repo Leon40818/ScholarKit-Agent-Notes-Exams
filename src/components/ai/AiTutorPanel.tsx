@@ -148,46 +148,150 @@ import { AiMarkdown } from './AiMarkdown';
 import { AiMemoryDrawer } from './AiMemoryDrawer';
 import { AiPromptManagerDialog } from './AiPromptManagerDialog';
 import { AiSettingsDialog } from './AiSettingsDialog';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
+const COMPOSER_HEIGHT_STORAGE_KEY = 'scholarkit:ai-composer-height:v1';
+const COMPOSER_MIN_HEIGHT = 84;
+const COMPOSER_MAX_HEIGHT = 360;
+const COMPOSER_DEFAULT_HEIGHT = 104;
+
+function clampComposerHeight(height: number): number {
+  if (!Number.isFinite(height)) return COMPOSER_DEFAULT_HEIGHT;
+  return Math.min(COMPOSER_MAX_HEIGHT, Math.max(COMPOSER_MIN_HEIGHT, Math.round(height)));
+}
+
+function loadComposerHeight(): number {
+  try {
+    if (typeof localStorage === 'undefined') return COMPOSER_DEFAULT_HEIGHT;
+    const raw = localStorage.getItem(COMPOSER_HEIGHT_STORAGE_KEY);
+    if (!raw) return COMPOSER_DEFAULT_HEIGHT;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampComposerHeight(parsed) : COMPOSER_DEFAULT_HEIGHT;
+  } catch {
+    return COMPOSER_DEFAULT_HEIGHT;
+  }
+}
+
+function saveComposerHeight(height: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(COMPOSER_HEIGHT_STORAGE_KEY, String(clampComposerHeight(height)));
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
+const BUILT_IN_MODE_EN: Record<string, { label: string; description: string }> = {
+  tutor_balanced: {
+    label: 'Standard Tutor',
+    description:
+      'Balanced course explanations combining rigorous definitions, intuition, and examples.',
+  },
+  feynman_intuition: {
+    label: 'Feynman Intuition',
+    description:
+      'Builds intuition through prerequisites and analogies before mapping back to strict definitions.',
+  },
+  socratic_guide: {
+    label: 'Socratic Guide',
+    description: 'Guides you with progressive questions instead of revealing the full answer upfront.',
+  },
+  exam_trap: {
+    label: 'Exam Pitfalls',
+    description: 'Focuses on easily confused concept comparisons, boundary cases, and exam traps.',
+  },
+  step_derivation: {
+    label: 'Step Derivation',
+    description: 'Emphasizes worked examples, formal notation, and step-by-step execution traces.',
+  },
+  cram_quiz: {
+    label: 'Cram & Quiz',
+    description: 'High-yield exam checklist paired with quick self-check questions.',
+  },
+  drill_from_errors: {
+    label: 'Wrong-Item Drill',
+    description: 'Generates targeted variant practice problems and reviews from missed items.',
+  },
+};
+
+const MEMORY_KIND_LABELS_EN: Record<AiMemoryKind, string> = {
+  preference: 'Learning Preference',
+  misconception: 'Common Misconception',
+  mnemonic: 'Memory Mnemonic',
+  exam_focus: 'Exam Focus',
+};
+
 interface QuickChip {
-  label: string;
-  prompt: string;
+  key: string;
+  labelKey?: string;
+  labelZh: string;
+  labelEn: string;
+  promptZh: string;
+  promptEn: string;
   promptModeId: string;
 }
 
 const DEFAULT_QUICK_CHIPS: QuickChip[] = [
   {
-    label: '通俗解释',
-    prompt: '请结合课程笔记，用通俗直观的语言解释这部分内容的核心原理，并保留关键英文术语。',
+    key: 'explain',
+    labelKey: 'ai.quickExplain',
+    labelZh: '通俗讲透',
+    labelEn: 'Explain clearly',
+    promptZh: '请结合课程笔记，用通俗直观的语言解释这部分内容的核心原理，并保留关键英文术语。',
+    promptEn:
+      'Using the course notes, explain the core intuition and principle clearly while preserving key terminology.',
     promptModeId: 'feynman_intuition',
   },
   {
-    label: '分步推导',
-    prompt: '请围绕这部分知识点举一个清晰具体的例子，逐步演示推导过程与前提条件。',
+    key: 'derive',
+    labelKey: 'ai.quickDerive',
+    labelZh: '逐步推导',
+    labelEn: 'Derive step by step',
+    promptZh: '请围绕这部分知识点举一个清晰具体的例子，逐步演示推导过程与前提条件。',
+    promptEn:
+      'Walk through a concrete example step by step, explicitly stating the preconditions at each step.',
     promptModeId: 'step_derivation',
   },
   {
-    label: '易错辨析',
-    prompt: '请总结这部分内容最容易混淆的概念对比、边界条件与考试常见失分陷阱。',
+    key: 'pitfall',
+    labelKey: 'ai.quickPitfall',
+    labelZh: '高频易错点',
+    labelEn: 'Common pitfalls',
+    promptZh: '请总结这部分内容最容易混淆的概念对比、边界条件与考试常见失分陷阱。',
+    promptEn:
+      'Summarize the most easily confused distinctions, boundary conditions, and common exam pitfalls here.',
     promptModeId: 'exam_trap',
   },
   {
-    label: '速记自测',
-    prompt: '请帮我压缩成考前速记清单，并出 1–2 道有区分度的自测题（解析放最后）。',
+    key: 'quiz',
+    labelKey: 'ai.quickQuiz',
+    labelZh: '出题自测',
+    labelEn: 'Quick self-quiz',
+    promptZh: '请帮我压缩成考前速记清单，并出 1–2 道有区分度的自测题（解析放最后）。',
+    promptEn:
+      'Distill this into a concise exam checklist and give 1-2 discriminating self-quiz questions (place answers at the end).',
     promptModeId: 'cram_quiz',
   },
 ];
 
 const ERROR_DRILL_QUICK_CHIPS: QuickChip[] = [
   {
-    label: '生成变式补题',
-    prompt: '请基于这些错题暴露的薄弱考点，帮我生成 2 道高质量变式补强题，先把解析放在最后。',
+    key: 'variant_drill',
+    labelZh: '生成变式补题',
+    labelEn: 'Generate variant drills',
+    promptZh: '请基于这些错题暴露的薄弱考点，帮我生成 2 道高质量变式补强题，先把解析放在最后。',
+    promptEn:
+      'Based on the weak concepts exposed by these missed items, generate 2 targeted variant practice questions with explanations at the end.',
     promptModeId: 'drill_from_errors',
   },
   {
-    label: '剖析易错根因',
-    prompt: '请对比分析这些错题背后的共同易混概念与设错陷阱，总结一条判别口诀。',
+    key: 'root_pitfall',
+    labelZh: '剖析易错根因',
+    labelEn: 'Analyze root pitfalls',
+    promptZh: '请对比分析这些错题背后的共同易混概念与设错陷阱，总结一条判别口诀。',
+    promptEn:
+      'Analyze the shared misconceptions and distractor traps behind these missed items, and summarize a quick rule of thumb.',
     promptModeId: 'exam_trap',
   },
 ];
@@ -290,26 +394,37 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
   );
 }
 
-function formatSearchMatchFieldLabel(field: AiThreadSearchMatchField): string {
+function formatSearchMatchFieldLabel(
+  field: AiThreadSearchMatchField,
+  locale: UiLocale = 'zh-CN',
+): string {
+  const isEn = locale === 'en';
   switch (field) {
     case 'question':
-      return '提问';
+      return isEn ? 'Question' : '提问';
     case 'content':
-      return '回答';
+      return isEn ? 'Answer' : '回答';
     case 'reasoning':
-      return '思考链';
+      return isEn ? 'Reasoning' : '思考链';
     case 'context':
-      return '语境';
+      return isEn ? 'Context' : '语境';
     case 'quote':
-      return '引用';
+      return isEn ? 'Quote' : '引用';
   }
 }
 
-function formatRelativeTime(ts: number): string {
+function formatRelativeTime(ts: number, locale: UiLocale = 'zh-CN'): string {
+  const isEn = locale === 'en';
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return '刚刚';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}小时前`;
+  if (diffSec < 60) return isEn ? 'Just now' : '刚刚';
+  if (diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    return isEn ? `${mins}m ago` : `${mins}分钟前`;
+  }
+  if (diffSec < 86400) {
+    const hrs = Math.floor(diffSec / 3600);
+    return isEn ? `${hrs}h ago` : `${hrs}小时前`;
+  }
   const d = new Date(ts);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
@@ -333,18 +448,25 @@ const CONTEXT_BUCKET_TONE_CLASS: Record<string, string> = {
   memories_draft: 'bg-sem-warn',
 };
 
-function formatWarmthCountdown(remainingSec: number): string {
+function formatWarmthCountdown(remainingSec: number, locale: UiLocale = 'zh-CN'): string {
   const safe = Math.max(0, Math.floor(remainingSec));
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
+  if (locale === 'en') {
+    return `${mins}m ${secs}s`;
+  }
   return `${mins}分${secs}秒`;
 }
 
-function formatCompactTelemetry(telemetry?: AiMessageTelemetry): string | null {
+function formatCompactTelemetry(
+  telemetry?: AiMessageTelemetry,
+  locale: UiLocale = 'zh-CN',
+): string | null {
   if (!telemetry) return null;
+  const isEn = locale === 'en';
   const parts: string[] = [];
   if (typeof telemetry.ttftMs === 'number' && Number.isFinite(telemetry.ttftMs)) {
-    parts.push(`${formatSec(telemetry.ttftMs)} 首字`);
+    parts.push(isEn ? `${formatSec(telemetry.ttftMs)} TTFT` : `${formatSec(telemetry.ttftMs)} 首字`);
   }
   const speed =
     typeof telemetry.streamingTps === 'number' && Number.isFinite(telemetry.streamingTps)
@@ -355,13 +477,21 @@ function formatCompactTelemetry(telemetry?: AiMessageTelemetry): string | null {
   }
   const turnCache = computeTurnCacheHitRate(telemetry);
   if (turnCache.hitPct !== null) {
-    parts.push(`缓存 ${formatContextUsedPercent(turnCache.hitPct)}`);
+    parts.push(
+      isEn
+        ? `Cache ${formatContextUsedPercent(turnCache.hitPct)}`
+        : `缓存 ${formatContextUsedPercent(turnCache.hitPct)}`,
+    );
   }
   if (typeof telemetry.thinkingMs === 'number' && telemetry.thinkingMs > 0) {
-    parts.push(`思考 ${formatSec(telemetry.thinkingMs)}`);
+    parts.push(
+      isEn ? `Think ${formatSec(telemetry.thinkingMs)}` : `思考 ${formatSec(telemetry.thinkingMs)}`,
+    );
   }
   if (parts.length === 0 && typeof telemetry.totalMs === 'number' && telemetry.totalMs > 0) {
-    parts.push(`耗时 ${formatSec(telemetry.totalMs)}`);
+    parts.push(
+      isEn ? `Total ${formatSec(telemetry.totalMs)}` : `耗时 ${formatSec(telemetry.totalMs)}`,
+    );
   }
   return parts.length > 0 ? parts.join(' · ') : null;
 }
@@ -531,6 +661,8 @@ function renderCapabilityIcon(cap: AiModelCapability) {
 }
 
 export function AiTutorPanel() {
+  const { locale, t, pickText } = useI18n();
+  const isEn = locale === 'en';
   const {
     activeCourse,
     searchEngine,
@@ -564,6 +696,121 @@ export function AiTutorPanel() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
   const [promptManagerOpen, setPromptManagerOpen] = useState(false);
+
+  // Draggable resizable composer height + collapsible seed quote preview
+  const [composerHeight, setComposerHeight] = useState<number>(() => loadComposerHeight());
+  const [isResizingComposer, setIsResizingComposer] = useState(false);
+  const [seedQuoteExpanded, setSeedQuoteExpanded] = useState(false);
+  const composerResizeRef = useRef<{
+    startY: number;
+    startHeight: number;
+    latestHeight: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setSeedQuoteExpanded(false);
+  }, [aiContextSeed?.nonce, aiContextSeed?.selectedText]);
+
+  useEffect(() => {
+    if (!isResizingComposer) return;
+    const onPointerMove = (ev: PointerEvent) => {
+      const drag = composerResizeRef.current;
+      if (!drag) return;
+      const deltaY = drag.startY - ev.clientY;
+      const next = clampComposerHeight(drag.startHeight + deltaY);
+      drag.latestHeight = next;
+      setComposerHeight(next);
+    };
+    const finishResize = () => {
+      const drag = composerResizeRef.current;
+      if (drag) {
+        saveComposerHeight(drag.latestHeight);
+      }
+      composerResizeRef.current = null;
+      setIsResizingComposer(false);
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', finishResize);
+    window.addEventListener('pointercancel', finishResize);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', finishResize);
+      window.removeEventListener('pointercancel', finishResize);
+    };
+  }, [isResizingComposer]);
+
+  const handleComposerResizePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore pointer capture issues in synthetic tests
+      }
+      composerResizeRef.current = {
+        startY: e.clientY,
+        startHeight: composerHeight,
+        latestHeight: composerHeight,
+      };
+      setIsResizingComposer(true);
+    },
+    [composerHeight],
+  );
+
+  const handleComposerResizeReset = useCallback(() => {
+    setComposerHeight(COMPOSER_DEFAULT_HEIGHT);
+    saveComposerHeight(COMPOSER_DEFAULT_HEIGHT);
+  }, []);
+
+  const handleComposerResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setComposerHeight((prev) => {
+          const next = clampComposerHeight(prev + 16);
+          saveComposerHeight(next);
+          return next;
+        });
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setComposerHeight((prev) => {
+          const next = clampComposerHeight(prev - 16);
+          saveComposerHeight(next);
+          return next;
+        });
+      } else if (e.key === 'Home' || e.key === '0') {
+        e.preventDefault();
+        handleComposerResizeReset();
+      }
+    },
+    [handleComposerResizeReset],
+  );
+
+  const getModeLabel = useCallback(
+    (mode: AiPromptMode) => (isEn && BUILT_IN_MODE_EN[mode.id] ? BUILT_IN_MODE_EN[mode.id].label : mode.label),
+    [isEn],
+  );
+
+  const getModeDescription = useCallback(
+    (mode: AiPromptMode) =>
+      isEn && BUILT_IN_MODE_EN[mode.id] ? BUILT_IN_MODE_EN[mode.id].description : mode.description,
+    [isEn],
+  );
+
+  const getMemoryKindLabel = useCallback(
+    (kind: AiMemoryKind) => (isEn ? MEMORY_KIND_LABELS_EN[kind] : AI_MEMORY_KIND_LABELS[kind]),
+    [isEn],
+  );
+
+  const getConceptDisplayTitle = useCallback(
+    (cid: string) => {
+      const rec = activeCourse.concepts[cid];
+      if (!rec) return cid;
+      return pickText({ en: rec.concept.titleEn, zh: rec.concept.titleZh }, cid);
+    },
+    [activeCourse.concepts, pickText],
+  );
 
   // Top bar popovers & thread navigation / search
   const [threadPopoverOpen, setThreadPopoverOpen] = useState(false);
@@ -788,22 +1035,28 @@ export function AiTutorPanel() {
   const activeParamPills = useMemo(() => {
     const pills: Array<{ key: string; label: string }> = [];
     if (activeProfile.maxTokens === -1) {
-      pills.push({ key: 'max-tokens', label: '不限 Token' });
+      pills.push({ key: 'max-tokens', label: isEn ? 'Unlimited tokens' : '不限 Token' });
     }
     if (activeProfile.thinkingMode === 'disabled') {
-      pills.push({ key: 'thinking', label: '思考关' });
+      pills.push({ key: 'thinking', label: isEn ? 'Thinking off' : '思考关' });
     } else if (activeProfile.thinkingMode === 'enabled') {
       pills.push({
         key: 'thinking',
         label:
           activeProfile.thinkingBudget != null
-            ? `思考 ${activeProfile.thinkingBudget}`
-            : '思考开',
+            ? isEn
+              ? `Think ${activeProfile.thinkingBudget}`
+              : `思考 ${activeProfile.thinkingBudget}`
+            : isEn
+              ? 'Thinking on'
+              : '思考开',
       });
     } else if (activeProfile.thinkingBudget != null) {
       pills.push({
         key: 'thinking',
-        label: `思考 ${activeProfile.thinkingBudget}`,
+        label: isEn
+          ? `Think ${activeProfile.thinkingBudget}`
+          : `思考 ${activeProfile.thinkingBudget}`,
       });
     }
     if (
@@ -817,7 +1070,7 @@ export function AiTutorPanel() {
       });
     }
     return pills;
-  }, [activeProfile]);
+  }, [activeProfile, isEn]);
 
   // Quick model switcher catalog across all saved profiles
   const quickModelGroups = useMemo(() => {
@@ -867,9 +1120,13 @@ export function AiTutorPanel() {
       setConfig(saved);
       setModelSwitcherOpen(false);
       setModelSwitcherSearch('');
-      showToast(`已切换至 ${target.name} · ${modelId}`);
+      showToast(
+        isEn
+          ? `Switched to ${target.name} · ${modelId}`
+          : `已切换至 ${target.name} · ${modelId}`,
+      );
     },
-    [config, showToast],
+    [config, isEn, showToast],
   );
 
   // Idempotent single-write finalizer for active streaming session
@@ -1312,11 +1569,36 @@ export function AiTutorPanel() {
       budget: hasActiveContextData ? displayBudgetTokens : 0,
       compactThresholdRatio: 0.75,
       categories: [
-        { key: 'system', label: '系统与指令', tokens: hasActiveContextData ? systemTokens : 0, tone: 'system' },
-        { key: 'rag', label: 'RAG / 串联知识', tokens: hasActiveContextData ? ragTokens : 0, tone: 'rag' },
-        { key: 'compaction', label: '压缩锚点', tokens: hasActiveContextData ? compactionTokens : 0, tone: 'compaction' },
-        { key: 'history', label: '活跃对话历史', tokens: hasActiveContextData ? historyTokens : 0, tone: 'history' },
-        { key: 'memories_draft', label: '个人记忆与草稿', tokens: hasActiveContextData ? memoriesDraftTokens : 0, tone: 'memories_draft' },
+        {
+          key: 'system',
+          label: isEn ? 'System & Prompt' : '系统与指令',
+          tokens: hasActiveContextData ? systemTokens : 0,
+          tone: 'system',
+        },
+        {
+          key: 'rag',
+          label: isEn ? 'RAG / Pinned' : 'RAG / 串联知识',
+          tokens: hasActiveContextData ? ragTokens : 0,
+          tone: 'rag',
+        },
+        {
+          key: 'compaction',
+          label: isEn ? 'Compaction' : '压缩锚点',
+          tokens: hasActiveContextData ? compactionTokens : 0,
+          tone: 'compaction',
+        },
+        {
+          key: 'history',
+          label: isEn ? 'Active History' : '活跃对话历史',
+          tokens: hasActiveContextData ? historyTokens : 0,
+          tone: 'history',
+        },
+        {
+          key: 'memories_draft',
+          label: isEn ? 'Memory & Draft' : '个人记忆与草稿',
+          tokens: hasActiveContextData ? memoriesDraftTokens : 0,
+          tone: 'memories_draft',
+        },
       ],
     });
 
@@ -1347,6 +1629,7 @@ export function AiTutorPanel() {
     activeHistoryWindow,
     input,
     pendingQuotes,
+    isEn,
   ]);
 
   // L1 Repeat-Ask Stall Detection across recent turns (including across compaction anchors)
@@ -1382,8 +1665,7 @@ export function AiTutorPanel() {
   );
 
   const stallConceptTitle = repeatAskStall.conceptId
-    ? activeCourse.concepts[repeatAskStall.conceptId]?.concept.titleZh ??
-      repeatAskStall.conceptId
+    ? getConceptDisplayTitle(repeatAskStall.conceptId)
     : '';
   const stallMasteryScore = repeatAskStall.conceptId
     ? masteryToScore(getConceptStatus(repeatAskStall.conceptId))
@@ -1537,12 +1819,16 @@ export function AiTutorPanel() {
       if (!messageId) return;
       const exists = displayedMessages.some((m) => m.id === messageId);
       if (!exists) {
-        showToast('原回复已不在当前对话中（可能已被删除）');
+        showToast(
+          isEn
+            ? 'Original reply is no longer in this chat (it may have been deleted)'
+            : '原回复已不在当前对话中（可能已被删除）',
+        );
         return;
       }
       scrollToMessageElement(messageId, { flashLocate: true });
     },
-    [displayedMessages, scrollToMessageElement, showToast],
+    [displayedMessages, isEn, scrollToMessageElement, showToast],
   );
 
   // Jump & highlight whenever the active in-thread search match changes
@@ -1632,11 +1918,15 @@ export function AiTutorPanel() {
       setConfig(saved);
       showToast(
         saved.storageMode === 'session'
-          ? 'AI 配置已保存（仅当前会话有效，关闭标签页自动清除）'
-          : 'AI 配置已保存在本机浏览器（导出进度时自动剔除）',
+          ? isEn
+            ? 'AI settings saved for this tab only (cleared when closed)'
+            : 'AI 配置已保存（仅当前会话有效，关闭标签页自动清除）'
+          : isEn
+            ? 'AI settings saved locally in this browser (excluded from backups)'
+            : 'AI 配置已保存在本机浏览器（导出进度时自动剔除）',
       );
     },
-    [showToast],
+    [isEn, showToast],
   );
 
   const toggleNoteRag = () => {
@@ -1695,7 +1985,11 @@ export function AiTutorPanel() {
       if (found) {
         handleSwitchThread(threadId);
       } else {
-        showToast('未找到对应的原对话（可能已被删除或属于其他课程）');
+        showToast(
+          isEn
+            ? 'Original chat not found (it may have been deleted or belong to another course)'
+            : '未找到对应的原对话（可能已被删除或属于其他课程）',
+        );
       }
     };
 
@@ -1750,7 +2044,7 @@ export function AiTutorPanel() {
     if (!thread || thread.messages.length === 0 || isStreaming) return;
     const last = thread.messages[thread.messages.length - 1];
     if (last?.kind === 'context_divider') {
-      showToast('当前已处于全新上下文起点');
+      showToast(isEn ? 'Already at a fresh context boundary' : '当前已处于全新上下文起点');
       return;
     }
     const divider: AiMessageRecord = {
@@ -1762,15 +2056,17 @@ export function AiTutorPanel() {
     };
     await workspace.replaceThreadMessages(thread.id, [...thread.messages, divider]);
     setContextPopoverOpen(false);
-    showToast('已插入清除上下文分割线');
-  }, [workspace, isStreaming, showToast]);
+    showToast(isEn ? 'Inserted context divider' : '已插入清除上下文分割线');
+  }, [workspace, isStreaming, isEn, showToast]);
 
   const handleRunCompaction = useCallback(
     async (mode: 'llm' | 'local') => {
       const thread = workspace.activeThread;
       if (!thread || isStreaming || isCompacting !== null) return;
       if (activeHistoryWindow.historyTurnsTotalSinceBoundary < 1) {
-        showToast('当前上下文窗口暂无可压缩的历史对话');
+        showToast(
+          isEn ? 'No conversation history to compact yet' : '当前上下文窗口暂无可压缩的历史对话',
+        );
         return;
       }
       setIsCompacting(mode);
@@ -1810,8 +2106,12 @@ export function AiTutorPanel() {
         setContextPopoverOpen(false);
         showToast(
           payload.mode === 'llm_summary'
-            ? `已完成 AI 语义压缩（归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`
-            : `已生成本地压缩锚点（0 Token，归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`,
+            ? isEn
+              ? `AI compaction complete (${payload.compactedTurnCount} turns archived, ~${payload.savedCharsEstimate} chars saved)`
+              : `已完成 AI 语义压缩（归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`
+            : isEn
+              ? `Local compaction anchor created (0 tokens, ${payload.compactedTurnCount} turns archived, ~${payload.savedCharsEstimate} chars saved)`
+              : `已生成本地压缩锚点（0 Token，归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`,
         );
       } finally {
         setIsCompacting(null);
@@ -1825,6 +2125,7 @@ export function AiTutorPanel() {
       activeCourse,
       getConceptStatus,
       wrongItems,
+      isEn,
       showToast,
     ],
   );
@@ -1836,9 +2137,13 @@ export function AiTutorPanel() {
       const nextMessages = thread.messages.filter((m) => m.id !== anchorMessageId);
       if (nextMessages.length === thread.messages.length) return;
       await workspace.replaceThreadMessages(thread.id, nextMessages);
-      showToast('已撤销压缩锚点，原历史对话已恢复为活跃上下文');
+      showToast(
+        isEn
+          ? 'Compaction undone; original conversation restored to active context'
+          : '已撤销压缩锚点，原历史对话已恢复为活跃上下文',
+      );
     },
-    [workspace, isStreaming, showToast],
+    [workspace, isStreaming, isEn, showToast],
   );
 
   const handleDeleteTurn = useCallback(
@@ -1860,13 +2165,18 @@ export function AiTutorPanel() {
       const rec = activeCourse.concepts[conceptId];
       if (!rec) return;
       if (!workspace.activeThread) {
+        const displayTitle = getConceptDisplayTitle(conceptId);
         await workspace.createThread({
-          title: rec.concept.titleZh,
+          title: displayTitle,
           promptModeId: activePromptModeId,
           anchorConceptId: conceptId,
           pinnedConceptIds: [conceptId],
         });
-        showToast(`已创建对话并串联「${rec.concept.titleZh}」`);
+        showToast(
+          isEn
+            ? `Created chat and pinned "${displayTitle}"`
+            : `已创建对话并串联「${displayTitle}」`,
+        );
         return;
       }
       const existingPinned = workspace.activeThread.pinnedConceptIds ?? [];
@@ -1889,9 +2199,14 @@ export function AiTutorPanel() {
       } else {
         await workspace.addPinnedConceptToThread(workspace.activeThread.id, conceptId);
       }
-      showToast(`已串联跨章知识点「${rec.concept.titleZh}」`);
+      const displayTitle = getConceptDisplayTitle(conceptId);
+      showToast(
+        isEn
+          ? `Pinned cross-chapter concept "${displayTitle}"`
+          : `已串联跨章知识点「${displayTitle}」`,
+      );
     },
-    [activeCourse.concepts, workspace, activePromptModeId, showToast],
+    [activeCourse.concepts, workspace, activePromptModeId, getConceptDisplayTitle, isEn, showToast],
   );
 
   const handleUnpinConceptFromActiveThread = useCallback(
@@ -1913,8 +2228,8 @@ export function AiTutorPanel() {
     setOpenTelemetryId(null);
     await workspace.clearCourseThreads();
     setThreadPopoverOpen(false);
-    showToast('已清空当前课程所有对话');
-  }, [workspace, abortAndPersistActiveStream, showToast]);
+    showToast(isEn ? 'Cleared all chats for this course' : '已清空当前课程所有对话');
+  }, [workspace, abortAndPersistActiveStream, isEn, showToast]);
 
   const handleCopyMessage = async (id: string, text: string) => {
     try {
@@ -1922,7 +2237,7 @@ export function AiTutorPanel() {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1600);
     } catch {
-      showToast('复制失败，请手动选中复制');
+      showToast(isEn ? 'Copy failed — please copy manually' : '复制失败，请手动选中复制');
     }
   };
 
@@ -1975,7 +2290,7 @@ export function AiTutorPanel() {
       const prevUserMsg = findPrevUserMessage(msg.id);
       const targetConceptId = resolveDefaultAnnotationConceptId(msg, prevUserMsg);
       if (!targetConceptId) {
-        showToast('当前课程暂无可关联的知识点');
+        showToast(isEn ? 'No concepts available in this course' : '当前课程暂无可关联的知识点');
         return;
       }
       setInlineMemoryDraft(null);
@@ -2037,7 +2352,10 @@ export function AiTutorPanel() {
       if (isVisibleOnPage) {
         revealConceptAnnotation(targetConceptId, created.id);
       }
-      showToast(`已批注至「${rec.concept.titleZh}」`);
+      const conceptLabel = getConceptDisplayTitle(targetConceptId);
+      showToast(
+        isEn ? `Annotated to "${conceptLabel}"` : `已批注至「${conceptLabel}」`,
+      );
     } finally {
       setSavingAnnotation(false);
     }
@@ -2155,12 +2473,16 @@ export function AiTutorPanel() {
     if (result.status === 'added') {
       setPendingQuotes(result.next);
     } else if (result.status === 'duplicate') {
-      showToast('该片段已在待发引用列表中');
+      showToast(isEn ? 'This excerpt is already queued' : '该片段已在待发引用列表中');
     } else if (result.status === 'limit') {
-      showToast(`最多同时引用 ${MAX_PENDING_QUOTES} 段回复片段`);
+      showToast(
+        isEn
+          ? `Up to ${MAX_PENDING_QUOTES} quoted excerpts per turn`
+          : `最多同时引用 ${MAX_PENDING_QUOTES} 段回复片段`,
+      );
     }
     composerRef.current?.focus();
-  }, [answerSelection, qaOutline, pendingQuotes, showToast]);
+  }, [answerSelection, qaOutline, pendingQuotes, isEn, showToast]);
 
   useEffect(() => {
     if (!drawerOpen || rightPanelTab !== 'ai') return;
@@ -2271,8 +2593,12 @@ export function AiTutorPanel() {
         inlineMemoryDraft.kind === 'misconception' &&
           targetConceptIds.length > 0 &&
           inlineMemoryDraft.syncWeakness
-          ? '已存入个人记忆并同步加入薄弱知识点本'
-          : '已存入个人记忆库',
+          ? isEn
+            ? 'Saved to Memory Bank and synced to Weaknesses'
+            : '已存入个人记忆并同步加入薄弱知识点本'
+          : isEn
+            ? 'Saved to Memory Bank'
+            : '已存入个人记忆库',
       );
     } finally {
       setSavingInlineMemory(false);
@@ -2303,7 +2629,11 @@ export function AiTutorPanel() {
           setInput(trimmed);
         }
         setSettingsOpen(true);
-        showToast('请先配置可用的 AI API Key 或本地 Ollama');
+        showToast(
+          isEn
+            ? 'Please configure an AI API key or local Ollama first'
+            : '请先配置可用的 AI API Key 或本地 Ollama',
+        );
         return;
       }
 
@@ -2422,7 +2752,11 @@ export function AiTutorPanel() {
             historySourceMessages,
             currentConfig.contextDepth,
           );
-          showToast('上下文已达 85%，已自动执行结构化压缩');
+          showToast(
+            isEn
+              ? 'Context reached 85%; auto-compacted conversation'
+              : '上下文已达 85%，已自动执行结构化压缩',
+          );
         }
       }
 
@@ -2723,7 +3057,11 @@ export function AiTutorPanel() {
         }
       }
       if (userIdx < 0) {
-        showToast('未找到对应的用户提问，无法重新生成');
+        showToast(
+          isEn
+            ? 'Original user question not found; cannot regenerate'
+            : '未找到对应的用户提问，无法重新生成',
+        );
         return;
       }
       const userMsg = persisted[userIdx];
@@ -2774,7 +3112,11 @@ export function AiTutorPanel() {
     const currentProfile = getActiveAiProfile(currentConfig);
     if (!isProfileReady(currentProfile)) {
       setSettingsOpen(true);
-      showToast('请先配置可用的 AI API Key 或本地 Ollama');
+      showToast(
+        isEn
+          ? 'Please configure an AI API key or local Ollama first'
+          : '请先配置可用的 AI API Key 或本地 Ollama',
+      );
       return;
     }
 
@@ -2804,7 +3146,11 @@ export function AiTutorPanel() {
       });
 
       if (drafts.length === 0) {
-        showToast('本段对话暂无可提炼的长期记忆，也可点击单条回复下的「存为记忆」手动保存');
+        showToast(
+          isEn
+            ? 'No long-term memories distilled from this chat. You can also click "Save as memory" under any reply.'
+            : '本段对话暂无可提炼的长期记忆，也可点击单条回复下的「存为记忆」手动保存',
+        );
         return;
       }
 
@@ -2815,7 +3161,11 @@ export function AiTutorPanel() {
         err instanceof Error ? err.message : String(err),
         collectSecretsForRedaction(currentProfile),
       );
-      showToast(`记忆提炼失败：${msg.slice(0, 90)}`);
+      showToast(
+        isEn
+          ? `Memory distillation failed: ${msg.slice(0, 90)}`
+          : `记忆提炼失败：${msg.slice(0, 90)}`,
+      );
     } finally {
       setIsDistilling(false);
     }
@@ -3063,7 +3413,11 @@ export function AiTutorPanel() {
                 setPinPopoverOpen(false);
                 setModelSwitcherOpen((v) => !v);
               }}
-              title={`快速切换配置与模型：${activeProfile.name} (${PROVIDER_LABEL[activeProfile.provider]} · ${activeProfile.model})`}
+              title={
+                isEn
+                  ? `Switch profile & model: ${activeProfile.name} (${PROVIDER_LABEL[activeProfile.provider]} · ${activeProfile.model})`
+                  : `快速切换配置与模型：${activeProfile.name} (${PROVIDER_LABEL[activeProfile.provider]} · ${activeProfile.model})`
+              }
               className={cn(
                 'inline-flex h-6 max-w-[14.5rem] items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
                 modelSwitcherOpen
@@ -3120,8 +3474,12 @@ export function AiTutorPanel() {
             }}
             title={
               workspace.activeThread
-                ? `当前对话：${workspace.activeThread.title}（共 ${workspace.threads.length} 条历史对话）`
-                : '切换或管理历史对话'
+                ? isEn
+                  ? `Active chat: ${workspace.activeThread.title} (${workspace.threads.length} total)`
+                  : `当前对话：${workspace.activeThread.title}（共 ${workspace.threads.length} 条历史对话）`
+                : isEn
+                  ? 'Switch or manage chat history'
+                  : '切换或管理历史对话'
             }
             className={cn(
               'inline-flex h-6 max-w-[10.5rem] items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
@@ -3132,9 +3490,11 @@ export function AiTutorPanel() {
           >
             <History className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             <span className="truncate">
-              {workspace.activeThread?.title && workspace.activeThread.title !== '新对话'
+              {workspace.activeThread?.title &&
+              workspace.activeThread.title !== '新对话' &&
+              workspace.activeThread.title !== 'New Chat'
                 ? workspace.activeThread.title
-                : '历史对话'}
+                : t('ai.history')}
             </span>
             <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
               ({workspace.threads.length})
@@ -3148,13 +3508,19 @@ export function AiTutorPanel() {
             data-testid="ai-new-thread-btn"
             onClick={() => {
               clearAiContextSeed();
-              void handleNewThread().then(() => showToast('已开启全新独立对话'));
+              void handleNewThread().then(() =>
+                showToast(isEn ? 'Started a fresh independent chat' : '已开启全新独立对话'),
+              );
             }}
-            title="一键开启全新独立对话（隔离历史上下文）"
+            title={
+              isEn
+                ? 'Start a fresh independent chat (isolated history)'
+                : '一键开启全新独立对话（隔离历史上下文）'
+            }
             className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>新对话</span>
+            <span>{t('ai.newChat')}</span>
           </button>
 
           {/* Personal Memory Bank */}
@@ -3164,13 +3530,19 @@ export function AiTutorPanel() {
             onClick={() => setMemoryDrawerOpen(true)}
             title={
               config.enablePersonalMemory
-                ? `打开个人记忆库（当前 ${activeMemoriesCount} 条启用）`
-                : '个人记忆自动注入已关闭（仍可管理记忆库）'
+                ? isEn
+                  ? `Open Memory Bank (${activeMemoriesCount} enabled)`
+                  : `打开个人记忆库（当前 ${activeMemoriesCount} 条启用）`
+                : isEn
+                  ? 'Auto memory injection is off (you can still manage memories)'
+                  : '个人记忆自动注入已关闭（仍可管理记忆库）'
             }
             className="relative inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
           >
             <Bookmark className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>记忆库 ({workspace.memories.length})</span>
+            <span>
+              {t('ai.memoryBank')} ({workspace.memories.length})
+            </span>
             {pendingDistillDrafts.length > 0 && (
               <span className="h-1.5 w-1.5 rounded-full bg-sem-core" aria-hidden="true" />
             )}
@@ -3184,8 +3556,12 @@ export function AiTutorPanel() {
             onClick={toggleNoteRag}
             title={
               config.enableNoteRag
-                ? '已开启课程笔记 RAG：自动检索最相关知识点与术语表喂给 AI'
-                : '已关闭课程笔记 RAG：仅发送当前语境与对话历史'
+                ? isEn
+                  ? 'Course Note RAG enabled: retrieves relevant concepts and glossary automatically'
+                  : '已开启课程笔记 RAG：自动检索最相关知识点与术语表喂给 AI'
+                : isEn
+                  ? 'Course Note RAG disabled: sends only focused context and chat history'
+                  : '已关闭课程笔记 RAG：仅发送当前语境与对话历史'
             }
             className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -3197,7 +3573,7 @@ export function AiTutorPanel() {
               )}
             />
             <BookOpen className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>笔记 RAG</span>
+            <span>{t('ai.noteRag')}</span>
           </button>
 
           {/* In-Thread Search Toggle */}
@@ -3212,7 +3588,11 @@ export function AiTutorPanel() {
                 openInThreadSearch();
               }
             }}
-            title="搜索当前对话中的提问、回答或思考链（面板内 Ctrl+F）"
+            title={
+              isEn
+                ? 'Search questions, answers, or reasoning in this chat (Ctrl+F)'
+                : '搜索当前对话中的提问、回答或思考链（面板内 Ctrl+F）'
+            }
             className={cn(
               'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
               inThreadSearchOpen
@@ -3221,7 +3601,7 @@ export function AiTutorPanel() {
             )}
           >
             <Search className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>搜对话</span>
+            <span>{t('ai.searchChat')}</span>
           </button>
 
           {/* Q&A Outline Quick-Jump Popover Toggle */}
@@ -3235,7 +3615,11 @@ export function AiTutorPanel() {
               setPinPopoverOpen(false);
               setQaOutlineOpen((v) => !v);
             }}
-            title={`展开问答目录快速跳转（共 ${qaOutline.length} 轮问答）`}
+            title={
+              isEn
+                ? `Open Q&A outline to jump quickly (${qaOutline.length} turns)`
+                : `展开问答目录快速跳转（共 ${qaOutline.length} 轮问答）`
+            }
             className={cn(
               'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
               qaOutlineOpen
@@ -3244,7 +3628,7 @@ export function AiTutorPanel() {
             )}
           >
             <ListOrdered className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>问答目录</span>
+            <span>{t('ai.qaOutline')}</span>
             <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
               ({qaOutline.length})
             </span>
@@ -3258,11 +3642,11 @@ export function AiTutorPanel() {
             className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
           >
             <Settings className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>API 配置</span>
+            <span>{t('ai.apiSettings')}</span>
           </button>
         </div>
 
-        {/* Q&A Outline Popover (Full-Panel-Width Safe for 360px Narrow Drawer) */}
+        {/* Q&A Outline Popover */}
         {qaOutlineOpen && (
           <div
             data-testid="ai-qa-outline-popover"
@@ -3272,7 +3656,11 @@ export function AiTutorPanel() {
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-foreground">
                 <ListOrdered className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span>问答目录（共 {qaOutline.length} 轮）</span>
+                <span>
+                  {isEn
+                    ? `Q&A Outline (${qaOutline.length} turns)`
+                    : `问答目录（共 ${qaOutline.length} 轮）`}
+                </span>
               </span>
               <div className="flex items-center gap-1">
                 {qaOutline.length > 0 && (
@@ -3285,11 +3673,11 @@ export function AiTutorPanel() {
                           flashLocate: true,
                         });
                       }}
-                      title="跳转到首轮提问"
+                      title={isEn ? 'Jump to first turn' : '跳转到首轮提问'}
                       className="inline-flex h-6 items-center gap-0.5 rounded border border-border bg-surface px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                     >
                       <ChevronsUp className="h-3 w-3" strokeWidth={1.75} />
-                      <span>首轮</span>
+                      <span>{isEn ? 'First' : '首轮'}</span>
                     </button>
                     <button
                       type="button"
@@ -3301,18 +3689,18 @@ export function AiTutorPanel() {
                           { flashLocate: true },
                         );
                       }}
-                      title="跳转到最新一轮"
+                      title={isEn ? 'Jump to latest turn' : '跳转到最新一轮'}
                       className="inline-flex h-6 items-center gap-0.5 rounded border border-border bg-surface px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                     >
                       <ChevronsDown className="h-3 w-3" strokeWidth={1.75} />
-                      <span>最新</span>
+                      <span>{isEn ? 'Latest' : '最新'}</span>
                     </button>
                   </>
                 )}
                 <button
                   type="button"
                   onClick={() => setQaOutlineOpen(false)}
-                  aria-label="关闭问答目录"
+                  aria-label={isEn ? 'Close Q&A outline' : '关闭问答目录'}
                   className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -3331,7 +3719,11 @@ export function AiTutorPanel() {
                 data-testid="ai-qa-outline-filter"
                 value={qaOutlineFilter}
                 onChange={(e) => setQaOutlineFilter(e.target.value)}
-                placeholder="按提问、回答或模型快速筛选…"
+                placeholder={
+                  isEn
+                    ? 'Filter by question, answer, or model...'
+                    : '按提问、回答或模型快速筛选…'
+                }
                 className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 pl-7 pr-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
               />
             </div>
@@ -3339,7 +3731,13 @@ export function AiTutorPanel() {
             <div className="max-h-[min(27rem,calc(100vh-14rem))] overflow-y-auto sk-scroll-pane space-y-1">
               {filteredQaOutline.length === 0 ? (
                 <div className="py-5 text-center text-[11px] text-muted-foreground">
-                  {qaOutline.length === 0 ? '当前会话暂无问答记录' : '未匹配到符合条件的问答轮次'}
+                  {qaOutline.length === 0
+                    ? isEn
+                      ? 'No Q&A turns in this chat yet'
+                      : '当前会话暂无问答记录'
+                    : isEn
+                      ? 'No matching Q&A turns'
+                      : '未匹配到符合条件的问答轮次'}
                 </div>
               ) : (
                 filteredQaOutline.map((item) => {
@@ -3352,7 +3750,7 @@ export function AiTutorPanel() {
                       {item.precededByDivider && (
                         <div className="flex items-center gap-1.5 py-0.5 text-[10px] text-muted-foreground">
                           <span className="h-px flex-1 border-t border-dashed border-border" />
-                          <span>— 上下文分割线 —</span>
+                          <span>{isEn ? '— Context Divider —' : '— 上下文分割线 —'}</span>
                           <span className="h-px flex-1 border-t border-dashed border-border" />
                         </div>
                       )}
@@ -3385,7 +3783,7 @@ export function AiTutorPanel() {
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             {item.hasReasoning && (
-                              <span title="含深度思考过程">
+                              <span title={isEn ? 'Includes reasoning trace' : '含深度思考过程'}>
                                 <Brain
                                   className="h-3 w-3 text-muted-foreground"
                                   strokeWidth={1.75}
@@ -3393,7 +3791,7 @@ export function AiTutorPanel() {
                               </span>
                             )}
                             {isAnnotatedInSession && (
-                              <span title="本会话已批注至知识卡">
+                              <span title={isEn ? 'Annotated to concept card' : '本会话已批注至知识卡'}>
                                 <BookmarkCheck
                                   className="h-3 w-3 text-sem-ok"
                                   strokeWidth={1.75}
@@ -3401,7 +3799,7 @@ export function AiTutorPanel() {
                               </span>
                             )}
                             {item.hasError && (
-                              <span title="本轮响应出错">
+                              <span title={isEn ? 'Error on this turn' : '本轮响应出错'}>
                                 <AlertCircle
                                   className="h-3 w-3 text-sem-core"
                                   strokeWidth={1.75}
@@ -3411,10 +3809,10 @@ export function AiTutorPanel() {
                           </div>
                         </div>
                         <div className="truncate text-xs font-medium text-foreground">
-                          {item.questionPreview || '（空提问）'}
+                          {item.questionPreview || (isEn ? '(Empty question)' : '（空提问）')}
                         </div>
                         <div className="truncate text-[11px] text-muted-foreground">
-                          {item.answerPreview || '（尚无回答）'}
+                          {item.answerPreview || (isEn ? '(No answer yet)' : '（尚无回答）')}
                         </div>
                       </button>
                     </React.Fragment>
@@ -3442,7 +3840,9 @@ export function AiTutorPanel() {
                 autoFocus
                 value={modelSwitcherSearch}
                 onChange={(e) => setModelSwitcherSearch(e.target.value)}
-                placeholder="搜索配置档或已发现的模型…"
+                placeholder={
+                  isEn ? 'Search profiles or models...' : '搜索配置档或已发现的模型…'
+                }
                 className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 pl-7 pr-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
               />
             </div>
@@ -3450,7 +3850,7 @@ export function AiTutorPanel() {
             <div className="max-h-60 overflow-y-auto sk-scroll-pane space-y-2">
               {quickModelGroups.length === 0 ? (
                 <div className="py-4 text-center text-[11px] text-muted-foreground">
-                  未找到匹配的模型
+                  {isEn ? 'No matching models found' : '未找到匹配的模型'}
                 </div>
               ) : (
                 quickModelGroups.map(({ profile, models }) => {
@@ -3515,7 +3915,9 @@ export function AiTutorPanel() {
 
             <div className="flex items-center justify-between border-t border-border/70 pt-1.5">
               <span className="text-[10.5px] text-muted-foreground">
-                可在 API 配置中拉取更多在线模型
+                {isEn
+                  ? 'Fetch more models in API settings'
+                  : '可在 API 配置中拉取更多在线模型'}
               </span>
               <button
                 type="button"
@@ -3525,7 +3927,7 @@ export function AiTutorPanel() {
                 }}
                 className="text-[11px] font-medium text-foreground hover:underline cursor-pointer"
               >
-                管理模型与密钥
+                {isEn ? 'Manage Models & Keys' : '管理模型与密钥'}
               </button>
             </div>
           </div>
@@ -3549,7 +3951,7 @@ export function AiTutorPanel() {
                   data-testid="ai-thread-search-input"
                   value={threadSearch}
                   onChange={(e) => setThreadSearch(e.target.value)}
-                  placeholder="搜索本课对话…"
+                  placeholder={isEn ? 'Search chats in this course...' : '搜索本课对话…'}
                   className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 pl-7 pr-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                 />
               </div>
@@ -3562,23 +3964,29 @@ export function AiTutorPanel() {
                 className="h-7 shrink-0 px-2 text-[11px]"
               >
                 <Plus className="h-3 w-3" strokeWidth={1.75} />
-                新对话
+                {t('ai.newChat')}
               </Button>
             </div>
 
             <div className="max-h-60 overflow-y-auto sk-scroll-pane space-y-1">
               {filteredThreads.length === 0 ? (
                 <div className="py-5 text-center text-[11px] text-muted-foreground">
-                  {workspace.threads.length === 0 ? '本课程暂无历史对话' : '未找到匹配的对话'}
+                  {workspace.threads.length === 0
+                    ? isEn
+                      ? 'No saved chats in this course'
+                      : '本课程暂无历史对话'
+                    : isEn
+                      ? 'No matching chats'
+                      : '未找到匹配的对话'}
                 </div>
               ) : (
-                filteredThreads.map((t) => {
-                  const isActive = t.id === workspace.activeThreadId;
-                  const isRenaming = renamingThreadId === t.id;
+                filteredThreads.map((thread) => {
+                  const isActive = thread.id === workspace.activeThreadId;
+                  const isRenaming = renamingThreadId === thread.id;
                   return (
                     <div
-                      key={t.id}
-                      data-testid={`ai-thread-item-${t.id}`}
+                      key={thread.id}
+                      data-testid={`ai-thread-item-${thread.id}`}
                       className={cn(
                         'group flex items-center gap-1 rounded-lg border px-2 py-1.5 transition-colors',
                         isActive
@@ -3592,7 +4000,7 @@ export function AiTutorPanel() {
                           onSubmit={(e) => {
                             e.preventDefault();
                             if (renameDraft.trim()) {
-                              void workspace.renameThread(t.id, renameDraft.trim());
+                              void workspace.renameThread(thread.id, renameDraft.trim());
                             }
                             setRenamingThreadId(null);
                           }}
@@ -3613,7 +4021,7 @@ export function AiTutorPanel() {
                           />
                           <button
                             type="submit"
-                            aria-label="保存对话名称"
+                            aria-label={isEn ? 'Save chat title' : '保存对话名称'}
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border bg-surface text-foreground hover:bg-surface-subtle cursor-pointer"
                           >
                             <Check className="h-3 w-3" strokeWidth={1.75} />
@@ -3623,11 +4031,11 @@ export function AiTutorPanel() {
                         <>
                           <button
                             type="button"
-                            onClick={() => handleSwitchThread(t.id)}
+                            onClick={() => handleSwitchThread(thread.id)}
                             className="min-w-0 flex-1 text-left cursor-pointer"
                           >
                             <div className="flex items-center gap-1">
-                              {t.pinned && (
+                              {thread.pinned && (
                                 <Pin
                                   className="h-2.5 w-2.5 shrink-0 text-muted-foreground"
                                   strokeWidth={1.75}
@@ -3641,28 +4049,48 @@ export function AiTutorPanel() {
                                     : 'font-medium text-foreground/85',
                                 )}
                               >
-                                {t.title}
+                                {thread.title}
                               </span>
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground tabular-nums">
-                              <span>{t.messages.length} 条消息</span>
+                              <span>
+                                {isEn
+                                  ? `${thread.messages.length} msgs`
+                                  : `${thread.messages.length} 条消息`}
+                              </span>
                               <span>·</span>
-                              <span>{formatRelativeTime(t.updatedAt)}</span>
+                              <span>{formatRelativeTime(thread.updatedAt, locale)}</span>
                             </div>
                           </button>
 
                           <div className="flex shrink-0 items-center gap-0.5">
                             <button
                               type="button"
-                              onClick={() => void workspace.togglePinThread(t.id)}
-                              title={t.pinned ? '取消置顶' : '置顶对话'}
-                              aria-label={t.pinned ? '取消置顶' : '置顶对话'}
+                              onClick={() => void workspace.togglePinThread(thread.id)}
+                              title={
+                                thread.pinned
+                                  ? isEn
+                                    ? 'Unpin chat'
+                                    : '取消置顶'
+                                  : isEn
+                                    ? 'Pin chat'
+                                    : '置顶对话'
+                              }
+                              aria-label={
+                                thread.pinned
+                                  ? isEn
+                                    ? 'Unpin chat'
+                                    : '取消置顶'
+                                  : isEn
+                                    ? 'Pin chat'
+                                    : '置顶对话'
+                              }
                               className={cn(
                                 'inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer',
-                                t.pinned && 'text-foreground',
+                                thread.pinned && 'text-foreground',
                               )}
                             >
-                              {t.pinned ? (
+                              {thread.pinned ? (
                                 <PinOff className="h-3 w-3" strokeWidth={1.75} />
                               ) : (
                                 <Pin className="h-3 w-3" strokeWidth={1.75} />
@@ -3671,11 +4099,11 @@ export function AiTutorPanel() {
                             <button
                               type="button"
                               onClick={() => {
-                                setRenamingThreadId(t.id);
-                                setRenameDraft(t.title);
+                                setRenamingThreadId(thread.id);
+                                setRenameDraft(thread.title);
                               }}
-                              title="重命名对话"
-                              aria-label="重命名对话"
+                              title={isEn ? 'Rename chat' : '重命名对话'}
+                              aria-label={isEn ? 'Rename chat' : '重命名对话'}
                               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                             >
                               <Edit3 className="h-3 w-3" strokeWidth={1.75} />
@@ -3683,13 +4111,13 @@ export function AiTutorPanel() {
                             <button
                               type="button"
                               onClick={() => {
-                                if (activeStreamRef.current?.threadId === t.id) {
+                                if (activeStreamRef.current?.threadId === thread.id) {
                                   abortAndPersistActiveStream();
                                 }
-                                void workspace.deleteThread(t.id);
+                                void workspace.deleteThread(thread.id);
                               }}
-                              title="删除对话"
-                              aria-label="删除对话"
+                              title={isEn ? 'Delete chat' : '删除对话'}
+                              aria-label={isEn ? 'Delete chat' : '删除对话'}
                               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
                             >
                               <Trash2 className="h-3 w-3" strokeWidth={1.75} />
@@ -3706,7 +4134,13 @@ export function AiTutorPanel() {
             {workspace.threads.length > 0 && (
               <div className="flex items-center justify-between border-t border-border/70 pt-1.5 text-[10.5px] text-muted-foreground">
                 <span>
-                  {workspace.isThreadPersistenceEnabled ? '已自动保存到本机' : '仅当前会话内存'}
+                  {workspace.isThreadPersistenceEnabled
+                    ? isEn
+                      ? 'Auto-saved locally'
+                      : '已自动保存到本机'
+                    : isEn
+                      ? 'Session memory only'
+                      : '仅当前会话内存'}
                 </span>
                 <button
                   type="button"
@@ -3715,7 +4149,7 @@ export function AiTutorPanel() {
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/50 hover:text-sem-core cursor-pointer"
                 >
                   <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                  清空本课
+                  {isEn ? 'Clear Course' : '清空本课'}
                 </button>
               </div>
             )}
@@ -3754,7 +4188,11 @@ export function AiTutorPanel() {
                 }
               }
             }}
-            placeholder="搜索本会话提问、回答或思考链..."
+            placeholder={
+              isEn
+                ? 'Search questions, answers, or reasoning...'
+                : '搜索本会话提问、回答或思考链...'
+            }
             className="h-7 min-w-0 flex-1 rounded-md border border-border bg-surface-subtle/50 px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
           />
           <span
@@ -3764,7 +4202,9 @@ export function AiTutorPanel() {
             {inThreadSearchQuery.trim()
               ? searchMatches.length > 0
                 ? `${safeActiveMatchIdx + 1} / ${searchMatches.length}`
-                : '无匹配'
+                : isEn
+                  ? 'No matches'
+                  : '无匹配'
               : ''}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
@@ -3773,8 +4213,8 @@ export function AiTutorPanel() {
               data-testid="ai-inthread-search-prev"
               disabled={searchMatches.length === 0}
               onClick={goPrevSearchMatch}
-              title="上一处匹配（Shift+Enter）"
-              aria-label="上一处匹配"
+              title={isEn ? 'Previous match (Shift+Enter)' : '上一处匹配（Shift+Enter）'}
+              aria-label={isEn ? 'Previous match' : '上一处匹配'}
               className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
             >
               <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -3784,8 +4224,8 @@ export function AiTutorPanel() {
               data-testid="ai-inthread-search-next"
               disabled={searchMatches.length === 0}
               onClick={goNextSearchMatch}
-              title="下一处匹配（Enter）"
-              aria-label="下一处匹配"
+              title={isEn ? 'Next match (Enter)' : '下一处匹配（Enter）'}
+              aria-label={isEn ? 'Next match' : '下一处匹配'}
               className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
             >
               <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -3793,8 +4233,8 @@ export function AiTutorPanel() {
             <button
               type="button"
               onClick={closeInThreadSearch}
-              title="关闭搜索（Esc）"
-              aria-label="关闭会话内搜索"
+              title={isEn ? 'Close search (Esc)' : '关闭搜索（Esc）'}
+              aria-label={isEn ? 'Close in-thread search' : '关闭会话内搜索'}
               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -3812,7 +4252,9 @@ export function AiTutorPanel() {
           <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground">
             <ShieldCheck className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />
             <span className="truncate">
-              当前为公用机「仅本会话」模式，对话默认不写入本机存储
+              {isEn
+                ? 'Session-only privacy mode: chats are not persisted locally by default'
+                : '当前为公用机「仅本会话」模式，对话默认不写入本机存储'}
             </span>
           </span>
           <label className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground cursor-pointer whitespace-nowrap">
@@ -3823,7 +4265,7 @@ export function AiTutorPanel() {
               onChange={(e) => workspace.setPersistSessionThreads(e.target.checked)}
               className="h-3 w-3 accent-primary cursor-pointer"
             />
-            <span>允许保存对话到本机</span>
+            <span>{isEn ? 'Allow local chat save' : '允许保存对话到本机'}</span>
           </label>
         </div>
       )}
@@ -3837,7 +4279,7 @@ export function AiTutorPanel() {
         <div className="flex flex-wrap items-center gap-1">
           <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-muted-foreground whitespace-nowrap">
             <Link2 className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>跨章串联</span>
+            <span>{t('ai.crossChapterPin')}</span>
             {activeThreadPinnedIds.length > 0 && (
               <span className="font-mono text-[10px] tabular-nums text-foreground">
                 ({activeThreadPinnedIds.length})
@@ -3849,6 +4291,7 @@ export function AiTutorPanel() {
             const rec = activeCourse.concepts[cid];
             if (!rec) return null;
             const modOrder = moduleOrderMap.get(rec.concept.moduleId);
+            const displayName = getConceptDisplayTitle(cid);
             return (
               <span
                 key={cid}
@@ -3859,7 +4302,11 @@ export function AiTutorPanel() {
                 <button
                   type="button"
                   onClick={() => openConceptDrawer(cid)}
-                  title={`点击在「原知识溯源」预览：${rec.concept.titleEn}`}
+                  title={
+                    isEn
+                      ? `Preview in Source Context: ${rec.concept.titleEn}`
+                      : `点击在「原知识溯源」预览：${rec.concept.titleEn}`
+                  }
                   className="inline-flex min-w-0 items-center gap-1 truncate font-medium hover:underline cursor-pointer"
                 >
                   {modOrder !== undefined && (
@@ -3867,14 +4314,14 @@ export function AiTutorPanel() {
                       M{modOrder}
                     </span>
                   )}
-                  <span className="truncate">{rec.concept.titleZh}</span>
+                  <span className="truncate">{displayName}</span>
                 </button>
                 <button
                   type="button"
                   data-testid={`ai-unpin-concept-${cid}`}
                   onClick={() => void handleUnpinConceptFromActiveThread(cid)}
-                  aria-label={`移出跨章串联：${rec.concept.titleZh}`}
-                  title="移出当前会话串联"
+                  aria-label={isEn ? `Unpin concept: ${displayName}` : `移出跨章串联：${displayName}`}
+                  title={isEn ? 'Remove from pinned context' : '移出当前会话串联'}
                   className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-sem-core cursor-pointer"
                 >
                   <X className="h-2.5 w-2.5" strokeWidth={1.75} />
@@ -3901,7 +4348,7 @@ export function AiTutorPanel() {
             )}
           >
             <Plus className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-            <span>串联跨章知识点</span>
+            <span>{isEn ? 'Pin Concept' : '串联跨章知识点'}</span>
           </button>
         </div>
 
@@ -3913,12 +4360,14 @@ export function AiTutorPanel() {
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold text-foreground">
-                选择跨章节知识点加入本会话上下文
+                {isEn
+                  ? 'Pin cross-chapter concepts into this chat'
+                  : '选择跨章节知识点加入本会话上下文'}
               </span>
               <button
                 type="button"
                 onClick={() => setPinPopoverOpen(false)}
-                aria-label="关闭跨章知识点选择"
+                aria-label={isEn ? 'Close concept picker' : '关闭跨章知识点选择'}
                 className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
               >
                 <X className="h-3 w-3" strokeWidth={1.75} />
@@ -3935,14 +4384,18 @@ export function AiTutorPanel() {
                 data-testid="ai-pin-concept-search"
                 value={pinSearch}
                 onChange={(e) => setPinSearch(e.target.value)}
-                placeholder="按中英文标题或章节搜索全部知识点…"
+                placeholder={
+                  isEn
+                    ? 'Search concepts by title or module...'
+                    : '按中英文标题或章节搜索全部知识点…'
+                }
                 className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 pl-7 pr-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
               />
             </div>
             <div className="max-h-56 overflow-y-auto sk-scroll-pane space-y-1">
               {filteredPinConcepts.length === 0 ? (
                 <div className="py-4 text-center text-[11px] text-muted-foreground">
-                  未匹配到课程知识点
+                  {isEn ? 'No matching concepts' : '未匹配到课程知识点'}
                 </div>
               ) : (
                 filteredPinConcepts.map((item) => {
@@ -3965,22 +4418,26 @@ export function AiTutorPanel() {
                           <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] text-muted-foreground">
                             M{item.moduleOrder}
                           </span>
-                          <span className="truncate font-medium">{item.titleZh}</span>
+                          <span className="truncate font-medium">
+                            {isEn ? item.titleEn || item.titleZh : item.titleZh}
+                          </span>
                         </span>
                         <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
-                          {item.titleEn} · {item.moduleTitleZh}
+                          {isEn
+                            ? `${item.titleZh} · ${item.moduleTitleZh}`
+                            : `${item.titleEn} · ${item.moduleTitleZh}`}
                         </span>
                       </span>
                       <span className="shrink-0 text-[10.5px] font-medium">
                         {isPinned ? (
                           <span className="inline-flex items-center gap-0.5 text-foreground">
                             <Check className="h-3 w-3 text-sem-ok" strokeWidth={1.75} />
-                            已串联
+                            {isEn ? 'Pinned' : '已串联'}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-0.5 text-muted-foreground">
                             <Plus className="h-3 w-3" strokeWidth={1.75} />
-                            加入
+                            {isEn ? 'Pin' : '加入'}
                           </span>
                         )}
                       </span>
@@ -3992,170 +4449,6 @@ export function AiTutorPanel() {
           </div>
         )}
       </div>
-
-      {/* Focused Context Card */}
-      {aiContextSeed && (
-        <div
-          data-testid="ai-focused-context"
-          className="shrink-0 border-b border-border bg-surface-subtle/45 px-3 py-2 space-y-1.5"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {aiContextSeed.selectedText ? (
-                  <Badge variant="default" className="text-[10.5px]">
-                    <Quote className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    划词语境
-                  </Badge>
-                ) : isWrongDrillSeed ? (
-                  <Badge variant="core" className="text-[10.5px]">
-                    <FileQuestion className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    错题变式补题 ({aiContextSeed.wrongItemIds?.length})
-                  </Badge>
-                ) : isMultiConceptSeed ? (
-                  <Badge variant="default" className="text-[10.5px]">
-                    <Layers className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    筛选专题 ({aiContextSeed.conceptIds?.length} 项)
-                  </Badge>
-                ) : aiContextSeed.questionId ? (
-                  <Badge variant="default" className="text-[10.5px]">
-                    <FileQuestion className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    当前题目
-                  </Badge>
-                ) : (
-                  <Badge variant="default" className="text-[10.5px]">
-                    <BookOpen className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    锁定知识点
-                  </Badge>
-                )}
-                <span className="truncate text-xs font-semibold text-foreground">
-                  {aiContextSeed.sourceLabel ||
-                    seedConceptRec?.concept.titleZh ||
-                    aiContextSeed.questionId?.toUpperCase() ||
-                    activeCourse.meta.title.zh}
-                </span>
-              </div>
-
-              {aiContextSeed.selectedText && (
-                <p className="line-clamp-2 rounded border-l-2 border-border-strong bg-surface px-2 py-1 text-[11.5px] leading-snug text-muted-foreground">
-                  “{aiContextSeed.selectedText}”
-                </p>
-              )}
-
-              {isMultiConceptSeed && aiContextSeed.conceptIds && (
-                <div className="flex flex-wrap items-center gap-1">
-                  {aiContextSeed.conceptIds.slice(0, 4).map((cid) => (
-                    <span
-                      key={cid}
-                      className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-foreground/85 truncate max-w-[9rem]"
-                    >
-                      {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
-                    </span>
-                  ))}
-                  {aiContextSeed.conceptIds.length > 4 && (
-                    <span className="text-[10px] text-muted-foreground">
-                      +{aiContextSeed.conceptIds.length - 4} 项
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {isWrongDrillSeed && aiContextSeed.wrongItemIds && (
-                <div className="flex flex-wrap items-center gap-1">
-                  {aiContextSeed.wrongItemIds.slice(0, 5).map((wid) => {
-                    const shortLabel = wid.split(':').slice(-1)[0]?.toUpperCase() || wid;
-                    return (
-                      <span
-                        key={wid}
-                        className="rounded border border-sem-core/25 bg-surface px-1.5 py-0.5 font-mono text-[10px] text-sem-core"
-                      >
-                        {shortLabel}
-                      </span>
-                    );
-                  })}
-                  {aiContextSeed.wrongItemIds.length > 5 && (
-                    <span className="text-[10px] text-muted-foreground">
-                      +{aiContextSeed.wrongItemIds.length - 5} 道
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={clearAiContextSeed}
-              title="清除当前锁定语境"
-              aria-label="清除当前锁定语境"
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </button>
-          </div>
-
-          {hasCrossConceptConflict && aiContextSeed.conceptId && (
-            <div
-              data-testid="ai-cross-concept-conflict-bar"
-              className="rounded-lg border border-sem-warn/35 bg-sem-warn-soft/35 px-2.5 py-1.5 space-y-1.5"
-            >
-              <div className="text-[10.5px] leading-snug text-foreground/90">
-                当前会话已有对话记录，可选择将「
-                <span className="font-semibold">
-                  {seedConceptRec?.concept.titleZh ?? aiContextSeed.conceptId}
-                </span>
-                」跨章串联进本对话，或新开独立会话避免串台：
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  data-testid="ai-seed-pin-current-btn"
-                  disabled={isStreaming}
-                  onClick={() => void handlePinConceptToActiveThread(aiContextSeed.conceptId!)}
-                  className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-surface px-2.5 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  <Link2 className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>加入当前对话跨章串联</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="ai-seed-new-thread-btn"
-                  disabled={isStreaming}
-                  onClick={() => {
-                    const cid = aiContextSeed.conceptId!;
-                    const title = seedConceptRec?.concept.titleZh ?? cid;
-                    void handleNewThread({
-                      title,
-                      anchorConceptId: cid,
-                      pinnedConceptIds: [cid],
-                    }).then(() => showToast(`已为「${title}」开启独立会话`));
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  <Plus className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>新开独立会话</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-1">
-            {activeQuickChips.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                disabled={isStreaming}
-                onClick={() => {
-                  setActivePromptModeId(chip.promptModeId);
-                  void sendQuestion(chip.prompt, { overrideModeId: chip.promptModeId });
-                }}
-                className="rounded-full border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Scrollable Message Stream + Floating Long-Thread Quick-Jump Pill */}
       <div className="relative flex flex-1 min-h-0 flex-col">
@@ -4190,24 +4483,37 @@ export function AiTutorPanel() {
               </span>
               <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-semibold text-foreground">
-                  启用零后端课程 AI 助教
+                  {isEn ? 'Enable Zero-Backend AI Course Tutor' : '启用零后端课程 AI 助教'}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  填入你自己的 API Key 或连接本地 Ollama，即可基于《{activeCourse.meta.title.zh}》全部讲义、术语表与个人学习记忆进行多会话答疑。
+                  {isEn
+                    ? `Add your own API key or connect a local Ollama server for multi-thread tutoring grounded in "${pickText(activeCourse.meta.title)}" notes, glossary, and personal memories.`
+                    : `填入你自己的 API Key 或连接本地 Ollama，即可基于《${activeCourse.meta.title.zh}》全部讲义、术语表与个人学习记忆进行多会话答疑。`}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              {[
-                'OpenAI',
-                'DeepSeek',
-                'OpenRouter',
-                '硅基流动',
-                '本地 Ollama',
-                'Gemini',
-                'Anthropic',
-              ].map((name) => (
+              {(isEn
+                ? [
+                    'OpenAI',
+                    'DeepSeek',
+                    'OpenRouter',
+                    'SiliconFlow',
+                    'Local Ollama',
+                    'Gemini',
+                    'Anthropic',
+                  ]
+                : [
+                    'OpenAI',
+                    'DeepSeek',
+                    'OpenRouter',
+                    '硅基流动',
+                    '本地 Ollama',
+                    'Gemini',
+                    'Anthropic',
+                  ]
+              ).map((name) => (
                 <span
                   key={name}
                   className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground"
@@ -4220,7 +4526,9 @@ export function AiTutorPanel() {
             <div className="flex items-start gap-1.5 rounded-lg border border-sem-ok/25 bg-sem-ok-soft/45 px-2.5 py-2 text-[11px] text-foreground/90">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sem-ok" strokeWidth={1.75} />
               <span>
-                隐私隔离保证：API Key 仅保存在本机浏览器存储中，绝不写入 IndexedDB，也不会随学习进度 JSON 导出。
+                {isEn
+                  ? 'Privacy guarantee: API keys stay strictly in browser storage, never enter IndexedDB, and are stripped from exported JSON backups.'
+                  : '隐私隔离保证：API Key 仅保存在本机浏览器存储中，绝不写入 IndexedDB，也不会随学习进度 JSON 导出。'}
               </span>
             </div>
 
@@ -4234,7 +4542,7 @@ export function AiTutorPanel() {
               className="w-full"
             >
               <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
-              配置 AI API
+              {isEn ? 'Configure AI API' : '配置 AI API'}
             </Button>
           </div>
         )}
@@ -4244,27 +4552,41 @@ export function AiTutorPanel() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                 <Sparkles className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                <span>多会话课程 AI 助教</span>
+                <span>{isEn ? 'Multi-Thread Course AI Tutor' : '多会话课程 AI 助教'}</span>
               </div>
               <Badge variant="default" className="text-[10px]">
-                当前：{activePromptMode.label}
+                {isEn
+                  ? `Mode: ${getModeLabel(activePromptMode)}`
+                  : `当前：${getModeLabel(activePromptMode)}`}
               </Badge>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              对话自动按课程归档保存；可在左侧<strong>划选段落或公式</strong>一键提问，或在下方切换 7 种教学模式与个人记忆库。
+              {isEn ? (
+                <>
+                  Chats save automatically per course. Highlight any{' '}
+                  <strong>paragraph or formula</strong> on the left to ask directly, or switch
+                  teaching modes and personal memories below.
+                </>
+              ) : (
+                <>
+                  对话自动按课程归档保存；可在左侧<strong>划选段落或公式</strong>一键提问，或在下方切换 7 种教学模式与个人记忆库。
+                </>
+              )}
             </p>
             <div className="flex flex-wrap gap-1.5">
               {DEFAULT_QUICK_CHIPS.map((chip) => (
                 <button
-                  key={chip.label}
+                  key={chip.key}
                   type="button"
                   onClick={() => {
                     setActivePromptModeId(chip.promptModeId);
-                    void sendQuestion(chip.prompt, { overrideModeId: chip.promptModeId });
+                    void sendQuestion(isEn ? chip.promptEn : chip.promptZh, {
+                      overrideModeId: chip.promptModeId,
+                    });
                   }}
                   className="rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground/85 hover:bg-surface-subtle transition-colors cursor-pointer"
                 >
-                  {chip.label}
+                  {chip.labelKey ? t(chip.labelKey) : isEn ? chip.labelEn : chip.labelZh}
                 </button>
               ))}
             </div>
@@ -4282,14 +4604,20 @@ export function AiTutorPanel() {
               >
                 <span className="h-px flex-1 border-t border-dashed border-border-strong/80" />
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-[10.5px]">
-                  <span>上下文已清除 — 以上记录仅保留查阅，下方将以全新上下文对话</span>
+                  <span>
+                    {isEn
+                      ? 'Context cleared — messages above remain visible but are excluded below'
+                      : '上下文已清除 — 以上记录仅保留查阅，下方将以全新上下文对话'}
+                  </span>
                   <button
                     type="button"
                     data-testid="ai-remove-context-divider-btn"
                     disabled={isStreaming}
                     onClick={() => void handleDeleteTurn(turn.id)}
-                    title="移除分割线并恢复历史上下文"
-                    aria-label="移除上下文分割线"
+                    title={
+                      isEn ? 'Remove divider and restore prior context' : '移除分割线并恢复历史上下文'
+                    }
+                    aria-label={isEn ? 'Remove context divider' : '移除上下文分割线'}
                     className="inline-flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
                   >
                     <X className="h-2.5 w-2.5" strokeWidth={1.75} />
@@ -4330,10 +4658,18 @@ export function AiTutorPanel() {
                     )}
                     <Minimize2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                     <span className="inline-flex shrink-0 items-center rounded border border-border bg-surface px-1.5 py-0.2 text-[10px] font-medium text-foreground">
-                      {isLlmMode ? 'AI 语义压缩' : '本地降级锚点 · 0 Token'}
+                      {isLlmMode
+                        ? isEn
+                          ? 'AI Semantic Compaction'
+                          : 'AI 语义压缩'
+                        : isEn
+                          ? 'Local Anchor · 0 Tokens'
+                          : '本地降级锚点 · 0 Token'}
                     </span>
                     <span className="truncate text-[11px] text-muted-foreground tabular-nums">
-                      已压缩 {cmp.compactedTurnCount} 轮 · 回收 ~{cmp.savedCharsEstimate} 字
+                      {isEn
+                        ? `${cmp.compactedTurnCount} turns compacted · ~${cmp.savedCharsEstimate} chars saved`
+                        : `已压缩 ${cmp.compactedTurnCount} 轮 · 回收 ~${cmp.savedCharsEstimate} 字`}
                     </span>
                   </button>
 
@@ -4342,11 +4678,15 @@ export function AiTutorPanel() {
                     data-testid="ai-undo-compaction-btn"
                     disabled={isStreaming}
                     onClick={() => void handleUndoCompaction(turn.id)}
-                    title="移除该压缩锚点，重新将上方原文对话纳入活跃上下文"
+                    title={
+                      isEn
+                        ? 'Remove this compaction anchor and restore original turns to active context'
+                        : '移除该压缩锚点，重新将上方原文对话纳入活跃上下文'
+                    }
                     className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-45 cursor-pointer"
                   >
                     <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                    撤销压缩
+                    {isEn ? 'Undo' : '撤销压缩'}
                   </button>
                 </div>
 
@@ -4354,7 +4694,7 @@ export function AiTutorPanel() {
                   <div className="space-y-2 border-t border-border/70 pt-2 text-[11.5px] leading-relaxed">
                     <div>
                       <div className="text-[10.5px] font-semibold text-muted-foreground">
-                        [初始目标]
+                        {isEn ? '[Initial Goal]' : '[初始目标]'}
                       </div>
                       <p className="mt-0.5 text-foreground/90 break-words">
                         {cmp.initialGoal}
@@ -4364,7 +4704,9 @@ export function AiTutorPanel() {
                     {cmp.phaseAnchors.length > 0 && (
                       <div>
                         <div className="text-[10.5px] font-semibold text-muted-foreground">
-                          阶段锚点链 ({cmp.phaseAnchors.length})
+                          {isEn
+                            ? `Phase Anchors (${cmp.phaseAnchors.length})`
+                            : `阶段锚点链 (${cmp.phaseAnchors.length})`}
                         </div>
                         <ul className="mt-0.5 space-y-1 text-foreground/90">
                           {cmp.phaseAnchors.map((pa) => (
@@ -4382,7 +4724,7 @@ export function AiTutorPanel() {
                     {cmp.resolvedTakeaways.length > 0 && (
                       <div>
                         <div className="text-[10.5px] font-semibold text-muted-foreground">
-                          已解决要点
+                          {isEn ? 'Resolved Takeaways' : '已解决要点'}
                         </div>
                         <ul className="mt-0.5 list-disc pl-4 space-y-0.5 text-foreground/90">
                           {cmp.resolvedTakeaways.map((item, i) => (
@@ -4395,7 +4737,7 @@ export function AiTutorPanel() {
                     {cmp.unresolvedBlockers.length > 0 && (
                       <div>
                         <div className="text-[10.5px] font-semibold text-sem-warn">
-                          未攻克卡点
+                          {isEn ? 'Unresolved Blockers' : '未攻克卡点'}
                         </div>
                         <ul className="mt-0.5 list-disc pl-4 space-y-0.5 text-foreground/90">
                           {cmp.unresolvedBlockers.map((item, i) => (
@@ -4408,7 +4750,7 @@ export function AiTutorPanel() {
                     {cmp.conceptPointers.length > 0 && (
                       <div>
                         <div className="text-[10.5px] font-semibold text-muted-foreground">
-                          知识点指针
+                          {isEn ? 'Concept Pointers' : '知识点指针'}
                         </div>
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           {cmp.conceptPointers.map((ptr) => (
@@ -4420,7 +4762,9 @@ export function AiTutorPanel() {
                               className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10.5px] text-foreground hover:border-primary/45 hover:bg-surface-subtle transition-colors cursor-pointer"
                             >
                               <BookOpen className="h-2.5 w-2.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                              <span className="max-w-[10rem] truncate">{ptr.titleZh}</span>
+                              <span className="max-w-[10rem] truncate">
+                                {getConceptDisplayTitle(ptr.conceptId)}
+                              </span>
                               <span className="font-mono text-[9.5px] text-muted-foreground">
                                 {ptr.masteryLabel}
                               </span>
@@ -4447,7 +4791,9 @@ export function AiTutorPanel() {
               <span className="h-px flex-1 border-t border-dashed border-border-strong/85" />
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 tabular-nums">
                 <span>
-                  以下为当前发送给模型的上下文窗口 · 已滑出 {activeHistoryWindow.droppedTurnCount} 轮早期对话
+                  {isEn
+                    ? `Active context window below · ${activeHistoryWindow.droppedTurnCount} earlier turns slid out`
+                    : `以下为当前发送给模型的上下文窗口 · 已滑出 ${activeHistoryWindow.droppedTurnCount} 轮早期对话`}
                 </span>
                 <button
                   type="button"
@@ -4455,7 +4801,7 @@ export function AiTutorPanel() {
                   onClick={() => void handleRunCompaction(profileReady ? 'llm' : 'local')}
                   className="rounded px-1.5 py-0.2 font-medium text-foreground hover:bg-surface-subtle disabled:opacity-45 cursor-pointer"
                 >
-                  压缩归档
+                  {isEn ? 'Compact' : '压缩归档'}
                 </button>
               </span>
               <span className="h-px flex-1 border-t border-dashed border-border-strong/85" />
@@ -4487,7 +4833,11 @@ export function AiTutorPanel() {
                     {turn.quotedExcerpts && turn.quotedExcerpts.length > 0 && (
                       <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
                         <Quote className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        <span>将保留原有的 {turn.quotedExcerpts.length} 段引用片段</span>
+                        <span>
+                          {isEn
+                            ? `Keeps ${turn.quotedExcerpts.length} original quoted excerpts`
+                            : `将保留原有的 ${turn.quotedExcerpts.length} 段引用片段`}
+                        </span>
                       </div>
                     )}
                     <textarea
@@ -4495,7 +4845,7 @@ export function AiTutorPanel() {
                       autoFocus
                       value={editingUserTurnText}
                       onChange={(e) => setEditingUserTurnText(e.target.value)}
-                      className="w-full resize-y rounded-md border border-border bg-surface-subtle/40 px-2.5 py-1.5 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
+                      className="sk-ai-input w-full resize-y rounded-md border border-border bg-surface-subtle/40 px-2.5 py-1.5 leading-relaxed text-foreground focus:border-primary focus:outline-none"
                     />
                     <div className="flex items-center justify-end gap-1.5">
                       <Button
@@ -4505,7 +4855,7 @@ export function AiTutorPanel() {
                         onClick={() => setEditingUserTurnId(null)}
                         className="h-6 px-2 text-[11px]"
                       >
-                        取消
+                        {t('common.cancel')}
                       </Button>
                       <Button
                         type="submit"
@@ -4515,7 +4865,7 @@ export function AiTutorPanel() {
                         className="h-6 px-2.5 text-[11px] border-border-strong"
                       >
                         <Send className="h-3 w-3" strokeWidth={1.75} />
-                        保存并重发
+                        {isEn ? 'Save & Resend' : '保存并重发'}
                       </Button>
                     </div>
                   </form>
@@ -4523,7 +4873,7 @@ export function AiTutorPanel() {
                   <>
                     <div
                       className={cn(
-                        'max-w-[90%] rounded-2xl rounded-tr-sm border border-border bg-surface-subtle px-3 py-2 text-[13px] leading-relaxed text-foreground transition-shadow',
+                        'sk-ai-prose max-w-[90%] rounded-2xl rounded-tr-sm border border-border bg-surface-subtle px-3 py-2 leading-relaxed text-foreground transition-shadow',
                         (isActiveHit || isLocated) &&
                           'ring-2 ring-primary/55 border-primary/50',
                         !isActiveHit &&
@@ -4558,8 +4908,12 @@ export function AiTutorPanel() {
                               onClick={() => locateMessageById(q.sourceMessageId)}
                               title={
                                 q.turnIndex
-                                  ? `点击回溯定位到 Q${q.turnIndex} 的原 AI 回复`
-                                  : '点击回溯定位到原 AI 回复'
+                                  ? isEn
+                                    ? `Jump to original AI reply at Q${q.turnIndex}`
+                                    : `点击回溯定位到 Q${q.turnIndex} 的原 AI 回复`
+                                  : isEn
+                                    ? 'Jump to original AI reply'
+                                    : '点击回溯定位到原 AI 回复'
                               }
                               className="block w-full rounded-r-md border-l-2 border-border-strong bg-surface/85 px-2 py-1 text-left text-[11px] hover:bg-surface transition-colors cursor-pointer"
                             >
@@ -4568,7 +4922,15 @@ export function AiTutorPanel() {
                                   className="h-2.5 w-2.5 shrink-0 text-muted-foreground"
                                   strokeWidth={1.75}
                                 />
-                                <span>{q.turnIndex ? `引自 Q${q.turnIndex}` : '引用片段'}</span>
+                                <span>
+                                  {q.turnIndex
+                                    ? isEn
+                                      ? `Quoted from Q${q.turnIndex}`
+                                      : `引自 Q${q.turnIndex}`
+                                    : isEn
+                                      ? 'Quoted excerpt'
+                                      : '引用片段'}
+                                </span>
                               </span>
                               <span className="mt-0.5 line-clamp-2 block break-words leading-snug text-foreground/90">
                                 {userMatch && inThreadSearchQuery.trim()
@@ -4597,7 +4959,7 @@ export function AiTutorPanel() {
                           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                         >
                           <Edit3 className="h-3 w-3" strokeWidth={1.75} />
-                          编辑重发
+                          {isEn ? 'Edit & Resend' : '编辑重发'}
                         </button>
                         <button
                           type="button"
@@ -4606,7 +4968,7 @@ export function AiTutorPanel() {
                           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-sem-core-soft/50 hover:text-sem-core cursor-pointer"
                         >
                           <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                          删除
+                          {t('common.delete')}
                         </button>
                       </div>
                     )}
@@ -4624,7 +4986,7 @@ export function AiTutorPanel() {
           const isInlineAnnotationOpen = inlineAnnotationDraft?.messageId === turn.id;
           const isSwitchModelOpen = switchModelTurnId === turn.id;
           const isTelemetryOpen = openTelemetryId === turn.id;
-          const compactTelemetryText = formatCompactTelemetry(turn.telemetry);
+          const compactTelemetryText = formatCompactTelemetry(turn.telemetry, locale);
           const prevUserMsgForTurn = findPrevUserMessage(turn.id);
           const assistantMatch = searchMatchByMsgId.get(turn.id);
           const isActiveHit = activeSearchMatch?.messageId === turn.id;
@@ -4674,7 +5036,7 @@ export function AiTutorPanel() {
                 !isActiveHit && !isLocated && assistantMatch && 'border-primary/35',
               )}
             >
-              {/* Non-Intrusive Search Match Excerpt Strip (Never Disrupts Markdown/KaTeX) */}
+              {/* Non-Intrusive Search Match Excerpt Strip */}
               {assistantMatch && inThreadSearchQuery.trim() && (
                 <div
                   data-testid="ai-search-match-excerpt"
@@ -4683,13 +5045,17 @@ export function AiTutorPanel() {
                   <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-muted-foreground">
                     <span className="inline-flex items-center gap-1 font-medium text-foreground">
                       <Search className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                      <span>命中摘录</span>
+                      <span>{isEn ? 'Match Excerpt' : '命中摘录'}</span>
                       <span className="font-normal text-muted-foreground">
-                        （{assistantMatch.matchedIn.map(formatSearchMatchFieldLabel).join(' / ')}）
+                        {isEn
+                          ? `(${assistantMatch.matchedIn.map((f) => formatSearchMatchFieldLabel(f, locale)).join(' / ')})`
+                          : `（${assistantMatch.matchedIn.map((f) => formatSearchMatchFieldLabel(f, locale)).join(' / ')}）`}
                       </span>
                     </span>
                     <span className="font-mono text-[10px] tabular-nums">
-                      {assistantMatch.matchCount} 处
+                      {isEn
+                        ? `${assistantMatch.matchCount} ${assistantMatch.matchCount === 1 ? 'hit' : 'hits'}`
+                        : `${assistantMatch.matchCount} 处`}
                     </span>
                   </div>
                   <p className="text-[11.5px] leading-snug text-foreground/90 break-words">
@@ -4723,7 +5089,7 @@ export function AiTutorPanel() {
                   className="flex flex-wrap items-center gap-1 border-b border-border/60 pb-2"
                 >
                   <span className="text-[10.5px] font-medium text-muted-foreground whitespace-nowrap">
-                    参考笔记:
+                    {isEn ? 'Sources:' : '参考笔记:'}
                   </span>
                   {turn.citedConcepts.map((c) => (
                     <button
@@ -4732,11 +5098,17 @@ export function AiTutorPanel() {
                       data-testid="ai-citation-pill"
                       data-concept-id={c.conceptId}
                       onClick={() => openConceptDrawer(c.conceptId)}
-                      title={`点击在「原知识溯源」页签预览：${c.titleEn}`}
+                      title={
+                        isEn
+                          ? `Preview in Source Context: ${c.titleEn}`
+                          : `点击在「原知识溯源」页签预览：${c.titleEn}`
+                      }
                       className="inline-flex max-w-[13rem] items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
                     >
                       <BookOpen className="h-2.5 w-2.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                      <span className="truncate">{c.titleZh}</span>
+                      <span className="truncate">
+                        {isEn ? c.titleEn || c.titleZh : c.titleZh}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -4751,20 +5123,28 @@ export function AiTutorPanel() {
                   <summary className="flex cursor-pointer items-center justify-between gap-1.5 font-medium text-muted-foreground hover:text-foreground select-none">
                     <span className="inline-flex min-w-0 items-center gap-1">
                       <Info className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                      <span className="shrink-0">检索详情</span>
+                      <span className="shrink-0">{isEn ? 'Retrieval Details' : '检索详情'}</span>
                       <span className="truncate font-normal text-[10.5px] text-muted-foreground/90">
-                        · 记忆 {injectedMemCount} · 笔记 {turn.citedConcepts?.length ?? 0}
+                        {isEn
+                          ? `· Memories ${injectedMemCount} · Notes ${turn.citedConcepts?.length ?? 0}`
+                          : `· 记忆 ${injectedMemCount} · 笔记 ${turn.citedConcepts?.length ?? 0}`}
                         {inspectorDetail && inspectorDetail.pinnedConceptCount > 0
-                          ? ` · 跨章串联 ${inspectorDetail.pinnedConceptCount}`
+                          ? isEn
+                            ? ` · Pinned ${inspectorDetail.pinnedConceptCount}`
+                            : ` · 跨章串联 ${inspectorDetail.pinnedConceptCount}`
                           : ''}
                         {inspectorDetail &&
                         (inspectorDetail.topologyAncestors.length > 0 ||
                           inspectorDetail.topologyDescendants.length > 0 ||
                           inspectorDetail.topologySiblings.length > 0)
-                          ? ` · 拓扑 ${inspectorDetail.topologyAncestors.length}/${inspectorDetail.topologyDescendants.length}/${inspectorDetail.topologySiblings.length}`
+                          ? isEn
+                            ? ` · Graph ${inspectorDetail.topologyAncestors.length}/${inspectorDetail.topologyDescendants.length}/${inspectorDetail.topologySiblings.length}`
+                            : ` · 拓扑 ${inspectorDetail.topologyAncestors.length}/${inspectorDetail.topologyDescendants.length}/${inspectorDetail.topologySiblings.length}`
                           : ''}
                         {inspectorDetail && inspectorDetail.skippedDeliveredCount > 0
-                          ? ` · 缓存省略 ${inspectorDetail.skippedDeliveredCount}`
+                          ? isEn
+                            ? ` · Deduped ${inspectorDetail.skippedDeliveredCount}`
+                            : ` · 缓存省略 ${inspectorDetail.skippedDeliveredCount}`
                           : ''}
                       </span>
                     </span>
@@ -4774,24 +5154,35 @@ export function AiTutorPanel() {
                       <>
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
                           <span>
-                            模式：<strong className="text-foreground">{inspectorDetail.promptModeLabel}</strong>
+                            {isEn ? 'Mode: ' : '模式：'}
+                            <strong className="text-foreground">{inspectorDetail.promptModeLabel}</strong>
                           </span>
                           <span className="tabular-nums">
-                            预算：{inspectorDetail.usedChars}/{inspectorDetail.totalBudget} 字（{inspectorDetail.contextDepth}）
+                            {isEn
+                              ? `Budget: ${inspectorDetail.usedChars}/${inspectorDetail.totalBudget} chars (${inspectorDetail.contextDepth})`
+                              : `预算：${inspectorDetail.usedChars}/${inspectorDetail.totalBudget} 字（${inspectorDetail.contextDepth}）`}
                           </span>
                           <span className="tabular-nums">
-                            双通道命中：词典 {inspectorDetail.channelAHits} / 检索 {inspectorDetail.channelBHits}
+                            {isEn
+                              ? `Channels: Lex ${inspectorDetail.channelAHits} / Search ${inspectorDetail.channelBHits}`
+                              : `双通道命中：词典 ${inspectorDetail.channelAHits} / 检索 ${inspectorDetail.channelBHits}`}
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
                           <span>
-                            注入记忆：置顶 {inspectorDetail.pinnedMemoryCount} + 动态 {inspectorDetail.dynamicMemoryCount} 条
+                            {isEn
+                              ? `Memories: ${inspectorDetail.pinnedMemoryCount} pinned + ${inspectorDetail.dynamicMemoryCount} dynamic`
+                              : `注入记忆：置顶 ${inspectorDetail.pinnedMemoryCount} + 动态 ${inspectorDetail.dynamicMemoryCount} 条`}
                           </span>
                           <span>
-                            拉取材料：对比矩阵 {inspectorDetail.comparisonsCount} · 例题 {inspectorDetail.examplesCount}
+                            {isEn
+                              ? `Blocks: ${inspectorDetail.comparisonsCount} comparisons · ${inspectorDetail.examplesCount} examples`
+                              : `拉取材料：对比矩阵 ${inspectorDetail.comparisonsCount} · 例题 ${inspectorDetail.examplesCount}`}
                           </span>
                           <span>
-                            窗口已缓存跳过：{inspectorDetail.skippedDeliveredCount} 个知识点
+                            {isEn
+                              ? `Skipped cached concepts: ${inspectorDetail.skippedDeliveredCount}`
+                              : `窗口已缓存跳过：${inspectorDetail.skippedDeliveredCount} 个知识点`}
                           </span>
                         </div>
 
@@ -4805,20 +5196,24 @@ export function AiTutorPanel() {
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-medium text-foreground">
                             <span className="inline-flex items-center gap-1">
                               <GitBranch className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                              <span>拓扑 RAG 脉络</span>
+                              <span>{isEn ? 'Topology RAG Graph' : '拓扑 RAG 脉络'}</span>
                             </span>
                             <span
                               data-testid="ai-diag-pinned-count"
                               className="rounded border border-border bg-surface px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground tabular-nums"
                             >
-                              跨章串联：{inspectorDetail.pinnedConceptCount} 项
+                              {isEn
+                                ? `Pinned: ${inspectorDetail.pinnedConceptCount}`
+                                : `跨章串联：${inspectorDetail.pinnedConceptCount} 项`}
                             </span>
                           </div>
 
                           <div className="space-y-1 text-[10.5px]">
                             <div className="flex flex-wrap items-center gap-1">
                               <span className="shrink-0 font-medium text-foreground/85">
-                                演进上游 ({inspectorDetail.topologyAncestors.length})：
+                                {isEn
+                                  ? `Upstream (${inspectorDetail.topologyAncestors.length}):`
+                                  : `演进上游 (${inspectorDetail.topologyAncestors.length})：`}
                               </span>
                               {inspectorDetail.topologyAncestors.length > 0 ? (
                                 inspectorDetail.topologyAncestors.map((cid) => (
@@ -4828,17 +5223,19 @@ export function AiTutorPanel() {
                                     onClick={() => openConceptDrawer(cid)}
                                     className="rounded border border-border bg-surface px-1.5 py-0.2 text-[10px] text-foreground/90 hover:border-border-strong cursor-pointer"
                                   >
-                                    {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
+                                    {getConceptDisplayTitle(cid)}
                                   </button>
                                 ))
                               ) : (
-                                <span className="text-muted-foreground">无</span>
+                                <span className="text-muted-foreground">{isEn ? 'None' : '无'}</span>
                               )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1">
                               <span className="shrink-0 font-medium text-foreground/85">
-                                演进下游 ({inspectorDetail.topologyDescendants.length})：
+                                {isEn
+                                  ? `Downstream (${inspectorDetail.topologyDescendants.length}):`
+                                  : `演进下游 (${inspectorDetail.topologyDescendants.length})：`}
                               </span>
                               {inspectorDetail.topologyDescendants.length > 0 ? (
                                 inspectorDetail.topologyDescendants.map((cid) => (
@@ -4848,17 +5245,19 @@ export function AiTutorPanel() {
                                     onClick={() => openConceptDrawer(cid)}
                                     className="rounded border border-border bg-surface px-1.5 py-0.2 text-[10px] text-foreground/90 hover:border-border-strong cursor-pointer"
                                   >
-                                    {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
+                                    {getConceptDisplayTitle(cid)}
                                   </button>
                                 ))
                               ) : (
-                                <span className="text-muted-foreground">无</span>
+                                <span className="text-muted-foreground">{isEn ? 'None' : '无'}</span>
                               )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1">
                               <span className="shrink-0 font-medium text-foreground/85">
-                                同列/同父易混 ({inspectorDetail.topologySiblings.length})：
+                                {isEn
+                                  ? `Siblings / Confusable (${inspectorDetail.topologySiblings.length}):`
+                                  : `同列/同父易混 (${inspectorDetail.topologySiblings.length})：`}
                               </span>
                               {inspectorDetail.topologySiblings.length > 0 ? (
                                 inspectorDetail.topologySiblings.map((cid) => (
@@ -4868,11 +5267,11 @@ export function AiTutorPanel() {
                                     onClick={() => openConceptDrawer(cid)}
                                     className="rounded border border-sem-warn/35 bg-sem-warn-soft/35 px-1.5 py-0.2 text-[10px] text-foreground hover:border-sem-warn cursor-pointer"
                                   >
-                                    {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
+                                    {getConceptDisplayTitle(cid)}
                                   </button>
                                 ))
                               ) : (
-                                <span className="text-muted-foreground">无</span>
+                                <span className="text-muted-foreground">{isEn ? 'None' : '无'}</span>
                               )}
                             </div>
                           </div>
@@ -4880,11 +5279,15 @@ export function AiTutorPanel() {
 
                         {inspectorDetail.memoryTitles.length > 0 && (
                           <div className="truncate">
-                            记忆明细：{inspectorDetail.memoryTitles.join('、')}
+                            {isEn ? 'Injected memories: ' : '记忆明细：'}
+                            {inspectorDetail.memoryTitles.join(isEn ? ', ' : '、')}
                           </div>
                         )}
                         {inspectorDetail.telemetrySnippets.length > 0 && (
-                          <div>学情遥测：{inspectorDetail.telemetrySnippets.join('；')}</div>
+                          <div>
+                            {isEn ? 'Study telemetry: ' : '学情遥测：'}
+                            {inspectorDetail.telemetrySnippets.join(isEn ? '; ' : '；')}
+                          </div>
                         )}
                       </>
                     ) : (
@@ -4910,7 +5313,7 @@ export function AiTutorPanel() {
                 >
                   <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground select-none">
                     <Brain className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                    <span>深度思考过程</span>
+                    <span>{isEn ? 'Reasoning Process' : '深度思考过程'}</span>
                   </summary>
                   <div className="mt-1.5 border-t border-border/60 pt-1.5 whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted-foreground">
                     {assistantMatch &&
@@ -4922,15 +5325,22 @@ export function AiTutorPanel() {
                 </details>
               )}
 
-              {/* Streamed Answer Markdown + KaTeX */}
+              {/* Streamed Answer Markdown + KaTeX (Dedicated AI Typography Domain) */}
               {turn.content ? (
-                <div data-ai-answer-bubble={turn.id} className="select-text">
-                  <AiMarkdown content={turn.content} />
+                <div data-ai-answer-bubble={turn.id} className="sk-ai-prose select-text">
+                  <AiMarkdown
+                    content={turn.content}
+                    className="sk-ai-prose text-[length:var(--sk-ai-font-size,14px)]"
+                  />
                 </div>
               ) : turn.streaming ? (
                 <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
                   <Sparkles className="h-3.5 w-3.5 animate-pulse text-muted-foreground" strokeWidth={1.75} />
-                  <span>AI 助教正在检索课程笔记并组织回答…</span>
+                  <span>
+                    {isEn
+                      ? 'Searching course notes and drafting answer...'
+                      : 'AI 助教正在检索课程笔记并组织回答…'}
+                  </span>
                 </div>
               ) : null}
 
@@ -4947,7 +5357,7 @@ export function AiTutorPanel() {
                     />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="font-semibold text-foreground">
-                        {turn.errorInfo?.title ?? 'AI 请求失败'}
+                        {turn.errorInfo?.title ?? (isEn ? 'AI Request Failed' : 'AI 请求失败')}
                       </div>
                       <p className="text-[11.5px] leading-relaxed text-muted-foreground break-words">
                         {turn.errorInfo?.detail ?? turn.error}
@@ -4964,7 +5374,7 @@ export function AiTutorPanel() {
                       className="h-6 bg-surface text-[11px]"
                     >
                       <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                      重试
+                      {isEn ? 'Retry' : '重试'}
                     </Button>
                     {(turn.errorInfo?.suggestOpenSettings || !turn.errorInfo) && (
                       <Button
@@ -4976,7 +5386,7 @@ export function AiTutorPanel() {
                         className="h-6 bg-surface text-[11px]"
                       >
                         <Settings className="h-3 w-3" strokeWidth={1.75} />
-                        前往 API 配置
+                        {isEn ? 'Open API Settings' : '前往 API 配置'}
                       </Button>
                     )}
                   </div>
@@ -4996,7 +5406,11 @@ export function AiTutorPanel() {
                           onClick={() =>
                             setOpenTelemetryId((prev) => (prev === turn.id ? null : turn.id))
                           }
-                          title="点击查看本轮完整耗时与 Token 遥测"
+                          title={
+                            isEn
+                              ? 'Inspect full latency and token telemetry for this turn'
+                              : '点击查看本轮完整耗时与 Token 遥测'
+                          }
                           className={cn(
                             'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors cursor-pointer',
                             isTelemetryOpen
@@ -5019,11 +5433,11 @@ export function AiTutorPanel() {
                         data-testid="ai-regenerate-btn"
                         disabled={isStreaming}
                         onClick={() => void handleRegenerateAssistantTurn(idx)}
-                        title="重新生成本轮回复"
+                        title={isEn ? 'Regenerate this reply' : '重新生成本轮回复'}
                         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground disabled:opacity-40 cursor-pointer"
                       >
                         <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                        重新生成
+                        {isEn ? 'Regenerate' : '重新生成'}
                       </button>
 
                       <button
@@ -5033,7 +5447,11 @@ export function AiTutorPanel() {
                         onClick={() =>
                           setSwitchModelTurnId((prev) => (prev === turn.id ? null : turn.id))
                         }
-                        title="切换其他模型重新生成本轮回复"
+                        title={
+                          isEn
+                            ? 'Regenerate this reply with another model'
+                            : '切换其他模型重新生成本轮回复'
+                        }
                         className={cn(
                           'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors disabled:opacity-40 cursor-pointer',
                           isSwitchModelOpen
@@ -5042,7 +5460,7 @@ export function AiTutorPanel() {
                         )}
                       >
                         <ArrowRightLeft className="h-3 w-3" strokeWidth={1.75} />
-                        换模型
+                        {isEn ? 'Model' : '换模型'}
                       </button>
 
                       {turn.content && (
@@ -5059,12 +5477,12 @@ export function AiTutorPanel() {
                           {copiedId === turn.id ? (
                             <>
                               <Check className="h-3 w-3" strokeWidth={1.75} />
-                              已复制
+                              {t('common.copied')}
                             </>
                           ) : (
                             <>
                               <Copy className="h-3 w-3" strokeWidth={1.75} />
-                              复制
+                              {t('common.copy')}
                             </>
                           )}
                         </button>
@@ -5079,7 +5497,11 @@ export function AiTutorPanel() {
                               ? setInlineAnnotationDraft(null)
                               : openInlineAnnotationForm(turn)
                           }
-                          title="将本条 AI 解答以 PDF 式结构化问答批注写回知识点卡片（也支持直接划选上方回复片段）"
+                          title={
+                            isEn
+                              ? 'Save this AI answer as a structured Q&A annotation on a concept card'
+                              : '将本条 AI 解答以 PDF 式结构化问答批注写回知识点卡片（也支持直接划选上方回复片段）'
+                          }
                           className={cn(
                             'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors cursor-pointer',
                             isInlineAnnotationOpen
@@ -5092,12 +5514,12 @@ export function AiTutorPanel() {
                           {annotatedMessageId === turn.id ? (
                             <>
                               <Check className="h-3 w-3" strokeWidth={1.75} />
-                              已批注回笔记
+                              {isEn ? 'Annotated' : '已批注回笔记'}
                             </>
                           ) : (
                             <>
                               <BookmarkPlus className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                              <span>批注回笔记</span>
+                              <span>{isEn ? 'Annotate' : '批注回笔记'}</span>
                             </>
                           )}
                         </button>
@@ -5120,7 +5542,7 @@ export function AiTutorPanel() {
                           )}
                         >
                           <Bookmark className="h-3 w-3" strokeWidth={1.75} />
-                          存为记忆
+                          {isEn ? 'Save Memory' : '存为记忆'}
                         </button>
                       )}
 
@@ -5129,8 +5551,8 @@ export function AiTutorPanel() {
                         data-testid="ai-delete-turn-btn"
                         disabled={isStreaming}
                         onClick={() => void handleDeleteTurn(turn.id)}
-                        title="删除此条回复"
-                        aria-label="删除此条回复"
+                        title={isEn ? 'Delete this reply' : '删除此条回复'}
+                        aria-label={isEn ? 'Delete this reply' : '删除此条回复'}
                         className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/50 hover:text-sem-core disabled:opacity-40 cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" strokeWidth={1.75} />
@@ -5152,7 +5574,9 @@ export function AiTutorPanel() {
                           strokeWidth={1.75}
                         />
                         <span className="truncate">
-                          已批注至「{savedAnnFeedback.conceptTitle}」 · 查看批注
+                          {isEn
+                            ? `Annotated to "${savedAnnFeedback.conceptTitle}" · View`
+                            : `已批注至「${savedAnnFeedback.conceptTitle}」 · 查看批注`}
                         </span>
                         <ArrowUpRight
                           className="h-3 w-3 shrink-0 text-muted-foreground"
@@ -5169,11 +5593,13 @@ export function AiTutorPanel() {
                       className="rounded-lg border border-border bg-surface p-2.5 text-[11px] space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1">
-                        <span className="font-semibold text-foreground">本轮生成遥测</span>
+                        <span className="font-semibold text-foreground">
+                          {isEn ? 'Turn Generation Telemetry' : '本轮生成遥测'}
+                        </span>
                         <button
                           type="button"
                           onClick={() => setOpenTelemetryId(null)}
-                          aria-label="关闭遥测详情"
+                          aria-label={isEn ? 'Close telemetry details' : '关闭遥测详情'}
                           className="rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                         >
                           <X className="h-3 w-3" strokeWidth={1.75} />
@@ -5181,58 +5607,89 @@ export function AiTutorPanel() {
                       </div>
                       <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground tabular-nums">
                         <span className="col-span-2 truncate">
-                          模型：
+                          {isEn ? 'Model: ' : '模型：'}
                           <code className="font-mono text-foreground">
                             {turn.modelName || activeProfile.model}
                           </code>
                           {turn.providerLabel ? ` (${turn.providerLabel})` : ''}
                         </span>
                         {turn.telemetry?.ttftMs != null && (
-                          <span>首字延迟：{formatSec(turn.telemetry.ttftMs)}</span>
+                          <span>
+                            {isEn
+                              ? `TTFT: ${formatSec(turn.telemetry.ttftMs)}`
+                              : `首字延迟：${formatSec(turn.telemetry.ttftMs)}`}
+                          </span>
                         )}
                         {turn.telemetry?.totalMs != null && (
-                          <span>总耗时：{formatSec(turn.telemetry.totalMs)}</span>
+                          <span>
+                            {isEn
+                              ? `Total: ${formatSec(turn.telemetry.totalMs)}`
+                              : `总耗时：${formatSec(turn.telemetry.totalMs)}`}
+                          </span>
                         )}
                         {turn.telemetry?.thinkingMs != null && turn.telemetry.thinkingMs > 0 && (
-                          <span>思考耗时：{formatSec(turn.telemetry.thinkingMs)}</span>
+                          <span>
+                            {isEn
+                              ? `Thinking: ${formatSec(turn.telemetry.thinkingMs)}`
+                              : `思考耗时：${formatSec(turn.telemetry.thinkingMs)}`}
+                          </span>
                         )}
                         {turn.telemetry?.tokensPerSec != null && (
-                          <span>吞吐：{turn.telemetry.tokensPerSec} tok/s</span>
+                          <span>
+                            {isEn
+                              ? `Speed: ${turn.telemetry.tokensPerSec} tok/s`
+                              : `吞吐：${turn.telemetry.tokensPerSec} tok/s`}
+                          </span>
                         )}
                         {turn.telemetry?.streamingTps != null && (
-                          <span>稳态流式：{turn.telemetry.streamingTps} tok/s</span>
+                          <span>
+                            {isEn
+                              ? `Steady stream: ${turn.telemetry.streamingTps} tok/s`
+                              : `稳态流式：${turn.telemetry.streamingTps} tok/s`}
+                          </span>
                         )}
                         {turn.telemetry?.e2eTps != null && (
-                          <span>端到端：{turn.telemetry.e2eTps} tok/s</span>
+                          <span>
+                            {isEn
+                              ? `End-to-end: ${turn.telemetry.e2eTps} tok/s`
+                              : `端到端：${turn.telemetry.e2eTps} tok/s`}
+                          </span>
                         )}
                         {(() => {
                           const turnCache = computeTurnCacheHitRate(turn.telemetry);
                           return turnCache.hitPct !== null ? (
                             <span className="col-span-2 text-sem-ok">
-                              本轮缓存命中：{formatContextUsedPercent(turnCache.hitPct)}（
-                              {formatCompactTokens(turnCache.cachedTokens)} /{' '}
-                              {formatCompactTokens(turnCache.totalInputTokens)}）
+                              {isEn
+                                ? `Turn cache hit: ${formatContextUsedPercent(turnCache.hitPct)} (${formatCompactTokens(turnCache.cachedTokens)} / ${formatCompactTokens(turnCache.totalInputTokens)})`
+                                : `本轮缓存命中：${formatContextUsedPercent(turnCache.hitPct)}（${formatCompactTokens(turnCache.cachedTokens)} / ${formatCompactTokens(turnCache.totalInputTokens)}）`}
                             </span>
                           ) : null;
                         })()}
                         {(turn.telemetry?.promptTokens !== undefined ||
                           turn.telemetry?.completionTokens !== undefined) ? (
                           <span className="col-span-2">
-                            Token 用量（{turn.telemetry?.usageSource === 'estimated' ? '估算' : '实报'}）：输入{' '}
-                            {turn.telemetry?.promptTokens ?? '-'} / 输出{' '}
-                            {turn.telemetry?.completionTokens ?? '-'}
+                            {isEn
+                              ? `Token usage (${turn.telemetry?.usageSource === 'estimated' ? 'est.' : 'actual'}): in ${turn.telemetry?.promptTokens ?? '-'} / out ${turn.telemetry?.completionTokens ?? '-'}`
+                              : `Token 用量（${turn.telemetry?.usageSource === 'estimated' ? '估算' : '实报'}）：输入 ${turn.telemetry?.promptTokens ?? '-'} / 输出 ${turn.telemetry?.completionTokens ?? '-'}`}
                           </span>
                         ) : turn.telemetry?.estimatedOutputTokens !== undefined ? (
                           <span className="col-span-2">
-                            估算输出：{turn.telemetry.estimatedOutputTokens} tokens（
-                            {turn.telemetry.outputChars ?? 0} 字符）
+                            {isEn
+                              ? `Est. output: ${turn.telemetry.estimatedOutputTokens} tokens (${turn.telemetry.outputChars ?? 0} chars)`
+                              : `估算输出：${turn.telemetry.estimatedOutputTokens} tokens（${turn.telemetry.outputChars ?? 0} 字符）`}
                           </span>
                         ) : null}
                         {turn.telemetry?.usedKeyLabel && (
-                          <span>使用密钥：{turn.telemetry.usedKeyLabel}</span>
+                          <span>
+                            {isEn
+                              ? `Key used: ${turn.telemetry.usedKeyLabel}`
+                              : `使用密钥：${turn.telemetry.usedKeyLabel}`}
+                          </span>
                         )}
                         {turn.telemetry?.usedFallback && (
-                          <span className="text-sem-warn">已触发故障降级渠道</span>
+                          <span className="text-sem-warn">
+                            {isEn ? 'Fallback route triggered' : '已触发故障降级渠道'}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -5246,12 +5703,12 @@ export function AiTutorPanel() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-foreground">
-                          选择模型重新生成本轮回复
+                          {isEn ? 'Choose a model to regenerate' : '选择模型重新生成本轮回复'}
                         </span>
                         <button
                           type="button"
                           onClick={() => setSwitchModelTurnId(null)}
-                          aria-label="关闭换模型列表"
+                          aria-label={isEn ? 'Close model picker' : '关闭换模型列表'}
                           className="rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                         >
                           <X className="h-3 w-3" strokeWidth={1.75} />
@@ -5305,12 +5762,14 @@ export function AiTutorPanel() {
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-foreground">
                       <BookmarkPlus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                      <span>存为知识点 PDF 式问答批注</span>
+                      <span>
+                        {isEn ? 'Save as Concept Q&A Annotation' : '存为知识点 PDF 式问答批注'}
+                      </span>
                     </span>
                     <button
                       type="button"
                       onClick={() => setInlineAnnotationDraft(null)}
-                      aria-label="取消批注"
+                      aria-label={isEn ? 'Cancel annotation' : '取消批注'}
                       className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                     >
                       <X className="h-3 w-3" strokeWidth={1.75} />
@@ -5319,10 +5778,10 @@ export function AiTutorPanel() {
 
                   <div className="space-y-1">
                     <label className="text-[10.5px] font-medium text-muted-foreground">
-                      挂载目标知识点
+                      {isEn ? 'Target Concept' : '挂载目标知识点'}
                     </label>
                     <select
-                      aria-label="选择目标知识点"
+                      aria-label={isEn ? 'Select target concept' : '选择目标知识点'}
                       data-testid="ai-annotation-concept-select"
                       value={inlineAnnotationDraft.targetConceptId}
                       onChange={(e) =>
@@ -5333,7 +5792,7 @@ export function AiTutorPanel() {
                       className="h-7 w-full min-w-0 max-w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                     >
                       {recommendedAnnotationConceptIds.length > 0 && (
-                        <optgroup label="推荐关联知识点">
+                        <optgroup label={isEn ? 'Recommended Concepts' : '推荐关联知识点'}>
                           {recommendedAnnotationConceptIds.map((cid) => {
                             const rec = activeCourse.concepts[cid];
                             if (!rec) return null;
@@ -5341,18 +5800,22 @@ export function AiTutorPanel() {
                             return (
                               <option key={`rec-${cid}`} value={cid}>
                                 {modOrd !== undefined ? `[M${modOrd}] ` : ''}
-                                {rec.concept.titleZh} ({rec.concept.titleEn})
+                                {isEn
+                                  ? `${rec.concept.titleEn} (${rec.concept.titleZh})`
+                                  : `${rec.concept.titleZh} (${rec.concept.titleEn})`}
                               </option>
                             );
                           })}
                         </optgroup>
                       )}
-                      <optgroup label="课程全部知识点">
+                      <optgroup label={isEn ? 'All Course Concepts' : '课程全部知识点'}>
                         {orderedCourseConcepts
                           .filter((item) => !recommendedSet.has(item.id))
                           .map((item) => (
                             <option key={`all-${item.id}`} value={item.id}>
-                              [M{item.moduleOrder}] {item.titleZh} ({item.titleEn})
+                              {isEn
+                                ? `[M${item.moduleOrder}] ${item.titleEn} (${item.titleZh})`
+                                : `[M${item.moduleOrder}] ${item.titleZh} (${item.titleEn})`}
                             </option>
                           ))}
                       </optgroup>
@@ -5361,7 +5824,7 @@ export function AiTutorPanel() {
 
                   <div className="space-y-1">
                     <label className="text-[10.5px] font-medium text-muted-foreground">
-                      摘录原文（可选）
+                      {isEn ? 'Quoted Note Excerpt (optional)' : '摘录原文（可选）'}
                     </label>
                     <input
                       type="text"
@@ -5372,14 +5835,18 @@ export function AiTutorPanel() {
                           prev ? { ...prev, quote: e.target.value } : prev,
                         )
                       }
-                      placeholder="划选的笔记原文句子（留空则不显示摘录框）"
+                      placeholder={
+                        isEn
+                          ? 'Highlighted sentence from notes (leave blank to omit)'
+                          : '划选的笔记原文句子（留空则不显示摘录框）'
+                      }
                       className="h-7 w-full rounded border border-border bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
                     <label className="text-[10.5px] font-medium text-muted-foreground">
-                      原提问 Q（可选）
+                      {isEn ? 'Original Question Q (optional)' : '原提问 Q（可选）'}
                     </label>
                     <input
                       type="text"
@@ -5390,14 +5857,18 @@ export function AiTutorPanel() {
                           prev ? { ...prev, question: e.target.value } : prev,
                         )
                       }
-                      placeholder="本次向 AI 助教提出的问题"
+                      placeholder={
+                        isEn ? 'Question asked to the AI tutor' : '本次向 AI 助教提出的问题'
+                      }
                       className="h-7 w-full rounded border border-border bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
                     <label className="text-[10.5px] font-medium text-muted-foreground">
-                      AI 解答摘录 A（保留 Markdown 与 $LaTeX$）
+                      {isEn
+                        ? 'AI Answer Excerpt A (supports Markdown & $LaTeX$)'
+                        : 'AI 解答摘录 A（保留 Markdown 与 $LaTeX$）'}
                     </label>
                     <textarea
                       rows={3}
@@ -5409,7 +5880,11 @@ export function AiTutorPanel() {
                           prev ? { ...prev, answerExcerpt: e.target.value } : prev,
                         )
                       }
-                      placeholder="可精简保留最关键的推导、对比或结论…"
+                      placeholder={
+                        isEn
+                          ? 'Keep the most important derivation, distinction, or takeaway...'
+                          : '可精简保留最关键的推导、对比或结论…'
+                      }
                       className="w-full resize-y rounded border border-border bg-surface-subtle/40 px-2 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
                     />
                   </div>
@@ -5422,7 +5897,7 @@ export function AiTutorPanel() {
                       onClick={() => setInlineAnnotationDraft(null)}
                       className="h-6 px-2 text-[11px]"
                     >
-                      取消
+                      {t('common.cancel')}
                     </Button>
                     <Button
                       type="submit"
@@ -5433,7 +5908,7 @@ export function AiTutorPanel() {
                       className="h-6 border-border-strong px-2.5 text-[11px]"
                     >
                       <Check className="h-3 w-3" strokeWidth={1.75} />
-                      确认写入知识卡
+                      {isEn ? 'Save to Concept Card' : '确认写入知识卡'}
                     </Button>
                   </div>
                 </form>
@@ -5448,11 +5923,11 @@ export function AiTutorPanel() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="text-[11px] font-semibold text-foreground">
-                      保存为个人学习记忆
+                      {isEn ? 'Save as Personal Learning Memory' : '保存为个人学习记忆'}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <select
-                        aria-label="记忆类型"
+                        aria-label={isEn ? 'Memory type' : '记忆类型'}
                         value={inlineMemoryDraft.kind}
                         onChange={(e) => {
                           const nextKind = e.target.value as AiMemoryKind;
@@ -5473,7 +5948,7 @@ export function AiTutorPanel() {
                           ['preference', 'misconception', 'mnemonic', 'exam_focus'] as AiMemoryKind[]
                         ).map((k) => (
                           <option key={k} value={k}>
-                            {AI_MEMORY_KIND_LABELS[k]}
+                            {getMemoryKindLabel(k)}
                           </option>
                         ))}
                       </select>
@@ -5489,7 +5964,7 @@ export function AiTutorPanel() {
                             }
                             className="h-3 w-3 accent-primary cursor-pointer"
                           />
-                          跨课全局
+                          {isEn ? 'Global' : '跨课全局'}
                         </label>
                       )}
                     </div>
@@ -5505,7 +5980,7 @@ export function AiTutorPanel() {
                         prev ? { ...prev, title: e.target.value.slice(0, 48) } : prev,
                       )
                     }
-                    placeholder="记忆标题（≤ 48 字）"
+                    placeholder={isEn ? 'Memory title (<= 48 chars)' : '记忆标题（≤ 48 字）'}
                     className="h-7 w-full rounded border border-border bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                   />
 
@@ -5519,7 +5994,9 @@ export function AiTutorPanel() {
                         prev ? { ...prev, content: e.target.value.slice(0, 280) } : prev,
                       )
                     }
-                    placeholder="提炼 1–2 句要点（≤ 280 字）"
+                    placeholder={
+                      isEn ? 'Distill 1-2 key takeaways (<= 280 chars)' : '提炼 1–2 句要点（≤ 280 字）'
+                    }
                     className="w-full resize-y rounded border border-border bg-surface-subtle/40 px-2 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
                   />
 
@@ -5531,7 +6008,7 @@ export function AiTutorPanel() {
                           className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-1.5 py-0.5 text-[10px] text-muted-foreground"
                         >
                           <span className="truncate max-w-[9rem]">
-                            {activeCourse.concepts[cid]?.concept.titleZh ?? cid}
+                            {getConceptDisplayTitle(cid)}
                           </span>
                           <button
                             type="button"
@@ -5545,7 +6022,7 @@ export function AiTutorPanel() {
                                   : prev,
                               )
                             }
-                            aria-label={`移除关联 ${cid}`}
+                            aria-label={isEn ? `Unlink ${cid}` : `移除关联 ${cid}`}
                             className="hover:text-sem-core cursor-pointer"
                           >
                             <X className="h-2.5 w-2.5" strokeWidth={1.75} />
@@ -5574,7 +6051,7 @@ export function AiTutorPanel() {
                                 : prev,
                             )
                           }
-                          label="同步加入薄弱知识点本"
+                          label={isEn ? 'Sync to Weaknesses' : '同步加入薄弱知识点本'}
                         />
                         <FilterCheckbox
                           size="xs"
@@ -5586,7 +6063,7 @@ export function AiTutorPanel() {
                               prev ? { ...prev, boostFsrs: checked } : prev,
                             )
                           }
-                          label="提升关联 FSRS 复习权重"
+                          label={isEn ? 'Boost FSRS priority' : '提升关联 FSRS 复习权重'}
                         />
                       </div>
                     )}
@@ -5603,7 +6080,7 @@ export function AiTutorPanel() {
                         }
                         className="h-3 w-3 accent-primary cursor-pointer"
                       />
-                      置顶常驻
+                      {isEn ? 'Pin permanently' : '置顶常驻'}
                     </label>
                     <div className="flex items-center gap-1.5">
                       <Button
@@ -5613,7 +6090,7 @@ export function AiTutorPanel() {
                         onClick={() => setInlineMemoryDraft(null)}
                         className="h-6 px-2 text-[11px]"
                       >
-                        取消
+                        {t('common.cancel')}
                       </Button>
                       <Button
                         type="submit"
@@ -5623,7 +6100,7 @@ export function AiTutorPanel() {
                         className="h-6 border-border-strong px-2.5 text-[11px]"
                       >
                         <Check className="h-3 w-3" strokeWidth={1.75} />
-                        保存记忆
+                        {isEn ? 'Save Memory' : '保存记忆'}
                       </Button>
                     </div>
                   </div>
@@ -5634,7 +6111,7 @@ export function AiTutorPanel() {
         })}
         </div>
 
-        {/* Floating Long-Thread Quick-Jump Pill (Docked Inside Message Wrapper Above Composer) */}
+        {/* Floating Long-Thread Quick-Jump Pill */}
         {showScrollJumpPill && qaOutline.length >= 2 && (
           <div
             data-testid="ai-scroll-jump-bar"
@@ -5655,7 +6132,9 @@ export function AiTutorPanel() {
                   className="h-3 w-3 shrink-0 text-muted-foreground"
                   strokeWidth={1.75}
                 />
-                <span>问答目录 ({qaOutline.length})</span>
+                <span>
+                  {t('ai.qaOutline')} ({qaOutline.length})
+                </span>
               </button>
               <span aria-hidden="true" className="h-3 w-px bg-border" />
               <button
@@ -5663,7 +6142,7 @@ export function AiTutorPanel() {
                 onClick={scrollToThreadBottom}
                 className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
               >
-                <span>回到底部</span>
+                <span>{isEn ? 'Latest' : '回到底部'}</span>
                 <ArrowDown
                   className="h-3 w-3 shrink-0 text-muted-foreground"
                   strokeWidth={1.75}
@@ -5674,7 +6153,7 @@ export function AiTutorPanel() {
         )}
       </div>
 
-      {/* Integrated Compact Multiline Composer */}
+      {/* Integrated Resizable Multiline Composer with Unified Context/Quote Tray */}
       <div className="shrink-0 border-t border-border bg-surface p-2.5 space-y-2">
         {/* 75% Compaction Warning Banner */}
         {contextMonitorMetrics.budget.needsCompactionWarning &&
@@ -5688,11 +6167,23 @@ export function AiTutorPanel() {
               <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">
                 <Minimize2 className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
                 <span className="min-w-0 break-words">
-                  当前上下文已达{' '}
-                  <strong className="font-mono tabular-nums">
-                    {formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)}
-                  </strong>
-                  ，建议结构化压缩以保留学习目标并稳定前缀缓存。
+                  {isEn ? (
+                    <>
+                      Context usage reached{' '}
+                      <strong className="font-mono tabular-nums">
+                        {formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)}
+                      </strong>
+                      . Compact now to preserve goals and keep prefix caching stable.
+                    </>
+                  ) : (
+                    <>
+                      当前上下文已达{' '}
+                      <strong className="font-mono tabular-nums">
+                        {formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)}
+                      </strong>
+                      ，建议结构化压缩以保留学习目标并稳定前缀缓存。
+                    </>
+                  )}
                 </span>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1">
@@ -5705,7 +6196,13 @@ export function AiTutorPanel() {
                   onClick={() => void handleRunCompaction('llm')}
                   className="h-6 bg-surface px-2 text-[10.5px]"
                 >
-                  {isCompacting === 'llm' ? '压缩中…' : 'AI 语义压缩'}
+                  {isCompacting === 'llm'
+                    ? isEn
+                      ? 'Compacting...'
+                      : '压缩中…'
+                    : isEn
+                      ? 'AI Compact'
+                      : 'AI 语义压缩'}
                 </Button>
                 <Button
                   type="button"
@@ -5716,11 +6213,17 @@ export function AiTutorPanel() {
                   onClick={() => void handleRunCompaction('local')}
                   className="h-6 px-2 text-[10.5px]"
                 >
-                  {isCompacting === 'local' ? '生成中…' : '本地极速压缩 (0 Token)'}
+                  {isCompacting === 'local'
+                    ? isEn
+                      ? 'Building...'
+                      : '生成中…'
+                    : isEn
+                      ? 'Local Compact (0 Tok)'
+                      : '本地极速压缩 (0 Token)'}
                 </Button>
                 <button
                   type="button"
-                  aria-label="暂时忽略压缩提醒"
+                  aria-label={isEn ? 'Dismiss compaction reminder' : '暂时忽略压缩提醒'}
                   onClick={() => setDismissedCompactAtCount(persistedThreadMessages.length)}
                   className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                 >
@@ -5746,14 +6249,18 @@ export function AiTutorPanel() {
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="leading-snug text-foreground">
                     {autoWeaknessApplied && autoWeaknessApplied.key === stallKey
-                      ? `已自动将「${autoWeaknessApplied.titleZh}」加入薄弱知识点本并提升 FSRS 复习优先级（近期连续追问 ${repeatAskStall.count} 次）。`
-                      : repeatAskStall.message}
+                      ? isEn
+                        ? `Auto-added "${autoWeaknessApplied.titleZh}" to Weaknesses and boosted FSRS review priority (${repeatAskStall.count} consecutive follow-ups).`
+                        : `已自动将「${autoWeaknessApplied.titleZh}」加入薄弱知识点本并提升 FSRS 复习优先级（近期连续追问 ${repeatAskStall.count} 次）。`
+                      : isEn
+                        ? `Detected ${repeatAskStall.count} repeated follow-ups on "${stallConceptTitle}". Try switching teaching mode or logging it as a weakness.`
+                        : repeatAskStall.message}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                aria-label="关闭卡点提示条"
+                aria-label={isEn ? 'Dismiss stall banner' : '关闭卡点提示条'}
                 onClick={() => {
                   if (stallKey) setDismissedStallKey(stallKey);
                   setAutoWeaknessApplied(null);
@@ -5773,21 +6280,33 @@ export function AiTutorPanel() {
                 onClick={() => {
                   handleSelectPromptMode(repeatAskStall.suggestedModeId);
                   showToast(
-                    `已切换为「${
-                      repeatAskStall.suggestedModeId === 'step_derivation'
-                        ? '严谨分步推导'
-                        : '费曼直觉类比'
-                    }」模式`,
+                    isEn
+                      ? `Switched to "${
+                          repeatAskStall.suggestedModeId === 'step_derivation'
+                            ? 'Step Derivation'
+                            : 'Feynman Intuition'
+                        }" mode`
+                      : `已切换为「${
+                          repeatAskStall.suggestedModeId === 'step_derivation'
+                            ? '严谨分步推导'
+                            : '费曼直觉类比'
+                        }」模式`,
                   );
                 }}
                 className="h-6 bg-surface px-2 text-[10.5px]"
               >
                 <Sparkles className="h-3 w-3" strokeWidth={1.75} />
-                切换至「
-                {repeatAskStall.suggestedModeId === 'step_derivation'
-                  ? '严谨分步推导'
-                  : '费曼直觉类比'}
-                」
+                {isEn
+                  ? `Switch to "${
+                      repeatAskStall.suggestedModeId === 'step_derivation'
+                        ? 'Step Derivation'
+                        : 'Feynman Intuition'
+                    }"`
+                  : `切换至「${
+                      repeatAskStall.suggestedModeId === 'step_derivation'
+                        ? '严谨分步推导'
+                        : '费曼直觉类比'
+                    }」`}
               </Button>
 
               {autoWeaknessApplied && autoWeaknessApplied.key === stallKey ? (
@@ -5800,12 +6319,16 @@ export function AiTutorPanel() {
                     void resolveConceptWeakness(autoWeaknessApplied.conceptId);
                     if (stallKey) setDismissedStallKey(stallKey);
                     setAutoWeaknessApplied(null);
-                    showToast(`已撤销「${autoWeaknessApplied.titleZh}」的薄弱标记`);
+                    showToast(
+                      isEn
+                        ? `Removed weakness flag for "${autoWeaknessApplied.titleZh}"`
+                        : `已撤销「${autoWeaknessApplied.titleZh}」的薄弱标记`,
+                    );
                   }}
                   className="h-6 px-2 text-[10.5px]"
                 >
                   <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                  撤销标记
+                  {isEn ? 'Undo Flag' : '撤销标记'}
                 </Button>
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -5818,7 +6341,7 @@ export function AiTutorPanel() {
                       setStallAddToWeakness(checked);
                       if (!checked) setStallBoostFsrs(false);
                     }}
-                    label="加入薄弱知识点本"
+                    label={isEn ? 'Add to Weaknesses' : '加入薄弱知识点本'}
                   />
                   <FilterCheckbox
                     size="xs"
@@ -5827,7 +6350,7 @@ export function AiTutorPanel() {
                     checked={stallBoostFsrs}
                     disabled={!stallAddToWeakness}
                     onChange={setStallBoostFsrs}
-                    label="提升 FSRS 复习权重"
+                    label={isEn ? 'Boost FSRS weight' : '提升 FSRS 复习权重'}
                   />
                   <FilterCheckbox
                     size="xs"
@@ -5836,7 +6359,7 @@ export function AiTutorPanel() {
                     checked={stallLowerMasteryTo2}
                     disabled={!stallAddToWeakness}
                     onChange={setStallLowerMasteryTo2}
-                    label="熟练度调至 2分 (较弱)"
+                    label={isEn ? 'Set mastery to Lv2 (Weak)' : '熟练度调至 2分 (较弱)'}
                   />
                   <Button
                     type="button"
@@ -5847,18 +6370,24 @@ export function AiTutorPanel() {
                     onClick={() => {
                       void markConceptWeakness(repeatAskStall.conceptId, {
                         source: 'ai_repeat_ask',
-                        reason: `AI 对话连续追问 ${repeatAskStall.count} 次`,
+                        reason: isEn
+                          ? `${repeatAskStall.count} consecutive AI follow-ups`
+                          : `AI 对话连续追问 ${repeatAskStall.count} 次`,
                         boostFsrs: stallBoostFsrs,
                         boostLevel: 1,
                         lowerMasteryTo2: stallLowerMasteryTo2,
                       });
                       if (stallKey) setConfirmedStallKey(stallKey);
-                      showToast(`已将「${stallConceptTitle}」加入薄弱知识点本`);
+                      showToast(
+                        isEn
+                          ? `Added "${stallConceptTitle}" to Weaknesses`
+                          : `已将「${stallConceptTitle}」加入薄弱知识点本`,
+                      );
                     }}
                     className="h-6 bg-surface px-2 text-[10.5px]"
                   >
                     <Check className="h-3 w-3" strokeWidth={1.75} />
-                    确认标记
+                    {isEn ? 'Confirm' : '确认标记'}
                   </Button>
                 </div>
               )}
@@ -5866,91 +6395,414 @@ export function AiTutorPanel() {
           </div>
         )}
 
-        <div className="rounded-xl border border-border bg-background p-2 focus-within:border-primary transition-colors">
-          {/* Pending Multi-Quote Tray Above Composer */}
-          {pendingQuotes.length > 0 && (
+        <div className="rounded-xl border border-border bg-background px-2 pb-2 pt-0 focus-within:border-primary transition-colors">
+          {/* Draggable Horizontal Composer Height Handle */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={
+              isEn
+                ? 'Drag to resize composer height (double-click to reset)'
+                : '拖拽调整输入框高度（双击恢复默认）'
+            }
+            aria-valuenow={composerHeight}
+            aria-valuemin={COMPOSER_MIN_HEIGHT}
+            aria-valuemax={COMPOSER_MAX_HEIGHT}
+            tabIndex={0}
+            title={
+              isEn
+                ? 'Drag up/down to resize input · Double-click to reset'
+                : '上下拖拽调整输入框高度 · 双击恢复默认'
+            }
+            data-testid="ai-composer-resize-handle"
+            data-dragging={isResizingComposer ? 'true' : 'false'}
+            onPointerDown={handleComposerResizePointerDown}
+            onDoubleClick={handleComposerResizeReset}
+            onKeyDown={handleComposerResizeKeyDown}
+            className="group/resize -mx-2 mb-1.5 flex h-3.5 items-center justify-center rounded-t-xl cursor-ns-resize touch-none select-none hover:bg-surface-subtle/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'h-1 w-9 rounded-full transition-colors',
+                isResizingComposer
+                  ? 'bg-primary'
+                  : 'bg-border-strong/75 group-hover/resize:bg-primary group-focus-visible/resize:bg-primary',
+              )}
+            />
+          </div>
+
+          {/* Unified Composer Quote & Focused Context Tray */}
+          {(aiContextSeed || pendingQuotes.length > 0) && (
             <div
-              data-testid="ai-pending-quotes"
-              className="mb-2 rounded-lg border border-border bg-surface-subtle/55 p-2 space-y-1.5"
+              data-testid="ai-composer-context-tray"
+              className="mb-2 max-h-[11.5rem] overflow-y-auto sk-scroll-pane rounded-lg border border-border/80 bg-surface-subtle/45 p-2 space-y-2"
             >
-              <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
-                  <Quote
-                    className="h-3 w-3 shrink-0 text-muted-foreground"
-                    strokeWidth={1.75}
-                  />
-                  <span>
-                    已引用 {pendingQuotes.length} 段 AI 答复（随下一次提问发送）
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  data-testid="ai-clear-pending-quotes-btn"
-                  onClick={() => setPendingQuotes([])}
-                  className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
+              {/* Focused Note / Exam / Selection Seed Sub-Card */}
+              {aiContextSeed && (
+                <div
+                  data-testid="ai-focused-context"
+                  className="rounded-md border border-border/80 bg-surface p-2 space-y-1.5"
                 >
-                  清空
-                </button>
-              </div>
-              <div className="max-h-32 overflow-y-auto sk-scroll-pane space-y-1">
-                {pendingQuotes.map((q) => (
-                  <div
-                    key={q.id}
-                    data-testid="ai-pending-quote-item"
-                    className="flex items-start gap-1.5 rounded-md border border-border/80 bg-surface px-2 py-1 text-[11px]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => locateMessageById(q.sourceMessageId)}
-                      title={
-                        q.turnIndex
-                          ? `点击定位到 Q${q.turnIndex} 的原 AI 答复`
-                          : '点击定位到原 AI 答复'
-                      }
-                      className="min-w-0 flex-1 flex items-start gap-1.5 text-left hover:text-foreground transition-colors cursor-pointer"
-                    >
-                      {q.turnIndex && (
-                        <span className="mt-0.5 shrink-0 rounded border border-border bg-surface-subtle px-1 font-mono text-[9.5px] font-medium text-muted-foreground">
-                          Q{q.turnIndex}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {aiContextSeed.selectedText ? (
+                          <Badge variant="default" className="text-[10.5px]">
+                            <Quote className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            {t('ai.quoteSelection')}
+                          </Badge>
+                        ) : isWrongDrillSeed ? (
+                          <Badge variant="core" className="text-[10.5px]">
+                            <FileQuestion className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            {t('ai.wrongDrill')} ({aiContextSeed.wrongItemIds?.length})
+                          </Badge>
+                        ) : isMultiConceptSeed ? (
+                          <Badge variant="default" className="text-[10.5px]">
+                            <Layers className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            {t('ai.filteredTopic')} (
+                            {isEn
+                              ? `${aiContextSeed.conceptIds?.length}`
+                              : `${aiContextSeed.conceptIds?.length} 项`}
+                            )
+                          </Badge>
+                        ) : aiContextSeed.questionId ? (
+                          <Badge variant="default" className="text-[10.5px]">
+                            <FileQuestion className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            {t('ai.focusedQuestion')}
+                          </Badge>
+                        ) : (
+                          <Badge variant="default" className="text-[10.5px]">
+                            <BookOpen className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            {t('ai.focusedConcept')}
+                          </Badge>
+                        )}
+                        <span className="truncate text-xs font-semibold text-foreground">
+                          {aiContextSeed.sourceLabel ||
+                            (seedConceptRec
+                              ? pickText(
+                                  {
+                                    en: seedConceptRec.concept.titleEn,
+                                    zh: seedConceptRec.concept.titleZh,
+                                  },
+                                  seedConceptRec.concept.titleZh,
+                                )
+                              : undefined) ||
+                            aiContextSeed.questionId?.toUpperCase() ||
+                            pickText(activeCourse.meta.title)}
                         </span>
+                      </div>
+
+                      {aiContextSeed.selectedText && (() => {
+                        const isLongQuote =
+                          aiContextSeed.selectedText.length > 96 ||
+                          aiContextSeed.selectedText.includes('\n');
+                        return (
+                          <div className="space-y-1">
+                            <p
+                              onClick={
+                                isLongQuote
+                                  ? () => setSeedQuoteExpanded((prev) => !prev)
+                                  : undefined
+                              }
+                              title={
+                                isLongQuote
+                                  ? seedQuoteExpanded
+                                    ? isEn
+                                      ? 'Click to collapse quote'
+                                      : '点击收起引用全文'
+                                    : isEn
+                                      ? 'Click to expand full quote'
+                                      : '点击展开引用全文'
+                                  : undefined
+                              }
+                              className={cn(
+                                'rounded border-l-2 border-border-strong bg-surface-subtle/55 px-2 py-1 text-[11.5px] leading-snug text-muted-foreground break-words',
+                                !seedQuoteExpanded && 'line-clamp-2',
+                                isLongQuote && 'cursor-pointer hover:bg-surface-subtle transition-colors',
+                              )}
+                            >
+                              {isEn
+                                ? `"${aiContextSeed.selectedText}"`
+                                : `“${aiContextSeed.selectedText}”`}
+                            </p>
+                            {isLongQuote && (
+                              <button
+                                type="button"
+                                data-testid="ai-seed-quote-toggle"
+                                onClick={() => setSeedQuoteExpanded((prev) => !prev)}
+                                className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                              >
+                                {seedQuoteExpanded ? (
+                                  <>
+                                    <ChevronUp className="h-3 w-3" strokeWidth={1.75} />
+                                    <span>{isEn ? 'Collapse excerpt' : '收起摘录'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+                                    <span>{isEn ? 'Expand excerpt' : '展开全文'}</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {isMultiConceptSeed && aiContextSeed.conceptIds && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {aiContextSeed.conceptIds.slice(0, 4).map((cid) => (
+                            <span
+                              key={cid}
+                              className="rounded border border-border bg-surface-subtle/60 px-1.5 py-0.5 text-[10px] text-foreground/85 truncate max-w-[9rem]"
+                            >
+                              {getConceptDisplayTitle(cid)}
+                            </span>
+                          ))}
+                          {aiContextSeed.conceptIds.length > 4 && (
+                            <span className="text-[10px] text-muted-foreground">
+                              {isEn
+                                ? `+${aiContextSeed.conceptIds.length - 4}`
+                                : `+${aiContextSeed.conceptIds.length - 4} 项`}
+                            </span>
+                          )}
+                        </div>
                       )}
-                      <span className="line-clamp-2 break-words leading-snug text-foreground/90">
-                        {q.excerpt}
-                      </span>
-                    </button>
+
+                      {isWrongDrillSeed && aiContextSeed.wrongItemIds && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {aiContextSeed.wrongItemIds.slice(0, 5).map((wid) => {
+                            const shortLabel =
+                              wid.split(':').slice(-1)[0]?.toUpperCase() || wid;
+                            return (
+                              <span
+                                key={wid}
+                                className="rounded border border-sem-core/25 bg-surface-subtle/50 px-1.5 py-0.5 font-mono text-[10px] text-sem-core"
+                              >
+                                {shortLabel}
+                              </span>
+                            );
+                          })}
+                          {aiContextSeed.wrongItemIds.length > 5 && (
+                            <span className="text-[10px] text-muted-foreground">
+                              {isEn
+                                ? `+${aiContextSeed.wrongItemIds.length - 5}`
+                                : `+${aiContextSeed.wrongItemIds.length - 5} 道`}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <button
                       type="button"
-                      data-testid="ai-remove-pending-quote-btn"
-                      onClick={() =>
-                        setPendingQuotes((prev) => prev.filter((item) => item.id !== q.id))
-                      }
-                      aria-label="移除引用片段"
-                      title="移除该引用"
-                      className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                      onClick={clearAiContextSeed}
+                      title={isEn ? 'Clear focused context' : '清除当前锁定语境'}
+                      aria-label={isEn ? 'Clear focused context' : '清除当前锁定语境'}
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                     >
-                      <X className="h-3 w-3" strokeWidth={1.75} />
+                      <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
                   </div>
-                ))}
-              </div>
+
+                  {hasCrossConceptConflict && aiContextSeed.conceptId && (
+                    <div
+                      data-testid="ai-cross-concept-conflict-bar"
+                      className="rounded-md border border-sem-warn/35 bg-sem-warn-soft/35 px-2 py-1.5 space-y-1.5"
+                    >
+                      <div className="text-[10.5px] leading-snug text-foreground/90">
+                        {isEn ? (
+                          <>
+                            This chat already has history. Pin{' '}
+                            <span className="font-semibold">
+                              &quot;{getConceptDisplayTitle(aiContextSeed.conceptId)}&quot;
+                            </span>{' '}
+                            into this thread, or start a clean chat:
+                          </>
+                        ) : (
+                          <>
+                            当前会话已有对话记录，可选择将「
+                            <span className="font-semibold">
+                              {getConceptDisplayTitle(aiContextSeed.conceptId)}
+                            </span>
+                            」跨章串联进本对话，或新开独立会话避免串台：
+                          </>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="ai-seed-pin-current-btn"
+                          disabled={isStreaming}
+                          onClick={() =>
+                            void handlePinConceptToActiveThread(aiContextSeed.conceptId!)
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-surface px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Link2
+                            className="h-3 w-3 shrink-0 text-muted-foreground"
+                            strokeWidth={1.75}
+                          />
+                          <span>
+                            {isEn ? 'Pin to Current Chat' : '加入当前对话跨章串联'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="ai-seed-new-thread-btn"
+                          disabled={isStreaming}
+                          onClick={() => {
+                            const cid = aiContextSeed.conceptId!;
+                            const title = getConceptDisplayTitle(cid);
+                            void handleNewThread({
+                              title,
+                              anchorConceptId: cid,
+                              pinnedConceptIds: [cid],
+                            }).then(() =>
+                              showToast(
+                                isEn
+                                  ? `Started a fresh chat for "${title}"`
+                                  : `已为「${title}」开启独立会话`,
+                              ),
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Plus
+                            className="h-3 w-3 shrink-0 text-muted-foreground"
+                            strokeWidth={1.75}
+                          />
+                          <span>{isEn ? 'Start New Chat' : '新开独立会话'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {activeQuickChips.map((chip) => (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        disabled={isStreaming}
+                        onClick={() => {
+                          setActivePromptModeId(chip.promptModeId);
+                          void sendQuestion(isEn ? chip.promptEn : chip.promptZh, {
+                            overrideModeId: chip.promptModeId,
+                          });
+                        }}
+                        className="rounded-full border border-border bg-surface-subtle/55 px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {chip.labelKey ? t(chip.labelKey) : isEn ? chip.labelEn : chip.labelZh}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Pending Multi-Quote Sub-Section Inside Unified Tray */}
+              {pendingQuotes.length > 0 && (
+                <div
+                  data-testid="ai-pending-quotes"
+                  className={cn(
+                    'space-y-1.5',
+                    aiContextSeed && 'border-t border-border/60 pt-1.5',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
+                      <Quote
+                        className="h-3 w-3 shrink-0 text-muted-foreground"
+                        strokeWidth={1.75}
+                      />
+                      <span>
+                        {isEn
+                          ? `${pendingQuotes.length} quoted AI ${pendingQuotes.length === 1 ? 'excerpt' : 'excerpts'} queued`
+                          : `已引用 ${pendingQuotes.length} 段 AI 答复（随下一次提问发送）`}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="ai-clear-pending-quotes-btn"
+                      onClick={() => setPendingQuotes([])}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      {t('ai.clearAllQuotes')}
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {pendingQuotes.map((q) => (
+                      <div
+                        key={q.id}
+                        data-testid="ai-pending-quote-item"
+                        className="flex items-start gap-1.5 rounded-md border border-border/80 bg-surface px-2 py-1 text-[11px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => locateMessageById(q.sourceMessageId)}
+                          title={
+                            q.turnIndex
+                              ? isEn
+                                ? `Jump to original AI reply Q${q.turnIndex}`
+                                : `点击定位到 Q${q.turnIndex} 的原 AI 答复`
+                              : isEn
+                                ? 'Jump to original AI reply'
+                                : '点击定位到原 AI 答复'
+                          }
+                          className="min-w-0 flex-1 flex items-start gap-1.5 text-left hover:text-foreground transition-colors cursor-pointer"
+                        >
+                          {q.turnIndex && (
+                            <span className="mt-0.5 shrink-0 rounded border border-border bg-surface-subtle px-1 font-mono text-[9.5px] font-medium text-muted-foreground">
+                              Q{q.turnIndex}
+                            </span>
+                          )}
+                          <span className="line-clamp-2 break-words leading-snug text-foreground/90">
+                            {q.excerpt}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="ai-remove-pending-quote-btn"
+                          onClick={() =>
+                            setPendingQuotes((prev) =>
+                              prev.filter((item) => item.id !== q.id),
+                            )
+                          }
+                          aria-label={t('ai.removeQuote')}
+                          title={t('ai.removeQuote')}
+                          className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                        >
+                          <X className="h-3 w-3" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           <textarea
             ref={composerRef}
             data-testid="ai-composer-input"
-            rows={2}
+            style={{ height: `${composerHeight}px` }}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleComposerKeyDown}
             placeholder={
               !profileReady
-                ? '请先点击上方「API 配置」填入密钥或本地 Ollama…'
+                ? isEn
+                  ? 'Click "API settings" above to add an API key or connect Ollama...'
+                  : '请先点击上方「API 配置」填入密钥或本地 Ollama…'
                 : pendingQuotes.length > 0
-                  ? `基于上方引用的 ${pendingQuotes.length} 段内容继续追问（Enter 发送，Shift+Enter 换行）...`
-                  : `以「${activePromptMode.label}」模式提问（Enter 发送，Shift+Enter 换行）…`
+                  ? isEn
+                    ? `Ask a follow-up on the ${pendingQuotes.length} quoted excerpts above (Enter to send, Shift+Enter for newline)...`
+                    : `基于上方引用的 ${pendingQuotes.length} 段内容继续追问（Enter 发送，Shift+Enter 换行）...`
+                  : isEn
+                    ? `Ask in "${getModeLabel(activePromptMode)}" mode (Enter to send, Shift+Enter for newline)...`
+                    : `以「${getModeLabel(activePromptMode)}」模式提问（Enter 发送，Shift+Enter 换行）…`
             }
-            className="w-full resize-none bg-transparent px-1 py-0.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="sk-ai-input w-full resize-none overflow-y-auto sk-scroll-pane bg-transparent px-1 py-0.5 leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
 
           {/* Compact Integrated Composer Footer */}
@@ -5958,25 +6810,25 @@ export function AiTutorPanel() {
             <div className="flex min-w-0 flex-wrap items-center gap-1">
               {/* Prompt Mode Selector */}
               <select
-                aria-label="选择教学模式"
+                aria-label={isEn ? 'Select teaching mode' : '选择教学模式'}
                 data-testid="ai-prompt-mode-select"
                 value={activePromptMode.id}
                 onChange={(e) => handleSelectPromptMode(e.target.value)}
-                title={activePromptMode.description}
+                title={getModeDescription(activePromptMode)}
                 className="h-7 max-w-[8.5rem] rounded-md border border-border bg-surface px-1.5 text-[11px] font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
               >
-                <optgroup label="内置教学模式">
+                <optgroup label={isEn ? 'Built-in Teaching Modes' : '内置教学模式'}>
                   {BUILT_IN_PROMPT_MODES.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.label}
+                      {getModeLabel(m)}
                     </option>
                   ))}
                 </optgroup>
                 {workspace.promptPresets.length > 0 && (
-                  <optgroup label="我的自定义预设">
+                  <optgroup label={isEn ? 'My Custom Presets' : '我的自定义预设'}>
                     {workspace.promptPresets.map((p) => (
                       <option key={p.id} value={p.id}>
-                        [自定义] {p.label}
+                        {isEn ? `[Custom] ${p.label}` : `[自定义] ${p.label}`}
                       </option>
                     ))}
                   </optgroup>
@@ -5987,11 +6839,15 @@ export function AiTutorPanel() {
                 type="button"
                 data-testid="ai-open-prompt-manager"
                 onClick={() => setPromptManagerOpen(true)}
-                title="管理教学模式与自定义预设"
+                title={
+                  isEn
+                    ? 'Manage teaching modes & custom prompt presets'
+                    : '管理教学模式与自定义预设'
+                }
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
               >
                 <SlidersHorizontal className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                <span>预设</span>
+                <span>{t('ai.presets')}</span>
               </button>
 
               {activePromptMode.starterPrompt && !input.trim() && (
@@ -5999,10 +6855,12 @@ export function AiTutorPanel() {
                   type="button"
                   data-testid="ai-fill-template-btn"
                   onClick={handleFillPresetTemplate}
-                  title="填入当前模式默认提问模板"
+                  title={
+                    isEn ? 'Fill default starter prompt for this mode' : '填入当前模式默认提问模板'
+                  }
                   className="inline-flex h-7 items-center gap-0.5 rounded-md border border-border bg-surface px-1.5 text-[10.5px] text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  模板
+                  {t('ai.template')}
                 </button>
               )}
 
@@ -6012,11 +6870,15 @@ export function AiTutorPanel() {
                 data-testid="ai-clear-context-btn"
                 disabled={!canInsertDivider}
                 onClick={() => void handleInsertContextDivider()}
-                title="插入清除上下文分割线（保留历史查阅，后续提问不携带上方上下文）"
+                title={
+                  isEn
+                    ? 'Insert a context divider (messages above remain readable but are omitted from future turns)'
+                    : '插入清除上下文分割线（保留历史查阅，后续提问不携带上方上下文）'
+                }
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
               >
                 <Eraser className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span>清除上下文</span>
+                <span>{t('ai.clearContext')}</span>
               </button>
 
               {/* Explicit User-Triggered Memory Distillation */}
@@ -6027,20 +6889,24 @@ export function AiTutorPanel() {
                 onClick={() => void handleDistillMemory()}
                 title={
                   canDistill
-                    ? '从当前对话提炼候选学习记忆（需你审核勾选后保存）'
-                    : '至少进行 1 轮完整对话（≥2 条消息）后可提炼记忆'
+                    ? isEn
+                      ? 'Distill candidate learning memories from this conversation (review before saving)'
+                      : '从当前对话提炼候选学习记忆（需你审核勾选后保存）'
+                    : isEn
+                      ? 'Requires at least 1 completed turn (>=2 messages) to distill memories'
+                      : '至少进行 1 轮完整对话（≥2 条消息）后可提炼记忆'
                 }
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
               >
                 {isDistilling ? (
                   <>
                     <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" strokeWidth={1.75} />
-                    <span>提炼中…</span>
+                    <span>{isEn ? 'Distilling...' : '提炼中…'}</span>
                   </>
                 ) : (
                   <>
                     <Wand2 className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                    <span>提炼记忆</span>
+                    <span>{t('ai.distillMemory')}</span>
                   </>
                 )}
               </button>
@@ -6071,15 +6937,23 @@ export function AiTutorPanel() {
                       type="button"
                       data-testid="ai-context-meter-btn"
                       aria-expanded={contextPopoverOpen}
-                      aria-label="查看当前会话上下文窗口监控"
+                      aria-label={t('ai.contextMonitor')}
                       title={
                         pct !== null
-                          ? `上下文已用 ${formatContextUsedPercent(pct)}（${
-                              contextMonitorMetrics.usageSource === 'actual' ? '实报' : '估算'
-                            } · ${formatCompactTokens(contextMonitorMetrics.usedTokens)} / ${formatCompactTokens(
-                              contextMonitorMetrics.effectiveBudgetTokens,
-                            )}）`
-                          : '点击查看上下文窗口构成与压缩工具'
+                          ? isEn
+                            ? `Context used ${formatContextUsedPercent(pct)} (${
+                                contextMonitorMetrics.usageSource === 'actual' ? 'actual' : 'est.'
+                              } · ${formatCompactTokens(contextMonitorMetrics.usedTokens)} / ${formatCompactTokens(
+                                contextMonitorMetrics.effectiveBudgetTokens,
+                              )})`
+                            : `上下文已用 ${formatContextUsedPercent(pct)}（${
+                                contextMonitorMetrics.usageSource === 'actual' ? '实报' : '估算'
+                              } · ${formatCompactTokens(contextMonitorMetrics.usedTokens)} / ${formatCompactTokens(
+                                contextMonitorMetrics.effectiveBudgetTokens,
+                              )}）`
+                          : isEn
+                            ? 'Inspect context window breakdown and compaction tools'
+                            : '点击查看上下文窗口构成与压缩工具'
                       }
                       onClick={() => {
                         contextPopover.reposition();
@@ -6139,7 +7013,7 @@ export function AiTutorPanel() {
                   className="h-7 shrink-0 px-2.5 text-xs"
                 >
                   <Square className="h-3 w-3 fill-current" strokeWidth={1.75} />
-                  停止
+                  {t('ai.stop')}
                 </Button>
               ) : (
                 <Button
@@ -6152,7 +7026,7 @@ export function AiTutorPanel() {
                   className="h-7 shrink-0 px-3 text-xs"
                 >
                   <Send className="h-3 w-3" strokeWidth={1.75} />
-                  发送
+                  {t('ai.send')}
                 </Button>
               )}
             </div>
@@ -6175,23 +7049,31 @@ export function AiTutorPanel() {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="text-xs font-semibold text-foreground">
-                    上下文窗口监控
+                    {isEn ? 'Context Window Monitor' : '上下文窗口监控'}
                   </span>
                   <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
                     {contextMonitorMetrics.hasActiveContextData
                       ? contextMonitorMetrics.usageSource === 'actual'
-                        ? '实报'
-                        : '估算'
-                      : '待统计'}
+                        ? isEn
+                          ? 'Actual'
+                          : '实报'
+                        : isEn
+                          ? 'Est.'
+                          : '估算'
+                      : isEn
+                        ? 'Pending'
+                        : '待统计'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
-                    {contextMonitorMetrics.modelLimitInfo.label}
+                    {isEn && contextMonitorMetrics.modelLimitInfo.label === '默认 128K'
+                      ? 'Default 128K'
+                      : contextMonitorMetrics.modelLimitInfo.label}
                   </span>
                   <button
                     type="button"
-                    aria-label="关闭上下文监控"
+                    aria-label={isEn ? 'Close context monitor' : '关闭上下文监控'}
                     onClick={() => setContextPopoverOpen(false)}
                     className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                   >
@@ -6208,29 +7090,39 @@ export function AiTutorPanel() {
                       )}`
                     : `— / ${formatCompactTokens(contextMonitorMetrics.effectiveBudgetTokens)}`}
                   <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">
-                    ({formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)} · 当前预算)
+                    ({formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)} ·{' '}
+                    {isEn ? 'Active budget' : '当前预算'})
                   </span>
                 </div>
                 <span className="font-mono text-[10.5px] text-muted-foreground">
-                  模型上限 {formatCompactTokens(contextMonitorMetrics.modelLimitInfo.limitTokens)}
+                  {isEn ? 'Model cap ' : '模型上限 '}
+                  {formatCompactTokens(contextMonitorMetrics.modelLimitInfo.limitTokens)}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-1.5 text-[10.5px] tabular-nums">
                 <div className="rounded-md border border-border bg-surface-subtle/45 px-2 py-1">
-                  <div className="text-muted-foreground">距 75% 压缩线</div>
+                  <div className="text-muted-foreground">
+                    {isEn ? 'To 75% compact line' : '距 75% 压缩线'}
+                  </div>
                   <div className="font-mono font-semibold text-foreground">
                     {contextMonitorMetrics.hasActiveContextData
-                      ? `距压缩线余 ${formatCompactTokens(
-                          contextMonitorMetrics.budget.distToCompactTokens,
-                        )}`
+                      ? isEn
+                        ? `${formatCompactTokens(contextMonitorMetrics.budget.distToCompactTokens)} left`
+                        : `距压缩线余 ${formatCompactTokens(
+                            contextMonitorMetrics.budget.distToCompactTokens,
+                          )}`
                       : '—'}
                   </div>
                 </div>
                 <div className="rounded-md border border-border bg-surface-subtle/45 px-2 py-1">
-                  <div className="text-muted-foreground">模型总窗口余量</div>
+                  <div className="text-muted-foreground">
+                    {isEn ? 'Model window remaining' : '模型总窗口余量'}
+                  </div>
                   <div className="font-mono font-semibold text-foreground">
-                    模型总窗口余 {formatCompactTokens(contextMonitorMetrics.modelWindowRemaining)}
+                    {isEn
+                      ? `${formatCompactTokens(contextMonitorMetrics.modelWindowRemaining)} left`
+                      : `模型总窗口余 ${formatCompactTokens(contextMonitorMetrics.modelWindowRemaining)}`}
                   </div>
                 </div>
               </div>
@@ -6259,7 +7151,7 @@ export function AiTutorPanel() {
                 </div>
                 <span
                   aria-hidden="true"
-                  title="75% 压缩建议线"
+                  title={isEn ? '75% compaction threshold' : '75% 压缩建议线'}
                   style={{ left: '75%' }}
                   className="pointer-events-none absolute inset-y-0 w-px bg-foreground/60"
                 />
@@ -6290,7 +7182,27 @@ export function AiTutorPanel() {
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="inline-flex items-center gap-1 font-medium text-foreground">
                   <Zap className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
-                  {dualCacheMetrics.summaryText || '缓存命中 —'}
+                  {(() => {
+                    if (!isEn) {
+                      return dualCacheMetrics.summaryText || '缓存命中 —';
+                    }
+                    const turnHit = dualCacheMetrics.turn.hitPct;
+                    const sessionHit = dualCacheMetrics.session.hitPct;
+                    if (turnHit !== null && sessionHit !== null) {
+                      const tStr = formatContextUsedPercent(turnHit);
+                      const sStr = formatContextUsedPercent(sessionHit);
+                      return tStr !== sStr || dualCacheMetrics.session.evaluatedTurns > 1
+                        ? `Turn cache ${tStr} · Session ${sStr}`
+                        : `Cache hit ${tStr}`;
+                    }
+                    if (sessionHit !== null) {
+                      return `Session cache ${formatContextUsedPercent(sessionHit)}`;
+                    }
+                    if (turnHit !== null) {
+                      return `Turn cache ${formatContextUsedPercent(turnHit)}`;
+                    }
+                    return 'Cache hit —';
+                  })()}
                 </span>
                 <span
                   className={cn(
@@ -6302,8 +7214,12 @@ export function AiTutorPanel() {
                 >
                   <Flame className="h-2.5 w-2.5" strokeWidth={1.75} />
                   {dualCacheMetrics.warmth.isWarm
-                    ? `前缀缓存热态 剩余 ${formatWarmthCountdown(dualCacheMetrics.warmth.remainingSec)}`
-                    : '冷态'}
+                    ? isEn
+                      ? `Warm cache · ${formatWarmthCountdown(dualCacheMetrics.warmth.remainingSec, locale)} left`
+                      : `前缀缓存热态 剩余 ${formatWarmthCountdown(dualCacheMetrics.warmth.remainingSec, locale)}`
+                    : isEn
+                      ? 'Cold'
+                      : '冷态'}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground font-mono text-[10px]">
@@ -6314,7 +7230,7 @@ export function AiTutorPanel() {
                     : '—'}
                 </span>
                 <span>
-                  稳态:{' '}
+                  {isEn ? 'Stream: ' : '稳态: '}
                   {latestAssistantTelemetry?.streamingTps != null
                     ? `${latestAssistantTelemetry.streamingTps} tok/s`
                     : latestAssistantTelemetry?.tokensPerSec != null
@@ -6322,7 +7238,7 @@ export function AiTutorPanel() {
                       : '—'}
                 </span>
                 <span>
-                  端到端:{' '}
+                  {isEn ? 'E2E: ' : '端到端: '}
                   {latestAssistantTelemetry?.e2eTps != null
                     ? `${latestAssistantTelemetry.e2eTps} tok/s`
                     : '—'}
@@ -6333,7 +7249,7 @@ export function AiTutorPanel() {
             {/* 4. Collapsible Audit Details */}
             <details className="rounded-lg border border-border bg-surface-subtle/25 px-2.5 py-1.5 text-[10.5px]">
               <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground select-none">
-                上下文构成与审计明细
+                {isEn ? 'Context Breakdown & Audit Details' : '上下文构成与审计明细'}
               </summary>
               <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2 tabular-nums">
                 <div className="space-y-1">
@@ -6351,33 +7267,44 @@ export function AiTutorPanel() {
                 </div>
                 <div className="border-t border-border/60 pt-1.5 space-y-0.5 text-muted-foreground">
                   <div className="flex items-center justify-between">
-                    <span>窗口保留轮次 / 边界后总轮次</span>
+                    <span>
+                      {isEn ? 'Kept turns / turns since boundary' : '窗口保留轮次 / 边界后总轮次'}
+                    </span>
                     <span className="font-mono text-foreground">
                       {activeHistoryWindow.historyTurnsKept} /{' '}
                       {activeHistoryWindow.historyTurnsTotalSinceBoundary}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>已滑出窗口早期轮次</span>
+                    <span>{isEn ? 'Earlier turns slid out' : '已滑出窗口早期轮次'}</span>
                     <span className="font-mono text-foreground">
-                      {activeHistoryWindow.droppedTurnCount} 轮
+                      {isEn
+                        ? `${activeHistoryWindow.droppedTurnCount} turns`
+                        : `${activeHistoryWindow.droppedTurnCount} 轮`}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>当前深度历史字符预算</span>
+                    <span>{isEn ? 'History char budget' : '当前深度历史字符预算'}</span>
                     <span className="font-mono text-foreground">
-                      {activeHistoryWindow.usedChars} / {HISTORY_CHAR_BUDGETS[config.contextDepth]} 字
+                      {activeHistoryWindow.usedChars} / {HISTORY_CHAR_BUDGETS[config.contextDepth]}
+                      {isEn ? ' chars' : ' 字'}
                     </span>
                   </div>
                   {activeCompactionAnchorMsg?.compaction && (
                     <div className="flex items-center justify-between">
-                      <span>活跃压缩锚点</span>
+                      <span>{isEn ? 'Active compaction anchor' : '活跃压缩锚点'}</span>
                       <span className="font-mono text-foreground">
                         {activeCompactionAnchorMsg.compaction.mode === 'llm_summary'
-                          ? 'AI 语义'
-                          : '本地降级'}{' '}
-                        · {activeCompactionAnchorMsg.compaction.compactedTurnCount} 轮 ·{' '}
-                        {activeCompactionAnchorMsg.compaction.conceptPointers.length} 指针
+                          ? isEn
+                            ? 'AI'
+                            : 'AI 语义'
+                          : isEn
+                            ? 'Local'
+                            : '本地降级'}{' '}
+                        ·{' '}
+                        {isEn
+                          ? `${activeCompactionAnchorMsg.compaction.compactedTurnCount} turns · ${activeCompactionAnchorMsg.compaction.conceptPointers.length} ptrs`
+                          : `${activeCompactionAnchorMsg.compaction.compactedTurnCount} 轮 · ${activeCompactionAnchorMsg.compaction.conceptPointers.length} 指针`}
                       </span>
                     </div>
                   )}
@@ -6402,7 +7329,13 @@ export function AiTutorPanel() {
                   onClick={() => void handleRunCompaction('llm')}
                   className="h-7 px-2 text-[11px]"
                 >
-                  {isCompacting === 'llm' ? '压缩中…' : 'AI 语义压缩'}
+                  {isCompacting === 'llm'
+                    ? isEn
+                      ? 'Compacting...'
+                      : '压缩中…'
+                    : isEn
+                      ? 'AI Compact'
+                      : 'AI 语义压缩'}
                 </Button>
                 <Button
                   type="button"
@@ -6417,7 +7350,13 @@ export function AiTutorPanel() {
                   onClick={() => void handleRunCompaction('local')}
                   className="h-7 px-2 text-[11px]"
                 >
-                  {isCompacting === 'local' ? '生成中…' : '本地极速压缩 (0 Token)'}
+                  {isCompacting === 'local'
+                    ? isEn
+                      ? 'Building...'
+                      : '生成中…'
+                    : isEn
+                      ? 'Local Compact (0 Tok)'
+                      : '本地极速压缩 (0 Token)'}
                 </Button>
               </div>
               <Button
@@ -6429,7 +7368,7 @@ export function AiTutorPanel() {
                 onClick={() => void handleInsertContextDivider()}
                 className="h-7 px-2 text-[11px] text-muted-foreground"
               >
-                清空上下文
+                {t('ai.clearContext')}
               </Button>
             </div>
           </div>,
@@ -6456,7 +7395,7 @@ export function AiTutorPanel() {
               className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-background hover:bg-background/15 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Quote className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>引用追问</span>
+              <span>{isEn ? 'Quote Follow-up' : '引用追问'}</span>
             </button>
             <span aria-hidden="true" className="h-3.5 w-px bg-background/25" />
             <button
@@ -6476,7 +7415,7 @@ export function AiTutorPanel() {
               className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-background hover:bg-background/15 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Highlighter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>存为批注</span>
+              <span>{isEn ? 'Save Annotation' : '存为批注'}</span>
             </button>
           </div>,
           document.body,

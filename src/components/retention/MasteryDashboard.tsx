@@ -26,6 +26,7 @@ import {
   legacyMasteryFilterToState,
 } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { useI18n } from '@/lib/i18n';
 import { getLocalDateKey } from '@/lib/learning-analytics';
 import {
   MASTERY_LEVELS,
@@ -55,7 +56,38 @@ export function MasteryDashboard() {
     lastVisitedModuleId,
   } = useStudy();
   const { setConceptFilter, setFilterEnabled, resetConceptFilter } = useConceptFilter();
+  const { locale, t, pickText } = useI18n();
   const [glossaryQuery, setGlossaryQuery] = useState('');
+
+  const getMasteryLabel = (level: 1 | 2 | 3 | 4 | 5) => {
+    switch (level) {
+      case 1:
+        return locale === 'en' ? 'Unfamiliar' : '生疏';
+      case 2:
+        return locale === 'en' ? 'Weak' : '较弱';
+      case 3:
+        return locale === 'en' ? 'Fair' : '一般';
+      case 4:
+        return locale === 'en' ? 'Familiar' : '较熟';
+      case 5:
+        return locale === 'en' ? 'Mastered' : '精通';
+    }
+  };
+
+  const getFlagLabel = (color: FlagColor) => {
+    switch (color) {
+      case 'red':
+        return locale === 'en' ? 'Red' : '红旗';
+      case 'yellow':
+        return locale === 'en' ? 'Yellow' : '黄旗';
+      case 'green':
+        return locale === 'en' ? 'Green' : '绿旗';
+      case 'blue':
+        return locale === 'en' ? 'Blue' : '蓝旗';
+      case 'purple':
+        return locale === 'en' ? 'Purple' : '紫旗';
+    }
+  };
 
   const metrics = useMemo(() => {
     const allConceptIds = Object.keys(activeCourse.concepts);
@@ -126,6 +158,29 @@ export function MasteryDashboard() {
   );
   const lastModulePos = lastModule ? getModuleReadingPosition(lastModule.meta.id) : null;
 
+  const draftByExamId = useMemo(() => {
+    const map = new Map<string, (typeof examDrafts)[string]>();
+    for (const d of Object.values(examDrafts)) {
+      const existing = map.get(d.examId);
+      if (!existing || d.updatedAt.localeCompare(existing.updatedAt) > 0) {
+        map.set(d.examId, d);
+      }
+    }
+    return map;
+  }, [examDrafts]);
+
+  const bestScoreByExamId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of examAttempts) {
+      const pct = a.totalMarks > 0 ? Math.round((a.earnedMarks / a.totalMarks) * 100) : 0;
+      const prev = map.get(a.examId);
+      if (prev === undefined || pct > prev) {
+        map.set(a.examId, pct);
+      }
+    }
+    return map;
+  }, [examAttempts]);
+
   const activeResumeExam = useMemo(() => {
     const drafts = Object.values(examDrafts).sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
@@ -169,7 +224,7 @@ export function MasteryDashboard() {
     const allQuestions: CompiledQuestion[] = activeCourse.exams.flatMap((e) => e.questions);
     if (allQuestions.length === 0) return;
 
-    // Weight questions linked to weak concepts (1–3分) slightly earlier, then shuffle within tiers
+    // Weight questions linked to weak concepts (level 1-3) slightly earlier, then shuffle within tiers
     const scored = allQuestions.map((q) => {
       const hasWeak = q.conceptIds.some((cid) => isWeakMastery(getConceptStatus(cid)));
       return { q, priority: (hasWeak ? 0 : 1) + Math.random() * 0.9 };
@@ -180,7 +235,10 @@ export function MasteryDashboard() {
     navigate({
       view: 'exam',
       examId: activeCourse.exams[0].id,
-      customTitle: `跨章穿插混合抽题 · Interleaved Mix (${mixed.length} 题)`,
+      customTitle:
+        locale === 'en'
+          ? `Interleaved Cross-Module Mix (${mixed.length} ${mixed.length === 1 ? 'question' : 'questions'})`
+          : `跨章穿插混合抽题 · Interleaved Mix (${mixed.length} 题)`,
       customQuestions: mixed,
     });
   };
@@ -200,6 +258,12 @@ export function MasteryDashboard() {
     );
   }, [activeCourse.glossary, glossaryQuery]);
 
+  const coursePrimaryTitle = pickText(activeCourse.meta.title);
+  const courseSecondaryTitle =
+    locale === 'en' ? activeCourse.meta.title.zh : activeCourse.meta.title.en;
+  const showCourseSecondaryTitle =
+    Boolean(courseSecondaryTitle) && courseSecondaryTitle !== coursePrimaryTitle;
+
   return (
     <div className="mx-auto max-w-5xl space-y-8 pb-16">
       {/* Editorial Hero */}
@@ -213,13 +277,15 @@ export function MasteryDashboard() {
           {activeCourse.meta.semester && <span>{activeCourse.meta.semester}</span>}
         </div>
         <h1 className="mt-3 text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
-          {activeCourse.meta.title.en}
+          {coursePrimaryTitle}
         </h1>
-        <p className="mt-1 text-base font-medium text-muted-foreground">
-          {activeCourse.meta.title.zh}
-        </p>
+        {showCourseSecondaryTitle && (
+          <p className="mt-1 text-base font-medium text-muted-foreground">
+            {courseSecondaryTitle}
+          </p>
+        )}
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-foreground/85">
-          {activeCourse.meta.description.zh}
+          {pickText(activeCourse.meta.description)}
         </p>
 
         <div className="mt-6 flex flex-wrap items-center gap-2.5">
@@ -227,8 +293,10 @@ export function MasteryDashboard() {
             <Button
               onClick={() => navigate({ view: 'module', moduleId: lastModule.meta.id })}
             >
-              <Play className="h-4 w-4" />
-              继续上次学习：{lastModule.meta.title.zh}
+              <Play className="h-4 w-4" strokeWidth={1.75} />
+              {locale === 'en'
+                ? `${t('dashboard.continueStudy')}: ${pickText(lastModule.meta.title)}`
+                : `继续上次学习：${pickText(lastModule.meta.title)}`}
               {lastModulePos && lastModulePos.scrollPct >= 5
                 ? ` · ${lastModulePos.scrollPct}%`
                 : ''}
@@ -240,8 +308,8 @@ export function MasteryDashboard() {
                   navigate({ view: 'module', moduleId: activeCourse.modules[0].meta.id })
                 }
               >
-                <BookOpen className="h-4 w-4" />
-                开始学习讲义
+                <BookOpen className="h-4 w-4" strokeWidth={1.75} />
+                {locale === 'en' ? 'Start studying notes' : '开始学习讲义'}
               </Button>
             )
           )}
@@ -250,8 +318,10 @@ export function MasteryDashboard() {
               variant="secondary"
               onClick={() => navigate({ view: 'exam', examId: activeResumeExam.exam.id })}
             >
-              <FileCheck2 className="h-4 w-4" />
-              继续未完刷题（{activeResumeExam.answered}/{activeResumeExam.exam.questions.length} 题）
+              <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
+              {locale === 'en'
+                ? `${t('exam.resumeDraft')} (${activeResumeExam.answered}/${activeResumeExam.exam.questions.length})`
+                : `继续未完刷题（${activeResumeExam.answered}/${activeResumeExam.exam.questions.length} 题）`}
             </Button>
           ) : (
             activeCourse.exams[0] && (
@@ -259,20 +329,22 @@ export function MasteryDashboard() {
                 variant="secondary"
                 onClick={() => navigate({ view: 'exam', examId: activeCourse.exams[0].id })}
               >
-                <FileCheck2 className="h-4 w-4" />
-                进入模拟刷题
+                <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
+                {locale === 'en' ? 'Practice mock exam' : '进入模拟刷题'}
               </Button>
             )
           )}
           {activeCourse.exams.length > 0 && (
             <Button variant="outline" onClick={startInterleavedMix}>
               <Shuffle className="h-4 w-4" strokeWidth={1.75} />
-              跨章穿插抽题 (Interleaving)
+              {locale === 'en' ? 'Interleaved Mix' : '跨章穿插抽题 (Interleaving)'}
             </Button>
           )}
           <Button variant="outline" onClick={() => navigate({ view: 'flashcards' })}>
             <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-            FSRS 间隔复习 ({dueFsrsCards.length})
+            {locale === 'en'
+              ? `${t('nav.flashcards')} (${dueFsrsCards.length})`
+              : `FSRS 间隔复习 (${dueFsrsCards.length})`}
           </Button>
           <Button
             variant="outline"
@@ -280,7 +352,7 @@ export function MasteryDashboard() {
             onClick={() => openExportCenter('ai_pack')}
           >
             <Download className="h-4 w-4" strokeWidth={1.75} />
-            备份 / 导出给 AI
+            {locale === 'en' ? 'Backup / Export for AI' : '备份 / 导出给 AI'}
           </Button>
         </div>
 
@@ -289,7 +361,9 @@ export function MasteryDashboard() {
           data-testid="dashboard-mastery-strip"
           className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-4 text-xs"
         >
-          <span className="text-muted-foreground">按熟练度直达讲义：</span>
+          <span className="text-muted-foreground">
+            {locale === 'en' ? 'Jump to notes by mastery:' : '按熟练度直达讲义：'}
+          </span>
           {MASTERY_LEVELS.map((item) => (
             <button
               key={item.status}
@@ -301,7 +375,9 @@ export function MasteryDashboard() {
                 item.chipClass,
               )}
             >
-              {item.level}分 {item.label} {metrics.counts[item.status]}
+              {locale === 'en'
+                ? `L${item.level} ${getMasteryLabel(item.level)} ${metrics.counts[item.status]}`
+                : `${item.level}分 ${getMasteryLabel(item.level)} ${metrics.counts[item.status]}`}
             </button>
           ))}
           <button
@@ -310,7 +386,9 @@ export function MasteryDashboard() {
             onClick={() => jumpWithMasteryFilter('unassessed')}
             className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer tabular-nums"
           >
-            未评估 {metrics.counts.unassessed}
+            {locale === 'en'
+              ? `Unassessed ${metrics.counts.unassessed}`
+              : `未评估 ${metrics.counts.unassessed}`}
           </button>
           <span aria-hidden="true" className="h-3.5 w-px bg-border" />
           <button
@@ -323,7 +401,9 @@ export function MasteryDashboard() {
             className="inline-flex items-center gap-1 rounded-full border border-sem-warn/35 bg-sem-warn-soft px-2.5 py-0.5 text-[11px] font-medium text-sem-warn hover:opacity-85 cursor-pointer tabular-nums"
           >
             <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-            已标旗 {flaggedConceptIds.length}
+            {locale === 'en'
+              ? `Flagged ${flaggedConceptIds.length}`
+              : `已标旗 ${flaggedConceptIds.length}`}
           </button>
           {FLAG_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
             const meta = FLAG_META[color];
@@ -339,7 +419,7 @@ export function MasteryDashboard() {
                 )}
               >
                 <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                {meta.label} {flaggedCountByColor[color]}
+                {getFlagLabel(color)} {flaggedCountByColor[color]}
               </button>
             );
           })}
@@ -353,7 +433,9 @@ export function MasteryDashboard() {
             className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft px-2.5 py-0.5 text-[11px] font-medium text-primary hover:opacity-85 cursor-pointer tabular-nums"
           >
             <Bookmark className="h-2.5 w-2.5" strokeWidth={1.75} />
-            已收藏 {collectedConceptIds.length}
+            {locale === 'en'
+              ? `Bookmarked ${collectedConceptIds.length}`
+              : `已收藏 ${collectedConceptIds.length}`}
           </button>
         </div>
       </section>
@@ -365,13 +447,15 @@ export function MasteryDashboard() {
           className="rounded-xl border border-border bg-surface p-4 space-y-2"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>知识点熟练度</span>
+            <span>{locale === 'en' ? 'Concept mastery' : '知识点熟练度'}</span>
             <span className="font-mono text-[11px] tabular-nums">{metrics.weightedPct}%</span>
           </div>
           <div className="text-2xl font-semibold tabular-nums">
             {metrics.avgScore !== null ? (
               <>
-                均分 {metrics.avgScore.toFixed(1)}
+                {locale === 'en'
+                  ? `Avg ${metrics.avgScore.toFixed(1)}`
+                  : `均分 ${metrics.avgScore.toFixed(1)}`}
                 <span className="text-sm font-normal text-muted-foreground"> / 5</span>
               </>
             ) : (
@@ -386,8 +470,9 @@ export function MasteryDashboard() {
           </div>
           <Progress value={metrics.weightedPct} indicatorClassName="bg-sem-ok" />
           <div className="text-[11px] text-muted-foreground tabular-nums">
-            4–5分达标 {metrics.proficient} / {metrics.total}
-            {metrics.assessed > 0 ? ` · 已评 ${metrics.assessed}` : ' · 尚未评估'}
+            {locale === 'en'
+              ? `Proficient (L4–5) ${metrics.proficient} / ${metrics.total}${metrics.assessed > 0 ? ` · Assessed ${metrics.assessed}` : ' · Not assessed yet'}`
+              : `4–5分达标 ${metrics.proficient} / ${metrics.total}${metrics.assessed > 0 ? ` · 已评 ${metrics.assessed}` : ' · 尚未评估'}`}
           </div>
         </div>
 
@@ -397,13 +482,15 @@ export function MasteryDashboard() {
           className="rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>今日到期记忆卡</span>
-            <Sparkles className="h-3.5 w-3.5 text-primary" />
+            <span>{locale === 'en' ? t('dashboard.dueFlashcards') : '今日到期记忆卡'}</span>
+            <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
           </div>
           <div className="mt-2 text-2xl font-semibold text-primary tabular-nums">
             {dueFsrsCards.length}
           </div>
-          <div className="mt-1 text-[11px] text-muted-foreground">基于 FSRS 遗忘曲线</div>
+          <div className="mt-1 text-[11px] text-muted-foreground">
+            {locale === 'en' ? 'Scheduled by FSRS memory curve' : '基于 FSRS 遗忘曲线'}
+          </div>
         </button>
 
         <button
@@ -412,13 +499,17 @@ export function MasteryDashboard() {
           className="rounded-xl border border-border bg-surface p-4 text-left hover:border-sem-core/50 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>未攻克错题/蒙对</span>
-            <AlertOctagon className="h-3.5 w-3.5 text-sem-core" />
+            <span>
+              {locale === 'en' ? 'Unresolved errors / guesses' : '未攻克错题/蒙对'}
+            </span>
+            <AlertOctagon className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
           </div>
           <div className="mt-2 text-2xl font-semibold text-sem-core tabular-nums">
             {metrics.unresolvedWrong}
           </div>
-          <div className="mt-1 text-[11px] text-muted-foreground">点击打包专项重刷</div>
+          <div className="mt-1 text-[11px] text-muted-foreground">
+            {locale === 'en' ? 'Click to drill weak items' : '点击打包专项重刷'}
+          </div>
         </button>
 
         <button
@@ -427,14 +518,20 @@ export function MasteryDashboard() {
           className="rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>模考最高得分率</span>
-            <Network className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>{locale === 'en' ? 'Best exam score' : '模考最高得分率'}</span>
+            <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
           </div>
           <div className="mt-2 text-2xl font-semibold tabular-nums">
             {metrics.bestScore !== null ? `${metrics.bestScore}%` : '—'}
           </div>
           <div className="mt-1 text-[11px] text-muted-foreground">
-            {examAttempts.length > 0 ? `已完成 ${examAttempts.length} 场测验` : '尚未完成模考'}
+            {examAttempts.length > 0
+              ? locale === 'en'
+                ? `${examAttempts.length} ${examAttempts.length === 1 ? 'exam' : 'exams'} completed`
+                : `已完成 ${examAttempts.length} 场测验`
+              : locale === 'en'
+                ? 'No mock exams completed yet'
+                : '尚未完成模考'}
           </div>
         </button>
       </section>
@@ -449,17 +546,35 @@ export function MasteryDashboard() {
             <BarChart3 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-foreground">学习统计与洞察</div>
+            <div className="text-xs font-semibold text-foreground">
+              {locale === 'en' ? 'Learning Analytics & Insights' : '学习统计与洞察'}
+            </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] text-muted-foreground tabular-nums">
-              <span>今日到期 {analyticsPreview.dueTodayCount} 张</span>
+              <span>
+                {locale === 'en'
+                  ? `${analyticsPreview.dueTodayCount} due today`
+                  : `今日到期 ${analyticsPreview.dueTodayCount} 张`}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>连续学习 {analyticsPreview.currentStreakDays} 天</span>
+              <span>
+                {locale === 'en'
+                  ? `${analyticsPreview.currentStreakDays}-day streak`
+                  : `连续学习 ${analyticsPreview.currentStreakDays} 天`}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>近 7 日专注 {analyticsPreview.activeMinutesLast7d} 分钟</span>
+              <span>
+                {locale === 'en'
+                  ? `${analyticsPreview.activeMinutesLast7d} min in 7d`
+                  : `近 7 日专注 ${analyticsPreview.activeMinutesLast7d} 分钟`}
+              </span>
               {analyticsPreview.reviewLogCount > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>累计复习 {analyticsPreview.reviewLogCount} 次</span>
+                  <span>
+                    {locale === 'en'
+                      ? `${analyticsPreview.reviewLogCount} total reviews`
+                      : `累计复习 ${analyticsPreview.reviewLogCount} 次`}
+                  </span>
                 </>
               )}
             </div>
@@ -472,7 +587,7 @@ export function MasteryDashboard() {
           onClick={() => navigate({ view: 'analytics' })}
           className="shrink-0"
         >
-          查看完整统计与诊断
+          {locale === 'en' ? 'View full analytics' : '查看完整统计与诊断'}
           <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
         </Button>
       </section>
@@ -480,12 +595,18 @@ export function MasteryDashboard() {
       {/* Modules & Exams Two-Column Overview */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-foreground">课程讲义章节</h2>
+          <h2 className="text-sm font-semibold text-foreground">
+            {locale === 'en' ? t('dashboard.modulesOverview') : '课程讲义章节'}
+          </h2>
           <div className="space-y-3">
             {activeCourse.modules.map((mod) => {
               const modSummary = computeMasterySummary(
                 mod.conceptIds.map((id) => getConceptStatus(id)),
               );
+              const modPrimaryTitle = pickText(mod.meta.title);
+              const modSecondaryTitle =
+                locale === 'en' ? mod.meta.title.zh : mod.meta.title.en;
+              const isLastVisited = lastVisitedModuleId === mod.meta.id;
               return (
                 <button
                   key={mod.meta.id}
@@ -494,19 +615,31 @@ export function MasteryDashboard() {
                   className="group w-full rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         {mod.meta.week && <Badge variant="primary">Week {mod.meta.week}</Badge>}
+                        {isLastVisited && (
+                          <Badge variant="ok">
+                            {locale === 'en' ? 'Continue' : '上次阅读'}
+                          </Badge>
+                        )}
                         <span className="text-xs text-muted-foreground tabular-nums">
-                          {mod.conceptIds.length} 个核心知识点 · 约 {mod.meta.estimatedMinutes} 分钟
+                          {locale === 'en'
+                            ? `${mod.conceptIds.length} ${mod.conceptIds.length === 1 ? 'concept' : 'concepts'} · ${t('study.estimatedTime', { minutes: mod.meta.estimatedMinutes })}`
+                            : `${mod.conceptIds.length} 个核心知识点 · 约 ${mod.meta.estimatedMinutes} 分钟`}
                         </span>
                       </div>
                       <h3 className="mt-1.5 text-sm font-semibold text-foreground group-hover:text-primary">
-                        {mod.meta.title.en}
+                        {modPrimaryTitle}
                       </h3>
-                      <p className="text-xs text-muted-foreground">{mod.meta.title.zh}</p>
+                      {modSecondaryTitle && modSecondaryTitle !== modPrimaryTitle && (
+                        <p className="text-xs text-muted-foreground">{modSecondaryTitle}</p>
+                      )}
                     </div>
-                    <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                    <ArrowRight
+                      className="mt-1 h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary"
+                      strokeWidth={1.75}
+                    />
                   </div>
                   <div className="mt-3 flex items-center gap-3">
                     <Progress
@@ -516,7 +649,11 @@ export function MasteryDashboard() {
                     />
                     <span
                       className="font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap"
-                      title={`已熟练(4–5分) ${modSummary.proficient}/${mod.conceptIds.length} · 综合熟练度 ${modSummary.weightedPct}%`}
+                      title={
+                        locale === 'en'
+                          ? `Proficient (L4–5) ${modSummary.proficient}/${mod.conceptIds.length} · Weighted mastery ${modSummary.weightedPct}%`
+                          : `已熟练(4–5分) ${modSummary.proficient}/${mod.conceptIds.length} · 综合熟练度 ${modSummary.weightedPct}%`
+                      }
                     >
                       {modSummary.weightedPct}% · {modSummary.proficient}/{mod.conceptIds.length}
                     </span>
@@ -528,36 +665,71 @@ export function MasteryDashboard() {
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-foreground">模拟考试与练习册</h2>
+          <h2 className="text-sm font-semibold text-foreground">
+            {locale === 'en' ? 'Mock Exams & Practice Sets' : '模拟考试与练习册'}
+          </h2>
           <div className="space-y-3">
-            {activeCourse.exams.map((exam) => (
-              <button
-                key={exam.id}
-                type="button"
-                onClick={() => navigate({ view: 'exam', examId: exam.id })}
-                className="group w-full rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="default" className="tabular-nums">
-                        {exam.questions.length} 题 · {exam.totalMarks} 分
-                      </Badge>
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        限时 {exam.timeLimitMinutes} 分钟
-                      </span>
+            {activeCourse.exams.map((exam) => {
+              const examDraft = draftByExamId.get(exam.id);
+              const draftAnswered = examDraft
+                ? exam.questions.filter((q) => hasQuestionAnswer(q, examDraft.responses[q.id]))
+                    .length
+                : 0;
+              const bestPct = bestScoreByExamId.get(exam.id);
+              const actionLabel =
+                examDraft && draftAnswered > 0
+                  ? t('exam.resumeDraft')
+                  : bestPct !== undefined
+                    ? t('exam.retakeExam')
+                    : t('exam.startExam');
+
+              return (
+                <button
+                  key={exam.id}
+                  type="button"
+                  onClick={() => navigate({ view: 'exam', examId: exam.id })}
+                  className="group w-full rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="default" className="tabular-nums">
+                          {locale === 'en'
+                            ? `${exam.questions.length} ${exam.questions.length === 1 ? 'Q' : 'Qs'} · ${exam.totalMarks} ${exam.totalMarks === 1 ? 'mark' : 'marks'}`
+                            : `${exam.questions.length} 题 · ${exam.totalMarks} 分`}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {locale === 'en'
+                            ? `${exam.timeLimitMinutes} min limit`
+                            : `限时 ${exam.timeLimitMinutes} 分钟`}
+                        </span>
+                        {examDraft && draftAnswered > 0 ? (
+                          <Badge variant="primary" className="tabular-nums">
+                            {locale === 'en'
+                              ? `Draft ${draftAnswered}/${exam.questions.length}`
+                              : `草稿 ${draftAnswered}/${exam.questions.length}`}
+                          </Badge>
+                        ) : bestPct !== undefined ? (
+                          <Badge variant="ok" className="tabular-nums">
+                            {locale === 'en' ? `Best ${bestPct}%` : `最高 ${bestPct}%`}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <h3 className="mt-1.5 text-sm font-semibold text-foreground group-hover:text-primary">
+                        {exam.title}
+                      </h3>
+                      {exam.subtitle && (
+                        <p className="mt-0.5 text-xs text-muted-foreground">{exam.subtitle}</p>
+                      )}
                     </div>
-                    <h3 className="mt-1.5 text-sm font-semibold text-foreground group-hover:text-primary">
-                      {exam.title}
-                    </h3>
-                    {exam.subtitle && (
-                      <p className="mt-0.5 text-xs text-muted-foreground">{exam.subtitle}</p>
-                    )}
+                    <span className="mt-1 inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-primary">
+                      <span className="hidden sm:inline">{actionLabel}</span>
+                      <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+                    </span>
                   </div>
-                  <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         </section>
       </div>
@@ -567,15 +739,21 @@ export function MasteryDashboard() {
         <section className="rounded-xl border border-border bg-surface overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/50 px-5 py-3">
             <h2 className="text-sm font-semibold text-foreground">
-              英中核心术语速查表（点击直达知识溯源抽屉）
+              {locale === 'en'
+                ? 'Bilingual Core Glossary (click to preview concept)'
+                : '英中核心术语速查表（点击直达知识溯源抽屉）'}
             </h2>
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+              <Search
+                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
+                strokeWidth={1.75}
+              />
               <input
                 type="text"
                 value={glossaryQuery}
                 onChange={(e) => setGlossaryQuery(e.target.value)}
-                placeholder="筛选术语..."
+                placeholder={locale === 'en' ? 'Filter terms...' : '筛选术语...'}
+                aria-label={locale === 'en' ? 'Filter glossary terms' : '筛选术语'}
                 className="h-7 w-44 rounded-md border border-border bg-background pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
               />
             </div>
@@ -583,7 +761,7 @@ export function MasteryDashboard() {
           <div className="divide-y divide-border">
             {glossaryList.length === 0 ? (
               <div className="px-5 py-6 text-center text-xs text-muted-foreground">
-                未找到匹配的术语。
+                {locale === 'en' ? 'No matching terms found.' : '未找到匹配的术语。'}
               </div>
             ) : (
               glossaryList.map((entry) => (
@@ -595,7 +773,9 @@ export function MasteryDashboard() {
                     <span className="font-semibold text-foreground">{entry.en}</span>
                     <span className="mx-1.5 text-muted-foreground">/</span>
                     <span className="font-medium text-foreground/90">{entry.zh}</span>
-                    <p className="mt-0.5 text-muted-foreground line-clamp-1">{entry.shortDefZh}</p>
+                    <p className="mt-0.5 text-muted-foreground line-clamp-1">
+                      {locale === 'en' ? entry.shortDefEn : entry.shortDefZh}
+                    </p>
                   </div>
                   {entry.conceptId && activeCourse.concepts[entry.conceptId] && (
                     <Button
@@ -604,7 +784,7 @@ export function MasteryDashboard() {
                       onClick={() => openConceptDrawer(entry.conceptId!)}
                       className="shrink-0 self-start sm:self-center text-primary"
                     >
-                      预览知识卡
+                      {locale === 'en' ? 'Preview card' : '预览知识卡'}
                     </Button>
                   )}
                 </div>

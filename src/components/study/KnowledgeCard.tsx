@@ -36,18 +36,37 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { stripMarkdownForPreview } from '@/lib/ai-thread-nav';
-import { FLAG_META } from '@/lib/flags';
+import { FLAG_META, type FlagColor } from '@/lib/flags';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { FlagPickerPopover } from './FlagPickerPopover';
 import { BilingualContent } from './BilingualContent';
 import { cn } from '@/lib/utils';
 
-function formatAnnotationTimestamp(iso: string): string {
+const EN_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+function formatAnnotationTimestamp(iso: string, locale: UiLocale): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso;
   const d = new Date(ts);
   const pad = (n: number) => String(n).padStart(2, '0');
+  if (locale === 'en') {
+    return `${EN_MONTHS[d.getMonth()]} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
   return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
@@ -60,10 +79,65 @@ const COLLECTION_DOT_CLASS: Record<CollectionAccent, string> = {
 };
 
 const PRIORITY_META = {
-  core: { label: '核心', borderClass: 'border-l-sem-core', badgeVariant: 'core' as const },
-  important: { label: '重要', borderClass: 'border-l-sem-warn', badgeVariant: 'warn' as const },
-  background: { label: '背景', borderClass: 'border-l-sem-neutral', badgeVariant: 'neutral' as const },
+  core: { borderClass: 'border-l-sem-core', badgeVariant: 'core' as const },
+  important: { borderClass: 'border-l-sem-warn', badgeVariant: 'warn' as const },
+  background: { borderClass: 'border-l-sem-neutral', badgeVariant: 'neutral' as const },
 };
+
+function getPriorityLabel(
+  priority: CompiledConceptBlock['priority'],
+  locale: UiLocale,
+): string {
+  switch (priority) {
+    case 'core':
+      return locale === 'en' ? 'Core' : '核心';
+    case 'important':
+      return locale === 'en' ? 'Important' : '重要';
+    case 'background':
+    default:
+      return locale === 'en' ? 'Background' : '背景';
+  }
+}
+
+function getFlagLabel(color: FlagColor, locale: UiLocale): string {
+  switch (color) {
+    case 'red':
+      return locale === 'en' ? 'Red flag' : FLAG_META.red.label;
+    case 'yellow':
+      return locale === 'en' ? 'Yellow flag' : FLAG_META.yellow.label;
+    case 'green':
+      return locale === 'en' ? 'Green flag' : FLAG_META.green.label;
+    case 'blue':
+      return locale === 'en' ? 'Blue flag' : FLAG_META.blue.label;
+    case 'purple':
+      return locale === 'en' ? 'Purple flag' : FLAG_META.purple.label;
+  }
+}
+
+function getMasteryDesc(status: AssessedMasteryStatus, locale: UiLocale): string {
+  switch (status) {
+    case 'level_1':
+      return locale === 'en'
+        ? '1/5 · Unfamiliar (not mastered)'
+        : '1分 · 生疏（未掌握）';
+    case 'level_2':
+      return locale === 'en'
+        ? '2/5 · Weak (familiar but error-prone)'
+        : '2分 · 较弱（有印象但易错）';
+    case 'level_3':
+      return locale === 'en'
+        ? '3/5 · Moderate (understood but still fuzzy)'
+        : '3分 · 一般（理解但尚模糊）';
+    case 'level_4':
+      return locale === 'en'
+        ? '4/5 · Proficient (mostly mastered)'
+        : '4分 · 较熟（基本掌握）';
+    case 'level_5':
+      return locale === 'en'
+        ? '5/5 · Mastered (fully mastered & transferable)'
+        : '5分 · 精通（完全掌握可迁移）';
+  }
+}
 
 export function KnowledgeCard({
   concept,
@@ -110,6 +184,7 @@ export function KnowledgeCard({
     navigate,
     showToast,
   } = useStudy();
+  const { locale, t, pickText } = useI18n();
 
   const [localLang, setLocalLang] = useState<LanguageMode | null>(null);
   const [localClozeOverride, setLocalClozeOverride] = useState<boolean | null>(null);
@@ -270,14 +345,20 @@ export function KnowledgeCard({
           el.setSelectionRange(len, len);
         });
       } else if (detail.action === 'ask') {
-        openAiTutor({ conceptId: concept.id, sourceLabel: concept.titleZh });
+        openAiTutor({
+          conceptId: concept.id,
+          sourceLabel: pickText(
+            { en: concept.titleEn, zh: concept.titleZh },
+            concept.titleEn,
+          ),
+        });
       }
     };
     window.addEventListener('scholarkit:concept-card-action', onCardAction);
     return () => {
       window.removeEventListener('scholarkit:concept-card-action', onCardAction);
     };
-  }, [inDrawer, concept.id, concept.titleZh, openAiTutor]);
+  }, [inDrawer, concept.id, concept.titleEn, concept.titleZh, openAiTutor, pickText]);
 
   // Focus textarea at end of text ONLY when the inline handwritten editor is explicitly open
   useEffect(() => {
@@ -310,6 +391,8 @@ export function KnowledgeCard({
   const isActiveConcept = !inDrawer && activeConceptId === concept.id;
   const flagColor = getConceptFlag(concept.id);
   const flagMeta = flagColor ? FLAG_META[flagColor] : null;
+  const flagLabel = flagColor ? getFlagLabel(flagColor, locale) : null;
+  const lastUsedFlagLabel = getFlagLabel(lastUsedFlagColor, locale);
   const flagged = flagColor !== null;
   const conceptCollectionIds = getConceptCollectionIds(concept.id);
   const collected = isConceptCollected(concept.id);
@@ -317,8 +400,25 @@ export function KnowledgeCard({
   const inDefaultCollection = conceptCollectionIds.includes(defaultCollectionId);
   const inCustomCollectionsOnly = collected && !inDefaultCollection;
   const prio = PRIORITY_META[concept.priority];
+  const prioLabel = getPriorityLabel(concept.priority, locale);
   const contextRec = activeCourse.concepts[concept.id];
   const noteInputId = `concept-note-${inDrawer ? 'drawer-' : ''}${concept.id}`;
+  const conceptDisplayTitle = pickText(
+    { en: concept.titleEn, zh: concept.titleZh },
+    concept.titleEn,
+  );
+  const primaryTitle =
+    effectiveLang === 'zh'
+      ? concept.titleZh || concept.titleEn
+      : effectiveLang === 'en'
+        ? concept.titleEn || concept.titleZh
+        : concept.titleEn || concept.titleZh;
+  const secondaryTitle =
+    effectiveLang === 'en_zh' || effectiveLang === 'split'
+      ? concept.titleZh && concept.titleZh !== primaryTitle
+        ? concept.titleZh
+        : null
+      : null;
 
   const beginEditAnnotation = (ann: ConceptAnnotationRecord) => {
     setEditingAnnId(ann.id);
@@ -337,13 +437,13 @@ export function KnowledgeCard({
       answerExcerpt: cleanedAnswer,
     });
     setEditingAnnId(null);
-    showToast('已更新 AI 问答批注');
+    showToast(locale === 'en' ? 'AI Q&A annotation updated' : '已更新 AI 问答批注');
   };
 
   const handleDeleteAnnotation = async (annId: string) => {
     await deleteConceptAnnotation(concept.id, annId);
     if (editingAnnId === annId) setEditingAnnId(null);
-    showToast('已删除 AI 问答批注');
+    showToast(locale === 'en' ? 'AI Q&A annotation deleted' : '已删除 AI 问答批注');
   };
 
   const handleOpenSourceThread = (threadId: string) => {
@@ -359,6 +459,13 @@ export function KnowledgeCard({
   const handleToggleMastery = (target: AssessedMasteryStatus) => {
     const next: MasteryStatus = status === target ? 'unassessed' : target;
     void setConceptMastery(concept.id, next);
+    if (next === 'unassessed') {
+      showToast(
+        locale === 'en'
+          ? 'Mastery rating cleared (unassessed)'
+          : '已清除熟练度评分（重置为未评估）',
+      );
+    }
   };
 
   const handleMainBookmarkClick = () => {
@@ -458,9 +565,9 @@ export function KnowledgeCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
             <Badge variant={prio.badgeVariant} className="shrink-0">
-              {prio.label}
+              {prioLabel}
             </Badge>
-            {flagMeta && (
+            {flagMeta && flagLabel && (
               <span
                 data-testid="concept-flagged-badge"
                 data-flag-color={flagMeta.color}
@@ -470,27 +577,43 @@ export function KnowledgeCard({
                 )}
               >
                 <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                {flagMeta.label}
+                {flagLabel}
               </span>
             )}
             {aiAskCount > 0 && (
               <span
                 data-testid="concept-ai-ask-badge"
-                title={`累计向 AI 助教围绕本知识点提问 ${aiAskCount} 次`}
+                title={
+                  locale === 'en'
+                    ? `Asked AI Tutor ${aiAskCount} ${aiAskCount === 1 ? 'time' : 'times'} about this concept`
+                    : `累计向 AI 助教围绕本知识点提问 ${aiAskCount} 次`
+                }
                 className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium leading-tight text-muted-foreground tabular-nums whitespace-nowrap"
               >
                 <MessageSquare className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                <span>{aiAskCount} 次提问</span>
+                <span>
+                  {locale === 'en'
+                    ? `${aiAskCount} ${aiAskCount === 1 ? 'ask' : 'asks'}`
+                    : `${aiAskCount} 次提问`}
+                </span>
               </span>
             )}
             {hasActiveWeakness && (
               <span
                 data-testid="concept-weakness-badge"
-                title={activeWeaknessSignals.map((sig) => sig.reason).join('；')}
+                title={activeWeaknessSignals
+                  .map((sig) =>
+                    sig.source === 'manual'
+                      ? locale === 'en'
+                        ? 'Manually marked as weak for reinforcement'
+                        : '手动标为薄弱待强化'
+                      : sig.reason,
+                  )
+                  .join(locale === 'en' ? '; ' : '；')}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sem-warn/40 bg-sem-warn-soft/55 px-2 py-0.5 text-[11px] font-medium leading-tight text-sem-warn whitespace-nowrap"
               >
                 <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                <span>薄弱待强化</span>
+                <span>{locale === 'en' ? 'Needs reinforcement' : '薄弱待强化'}</span>
               </span>
             )}
             {concept.sourceRef && (
@@ -501,7 +624,9 @@ export function KnowledgeCard({
             )}
             {concept.prereqs.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[11px] text-muted-foreground whitespace-nowrap">先修:</span>
+                <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                  {t('study.prerequisites')}:
+                </span>
                 {concept.prereqs.map((pid) => {
                   const pRec = activeCourse.concepts[pid];
                   return (
@@ -512,7 +637,14 @@ export function KnowledgeCard({
                       className="inline-flex items-center gap-0.5 rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary-soft cursor-pointer"
                     >
                       <Link2 className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                      <span>{pRec ? pRec.concept.titleZh : pid}</span>
+                      <span>
+                        {pRec
+                          ? pickText(
+                              { en: pRec.concept.titleEn, zh: pRec.concept.titleZh },
+                              pRec.concept.titleEn,
+                            )
+                          : pid}
+                      </span>
                     </button>
                   );
                 })}
@@ -520,10 +652,12 @@ export function KnowledgeCard({
             )}
           </div>
           <h3 className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[1.06rem] font-semibold tracking-tight text-foreground leading-snug">
-            <span>{concept.titleEn}</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {concept.titleZh}
-            </span>
+            <span>{primaryTitle}</span>
+            {secondaryTitle && (
+              <span className="text-sm font-normal text-muted-foreground">
+                {secondaryTitle}
+              </span>
+            )}
           </h3>
           {concept.reason && !compact && (
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -553,24 +687,47 @@ export function KnowledgeCard({
                   setLocalHideSig((s) => s + 1);
                 }
               }}
-              title="切换本卡主动回忆挖空"
+              title={
+                locale === 'en'
+                  ? 'Toggle active-recall cloze for this card'
+                  : '切换本卡主动回忆挖空'
+              }
             >
               {isMasked ? (
                 <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               ) : (
                 <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               )}
-              {isMasked ? '取消挖空' : '单卡挖空'}
+              {isMasked
+                ? locale === 'en'
+                  ? 'Unmask'
+                  : '取消挖空'
+                : locale === 'en'
+                  ? 'Cloze'
+                  : '单卡挖空'}
             </Button>
           )}
 
           {/* Local Language Quick Toggle */}
-          <div className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
+          <div
+            role="group"
+            aria-label={
+              locale === 'en' ? 'Card content language' : '单卡正文语言切换'
+            }
+            className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
+          >
             {(['en', 'zh', 'split'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setLocalLang(localLang === m ? null : m)}
+                title={
+                  m === 'en'
+                    ? t('topbar.langEn')
+                    : m === 'zh'
+                      ? t('topbar.langZh')
+                      : t('topbar.langSplit')
+                }
                 className={cn(
                   'rounded px-1.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
                   effectiveLang === m
@@ -578,7 +735,15 @@ export function KnowledgeCard({
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {m === 'en' ? 'EN' : m === 'zh' ? '中' : '对照'}
+                {m === 'en'
+                  ? 'EN'
+                  : m === 'zh'
+                    ? locale === 'en'
+                      ? 'ZH'
+                      : '中'
+                    : locale === 'en'
+                      ? 'Split'
+                      : '对照'}
               </button>
             ))}
           </div>
@@ -586,17 +751,22 @@ export function KnowledgeCard({
           {/* 1–5 Numeric Mastery Scale (higher = better mastery; click active level again to reset) */}
           <div
             role="group"
-            aria-label="熟练度评分（1至5分，越高掌握越好）"
+            aria-label={
+              locale === 'en'
+                ? 'Mastery rating (1 to 5, higher means stronger mastery)'
+                : '熟练度评分（1至5分，越高掌握越好）'
+            }
             data-testid="mastery-scale"
             className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
           >
             {!inDrawer && (
               <span className="hidden @[36rem]:inline px-1 text-[10px] font-medium text-muted-foreground whitespace-nowrap">
-                熟练度
+                {locale === 'en' ? t('study.masteryStatus') : '熟练度'}
               </span>
             )}
             {MASTERY_LEVELS.map((item) => {
               const active = status === item.status;
+              const itemDesc = getMasteryDesc(item.status, locale);
               return (
                 <button
                   key={item.status}
@@ -606,8 +776,12 @@ export function KnowledgeCard({
                   onClick={() => handleToggleMastery(item.status)}
                   title={
                     active
-                      ? `${item.desc}，再次点击重置为未评估`
-                      : `${item.desc}（点击标记，再次点击重置）`
+                      ? locale === 'en'
+                        ? `${itemDesc} — click again to clear rating`
+                        : `${itemDesc}，再次点击重置为未评估`
+                      : locale === 'en'
+                        ? `${itemDesc} (click to rate, click again to clear)`
+                        : `${itemDesc}（点击标记，再次点击重置）`
                   }
                   className={cn(
                     'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
@@ -635,19 +809,33 @@ export function KnowledgeCard({
             onClick={handleToggleNotePanel}
             title={
               noteOpen
-                ? '收起个人批注'
+                ? locale === 'en'
+                  ? 'Collapse personal annotations'
+                  : '收起个人批注'
                 : hasAnyPersonalNote
                   ? annotationCount > 0
-                    ? `展开查看个人批注（共 ${totalAnnotationCount} 条）`
-                    : '展开查看个人批注'
-                  : '添加个人批注'
+                    ? locale === 'en'
+                      ? `Expand personal annotations (${totalAnnotationCount} total)`
+                      : `展开查看个人批注（共 ${totalAnnotationCount} 条）`
+                    : locale === 'en'
+                      ? 'Expand personal annotations'
+                      : '展开查看个人批注'
+                  : locale === 'en'
+                    ? 'Add personal annotation'
+                    : '添加个人批注'
             }
             aria-label={
               noteOpen
-                ? '收起个人批注'
+                ? locale === 'en'
+                  ? 'Collapse personal annotations'
+                  : '收起个人批注'
                 : hasAnyPersonalNote
-                  ? '查看个人批注'
-                  : '添加个人批注'
+                  ? locale === 'en'
+                    ? 'View personal annotations'
+                    : '查看个人批注'
+                  : locale === 'en'
+                    ? 'Add personal annotation'
+                    : '添加个人批注'
             }
           >
             {hasAnyPersonalNote ? (
@@ -683,11 +871,23 @@ export function KnowledgeCard({
                   setFlagPickerOpen((v) => !v);
                 }}
                 title={
-                  flagMeta
-                    ? `当前${flagMeta.label}（点击切换颜色或清除，快捷键 f）`
-                    : '选择旗标颜色（快捷键 f）'
+                  flagLabel
+                    ? locale === 'en'
+                      ? `Current: ${flagLabel} (click to change color or clear, shortcut f)`
+                      : `当前${flagLabel}（点击切换颜色或清除，快捷键 f）`
+                    : locale === 'en'
+                      ? 'Choose flag color (shortcut f)'
+                      : '选择旗标颜色（快捷键 f）'
                 }
-                aria-label={flagMeta ? `切换旗标颜色（当前${flagMeta.label}）` : '选择旗标颜色'}
+                aria-label={
+                  flagLabel
+                    ? locale === 'en'
+                      ? `Change flag color (current: ${flagLabel})`
+                      : `切换旗标颜色（当前${flagLabel}）`
+                    : locale === 'en'
+                      ? 'Choose flag color'
+                      : '选择旗标颜色'
+                }
               >
                 <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
               </Button>
@@ -706,14 +906,22 @@ export function KnowledgeCard({
                   aria-pressed={flagged}
                   onClick={() => void toggleConceptFlag(concept.id)}
                   title={
-                    flagMeta
-                      ? `取消${flagMeta.label}（按 f 可换色）`
-                      : `一键标记为${FLAG_META[lastUsedFlagColor].label}（按 f 可选 5 色）`
+                    flagLabel
+                      ? locale === 'en'
+                        ? `Remove ${flagLabel} (press f to change color)`
+                        : `取消${flagLabel}（按 f 可换色）`
+                      : locale === 'en'
+                        ? `Flag with ${lastUsedFlagLabel} (press f for 5 colors)`
+                        : `一键标记为${lastUsedFlagLabel}（按 f 可选 5 色）`
                   }
                   aria-label={
-                    flagMeta
-                      ? `取消${flagMeta.label}`
-                      : `标记为${FLAG_META[lastUsedFlagColor].label}`
+                    flagLabel
+                      ? locale === 'en'
+                        ? `Remove ${flagLabel}`
+                        : `取消${flagLabel}`
+                      : locale === 'en'
+                        ? `Flag with ${lastUsedFlagLabel}`
+                        : `标记为${lastUsedFlagLabel}`
                   }
                   className={cn(
                     'inline-flex h-full items-center gap-1 rounded-l-md px-1.5 transition-colors cursor-pointer',
@@ -735,8 +943,12 @@ export function KnowledgeCard({
                   type="button"
                   data-testid="concept-flag-picker"
                   aria-expanded={flagPickerOpen}
-                  aria-label="选择 5 色旗帜"
-                  title="选择旗帜颜色（1–5 / 0，快捷键 f）"
+                  aria-label={locale === 'en' ? 'Choose 5-color flag' : '选择 5 色旗帜'}
+                  title={
+                    locale === 'en'
+                      ? 'Choose flag color (1–5 / 0, shortcut f)'
+                      : '选择旗帜颜色（1–5 / 0，快捷键 f）'
+                  }
                   onClick={() => {
                     setPickerOpen(false);
                     setFlagPickerOpen((v) => !v);
@@ -785,17 +997,29 @@ export function KnowledgeCard({
                 onClick={handleMainBookmarkClick}
                 title={
                   inCustomCollectionsOnly
-                    ? '已加入自定义收藏夹（点击管理分组）'
+                    ? locale === 'en'
+                      ? 'In custom collections (click to manage folders)'
+                      : '已加入自定义收藏夹（点击管理分组）'
                     : inDefaultCollection
-                      ? '移出「重点收藏」'
-                      : '一键加入「重点收藏」'
+                      ? locale === 'en'
+                        ? 'Remove from Starred collection'
+                        : '移出「重点收藏」'
+                      : locale === 'en'
+                        ? 'Add to Starred collection'
+                        : '一键加入「重点收藏」'
                 }
                 aria-label={
                   inCustomCollectionsOnly
-                    ? '管理收藏夹分组'
+                    ? locale === 'en'
+                      ? 'Manage collection folders'
+                      : '管理收藏夹分组'
                     : inDefaultCollection
-                      ? '移出重点收藏'
-                      : '加入重点收藏'
+                      ? locale === 'en'
+                        ? 'Remove from Starred collection'
+                        : '移出重点收藏'
+                      : locale === 'en'
+                        ? 'Add to Starred collection'
+                        : '加入重点收藏'
                 }
                 className={cn(
                   'inline-flex h-full items-center gap-1 rounded-l-md px-1.5 transition-colors cursor-pointer',
@@ -822,8 +1046,14 @@ export function KnowledgeCard({
                 type="button"
                 data-testid="concept-collection-picker"
                 aria-expanded={pickerOpen}
-                aria-label="选择收藏夹分组"
-                title="选择或新建收藏夹分组"
+                aria-label={
+                  locale === 'en' ? 'Choose collection folders' : '选择收藏夹分组'
+                }
+                title={
+                  locale === 'en'
+                    ? 'Choose or create collection folders'
+                    : '选择或新建收藏夹分组'
+                }
                 onClick={() => {
                   setFlagPickerOpen(false);
                   collectionPopover.reposition();
@@ -857,10 +1087,12 @@ export function KnowledgeCard({
                 >
                   <div className="mb-2 flex items-center justify-between gap-2 px-1">
                     <span className="text-[11px] font-semibold text-foreground">
-                      加入收藏夹分组
+                      {locale === 'en' ? 'Add to collections' : '加入收藏夹分组'}
                     </span>
                     <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      已选 {conceptCollectionIds.length}/{collections.length}
+                      {locale === 'en'
+                        ? `${conceptCollectionIds.length}/${collections.length} selected`
+                        : `已选 ${conceptCollectionIds.length}/${collections.length}`}
                     </span>
                   </div>
 
@@ -871,6 +1103,10 @@ export function KnowledgeCard({
                     {collections.map((col) => {
                       const checked = conceptCollectionIds.includes(col.id);
                       const dotClass = COLLECTION_DOT_CLASS[col.accent ?? 'primary'];
+                      const displayColName =
+                        col.isDefault && locale === 'en' && /[\u4e00-\u9fff]/.test(col.name)
+                          ? 'Starred'
+                          : col.name;
                       return (
                         <button
                           key={col.id}
@@ -892,16 +1128,16 @@ export function KnowledgeCard({
                                   : 'border-border-strong bg-background',
                               )}
                             >
-                              {checked && <Check className="h-2.5 w-2.5" />}
+                              {checked && <Check className="h-2.5 w-2.5" strokeWidth={1.75} />}
                             </span>
                             <span
                               aria-hidden="true"
                               className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)}
                             />
-                            <span className="truncate">{col.name}</span>
+                            <span className="truncate">{displayColName}</span>
                             {col.isDefault && (
                               <span className="shrink-0 rounded bg-surface-subtle px-1 py-0.2 text-[9.5px] font-normal text-muted-foreground">
-                                默认
+                                {t('common.default')}
                               </span>
                             )}
                           </span>
@@ -921,7 +1157,12 @@ export function KnowledgeCard({
                       type="text"
                       value={newFolderName}
                       onChange={(e) => setNewFolderName(e.target.value)}
-                      placeholder="+ 新建收藏夹..."
+                      placeholder={
+                        locale === 'en' ? '+ New collection...' : '+ 新建收藏夹...'
+                      }
+                      aria-label={
+                        locale === 'en' ? 'New collection name' : '新建收藏夹名称'
+                      }
                       maxLength={32}
                       className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                     />
@@ -931,9 +1172,16 @@ export function KnowledgeCard({
                       variant="soft"
                       disabled={!newFolderName.trim() || creatingFolder}
                       className="h-7 shrink-0 px-2"
-                      title="创建收藏夹并加入当前知识点"
+                      title={
+                        locale === 'en'
+                          ? 'Create collection and add this concept'
+                          : '创建收藏夹并加入当前知识点'
+                      }
+                      aria-label={
+                        locale === 'en' ? 'Create collection' : '创建收藏夹'
+                      }
                     >
-                      <Plus className="h-3.5 w-3.5" />
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </Button>
                   </form>
 
@@ -946,8 +1194,8 @@ export function KnowledgeCard({
                       }}
                       className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
                     >
-                      <FolderPlus className="h-3 w-3" />
-                      打开我的收藏夹管理
+                      <FolderPlus className="h-3 w-3" strokeWidth={1.75} />
+                      {locale === 'en' ? 'Manage my collections' : '打开我的收藏夹管理'}
                     </button>
                   )}
                 </div>,
@@ -970,24 +1218,47 @@ export function KnowledgeCard({
             onClick={() => {
               if (hasActiveWeakness) {
                 void resolveConceptWeakness(concept.id);
-                showToast('已解除该知识点的薄弱标记');
+                showToast(
+                  locale === 'en'
+                    ? 'Weakness flag cleared for this concept'
+                    : '已解除该知识点的薄弱标记',
+                );
               } else {
                 void markConceptWeakness(concept.id, {
                   source: 'manual',
-                  reason: '手动标为薄弱待强化',
+                  reason:
+                    locale === 'en'
+                      ? 'Manually marked as weak for reinforcement'
+                      : '手动标为薄弱待强化',
                   boostFsrs: true,
                   boostLevel: 2,
                   lowerMasteryTo2: false,
                 });
-                showToast('已加入薄弱知识点本并提升 FSRS 复习优先级');
+                showToast(
+                  locale === 'en'
+                    ? 'Added to weak concepts & boosted FSRS review priority'
+                    : '已加入薄弱知识点本并提升 FSRS 复习优先级',
+                );
               }
             }}
             title={
               hasActiveWeakness
-                ? '标为已攻克（解除薄弱待强化标记）'
-                : '标为薄弱知识点并提升 FSRS 复习优先级'
+                ? locale === 'en'
+                  ? 'Mark as resolved (clear weakness flag)'
+                  : '标为已攻克（解除薄弱待强化标记）'
+                : locale === 'en'
+                  ? 'Mark as weak concept & boost FSRS review priority'
+                  : '标为薄弱知识点并提升 FSRS 复习优先级'
             }
-            aria-label={hasActiveWeakness ? '解除薄弱标记' : '标为薄弱知识点'}
+            aria-label={
+              hasActiveWeakness
+                ? locale === 'en'
+                  ? 'Clear weakness flag'
+                  : '解除薄弱标记'
+                : locale === 'en'
+                  ? 'Mark as weak concept'
+                  : '标为薄弱知识点'
+            }
           >
             {hasActiveWeakness ? (
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
@@ -1006,13 +1277,25 @@ export function KnowledgeCard({
               inDrawer ? 'w-7 px-0' : 'px-1.5',
             )}
             onClick={() =>
-              openAiTutor({ conceptId: concept.id, sourceLabel: concept.titleZh })
+              openAiTutor({ conceptId: concept.id, sourceLabel: conceptDisplayTitle })
             }
-            title="向 AI 助教提问本知识点"
-            aria-label="向 AI 助教提问本知识点"
+            title={
+              locale === 'en'
+                ? 'Ask AI Tutor about this concept'
+                : '向 AI 助教提问本知识点'
+            }
+            aria-label={
+              locale === 'en'
+                ? 'Ask AI Tutor about this concept'
+                : '向 AI 助教提问本知识点'
+            }
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            {!inDrawer && <span className="hidden @[40rem]:inline text-[11px]">问 AI</span>}
+            {!inDrawer && (
+              <span className="hidden @[40rem]:inline text-[11px]">
+                {t('study.askAi')}
+              </span>
+            )}
           </Button>
         </div>
       </div>
@@ -1034,10 +1317,14 @@ export function KnowledgeCard({
                 className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
                 strokeWidth={1.75}
               />
-              <span className="text-xs font-semibold text-foreground">个人批注</span>
+              <span className="text-xs font-semibold text-foreground">
+                {locale === 'en' ? 'Personal Annotations' : '个人批注'}
+              </span>
               {totalAnnotationCount > 0 && (
                 <span className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
-                  共 {totalAnnotationCount} 条
+                  {locale === 'en'
+                    ? `${totalAnnotationCount} total`
+                    : `共 ${totalAnnotationCount} 条`}
                 </span>
               )}
             </div>
@@ -1050,7 +1337,15 @@ export function KnowledgeCard({
                   className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
                 >
                   <PenLine className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>{hasNote ? '编辑手写批注' : '+ 添加手写批注'}</span>
+                  <span>
+                    {hasNote
+                      ? locale === 'en'
+                        ? 'Edit personal note'
+                        : '编辑手写批注'
+                      : locale === 'en'
+                        ? '+ Add personal note'
+                        : '+ 添加手写批注'}
+                  </span>
                 </button>
               )}
               <button
@@ -1062,10 +1357,18 @@ export function KnowledgeCard({
                 }}
                 className="rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
               >
-                收起
+                {locale === 'en' ? 'Collapse' : '收起'}
               </button>
             </div>
           </div>
+
+          {!hasNote && !handwrittenEditorOpen && annotationCount === 0 && (
+            <p className="rounded-lg border border-dashed border-border bg-surface/60 px-3 py-2.5 text-xs text-muted-foreground">
+              {locale === 'en'
+                ? 'No personal notes or AI Q&A annotations yet.'
+                : '暂无个人手写批注或 AI 问答批注。'}
+            </p>
+          )}
 
           {/* Unified Handwritten Note Card */}
           {(hasNote || handwrittenEditorOpen) && (
@@ -1079,10 +1382,12 @@ export function KnowledgeCard({
                   className="inline-flex items-center gap-1.5 font-medium text-foreground"
                 >
                   <PenLine className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>手写批注</span>
+                  <span>{locale === 'en' ? 'Personal Note' : '手写批注'}</span>
                   {handwrittenEditorOpen && (
                     <span className="font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
-                      {note.length} 字 · 自动保存
+                      {locale === 'en'
+                        ? `${note.length} chars · Auto-saved`
+                        : `${note.length} 字 · 自动保存`}
                     </span>
                   )}
                 </label>
@@ -1096,7 +1401,7 @@ export function KnowledgeCard({
                           className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
                         >
                           <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          清空
+                          {locale === 'en' ? 'Clear' : '清空'}
                         </button>
                       )}
                       <button
@@ -1105,7 +1410,7 @@ export function KnowledgeCard({
                         className="inline-flex items-center gap-0.5 rounded border border-border bg-surface-subtle px-2 py-0.5 font-medium text-foreground hover:bg-surface transition-colors cursor-pointer"
                       >
                         <Check className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        完成
+                        {t('common.done')}
                       </button>
                     </>
                   ) : (
@@ -1116,7 +1421,7 @@ export function KnowledgeCard({
                         className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
                       >
                         <Edit3 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        编辑
+                        {t('common.edit')}
                       </button>
                       <button
                         type="button"
@@ -1127,7 +1432,7 @@ export function KnowledgeCard({
                         className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        删除
+                        {t('common.delete')}
                       </button>
                     </>
                   )}
@@ -1141,7 +1446,11 @@ export function KnowledgeCard({
                   value={note}
                   onChange={(e) => void setConceptNote(concept.id, e.target.value)}
                   rows={3}
-                  placeholder="记录自己的口诀、疑问、作业踩坑或老师课堂补充..."
+                  placeholder={
+                    locale === 'en'
+                      ? 'Jot down mnemonics, questions, homework pitfalls, or lecture tips...'
+                      : '记录自己的口诀、疑问、作业踩坑或老师课堂补充...'
+                  }
                   className="w-full resize-y rounded-md border border-border bg-surface-subtle/40 px-2.5 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                 />
               ) : (
@@ -1174,9 +1483,11 @@ export function KnowledgeCard({
                           className="h-3 w-3 shrink-0 text-primary"
                           strokeWidth={1.75}
                         />
-                        <span className="font-medium text-foreground">AI 问答批注</span>
+                        <span className="font-medium text-foreground">
+                          {locale === 'en' ? 'AI Q&A Annotation' : 'AI 问答批注'}
+                        </span>
                         <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                          {formatAnnotationTimestamp(ann.createdAt)}
+                          {formatAnnotationTimestamp(ann.createdAt, locale)}
                         </span>
                       </span>
 
@@ -1188,10 +1499,14 @@ export function KnowledgeCard({
                               data-testid="annotation-open-thread-btn"
                               onClick={() => handleOpenSourceThread(ann.sourceThreadId!)}
                               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-                              title="切换 AI 助教至该条批注对应的原对话"
+                              title={
+                                locale === 'en'
+                                  ? 'Open original conversation in AI Tutor'
+                                  : '切换 AI 助教至该条批注对应的原对话'
+                              }
                             >
                               <History className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                              回看原对话
+                              {locale === 'en' ? 'Source chat' : '回看原对话'}
                             </button>
                           )}
                           <button
@@ -1201,7 +1516,7 @@ export function KnowledgeCard({
                             className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
                           >
                             <Edit3 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            编辑
+                            {t('common.edit')}
                           </button>
                           <button
                             type="button"
@@ -1210,7 +1525,7 @@ export function KnowledgeCard({
                             className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
                           >
                             <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            删除
+                            {t('common.delete')}
                           </button>
                         </div>
                       )}
@@ -1223,31 +1538,45 @@ export function KnowledgeCard({
                       >
                         <div className="space-y-1">
                           <label className="text-[10.5px] font-medium text-muted-foreground">
-                            摘录原文（可选）
+                            {locale === 'en'
+                              ? 'Quoted excerpt (optional)'
+                              : '摘录原文（可选）'}
                           </label>
                           <input
                             type="text"
                             value={annQuoteDraft}
                             onChange={(e) => setAnnQuoteDraft(e.target.value)}
-                            placeholder="原笔记中划选的句子或定义..."
+                            placeholder={
+                              locale === 'en'
+                                ? 'Highlighted sentence or definition from the notes...'
+                                : '原笔记中划选的句子或定义...'
+                            }
                             className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                           />
                         </div>
                         <div className="space-y-1">
                           <label className="text-[10.5px] font-medium text-muted-foreground">
-                            原提问 Q（可选）
+                            {locale === 'en'
+                              ? 'Original question Q (optional)'
+                              : '原提问 Q（可选）'}
                           </label>
                           <input
                             type="text"
                             value={annQuestionDraft}
                             onChange={(e) => setAnnQuestionDraft(e.target.value)}
-                            placeholder="当时向 AI 助教提出的问题..."
+                            placeholder={
+                              locale === 'en'
+                                ? 'Question asked to the AI Tutor...'
+                                : '当时向 AI 助教提出的问题...'
+                            }
                             className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                           />
                         </div>
                         <div className="space-y-1">
                           <label className="text-[10.5px] font-medium text-muted-foreground">
-                            AI 解答摘录 A（支持 Markdown / $LaTeX$）
+                            {locale === 'en'
+                              ? 'AI answer excerpt A (Markdown / $LaTeX$ supported)'
+                              : 'AI 解答摘录 A（支持 Markdown / $LaTeX$）'}
                           </label>
                           <textarea
                             rows={3}
@@ -1265,7 +1594,7 @@ export function KnowledgeCard({
                             onClick={() => setEditingAnnId(null)}
                             className="h-6 px-2 text-[11px]"
                           >
-                            取消
+                            {t('common.cancel')}
                           </Button>
                           <Button
                             type="submit"
@@ -1275,7 +1604,7 @@ export function KnowledgeCard({
                             className="h-6 border-border-strong px-2.5 text-[11px]"
                           >
                             <Check className="h-3 w-3" strokeWidth={1.75} />
-                            保存修改
+                            {locale === 'en' ? 'Save changes' : '保存修改'}
                           </Button>
                         </div>
                       </form>
@@ -1283,7 +1612,7 @@ export function KnowledgeCard({
                       <div className="space-y-2">
                         {ann.quote && (
                           <blockquote className="rounded-r border-l-2 border-border-strong bg-surface-subtle/60 px-2.5 py-1 text-[11.5px] leading-snug text-muted-foreground break-words">
-                            “{ann.quote}”
+                            {locale === 'en' ? `"${ann.quote}"` : `“${ann.quote}”`}
                           </blockquote>
                         )}
 
@@ -1322,7 +1651,11 @@ export function KnowledgeCard({
             setNoteOpen(true);
             setHandwrittenEditorOpen(hasNote && annotationCount === 0);
           }}
-          title="点击展开查看与编辑个人批注及 AI 问答批注"
+          title={
+            locale === 'en'
+              ? 'Click to expand and edit personal notes & AI Q&A annotations'
+              : '点击展开查看与编辑个人批注及 AI 问答批注'
+          }
           className="mt-3 flex w-full items-start justify-between gap-2.5 rounded-lg border border-border-strong/70 bg-surface-subtle/40 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-surface-subtle/70 cursor-pointer"
         >
           <span className="flex min-w-0 flex-1 items-start gap-2">
@@ -1333,10 +1666,16 @@ export function KnowledgeCard({
             <span className="min-w-0 flex-1 space-y-0.5">
               <span className="block text-[11px] font-medium text-muted-foreground">
                 {hasNote && annotationCount > 0
-                  ? `个人批注 · 手写 + ${annotationCount} 条 AI 问答`
+                  ? locale === 'en'
+                    ? `Annotations · Note + ${annotationCount} AI Q&A`
+                    : `个人批注 · 手写 + ${annotationCount} 条 AI 问答`
                   : annotationCount > 0
-                    ? `个人批注 · ${annotationCount} 条 AI 问答`
-                    : '个人批注 · 手写批注'}
+                    ? locale === 'en'
+                      ? `Annotations · ${annotationCount} AI Q&A`
+                      : `个人批注 · ${annotationCount} 条 AI 问答`
+                    : locale === 'en'
+                      ? 'Annotations · Personal note'
+                      : '个人批注 · 手写批注'}
               </span>
               <span className="line-clamp-2 break-words text-xs leading-relaxed text-foreground/90">
                 {hasNote
@@ -1353,7 +1692,7 @@ export function KnowledgeCard({
             </span>
           </span>
           <span className="no-print shrink-0 text-[11px] font-medium text-muted-foreground">
-            展开
+            {locale === 'en' ? 'Expand' : '展开'}
           </span>
         </button>
       )}
@@ -1369,6 +1708,14 @@ export function KnowledgeCard({
           revealSignal={revealAllSignal + localRevealSig}
           hideSignal={hideAllSignal + localHideSig}
           showColumnHeaders
+          zhToggleLabel={
+            locale === 'en'
+              ? 'Show Chinese translation (Ctrl+F searchable)'
+              : '展开中文精准译文（Ctrl+F 仍可直接检索）'
+          }
+          zhCollapseLabel={
+            locale === 'en' ? 'Hide Chinese translation' : '收起中文精准译文'
+          }
         />
       </div>
 
@@ -1376,7 +1723,9 @@ export function KnowledgeCard({
       {contextRec && contextRec.relatedQuestionIds.length > 0 && !inDrawer && (
         <div className="mt-3.5 border-t border-border/70 pt-3">
           <div className="no-print flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>关联练习题：</span>
+            <span>
+              {locale === 'en' ? 'Related practice questions:' : '关联练习题：'}
+            </span>
             {contextRec.relatedQuestionIds.map((ref) => {
               const [examId, qId] = ref.split(':');
               return (

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { CompiledBilingualBlock, CompiledModule, LanguageMode, MasteryStatus } from '@schema/index';
 import { useConceptFilter, useStudy } from '@/engine/study-context';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { MASTERY_STATUS_META, computeMasterySummary } from '@/lib/mastery';
@@ -30,6 +32,21 @@ import { Callout, DiagramBlock } from './CalloutAndDiagram';
 import { RichHtml } from './RichHtml';
 import { cn } from '@/lib/utils';
 
+const EN_MASTERY_COMPACT_LABELS: Record<MasteryStatus, string> = {
+  unassessed: 'Unassessed',
+  level_1: '1/5 Unfamiliar',
+  level_2: '2/5 Weak',
+  level_3: '3/5 Fair',
+  level_4: '4/5 Familiar',
+  level_5: '5/5 Mastered',
+};
+
+function formatMasteryBadge(status: MasteryStatus, locale: UiLocale): string {
+  return locale === 'en'
+    ? EN_MASTERY_COMPACT_LABELS[status]
+    : MASTERY_STATUS_META[status].compactBadgeLabel;
+}
+
 function BilingualBridgeBlock({
   block,
   globalLang,
@@ -43,6 +60,7 @@ function BilingualBridgeBlock({
   revealSignal: number;
   hideSignal: number;
 }) {
+  const { locale } = useI18n();
   const [localLang, setLocalLang] = useState<LanguageMode | null>(null);
   const effectiveLang = localLang ?? globalLang;
 
@@ -56,7 +74,7 @@ function BilingualBridgeBlock({
           <h4 className="text-sm font-semibold text-foreground">{block.title}</h4>
         ) : (
           <span className="text-[11px] font-medium text-muted-foreground">
-            小节导读与衔接 · Section Bridge
+            {locale === 'en' ? 'Section Bridge' : '小节导读与衔接 · Section Bridge'}
           </span>
         )}
         <div className="no-print inline-flex items-center rounded-md bg-surface-subtle/85 p-0.5 text-[11px] opacity-75 transition-opacity group-hover:opacity-100">
@@ -72,7 +90,15 @@ function BilingualBridgeBlock({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {m === 'en' ? 'EN' : m === 'zh' ? '中' : '双语'}
+              {m === 'en'
+                ? 'EN'
+                : m === 'zh'
+                  ? locale === 'en'
+                    ? 'ZH'
+                    : '中'
+                  : locale === 'en'
+                    ? 'Bilingual'
+                    : '双语'}
             </button>
           ))}
         </div>
@@ -88,8 +114,14 @@ function BilingualBridgeBlock({
         masked={masked}
         revealSignal={revealSignal}
         hideSignal={hideSignal}
-        zhToggleLabel="展开本段中文译文（Ctrl+F 仍可直接检索）"
-        zhCollapseLabel="收起本段中文译文"
+        zhToggleLabel={
+          locale === 'en'
+            ? 'Show Chinese translation for this section (Ctrl+F searchable)'
+            : '展开本段中文译文（Ctrl+F 仍可直接检索）'
+        }
+        zhCollapseLabel={
+          locale === 'en' ? 'Hide Chinese translation' : '收起本段中文译文'
+        }
       />
     </section>
   );
@@ -127,6 +159,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     matchesConceptFilter,
     resetConceptFilter,
   } = useConceptFilter();
+  const { locale, t, pickText } = useI18n();
   const { bindings: shortcutBindings } = useShortcutBindings();
 
   const restoringRef = useRef(false);
@@ -172,7 +205,11 @@ export function ModuleView({ module }: { module: CompiledModule }) {
             anchorTitle: saved.anchorTitle,
           };
           if (saved.scrollPct >= 5) {
-            showToast(`已恢复上次阅读位置（约 ${saved.scrollPct}%）`);
+            showToast(
+              locale === 'en'
+                ? `Restored previous reading position (~${saved.scrollPct}%)`
+                : `已恢复上次阅读位置（约 ${saved.scrollPct}%）`,
+            );
           }
         } else {
           window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -409,10 +446,18 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           const currentStatus = getConceptStatus(targetId);
           if (currentStatus === nextStatus) {
             void setConceptMastery(targetId, 'unassessed');
-            showToast('已清除当前知识卡熟练度评分');
+            showToast(
+              locale === 'en'
+                ? 'Cleared mastery rating for current concept'
+                : '已清除当前知识卡熟练度评分',
+            );
           } else {
             void setConceptMastery(targetId, nextStatus);
-            showToast(`已评熟练度：${MASTERY_STATUS_META[nextStatus].compactBadgeLabel}`);
+            showToast(
+              locale === 'en'
+                ? `Mastery rated: ${formatMasteryBadge(nextStatus, locale)}`
+                : `已评熟练度：${formatMasteryBadge(nextStatus, locale)}`,
+            );
           }
           return;
         }
@@ -457,7 +502,9 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         const rec = activeCourse.concepts[targetId];
         openAiTutor({
           conceptId: targetId,
-          sourceLabel: rec?.concept.titleZh ?? targetId,
+          sourceLabel: rec
+            ? pickText({ en: rec.concept.titleEn, zh: rec.concept.titleZh }, targetId)
+            : targetId,
         });
       }
     };
@@ -476,11 +523,15 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     activeCourse.concepts,
     openAiTutor,
     showToast,
+    locale,
+    pickText,
   ]);
 
   const moduleIdx = activeCourse.modules.findIndex((m) => m.meta.id === module.meta.id);
+  const prevModule = moduleIdx > 0 ? activeCourse.modules[moduleIdx - 1] : undefined;
   const nextModule = moduleIdx >= 0 ? activeCourse.modules[moduleIdx + 1] : undefined;
   const firstExam = activeCourse.exams[0];
+  const localizedModuleTitle = pickText(module.meta.title);
 
   const conceptCount = module.conceptIds.length;
   const moduleSummary = useMemo(
@@ -500,20 +551,45 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {module.meta.week && <Badge variant="primary">Week {module.meta.week}</Badge>}
           <span className="inline-flex items-center gap-1 tabular-nums">
-            <Clock className="h-3.5 w-3.5" />约 {module.meta.estimatedMinutes} 分钟
+            <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {t('study.estimatedTime', { minutes: module.meta.estimatedMinutes })}
           </span>
           <span className="inline-flex items-center gap-1 tabular-nums">
-            <Layers className="h-3.5 w-3.5" />
-            已熟练(4–5分) {moduleSummary.proficient} / {conceptCount} · 综合{' '}
-            {moduleSummary.weightedPct}%
-            {moduleSummary.avgScore !== null && ` · 均分 ${moduleSummary.avgScore.toFixed(1)}/5`}
+            <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {locale === 'en' ? (
+              <>
+                Proficient (4–5): {moduleSummary.proficient} / {conceptCount} · Overall{' '}
+                {moduleSummary.weightedPct}%
+                {moduleSummary.avgScore !== null && ` · Avg ${moduleSummary.avgScore.toFixed(1)}/5`}
+              </>
+            ) : (
+              <>
+                已熟练(4–5分) {moduleSummary.proficient} / {conceptCount} · 综合{' '}
+                {moduleSummary.weightedPct}%
+                {moduleSummary.avgScore !== null && ` · 均分 ${moduleSummary.avgScore.toFixed(1)}/5`}
+              </>
+            )}
           </span>
         </div>
 
-        <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
-          {module.meta.title.en}
-        </h1>
-        <p className="mt-1 text-base font-medium text-muted-foreground">{module.meta.title.zh}</p>
+        {languageMode === 'zh' ? (
+          <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
+            {module.meta.title.zh}
+          </h1>
+        ) : languageMode === 'en' ? (
+          <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
+            {module.meta.title.en}
+          </h1>
+        ) : (
+          <>
+            <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
+              {module.meta.title.en}
+            </h1>
+            <p className="mt-1 text-base font-medium text-muted-foreground">
+              {module.meta.title.zh}
+            </p>
+          </>
+        )}
         {languageMode === 'en' ? (
           <p className="mt-3 text-sm leading-relaxed text-foreground/85">{module.meta.summary.en}</p>
         ) : languageMode === 'zh' ? (
@@ -528,8 +604,10 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         {module.meta.objectives.length > 0 && readingMode !== 'cram' && !isConceptFilterActive && (
           <div className="mt-4 rounded-xl border border-border bg-surface-subtle/60 p-4">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Target className="h-3.5 w-3.5 text-primary" />
-              本章学习目标 · Learning Objectives
+              <Target className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+              {locale === 'en'
+                ? t('study.learningObjectives')
+                : '本章学习目标 · Learning Objectives'}
             </div>
             <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-foreground/85 list-disc pl-4">
               {module.meta.objectives.map((obj, i) => (
@@ -548,7 +626,10 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           navigate({
             view: 'flashcards',
             conceptIds: matchedIds,
-            scopeLabel: `${module.meta.title.zh} · 筛选命中`,
+            scopeLabel:
+              locale === 'en'
+                ? `${localizedModuleTitle} · Filtered`
+                : `${localizedModuleTitle} · 筛选命中`,
           })
         }
         onLaunchExam={(_matchedIds, matchedQuestions) => {
@@ -556,7 +637,10 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           navigate({
             view: 'exam',
             examId: firstExam.id,
-            customTitle: `专项组卷 · ${module.meta.title.zh} (${matchedQuestions.length} 题)`,
+            customTitle:
+              locale === 'en'
+                ? `Focused Drill · ${localizedModuleTitle} (${matchedQuestions.length} Qs)`
+                : `专项组卷 · ${localizedModuleTitle} (${matchedQuestions.length} 题)`,
             customQuestions: matchedQuestions,
           });
         }}
@@ -564,8 +648,14 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           openAiTutor({
             conceptIds: matchedIds,
             promptModeId: 'exam_trap',
-            sourceLabel: `${module.meta.title.zh} 筛选复盘`,
-            promptPreset: `请围绕我在「${module.meta.title.zh}」中筛选出的 ${matchedIds.length} 个知识点进行集中复盘，梳理概念对比、高频陷阱与自检要点。`,
+            sourceLabel:
+              locale === 'en'
+                ? `${localizedModuleTitle} · Filtered Review`
+                : `${localizedModuleTitle} 筛选复盘`,
+            promptPreset:
+              locale === 'en'
+                ? `Please conduct a focused review of the ${matchedIds.length} filtered concepts from "${localizedModuleTitle}", highlighting key comparisons, common exam traps, and self-check points.`
+                : `请围绕我在「${localizedModuleTitle}」中筛选出的 ${matchedIds.length} 个知识点进行集中复盘，梳理概念对比、高频陷阱与自检要点。`,
             autoSubmit: true,
           })
         }
@@ -575,15 +665,17 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       {readingMode === 'cram' && (
         <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-medium text-primary">
-            <Filter className="h-3.5 w-3.5" />
-            考前速记模式：已隐藏长段铺垫与推导，仅保留核心卡、辨析表与易错红线
+            <Filter className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {locale === 'en'
+              ? 'Cram Mode: Long prose and derivations are hidden, keeping core cards, comparisons, and pitfalls.'
+              : '考前速记模式：已隐藏长段铺垫与推导，仅保留核心卡、辨析表与易错红线'}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                ['all', '全部级别'],
-                ['core', '仅核心'],
-                ['core_important', '核心+重要'],
+                ['all', locale === 'en' ? 'All Levels' : '全部级别'],
+                ['core', locale === 'en' ? 'Core Only' : '仅核心'],
+                ['core_important', locale === 'en' ? 'Core + Important' : '核心+重要'],
               ] as const
             ).map(([k, label]) => (
               <Button
@@ -605,19 +697,21 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       {clozeEnabled && (
         <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-2.5">
           <span className="text-xs font-medium text-primary">
-            全局主动回忆挖空已开启（Alt+C 切换）：先在脑中提取关键词，再点击胶囊逐一核对
+            {locale === 'en'
+              ? 'Global active-recall cloze enabled (Alt+C to toggle): recall key terms first, then click pills to verify.'
+              : '全局主动回忆挖空已开启（Alt+C 切换）：先在脑中提取关键词，再点击胶囊逐一核对'}
           </span>
           <div className="flex items-center gap-1.5">
             <Button size="xs" variant="outline" onClick={triggerHideAllCloze}>
               <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-              全部重遮
+              {locale === 'en' ? 'Mask All' : '全部重遮'}
             </Button>
             <Button size="xs" variant="outline" onClick={triggerRevealAllCloze}>
               <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-              全部揭晓
+              {locale === 'en' ? 'Reveal All' : '全部揭晓'}
             </Button>
             <Button size="xs" variant="ghost" onClick={() => setClozeEnabled(false)}>
-              关闭挖空
+              {locale === 'en' ? 'Exit Cloze' : '关闭挖空'}
             </Button>
           </div>
         </div>
@@ -628,13 +722,17 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         <div className="mt-8 rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
           <CheckCircle2 className="mx-auto h-9 w-9 text-sem-ok" strokeWidth={1.75} />
           <h2 className="text-base font-semibold text-foreground">
-            本章当前组合筛选下没有匹配的知识点
+            {locale === 'en'
+              ? 'No concepts match the active filters in this module'
+              : '本章当前组合筛选下没有匹配的知识点'}
           </h2>
           <p className="text-xs text-muted-foreground">
-            你可以点击顶部「筛选」按钮展开筛选面板调整条件，也可以暂停或清空筛选查看完整讲义。
+            {locale === 'en'
+              ? 'Open the top Filter bar to adjust criteria, or pause/clear filters to view the full notes.'
+              : '你可以点击顶部「筛选」按钮展开筛选面板调整条件，也可以暂停或清空筛选查看完整讲义。'}
           </p>
           <Button size="sm" variant="outline" onClick={resetConceptFilter}>
-            恢复显示全部内容
+            {locale === 'en' ? 'Show All Content' : '恢复显示全部内容'}
           </Button>
         </div>
       ) : (
@@ -716,24 +814,37 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
       {/* Bottom Study Loop Action Bar — Single Primary CTA */}
       <footer className="no-print mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
-        {firstExam ? (
-          <Button
-            variant={nextModule ? 'outline' : 'default'}
-            onClick={() => navigate({ view: 'exam', examId: firstExam.id })}
-          >
-            <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
-            前往配套模拟卷检验掌握度
-          </Button>
-        ) : (
-          <div />
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {prevModule && (
+            <Button
+              variant="outline"
+              onClick={() => navigate({ view: 'module', moduleId: prevModule.meta.id })}
+            >
+              <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+              {locale === 'en'
+                ? `${t('study.prevModule')}: ${pickText(prevModule.meta.title)}`
+                : `${t('study.prevModule')}：${pickText(prevModule.meta.title)}`}
+            </Button>
+          )}
+          {firstExam && (
+            <Button
+              variant={nextModule ? 'outline' : 'default'}
+              onClick={() => navigate({ view: 'exam', examId: firstExam.id })}
+            >
+              <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
+              {locale === 'en' ? t('study.goPracticeExam') : '前往配套模拟卷检验掌握度'}
+            </Button>
+          )}
+        </div>
 
         {nextModule && (
           <Button
             variant="default"
             onClick={() => navigate({ view: 'module', moduleId: nextModule.meta.id })}
           >
-            下一章：{nextModule.meta.title.zh}
+            {locale === 'en'
+              ? `${t('study.nextModule')}: ${pickText(nextModule.meta.title)}`
+              : `${t('study.nextModule')}：${pickText(nextModule.meta.title)}`}
             <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
           </Button>
         )}

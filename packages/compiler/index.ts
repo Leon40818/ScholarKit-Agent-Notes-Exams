@@ -40,6 +40,59 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
+function stripHtmlForSearch(html?: string): string {
+  if (!html) return '';
+  return html
+    .replace(/<span class="katex-mathml">[\s\S]*?<\/span>/gi, ' ')
+    .replace(/<(script|style|svg)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectModuleExtraSearchText(mod: CompiledModule): string {
+  const chunks: string[] = [];
+  for (const block of mod.blocks) {
+    if (block.type === 'compare') {
+      chunks.push(block.title);
+      if (block.headers.length > 0) chunks.push(block.headers.join(' '));
+      if (block.headersZh?.length) chunks.push(block.headersZh.join(' '));
+      for (const row of block.rows) {
+        chunks.push(row.dimension);
+        if (row.dimensionZh) chunks.push(row.dimensionZh);
+        for (const c of row.cellsHtml) chunks.push(stripHtmlForSearch(c));
+        for (const c of row.cellsZhHtml ?? []) chunks.push(stripHtmlForSearch(c));
+      }
+    } else if (block.type === 'example') {
+      chunks.push(block.title);
+      if (block.introHtml) chunks.push(stripHtmlForSearch(block.introHtml));
+      if (block.introZhHtml) chunks.push(stripHtmlForSearch(block.introZhHtml));
+      for (const step of block.steps) {
+        chunks.push(step.label);
+        if (step.labelZh) chunks.push(step.labelZh);
+        chunks.push(stripHtmlForSearch(step.bodyHtml));
+        if (step.bodyZhHtml) chunks.push(stripHtmlForSearch(step.bodyZhHtml));
+      }
+      if (block.bodyHtml) chunks.push(stripHtmlForSearch(block.bodyHtml));
+      if (block.bodyZhHtml) chunks.push(stripHtmlForSearch(block.bodyZhHtml));
+    } else if (block.type === 'callout') {
+      chunks.push(block.title);
+      chunks.push(stripHtmlForSearch(block.bodyHtml));
+      if (block.bodyZhHtml) chunks.push(stripHtmlForSearch(block.bodyZhHtml));
+    } else if (block.type === 'bilingual') {
+      if (block.title) chunks.push(block.title);
+      if (block.plainTextEn) chunks.push(block.plainTextEn);
+      if (block.plainTextZh) chunks.push(block.plainTextZh);
+    }
+  }
+  return chunks.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
 async function compileExamFile(
   filePath: string,
   expectedCourseId: string,
@@ -333,6 +386,7 @@ export async function compileCourseDir(courseDir: string): Promise<{
   // Build bilingual search documents
   const searchDocs: SearchDocument[] = [];
   for (const mod of modules) {
+    const extraBlockText = collectModuleExtraSearchText(mod);
     searchDocs.push({
       id: `mod:${meta.id}:${mod.meta.id}`,
       kind: 'module',
@@ -341,7 +395,14 @@ export async function compileCourseDir(courseDir: string): Promise<{
       moduleId: mod.meta.id,
       titleEn: mod.meta.title.en,
       titleZh: mod.meta.title.zh,
-      body: `${mod.meta.summary.en} ${mod.meta.summary.zh} ${mod.meta.objectives.join(' ')}`,
+      body: [
+        mod.meta.summary.en,
+        mod.meta.summary.zh,
+        mod.meta.objectives.join(' '),
+        extraBlockText,
+      ]
+        .filter(Boolean)
+        .join(' '),
       tokens: '',
     });
 

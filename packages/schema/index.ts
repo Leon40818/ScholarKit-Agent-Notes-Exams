@@ -361,24 +361,32 @@ export interface CompiledConceptBlock {
 export interface CompiledExampleStep {
   index: number;
   label: string;
+  labelZh?: string;
   bodyHtml: string;
+  bodyZhHtml?: string;
 }
 
 export interface CompiledExampleBlock {
   type: 'example';
   id: string;
   title: string;
+  titleEn?: string;
+  titleZh?: string;
   kind: 'worked' | 'trace' | 'derivation' | 'case';
   fade: boolean;
   conceptIds: string[];
   introHtml?: string;
+  introZhHtml?: string;
   steps: CompiledExampleStep[];
   bodyHtml?: string;
+  bodyZhHtml?: string;
 }
 
 export interface CompiledCompareRow {
   dimension: string;
+  dimensionZh?: string;
   cellsHtml: string[];
+  cellsZhHtml?: string[];
   isKeyDiff: boolean;
 }
 
@@ -386,8 +394,11 @@ export interface CompiledCompareBlock {
   type: 'compare';
   id: string;
   title: string;
+  titleEn?: string;
+  titleZh?: string;
   conceptIds: string[];
   headers: string[];
+  headersZh?: string[];
   rows: CompiledCompareRow[];
 }
 
@@ -396,8 +407,11 @@ export interface CompiledCalloutBlock {
   id: string;
   variant: 'pitfall' | 'intuition' | 'note' | 'proof' | 'condition';
   title: string;
+  titleEn?: string;
+  titleZh?: string;
   collapsible: boolean;
   bodyHtml: string;
+  bodyZhHtml?: string;
 }
 
 export interface CompiledDiagramBlock {

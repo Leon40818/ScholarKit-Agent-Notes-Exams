@@ -37,6 +37,7 @@ import {
   SheetContent,
 } from '@/components/ui/dialog';
 import { FilterCheckbox, FormFieldHeader } from '@/components/ui/filter-checkbox';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 const MEMORY_KINDS: readonly AiMemoryKind[] = [
@@ -51,6 +52,20 @@ const SHORT_KIND_LABELS: Record<AiMemoryKind, string> = {
   misconception: '易错',
   mnemonic: '口诀',
   exam_focus: '考点',
+};
+
+const SHORT_KIND_LABELS_EN: Record<AiMemoryKind, string> = {
+  preference: 'Preference',
+  misconception: 'Misconception',
+  mnemonic: 'Mnemonic',
+  exam_focus: 'Exam Focus',
+};
+
+const FULL_KIND_LABELS_EN: Record<AiMemoryKind, string> = {
+  preference: 'Learning Preference',
+  misconception: 'Common Misconception',
+  mnemonic: 'Memory Mnemonic',
+  exam_focus: 'Exam Focus',
 };
 
 const KIND_BADGE_VARIANT: Record<AiMemoryKind, 'primary' | 'core' | 'ok' | 'warn'> = {
@@ -141,6 +156,8 @@ export function AiMemoryDrawer({
   onClearPendingDrafts,
   onShowToast,
 }: AiMemoryDrawerProps) {
+  const { locale, t, pickText } = useI18n();
+  const isEn = locale === 'en';
   const courseId = course.meta.id;
   const [kindFilter, setKindFilter] = useState<'all' | AiMemoryKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -148,6 +165,16 @@ export function AiMemoryDrawer({
   const [form, setForm] = useState<MemoryFormState>(() => createEmptyForm());
   const [conceptSearch, setConceptSearch] = useState('');
   const [savingForm, setSavingForm] = useState(false);
+
+  const getKindLabel = (kind: AiMemoryKind) =>
+    isEn ? FULL_KIND_LABELS_EN[kind] : AI_MEMORY_KIND_LABELS[kind];
+  const getShortKindLabel = (kind: AiMemoryKind) =>
+    isEn ? SHORT_KIND_LABELS_EN[kind] : SHORT_KIND_LABELS[kind];
+  const getConceptTitle = (cid: string) => {
+    const rec = course.concepts[cid];
+    if (!rec) return cid;
+    return pickText({ en: rec.concept.titleEn, zh: rec.concept.titleZh }, cid);
+  };
 
   // Distill Review Mode state
   const [editableDrafts, setEditableDrafts] = useState<EditableDraftItem[]>([]);
@@ -339,11 +366,19 @@ export function AiMemoryDrawer({
       onShowToast?.(
         form.kind === 'misconception' && form.conceptIds.length > 0 && form.syncWeakness
           ? form.editingId
-            ? '已更新记忆并同步薄弱知识点本'
-            : '已保存记忆并同步加入薄弱知识点本'
+            ? isEn
+              ? 'Updated memory and synced to Weaknesses'
+              : '已更新记忆并同步薄弱知识点本'
+            : isEn
+              ? 'Saved memory and synced to Weaknesses'
+              : '已保存记忆并同步加入薄弱知识点本'
           : form.editingId
-            ? '已更新个人记忆'
-            : '已保存到个人记忆库',
+            ? isEn
+              ? 'Updated personal memory'
+              : '已更新个人记忆'
+            : isEn
+              ? 'Saved to Memory Bank'
+              : '已保存到个人记忆库',
       );
     } finally {
       setSavingForm(false);
@@ -406,7 +441,11 @@ export function AiMemoryDrawer({
       const savedCount = selectedDrafts.length;
       setEditableDrafts([]);
       onClearPendingDrafts?.();
-      onShowToast?.(`已确认保存 ${savedCount} 条学习记忆`);
+      onShowToast?.(
+        isEn
+          ? `Saved ${savedCount} learning ${savedCount === 1 ? 'memory' : 'memories'}`
+          : `已确认保存 ${savedCount} 条学习记忆`,
+      );
     } finally {
       setSavingDrafts(false);
     }
@@ -429,19 +468,25 @@ export function AiMemoryDrawer({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Bookmark className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              轻量个人记忆库 · 本课 + 全局偏好
+              {isEn
+                ? 'Personal Memory Bank · Course + Global Preferences'
+                : '轻量个人记忆库 · 本课 + 全局偏好'}
             </div>
             <DialogTitle className="mt-0.5 text-sm">
-              AI 助教学习记忆（{memories.length}）
+              {isEn
+                ? `AI Tutor Memories (${memories.length})`
+                : `AI 助教学习记忆（${memories.length}）`}
             </DialogTitle>
             <DialogDescription className="mt-0.5 text-[11.5px] leading-snug">
-              常驻置顶记忆稳定注入系统提示词；普通记忆按当前知识点与问题动态检索注入，易错记忆掌握后自动静默冷却。
+              {isEn
+                ? 'Pinned memories stay in the system prompt; other memories are retrieved dynamically by concept and misconceptions auto-cool once mastered.'
+                : '常驻置顶记忆稳定注入系统提示词；普通记忆按当前知识点与问题动态检索注入，易错记忆掌握后自动静默冷却。'}
             </DialogDescription>
           </div>
           <button
             type="button"
             onClick={() => onOpenChange(false)}
-            aria-label="关闭个人记忆库"
+            aria-label={isEn ? 'Close Memory Bank' : '关闭个人记忆库'}
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
@@ -451,7 +496,11 @@ export function AiMemoryDrawer({
         {/* Filter & Search Bar */}
         <div className="shrink-0 space-y-2 border-b border-border bg-surface-subtle/45 px-4 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="按记忆类型筛选">
+            <div
+              className="flex flex-wrap items-center gap-1"
+              role="tablist"
+              aria-label={isEn ? 'Filter memories by type' : '按记忆类型筛选'}
+            >
               <button
                 type="button"
                 role="tab"
@@ -465,7 +514,7 @@ export function AiMemoryDrawer({
                     : 'border-border bg-surface/60 font-medium text-muted-foreground hover:text-foreground',
                 )}
               >
-                全部 ({countsByKind.all})
+                {t('common.all')} ({countsByKind.all})
               </button>
               {MEMORY_KINDS.map((k) => (
                 <button
@@ -482,7 +531,7 @@ export function AiMemoryDrawer({
                       : 'border-border bg-surface/60 font-medium text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  {SHORT_KIND_LABELS[k]} ({countsByKind[k]})
+                  {getShortKindLabel(k)} ({countsByKind[k]})
                 </button>
               ))}
             </div>
@@ -496,7 +545,7 @@ export function AiMemoryDrawer({
               className="h-6 px-2 text-[11px]"
             >
               <Plus className="h-3 w-3" strokeWidth={1.75} />
-              新增记忆
+              {isEn ? 'Add Memory' : '新增记忆'}
             </Button>
           </div>
 
@@ -510,14 +559,18 @@ export function AiMemoryDrawer({
               data-testid="ai-memory-search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索记忆标题、内容、标签或关联知识点…"
+              placeholder={
+                isEn
+                  ? 'Search memory titles, content, tags, or concepts...'
+                  : '搜索记忆标题、内容、标签或关联知识点…'
+              }
               className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                aria-label="清空搜索"
+                aria-label={isEn ? 'Clear search' : '清空搜索'}
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
               >
                 <X className="h-3 w-3" strokeWidth={1.75} />
@@ -538,8 +591,12 @@ export function AiMemoryDrawer({
               <Pin className="h-3 w-3 shrink-0" strokeWidth={1.75} />
               <span>
                 {activePinnedCount > MAX_PINNED_INJECTED
-                  ? `当前已置顶 ${activePinnedCount} 条启用记忆，系统提示词每轮最多常驻注入前 ${MAX_PINNED_INJECTED} 条，建议精简置顶项。`
-                  : `已置顶 ${activePinnedCount}/${MAX_PINNED_INJECTED} 条常驻记忆（已达常驻注入上限，更多记忆仍可动态触发）。`}
+                  ? isEn
+                    ? `${activePinnedCount} enabled memories are pinned. Only the first ${MAX_PINNED_INJECTED} are always injected; consider unpinning lower-priority items.`
+                    : `当前已置顶 ${activePinnedCount} 条启用记忆，系统提示词每轮最多常驻注入前 ${MAX_PINNED_INJECTED} 条，建议精简置顶项。`
+                  : isEn
+                    ? `${activePinnedCount}/${MAX_PINNED_INJECTED} pinned slots used (additional memories still trigger dynamically).`
+                    : `已置顶 ${activePinnedCount}/${MAX_PINNED_INJECTED} 条常驻记忆（已达常驻注入上限，更多记忆仍可动态触发）。`}
               </span>
             </div>
           )}
@@ -557,16 +614,20 @@ export function AiMemoryDrawer({
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                     <Sparkles className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                    对话提炼候选记忆（待你确认后入库）
+                    {isEn
+                      ? 'Distilled Memory Candidates (Review Before Saving)'
+                      : '对话提炼候选记忆（待你确认后入库）'}
                   </div>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    请勾选并按需修改标题、内容或类型；取消勾选的条目不会被保存。
+                    {isEn
+                      ? 'Select and edit titles, contents, or categories; unchecked candidates will not be saved.'
+                      : '请勾选并按需修改标题、内容或类型；取消勾选的条目不会被保存。'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleDismissDrafts}
-                  aria-label="关闭提炼预览"
+                  aria-label={isEn ? 'Dismiss distilled preview' : '关闭提炼预览'}
                   className="rounded p-1 text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -602,12 +663,12 @@ export function AiMemoryDrawer({
                             }
                             className="h-3.5 w-3.5 accent-primary cursor-pointer"
                           />
-                          <span>保存此条</span>
+                          <span>{isEn ? 'Save item' : '保存此条'}</span>
                         </label>
 
                         <div className="flex flex-wrap items-center gap-1.5">
                           <select
-                            aria-label="候选记忆类型"
+                            aria-label={isEn ? 'Candidate memory type' : '候选记忆类型'}
                             value={draft.kind}
                             onChange={(e) => {
                               const nextKind = e.target.value as AiMemoryKind;
@@ -622,7 +683,7 @@ export function AiMemoryDrawer({
                           >
                             {MEMORY_KINDS.map((k) => (
                               <option key={k} value={k}>
-                                {AI_MEMORY_KIND_LABELS[k]}
+                                {getKindLabel(k)}
                               </option>
                             ))}
                           </select>
@@ -642,7 +703,7 @@ export function AiMemoryDrawer({
                                 }
                                 className="h-3 w-3 accent-primary cursor-pointer"
                               />
-                              跨课全局
+                              {isEn ? 'Global' : '跨课全局'}
                             </label>
                           )}
 
@@ -658,7 +719,7 @@ export function AiMemoryDrawer({
                               }
                               className="h-3 w-3 accent-primary cursor-pointer"
                             />
-                            置顶
+                            {isEn ? 'Pin' : '置顶'}
                           </label>
                         </div>
                       </div>
@@ -673,7 +734,7 @@ export function AiMemoryDrawer({
                             title: e.target.value.slice(0, MAX_TITLE_LEN),
                           }))
                         }
-                        placeholder="记忆标题（≤ 48 字）"
+                        placeholder={isEn ? 'Memory title (<= 48 chars)' : '记忆标题（≤ 48 字）'}
                         className="h-7 w-full rounded border border-border bg-surface-subtle/40 px-2 text-xs font-medium text-foreground focus:border-primary focus:outline-none"
                       />
 
@@ -687,7 +748,7 @@ export function AiMemoryDrawer({
                             content: e.target.value.slice(0, MAX_CONTENT_LEN),
                           }))
                         }
-                        placeholder="记忆内容（≤ 280 字）"
+                        placeholder={isEn ? 'Memory content (<= 280 chars)' : '记忆内容（≤ 280 字）'}
                         className="w-full resize-y rounded border border-border bg-surface-subtle/40 px-2 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
                       />
 
@@ -699,11 +760,13 @@ export function AiMemoryDrawer({
                               className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10.5px] text-muted-foreground"
                             >
                               <span className="truncate max-w-[11rem]">
-                                {course.concepts[cid]?.concept.titleZh ?? cid}
+                                {getConceptTitle(cid)}
                               </span>
                               <button
                                 type="button"
-                                aria-label={`移除关联知识点 ${cid}`}
+                                aria-label={
+                                  isEn ? `Remove linked concept ${cid}` : `移除关联知识点 ${cid}`
+                                }
                                 onClick={() =>
                                   updateDraftItem(draft.draftKey, (prev) => ({
                                     ...prev,
@@ -712,7 +775,7 @@ export function AiMemoryDrawer({
                                 }
                                 className="hover:text-sem-core cursor-pointer"
                               >
-                                <X className="h-2.5 w-2.5" />
+                                <X className="h-2.5 w-2.5" strokeWidth={1.75} />
                               </button>
                             </span>
                           ))}
@@ -733,7 +796,7 @@ export function AiMemoryDrawer({
                                 boostFsrs: checked ? prev.boostFsrs : false,
                               }))
                             }
-                            label="同步加入薄弱知识点本"
+                            label={isEn ? 'Sync to Weaknesses' : '同步加入薄弱知识点本'}
                           />
                           <FilterCheckbox
                             size="xs"
@@ -747,7 +810,7 @@ export function AiMemoryDrawer({
                                 boostFsrs: checked,
                               }))
                             }
-                            label="提升关联 FSRS 复习权重"
+                            label={isEn ? 'Boost FSRS priority' : '提升关联 FSRS 复习权重'}
                           />
                         </div>
                       )}
@@ -763,7 +826,7 @@ export function AiMemoryDrawer({
                   variant="ghost"
                   onClick={handleDismissDrafts}
                 >
-                  放弃全部
+                  {isEn ? 'Discard All' : '放弃全部'}
                 </Button>
                 <Button
                   type="button"
@@ -774,7 +837,9 @@ export function AiMemoryDrawer({
                   onClick={() => void handleConfirmDrafts()}
                 >
                   <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  确认保存选中 ({selectedDrafts.length})
+                  {isEn
+                    ? `Save Selected (${selectedDrafts.length})`
+                    : `确认保存选中 (${selectedDrafts.length})`}
                 </Button>
               </div>
             </section>
@@ -789,12 +854,18 @@ export function AiMemoryDrawer({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">
-                  {form.editingId ? '编辑学习记忆' : '新增学习记忆'}
+                  {form.editingId
+                    ? isEn
+                      ? 'Edit Learning Memory'
+                      : '编辑学习记忆'
+                    : isEn
+                      ? 'Add Learning Memory'
+                      : '新增学习记忆'}
                 </span>
                 <button
                   type="button"
                   onClick={() => setFormOpen(false)}
-                  aria-label="收起表单"
+                  aria-label={isEn ? 'Collapse form' : '收起表单'}
                   className="rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -804,7 +875,10 @@ export function AiMemoryDrawer({
               {/* Kind & Scope */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-start">
                 <div className="space-y-1">
-                  <FormFieldHeader label="记忆类型" htmlFor="ai-mem-kind" />
+                  <FormFieldHeader
+                    label={isEn ? 'Memory Type' : '记忆类型'}
+                    htmlFor="ai-mem-kind"
+                  />
                   <select
                     id="ai-mem-kind"
                     data-testid="ai-memory-form-kind"
@@ -814,17 +888,17 @@ export function AiMemoryDrawer({
                   >
                     {MEMORY_KINDS.map((k) => (
                       <option key={k} value={k}>
-                        {AI_MEMORY_KIND_LABELS[k]}
+                        {getKindLabel(k)}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div className="space-y-1">
-                  <FormFieldHeader label="生效范围" />
+                  <FormFieldHeader label={isEn ? 'Scope' : '生效范围'} />
                   <div
                     role="radiogroup"
-                    aria-label="记忆生效范围"
+                    aria-label={isEn ? 'Memory scope' : '记忆生效范围'}
                     className="inline-flex h-9 w-full rounded-md border border-border bg-surface-subtle p-0.5 text-xs"
                   >
                     <button
@@ -840,7 +914,7 @@ export function AiMemoryDrawer({
                           : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
-                      仅本课
+                      {isEn ? 'This Course' : '仅本课'}
                     </button>
                     <button
                       type="button"
@@ -850,8 +924,12 @@ export function AiMemoryDrawer({
                       data-testid="ai-memory-scope-global"
                       title={
                         form.kind === 'preference'
-                          ? '跨所有课程共享该学习偏好'
-                          : '仅「学习偏好」支持跨课全局，学科易错/口诀/考点严格隔离在本课内'
+                          ? isEn
+                            ? 'Share this learning preference across all courses'
+                            : '跨所有课程共享该学习偏好'
+                          : isEn
+                            ? 'Only Learning Preferences can be global; course misconceptions, mnemonics, and exam focus stay course-scoped.'
+                            : '仅「学习偏好」支持跨课全局，学科易错/口诀/考点严格隔离在本课内'
                       }
                       onClick={() => {
                         if (form.kind === 'preference') {
@@ -867,7 +945,7 @@ export function AiMemoryDrawer({
                             : 'text-muted-foreground hover:text-foreground cursor-pointer',
                       )}
                     >
-                      跨课全局
+                      {isEn ? 'All Courses' : '跨课全局'}
                     </button>
                   </div>
                 </div>
@@ -877,7 +955,7 @@ export function AiMemoryDrawer({
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
                   <label htmlFor="ai-mem-title" className="font-medium text-muted-foreground">
-                    简短标题
+                    {isEn ? 'Short Title' : '简短标题'}
                   </label>
                   <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                     {form.title.length}/{MAX_TITLE_LEN}
@@ -896,7 +974,11 @@ export function AiMemoryDrawer({
                       title: e.target.value.slice(0, MAX_TITLE_LEN),
                     }))
                   }
-                  placeholder="例如：容易把 3NF 和 BCNF 的左侧超键条件搞混"
+                  placeholder={
+                    isEn
+                      ? 'e.g. Often confuse 3NF vs. BCNF superkey condition'
+                      : '例如：容易把 3NF 和 BCNF 的左侧超键条件搞混'
+                  }
                   className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
                 />
               </div>
@@ -905,7 +987,7 @@ export function AiMemoryDrawer({
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
                   <label htmlFor="ai-mem-content" className="font-medium text-muted-foreground">
-                    记忆内容
+                    {isEn ? 'Memory Content' : '记忆内容'}
                   </label>
                   <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                     {form.content.length}/{MAX_CONTENT_LEN}
@@ -924,7 +1006,11 @@ export function AiMemoryDrawer({
                       content: e.target.value.slice(0, MAX_CONTENT_LEN),
                     }))
                   }
-                  placeholder="写下 1–2 句可执行提示、易错反例、口诀或稳定讲解偏好..."
+                  placeholder={
+                    isEn
+                      ? 'Write 1-2 actionable hints, counterexamples, mnemonics, or explanation preferences...'
+                      : '写下 1–2 句可执行提示、易错反例、口诀或稳定讲解偏好...'
+                  }
                   className="w-full resize-y rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
                 />
               </div>
@@ -933,7 +1019,9 @@ export function AiMemoryDrawer({
               {!form.isGlobal && allCourseConcepts.length > 0 && (
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-medium text-muted-foreground">
-                    关联本课知识点（用于精准检索与易错自动冷却）
+                    {isEn
+                      ? 'Linked Concepts (for targeted retrieval & auto-cooling)'
+                      : '关联本课知识点（用于精准检索与易错自动冷却）'}
                   </label>
                   {form.conceptIds.length > 0 && (
                     <div className="flex flex-wrap gap-1">
@@ -943,15 +1031,15 @@ export function AiMemoryDrawer({
                           className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/60 px-2 py-0.5 text-[10.5px] text-primary"
                         >
                           <span className="truncate max-w-[11rem]">
-                            {course.concepts[cid]?.concept.titleZh ?? cid}
+                            {getConceptTitle(cid)}
                           </span>
                           <button
                             type="button"
                             onClick={() => toggleFormConcept(cid)}
-                            aria-label={`取消关联 ${cid}`}
+                            aria-label={isEn ? `Unlink ${cid}` : `取消关联 ${cid}`}
                             className="hover:text-sem-core cursor-pointer"
                           >
-                            <X className="h-2.5 w-2.5" />
+                            <X className="h-2.5 w-2.5" strokeWidth={1.75} />
                           </button>
                         </span>
                       ))}
@@ -961,7 +1049,11 @@ export function AiMemoryDrawer({
                     type="text"
                     value={conceptSearch}
                     onChange={(e) => setConceptSearch(e.target.value)}
-                    placeholder="筛选知识点（输入中英文名或 ID）..."
+                    placeholder={
+                      isEn
+                        ? 'Filter concepts by English/Chinese title or ID...'
+                        : '筛选知识点（输入中英文名或 ID）...'
+                    }
                     className="h-7 w-full rounded-md border border-border bg-surface px-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                   />
                   <div className="max-h-28 overflow-y-auto sk-scroll-pane rounded-md border border-border bg-surface p-1 space-y-0.5">
@@ -983,16 +1075,18 @@ export function AiMemoryDrawer({
                             onChange={() => toggleFormConcept(c.id)}
                             className="h-3 w-3 shrink-0 accent-primary cursor-pointer"
                           />
-                          <span className="truncate flex-1">{c.titleZh}</span>
+                          <span className="truncate flex-1">
+                            {isEn ? c.titleEn || c.titleZh : c.titleZh}
+                          </span>
                           <span className="truncate max-w-[8rem] font-mono text-[10px] text-muted-foreground">
-                            {c.titleEn}
+                            {isEn ? c.titleZh : c.titleEn}
                           </span>
                         </label>
                       );
                     })}
                     {filteredConceptOptions.length === 0 && (
                       <div className="px-2 py-1.5 text-center text-[11px] text-muted-foreground">
-                        无匹配知识点
+                        {isEn ? 'No matching concepts' : '无匹配知识点'}
                       </div>
                     )}
                   </div>
@@ -1002,7 +1096,7 @@ export function AiMemoryDrawer({
               {/* Optional Tags */}
               <div className="space-y-1">
                 <label htmlFor="ai-mem-tags" className="block text-[11px] font-medium text-muted-foreground">
-                  标签（可选，逗号或空格分隔）
+                  {isEn ? 'Tags (optional, comma or space separated)' : '标签（可选，逗号或空格分隔）'}
                 </label>
                 <input
                   id="ai-mem-tags"
@@ -1012,7 +1106,7 @@ export function AiMemoryDrawer({
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, tagsInput: e.target.value }))
                   }
-                  placeholder="例如：范式, 必考, 易混"
+                  placeholder={isEn ? 'e.g. normal-form, exam, pitfall' : '例如：范式, 必考, 易混'}
                   className="h-7 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                 />
               </div>
@@ -1035,7 +1129,7 @@ export function AiMemoryDrawer({
                         boostFsrs: checked ? prev.boostFsrs : false,
                       }))
                     }
-                    label="同步加入薄弱知识点本"
+                    label={isEn ? 'Sync to Weaknesses' : '同步加入薄弱知识点本'}
                   />
                   <FilterCheckbox
                     size="xs"
@@ -1049,7 +1143,7 @@ export function AiMemoryDrawer({
                         boostFsrs: checked,
                       }))
                     }
-                    label="提升关联 FSRS 复习权重"
+                    label={isEn ? 'Boost FSRS priority' : '提升关联 FSRS 复习权重'}
                   />
                 </div>
               )}
@@ -1066,7 +1160,11 @@ export function AiMemoryDrawer({
                     }
                     className="h-3.5 w-3.5 accent-primary cursor-pointer"
                   />
-                  <span>置顶常驻（每轮固定注入，上限 4 条）</span>
+                  <span>
+                    {isEn
+                      ? 'Pin permanently (always injected, max 4)'
+                      : '置顶常驻（每轮固定注入，上限 4 条）'}
+                  </span>
                 </label>
 
                 <div className="flex items-center gap-1.5">
@@ -1076,7 +1174,7 @@ export function AiMemoryDrawer({
                     variant="ghost"
                     onClick={() => setFormOpen(false)}
                   >
-                    取消
+                    {t('common.cancel')}
                   </Button>
                   <Button
                     type="submit"
@@ -1086,7 +1184,13 @@ export function AiMemoryDrawer({
                     disabled={!form.title.trim() || !form.content.trim() || savingForm}
                   >
                     <Check className="h-3 w-3" strokeWidth={1.75} />
-                    {form.editingId ? '保存修改' : '保存到记忆库'}
+                    {form.editingId
+                      ? isEn
+                        ? 'Save Changes'
+                        : '保存修改'
+                      : isEn
+                        ? 'Save to Memory Bank'
+                        : '保存到记忆库'}
                   </Button>
                 </div>
               </div>
@@ -1096,14 +1200,24 @@ export function AiMemoryDrawer({
           {/* Memory Cards List */}
           {filteredMemories.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border-strong bg-surface-subtle/35 p-6 text-center space-y-2">
-              <Bookmark className="mx-auto h-6 w-6 text-muted-foreground" />
+              <Bookmark className="mx-auto h-6 w-6 text-muted-foreground" strokeWidth={1.75} />
               <div className="text-xs font-semibold text-foreground">
-                {memories.length === 0 ? '还没有保存个人学习记忆' : '没有符合当前筛选条件的记忆'}
+                {memories.length === 0
+                  ? isEn
+                    ? 'No personal learning memories yet'
+                    : '还没有保存个人学习记忆'
+                  : isEn
+                    ? 'No memories match the current filter'
+                    : '没有符合当前筛选条件的记忆'}
               </div>
               <p className="text-[11.5px] leading-relaxed text-muted-foreground">
                 {memories.length === 0
-                  ? '可点击右上角「新增记忆」手动记录偏好/易错/口诀，或在 AI 回复下方点「存为记忆」、对话后点「提炼记忆」。'
-                  : '尝试切换记忆类型标签或清空搜索词。'}
+                  ? isEn
+                    ? 'Click "Add Memory" above to record preferences, pitfalls, or mnemonics, or use "Save as memory" / "Distill memory" from chat.'
+                    : '可点击右上角「新增记忆」手动记录偏好/易错/口诀，或在 AI 回复下方点「存为记忆」、对话后点「提炼记忆」。'
+                  : isEn
+                    ? 'Try switching memory category tabs or clearing the search query.'
+                    : '尝试切换记忆类型标签或清空搜索词。'}
               </p>
             </div>
           ) : (
@@ -1133,23 +1247,25 @@ export function AiMemoryDrawer({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1">
                           <Badge variant={KIND_BADGE_VARIANT[m.kind]}>
-                            {AI_MEMORY_KIND_LABELS[m.kind]}
+                            {getKindLabel(m.kind)}
                           </Badge>
                           {isGlobal ? (
                             <Badge variant="default">
                               <Globe className="h-2.5 w-2.5" strokeWidth={1.75} />
-                              跨课全局
+                              {isEn ? 'Global' : '跨课全局'}
                             </Badge>
                           ) : (
-                            <Badge variant="neutral">仅本课</Badge>
+                            <Badge variant="neutral">{isEn ? 'This course' : '仅本课'}</Badge>
                           )}
                           {m.pinned && (
                             <Badge variant="default">
                               <Pin className="h-2.5 w-2.5" strokeWidth={1.75} />
-                              置顶常驻
+                              {isEn ? 'Pinned' : '置顶常驻'}
                             </Badge>
                           )}
-                          {!m.enabled && <Badge variant="neutral">已暂停</Badge>}
+                          {!m.enabled && (
+                            <Badge variant="neutral">{isEn ? 'Paused' : '已暂停'}</Badge>
+                          )}
                         </div>
                         <h4 className="text-xs font-semibold text-foreground break-words">
                           {m.title}
@@ -1162,8 +1278,24 @@ export function AiMemoryDrawer({
                           type="button"
                           data-testid={`ai-memory-pin-${m.id}`}
                           onClick={() => void onTogglePinned(m.id)}
-                          title={m.pinned ? '取消置顶常驻' : '置顶常驻（优先注入系统提示词）'}
-                          aria-label={m.pinned ? '取消置顶常驻' : '置顶常驻'}
+                          title={
+                            m.pinned
+                              ? isEn
+                                ? 'Unpin memory'
+                                : '取消置顶常驻'
+                              : isEn
+                                ? 'Pin permanently (always inject into system prompt)'
+                                : '置顶常驻（优先注入系统提示词）'
+                          }
+                          aria-label={
+                            m.pinned
+                              ? isEn
+                                ? 'Unpin memory'
+                                : '取消置顶常驻'
+                              : isEn
+                                ? 'Pin memory'
+                                : '置顶常驻'
+                          }
                           className={cn(
                             'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer',
                             m.pinned
@@ -1182,8 +1314,24 @@ export function AiMemoryDrawer({
                           type="button"
                           data-testid={`ai-memory-toggle-${m.id}`}
                           onClick={() => void onToggleEnabled(m.id)}
-                          title={m.enabled ? '暂停注入' : '恢复启用'}
-                          aria-label={m.enabled ? '暂停注入' : '恢复启用'}
+                          title={
+                            m.enabled
+                              ? isEn
+                                ? 'Pause injection'
+                                : '暂停注入'
+                              : isEn
+                                ? 'Resume memory'
+                                : '恢复启用'
+                          }
+                          aria-label={
+                            m.enabled
+                              ? isEn
+                                ? 'Pause injection'
+                                : '暂停注入'
+                              : isEn
+                                ? 'Resume memory'
+                                : '恢复启用'
+                          }
                           className={cn(
                             'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer',
                             m.enabled
@@ -1202,8 +1350,8 @@ export function AiMemoryDrawer({
                           type="button"
                           data-testid={`ai-memory-edit-${m.id}`}
                           onClick={() => openEditForm(m)}
-                          title="编辑记忆"
-                          aria-label="编辑记忆"
+                          title={isEn ? 'Edit memory' : '编辑记忆'}
+                          aria-label={isEn ? 'Edit memory' : '编辑记忆'}
                           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                         >
                           <Edit3 className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1214,10 +1362,10 @@ export function AiMemoryDrawer({
                           data-testid={`ai-memory-delete-${m.id}`}
                           onClick={() => {
                             void onDeleteMemory(m.id);
-                            onShowToast?.('已删除该条学习记忆');
+                            onShowToast?.(isEn ? 'Deleted learning memory' : '已删除该条学习记忆');
                           }}
-                          title="删除记忆"
-                          aria-label="删除记忆"
+                          title={isEn ? 'Delete memory' : '删除记忆'}
+                          aria-label={isEn ? 'Delete memory' : '删除记忆'}
                           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1236,15 +1384,17 @@ export function AiMemoryDrawer({
                         className="flex items-center justify-between gap-2 rounded-lg border border-sem-ok/30 bg-sem-ok-soft/45 px-2.5 py-1.5 text-[11px] text-sem-ok"
                       >
                         <span className="inline-flex items-center gap-1.5 font-medium">
-                          <Snowflake className="h-3.5 w-3.5 shrink-0" />
-                          已掌握·自动静默，点置顶可强制常驻
+                          <Snowflake className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                          {isEn
+                            ? 'Mastered · Auto-cooled (pin to keep active)'
+                            : '已掌握·自动静默，点置顶可强制常驻'}
                         </span>
                         <button
                           type="button"
                           onClick={() => void onTogglePinned(m.id)}
                           className="shrink-0 rounded border border-sem-ok/40 bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-sem-ok hover:bg-sem-ok-soft transition-colors cursor-pointer"
                         >
-                          强制置顶
+                          {isEn ? 'Force Pin' : '强制置顶'}
                         </button>
                       </div>
                     )}
@@ -1257,7 +1407,7 @@ export function AiMemoryDrawer({
                             key={cid}
                             className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
                           >
-                            {course.concepts[cid]?.concept.titleZh ?? cid}
+                            {getConceptTitle(cid)}
                           </span>
                         ))}
                         {m.tags.map((tag) => (
@@ -1270,7 +1420,7 @@ export function AiMemoryDrawer({
                         ))}
                       </div>
                       <span className="text-[10.5px] text-muted-foreground tabular-nums">
-                        已注入 {m.useCount} 次
+                        {isEn ? `Used ${m.useCount}x` : `已注入 ${m.useCount} 次`}
                       </span>
                     </div>
                   </article>

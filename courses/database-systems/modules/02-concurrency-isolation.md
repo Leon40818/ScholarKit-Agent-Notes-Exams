@@ -78,7 +78,8 @@ Two operations in an interleaved schedule $S$ **conflict** if and only if all th
 :::
 ::::
 
-:::example{title="Precedence Graph Cycle Check · 调度前驱图判环例题" kind="worked" fade="true" concepts="conflict-serializability"}
+::::example{title="Precedence Graph Cycle Check · 调度前驱图判环例题" kind="worked" fade="true" concepts="conflict-serializability"}
+:::en
 Given schedule $S$: $R_1(A),\; W_2(A),\; R_2(B),\; W_1(B)$. Is $S$ conflict-serializable?
 
 1. **List all conflicting pairs on item $A$:** $R_1(A)$ precedes $W_2(A)$ (RW conflict) $\implies$ add directed edge $T_1 \to T_2$.
@@ -86,6 +87,15 @@ Given schedule $S$: $R_1(A),\; W_2(A),\; R_2(B),\; W_1(B)$. Is $S$ conflict-seri
 3. **Inspect graph for cycles:** Edges $T_1 \to T_2$ and $T_2 \to T_1$ form a cycle $T_1 \leftrightarrow T_2$.
 4. **Conclusion:** Because $G(S)$ contains a cycle, $S$ is **NOT conflict-serializable**.
 :::
+:::zh
+给定调度 $S$：$R_1(A),\; W_2(A),\; R_2(B),\; W_1(B)$。试判断调度 $S$ 是否冲突可串行化？
+
+1. **列出数据项 $A$ 上的冲突操作对：** $R_1(A)$ 先于 $W_2(A)$（RW 冲突）$\implies$ 添加有向边 $T_1 \to T_2$。
+2. **列出数据项 $B$ 上的冲突操作对：** $R_2(B)$ 先于 $W_1(B)$（RW 冲突）$\implies$ 添加有向边 $T_2 \to T_1$。
+3. **检查前驱图是否存在环：** 有向边 $T_1 \to T_2$ 与 $T_2 \to T_1$ 形成有向环 $T_1 \leftrightarrow T_2$。
+4. **结论：** 由于前驱图 $G(S)$ 包含环路，调度 $S$ **不是冲突可串行化的**。
+:::
+::::
 
 ## 3. Strict 2PL vs. MVCC Snapshot Isolation · 严格两阶段锁与多版本快照隔离
 
@@ -124,15 +134,30 @@ graph TD
   NOBLOCK --> SKEW[Prevents Dirty Read · Watch out for Write Skew]
 ```
 
-:::compare{title="Strict 2PL vs. MVCC Snapshot Isolation · 悲观锁与多版本快照全面对比" concepts="two-phase-locking,mvcc-snapshot"}
-| Comparison Dimension | Strict 2PL（严格两阶段锁） | MVCC Snapshot Isolation（快照隔离） |
+::::compare{title="Strict 2PL vs. MVCC Snapshot Isolation · 悲观锁与多版本快照全面对比" concepts="two-phase-locking,mvcc-snapshot"}
+:::en
+| Comparison Dimension | Strict 2PL | MVCC Snapshot Isolation |
 | :--- | :--- | :--- |
 | [!] **Read-Write Blocking** | Readers & writers **block each other** via S/X locks | **Readers never block writers** (non-blocking snapshots) |
 | [!] **Serializability** | Always **conflict-serializable** (without phantoms if predicate/gap locked) | **Not fully serializable** — allows **Write Skew** (unless upgraded to SSI) |
 | **Deadlocks** | Possible; needs wait-for graph detection or timeout | Much rarer (only write-write lock waits on same row) |
 | **Storage Overhead** | Minimal (single in-place row version) | Extra version chains; requires **GC / VACUUM** |
 :::
-
-:::intuition{title="中文直觉：为什么快照隔离挡不住「值班医生写偏斜」？"}
-假设医院规定「至少留 1 名医生值班」，目前 Alice 和 Bob 都在岗。两人同时打开请假页面，快照都显示“当前有 2 人值班”（满足 $\ge 2$），于是 Alice 把自己改为休假，Bob 也把自己改为休假。因为他们改的是**各自那一行（互不相交）**，快照隔离的“同行写写冲突检查”完全不报警，结果两人全请假成功——病房空了！这就是经典的 **Write Skew**。
+:::zh
+| 对比维度 | 严格两阶段锁（Strict 2PL） | 多版本快照隔离（MVCC Snapshot Isolation） |
+| :--- | :--- | :--- |
+| [!] **读写阻塞特性** | 读与写通过 S/X 锁**相互阻塞** | **读不阻塞写、写不阻塞读**（无阻塞快照读） |
+| [!] **可串行化保证** | 始终保证**冲突可串行化**（配合谓词锁/间隙锁可防幻读） | **非完全可串行化**——允许**写偏斜（Write Skew）**（除非升级为 SSI） |
+| **死锁风险** | 可能发生；需等待图（wait-for graph）检测或超时中止 | 罕见得多（仅限同行写写锁等待） |
+| **存储开销** | 极低（单版本原地更新） | 需维护多版本链并依赖 **GC / VACUUM** 垃圾回收 |
 :::
+::::
+
+::::intuition{title="Intuition: Why Snapshot Isolation Misses On-Call Doctor Write Skew · 直觉类比：为什么快照隔离挡不住「值班医生写偏斜」？"}
+:::en
+Suppose a hospital enforces the invariant *"at least 1 doctor must remain on call,"* and both Alice and Bob are currently on duty. Both open the leave portal simultaneously, each reading a snapshot showing 2 doctors on call ($\ge 2$). Alice updates *her own row* to off-duty, while Bob updates *his own row* to off-duty. Because their writes modify **disjoint rows**, Snapshot Isolation's First-Committer-Wins check detects no write-write conflict—both commits succeed and the ward is left unstaffed! That is classic **Write Skew**.
+:::
+:::zh
+假设医院规定「至少留 1 名医生值班」，目前 Alice 和 Bob 都在岗。两人同时打开请假页面，快照都显示“当前有 2 人值班”（满足 $\ge 2$），于是 Alice 把自己改为休假，Bob 也把自己改为休假。因为他们改的是**各自那一行（互不相交）**，快照隔离的“同行写写冲突检查”完全不报警，结果两人全请假成功——病房空了！这就是经典的 **Write Skew（写偏斜）**。
+:::
+::::

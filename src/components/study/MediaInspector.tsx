@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dialog';
 import { DiagramViewport } from './DiagramViewport';
 import { ImageViewport } from './ImageViewport';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 const TOP_MIN = 32;
@@ -46,9 +47,17 @@ function MediaInspectorHeader({
   onChangeDock: (mode: InspectorDockMode) => void;
   onClose: () => void;
 }) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
   const KindIcon = media.kind === 'image' ? ImageIcon : Network;
   const fallbackTitle =
-    media.kind === 'image' ? '插图对照放大视图' : '流程图对照放大视图';
+    media.kind === 'image'
+      ? isEn
+        ? 'Image Split View'
+        : '插图对照放大视图'
+      : isEn
+        ? 'Diagram Split View'
+        : '流程图对照放大视图';
 
   return (
     <div className="no-print flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/80 px-3 py-1.5">
@@ -61,14 +70,18 @@ function MediaInspectorHeader({
         {/* 1-click Top / Left / Fullscreen switcher */}
         <div
           role="group"
-          aria-label="对照视图布局切换"
+          aria-label={isEn ? 'Split view layout' : '对照视图布局切换'}
           className="inline-flex items-center rounded-md border border-border bg-surface p-0.5 text-[11px]"
         >
           <button
             type="button"
             onClick={() => onChangeDock('top')}
             aria-pressed={dock === 'top'}
-            title="上下对照：上方固定缩放画布，下方自由滚动读题/笔记"
+            title={
+              isEn
+                ? 'Top split: pinned zoomable canvas above scrollable notes/questions'
+                : '上下对照：上方固定缩放画布，下方自由滚动读题/笔记'
+            }
             className={cn(
               'inline-flex items-center gap-1 rounded px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
               dock === 'top'
@@ -77,13 +90,17 @@ function MediaInspectorHeader({
             )}
           >
             <PanelTop className="h-3 w-3 shrink-0" />
-            <span>上下对照</span>
+            <span>{isEn ? 'Top Split' : '上下对照'}</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeDock('left')}
             aria-pressed={dock === 'left'}
-            title="左右对照：左侧固定缩放画布，右侧自由滚动读题/笔记"
+            title={
+              isEn
+                ? 'Left split: pinned zoomable canvas left of scrollable notes/questions'
+                : '左右对照：左侧固定缩放画布，右侧自由滚动读题/笔记'
+            }
             className={cn(
               'inline-flex items-center gap-1 rounded px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
               dock === 'left'
@@ -92,17 +109,21 @@ function MediaInspectorHeader({
             )}
           >
             <PanelLeft className="h-3 w-3 shrink-0" />
-            <span>左右对照</span>
+            <span>{isEn ? 'Left Split' : '左右对照'}</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeDock('fullscreen')}
             aria-pressed={false}
-            title="切换全屏沉浸看图（随时可一键返回对照模式）"
+            title={
+              isEn
+                ? 'Open fullscreen view (return to split mode anytime)'
+                : '切换全屏沉浸看图（随时可一键返回对照模式）'
+            }
             className="inline-flex items-center gap-1 rounded px-2 py-0.5 whitespace-nowrap text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
           >
             <Maximize2 className="h-3 w-3 shrink-0" />
-            <span>全屏</span>
+            <span>{isEn ? 'Fullscreen' : '全屏'}</span>
           </button>
         </div>
 
@@ -110,11 +131,11 @@ function MediaInspectorHeader({
           size="xs"
           variant="outline"
           onClick={onClose}
-          title="收起对照视图 (Esc)"
-          aria-label="收起对照视图"
+          title={isEn ? 'Close split view (Esc)' : '收起对照视图 (Esc)'}
+          aria-label={isEn ? 'Close split view' : '收起对照视图'}
         >
           <X className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">收起</span>
+          <span className="hidden sm:inline">{isEn ? 'Close' : '收起'}</span>
           <kbd className="hidden md:inline rounded border border-border bg-surface-subtle px-1 font-mono text-[10px] text-muted-foreground">
             Esc
           </kbd>
@@ -145,6 +166,8 @@ export function MediaSplitLayout({
     preSplitScrollYRef,
     preserveScrollOnCloseRef,
   } = useStudy();
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
 
   const handleDockZoomChange = useCallback(
     (z: number) => {
@@ -305,7 +328,7 @@ export function MediaSplitLayout({
       {isSplit && inspectedMedia && (
         <section
           key="media-inspector-pane"
-          aria-label={inspectedMedia.title || '对照放大视图'}
+          aria-label={inspectedMedia.title || (isEn ? 'Split Inspector View' : '对照放大视图')}
           data-testid="media-inspector-pane"
           className="flex shrink-0 flex-col min-h-0 min-w-0 bg-surface"
           style={
@@ -352,8 +375,12 @@ export function MediaSplitLayout({
           aria-orientation={dock === 'top' ? 'horizontal' : 'vertical'}
           aria-label={
             dock === 'top'
-              ? '拖拽或按上下方向键调整对照图高度，双击复位'
-              : '拖拽或按左右方向键调整对照图宽度，双击复位'
+              ? isEn
+                ? 'Drag or press up/down arrow keys to resize pane height, double-click to reset'
+                : '拖拽或按上下方向键调整对照图高度，双击复位'
+              : isEn
+                ? 'Drag or press left/right arrow keys to resize pane width, double-click to reset'
+                : '拖拽或按左右方向键调整对照图宽度，双击复位'
           }
           aria-valuemin={minPct}
           aria-valuemax={maxPct}
@@ -363,8 +390,12 @@ export function MediaSplitLayout({
           data-dragging={dragging ? 'true' : 'false'}
           title={
             dock === 'top'
-              ? '上下拖拽调整画布高度（双击恢复默认）'
-              : '左右拖拽调整画布宽度（双击恢复默认）'
+              ? isEn
+                ? 'Drag vertically to resize height (double-click to reset)'
+                : '上下拖拽调整画布高度（双击恢复默认）'
+              : isEn
+                ? 'Drag horizontally to resize width (double-click to reset)'
+                : '左右拖拽调整画布宽度（双击恢复默认）'
           }
           onPointerDown={handleSplitterPointerDown}
           onPointerMove={handleSplitterPointerMove}
@@ -417,6 +448,8 @@ export function MediaInspectorFullscreenDialog() {
     returnToDockedInspector,
     closeMediaInspector,
   } = useStudy();
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
 
   const handleModalZoomChange = useCallback(
     (z: number) => {
@@ -439,22 +472,30 @@ export function MediaInspectorFullscreenDialog() {
           <DialogTitle className="truncate text-sm sm:text-base">
             {inspectedMedia?.title ||
               (inspectedMedia?.kind === 'image'
-                ? '插图全屏放大视图'
-                : '流程图全屏放大视图')}
+                ? isEn
+                  ? 'Fullscreen Image View'
+                  : '插图全屏放大视图'
+                : isEn
+                  ? 'Fullscreen Diagram View'
+                  : '流程图全屏放大视图')}
           </DialogTitle>
           <div className="flex items-center gap-1.5">
             <Button
               size="xs"
               variant="soft"
               onClick={returnToDockedInspector}
-              title={`返回${lastDockedMode === 'top' ? '上下对照' : '左右对照'}分屏，边看图边答题/阅读`}
+              title={
+                isEn
+                  ? `Return to ${lastDockedMode === 'top' ? 'top' : 'left'} split view`
+                  : `返回${lastDockedMode === 'top' ? '上下对照' : '左右对照'}分屏，边看图边答题/阅读`
+              }
             >
               {lastDockedMode === 'top' ? (
                 <PanelTop className="h-3.5 w-3.5" />
               ) : (
                 <PanelLeft className="h-3.5 w-3.5" />
               )}
-              返回对照
+              {isEn ? 'Back to Split' : '返回对照'}
             </Button>
             <Button
               size="xs"
@@ -466,19 +507,21 @@ export function MediaInspectorFullscreenDialog() {
               {lastDockedMode === 'top' ? (
                 <>
                   <PanelLeft className="h-3.5 w-3.5" />
-                  左右对照
+                  {isEn ? 'Left Split' : '左右对照'}
                 </>
               ) : (
                 <>
                   <PanelTop className="h-3.5 w-3.5" />
-                  上下对照
+                  {isEn ? 'Top Split' : '上下对照'}
                 </>
               )}
             </Button>
           </div>
         </div>
         <DialogDescription className="sr-only">
-          可自由缩放与拖拽平移的高清全屏视图；点击“返回对照”可切回不遮挡正文的上下或左右分屏模式，按 Esc 关闭。
+          {isEn
+            ? 'Zoomable and pannable fullscreen viewer. Click Back to Split to return to side-by-side mode, or press Esc to close.'
+            : '可自由缩放与拖拽平移的高清全屏视图；点击“返回对照”可切回不遮挡正文的上下或左右分屏模式，按 Esc 关闭。'}
         </DialogDescription>
 
         {inspectedMedia && (
