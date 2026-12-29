@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import katex from 'katex';
 import { Check, Copy } from 'lucide-react';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 /**
@@ -94,6 +95,7 @@ function findClosingSingleStar(text: string, startAfterStar: number): number {
 }
 
 function CodeBlockView({ language, code }: { language: string; code: string }) {
+  const { locale } = useI18n();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -123,7 +125,13 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
           )}
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          {copied ? '已复制' : '复制'}
+          {copied
+            ? locale === 'en'
+              ? 'Copied'
+              : '已复制'
+            : locale === 'en'
+              ? 'Copy'
+              : '复制'}
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-foreground">

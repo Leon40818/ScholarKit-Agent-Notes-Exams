@@ -26,7 +26,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
 import { computeSubsetLayers } from '@/lib/concept-topology';
-import { FLAG_META } from '@/lib/flags';
+import { FLAG_META, type FlagColor } from '@/lib/flags';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import {
   MASTERY_LEVELS,
   MASTERY_STATUS_META,
@@ -39,13 +40,56 @@ interface GraphNode {
   titleZh: string;
   moduleId: string;
   moduleOrder: number;
-  moduleTitleZh: string;
+  moduleTitle: { en: string; zh: string };
   priority: 'core' | 'important' | 'background';
   prereqs: string[];
   layer: number;
   x: number;
   y: number;
   isExternalContext?: boolean;
+}
+
+function getMasteryShortLabel(status: MasteryStatus, locale: UiLocale): string {
+  switch (status) {
+    case 'level_1':
+      return locale === 'en' ? 'Unfamiliar' : '生疏';
+    case 'level_2':
+      return locale === 'en' ? 'Weak' : '较弱';
+    case 'level_3':
+      return locale === 'en' ? 'Moderate' : '一般';
+    case 'level_4':
+      return locale === 'en' ? 'Proficient' : '较熟';
+    case 'level_5':
+      return locale === 'en' ? 'Mastered' : '精通';
+    case 'unassessed':
+    default:
+      return locale === 'en' ? 'Unassessed' : '未评估';
+  }
+}
+
+function getMasteryCompactBadge(status: MasteryStatus, locale: UiLocale): string {
+  const meta = MASTERY_STATUS_META[status];
+  if (meta.level === 0) {
+    return locale === 'en' ? 'Unassessed' : '未评估';
+  }
+  return locale === 'en'
+    ? `${meta.level}/5 ${getMasteryShortLabel(status, 'en')}`
+    : meta.compactBadgeLabel;
+}
+
+function getFlagLabel(color: FlagColor, locale: UiLocale): string {
+  switch (color) {
+    case 'red':
+      return locale === 'en' ? 'Red flag' : FLAG_META.red.label;
+    case 'yellow':
+      return locale === 'en' ? 'Yellow flag' : FLAG_META.yellow.label;
+    case 'green':
+      return locale === 'en' ? 'Green flag' : FLAG_META.green.label;
+    case 'blue':
+      return locale === 'en' ? 'Blue flag' : FLAG_META.blue.label;
+    case 'purple':
+      return locale === 'en' ? 'Purple flag' : FLAG_META.purple.label;
+  }
 }
 
 const STATUS_RING: Record<MasteryStatus, string> = {
@@ -87,6 +131,7 @@ export function ConceptGraph() {
     resetConceptFilter,
     matchesConceptFilter,
   } = useConceptFilter();
+  const { locale, t, pickText } = useI18n();
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const minimapRef = useRef<SVGSVGElement>(null);
@@ -118,9 +163,9 @@ export function ConceptGraph() {
   const minimapDraggingRef = useRef(false);
 
   const moduleMetaMap = useMemo(() => {
-    const map = new Map<string, { order: number; titleZh: string }>();
+    const map = new Map<string, { order: number; title: { en: string; zh: string } }>();
     activeCourse.modules.forEach((m) => {
-      map.set(m.meta.id, { order: m.meta.order, titleZh: m.meta.title.zh });
+      map.set(m.meta.id, { order: m.meta.order, title: m.meta.title });
     });
     return map;
   }, [activeCourse.modules]);
@@ -189,7 +234,7 @@ export function ConceptGraph() {
     for (const id of selectedIds) {
       const rec = fullMap.get(id)!;
       const c = rec.concept;
-      const modInfo = moduleMetaMap.get(c.moduleId) ?? { order: 99, titleZh: rec.moduleTitle.zh };
+      const modInfo = moduleMetaMap.get(c.moduleId) ?? { order: 99, title: rec.moduleTitle };
       const layer = layerMemo.get(id) ?? 0;
       const list = byLayer.get(layer) ?? [];
       list.push({
@@ -198,7 +243,7 @@ export function ConceptGraph() {
         titleZh: c.titleZh,
         moduleId: c.moduleId,
         moduleOrder: modInfo.order,
-        moduleTitleZh: modInfo.titleZh,
+        moduleTitle: modInfo.title,
         priority: c.priority,
         prereqs: c.prereqs.filter((p) => selectedIds.has(p)),
         layer,
@@ -551,24 +596,30 @@ export function ConceptGraph() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-primary text-xs font-medium">
-            <Network className="h-4 w-4" />
-            知识先修依赖图谱 · Interactive Prerequisite DAG ({nodes.length} 节点 · {edges.length} 依赖边)
+            <Network className="h-4 w-4" strokeWidth={1.75} />
+            {locale === 'en'
+              ? `${t('nav.graph')} · Interactive Prerequisite DAG (${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'} · ${edges.length} ${edges.length === 1 ? 'edge' : 'edges'})`
+              : `知识先修依赖图谱 · Interactive Prerequisite DAG (${nodes.length} 节点 · ${edges.length} 依赖边)`}
           </div>
           <h1 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight">
-            {activeCourse.meta.title.zh}
+            {pickText(activeCourse.meta.title)}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            拖拽空白处平移，滚轮缩放（Shift+滚轮横向滚动）；单击节点锁定上下游依赖链，双击打开右侧知识卡。
+            {locale === 'en'
+              ? 'Drag empty canvas to pan, scroll to zoom (Shift + scroll to pan horizontally); click a node to lock its dependency chain, double-click to open the concept card.'
+              : '拖拽空白处平移，滚轮缩放（Shift+滚轮横向滚动）；单击节点锁定上下游依赖链，双击打开右侧知识卡。'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {MASTERY_LEVELS.map((lv) => (
             <Badge key={lv.status} variant={lv.badgeVariant}>
-              {lv.level}分 · {lv.label}
+              {locale === 'en'
+                ? `${lv.level}/5 · ${getMasteryShortLabel(lv.status, 'en')}`
+                : `${lv.level}分 · ${lv.label}`}
             </Badge>
           ))}
-          <Badge variant="neutral">未评估</Badge>
+          <Badge variant="neutral">{getMasteryShortLabel('unassessed', locale)}</Badge>
         </div>
       </div>
 
@@ -577,7 +628,10 @@ export function ConceptGraph() {
         {/* Left: Node Search & Module Scope */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <div className="relative flex min-w-0 flex-1 items-center sm:flex-none">
-            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+            <Search
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
+              strokeWidth={1.75}
+            />
             <input
               type="text"
               value={searchQuery}
@@ -591,17 +645,22 @@ export function ConceptGraph() {
                   handleJumpSearchMatch();
                 }
               }}
-              placeholder="搜图谱节点（中/英）..."
+              placeholder={
+                locale === 'en'
+                  ? 'Search graph nodes (EN / ZH)...'
+                  : '搜图谱节点（中/英）...'
+              }
+              aria-label={locale === 'en' ? 'Search graph nodes' : '搜索图谱节点'}
               className="h-9 w-full min-w-[140px] sm:h-8 sm:w-52 rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                aria-label="清空搜索"
+                aria-label={locale === 'en' ? 'Clear search' : '清空搜索'}
                 className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
               </button>
             )}
           </div>
@@ -614,8 +673,14 @@ export function ConceptGraph() {
               onClick={handleJumpSearchMatch}
               className="h-9 sm:h-8 shrink-0 tabular-nums"
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              {searchMatches.length > 0 ? `定位 (${searchMatches.length})` : '无匹配'}
+              <Crosshair className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {searchMatches.length > 0
+                ? locale === 'en'
+                  ? `Locate (${searchMatches.length})`
+                  : `定位 (${searchMatches.length})`
+                : locale === 'en'
+                  ? 'No matches'
+                  : '无匹配'}
             </Button>
           )}
 
@@ -627,14 +692,18 @@ export function ConceptGraph() {
                 setLockedId(null);
                 setIsolateNeighborhood(false);
               }}
-              aria-label="按章节筛选图谱"
+              aria-label={locale === 'en' ? 'Filter graph by module' : '按章节筛选图谱'}
               className="h-9 sm:h-8 max-w-full min-w-0 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
             >
-              <option value="all">全部章节 ({Object.keys(activeCourse.concepts).length})</option>
+              <option value="all">
+                {locale === 'en'
+                  ? `All modules (${Object.keys(activeCourse.concepts).length})`
+                  : `全部章节 (${Object.keys(activeCourse.concepts).length})`}
+              </option>
               {activeCourse.modules.map((m) => (
                 <option key={m.meta.id} value={m.meta.id}>
                   {m.meta.week ? `Week ${m.meta.week} · ` : ''}
-                  {m.meta.title.zh} ({m.conceptIds.length})
+                  {pickText(m.meta.title)} ({m.conceptIds.length})
                 </option>
               ))}
             </select>
@@ -644,7 +713,9 @@ export function ConceptGraph() {
         {/* Right: Segmented Dual Filter Control */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-            高亮节点 {matchedGraphCount} / {nodes.length}
+            {locale === 'en'
+              ? `Highlighted ${matchedGraphCount} / ${nodes.length}`
+              : `高亮节点 ${matchedGraphCount} / ${nodes.length}`}
           </span>
           <div className="inline-flex h-9 sm:h-8 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
             <button
@@ -652,7 +723,11 @@ export function ConceptGraph() {
               data-testid="graph-filter-toggle"
               aria-expanded={filterBarOpen}
               onClick={toggleFilterBar}
-              title="点击展开或收起多维组合筛选面板（快捷键 \）"
+              title={
+                locale === 'en'
+                  ? 'Toggle multi-facet filter panel (shortcut \\)'
+                  : '点击展开或收起多维组合筛选面板（快捷键 \\）'
+              }
               className={cn(
                 'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
                 filterBarOpen
@@ -663,7 +738,7 @@ export function ConceptGraph() {
               )}
             >
               <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>筛选</span>
+              <span>{locale === 'en' ? t('topbar.filter') : '筛选'}</span>
               {activeFilterFacetCount > 0 && (
                 <span
                   className={cn(
@@ -692,8 +767,12 @@ export function ConceptGraph() {
                   aria-pressed={filterEnabled}
                   title={
                     filterEnabled
-                      ? '当前筛选已启用，点击暂停（保留已选条件）'
-                      : '当前筛选已暂停，点击重新启用'
+                      ? locale === 'en'
+                        ? 'Filter active — click to pause (keeps selections)'
+                        : '当前筛选已启用，点击暂停（保留已选条件）'
+                      : locale === 'en'
+                        ? 'Filter paused — click to resume'
+                        : '当前筛选已暂停，点击重新启用'
                   }
                   onClick={toggleFilterEnabled}
                   className={cn(
@@ -710,14 +789,22 @@ export function ConceptGraph() {
                       filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
                     )}
                   />
-                  <span>{filterEnabled ? '已启用' : '已暂停'}</span>
+                  <span>
+                    {filterEnabled
+                      ? locale === 'en'
+                        ? 'Active'
+                        : '已启用'
+                      : locale === 'en'
+                        ? 'Paused'
+                        : '已暂停'}
+                  </span>
                 </button>
                 <button
                   type="button"
                   data-testid="graph-filter-reset"
                   onClick={resetConceptFilter}
-                  title="清空全部筛选条件"
-                  aria-label="清空全部筛选条件"
+                  title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                  aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
                   className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
                 >
                   <X className="h-3 w-3" strokeWidth={1.75} />
@@ -830,7 +917,11 @@ export function ConceptGraph() {
                     fill="var(--muted-foreground)"
                     opacity={0.75}
                   >
-                    {l === 0 ? 'L1 · 基础先修' : `L${l + 1}`}
+                    {l === 0
+                      ? locale === 'en'
+                        ? 'L1 · Foundations'
+                        : 'L1 · 基础先修'
+                      : `L${l + 1}`}
                   </text>
                 </g>
               );
@@ -956,13 +1047,17 @@ export function ConceptGraph() {
                     <div className="flex h-full flex-col justify-center overflow-hidden text-left">
                       <div className="flex items-center justify-between gap-1">
                         <span className="truncate text-[10px] font-medium text-muted-foreground">
-                          {n.isExternalContext ? `跨章先修 · ${n.moduleTitleZh}` : n.moduleTitleZh}
+                          {n.isExternalContext
+                            ? locale === 'en'
+                              ? `Cross-module · ${pickText(n.moduleTitle)}`
+                              : `跨章先修 · ${pickText(n.moduleTitle)}`
+                            : pickText(n.moduleTitle)}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
                           {flagMeta && (
                             <span
                               className={cn('inline-flex items-center', flagMeta.textClass)}
-                              title={flagMeta.label}
+                              title={getFlagLabel(flagMeta.color, locale)}
                             >
                               <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                             </span>
@@ -970,7 +1065,7 @@ export function ConceptGraph() {
                           {isConceptCollected(n.id) && (
                             <span
                               className="inline-flex items-center text-primary"
-                              title="已收藏"
+                              title={locale === 'en' ? 'Bookmarked' : '已收藏'}
                             >
                               <Bookmark className="h-2.5 w-2.5" strokeWidth={1.75} />
                             </span>
@@ -988,17 +1083,19 @@ export function ConceptGraph() {
                           {n.priority === 'core' && (
                             <span
                               className="h-1.5 w-1.5 shrink-0 rounded-full bg-sem-core"
-                              title="核心"
+                              title={locale === 'en' ? 'Core' : '核心'}
                             />
                           )}
                         </span>
                       </div>
                       <div className="mt-0.5 text-[12.5px] font-semibold leading-snug text-foreground line-clamp-2">
-                        {n.titleZh}
+                        {locale === 'en' ? n.titleEn : n.titleZh}
                       </div>
-                      <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
-                        {n.titleEn}
-                      </div>
+                      {n.titleEn !== n.titleZh && (
+                        <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
+                          {locale === 'en' ? n.titleZh : n.titleEn}
+                        </div>
+                      )}
                     </div>
                   </foreignObject>
                 </g>
@@ -1007,24 +1104,59 @@ export function ConceptGraph() {
           </svg>
         </div>
 
+        {/* Empty State Overlay when no nodes exist in the active scope */}
+        {nodes.length === 0 && (
+          <div
+            data-graph-hud="true"
+            className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/75 p-6 text-center backdrop-blur-xs"
+          >
+            <Network className="h-6 w-6 text-muted-foreground" strokeWidth={1.75} />
+            <p className="text-sm font-medium text-foreground">
+              {locale === 'en'
+                ? 'No concept nodes in this scope'
+                : '当前范围内暂无知识节点'}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {locale === 'en'
+                ? 'Try switching to all modules or clearing active filters.'
+                : '可切换至全部章节或重置当前筛选条件。'}
+            </p>
+            {moduleFilter !== 'all' && (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setModuleFilter('all');
+                  setLockedId(null);
+                  setIsolateNeighborhood(false);
+                }}
+              >
+                {locale === 'en' ? 'Show all modules' : '查看全部章节'}
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* Bottom-Left Interactive Minimap */}
-        {showMinimap && (
+        {showMinimap && nodes.length > 0 && (
           <div
             data-graph-hud="true"
             className="absolute bottom-3 left-3 z-20 hidden sm:flex flex-col rounded-lg border border-border-strong bg-surface/92 p-2 shadow-lg backdrop-blur-sm"
           >
             <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
               <span className="inline-flex items-center gap-1 font-medium">
-                <MapIcon className="h-3 w-3" />
-                全局缩略图（点击/拖动定位）
+                <MapIcon className="h-3 w-3" strokeWidth={1.75} />
+                {locale === 'en'
+                  ? 'Overview minimap (click / drag to pan)'
+                  : '全局缩略图（点击/拖动定位）'}
               </span>
               <button
                 type="button"
                 onClick={() => setShowMinimap(false)}
                 className="hover:text-foreground cursor-pointer"
-                aria-label="收起缩略图"
+                aria-label={locale === 'en' ? 'Hide minimap' : '收起缩略图'}
               >
-                <X className="h-3 w-3" />
+                <X className="h-3 w-3" strokeWidth={1.75} />
               </button>
             </div>
             <svg
@@ -1087,21 +1219,28 @@ export function ConceptGraph() {
             className="absolute bottom-14 sm:bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] sm:max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3 py-2 sm:px-3.5 shadow-xl backdrop-blur-md text-xs"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="font-semibold text-foreground">{lockedNode.titleZh}</span>
+              <span className="font-semibold text-foreground">
+                {pickText(
+                  { en: lockedNode.titleEn, zh: lockedNode.titleZh },
+                  lockedNode.titleEn,
+                )}
+              </span>
               <Badge
                 variant={MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].badgeVariant}
                 className="shrink-0 tabular-nums"
               >
-                {MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].compactBadgeLabel}
+                {getMasteryCompactBadge(getConceptStatus(lockedNode.id), locale)}
               </Badge>
               <span className="text-[11px] text-muted-foreground tabular-nums">
-                上游先修 {upstreamSet.size} · 下游延伸 {downstreamSet.size}
+                {locale === 'en'
+                  ? `${upstreamSet.size} ${upstreamSet.size === 1 ? 'prerequisite' : 'prerequisites'} · ${downstreamSet.size} ${downstreamSet.size === 1 ? 'dependent' : 'dependents'}`
+                  : `上游先修 ${upstreamSet.size} · 下游延伸 ${downstreamSet.size}`}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <Button size="xs" variant="outline" onClick={() => openConceptDrawer(lockedNode.id)}>
                 <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                预览知识卡
+                {locale === 'en' ? 'Preview card' : '预览知识卡'}
               </Button>
               <Button
                 size="xs"
@@ -1114,7 +1253,7 @@ export function ConceptGraph() {
                   })
                 }
               >
-                前往本章
+                {locale === 'en' ? 'Go to module' : '前往本章'}
                 <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
               </Button>
               <Button
@@ -1124,7 +1263,13 @@ export function ConceptGraph() {
                 onClick={() => setIsolateNeighborhood((v) => !v)}
               >
                 <Focus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {isolateNeighborhood ? '恢复全图' : '仅看上下游'}
+                {isolateNeighborhood
+                  ? locale === 'en'
+                    ? 'Show full graph'
+                    : '恢复全图'
+                  : locale === 'en'
+                    ? 'Neighborhood only'
+                    : '仅看上下游'}
               </Button>
               <Button
                 size="icon"
@@ -1134,9 +1279,9 @@ export function ConceptGraph() {
                   setLockedId(null);
                   setIsolateNeighborhood(false);
                 }}
-                aria-label="取消锁定"
+                aria-label={locale === 'en' ? 'Clear selection' : '取消锁定'}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
               </Button>
             </div>
           </div>
@@ -1153,10 +1298,10 @@ export function ConceptGraph() {
               variant="ghost"
               className="hidden sm:inline-flex h-7 w-7"
               onClick={() => setShowMinimap(true)}
-              title="展开缩略图"
-              aria-label="展开缩略图"
+              title={locale === 'en' ? 'Show minimap' : '展开缩略图'}
+              aria-label={locale === 'en' ? 'Show minimap' : '展开缩略图'}
             >
-              <MapIcon className="h-3.5 w-3.5" />
+              <MapIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
             </Button>
           )}
           <Button
@@ -1164,10 +1309,20 @@ export function ConceptGraph() {
             variant="ghost"
             className="hidden md:inline-flex h-7 px-2 text-[11px]"
             onClick={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
-            title="切换鼠标滚轮行为（滚轮缩放 vs 滚轮平移）"
+            title={
+              locale === 'en'
+                ? 'Switch mouse wheel mode (Zoom vs Pan)'
+                : '切换鼠标滚轮行为（滚轮缩放 vs 滚轮平移）'
+            }
           >
-            <Move className="h-3 w-3" />
-            {wheelMode === 'zoom' ? '滚轮缩放' : '滚轮平移'}
+            <Move className="h-3 w-3" strokeWidth={1.75} />
+            {wheelMode === 'zoom'
+              ? locale === 'en'
+                ? 'Wheel: Zoom'
+                : '滚轮缩放'
+              : locale === 'en'
+                ? 'Wheel: Pan'
+                : '滚轮平移'}
           </Button>
           <div className="h-4 w-px bg-border mx-0.5 hidden md:block" />
           <Button
@@ -1175,10 +1330,10 @@ export function ConceptGraph() {
             variant="ghost"
             className="h-7 w-7"
             onClick={() => zoomAt(1 / 1.2)}
-            title="缩小 (-)"
-            aria-label="缩小图谱"
+            title={locale === 'en' ? 'Zoom out (-)' : '缩小 (-)'}
+            aria-label={locale === 'en' ? 'Zoom out graph' : '缩小图谱'}
           >
-            <Minus className="h-3.5 w-3.5" />
+            <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
           </Button>
           <button
             type="button"
@@ -1189,7 +1344,8 @@ export function ConceptGraph() {
               const ty = Math.min(24, (el.clientHeight - worldH * scale) / 2);
               setTransform({ tx: 24, ty, scale });
             }}
-            title="重置为 100% 清晰比例"
+            title={locale === 'en' ? 'Reset to 100% scale' : '重置为 100% 清晰比例'}
+            aria-label={locale === 'en' ? 'Reset zoom to 100%' : '重置缩放为 100%'}
             className="min-w-[46px] rounded px-1.5 py-1 font-mono text-[11px] font-medium text-foreground hover:bg-surface-subtle cursor-pointer tabular-nums"
           >
             {Math.round(transform.scale * 100)}%
@@ -1199,33 +1355,49 @@ export function ConceptGraph() {
             variant="ghost"
             className="h-7 w-7"
             onClick={() => zoomAt(1.2)}
-            title="放大 (+)"
-            aria-label="放大图谱"
+            title={locale === 'en' ? 'Zoom in (+)' : '放大 (+)'}
+            aria-label={locale === 'en' ? 'Zoom in graph' : '放大图谱'}
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
           </Button>
           <Button
             size="xs"
             variant="outline"
             className="h-7 px-2 text-[11px]"
             onClick={fitToView}
-            title="缩放至整图全览"
+            title={locale === 'en' ? 'Fit entire graph to view' : '缩放至整图全览'}
           >
-            <Eye className="h-3 w-3" />
-            全览
+            <Eye className="h-3 w-3" strokeWidth={1.75} />
+            {locale === 'en' ? 'Fit' : '全览'}
           </Button>
           <Button
             size="icon"
             variant="ghost"
             className="h-7 w-7"
             onClick={() => setIsFullscreen((v) => !v)}
-            title={isFullscreen ? '退出全屏 (Esc)' : '全屏浏览图谱'}
-            aria-label="切换全屏图谱"
+            title={
+              isFullscreen
+                ? locale === 'en'
+                  ? 'Exit fullscreen (Esc)'
+                  : '退出全屏 (Esc)'
+                : locale === 'en'
+                  ? 'Fullscreen graph'
+                  : '全屏浏览图谱'
+            }
+            aria-label={
+              isFullscreen
+                ? locale === 'en'
+                  ? 'Exit fullscreen graph'
+                  : '退出全屏图谱'
+                : locale === 'en'
+                  ? 'Toggle fullscreen graph'
+                  : '切换全屏图谱'
+            }
           >
             {isFullscreen ? (
-              <Minimize2 className="h-3.5 w-3.5" />
+              <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
             ) : (
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
             )}
           </Button>
         </div>

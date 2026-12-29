@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, HelpCircle, Scale, Sparkles } from 'lucide-react';
 import { useStudy, type AiContextSeed } from '@/engine/study-context';
+import { useI18n } from '@/lib/i18n';
 
 interface FloatingSelectionState {
   text: string;
@@ -49,6 +50,8 @@ function isIgnoredSelectionTarget(el: HTMLElement | null): boolean {
 }
 
 export function SelectionAskBar() {
+  const { locale, t, pickText } = useI18n();
+  const isEn = locale === 'en';
   const {
     activeCourse,
     drawerOpen,
@@ -157,7 +160,8 @@ export function SelectionAskBar() {
 
     let sourceLabel: string | undefined;
     if (conceptId && activeCourse.concepts[conceptId]) {
-      sourceLabel = activeCourse.concepts[conceptId].concept.titleZh;
+      const concept = activeCourse.concepts[conceptId].concept;
+      sourceLabel = pickText({ en: concept.titleEn, zh: concept.titleZh }, concept.titleZh);
     } else if (questionLabel) {
       sourceLabel = questionLabel;
     } else if (questionId) {
@@ -231,6 +235,7 @@ export function SelectionAskBar() {
     activeCourse.concepts,
     drawerOpen,
     effectiveDrawerWidth,
+    pickText,
     shouldPushMainForDrawer,
     viewportTier,
   ]);
@@ -371,7 +376,7 @@ export function SelectionAskBar() {
       conceptId: selectionState.conceptId,
       examId: selectionState.examId,
       questionId: selectionState.questionId,
-      sourceLabel: selectionState.sourceLabel || '划词提问',
+      sourceLabel: selectionState.sourceLabel || (isEn ? 'Selected excerpt' : '划词提问'),
       promptPreset,
       promptModeId,
       autoSubmit,
@@ -385,7 +390,7 @@ export function SelectionAskBar() {
     <div
       ref={barRef}
       role="toolbar"
-      aria-label="划词快捷向 AI 助教提问"
+      aria-label={isEn ? 'Quick AI Tutor actions for selected text' : '划词快捷向 AI 助教提问'}
       data-testid="selection-ask-bar"
       data-placement={selectionState.placement}
       data-coarse-pointer={selectionState.isCoarse ? 'true' : 'false'}
@@ -405,8 +410,8 @@ export function SelectionAskBar() {
         onClick={() => triggerAction(undefined, false, undefined)}
         className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:opacity-92 transition-opacity cursor-pointer whitespace-nowrap"
       >
-        <Sparkles className="h-3.5 w-3.5 shrink-0" />
-        问 AI
+        <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+        {t('study.askAi')}
       </button>
 
       <button
@@ -414,15 +419,17 @@ export function SelectionAskBar() {
         data-testid="selection-ask-explain"
         onClick={() =>
           triggerAction(
-            '请结合课程笔记，用通俗直观的语言解释我划选的这段内容，并保留核心英文术语。',
+            isEn
+              ? 'Using the course notes, explain the selected excerpt clearly and intuitively while preserving key terminology.'
+              : '请结合课程笔记，用通俗直观的语言解释我划选的这段内容，并保留核心英文术语。',
             true,
             'feynman_intuition',
           )
         }
         className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
-        <BookOpen className="h-3 w-3 shrink-0" />
-        通俗解释
+        <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+        {t('ai.quickExplain')}
       </button>
 
       <button
@@ -430,15 +437,17 @@ export function SelectionAskBar() {
         data-testid="selection-ask-compare"
         onClick={() =>
           triggerAction(
-            '请针对我划选的内容，总结最容易混淆的概念对比、适用前提与考试易错点。',
+            isEn
+              ? 'For the selected excerpt, summarize the most easily confused concept comparisons, applicable conditions, and common exam pitfalls.'
+              : '请针对我划选的内容，总结最容易混淆的概念对比、适用前提与考试易错点。',
             true,
             'exam_trap',
           )
         }
         className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
-        <Scale className="h-3 w-3 shrink-0" />
-        易错对比
+        <Scale className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+        {isEn ? 'Compare & Pitfalls' : '易错对比'}
       </button>
 
       <button
@@ -446,15 +455,17 @@ export function SelectionAskBar() {
         data-testid="selection-ask-quiz"
         onClick={() =>
           triggerAction(
-            '请基于我划选的这段知识点出 1 道有区分度的自测题（先给出题干与选项/提示，再在文末附上简明解析）。',
+            isEn
+              ? 'Create 1 discriminating self-quiz question based on the selected concept (present the stem and options/hints first, with a concise explanation at the end).'
+              : '请基于我划选的这段知识点出 1 道有区分度的自测题（先给出题干与选项/提示，再在文末附上简明解析）。',
             true,
             'cram_quiz',
           )
         }
         className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
       >
-        <HelpCircle className="h-3 w-3 shrink-0" />
-        出 1 道题
+        <HelpCircle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+        {t('ai.quickQuiz')}
       </button>
     </div>
   );

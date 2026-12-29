@@ -688,6 +688,232 @@ function parseListAttr(val?: string | null): string[] {
     .filter(Boolean);
 }
 
+const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
+const LATIN_RE = /[A-Za-z]/;
+
+/**
+ * Resolves `title`, `titleEn`, and `titleZh` for compare/example/callout blocks.
+ * - Explicit `attrs.titleEn` / `attrs.titleZh` always win.
+ * - Otherwise, if `title` splits on ` · ` into a Latin/EN side and a CJK/ZH side
+ *   (either `EN · ZH` or `ZH · EN`), auto-populate `titleEn` and `titleZh`
+ *   while keeping `title` intact.
+ */
+export function resolveBilingualTitle(
+  attrs: Record<string, string | null | undefined>,
+  fallbackTitle: string,
+  label?: string,
+): { title: string; titleEn?: string; titleZh?: string } {
+  let titleEn = attrs.titleEn?.trim() || undefined;
+  let titleZh = attrs.titleZh?.trim() || undefined;
+  const rawTitle =
+    attrs.title?.trim() ||
+    label?.trim() ||
+    (titleEn && titleZh ? `${titleEn} · ${titleZh}` : titleEn || titleZh || fallbackTitle);
+
+  if ((!titleEn || !titleZh) && rawTitle.includes(' · ')) {
+    const parts = rawTitle
+      .split(' · ')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      const hasCjkFlags = parts.map((p) => CJK_RE.test(p));
+      const allCjk = hasCjkFlags.every(Boolean);
+      const noneCjk = hasCjkFlags.every((f) => !f);
+
+      if (!allCjk && !noneCjk) {
+        if (!hasCjkFlags[0]) {
+          // EN · ZH pattern: find first segment containing CJK
+          const firstCjkIdx = hasCjkFlags.findIndex(Boolean);
+          const left = parts.slice(0, firstCjkIdx).join(' · ');
+          const right = parts.slice(firstCjkIdx).join(' · ');
+          if (LATIN_RE.test(left) && CJK_RE.test(right)) {
+            if (!titleEn) titleEn = left;
+            if (!titleZh) titleZh = right;
+          }
+        } else {
+          // ZH · EN pattern (e.g. "易错警示 · Common Pitfall"): find first trailing non-CJK block
+          const firstNonCjkIdx = hasCjkFlags.findIndex((f) => !f);
+          const trailingAllNonCjk = hasCjkFlags.slice(firstNonCjkIdx).every((f) => !f);
+          if (trailingAllNonCjk) {
+            const left = parts.slice(0, firstNonCjkIdx).join(' · ');
+            const right = parts.slice(firstNonCjkIdx).join(' · ');
+            if (CJK_RE.test(left) && LATIN_RE.test(right)) {
+              if (!titleZh) titleZh = left;
+              if (!titleEn) titleEn = right;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    title: rawTitle,
+    ...(titleEn ? { titleEn } : {}),
+    ...(titleZh ? { titleZh } : {}),
+  };
+}
+
+/**
+ * Extracts nested `:::en` and `:::zh` sub-containers from a directive block.
+ * Supports:
+ * 1. Explicit `:::en` + `:::zh` (canonical ScholarKit v3.2 syntax)
+ * 2. Bare leading EN content followed by `:::zh` (graceful fallback)
+ * 3. Legacy single-language content (no `:::zh`) -> `hasBilingual: false`
+ */
+function extractBilingualSubContainers(contentChildren: MdastNode[]): {
+  hasBilingual: boolean;
+  enNodes: MdastNode[];
+  zhNodes: MdastNode[];
+} {
+  const enDirs = contentChildren.filter(
+    (c) => c.type === 'containerDirective' && c.name === 'en',
+  );
+  const zhDirs = contentChildren.filter(
+    (c) => c.type === 'containerDirective' && c.name === 'zh',
+  );
+
+  if (enDirs.length > 0 && zhDirs.length > 0) {
+    return {
+      hasBilingual: true,
+      enNodes: enDirs.flatMap((d) => d.children || []),
+      zhNodes: zhDirs.flatMap((d) => d.children || []),
+    };
+  }
+
+  if (zhDirs.length > 0) {
+    const zhSet = new Set(zhDirs);
+    const bareEnNodes = contentChildren.filter((c) => !zhSet.has(c));
+    return {
+      hasBilingual: true,
+      enNodes: bareEnNodes,
+      zhNodes: zhDirs.flatMap((d) => d.children || []),
+    };
+  }
+
+  if (enDirs.length > 0) {
+    return {
+      hasBilingual: false,
+      enNodes: enDirs.flatMap((d) => d.children || []),
+      zhNodes: [],
+    };
+  }
+
+  return {
+    hasBilingual: false,
+    enNodes: contentChildren,
+    zhNodes: [],
+  };
+}
+
+async function parseExampleContent(
+  nodes: MdastNode[],
+  idPrefix: string,
+  lang: 'en' | 'zh' | 'neutral',
+  resolvedBaseDir: string,
+): Promise<{
+  introHtml?: string;
+  steps: Array<{ index: number; label: string; bodyHtml: string }>;
+  bodyHtml?: string;
+}> {
+  const listIdx = nodes.findIndex((c) => c.type === 'list' && c.ordered === true);
+  const steps: Array<{ index: number; label: string; bodyHtml: string }> = [];
+  let introHtml: string | undefined;
+  let bodyHtml: string | undefined;
+
+  if (listIdx >= 0) {
+    const beforeNodes = nodes.slice(0, listIdx);
+    if (beforeNodes.length > 0) {
+      const renderedIntro = await renderNodesToHtml(beforeNodes, {
+        prefix: `${idPrefix}-intro`,
+        lang,
+        clozeItems: [],
+        clozeCounter: { value: 0 },
+        assetBaseDir: resolvedBaseDir,
+      });
+      if (renderedIntro.trim()) introHtml = renderedIntro;
+    }
+    const listNode = nodes[listIdx];
+    let stepIdx = 0;
+    for (const item of listNode.children || []) {
+      stepIdx++;
+      const itemChildren = item.children || [];
+      let stepLabel = lang === 'zh' ? `步骤 ${stepIdx}` : `Step ${stepIdx}`;
+      if (
+        itemChildren[0]?.type === 'paragraph' &&
+        itemChildren[0].children?.[0]?.type === 'strong'
+      ) {
+        stepLabel = extractPlainText(itemChildren[0].children[0]);
+      }
+      const stepHtml = await renderNodesToHtml(itemChildren, {
+        prefix: `${idPrefix}-s${stepIdx}`,
+        lang,
+        clozeItems: [],
+        clozeCounter: { value: 0 },
+        assetBaseDir: resolvedBaseDir,
+      });
+      steps.push({ index: stepIdx, label: stepLabel, bodyHtml: stepHtml });
+    }
+    const afterNodes = nodes.slice(listIdx + 1);
+    if (afterNodes.length > 0) {
+      const renderedAfter = await renderNodesToHtml(afterNodes, {
+        prefix: `${idPrefix}-after`,
+        lang,
+        clozeItems: [],
+        clozeCounter: { value: 0 },
+        assetBaseDir: resolvedBaseDir,
+      });
+      if (renderedAfter.trim()) bodyHtml = renderedAfter;
+    }
+  } else if (nodes.length > 0) {
+    const renderedBody = await renderNodesToHtml(nodes, {
+      prefix: `${idPrefix}-body`,
+      lang,
+      clozeItems: [],
+      clozeCounter: { value: 0 },
+      assetBaseDir: resolvedBaseDir,
+    });
+    if (renderedBody.trim()) bodyHtml = renderedBody;
+  }
+
+  return { introHtml, steps, bodyHtml };
+}
+
+async function parseCompareTable(
+  tableNode: MdastNode,
+  idPrefix: string,
+  lang: 'en' | 'zh' | 'neutral',
+  resolvedBaseDir: string,
+): Promise<{
+  headers: string[];
+  rows: Array<{ dimension: string; cellsHtml: string[]; isKeyDiff: boolean }>;
+}> {
+  const [headerRow, ...bodyRows] = tableNode.children || [];
+  const headers = (headerRow?.children || []).map((cell) => extractPlainText(cell));
+  const rows: Array<{ dimension: string; cellsHtml: string[]; isKeyDiff: boolean }> = [];
+
+  for (let rIdx = 0; rIdx < bodyRows.length; rIdx++) {
+    const cells = bodyRows[rIdx].children || [];
+    const rawDim = extractPlainText(cells[0] || { type: 'text', value: '' });
+    const isKeyDiff = rawDim.startsWith('[!]') || rawDim.startsWith('!');
+    const dimension = rawDim.replace(/^\[!\]\s*|^!\s*/, '');
+    const cellsHtml: string[] = [];
+    for (let cIdx = 1; cIdx < cells.length; cIdx++) {
+      const cellHtml = await renderNodesToHtml(cells[cIdx].children || [], {
+        prefix: `${idPrefix}-r${rIdx}c${cIdx}`,
+        lang,
+        clozeItems: [],
+        clozeCounter: { value: 0 },
+        assetBaseDir: resolvedBaseDir,
+      });
+      cellsHtml.push(cellHtml);
+    }
+    rows.push({ dimension, cellsHtml, isKeyDiff });
+  }
+
+  return { headers, rows };
+}
+
 function extractDirectiveLabel(node: MdastNode): { label?: string; contentChildren: MdastNode[] } {
   const children = node.children || [];
   if (
@@ -918,82 +1144,87 @@ export async function compileModuleMarkdown(
 
       if (node.name === 'example') {
         const id = attrs.id || `${meta.id}-example-${++blockCounter}`;
-        const title = attrs.title || label || 'Worked Example';
+        const { title, titleEn, titleZh } = resolveBilingualTitle(attrs, 'Worked Example', label);
         const kind = (['worked', 'trace', 'derivation', 'case'].includes(attrs.kind || '')
           ? attrs.kind
           : 'worked') as CompiledExampleBlock['kind'];
         const fade = attrs.fade !== 'false';
         const exConceptIds = parseListAttr(attrs.concepts);
 
-        const listIdx = contentChildren.findIndex(
-          (c) => c.type === 'list' && c.ordered === true,
+        const { hasBilingual, enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
+        const enParsed = await parseExampleContent(
+          enNodes,
+          id,
+          hasBilingual ? 'en' : 'neutral',
+          resolvedBaseDir,
         );
-        const steps: CompiledExampleStep[] = [];
-        let introHtml: string | undefined;
-        let bodyHtml: string | undefined;
 
-        if (listIdx >= 0) {
-          const beforeNodes = contentChildren.slice(0, listIdx);
-          if (beforeNodes.length > 0) {
-            introHtml = await renderNodesToHtml(beforeNodes, {
-              prefix: `${id}-intro`,
-              lang: 'neutral',
-              clozeItems: [],
-              clozeCounter: { value: 0 },
-              assetBaseDir: resolvedBaseDir,
-            });
-          }
-          const listNode = contentChildren[listIdx];
-          let stepIdx = 0;
-          for (const item of listNode.children || []) {
-            stepIdx++;
-            const itemChildren = item.children || [];
-            let stepLabel = `Step ${stepIdx}`;
-            if (
-              itemChildren[0]?.type === 'paragraph' &&
-              itemChildren[0].children?.[0]?.type === 'strong'
-            ) {
-              stepLabel = extractPlainText(itemChildren[0].children[0]);
+        let introZhHtml: string | undefined;
+        let bodyZhHtml: string | undefined;
+        let steps: CompiledExampleStep[] = enParsed.steps;
+
+        if (hasBilingual && zhNodes.length > 0) {
+          const zhParsed = await parseExampleContent(zhNodes, `${id}-zh`, 'zh', resolvedBaseDir);
+          if (enParsed.steps.length > 0) {
+            if (zhParsed.steps.length > 0) {
+              introZhHtml = zhParsed.introHtml;
+              steps = enParsed.steps.map((s, idx) => {
+                const zhStep = zhParsed.steps[idx];
+                return {
+                  index: s.index,
+                  label: s.label,
+                  ...(zhStep ? { labelZh: zhStep.label } : {}),
+                  bodyHtml: s.bodyHtml,
+                  ...(zhStep ? { bodyZhHtml: zhStep.bodyHtml } : {}),
+                };
+              });
+              const extraZhStepsHtml =
+                zhParsed.steps.length > enParsed.steps.length
+                  ? zhParsed.steps
+                      .slice(enParsed.steps.length)
+                      .map((s) => s.bodyHtml)
+                      .join('\n')
+                  : '';
+              const combinedAfterZh = [extraZhStepsHtml, zhParsed.bodyHtml]
+                .filter((part): part is string => Boolean(part && part.trim()))
+                .join('\n');
+              bodyZhHtml = combinedAfterZh || undefined;
+            } else {
+              // ZH sub-container has no ordered list while EN does -> preserve full compiled ZH cleanly
+              bodyZhHtml = zhParsed.bodyHtml;
             }
-            const stepHtml = await renderNodesToHtml(itemChildren, {
-              prefix: `${id}-s${stepIdx}`,
-              lang: 'neutral',
-              clozeItems: [],
-              clozeCounter: { value: 0 },
-              assetBaseDir: resolvedBaseDir,
-            });
-            steps.push({ index: stepIdx, label: stepLabel, bodyHtml: stepHtml });
+          } else {
+            introZhHtml = zhParsed.introHtml;
+            if (zhParsed.steps.length > 0) {
+              const renderedFullZh = await renderNodesToHtml(zhNodes, {
+                prefix: `${id}-zh-body`,
+                lang: 'zh',
+                clozeItems: [],
+                clozeCounter: { value: 0 },
+                assetBaseDir: resolvedBaseDir,
+              });
+              introZhHtml = undefined;
+              bodyZhHtml = renderedFullZh.trim() || undefined;
+            } else {
+              bodyZhHtml = zhParsed.bodyHtml;
+            }
           }
-          const afterNodes = contentChildren.slice(listIdx + 1);
-          if (afterNodes.length > 0) {
-            bodyHtml = await renderNodesToHtml(afterNodes, {
-              prefix: `${id}-after`,
-              lang: 'neutral',
-              clozeItems: [],
-              clozeCounter: { value: 0 },
-              assetBaseDir: resolvedBaseDir,
-            });
-          }
-        } else {
-          bodyHtml = await renderNodesToHtml(contentChildren, {
-            prefix: `${id}-body`,
-            lang: 'neutral',
-            clozeItems: [],
-            clozeCounter: { value: 0 },
-            assetBaseDir: resolvedBaseDir,
-          });
         }
 
         const exampleBlock: CompiledExampleBlock = {
           type: 'example',
           id,
           title,
+          ...(titleEn ? { titleEn } : {}),
+          ...(titleZh ? { titleZh } : {}),
           kind,
           fade,
           conceptIds: exConceptIds,
-          introHtml,
+          introHtml: enParsed.introHtml,
+          ...(introZhHtml ? { introZhHtml } : {}),
           steps,
-          bodyHtml,
+          bodyHtml: enParsed.bodyHtml,
+          ...(bodyZhHtml ? { bodyZhHtml } : {}),
         };
         blocks.push(exampleBlock);
         continue;
@@ -1001,41 +1232,70 @@ export async function compileModuleMarkdown(
 
       if (node.name === 'compare') {
         const id = attrs.id || `${meta.id}-compare-${++blockCounter}`;
-        const title = attrs.title || label || 'Concept Comparison';
+        const { title, titleEn, titleZh } = resolveBilingualTitle(
+          attrs,
+          'Concept Comparison',
+          label,
+        );
         const cmpConceptIds = parseListAttr(attrs.concepts);
-        const tableNode = contentChildren.find((c) => c.type === 'table');
-        if (!tableNode || !tableNode.children || tableNode.children.length < 2) {
-          throw new Error(`Directive :::compare "${title}" in ${filePath} must contain a Markdown table.`);
-        }
-        const [headerRow, ...bodyRows] = tableNode.children;
-        const headers = (headerRow.children || []).map((cell) => extractPlainText(cell));
-        const rows: CompiledCompareRow[] = [];
 
-        for (let rIdx = 0; rIdx < bodyRows.length; rIdx++) {
-          const cells = bodyRows[rIdx].children || [];
-          const rawDim = extractPlainText(cells[0] || { type: 'text', value: '' });
-          const isKeyDiff = rawDim.startsWith('[!]') || rawDim.startsWith('!');
-          const dimension = rawDim.replace(/^\[!\]\s*|^!\s*/, '');
-          const cellsHtml: string[] = [];
-          for (let cIdx = 1; cIdx < cells.length; cIdx++) {
-            const cellHtml = await renderNodesToHtml(cells[cIdx].children || [], {
-              prefix: `${id}-r${rIdx}c${cIdx}`,
-              lang: 'neutral',
-              clozeItems: [],
-              clozeCounter: { value: 0 },
-              assetBaseDir: resolvedBaseDir,
+        const { hasBilingual, enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
+        const enTable = enNodes.find((c) => c.type === 'table');
+        if (!enTable || !enTable.children || enTable.children.length < 2) {
+          throw new Error(
+            `Directive :::compare "${title}" in ${filePath} must contain a Markdown table.`,
+          );
+        }
+
+        const enParsed = await parseCompareTable(
+          enTable,
+          id,
+          hasBilingual ? 'en' : 'neutral',
+          resolvedBaseDir,
+        );
+
+        let headersZh: string[] | undefined;
+        let rows: CompiledCompareRow[] = enParsed.rows;
+
+        if (hasBilingual && zhNodes.length > 0) {
+          const zhTable = zhNodes.find((c) => c.type === 'table');
+          if (zhTable && zhTable.children && zhTable.children.length >= 2) {
+            const zhParsed = await parseCompareTable(zhTable, `${id}-zh`, 'zh', resolvedBaseDir);
+            const expectedHeaderCount = enParsed.headers.length;
+            const alignedHeadersZh: string[] = [];
+            for (let i = 0; i < expectedHeaderCount; i++) {
+              alignedHeadersZh.push(zhParsed.headers[i] ?? enParsed.headers[i] ?? '');
+            }
+            headersZh = alignedHeadersZh;
+
+            rows = enParsed.rows.map((enRow, rIdx) => {
+              const zhRow = zhParsed.rows[rIdx];
+              if (!zhRow) return enRow;
+              const expectedDataCols = enRow.cellsHtml.length;
+              const alignedCellsZh: string[] = [];
+              for (let cIdx = 0; cIdx < expectedDataCols; cIdx++) {
+                alignedCellsZh.push(zhRow.cellsHtml[cIdx] ?? '');
+              }
+              return {
+                dimension: enRow.dimension,
+                dimensionZh: zhRow.dimension,
+                cellsHtml: enRow.cellsHtml,
+                cellsZhHtml: alignedCellsZh,
+                isKeyDiff: enRow.isKeyDiff || zhRow.isKeyDiff,
+              };
             });
-            cellsHtml.push(cellHtml);
           }
-          rows.push({ dimension, cellsHtml, isKeyDiff });
         }
 
         const compareBlock: CompiledCompareBlock = {
           type: 'compare',
           id,
           title,
+          ...(titleEn ? { titleEn } : {}),
+          ...(titleZh ? { titleZh } : {}),
           conceptIds: cmpConceptIds,
-          headers,
+          headers: enParsed.headers,
+          ...(headersZh ? { headersZh } : {}),
           rows,
         };
         blocks.push(compareBlock);
@@ -1052,22 +1312,59 @@ export async function compileModuleMarkdown(
           proof: '推导与证明 · Derivation / Proof',
           condition: '适用边界与前提 · Necessary Conditions',
         };
-        const title = attrs.title || label || defaultTitles[variant];
+        const { title, titleEn, titleZh } = resolveBilingualTitle(
+          attrs,
+          defaultTitles[variant],
+          label,
+        );
         const collapsible = variant === 'proof' || attrs.collapsible === 'true';
-        const bodyHtml = await renderNodesToHtml(contentChildren, {
-          prefix: `${id}-callout`,
-          lang: 'neutral',
-          clozeItems: [],
-          clozeCounter: { value: 0 },
-          assetBaseDir: resolvedBaseDir,
-        });
+
+        const { hasBilingual, enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
+
+        let bodyHtml: string;
+        let bodyZhHtml: string | undefined;
+
+        if (hasBilingual) {
+          bodyHtml = await renderNodesToHtml(enNodes, {
+            prefix: `${id}-callout-en`,
+            lang: 'en',
+            clozeItems: [],
+            clozeCounter: { value: 0 },
+            assetBaseDir: resolvedBaseDir,
+          });
+          const renderedZh = await renderNodesToHtml(zhNodes, {
+            prefix: `${id}-callout-zh`,
+            lang: 'zh',
+            clozeItems: [],
+            clozeCounter: { value: 0 },
+            assetBaseDir: resolvedBaseDir,
+          });
+          if (renderedZh.trim()) {
+            bodyZhHtml = renderedZh;
+          }
+          if (!bodyHtml.trim() && bodyZhHtml) {
+            bodyHtml = bodyZhHtml;
+          }
+        } else {
+          bodyHtml = await renderNodesToHtml(enNodes, {
+            prefix: `${id}-callout`,
+            lang: 'neutral',
+            clozeItems: [],
+            clozeCounter: { value: 0 },
+            assetBaseDir: resolvedBaseDir,
+          });
+        }
+
         const calloutBlock: CompiledCalloutBlock = {
           type: 'callout',
           id,
           variant,
           title,
+          ...(titleEn ? { titleEn } : {}),
+          ...(titleZh ? { titleZh } : {}),
           collapsible,
           bodyHtml,
+          ...(bodyZhHtml ? { bodyZhHtml } : {}),
         };
         blocks.push(calloutBlock);
         continue;

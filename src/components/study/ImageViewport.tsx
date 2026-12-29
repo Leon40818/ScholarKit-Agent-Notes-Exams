@@ -9,6 +9,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import { tryParseSvgDimensions } from './DiagramViewport';
 import { cn } from '@/lib/utils';
 
@@ -67,15 +68,19 @@ export interface ImageViewportProps {
 
 export function ImageViewport({
   src,
-  alt = '课程插图',
+  alt,
   mode,
   initialZoom,
   onZoomChange,
   onRequestExpand,
-  expandLabel = '对照放大',
+  expandLabel,
   isExpanded = false,
   className,
 }: ImageViewportProps) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+  const resolvedAlt = alt ?? (isEn ? 'Course figure' : '课程插图');
+  const resolvedExpandLabel = expandLabel ?? (isEn ? 'Compare' : '对照放大');
   const viewportRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -339,8 +344,8 @@ export function ImageViewport({
               type="button"
               onClick={() => zoomTo(zoomRef.current - 0.25)}
               disabled={loadError || zoom <= MIN_ZOOM}
-              aria-label="缩小插图"
-              title="缩小 (-25%)"
+              aria-label={isEn ? 'Zoom out image' : '缩小插图'}
+              title={isEn ? 'Zoom out (-25%)' : '缩小 (-25%)'}
               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -350,7 +355,7 @@ export function ImageViewport({
               data-image-zoom-pct={mode}
               disabled={loadError}
               onClick={() => zoomTo(1)}
-              title="点击重置为 100% 原尺寸"
+              title={isEn ? 'Click to reset to 100% scale' : '点击重置为 100% 原尺寸'}
               className="min-w-[3.1rem] px-1.5 text-center font-mono text-[11px] font-semibold text-foreground tabular-nums hover:text-primary disabled:opacity-40 cursor-pointer"
             >
               {Math.round(zoom * 100)}%
@@ -359,8 +364,8 @@ export function ImageViewport({
               type="button"
               onClick={() => zoomTo(zoomRef.current + 0.25)}
               disabled={loadError || zoom >= MAX_ZOOM}
-              aria-label="放大插图"
-              title="放大 (+25%)"
+              aria-label={isEn ? 'Zoom in image' : '放大插图'}
+              title={isEn ? 'Zoom in (+25%)' : '放大 (+25%)'}
               className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 cursor-pointer"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -375,10 +380,10 @@ export function ImageViewport({
             variant="outline"
             disabled={loadError}
             onClick={() => zoomTo(computeFitScale())}
-            title="缩放至完整适配当前视口"
+            title={isEn ? 'Scale to fit current viewport' : '缩放至完整适配当前视口'}
           >
             <Scan className="h-3 w-3" />
-            适配
+            {isEn ? 'Fit' : '适配'}
           </Button>
 
           {isPaneMode && (
@@ -394,7 +399,7 @@ export function ImageViewport({
                 )}
               >
                 <MousePointerClick className="h-3 w-3" />
-                滚轮缩放
+                {isEn ? 'Wheel zoom' : '滚轮缩放'}
               </button>
               <button
                 type="button"
@@ -407,7 +412,7 @@ export function ImageViewport({
                 )}
               >
                 <Hand className="h-3 w-3" />
-                滚轮平移
+                {isEn ? 'Wheel pan' : '滚轮平移'}
               </button>
             </div>
           )}
@@ -422,21 +427,29 @@ export function ImageViewport({
                 </span>
               )}
               <span className="hidden xl:inline">
-                拖动平移 · {wheelMode === 'zoom' ? '滚轮缩放' : '滚轮滚动'} · 双击切换比例
+                {isEn
+                  ? `Drag to pan · ${wheelMode === 'zoom' ? 'Wheel to zoom' : 'Wheel to scroll'} · Double-click to toggle zoom`
+                  : `拖动平移 · ${wheelMode === 'zoom' ? '滚轮缩放' : '滚轮滚动'} · 双击切换比例`}
               </span>
             </>
           ) : (
             <>
-              <span className="hidden md:inline">拖动平移 · Ctrl+滚轮缩放</span>
+              <span className="hidden md:inline">
+                {isEn ? 'Drag to pan · Ctrl+wheel zoom' : '拖动平移 · Ctrl+滚轮缩放'}
+              </span>
               {onRequestExpand && !loadError && (
                 <Button
                   size="xs"
                   variant={isExpanded ? 'default' : 'soft'}
                   onClick={() => onRequestExpand(aspectRatio)}
-                  title="在非阻塞分屏视图中放大对照，不遮挡题干与作答区"
+                  title={
+                    isEn
+                      ? 'Open in non-blocking split view alongside notes and questions'
+                      : '在非阻塞分屏视图中放大对照，不遮挡题干与作答区'
+                  }
                 >
                   <PanelTop className="h-3.5 w-3.5" />
-                  {isExpanded ? '正在对照' : expandLabel}
+                  {isExpanded ? (isEn ? 'Comparing' : '正在对照') : resolvedExpandLabel}
                 </Button>
               )}
             </>
@@ -467,8 +480,10 @@ export function ImageViewport({
         {loadError ? (
           <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
             <ImageOff className="h-6 w-6 opacity-60" />
-            <p className="font-medium text-foreground">插图加载失败</p>
-            {alt && <p className="max-w-md text-[11px]">{alt}</p>}
+            <p className="font-medium text-foreground">
+              {isEn ? 'Failed to load image' : '插图加载失败'}
+            </p>
+            {resolvedAlt && <p className="max-w-md text-[11px]">{resolvedAlt}</p>}
           </div>
         ) : (
           <div
@@ -492,7 +507,7 @@ export function ImageViewport({
               <img
                 ref={imgRef}
                 src={src}
-                alt={alt}
+                alt={resolvedAlt}
                 draggable={false}
                 onLoad={handleImageLoad}
                 onError={handleImageError}

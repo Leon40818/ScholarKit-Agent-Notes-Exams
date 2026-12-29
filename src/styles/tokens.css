@@ -38,7 +38,8 @@
   --color-flag-purple-soft: var(--flag-purple-soft);
   --color-ring: var(--ring);
   --font-sans: var(--sk-font-body);
-  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-ai: var(--sk-font-ai);
+  --font-mono: var(--sk-font-mono);
 }
 
 /* Light Mode — Quiet Paper & Ink (OKLCH) */
@@ -82,6 +83,15 @@
   --sk-font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --sk-font-serif: "Source Serif 4", "Newsreader", "Noto Serif SC", "Songti SC", Georgia, serif;
   --sk-font-body: var(--sk-font-sans);
+  --sk-font-ai: var(--sk-font-body);
+  --sk-font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sk-prose-font-size: 15.5px;
+  --sk-ai-font-size: 14px;
+  --sk-code-bg: #F3F5F9;
+  --sk-code-inline-bg: #F1F3F7;
+  --sk-code-inline-fg: #2F5CE0;
+  --sk-diagram-bg: #FFFFFF;
+  --sk-strong-fg: #141923;
 }
 
 /* Dark Mode — Nord Polar Night & Frost */
@@ -121,6 +131,11 @@
   --flag-purple: #B48EAD;
   --flag-purple-soft: #423B4B;
   --ring: #88C0D0;
+  --sk-code-bg: #272C36;
+  --sk-code-inline-bg: #2B313D;
+  --sk-code-inline-fg: #88C0D0;
+  --sk-diagram-bg: #303744;
+  --sk-strong-fg: #ECEFF4;
 }
 
 html[data-font="serif"] {
@@ -185,14 +200,14 @@ html[data-font="serif"] {
   overflow-x: auto;
   border-radius: 0.625rem;
   border: 1px solid var(--border);
-  background-color: var(--surface);
+  background-color: var(--sk-diagram-bg, var(--surface));
   padding: 0.85rem;
   cursor: zoom-in;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .dark .sk-inline-diagram {
-  background-color: #303744;
-  border-color: #434C5E;
+  background-color: var(--sk-diagram-bg, #303744);
+  border-color: var(--border);
 }
 .sk-inline-diagram:hover {
   border-color: var(--primary);
@@ -382,9 +397,29 @@ html[data-font="serif"] {
 
 /* Academic Prose Typography */
 .sk-prose {
-  font-size: 0.965rem;
+  font-size: var(--sk-prose-font-size, 15.5px);
   line-height: 1.74;
   color: var(--foreground);
+}
+/* AI Tutor Dedicated Typography Domain */
+.sk-ai-prose {
+  font-family: var(--sk-font-ai, var(--sk-font-body));
+  font-size: var(--sk-ai-font-size, 14px);
+  line-height: 1.68;
+  color: var(--foreground);
+}
+.sk-ai-prose.sk-prose {
+  font-family: var(--sk-font-ai, var(--sk-font-body));
+  font-size: var(--sk-ai-font-size, 14px);
+}
+.sk-ai-prose code,
+.sk-ai-prose pre {
+  font-family: var(--sk-font-mono);
+}
+.sk-ai-input {
+  font-family: var(--sk-font-ai, var(--sk-font-body));
+  font-size: var(--sk-ai-font-size, 14px);
+  line-height: 1.55;
 }
 .sk-prose > :first-child {
   margin-top: 0;
@@ -414,30 +449,30 @@ html[data-font="serif"] {
 }
 .sk-prose strong {
   font-weight: 640;
-  color: var(--foreground);
+  color: var(--sk-strong-fg, var(--foreground));
 }
 .dark .sk-prose strong {
-  color: #ECEFF4;
+  color: var(--sk-strong-fg, #ECEFF4);
 }
 .sk-prose code:not(pre code) {
   font-family: var(--font-mono);
   font-size: 0.86em;
   padding: 0.14em 0.42em;
   border-radius: 0.32rem;
-  background-color: var(--surface-subtle);
+  background-color: var(--sk-code-inline-bg, var(--surface-subtle));
   border: 1px solid var(--border);
-  color: var(--foreground);
+  color: var(--sk-code-inline-fg, var(--foreground));
 }
 .dark .sk-prose code:not(pre code) {
-  background-color: #2B313D;
-  border-color: #434C5E;
-  color: #88C0D0;
+  background-color: var(--sk-code-inline-bg, #2B313D);
+  border-color: var(--border);
+  color: var(--sk-code-inline-fg, #88C0D0);
 }
 .sk-prose pre.shiki {
   margin-block: 1em;
   padding: 0.95rem 1.1rem;
   border-radius: 0.625rem;
-  background-color: var(--surface-subtle) !important;
+  background-color: var(--sk-code-bg, var(--surface-subtle)) !important;
   border: 1px solid var(--border);
   overflow-x: auto;
   font-size: 0.84rem;
@@ -446,8 +481,8 @@ html[data-font="serif"] {
   position: relative;
 }
 .dark .sk-prose pre.shiki {
-  background-color: #272C36 !important;
-  border-color: #434C5E;
+  background-color: var(--sk-code-bg, #272C36) !important;
+  border-color: var(--border);
 }
 
 .sk-code-wrap {
@@ -494,7 +529,7 @@ html[data-font="serif"] {
   background-size: 20px 20px;
 }
 .dark .sk-graph-canvas {
-  background-image: radial-gradient(#4C566A 1px, transparent 1px);
+  background-image: radial-gradient(var(--border-strong, #4C566A) 1px, transparent 1px);
 }
 
 /* Zoomable figures in notes & graphic-text questions */
@@ -560,8 +595,8 @@ html[data-font="serif"] {
   background-color: var(--surface-subtle);
 }
 .dark .sk-prose th {
-  background-color: #3B4252;
-  color: #E5E9F0;
+  background-color: var(--surface-subtle, #3B4252);
+  color: var(--sk-strong-fg, #E5E9F0);
 }
 .sk-prose .katex {
   font-size: 1.08em;
@@ -660,21 +695,21 @@ html[data-font="serif"] {
 }
 
 .dark .sk-cloze {
-  background: color-mix(in srgb, #88C0D0 16%, transparent);
-  border-bottom-color: color-mix(in srgb, #88C0D0 50%, transparent);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--primary) 50%, transparent);
 }
 .dark .sk-cloze-masked .sk-cloze:not([data-revealed="true"]) {
-  background: color-mix(in srgb, #88C0D0 16%, #2E3440);
-  border: 1px dashed color-mix(in srgb, #88C0D0 75%, transparent);
+  background: color-mix(in srgb, var(--primary) 16%, var(--background));
+  border: 1px dashed color-mix(in srgb, var(--primary) 75%, transparent);
 }
 .dark .sk-cloze-masked .sk-cloze:not([data-revealed="true"]):hover {
-  background: color-mix(in srgb, #88C0D0 24%, #353C4A);
-  border-color: #88C0D0;
+  background: color-mix(in srgb, var(--primary) 24%, var(--surface));
+  border-color: var(--primary);
 }
 .dark .sk-cloze-masked .sk-cloze[data-revealed="true"] {
   background: var(--sem-ok-soft);
-  border: 1px solid color-mix(in srgb, #A3BE8C 48%, transparent);
-  color: #ECEFF4;
+  border: 1px solid color-mix(in srgb, var(--sem-ok) 48%, transparent);
+  color: var(--sk-strong-fg, #ECEFF4);
 }
 
 /* Inline Bilingual Term Trigger */
@@ -718,13 +753,21 @@ html[data-font="serif"] {
 @media print {
   :root,
   .dark {
-    --background: #ffffff;
-    --surface: #ffffff;
-    --surface-subtle: #f8fafc;
-    --foreground: #111827;
-    --muted-foreground: #4b5563;
-    --border: #d1d5db;
-    --primary: #1d4ed8;
+    --background: #ffffff !important;
+    --surface: #ffffff !important;
+    --surface-subtle: #f8fafc !important;
+    --foreground: #111827 !important;
+    --muted: #f3f4f6 !important;
+    --muted-foreground: #4b5563 !important;
+    --border: #d1d5db !important;
+    --border-strong: #9ca3af !important;
+    --primary: #1d4ed8 !important;
+    --primary-foreground: #ffffff !important;
+    --sk-code-bg: #f8fafc !important;
+    --sk-code-inline-bg: #f3f4f6 !important;
+    --sk-code-inline-fg: #111827 !important;
+    --sk-diagram-bg: #ffffff !important;
+    --sk-strong-fg: #111827 !important;
   }
   .no-print {
     display: none !important;

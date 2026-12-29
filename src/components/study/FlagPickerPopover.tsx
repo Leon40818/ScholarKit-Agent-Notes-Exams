@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type * as React from 'react';
 import { Check, Flag, FlagOff } from 'lucide-react';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { useI18n } from '@/lib/i18n';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { cn } from '@/lib/utils';
 
@@ -36,6 +37,15 @@ export function FlagPickerPopover({
   currentColor,
   onSelect,
 }: FlagPickerPopoverProps) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+  const FLAG_EN_LABELS: Record<FlagColor, string> = {
+    red: 'Red Flag',
+    yellow: 'Yellow Flag',
+    green: 'Green Flag',
+    blue: 'Blue Flag',
+    purple: 'Purple Flag',
+  };
   const { popoverRef, popoverProps } = useAnchoredPopover({
     open,
     onOpenChange,
@@ -106,13 +116,15 @@ export function FlagPickerPopover({
       ref={popoverRef}
       {...popoverProps}
       role="menu"
-      aria-label="选择旗标颜色"
+      aria-label={isEn ? 'Choose flag color' : '选择旗标颜色'}
       tabIndex={-1}
       data-testid="flag-picker-popover"
       className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2 text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
     >
       <div className="mb-1.5 flex items-center justify-between px-1.5">
-        <span className="text-[11px] font-semibold text-foreground">旗帜色标</span>
+        <span className="text-[11px] font-semibold text-foreground">
+          {isEn ? 'Flag Color' : '旗帜色标'}
+        </span>
         <span className="font-mono text-[10px] text-muted-foreground">1–5 / 0</span>
       </div>
 
@@ -144,7 +156,7 @@ export function FlagPickerPopover({
                   className={cn('h-2.5 w-2.5 shrink-0 rounded-full', meta.dotClass)}
                 />
                 <Flag className={cn('h-3.5 w-3.5 shrink-0 fill-current', meta.textClass)} />
-                <span>{meta.label}</span>
+                <span>{isEn ? FLAG_EN_LABELS[color] : meta.label}</span>
               </span>
               <span className="flex items-center gap-1.5">
                 {active && <Check className="h-3.5 w-3.5 text-primary" />}
@@ -176,7 +188,7 @@ export function FlagPickerPopover({
         >
           <span className="flex items-center gap-2">
             <FlagOff className="h-3.5 w-3.5 shrink-0" />
-            <span>清除旗帜</span>
+            <span>{isEn ? 'Clear Flag' : '清除旗帜'}</span>
           </span>
           <kbd className="inline-flex h-4 min-w-[1rem] items-center justify-center rounded border border-border bg-background px-1 font-mono text-[10px] text-muted-foreground">
             0

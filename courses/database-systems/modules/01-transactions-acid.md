@@ -67,18 +67,33 @@ Real-world storage engines keep hot data pages in a volatile RAM buffer pool whi
 :::
 ::::
 
-:::compare{title="Atomicity vs. Durability · 原子性与持久性核心辨析" concepts="acid-atomicity,acid-durability"}
-| Comparison Dimension | Atomicity（原子性） | Durability（持久性） |
+::::compare{title="Atomicity vs. Durability · 原子性与持久性核心辨析" concepts="acid-atomicity,acid-durability"}
+:::en
+| Comparison Dimension | Atomicity | Durability |
 | :--- | :--- | :--- |
 | [!] **Failure Timing** | Failure occurs **before** `COMMIT` | Failure occurs **after** `COMMIT` |
 | [!] **Core Guarantee** | Zero partial updates remain | Zero committed updates are lost |
 | **Log Direction** | Backward pass using **Undo** (before-image) | Forward pass using **Redo** (after-image) |
 | **Buffer Policy Trigger** | Required whenever **STEAL** is allowed | Required whenever **NO-FORCE** is used |
 :::
-
-:::pitfall{title="易错警示：Atomicity ≠ Concurrency Isolation（原子性不是并发隔离）"}
-在操作系统/多线程语境中，“atomic” 常指“不可被打断（并发原子操作）”；但在数据库 **ACID** 语境中，**Atomicity 只描述故障/回滚时的全有或全无（Abortability）**，而并发事务间的可见性干扰属于 **Isolation（隔离性）**！英文简答题里混用这两个概念会被直接扣分。
+:::zh
+| 对比维度 | 原子性（Atomicity） | 持久性（Durability） |
+| :--- | :--- | :--- |
+| [!] **故障发生时机** | 故障发生在 `COMMIT` **之前** | 故障发生在 `COMMIT` **之后** |
+| [!] **核心保证目标** | 不残留任何部分修改 | 已提交修改绝不丢失 |
+| **日志恢复方向** | 基于前像（before-image）的逆向 **Undo** | 基于后像（after-image）的正向 **Redo** |
+| **触发该需求的缓冲池策略** | 允许 **STEAL（窃取未提交脏页）** 时必需 | 采用 **NO-FORCE（提交时不强制刷页）** 时必需 |
 :::
+::::
+
+::::pitfall{title="Common Pitfall: Atomicity ≠ Concurrency Isolation · 易错警示：原子性不是并发隔离"}
+:::en
+In operating systems and multithreading, "atomic" typically refers to an *indivisible concurrent operation*. In database **ACID** semantics, however, **Atomicity strictly describes all-or-nothing abortability upon failure or rollback**, whereas preventing visibility interference between concurrent transactions belongs to **Isolation**. Conflating the two in exam short answers is a classic deduction trap.
+:::
+:::zh
+在操作系统与多线程语境中，“atomic” 常指“不可被并发线程打断的原子操作”；但在数据库 **ACID** 语境中，**Atomicity（原子性）只描述故障或回滚时的全有或全无（Abortability）**，而并发事务间的可见性干扰属于 **Isolation（隔离性）**！英文简答题里混用这两个概念会被直接扣分。
+:::
+::::
 
 ## 3. Buffer Pool Policy & Write-Ahead Logging · 缓冲池策略与预写日志
 
@@ -152,7 +167,8 @@ export function flushPageWithWalGuard(
 }
 ```
 
-:::example{title="Bank Transfer Crash Trace · 银行转账崩溃恢复分步追踪" kind="trace" fade="true" concepts="acid-atomicity,wal-protocol"}
+::::example{title="Bank Transfer Crash Trace · 银行转账崩溃恢复分步追踪" kind="trace" fade="true" concepts="acid-atomicity,wal-protocol"}
+:::en
 Assume `Account A = 100`, `Account B = 50`, and a :term[WAL]{id="wal"} engine uses `STEAL / NO-FORCE`. Transaction `T1` transfers `$20` from `A` to `B`.
 
 1. **Log & Mutate A:** Append `<LSN=10, T1, A, old=100, new=80>` to log buffer and update RAM page `A = 80` (`pageLSN = 10`).
@@ -160,13 +176,33 @@ Assume `Account A = 100`, `Account B = 50`, and a :term[WAL]{id="wal"} engine us
 3. **Power Loss Before Commit:** System crashes before `T1` writes `B` or commits. On disk right now: `A = 80`, `B = 50` (inconsistent!).
 4. **Recovery Pass:** Recovery scans the durable WAL, finds `T1` has no `<COMMIT>` record, and replays `LSN=10`'s undo image to restore `A = 100`. Atomicity holds!
 :::
+:::zh
+假设初始余额为 `Account A = 100`、`Account B = 50`，采用 :term[预写日志（WAL）]{id="wal"} 的存储引擎运行在 `STEAL / NO-FORCE` 策略下。事务 `T1` 执行从 `A` 向 `B` 转账 `$20`。
 
-:::proof{title="为什么顺序写 WAL 的吞吐远高于 FORCE 随机刷盘？"}
+1. **记录日志并修改 A：** 先向日志缓冲区追加 `<LSN=10, T1, A, old=100, new=80>`，再更新内存页为 `A = 80`（设置 `pageLSN = 10`）。
+2. **内存紧张触发 STEAL：** 在 `T1` 尚未更新 `B` 时，内存缓冲池已满并淘汰脏页 `A`。WAL 规则 1 强制先将 `LSN=10` 刷盘，随后再把 `A = 80` 写入数据文件。
+3. **提交前突发断电：** 在 `T1` 写入 `B` 或提交之前系统崩溃。此时磁盘上的状态为 `A = 80`、`B = 50`（明显不一致！）。
+4. **崩溃恢复回滚：** 恢复流程扫描持久化 WAL，发现 `T1` 没有 `<COMMIT>` 记录，于是重放 `LSN=10` 的撤销前像将 `A` 恢复为 `100`，原子性得以保全！
+:::
+::::
+
+::::proof{title="Why Sequential WAL Outperforms FORCE Random Flushes · 为什么顺序写 WAL 的吞吐远高于 FORCE 随机刷盘？"}
+:::en
+Suppose a single transaction modifies $k$ randomly scattered data pages, where random-page write latency is $t_{\text{rand}}$ and sequential log-record append latency is $t_{\text{seq}}$ (with concurrent transactions amortized into a single `fsync` via Group Commit of batch size $b$).
+- **FORCE commit latency:** $T_{\text{force}} \approx k \cdot t_{\text{rand}}$
+- **NO-FORCE + Group Commit (batch size $b$) amortized commit latency:**
+$$
+T_{\text{wal}} \approx \frac{t_{\text{fsync}} + b \cdot t_{\text{seq}}}{b} = \frac{t_{\text{fsync}}}{b} + t_{\text{seq}} \ll k \cdot t_{\text{rand}}
+$$
+As concurrent batch size $b$ grows, the per-transaction durability overhead is amortized down toward a single sequential append.
+:::
+:::zh
 设单事务修改 $k$ 个随机分布的数据页，HDD/SSD 随机写延迟为 $t_{\text{rand}}$，顺序追加写单条日志延迟为 $t_{\text{seq}}$（且多个并发事务可经 Group Commit 合并为一次 `fsync`）。
-- **FORCE 策略提交延迟**：$T_{\text{force}} \approx k \cdot t_{\text{rand}}$
-- **NO-FORCE + Group Commit（批大小 $b$）均摊提交延迟**：
+- **FORCE 策略提交延迟：** $T_{\text{force}} \approx k \cdot t_{\text{rand}}$
+- **NO-FORCE + Group Commit（批大小 $b$）均摊提交延迟：**
 $$
 T_{\text{wal}} \approx \frac{t_{\text{fsync}} + b \cdot t_{\text{seq}}}{b} = \frac{t_{\text{fsync}}}{b} + t_{\text{seq}} \ll k \cdot t_{\text{rand}}
 $$
 当并发批大小 $b$ 增大时，单事务的持久化开销被显著摊薄。
 :::
+::::

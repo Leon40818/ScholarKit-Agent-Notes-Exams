@@ -67,6 +67,7 @@ import {
   type StudySignalFilter,
 } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { MASTERY_LEVELS } from '@/lib/mastery';
 import {
   Dialog,
@@ -84,73 +85,119 @@ export const OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT = 'scholarkit:open-export-loca
 
 interface JsonSliceDescriptor {
   key: ProgressSectionKey;
-  label: string;
-  desc: string;
+  label: { zh: string; en: string };
+  desc: { zh: string; en: string };
 }
 
 const JSON_SLICE_ITEMS: readonly JsonSliceDescriptor[] = [
   {
     key: 'mastery_notes',
-    label: '熟练度与个人批注',
-    desc: '1–5 分掌握度评分、卡片个人批注与章节阅读进度',
+    label: { zh: '熟练度与个人批注', en: 'Mastery & Personal Notes' },
+    desc: {
+      zh: '1–5 分掌握度评分、卡片个人批注与章节阅读进度',
+      en: '1–5 mastery ratings, card annotations, and module reading progress',
+    },
   },
   {
     key: 'flags_collections',
-    label: '标旗与多分组收藏夹',
-    desc: '5 色标旗记录以及自定义多分组收藏夹',
+    label: { zh: '标旗与多分组收藏夹', en: 'Flags & Collections' },
+    desc: {
+      zh: '5 色标旗记录以及自定义多分组收藏夹',
+      en: '5-color concept flags and custom multi-group collections',
+    },
   },
   {
     key: 'wrong_exams',
-    label: '错题集与答卷',
-    desc: '错题攻克记录、历史模考成绩与未完草稿',
+    label: { zh: '错题集与答卷', en: 'Mistakes & Exam Attempts' },
+    desc: {
+      zh: '错题攻克记录、历史模考成绩与未完草稿',
+      en: 'Error resolution records, exam attempt history, and in-progress drafts',
+    },
   },
   {
     key: 'fsrs',
-    label: 'FSRS 间隔复习卡',
-    desc: 'ts-fsrs 记忆曲线调度状态与复习计数',
+    label: { zh: 'FSRS 间隔复习卡', en: 'FSRS Spaced Repetition Cards' },
+    desc: {
+      zh: 'ts-fsrs 记忆曲线调度状态与复习计数',
+      en: 'ts-fsrs memory scheduling state and review counters',
+    },
   },
   {
     key: 'ai_memories_presets',
-    label: PROGRESS_SECTION_LABELS.ai_memories_presets,
-    desc: 'AI 个人学习记忆条目与筛选预设（不含 API Key）',
+    label: { zh: PROGRESS_SECTION_LABELS.ai_memories_presets, en: 'AI Memories & Filter Presets' },
+    desc: {
+      zh: 'AI 个人学习记忆条目与筛选预设（不含 API Key）',
+      en: 'Personal AI study memories and saved filter presets (API keys excluded)',
+    },
   },
   {
     key: 'analytics_logs',
-    label: PROGRESS_SECTION_LABELS.analytics_logs,
-    desc: 'FSRS 复习流水、每日学习统计聚合与已保存的 AI 诊断报告',
+    label: { zh: PROGRESS_SECTION_LABELS.analytics_logs, en: 'Analytics Logs & Reports' },
+    desc: {
+      zh: 'FSRS 复习流水、每日学习统计聚合与已保存的 AI 诊断报告',
+      en: 'FSRS review logs, daily study aggregates, and saved diagnostic reports',
+    },
   },
   {
     key: 'ai_threads',
-    label: PROGRESS_SECTION_LABELS.ai_threads,
-    desc: 'Tier-2 本地对话线程，默认不勾选以保持备份轻巧',
+    label: { zh: PROGRESS_SECTION_LABELS.ai_threads, en: 'AI Chat Threads' },
+    desc: {
+      zh: 'Tier-2 本地对话线程，默认不勾选以保持备份轻巧',
+      en: 'Tier-2 local conversation threads, unchecked by default to keep backups lightweight',
+    },
   },
 ] as const;
 
 const AI_TEMPLATES: Array<{
   id: AiPackTemplateId;
   Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-  title: string;
-  subtitle: string;
+  title: { zh: string; en: string };
+  subtitle: { zh: string; en: string };
 }> = [
   {
     id: 'drill_from_errors',
     Icon: Target,
-    title: '基于错题变式补题',
-    subtitle: '附带定向命题指令，先出题再统一解析，直接贴给 ChatGPT / DeepSeek / Claude / Gemini',
+    title: { zh: '基于错题变式补题', en: 'Targeted Variant Drills' },
+    subtitle: {
+      zh: '附带定向命题指令，先出题再统一解析，直接贴给 ChatGPT / DeepSeek / Claude / Gemini',
+      en: 'Includes structured drill prompts (questions first, solutions at the end) ready for external LLMs',
+    },
   },
   {
     id: 'weakness_diagnosis',
     Icon: Brain,
-    title: '薄弱点诊断与急救',
-    subtitle: '综合熟练度、标旗、错题与批注，要求外部 AI 输出最小闭环补强路线',
+    title: { zh: '薄弱点诊断与急救', en: 'Weakness Diagnosis' },
+    subtitle: {
+      zh: '综合熟练度、标旗、错题与批注，要求外部 AI 输出最小闭环补强路线',
+      en: 'Combines mastery, flags, mistakes, and notes to generate a focused remediation plan',
+    },
   },
   {
     id: 'raw_context',
     Icon: Package,
-    title: '纯净资料包',
-    subtitle: '不附加固定任务指令，仅输出干净的 Markdown 讲义与学习状态，方便自由提问',
+    title: { zh: '纯净资料包', en: 'Clean Context Pack' },
+    subtitle: {
+      zh: '不附加固定任务指令，仅输出干净的 Markdown 讲义与学习状态，方便自由提问',
+      en: 'Exports clean Markdown notes and progress state without preset prompt instructions',
+    },
   },
 ];
+
+const EN_FLAG_LABELS: Record<FlagColor, string> = {
+  red: 'Red Flag',
+  yellow: 'Yellow Flag',
+  green: 'Green Flag',
+  blue: 'Blue Flag',
+  purple: 'Purple Flag',
+};
+
+const EN_MASTERY_LABELS: Record<MasteryLevel, string> = {
+  1: 'Unfamiliar',
+  2: 'Weak',
+  3: 'Fair',
+  4: 'Good',
+  5: 'Mastered',
+};
 
 const DRILL_COUNT_OPTIONS = [3, 5, 8, 10] as const;
 
@@ -181,16 +228,20 @@ function sameLevels(a: readonly MasteryLevel[], b: readonly MasteryLevel[]): boo
   return true;
 }
 
-const PRIORITY_OPTIONS: Array<{ key: Priority; label: string; dotClass: string }> = [
-  { key: 'core', label: '核心', dotClass: 'bg-sem-core' },
-  { key: 'important', label: '重要', dotClass: 'bg-sem-warn' },
-  { key: 'background', label: '背景', dotClass: 'bg-sem-neutral' },
+const PRIORITY_OPTIONS: Array<{
+  key: Priority;
+  label: { zh: string; en: string };
+  dotClass: string;
+}> = [
+  { key: 'core', label: { zh: '核心', en: 'Core' }, dotClass: 'bg-sem-core' },
+  { key: 'important', label: { zh: '重要', en: 'Important' }, dotClass: 'bg-sem-warn' },
+  { key: 'background', label: { zh: '背景', en: 'Background' }, dotClass: 'bg-sem-neutral' },
 ];
 
-const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: string }> = [
-  { key: 'has_note', label: '有批注' },
-  { key: 'has_wrong', label: '有错题' },
-  { key: 'fsrs_due', label: '待复习 FSRS' },
+const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: { zh: string; en: string } }> = [
+  { key: 'has_note', label: { zh: '有批注', en: 'Has Note' } },
+  { key: 'has_wrong', label: { zh: '有错题', en: 'Has Mistake' } },
+  { key: 'fsrs_due', label: { zh: '待复习 FSRS', en: 'FSRS Due' } },
 ];
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -223,67 +274,87 @@ function summarizeGranularFilter(
   moduleIds: readonly string[],
   moduleTitleMap: Map<string, string>,
   collectionNameMap: Map<string, string>,
+  locale: UiLocale,
 ): string {
+  const isEn = locale === 'en';
   const parts: string[] = [];
-  if (filter.flagMode === 'any_flagged') parts.push('全部已标旗');
-  else if (filter.flagMode === 'unflagged') parts.push('未标旗');
+  if (filter.flagMode === 'any_flagged') parts.push(isEn ? 'All Flagged' : '全部已标旗');
+  else if (filter.flagMode === 'unflagged') parts.push(isEn ? 'Unflagged' : '未标旗');
   else if (filter.flagMode === 'colors' && filter.flagColors.length > 0) {
-    parts.push(filter.flagColors.map((c) => FLAG_META[c].label).join('/'));
+    parts.push(
+      filter.flagColors
+        .map((c) => (isEn ? EN_FLAG_LABELS[c] : FLAG_META[c].label))
+        .join('/'),
+    );
   }
 
   if (filter.mastery.mode === 'unassessed_only') {
-    parts.push('仅未评');
+    parts.push(isEn ? 'Unassessed only' : '仅未评');
   } else if (filter.mastery.mode === 'levels') {
     const levels = filter.mastery.selectedLevels ?? [];
     if (levels.length > 0) {
       parts.push(
-        `熟练度 ${levels.join('/')}分${filter.mastery.includeUnassessed ? ' (+未评)' : ''}`,
+        isEn
+          ? `Mastery L${levels.join('/')}${filter.mastery.includeUnassessed ? ' (+Unassessed)' : ''}`
+          : `熟练度 ${levels.join('/')}分${filter.mastery.includeUnassessed ? ' (+未评)' : ''}`,
       );
     } else if (filter.mastery.includeUnassessed) {
-      parts.push('仅未评');
+      parts.push(isEn ? 'Unassessed only' : '仅未评');
     }
   } else if (filter.mastery.mode === 'comparator') {
     const sym = COMPARATOR_SYMBOL[filter.mastery.comparator];
     parts.push(
-      `熟练度 ${sym} ${filter.mastery.level}分${filter.mastery.includeUnassessed ? ' (+未评)' : ''}`,
+      isEn
+        ? `Mastery ${sym} L${filter.mastery.level}${filter.mastery.includeUnassessed ? ' (+Unassessed)' : ''}`
+        : `熟练度 ${sym} ${filter.mastery.level}分${filter.mastery.includeUnassessed ? ' (+未评)' : ''}`,
     );
   }
 
   if (filter.priorities.length > 0) {
-    const pMap: Record<Priority, string> = { core: '核心', important: '重要', background: '背景' };
+    const pMap: Record<Priority, string> = isEn
+      ? { core: 'Core', important: 'Important', background: 'Background' }
+      : { core: '核心', important: '重要', background: '背景' };
     parts.push(filter.priorities.map((p) => pMap[p]).join('/'));
   }
 
   if (moduleIds.length > 0) {
     const names = moduleIds.map((id) => moduleTitleMap.get(id) ?? id);
     parts.push(
-      names.length <= 2 ? `章节: ${names.join('、')}` : `${names.length} 个指定章节`,
+      isEn
+        ? names.length <= 2
+          ? `Modules: ${names.join(', ')}`
+          : `${names.length} selected modules`
+        : names.length <= 2
+          ? `章节: ${names.join('、')}`
+          : `${names.length} 个指定章节`,
     );
   }
 
   if (filter.collectionIds.length > 0) {
     const names = filter.collectionIds.map((id) => collectionNameMap.get(id) ?? id);
-    parts.push(`收藏夹: ${names.join('、')}`);
+    parts.push(
+      isEn
+        ? `Collections: ${names.join(', ')}`
+        : `收藏夹: ${names.join('、')}`,
+    );
   }
 
   if (filter.signals.length > 0) {
-    const sMap: Record<StudySignalFilter, string> = {
-      has_note: '有批注',
-      has_wrong: '有错题',
-      fsrs_due: '待复习FSRS',
-    };
+    const sMap: Record<StudySignalFilter, string> = isEn
+      ? { has_note: 'Has Note', has_wrong: 'Has Mistake', fsrs_due: 'FSRS Due' }
+      : { has_note: '有批注', has_wrong: '有错题', fsrs_due: '待复习FSRS' };
     parts.push(filter.signals.map((s) => sMap[s]).join(' + '));
   }
 
   return parts.join(' · ');
 }
 
-function formatSyncTimestamp(iso: string | null): string {
-  if (!iso) return '尚未同步';
+function formatSyncTimestamp(iso: string | null, locale: UiLocale): string {
+  if (!iso) return locale === 'en' ? 'Not synced yet' : '尚未同步';
   try {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleString('zh-CN', {
+    return d.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN', {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -332,6 +403,8 @@ export function ExportCenterDialog({
     isConceptFilterActive: isPageFilterActive,
     courseFilterEnv,
   } = useConceptFilter();
+  const { locale, t, pickText } = useI18n();
+  const isEn = locale === 'en';
 
   const [activeTab, setActiveTab] = useState<ExportCenterDialogTab>(exportCenterInitialTab);
 
@@ -459,10 +532,10 @@ export function ExportCenterDialog({
   const moduleTitleMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of activeCourse.modules) {
-      map.set(m.meta.id, m.meta.title.zh);
+      map.set(m.meta.id, pickText(m.meta.title));
     }
     return map;
-  }, [activeCourse.modules]);
+  }, [activeCourse.modules, pickText]);
 
   const collectionNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -498,8 +571,9 @@ export function ExportCenterDialog({
         granularModuleIds,
         moduleTitleMap,
         collectionNameMap,
+        locale,
       ),
-    [granularFilter, granularModuleIds, moduleTitleMap, collectionNameMap],
+    [granularFilter, granularModuleIds, moduleTitleMap, collectionNameMap, locale],
   );
 
   const handleImportActivePageFilter = () => {
@@ -507,8 +581,12 @@ export function ExportCenterDialog({
     setGranularFilter(cloneConceptFilter(activePageFilter));
     showToast(
       isPageFilterActive
-        ? '已沿用当前页面多维筛选条件'
-        : '当前页面无激活筛选，已开启精细规则面板供自由组合',
+        ? isEn
+          ? 'Imported active page filter rules'
+          : '已沿用当前页面多维筛选条件'
+        : isEn
+          ? 'No active page filter — enabled granular rule builder below'
+          : '当前页面无激活筛选，已开启精细规则面板供自由组合',
     );
   };
 
@@ -531,7 +609,11 @@ export function ExportCenterDialog({
   const handleDownloadJsonSlice = async () => {
     if (selectedSections.length === 0 || busyAction) return;
     if (granularEffectiveActive && granularMatchedConceptIds.length === 0) {
-      showToast('当前精细组合规则命中 0 个知识点，请放宽条件后再导出');
+      showToast(
+        isEn
+          ? 'Current granular filter matches 0 concepts. Relax your rules before exporting.'
+          : '当前精细组合规则命中 0 个知识点，请放宽条件后再导出',
+      );
       return;
     }
     setBusyAction('download-json');
@@ -592,8 +674,12 @@ export function ExportCenterDialog({
       const removed = await pruneOldAnalyticsLogs(180);
       showToast(
         removed > 0
-          ? `已归档清理 ${removed} 条 180 天前的复习流水（每日统计汇总已完整保留）`
-          : '当前没有超过 180 天的旧复习流水需要清理',
+          ? isEn
+            ? `Pruned ${removed} review logs older than 180 days (daily stats preserved)`
+            : `已归档清理 ${removed} 条 180 天前的复习流水（每日统计汇总已完整保留）`
+          : isEn
+            ? 'No review logs older than 180 days need pruning'
+            : '当前没有超过 180 天的旧复习流水需要清理',
       );
     } finally {
       setBusyAction(null);
@@ -677,10 +763,18 @@ export function ExportCenterDialog({
     const ok = await copyTextToClipboard(md);
     if (ok) {
       setCopiedJustNow(true);
-      showToast('已复制 Markdown 学习包，可直接粘贴到 ChatGPT / DeepSeek / Claude / Gemini');
+      showToast(
+        isEn
+          ? 'Copied Markdown study pack — ready to paste into ChatGPT / DeepSeek / Claude / Gemini'
+          : '已复制 Markdown 学习包，可直接粘贴到 ChatGPT / DeepSeek / Claude / Gemini',
+      );
       window.setTimeout(() => setCopiedJustNow(false), 2200);
     } else {
-      showToast('剪贴板写入失败，请改用「下载 .md 文件」');
+      showToast(
+        isEn
+          ? 'Clipboard write failed — please use "Download Markdown" instead'
+          : '剪贴板写入失败，请改用「下载 .md 文件」',
+      );
     }
   };
 
@@ -689,7 +783,7 @@ export function ExportCenterDialog({
     const dateTag = new Date().toISOString().slice(0, 10);
     const fileName = `scholarkit-ai-pack-${activeCourse.meta.id}-${templateId}-${dateTag}.md`;
     downloadMarkdownFile(fileName, md);
-    showToast(`已下载 ${fileName}`);
+    showToast(isEn ? `Downloaded ${fileName}` : `已下载 ${fileName}`);
   };
 
   const handleSendToInAppAi = () => {
@@ -766,10 +860,16 @@ export function ExportCenterDialog({
 
     const sourceLabel =
       templateId === 'drill_from_errors'
-        ? '错题变式补题'
+        ? isEn
+          ? 'Variant Error Drills'
+          : '错题变式补题'
         : templateId === 'weakness_diagnosis'
-          ? '薄弱点诊断与急救'
-          : '结构化学习资料包';
+          ? isEn
+            ? 'Weakness Diagnosis'
+            : '薄弱点诊断与急救'
+          : isEn
+            ? 'Structured Study Pack'
+            : '结构化学习资料包';
 
     closeExportCenter();
     openAiTutor({
@@ -816,7 +916,15 @@ export function ExportCenterDialog({
     try {
       const snap = await getLiveCombinedSnapshot();
       const ok = await writeSnapshotToMountedFile(snap, { immediate: true });
-      showToast(ok ? '已立即写入本地挂载文件' : '写入失败，请确认文件权限已授予');
+      showToast(
+        ok
+          ? isEn
+            ? 'Wrote snapshot to mounted local file'
+            : '已立即写入本地挂载文件'
+          : isEn
+            ? 'Write failed — verify file permissions are granted'
+            : '写入失败，请确认文件权限已授予',
+      );
     } finally {
       setBusyAction(null);
     }
@@ -840,7 +948,11 @@ export function ExportCenterDialog({
       await unmountLocalFile();
       await refreshLocalMountStatus();
       setBoundFileName(getBoundFileName());
-      showToast('已解除本地文件挂载（硬盘原文件已保留）');
+      showToast(
+        isEn
+          ? 'Unmounted local file (file on disk preserved)'
+          : '已解除本地文件挂载（硬盘原文件已保留）',
+      );
     } finally {
       setBusyAction(null);
     }
@@ -865,18 +977,30 @@ export function ExportCenterDialog({
     !isMountedGranted && !localMountStatus.localFileOnlyMode;
   const mountPermissionBadge = (() => {
     if (!fsaSupported || localMountStatus.permissionState === 'unsupported') {
-      return { label: '浏览器不支持直连', variant: 'neutral' as const };
+      return {
+        label: isEn ? 'Direct mount unsupported' : '浏览器不支持直连',
+        variant: 'neutral' as const,
+      };
     }
     if (isMountedGranted) {
-      return { label: '已授权自动写回', variant: 'ok' as const };
+      return {
+        label: isEn ? 'Auto-sync authorized' : '已授权自动写回',
+        variant: 'ok' as const,
+      };
     }
     if (localMountStatus.hasStoredHandle && localMountStatus.permissionState === 'prompt') {
-      return { label: '等待重新授权', variant: 'warn' as const };
+      return {
+        label: isEn ? 'Re-authorization needed' : '等待重新授权',
+        variant: 'warn' as const,
+      };
     }
     if (localMountStatus.permissionState === 'denied') {
-      return { label: '读写权限被拒', variant: 'core' as const };
+      return {
+        label: isEn ? 'Permission denied' : '读写权限被拒',
+        variant: 'core' as const,
+      };
     }
-    return { label: '未挂载', variant: 'neutral' as const };
+    return { label: isEn ? 'Not mounted' : '未挂载', variant: 'neutral' as const };
   })();
 
   const granularFilterPanel = (
@@ -908,15 +1032,15 @@ export function ExportCenterDialog({
         <div className="border-b border-border bg-surface-subtle/50 px-4 sm:px-5 pt-4 pb-3 pr-12">
           <DialogTitle className="flex items-center gap-2 text-base">
             <Database className="h-4 w-4 text-primary" />
-            备份、本地挂载与 AI 导出中心
+            {t('export.title')}
           </DialogTitle>
           <DialogDescription className="mt-1 text-xs">
-            按模块与精细规则导出 JSON 备份、生成外部大模型 Markdown 学习包，或直接挂载本机数据文件实现零服务器自动同步。
+            {t('export.subtitle')}
           </DialogDescription>
 
           <div
             role="tablist"
-            aria-label="导出与备份模式"
+            aria-label={t('export.title')}
             className="mt-3 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
           >
             <button
@@ -933,7 +1057,7 @@ export function ExportCenterDialog({
               )}
             >
               <Database className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              程序备份 (JSON)
+              {t('export.tabJson')}
             </button>
             <button
               type="button"
@@ -949,7 +1073,7 @@ export function ExportCenterDialog({
               )}
             >
               <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              导出给 AI 大模型 (Markdown)
+              {t('export.tabAiPack')}
             </button>
             <button
               type="button"
@@ -965,7 +1089,7 @@ export function ExportCenterDialog({
               )}
             >
               <HardDrive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>保存方式与挂载</span>
+              <span>{isEn ? 'Storage & Local Mount' : '保存方式与挂载'}</span>
               {isMountedGranted && (
                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-ok" />
               )}
@@ -979,16 +1103,20 @@ export function ExportCenterDialog({
         {/* Scrollable Tab Body */}
         <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 py-4 space-y-4 sk-safe-bottom">
           {activeTab === 'json' ? (
-            <div role="tabpanel" aria-label="程序备份 (JSON)" className="space-y-4">
+            <div role="tabpanel" aria-label={t('export.tabJson')} className="space-y-4">
               {/* Privacy & Partial Merge Guarantee Banner */}
               <div className="flex items-start gap-2.5 rounded-xl border border-sem-ok/30 bg-sem-ok-soft/45 px-3.5 py-2.5 text-xs text-foreground">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sem-ok" />
                 <div className="space-y-0.5 leading-relaxed">
                   <div className="font-semibold text-foreground">
-                    零 API 密钥导出 · 局部切片安全导入
+                    {isEn
+                      ? 'Zero API Key Export · Safe Partial-Slice Merge'
+                      : '零 API 密钥导出 · 局部切片安全导入'}
                   </div>
                   <p className="text-[11.5px] text-muted-foreground">
-                    所有 JSON 快照均完全隔离浏览器中的 AI API Key。导入仅含部分切片的备份文件时，本地未被包含的其他数据模块将自动保留，不会被覆盖清空。
+                    {isEn
+                      ? 'All JSON snapshots strictly exclude browser AI API keys. Importing a partial backup automatically preserves any local data sections not present in the file.'
+                      : '所有 JSON 快照均完全隔离浏览器中的 AI API Key。导入仅含部分切片的备份文件时，本地未被包含的其他数据模块将自动保留，不会被覆盖清空。'}
                   </p>
                 </div>
               </div>
@@ -1000,7 +1128,9 @@ export function ExportCenterDialog({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground tabular-nums">
-                    选择要导出的程序数据切片（已选 {selectedSections.length}/{JSON_SLICE_ITEMS.length}）
+                    {isEn
+                      ? `Select data slices to export (${selectedSections.length}/${JSON_SLICE_ITEMS.length} selected)`
+                      : `选择要导出的程序数据切片（已选 ${selectedSections.length}/${JSON_SLICE_ITEMS.length}）`}
                   </span>
                   <div className="flex items-center gap-2 text-[11px]">
                     <label className="inline-flex items-center gap-1.5 text-muted-foreground cursor-pointer">
@@ -1011,14 +1141,18 @@ export function ExportCenterDialog({
                         onChange={(e) => setCurrentCourseOnly(e.target.checked)}
                         className="rounded border-border accent-primary"
                       />
-                      仅当前课程 ({activeCourse.meta.title.zh})
+                      {isEn
+                        ? `Current course only (${pickText(activeCourse.meta.title)})`
+                        : `仅当前课程 (${pickText(activeCourse.meta.title)})`}
                     </label>
                     <button
                       type="button"
                       onClick={() => setSelectedSections([...TIER1_PROGRESS_SECTIONS])}
                       className="text-primary hover:underline cursor-pointer"
                     >
-                      仅选核心 {TIER1_PROGRESS_SECTIONS.length} 项
+                      {isEn
+                        ? `Core ${TIER1_PROGRESS_SECTIONS.length} only`
+                        : `仅选核心 ${TIER1_PROGRESS_SECTIONS.length} 项`}
                     </button>
                   </div>
                 </div>
@@ -1049,19 +1183,21 @@ export function ExportCenterDialog({
                           label={
                             <span className="block space-y-0.5">
                               <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground">
-                                <span>{item.label}</span>
+                                <span>{pickText(item.label)}</span>
                                 {isThreads && (
                                   <Badge variant="neutral" className="text-[10px]">
-                                    可选归档 · 默认不勾选
+                                    {isEn ? 'Optional · Off by default' : '可选归档 · 默认不勾选'}
                                   </Badge>
                                 )}
                               </span>
                               <span className="block text-[11px] font-normal text-muted-foreground">
-                                {item.desc}
+                                {pickText(item.desc)}
                               </span>
                               {isAnalytics && (
                                 <span className="block pt-0.5 font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
-                                  复习流水 {fsrsReviewLogs.length} 条 · 每日统计 {dailyStudyStats.length} 天 · 诊断报告 {studyReports.length} 份
+                                  {isEn
+                                    ? `${fsrsReviewLogs.length} review logs · ${dailyStudyStats.length} daily stats · ${studyReports.length} reports`
+                                    : `复习流水 ${fsrsReviewLogs.length} 条 · 每日统计 ${dailyStudyStats.length} 天 · 诊断报告 ${studyReports.length} 份`}
                                 </span>
                               )}
                             </span>
@@ -1077,7 +1213,11 @@ export function ExportCenterDialog({
                               checked={stripReasoning}
                               onChange={setStripReasoning}
                               className="w-full hover:bg-transparent"
-                              label="跳过思考链以减小体积（仅保留问答正文）"
+                              label={
+                                isEn
+                                  ? 'Strip reasoning traces to reduce file size (keep Q&A text only)'
+                                  : '跳过思考链以减小体积（仅保留问答正文）'
+                              }
                             />
                           </div>
                         )}
@@ -1091,10 +1231,12 @@ export function ExportCenterDialog({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-subtle/30 px-3.5 py-2.5 text-xs">
                 <div className="min-w-0 space-y-0.5">
                   <div className="font-medium text-foreground">
-                    分析流水体积维护
+                    {isEn ? 'Analytics Log Maintenance' : '分析流水体积维护'}
                   </div>
                   <div className="text-[11px] text-muted-foreground tabular-nums">
-                    当前课程：复习流水 {fsrsReviewLogs.length} 条 · 每日聚合 {dailyStudyStats.length} 天 · 诊断报告 {studyReports.length} 份（清理旧流水不会影响历史每日统计）
+                    {isEn
+                      ? `Current course: ${fsrsReviewLogs.length} review logs · ${dailyStudyStats.length} daily aggregates · ${studyReports.length} diagnostic reports (pruning keeps daily stats intact)`
+                      : `当前课程：复习流水 ${fsrsReviewLogs.length} 条 · 每日聚合 ${dailyStudyStats.length} 天 · 诊断报告 ${studyReports.length} 份（清理旧流水不会影响历史每日统计）`}
                   </div>
                 </div>
                 <Button
@@ -1106,7 +1248,7 @@ export function ExportCenterDialog({
                   className="shrink-0"
                 >
                   <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  归档清理 180 天前复习流水
+                  {isEn ? 'Prune logs older than 180d' : '归档清理 180 天前复习流水'}
                 </Button>
               </div>
 
@@ -1125,8 +1267,10 @@ export function ExportCenterDialog({
                   >
                     <Download className="h-3.5 w-3.5" />
                     {granularEffectiveActive
-                      ? `下载筛选命中切片 (${granularMatchedConceptIds.length} 项)`
-                      : '下载所选切片 JSON'}
+                      ? isEn
+                        ? `Download Filtered JSON (${granularMatchedConceptIds.length})`
+                        : `下载筛选命中切片 (${granularMatchedConceptIds.length} 项)`
+                      : t('export.downloadBackup')}
                   </Button>
                   <Button
                     size="sm"
@@ -1136,12 +1280,16 @@ export function ExportCenterDialog({
                     onClick={() => void handleBindSyncFile()}
                     title={
                       supportsFileSystemAccess()
-                        ? '绑定本机 JSON 文件，后续学习变动将自动静默同步核心进度与记忆'
-                        : '当前浏览器不支持文件句柄绑定，将改为直接下载核心进度 JSON'
+                        ? isEn
+                          ? 'Bind a local JSON file to auto-sync core progress and memories'
+                          : '绑定本机 JSON 文件，后续学习变动将自动静默同步核心进度与记忆'
+                        : isEn
+                          ? 'File handle binding is unsupported in this browser; downloads core progress JSON instead'
+                          : '当前浏览器不支持文件句柄绑定，将改为直接下载核心进度 JSON'
                     }
                   >
                     <FolderSync className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    绑定本地自动同步文件（仅核心进度与记忆）
+                    {t('export.bindLocalFile')}
                   </Button>
                   <Button
                     size="sm"
@@ -1151,7 +1299,7 @@ export function ExportCenterDialog({
                     onClick={() => importInputRef.current?.click()}
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    从 JSON 导入恢复
+                    {t('export.importBackup')}
                   </Button>
                   <input
                     ref={importInputRef}
@@ -1163,18 +1311,20 @@ export function ExportCenterDialog({
                 </div>
                 {boundFileName && (
                   <p className="text-[11px] text-sem-ok">
-                    当前已绑定本地自动同步文件：
+                    {isEn ? 'Bound local auto-sync file: ' : '当前已绑定本地自动同步文件：'}
                     <span className="font-mono font-medium">{boundFileName}</span>
                   </p>
                 )}
               </div>
             </div>
           ) : activeTab === 'ai_pack' ? (
-            <div role="tabpanel" aria-label="导出给 AI 大模型 (Markdown)" className="space-y-4">
+            <div role="tabpanel" aria-label={t('export.tabAiPack')} className="space-y-4">
               {/* Top Prompt Instruction Template Picker */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-foreground">
-                  1. 选择顶部给外部 AI 的任务提示词模板
+                  {isEn
+                    ? '1. Choose prompt template for external AI'
+                    : '1. 选择顶部给外部 AI 的任务提示词模板'}
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {AI_TEMPLATES.map((tpl) => {
@@ -1199,10 +1349,10 @@ export function ExportCenterDialog({
                             className="h-3.5 w-3.5 shrink-0 text-primary"
                             strokeWidth={1.75}
                           />
-                          <span>{tpl.title}</span>
+                          <span>{pickText(tpl.title)}</span>
                         </div>
                         <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                          {tpl.subtitle}
+                          {pickText(tpl.subtitle)}
                         </p>
                       </button>
                     );
@@ -1211,7 +1361,9 @@ export function ExportCenterDialog({
 
                 {templateId === 'drill_from_errors' && (
                   <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-subtle/50 px-3 py-2 text-xs">
-                    <span className="font-medium text-foreground">变式补题数量：</span>
+                    <span className="font-medium text-foreground">
+                      {isEn ? 'Variant drill count:' : '变式补题数量：'}
+                    </span>
                     {DRILL_COUNT_OPTIONS.map((cnt) => (
                       <button
                         key={cnt}
@@ -1224,7 +1376,7 @@ export function ExportCenterDialog({
                             : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        {cnt} 题
+                        {isEn ? `${cnt} Qs` : `${cnt} 题`}
                       </button>
                     ))}
                   </div>
@@ -1237,7 +1389,9 @@ export function ExportCenterDialog({
               {/* Content Selection Checkboxes */}
               <div className="space-y-2.5">
                 <div className="text-xs font-semibold text-foreground">
-                  2. 勾选要打包的课程学习数据（已自动脱敏 API 密钥）
+                  {isEn
+                    ? '2. Select course study context to bundle (API keys redacted automatically)'
+                    : '2. 勾选要打包的课程学习数据（已自动脱敏 API 密钥）'}
                 </div>
 
                 {/* Wrong Items */}
@@ -1251,9 +1405,11 @@ export function ExportCenterDialog({
                         onChange={(e) => setIncludeWrongItems(e.target.checked)}
                         className="h-3.5 w-3.5 rounded border-border accent-primary"
                       />
-                      <span>错题集详单</span>
+                      <span>{isEn ? 'Mistake Records' : '错题集详单'}</span>
                       <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                        （未攻克 {unresolvedWrongCount} / 全部 {wrongItems.length}）
+                        {isEn
+                          ? `(${unresolvedWrongCount} unresolved / ${wrongItems.length} total)`
+                          : `（未攻克 ${unresolvedWrongCount} / 全部 ${wrongItems.length}）`}
                       </span>
                     </label>
                     {includeWrongItems && (
@@ -1266,7 +1422,7 @@ export function ExportCenterDialog({
                             onChange={() => setWrongItemsScope('unresolved')}
                             className="accent-primary"
                           />
-                          仅未攻克
+                          {isEn ? 'Unresolved only' : '仅未攻克'}
                         </label>
                         <label className="inline-flex items-center gap-1 cursor-pointer">
                           <input
@@ -1276,13 +1432,15 @@ export function ExportCenterDialog({
                             onChange={() => setWrongItemsScope('all')}
                             className="accent-primary"
                           />
-                          全部错题
+                          {isEn ? 'All mistakes' : '全部错题'}
                         </label>
                       </div>
                     )}
                   </div>
                   <p className="pl-5 text-[11px] text-muted-foreground">
-                    自动还原真实题干、选项、你最近的作答误区、核心解析与关联知识点讲义。
+                    {isEn
+                      ? 'Includes full question stems, options, your recent wrong answers, explanations, and linked concept notes.'
+                      : '自动还原真实题干、选项、你最近的作答误区、核心解析与关联知识点讲义。'}
                   </p>
                 </div>
 
@@ -1297,9 +1455,9 @@ export function ExportCenterDialog({
                         onChange={(e) => setIncludeFlagged(e.target.checked)}
                         className="h-3.5 w-3.5 rounded border-border accent-primary"
                       />
-                      <span>标旗知识点</span>
+                      <span>{isEn ? 'Flagged Concepts' : '标旗知识点'}</span>
                       <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                        （共 {flaggedConceptIds.length} 项）
+                        {isEn ? `(${flaggedConceptIds.length})` : `（共 ${flaggedConceptIds.length} 项）`}
                       </span>
                     </label>
                     {includeFlagged && (
@@ -1325,12 +1483,14 @@ export function ExportCenterDialog({
                                   strokeWidth={1.75}
                                 />
                               }
-                              label={meta.label}
+                              label={isEn ? EN_FLAG_LABELS[color] : meta.label}
                             />
                           );
                         })}
                         {selectedFlagColors.length === 0 && (
-                          <span className="text-[10.5px] text-muted-foreground">默认全色</span>
+                          <span className="text-[10.5px] text-muted-foreground">
+                            {isEn ? 'All colors' : '默认全色'}
+                          </span>
                         )}
                       </div>
                     )}
@@ -1348,7 +1508,11 @@ export function ExportCenterDialog({
                         onChange={(e) => setIncludeCollections(e.target.checked)}
                         className="h-3.5 w-3.5 rounded border-border accent-primary"
                       />
-                      <span>收藏夹知识点 ({collectedConceptIds.length})</span>
+                      <span>
+                        {isEn
+                          ? `Bookmarked Concepts (${collectedConceptIds.length})`
+                          : `收藏夹知识点 (${collectedConceptIds.length})`}
+                      </span>
                     </label>
                     {includeCollections && collections.length > 0 && (
                       <div className="flex flex-wrap gap-1 pl-5">
@@ -1390,7 +1554,7 @@ export function ExportCenterDialog({
                         onChange={(e) => setIncludeWeakConcepts(e.target.checked)}
                         className="h-3.5 w-3.5 rounded border-border accent-primary"
                       />
-                      <span>薄弱知识点</span>
+                      <span>{isEn ? 'Weak Concepts' : '薄弱知识点'}</span>
                     </label>
                     {includeWeakConcepts && (
                       <div className="flex items-center gap-1.5 pl-5 text-[11px]">
@@ -1406,7 +1570,7 @@ export function ExportCenterDialog({
                                 : 'border-border bg-surface text-muted-foreground hover:text-foreground',
                             )}
                           >
-                            ≤{lv}分
+                            {isEn ? `≤L${lv}` : `≤${lv}分`}
                           </button>
                         ))}
                       </div>
@@ -1423,7 +1587,7 @@ export function ExportCenterDialog({
                       onChange={(e) => setIncludePersonalNotes(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-border accent-primary"
                     />
-                    <span>个人批注与 AI 问答批注</span>
+                    <span>{isEn ? 'Personal & AI Q&A Notes' : '个人批注与 AI 问答批注'}</span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -1433,7 +1597,9 @@ export function ExportCenterDialog({
                       className="h-3.5 w-3.5 rounded border-border accent-primary"
                     />
                     <span>
-                      个人记忆库 ({courseMemories.filter((m) => m.enabled).length})
+                      {isEn
+                        ? `Memory Bank (${courseMemories.filter((m) => m.enabled).length})`
+                        : `个人记忆库 (${courseMemories.filter((m) => m.enabled).length})`}
                     </span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -1443,7 +1609,11 @@ export function ExportCenterDialog({
                       onChange={(e) => setIncludeAiThreads(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-border accent-primary"
                     />
-                    <span>AI 问答精华 ({courseThreads.length})</span>
+                    <span>
+                      {isEn
+                        ? `AI Q&A Highlights (${courseThreads.length})`
+                        : `AI 问答精华 (${courseThreads.length})`}
+                    </span>
                   </label>
                 </div>
               </div>
@@ -1455,15 +1625,25 @@ export function ExportCenterDialog({
                   className="rounded-xl border border-primary/25 bg-primary-soft/20 p-3 space-y-2"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-primary">实时导出体积估算</span>
+                    <span className="font-semibold text-primary">
+                      {isEn ? 'Live Export Size Estimate' : '实时导出体积估算'}
+                    </span>
                     <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-foreground tabular-nums">
-                      <span>错题 {aiPackStats.wrongItemCount}</span>
+                      <span>
+                        {isEn ? `Mistakes ${aiPackStats.wrongItemCount}` : `错题 ${aiPackStats.wrongItemCount}`}
+                      </span>
                       <span>·</span>
-                      <span>知识点 {aiPackStats.conceptCount}</span>
+                      <span>
+                        {isEn ? `Concepts ${aiPackStats.conceptCount}` : `知识点 ${aiPackStats.conceptCount}`}
+                      </span>
                       <span>·</span>
-                      <span>记忆 {aiPackStats.memoryCount}</span>
+                      <span>
+                        {isEn ? `Memories ${aiPackStats.memoryCount}` : `记忆 ${aiPackStats.memoryCount}`}
+                      </span>
                       <span>·</span>
-                      <span>{aiPackStats.charCount.toLocaleString()} 字</span>
+                      <span>
+                        {aiPackStats.charCount.toLocaleString()} {isEn ? 'chars' : '字'}
+                      </span>
                       <span>·</span>
                       <Badge variant="primary" className="font-mono">
                         ~{aiPackStats.estimatedTokens.toLocaleString()} tokens
@@ -1473,12 +1653,16 @@ export function ExportCenterDialog({
 
                   <details className="text-xs">
                     <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">
-                      预览生成的 Markdown 内容前 2000 字
+                      {isEn
+                        ? 'Preview first 2,000 characters of generated Markdown'
+                        : '预览生成的 Markdown 内容前 2000 字'}
                     </summary>
                     <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-border bg-surface p-2.5 font-mono text-[11px] leading-relaxed text-foreground/90 whitespace-pre-wrap sk-scroll-pane">
                       {aiPackPreviewMarkdown.slice(0, 2000)}
                       {aiPackPreviewMarkdown.length > 2000
-                        ? '\n…（已截断预览，导出时包含完整内容）'
+                        ? isEn
+                          ? '\n... (Preview truncated; full content is included on export)'
+                          : '\n…（已截断预览，导出时包含完整内容）'
                         : ''}
                     </pre>
                   </details>
@@ -1496,12 +1680,12 @@ export function ExportCenterDialog({
                   {copiedJustNow ? (
                     <>
                       <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      已复制 Markdown
+                      {t('common.copied')}
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      一键复制完整 Markdown
+                      {t('export.copyAiPack')}
                     </>
                   )}
                 </Button>
@@ -1512,7 +1696,7 @@ export function ExportCenterDialog({
                   onClick={handleDownloadAiMarkdown}
                 >
                   <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  下载 .md 文件
+                  {t('export.downloadAiPack')}
                 </Button>
                 <Button
                   size="sm"
@@ -1521,7 +1705,7 @@ export function ExportCenterDialog({
                   onClick={handleSendToInAppAi}
                 >
                   <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  直接发给站内 AI 助教
+                  {isEn ? 'Send to In-App AI Tutor' : '直接发给站内 AI 助教'}
                 </Button>
               </div>
             </div>
@@ -1529,7 +1713,7 @@ export function ExportCenterDialog({
             /* Tab 3: Storage Mode & Local File Mounting (Privacy · Zero Server) */
             <div
               role="tabpanel"
-              aria-label="保存方式与挂载"
+              aria-label={isEn ? 'Storage & Local Mount' : '保存方式与挂载'}
               data-testid="export-panel-local-mount"
               className="space-y-4"
             >
@@ -1558,29 +1742,33 @@ export function ExportCenterDialog({
                           strokeWidth={1.75}
                         />
                         <span className="text-xs font-semibold text-foreground leading-snug">
-                          本机浏览器存储 (IndexedDB)
+                          {isEn ? 'Browser Storage (IndexedDB)' : '本机浏览器存储 (IndexedDB)'}
                         </span>
                       </div>
                       {isBrowserStorageActive ? (
                         <Badge variant="ok" className="shrink-0 text-[10px]">
-                          当前使用中
+                          {isEn ? 'Active' : '当前使用中'}
                         </Badge>
                       ) : localMountStatus.localFileOnlyMode ? (
                         <Badge variant="neutral" className="shrink-0 text-[10px]">
-                          已清空副本
+                          {isEn ? 'Cleared' : '已清空副本'}
                         </Badge>
                       ) : (
                         <Badge variant="neutral" className="shrink-0 text-[10px]">
-                          本地镜像缓存
+                          {isEn ? 'Local Mirror' : '本地镜像缓存'}
                         </Badge>
                       )}
                     </div>
                     <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                      零配置开箱即用，熟练度、标旗、批注、错题与 FSRS 复习进度自动保存在当前浏览器中，无需手动选文件。
+                      {isEn
+                        ? 'Zero setup out of the box. Mastery ratings, flags, notes, mistakes, and FSRS queues save automatically inside this browser.'
+                        : '零配置开箱即用，熟练度、标旗、批注、错题与 FSRS 复习进度自动保存在当前浏览器中，无需手动选文件。'}
                     </p>
                   </div>
                   <div className="border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
-                    适合单设备即开即学 · 清空浏览器站点数据前请先导出 JSON 备份
+                    {isEn
+                      ? 'Ideal for single-device study · Export a JSON backup before clearing site data'
+                      : '适合单设备即开即学 · 清空浏览器站点数据前请先导出 JSON 备份'}
                   </div>
                 </div>
 
@@ -1610,33 +1798,39 @@ export function ExportCenterDialog({
                           strokeWidth={1.75}
                         />
                         <span className="text-xs font-semibold text-foreground leading-snug">
-                          本地 JSON 文件直存 (.scholarkit.json)
+                          {isEn
+                            ? 'Mounted Local JSON (.scholarkit.json)'
+                            : '本地 JSON 文件直存 (.scholarkit.json)'}
                         </span>
                       </div>
                       {isMountedGranted ? (
                         <Badge variant="ok" className="shrink-0 text-[10px]">
-                          当前使用中
+                          {isEn ? 'Active' : '当前使用中'}
                         </Badge>
                       ) : isMountPending ? (
                         <Badge variant="warn" className="shrink-0 text-[10px]">
-                          待恢复授权
+                          {isEn ? 'Needs Auth' : '待恢复授权'}
                         </Badge>
                       ) : !fsaSupported ? (
                         <Badge variant="neutral" className="shrink-0 text-[10px]">
-                          浏览器不支持
+                          {isEn ? 'Unsupported' : '浏览器不支持'}
                         </Badge>
                       ) : (
                         <Badge variant="neutral" className="shrink-0 text-[10px]">
-                          未挂载
+                          {isEn ? 'Not Mounted' : '未挂载'}
                         </Badge>
                       )}
                     </div>
                     <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                      直接读写硬盘上的独立 JSON 文件，放入 OneDrive / iCloud / Git 即可免费跨设备同步，支持「仅本地文件」隐私隔离。
+                      {isEn
+                        ? 'Read and write directly to a JSON file on disk. Place it in OneDrive / iCloud / Git for free cross-device sync and optional Local-Only privacy mode.'
+                        : '直接读写硬盘上的独立 JSON 文件，放入 OneDrive / iCloud / Git 即可免费跨设备同步，支持「仅本地文件」隐私隔离。'}
                     </p>
                   </div>
                   <div className="border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
-                    跨设备可迁移 · 零服务器成本 · 数据文件完全由你掌控
+                    {isEn
+                      ? 'Portable across devices · Zero server cost · Full data ownership'
+                      : '跨设备可迁移 · 零服务器成本 · 数据文件完全由你掌控'}
                   </div>
                 </div>
               </div>
@@ -1653,13 +1847,19 @@ export function ExportCenterDialog({
                   />
                   <div className="space-y-1 leading-relaxed">
                     <div className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
-                      <span>当前浏览器暂不支持本地文件直连挂载</span>
+                      <span>
+                        {isEn
+                          ? 'Direct local file mounting is unavailable in this browser'
+                          : '当前浏览器暂不支持本地文件直连挂载'}
+                      </span>
                       <Badge variant="warn" className="text-[10px]">
-                        Safari / Firefox / 移动端限制
+                        {isEn ? 'Safari / Firefox / Mobile limit' : 'Safari / Firefox / 移动端限制'}
                       </Badge>
                     </div>
                     <p className="text-[11.5px] text-muted-foreground">
-                      File System Access API 目前仅受 Chrome / Edge 桌面端完整支持。您仍可放心使用本设备浏览器自动保存，或在「程序备份 (JSON)」页签随时一键导入导出。
+                      {isEn
+                        ? 'The File System Access API is currently supported on desktop Chrome / Edge. Browser auto-save remains fully active, and you can import/export JSON backups anytime.'
+                        : 'File System Access API 目前仅受 Chrome / Edge 桌面端完整支持。您仍可放心使用本设备浏览器自动保存，或在「程序备份 (JSON)」页签随时一键导入导出。'}
                     </p>
                   </div>
                 </div>
@@ -1685,10 +1885,12 @@ export function ExportCenterDialog({
                     />
                     <div className="min-w-0">
                       <div className="truncate text-xs font-semibold text-foreground">
-                        {localMountStatus.fileName ?? '尚未挂载本地数据文件'}
+                        {localMountStatus.fileName ??
+                          (isEn ? 'No local data file mounted yet' : '尚未挂载本地数据文件')}
                       </div>
                       <div className="text-[11px] text-muted-foreground tabular-nums">
-                        最近同步：{formatSyncTimestamp(localMountStatus.lastSyncedAt)}
+                        {isEn ? 'Last synced: ' : '最近同步：'}
+                        {formatSyncTimestamp(localMountStatus.lastSyncedAt, locale)}
                       </div>
                     </div>
                   </div>
@@ -1696,14 +1898,14 @@ export function ExportCenterDialog({
                     {fsaSupported && (
                       <Badge variant="neutral" className="text-[10px]">
                         <ShieldCheck className="h-3 w-3 text-sem-ok" strokeWidth={1.75} />
-                        File System Access API 可用
+                        {isEn ? 'File System Access Ready' : 'File System Access API 可用'}
                       </Badge>
                     )}
                     <Badge variant={mountPermissionBadge.variant}>
                       {mountPermissionBadge.label}
                     </Badge>
                     {localMountStatus.localFileOnlyMode && (
-                      <Badge variant="primary">仅本地模式</Badge>
+                      <Badge variant="primary">{t('storage.localOnlyBadge')}</Badge>
                     )}
                   </div>
                 </div>
@@ -1725,7 +1927,7 @@ export function ExportCenterDialog({
                       onClick={() => void handleReconnectMount()}
                     >
                       <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      重新授权读取
+                      {t('storage.actionRestore')}
                     </Button>
                   )}
                   {isMountedGranted && (
@@ -1737,7 +1939,7 @@ export function ExportCenterDialog({
                       onClick={() => void handleSyncMountNow()}
                     >
                       <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      立即写入本地文件
+                      {isEn ? 'Write to Local File Now' : '立即写入本地文件'}
                     </Button>
                   )}
                   <Button
@@ -1748,7 +1950,7 @@ export function ExportCenterDialog({
                     onClick={() => void handleMountExisting()}
                   >
                     <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    打开并挂载已有本地文件 (.json)
+                    {isEn ? 'Open & Mount Existing File (.json)' : '打开并挂载已有本地文件 (.json)'}
                   </Button>
                   <Button
                     size="sm"
@@ -1758,7 +1960,7 @@ export function ExportCenterDialog({
                     onClick={() => void handleMountNew()}
                   >
                     <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    新建并挂载本地数据文件
+                    {isEn ? 'Create & Mount New File' : '新建并挂载本地数据文件'}
                   </Button>
                   {(localMountStatus.mounted || localMountStatus.hasStoredHandle) && (
                     <Button
@@ -1770,7 +1972,7 @@ export function ExportCenterDialog({
                       className="text-muted-foreground hover:text-sem-core"
                     >
                       <Unplug className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      解除挂载（保留硬盘原文件）
+                      {isEn ? 'Unmount (keep file on disk)' : '解除挂载（保留硬盘原文件）'}
                     </Button>
                   )}
                 </div>
@@ -1794,27 +1996,50 @@ export function ExportCenterDialog({
                   />
                   <span className="min-w-0 flex-1 space-y-1">
                     <span className="block text-xs font-semibold text-foreground">
-                      仅本地文件模式（清空浏览器数据库副本，仅留文件句柄）
+                      {isEn
+                        ? 'Local-file-only privacy mode (clear browser IndexedDB mirror, keep handle only)'
+                        : '仅本地文件模式（清空浏览器数据库副本，仅留文件句柄）'}
                     </span>
                     <span className="block text-[11.5px] leading-relaxed text-muted-foreground">
-                      开启前会先将全部进度安全写盘校验，随后清空浏览器 IndexedDB 里的学习内容副本。适合公用电脑或高隐私要求场景。
+                      {isEn
+                        ? 'Safely flushes and verifies your progress to disk before clearing the local browser copy. Ideal for shared computers or strict privacy.'
+                        : '开启前会先将全部进度安全写盘校验，随后清空浏览器 IndexedDB 里的学习内容副本。适合公用电脑或高隐私要求场景。'}
                     </span>
                   </span>
                 </label>
 
                 <ul className="space-y-1 border-t border-border/70 pt-2.5 pl-4 text-[11px] leading-relaxed text-muted-foreground list-disc">
-                  <li>
-                    <strong className="text-foreground">零服务器成本：</strong>
-                    所有熟练度、批注、错题与 AI 记忆仅保存在你本机文件，不占用云端数据库。
-                  </li>
-                  <li>
-                    <strong className="text-foreground">分享网址绝不泄露个人数据：</strong>
-                    将网站地址发给同学或部署到静态托管时，你的学习记录与笔记绝不会被同步出去。
-                  </li>
-                  <li>
-                    <strong className="text-foreground">免费跨设备同步：</strong>
-                    把 <code className="font-mono">.scholarkit.json</code> 放在 OneDrive / iCloud Drive / 坚果云同步文件夹内，在多台电脑分别挂载即可无缝衔接。
-                  </li>
+                  {isEn ? (
+                    <>
+                      <li>
+                        <strong className="text-foreground">Zero server cost: </strong>
+                        All mastery scores, annotations, mistakes, and AI memories remain strictly on your device.
+                      </li>
+                      <li>
+                        <strong className="text-foreground">Share links safely: </strong>
+                        Sharing this course site URL or hosting it statically never exposes your personal study data.
+                      </li>
+                      <li>
+                        <strong className="text-foreground">Free cross-device sync: </strong>
+                        Store <code className="font-mono">.scholarkit.json</code> inside OneDrive, iCloud Drive, or Git and mount it on each computer.
+                      </li>
+                    </>
+                  ) : (
+                    <>
+                      <li>
+                        <strong className="text-foreground">零服务器成本：</strong>
+                        所有熟练度、批注、错题与 AI 记忆仅保存在你本机文件，不占用云端数据库。
+                      </li>
+                      <li>
+                        <strong className="text-foreground">分享网址绝不泄露个人数据：</strong>
+                        将网站地址发给同学或部署到静态托管时，你的学习记录与笔记绝不会被同步出去。
+                      </li>
+                      <li>
+                        <strong className="text-foreground">免费跨设备同步：</strong>
+                        把 <code className="font-mono">.scholarkit.json</code> 放在 OneDrive / iCloud Drive / 坚果云同步文件夹内，在多台电脑分别挂载即可无缝衔接。
+                      </li>
+                    </>
+                  )}
                 </ul>
               </div>
             </div>
@@ -1848,7 +2073,7 @@ function GranularExportFilterSection({
   moduleIds: string[];
   onChangeModuleIds: React.Dispatch<React.SetStateAction<string[]>>;
   modules: Array<{
-    meta: { id: string; week?: number; order: number; title: { zh: string } };
+    meta: { id: string; week?: number; order: number; title: { en?: string; zh: string } };
     conceptIds: string[];
   }>;
   collections: Array<{ id: string; name: string; conceptIds: string[] }>;
@@ -1859,6 +2084,8 @@ function GranularExportFilterSection({
   onImportActivePageFilter: () => void;
   onReset: () => void;
 }) {
+  const { locale, pickText } = useI18n();
+  const isEn = locale === 'en';
   const toggleFlagSpecial = (mode: 'any_flagged' | 'unflagged') => {
     onChangeFilter((prev) => ({
       ...prev,
@@ -2085,7 +2312,7 @@ function GranularExportFilterSection({
             className="h-3.5 w-3.5 rounded border-border accent-primary"
           />
           <Filter className="h-3.5 w-3.5 text-foreground/80" strokeWidth={1.75} />
-          <span>按精细组合规则限定导出粒度</span>
+          <span>{isEn ? 'Scope export with granular filter rules' : '按精细组合规则限定导出粒度'}</span>
         </label>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -2096,7 +2323,7 @@ function GranularExportFilterSection({
             data-testid="export-import-active-filter-btn"
             onClick={onImportActivePageFilter}
           >
-            沿用当前页面筛选条件
+            {isEn ? 'Use active page filters' : '沿用当前页面筛选条件'}
           </Button>
           {enabled && hasActiveRule && (
             <Button
@@ -2107,7 +2334,7 @@ function GranularExportFilterSection({
               className="text-muted-foreground hover:text-sem-core"
             >
               <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-              清空规则
+              {isEn ? 'Clear rules' : '清空规则'}
             </Button>
           )}
         </div>
@@ -2121,7 +2348,9 @@ function GranularExportFilterSection({
               data-testid="export-granular-matched-count"
               className="font-mono text-[11.5px] font-semibold text-foreground tabular-nums"
             >
-              当前规则命中 {matchedCount} / {totalCount} 个知识点
+              {isEn
+                ? `Matches ${matchedCount} / ${totalCount} concepts`
+                : `当前规则命中 ${matchedCount} / ${totalCount} 个知识点`}
             </span>
             {filterDescription ? (
               <span className="text-[11px] text-muted-foreground truncate max-w-[340px]">
@@ -2129,17 +2358,19 @@ function GranularExportFilterSection({
               </span>
             ) : (
               <span className="text-[11px] text-muted-foreground">
-                未勾选具体条件（默认涵盖当前课程全部知识点）
+                {isEn
+                  ? 'No specific facets selected (covers all concepts in current course)'
+                  : '未勾选具体条件（默认涵盖当前课程全部知识点）'}
               </span>
             )}
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {/* 1. 旗帜色标 */}
+            {/* 1. Flag Colors */}
             <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-              <legend className="sr-only">旗帜色标</legend>
+              <legend className="sr-only">{isEn ? 'Flag Colors' : '旗帜色标'}</legend>
               <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                旗帜色标
+                {isEn ? 'Flag Colors' : '旗帜色标'}
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <FilterCheckbox
@@ -2147,13 +2378,13 @@ function GranularExportFilterSection({
                   checked={filter.flagMode === 'any_flagged'}
                   onChange={() => toggleFlagSpecial('any_flagged')}
                   icon={<Flag className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />}
-                  label="全部已标旗"
+                  label={isEn ? 'All Flagged' : '全部已标旗'}
                 />
                 <FilterCheckbox
                   size="xs"
                   checked={filter.flagMode === 'unflagged'}
                   onChange={() => toggleFlagSpecial('unflagged')}
-                  label="未标旗"
+                  label={isEn ? 'Unflagged' : '未标旗'}
                 />
                 <span aria-hidden="true" className="mx-0.5 hidden sm:inline-block h-3.5 w-px bg-border" />
                 {FLAG_COLORS.map((color) => {
@@ -2173,23 +2404,26 @@ function GranularExportFilterSection({
                           strokeWidth={1.75}
                         />
                       }
-                      label={meta.label}
+                      label={isEn ? EN_FLAG_LABELS[color] : meta.label}
                     />
                   );
                 })}
               </div>
             </fieldset>
 
-            {/* 2. 熟练度 */}
+            {/* 2. Mastery */}
             <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-              <legend className="sr-only">熟练度</legend>
+              <legend className="sr-only">{isEn ? 'Mastery' : '熟练度'}</legend>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-semibold text-muted-foreground">熟练度</span>
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    {isEn ? 'Mastery' : '熟练度'}
+                  </span>
                   {filter.mastery.mode === 'comparator' && (
                     <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
-                      预设：{COMPARATOR_SYMBOL[filter.mastery.comparator]}
-                      {filter.mastery.level}分
+                      {isEn
+                        ? `Preset: ${COMPARATOR_SYMBOL[filter.mastery.comparator]}L${filter.mastery.level}`
+                        : `预设：${COMPARATOR_SYMBOL[filter.mastery.comparator]}${filter.mastery.level}分`}
                     </span>
                   )}
                 </div>
@@ -2204,7 +2438,7 @@ function GranularExportFilterSection({
                         : 'text-muted-foreground',
                     )}
                   >
-                    薄弱 1–3
+                    {isEn ? 'Weak 1–3' : '薄弱 1–3'}
                   </button>
                   <span aria-hidden="true" className="text-border-strong">
                     ·
@@ -2219,7 +2453,7 @@ function GranularExportFilterSection({
                         : 'text-muted-foreground',
                     )}
                   >
-                    熟练 4–5
+                    {isEn ? 'Proficient 4–5' : '熟练 4–5'}
                   </button>
                 </div>
               </div>
@@ -2237,7 +2471,9 @@ function GranularExportFilterSection({
                         className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
                       />
                     }
-                    label={`${lv.level}分 ${lv.label}`}
+                    label={
+                      isEn ? `L${lv.level} ${EN_MASTERY_LABELS[lv.level]}` : `${lv.level}分 ${lv.label}`
+                    }
                   />
                 ))}
                 <FilterCheckbox
@@ -2245,16 +2481,16 @@ function GranularExportFilterSection({
                   data-testid="export-granular-unassessed"
                   checked={isUnassessedChecked}
                   onChange={toggleUnassessed}
-                  label="未评估"
+                  label={isEn ? 'Unassessed' : '未评估'}
                 />
               </div>
             </fieldset>
 
-            {/* 3. 重要度 */}
+            {/* 3. Priority */}
             <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0">
-              <legend className="sr-only">重要度</legend>
+              <legend className="sr-only">{isEn ? 'Priority' : '重要度'}</legend>
               <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                重要度
+                {isEn ? 'Priority' : '重要度'}
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 {PRIORITY_OPTIONS.map((p) => (
@@ -2269,17 +2505,17 @@ function GranularExportFilterSection({
                         className={cn('h-1.5 w-1.5 rounded-full', p.dotClass)}
                       />
                     }
-                    label={p.label}
+                    label={pickText(p.label)}
                   />
                 ))}
               </div>
             </fieldset>
 
-            {/* 4. 学习信号 */}
+            {/* 4. Study Signals */}
             <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0">
-              <legend className="sr-only">学习信号</legend>
+              <legend className="sr-only">{isEn ? 'Study Signals' : '学习信号'}</legend>
               <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                学习信号
+                {isEn ? 'Study Signals' : '学习信号'}
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 {SIGNAL_OPTIONS.map((sig) => (
@@ -2288,18 +2524,18 @@ function GranularExportFilterSection({
                     size="xs"
                     checked={filter.signals.includes(sig.key)}
                     onChange={() => toggleSignal(sig.key)}
-                    label={sig.label}
+                    label={pickText(sig.label)}
                   />
                 ))}
               </div>
             </fieldset>
 
-            {/* 5. 指定章节 */}
+            {/* 5. Modules */}
             {modules.length > 0 && (
               <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">指定章节</legend>
+                <legend className="sr-only">{isEn ? 'Modules' : '指定章节'}</legend>
                 <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  指定章节
+                  {isEn ? 'Modules' : '指定章节'}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {modules.map((mod) => (
@@ -2308,19 +2544,19 @@ function GranularExportFilterSection({
                       size="xs"
                       checked={moduleIds.includes(mod.meta.id)}
                       onChange={() => toggleModule(mod.meta.id)}
-                      label={`${mod.meta.week ? `W${mod.meta.week} ` : ''}${mod.meta.title.zh}`}
+                      label={`${mod.meta.week ? `W${mod.meta.week} ` : ''}${pickText(mod.meta.title)}`}
                     />
                   ))}
                 </div>
               </fieldset>
             )}
 
-            {/* 6. 收藏夹 */}
+            {/* 6. Collections */}
             {collections.length > 0 && (
               <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">收藏夹</legend>
+                <legend className="sr-only">{isEn ? 'Collections' : '收藏夹'}</legend>
                 <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  收藏夹
+                  {isEn ? 'Collections' : '收藏夹'}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {collections.map((col) => (

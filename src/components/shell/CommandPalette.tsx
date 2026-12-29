@@ -15,12 +15,13 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import type { MasteryLevel, SearchDocument } from '@schema/index';
+import type { MasteryLevel, MasteryStatus, SearchDocument } from '@schema/index';
 import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { useI18n } from '@/lib/i18n';
 import {
   MASTERY_LEVELS,
   MASTERY_STATUS_META,
@@ -28,22 +29,34 @@ import {
 } from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
-const KIND_LABELS: Record<
+const KIND_META: Record<
   SearchDocument['kind'],
-  { label: string; shortLabel: string; Icon: typeof Layers }
+  { zh: string; shortZh: string; en: string; Icon: typeof Layers }
 > = {
-  concept: { label: '核心知识点', shortLabel: '知识点', Icon: Layers },
-  term: { label: '术语', shortLabel: '术语', Icon: Hash },
-  question: { label: '练习题', shortLabel: '练习题', Icon: FileCheck2 },
-  module: { label: '章节', shortLabel: '章节', Icon: BookOpen },
+  concept: { zh: '核心知识点', shortZh: '知识点', en: 'Concept', Icon: Layers },
+  term: { zh: '术语', shortZh: '术语', en: 'Term', Icon: Hash },
+  question: { zh: '练习题', shortZh: '练习题', en: 'Question', Icon: FileCheck2 },
+  module: { zh: '章节', shortZh: '章节', en: 'Module', Icon: BookOpen },
 };
 
-const KIND_OPTIONS: Array<{ kind: SearchDocument['kind']; label: string }> = [
-  { kind: 'concept', label: '知识点' },
-  { kind: 'term', label: '术语' },
-  { kind: 'question', label: '练习题' },
-  { kind: 'module', label: '章节' },
-];
+const KIND_ORDER: readonly SearchDocument['kind'][] = ['concept', 'term', 'question', 'module'];
+
+const EN_FLAG_LABELS: Record<FlagColor, string> = {
+  red: 'Red Flag',
+  yellow: 'Yellow Flag',
+  green: 'Green Flag',
+  blue: 'Blue Flag',
+  purple: 'Purple Flag',
+};
+
+const EN_MASTERY_SHORT: Record<MasteryStatus, string> = {
+  unassessed: 'Unassessed',
+  level_1: '1/5 Unfamiliar',
+  level_2: '2/5 Weak',
+  level_3: '3/5 Fair',
+  level_4: '4/5 Good',
+  level_5: '5/5 Mastered',
+};
 
 const WEAK_LEVELS: readonly MasteryLevel[] = [1, 2, 3];
 const PROFICIENT_LEVELS: readonly MasteryLevel[] = [4, 5];
@@ -76,6 +89,7 @@ export function CommandPalette() {
     openExportCenter,
   } = useStudy();
   const { setFilterEnabled } = useConceptFilter();
+  const { locale, t } = useI18n();
 
   const [query, setQuery] = useState('');
   const [selectedKinds, setSelectedKinds] = useState<SearchDocument['kind'][]>([]);
@@ -248,13 +262,20 @@ export function CommandPalette() {
   const isProficientQuickActive =
     !includeUnassessed && sameLevels(selectedLevels, PROFICIENT_LEVELS);
 
+  const getFlagLabel = (color: FlagColor) =>
+    locale === 'en' ? EN_FLAG_LABELS[color] : FLAG_META[color].label;
+
   return (
     <Dialog open={commandOpen} onOpenChange={setCommandOpen}>
       <DialogContent
         hideClose
         className="w-[min(94vw,44rem)] overflow-hidden p-0 gap-0"
       >
-        <DialogTitle className="sr-only">离线中英全局检索与按掌握状态筛选</DialogTitle>
+        <DialogTitle className="sr-only">
+          {locale === 'en'
+            ? 'Offline bilingual search and mastery filters'
+            : '离线中英全局检索与按掌握状态筛选'}
+        </DialogTitle>
         <Command shouldFilter={false} className="bg-surface text-foreground">
           {/* Input Row */}
           <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
@@ -262,7 +283,11 @@ export function CommandPalette() {
             <Command.Input
               value={query}
               onValueChange={setQuery}
-              placeholder="搜知识点、术语、题号（中英混搜），或勾选下方条件筛选..."
+              placeholder={
+                locale === 'en'
+                  ? 'Search concepts, terms, questions (EN/ZH), or filter below...'
+                  : '搜知识点、术语、题号（中英混搜），或勾选下方条件筛选...'
+              }
               className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -275,7 +300,9 @@ export function CommandPalette() {
             {hasAnyFilter && (
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-muted-foreground">
-                  已启用多维筛选（组间交集、组内并集）
+                  {locale === 'en'
+                    ? 'Multi-facet filters active (AND across groups, OR within groups)'
+                    : '已启用多维筛选（组间交集、组内并集）'}
                 </span>
                 <button
                   type="button"
@@ -283,7 +310,7 @@ export function CommandPalette() {
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                  清空筛选
+                  {locale === 'en' ? 'Clear filters' : '清空筛选'}
                 </button>
               </div>
             )}
@@ -291,18 +318,20 @@ export function CommandPalette() {
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {/* Group 1: Content Kind */}
               <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0">
-                <legend className="sr-only">内容类型</legend>
+                <legend className="sr-only">
+                  {locale === 'en' ? 'Content Type' : '内容类型'}
+                </legend>
                 <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  内容类型
+                  {locale === 'en' ? 'Content Type' : '内容类型'}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                  {KIND_OPTIONS.map((opt) => (
+                  {KIND_ORDER.map((kind) => (
                     <FilterCheckbox
-                      key={opt.kind}
+                      key={kind}
                       size="xs"
-                      checked={selectedKinds.includes(opt.kind)}
-                      onChange={() => toggleKind(opt.kind)}
-                      label={opt.label}
+                      checked={selectedKinds.includes(kind)}
+                      onChange={() => toggleKind(kind)}
+                      label={locale === 'en' ? KIND_META[kind].en : KIND_META[kind].shortZh}
                     />
                   ))}
                 </div>
@@ -310,9 +339,11 @@ export function CommandPalette() {
 
               {/* Group 4: Mark Signals (Flagged / Collected) */}
               <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0">
-                <legend className="sr-only">标记状态</legend>
+                <legend className="sr-only">
+                  {locale === 'en' ? 'Marks' : '标记状态'}
+                </legend>
                 <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  标记状态
+                  {locale === 'en' ? 'Marks' : '标记状态'}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <FilterCheckbox
@@ -325,7 +356,7 @@ export function CommandPalette() {
                         strokeWidth={1.75}
                       />
                     }
-                    label="已标旗"
+                    label={locale === 'en' ? 'Flagged' : '已标旗'}
                   />
                   <FilterCheckbox
                     size="xs"
@@ -337,17 +368,17 @@ export function CommandPalette() {
                         strokeWidth={1.75}
                       />
                     }
-                    label="已收藏"
+                    label={locale === 'en' ? 'Bookmarked' : '已收藏'}
                   />
                 </div>
               </fieldset>
 
               {/* Group 2: Mastery Levels */}
               <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">熟练度</legend>
+                <legend className="sr-only">{t('study.masteryStatus')}</legend>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-muted-foreground">
-                    熟练度
+                    {t('study.masteryStatus')}
                   </span>
                   <div className="flex items-center gap-2 text-[11px]">
                     <button
@@ -360,7 +391,7 @@ export function CommandPalette() {
                           : 'text-muted-foreground',
                       )}
                     >
-                      薄弱 1–3
+                      {locale === 'en' ? 'Weak 1–3' : '薄弱 1–3'}
                     </button>
                     <span aria-hidden="true" className="text-border-strong">
                       ·
@@ -375,7 +406,7 @@ export function CommandPalette() {
                           : 'text-muted-foreground',
                       )}
                     >
-                      熟练 4–5
+                      {locale === 'en' ? 'Proficient 4–5' : '熟练 4–5'}
                     </button>
                   </div>
                 </div>
@@ -392,24 +423,26 @@ export function CommandPalette() {
                           className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
                         />
                       }
-                      label={`${lv.level}分`}
-                      title={lv.scoreLabel}
+                      label={locale === 'en' ? `L${lv.level}` : `${lv.level}分`}
+                      title={locale === 'en' ? EN_MASTERY_SHORT[lv.status] : lv.scoreLabel}
                     />
                   ))}
                   <FilterCheckbox
                     size="xs"
                     checked={includeUnassessed}
                     onChange={setIncludeUnassessed}
-                    label="未评估"
+                    label={locale === 'en' ? 'Unassessed' : '未评估'}
                   />
                 </div>
               </fieldset>
 
               {/* Group 3: Flag Colors */}
               <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">旗帜色标</legend>
+                <legend className="sr-only">
+                  {locale === 'en' ? 'Flag Colors' : '旗帜色标'}
+                </legend>
                 <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  旗帜色标
+                  {locale === 'en' ? 'Flag Colors' : '旗帜色标'}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {FLAG_COLORS.map((color) => {
@@ -426,7 +459,7 @@ export function CommandPalette() {
                             strokeWidth={1.75}
                           />
                         }
-                        label={meta.label}
+                        label={getFlagLabel(color)}
                       />
                     );
                   })}
@@ -438,7 +471,9 @@ export function CommandPalette() {
           <Command.List className="max-h-[48vh] overflow-y-auto p-2 sk-scroll-pane">
             {results.length === 0 && (
               <div className="py-10 text-center text-sm text-muted-foreground">
-                当前搜索/状态筛选下没有匹配条目，可放宽熟练度、旗色或清空关键词。
+                {locale === 'en'
+                  ? 'No matching entries for the current query or filters. Try relaxing mastery/flag filters or clearing keywords.'
+                  : '当前搜索/状态筛选下没有匹配条目，可放宽熟练度、旗色或清空关键词。'}
               </div>
             )}
 
@@ -446,13 +481,17 @@ export function CommandPalette() {
               <Command.Group
                 heading={
                   query.trim() || hasAnyFilter
-                    ? `筛选结果（${results.length}）`
-                    : '快速直达'
+                    ? locale === 'en'
+                      ? `Results (${results.length})`
+                      : `筛选结果（${results.length}）`
+                    : locale === 'en'
+                      ? 'Quick Jump'
+                      : '快速直达'
                 }
                 className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {results.map((doc) => {
-                  const meta = KIND_LABELS[doc.kind];
+                  const meta = KIND_META[doc.kind];
                   const Icon = meta.Icon;
                   const conceptStatus =
                     doc.kind === 'concept' ? getConceptStatus(doc.targetId) : null;
@@ -479,19 +518,21 @@ export function CommandPalette() {
                             {doc.titleEn}
                           </span>
                           <Badge variant="neutral" className="shrink-0">
-                            {meta.label}
+                            {locale === 'en' ? meta.en : meta.zh}
                           </Badge>
                           {conceptStatus && (
                             <Badge
                               variant={MASTERY_STATUS_META[conceptStatus].badgeVariant}
                               className="shrink-0 tabular-nums"
                             >
-                              {MASTERY_STATUS_META[conceptStatus].compactBadgeLabel}
+                              {locale === 'en'
+                                ? EN_MASTERY_SHORT[conceptStatus]
+                                : MASTERY_STATUS_META[conceptStatus].compactBadgeLabel}
                             </Badge>
                           )}
-                          {itemFlagMeta && (
+                          {itemFlagColor && itemFlagMeta && (
                             <span
-                              title={itemFlagMeta.label}
+                              title={getFlagLabel(itemFlagColor)}
                               className={cn(
                                 'inline-flex items-center shrink-0',
                                 itemFlagMeta.textClass,
@@ -502,7 +543,7 @@ export function CommandPalette() {
                           )}
                           {itemCollected && (
                             <span
-                              title="已收藏"
+                              title={locale === 'en' ? 'Bookmarked' : '已收藏'}
                               className="inline-flex items-center text-primary shrink-0"
                             >
                               <Bookmark className="h-3 w-3" strokeWidth={1.75} />
@@ -522,7 +563,7 @@ export function CommandPalette() {
             <Command.Separator className="my-1.5 h-px bg-border" />
 
             <Command.Group
-              heading="快捷动作"
+              heading={locale === 'en' ? 'Quick Actions' : '快捷动作'}
               className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               <Command.Item
@@ -534,7 +575,7 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Bookmark className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                打开「我的收藏夹」
+                {locale === 'en' ? `Open ${t('nav.collections')}` : '打开「我的收藏夹」'}
               </Command.Item>
               <Command.Item
                 value="action-cloze"
@@ -545,7 +586,13 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <EyeOff className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {clozeEnabled ? '关闭全页卡片挖空模式 (Alt+C)' : '开启全页卡片挖空模式 (Alt+C)'}
+                {clozeEnabled
+                  ? locale === 'en'
+                    ? 'Disable full-page cloze mode (Alt+C)'
+                    : '关闭全页卡片挖空模式 (Alt+C)'
+                  : locale === 'en'
+                    ? 'Enable full-page cloze mode (Alt+C)'
+                    : '开启全页卡片挖空模式 (Alt+C)'}
               </Command.Item>
               <Command.Item
                 value="action-weak-only"
@@ -557,7 +604,9 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Sparkles className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
-                讲义页仅显示「薄弱（1–3分）」知识点
+                {locale === 'en'
+                  ? 'Show weak concepts only (L1–L3) in module view'
+                  : '讲义页仅显示「薄弱（1–3分）」知识点'}
               </Command.Item>
               <Command.Item
                 value="action-cram"
@@ -568,7 +617,7 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                切换到「考前速记模式」
+                {locale === 'en' ? 'Switch to Cram Mode' : '切换到「考前速记模式」'}
               </Command.Item>
               <Command.Item
                 value="action-export-center"
@@ -579,7 +628,9 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Download className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                打开「备份与 AI 导出中心」
+                {locale === 'en'
+                  ? `Open ${t('export.title')}`
+                  : '打开「备份与 AI 导出中心」'}
               </Command.Item>
               <Command.Item
                 value="action-theme"
@@ -594,7 +645,11 @@ export function CommandPalette() {
                 ) : (
                   <Moon className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 )}
-                切换浅色纸墨 / 深色暗夜主题
+                {locale === 'en'
+                  ? theme === 'dark'
+                    ? `Switch to ${t('topbar.themeLight')}`
+                    : `Switch to ${t('topbar.themeDark')}`
+                  : '切换浅色 / 深色主题模式'}
               </Command.Item>
             </Command.Group>
           </Command.List>

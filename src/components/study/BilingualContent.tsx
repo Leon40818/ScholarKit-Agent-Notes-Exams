@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledBilingualRow, LanguageMode } from '@schema/index';
+import { useI18n } from '@/lib/i18n';
 import { RichHtml } from './RichHtml';
 import { cn } from '@/lib/utils';
 
@@ -89,8 +90,8 @@ export function BilingualContent({
   hideSignal = 0,
   showColumnHeaders = false,
   showDivider = true,
-  zhToggleLabel = '展开中文精准译文（Ctrl+F 仍可直接检索）',
-  zhCollapseLabel = '收起中文精准译文',
+  zhToggleLabel,
+  zhCollapseLabel,
 }: {
   enHtml: string;
   zhHtml: string;
@@ -105,8 +106,19 @@ export function BilingualContent({
   zhToggleLabel?: string;
   zhCollapseLabel?: string;
 }) {
+  const { locale } = useI18n();
   const [zhExpanded, setZhExpanded] = useState(false);
   const zhHiddenRef = useRef<HTMLDivElement>(null);
+
+  const resolvedZhToggleLabel =
+    zhToggleLabel ??
+    (locale === 'en'
+      ? 'Show Chinese translation (Ctrl+F searchable)'
+      : '展开中文精准译文（Ctrl+F 仍可直接检索）');
+  const resolvedZhCollapseLabel =
+    zhCollapseLabel ??
+    (locale === 'en' ? 'Hide Chinese translation' : '收起中文精准译文');
+  const zhColumnHeader = locale === 'en' ? 'Chinese Translation' : '中文精准对照';
 
   // Sync collapsible translation when browser Ctrl+F matches hidden="until-found"
   useEffect(() => {
@@ -156,7 +168,7 @@ export function BilingualContent({
           {showColumnHeaders && (
             <div className="hidden @[38rem]:grid @[38rem]:grid-cols-2 @[38rem]:divide-x @[38rem]:divide-border/65 pb-1.5 mb-1 text-[11px] font-medium text-muted-foreground">
               <div className="pr-4">English</div>
-              <div className="pl-4">中文精准对照</div>
+              <div className="pl-4">{zhColumnHeader}</div>
             </div>
           )}
 
@@ -254,7 +266,7 @@ export function BilingualContent({
           </div>
           <div className="min-w-0 @[38rem]:pl-4">
             {showColumnHeaders && (
-              <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">中文精准对照</p>
+              <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">{zhColumnHeader}</p>
             )}
             <RichHtml
               html={zhHtml}
@@ -295,7 +307,7 @@ export function BilingualContent({
             aria-expanded={zhExpanded}
             className="text-xs font-medium text-muted-foreground hover:text-primary cursor-pointer"
           >
-            {zhExpanded ? `▾ ${zhCollapseLabel}` : `▸ ${zhToggleLabel}`}
+            {zhExpanded ? `▾ ${resolvedZhCollapseLabel}` : `▸ ${resolvedZhToggleLabel}`}
           </button>
           <div
             ref={zhHiddenRef}

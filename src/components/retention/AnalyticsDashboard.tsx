@@ -62,6 +62,7 @@ import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT } from '@/components/shell/ExportCenterDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------
@@ -70,31 +71,40 @@ import { cn } from '@/lib/utils';
 
 const REPORT_PRESETS: Array<{
   id: StudyReportPresetId;
-  label: string;
-  desc: string;
+  label: { zh: string; en: string };
+  desc: { zh: string; en: string };
 }> = [
   {
     id: 'exam_sprint',
-    label: '考前冲刺诊断',
-    desc: '聚焦高 ROI 卡点、Bloom 短板与未来 3 天冲刺清单',
+    label: { zh: '考前冲刺诊断', en: 'Exam Sprint Diagnosis' },
+    desc: {
+      zh: '聚焦高 ROI 卡点、Bloom 短板与未来 3 天冲刺清单',
+      en: 'Focus on high-ROI bottlenecks, Bloom gaps, and a 3-day sprint plan',
+    },
   },
   {
     id: 'weekly_review',
-    label: '本周学习复盘',
-    desc: '复盘学习节奏、隐性误区与下周可执行改进项',
+    label: { zh: '本周学习复盘', en: 'Weekly Study Review' },
+    desc: {
+      zh: '复盘学习节奏、隐性误区与下周可执行改进项',
+      en: 'Review study pace, hidden misconceptions, and actionable next-week goals',
+    },
   },
   {
     id: 'fsrs_tuning',
-    label: 'FSRS 节奏调优',
-    desc: '诊断留存曲线、30 天削峰策略与高遗忘卡拆解',
+    label: { zh: 'FSRS 节奏调优', en: 'FSRS Cadence Tuning' },
+    desc: {
+      zh: '诊断留存曲线、30 天削峰策略与高遗忘卡拆解',
+      en: 'Diagnose retention curves, 30-day peak shaving, and high-lapse cards',
+    },
   },
 ];
 
-const PRESET_LABEL_MAP: Record<StudyReportPresetId, string> = {
-  exam_sprint: '考前冲刺诊断',
-  weekly_review: '本周学习复盘',
-  fsrs_tuning: 'FSRS 节奏调优',
-};
+function getPresetLabel(presetId: StudyReportPresetId, locale: UiLocale): string {
+  const found = REPORT_PRESETS.find((p) => p.id === presetId);
+  if (!found) return presetId;
+  return locale === 'en' ? found.label.en : found.label.zh;
+}
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -121,11 +131,11 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function formatReportDate(ts: number): string {
+function formatReportDate(ts: number, locale: UiLocale): string {
   try {
     const d = new Date(ts);
     if (Number.isNaN(d.getTime())) return '—';
-    return d.toLocaleString('zh-CN', {
+    return d.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN', {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -194,6 +204,8 @@ function ReportMarkdownWithConcepts({
   course: CompiledCourse;
   onSelectConcept: (conceptId: string) => void;
 }) {
+  const { locale, pickText } = useI18n();
+  const isEn = locale === 'en';
   const mentionedIds = useMemo(
     () => extractMentionedConceptIds(markdown, course),
     [markdown, course],
@@ -268,16 +280,24 @@ function ReportMarkdownWithConcepts({
       const cid = match[1] ?? match[2];
       const conceptCtx = course.concepts[cid];
       if (conceptCtx) {
+        const conceptTitle = pickText(
+          { en: conceptCtx.concept.titleEn, zh: conceptCtx.concept.titleZh },
+          cid,
+        );
         tokens.push(
           <button
             key={`${keyPrefix}-c-${idx++}`}
             type="button"
             onClick={() => onSelectConcept(cid)}
             className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary-soft/65 px-1.5 py-0.2 text-[11.5px] font-medium text-primary hover:bg-primary-soft transition-colors align-baseline cursor-pointer"
-            title={`打开知识卡：${conceptCtx.concept.titleZh} (${cid})`}
+            title={
+              isEn
+                ? `Open concept card: ${conceptTitle} (${cid})`
+                : `打开知识卡：${conceptTitle} (${cid})`
+            }
           >
             <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span>{conceptCtx.concept.titleZh}</span>
+            <span>{conceptTitle}</span>
           </button>,
         );
       } else {
@@ -329,12 +349,18 @@ function ReportMarkdownWithConcepts({
       {mentionedIds.length > 0 && (
         <div className="rounded-lg border border-border/80 bg-surface-subtle/40 px-3 py-2 space-y-1.5">
           <div className="text-[11px] font-medium text-muted-foreground">
-            报告关联知识点直达（点击打开知识溯源抽屉）
+            {isEn
+              ? 'Referenced concepts (click to open concept drawer)'
+              : '报告关联知识点直达（点击打开知识溯源抽屉）'}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {mentionedIds.map((cid) => {
               const ctx = course.concepts[cid];
               if (!ctx) return null;
+              const conceptTitle = pickText(
+                { en: ctx.concept.titleEn, zh: ctx.concept.titleZh },
+                cid,
+              );
               return (
                 <button
                   key={cid}
@@ -343,7 +369,7 @@ function ReportMarkdownWithConcepts({
                   className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/60 px-2.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-soft transition-colors cursor-pointer"
                 >
                   <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{ctx.concept.titleZh}</span>
+                  <span>{conceptTitle}</span>
                 </button>
               );
             })}
@@ -417,6 +443,8 @@ function DeltaMetricCard({
 // ---------------------------------------------------------------------------
 
 export function AnalyticsDashboard() {
+  const { locale, t, pickText } = useI18n();
+  const isEn = locale === 'en';
   const {
     activeCourse,
     conceptProgress,
@@ -542,6 +570,24 @@ export function AnalyticsDashboard() {
     [activeCourse, analytics, aiMemories, wrongItems],
   );
 
+  const moduleTitles = useMemo(() => {
+    const map: Record<string, { en?: string; zh?: string }> = {};
+    for (const mod of activeCourse.modules) {
+      map[mod.meta.id] = mod.meta.title;
+    }
+    return map;
+  }, [activeCourse.modules]);
+
+  const conceptTitles = useMemo(() => {
+    const map: Record<string, { en?: string; zh?: string }> = {};
+    for (const [cid, ctx] of Object.entries(activeCourse.concepts)) {
+      map[cid] = { en: ctx.concept.titleEn, zh: ctx.concept.titleZh };
+    }
+    return map;
+  }, [activeCourse.concepts]);
+
+  const courseDisplayTitle = pickText(activeCourse.meta.title, activeCourse.meta.id);
+
   const openLocalMountDialog = () => {
     window.dispatchEvent(new CustomEvent(OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT));
     openExportCenter('json');
@@ -552,17 +598,25 @@ export function AnalyticsDashboard() {
     const ok = await copyTextToClipboard(md);
     if (ok) {
       setCopiedPack(true);
-      showToast('已复制诊断数据包 (Markdown)，可直接粘贴给外部大模型分析');
+      showToast(
+        isEn
+          ? 'Diagnostics pack (Markdown) copied — paste into any external LLM for analysis'
+          : '已复制诊断数据包 (Markdown)，可直接粘贴给外部大模型分析',
+      );
       window.setTimeout(() => setCopiedPack(false), 2200);
     } else {
-      showToast('剪贴板写入失败，请重试');
+      showToast(isEn ? 'Failed to write to clipboard. Please try again.' : '剪贴板写入失败，请重试');
     }
   };
 
   const handleGenerateReport = async () => {
     if (isStreaming) return;
     if (!hasReadyAiProfile) {
-      showToast('尚未配置可用的 AI API Key，请先配置或使用「复制诊断数据包」');
+      showToast(
+        isEn
+          ? 'No ready AI API key configured. Configure one or use "Copy Diagnostics Pack".'
+          : '尚未配置可用的 AI API Key，请先配置或使用「复制诊断数据包」',
+      );
       return;
     }
 
@@ -573,7 +627,9 @@ export function AnalyticsDashboard() {
 
     setIsStreaming(true);
     setStreamError(null);
-    setDraftTitle(prompt.title);
+    setDraftTitle(
+      isEn ? `${courseDisplayTitle} · ${getPresetLabel(presetId, locale)}` : prompt.title,
+    );
     setDraftMarkdown('');
     setDraftModelName(activeProfile.model || activeProfile.name);
     setDraftSnapshotJson(snapshotJson);
@@ -601,9 +657,14 @@ export function AnalyticsDashboard() {
         controller.signal.aborted ||
         (err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message)));
       if (isAbort) {
-        showToast('已停止诊断报告生成');
+        showToast(isEn ? 'Stopped diagnostic report generation' : '已停止诊断报告生成');
       } else {
-        const msg = err instanceof Error ? err.message : '生成 AI 诊断报告失败';
+        const msg =
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Failed to generate AI diagnostic report'
+              : '生成 AI 诊断报告失败';
         setStreamError(msg);
         showToast(msg);
       }
@@ -621,13 +682,13 @@ export function AnalyticsDashboard() {
     if (!draftMarkdown.trim() || isStreaming) return;
     await saveStudyReport({
       presetId,
-      title: draftTitle || `${activeCourse.meta.title.zh} · ${PRESET_LABEL_MAP[presetId]}`,
+      title: draftTitle || `${courseDisplayTitle} · ${getPresetLabel(presetId, locale)}`,
       diagnosticsSnapshotJson: draftSnapshotJson || JSON.stringify(diagnosticsPack),
       markdownContent: draftMarkdown,
       modelName: draftModelName,
     });
     setDraftSaved(true);
-    showToast('诊断报告已保存至学习记录');
+    showToast(isEn ? 'Diagnostic report saved to study archive' : '诊断报告已保存至学习记录');
   };
 
   const handleExportReportMd = (title: string, content: string) => {
@@ -635,7 +696,7 @@ export function AnalyticsDashboard() {
     const dateTag = new Date().toISOString().slice(0, 10);
     const fileName = `scholarkit-report-${safeSlug}-${dateTag}.md`;
     downloadMarkdownFile(fileName, `# ${title}\n\n${content}`);
-    showToast(`已导出 ${fileName}`);
+    showToast(isEn ? `Exported ${fileName}` : `已导出 ${fileName}`);
   };
 
   const toggleCompareSelection = (reportId: string) => {
@@ -667,10 +728,10 @@ export function AnalyticsDashboard() {
 
   const retentionBadgeMeta =
     analytics.kpis.retentionSource === 'actual'
-      ? { label: '实测 True Retention', variant: 'ok' as const }
+      ? { label: isEn ? 'Measured Retention' : '实测 True Retention', variant: 'ok' as const }
       : analytics.kpis.retentionSource === 'estimated'
-        ? { label: '估算可提取度', variant: 'warn' as const }
-        : { label: '待积累', variant: 'neutral' as const };
+        ? { label: isEn ? 'Est. Retrievability' : '估算可提取度', variant: 'warn' as const }
+        : { label: isEn ? 'Pending' : '待积累', variant: 'neutral' as const };
 
   return (
     <div
@@ -686,7 +747,7 @@ export function AnalyticsDashboard() {
                 <BarChart3 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               </span>
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
-                学习统计与洞察
+                {t('analytics.title')}
               </h1>
               {activeCourse.meta.code && (
                 <Badge variant="primary" className="font-mono">
@@ -695,7 +756,10 @@ export function AnalyticsDashboard() {
               )}
             </div>
             <p className="text-xs sm:text-sm text-muted-foreground">
-              {activeCourse.meta.title.zh} · 本地实时聚合熟练度、FSRS 复习曲线、模考表现与薄弱象限
+              {courseDisplayTitle} ·{' '}
+              {isEn
+                ? 'Live local aggregation of mastery, FSRS retention curves, exam trends, and weakness quadrants'
+                : '本地实时聚合熟练度、FSRS 复习曲线、模考表现与薄弱象限'}
             </p>
           </div>
 
@@ -709,7 +773,11 @@ export function AnalyticsDashboard() {
                 ? 'border-sem-ok/35 bg-sem-ok-soft/45 text-foreground hover:bg-sem-ok-soft/75'
                 : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground hover:bg-surface-subtle',
             )}
-            title="管理本地文件挂载与备份设置"
+            title={
+              isEn
+                ? 'Manage local file sync and backup settings'
+                : '管理本地文件挂载与备份设置'
+            }
           >
             <span
               aria-hidden="true"
@@ -721,8 +789,12 @@ export function AnalyticsDashboard() {
             <HardDrive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span className="max-w-[220px] truncate">
               {isLocalMountedGranted
-                ? `已同步本地文件：${localMountStatus.fileName ?? '.scholarkit.json'}`
-                : '浏览器 IndexedDB 本地保存'}
+                ? isEn
+                  ? `Local file synced: ${localMountStatus.fileName ?? '.scholarkit.json'}`
+                  : `已同步本地文件：${localMountStatus.fileName ?? '.scholarkit.json'}`
+                : isEn
+                  ? 'Saved locally in browser IndexedDB'
+                  : '浏览器 IndexedDB 本地保存'}
             </span>
           </button>
         </div>
@@ -735,7 +807,9 @@ export function AnalyticsDashboard() {
           >
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
             <p className="leading-relaxed">
-              当前课程尚未产生 FSRS 复习流水记录，系统已自动依据既有卡片状态、知识点熟练度、错题与模考数据即时生成冷启动视图；完成首次间隔复习后，记忆保持率将自动切换为实测 True Retention。
+              {isEn
+                ? 'No FSRS review logs recorded for this course yet. A cold-start view has been generated from existing card states, concept mastery ratings, errors, and exam data; retention will automatically switch to measured True Retention after your first review.'
+                : '当前课程尚未产生 FSRS 复习流水记录，系统已自动依据既有卡片状态、知识点熟练度、错题与模考数据即时生成冷启动视图；完成首次间隔复习后，记忆保持率将自动切换为实测 True Retention。'}
             </p>
           </div>
         )}
@@ -743,30 +817,37 @@ export function AnalyticsDashboard() {
 
       {/* 4-KPI Summary Grid */}
       <section
-        aria-label="核心学习指标摘要"
+        aria-label={isEn ? 'Core learning metrics summary' : '核心学习指标摘要'}
         className="grid grid-cols-2 gap-3.5 lg:grid-cols-4"
       >
         {/* KPI 1: Course Mastery */}
         <div className="rounded-xl border border-border bg-surface p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>课程掌握率</span>
+            <span>{isEn ? 'Course Mastery' : '课程掌握率'}</span>
             <Layers className="h-3.5 w-3.5 text-sem-ok" strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
             {analytics.kpis.masteryRatePct}%
           </div>
           <div className="text-[11.5px] text-muted-foreground tabular-nums">
-            已评 {analytics.kpis.assessedCount}/{analytics.kpis.totalConcepts} · 均分{' '}
-            {analytics.kpis.avgMasteryScore !== null
-              ? analytics.kpis.avgMasteryScore.toFixed(2)
-              : '—'}
+            {isEn
+              ? `Rated ${analytics.kpis.assessedCount}/${analytics.kpis.totalConcepts} · Avg ${
+                  analytics.kpis.avgMasteryScore !== null
+                    ? analytics.kpis.avgMasteryScore.toFixed(2)
+                    : '—'
+                }`
+              : `已评 ${analytics.kpis.assessedCount}/${analytics.kpis.totalConcepts} · 均分 ${
+                  analytics.kpis.avgMasteryScore !== null
+                    ? analytics.kpis.avgMasteryScore.toFixed(2)
+                    : '—'
+                }`}
           </div>
         </div>
 
         {/* KPI 2: Memory Retention */}
         <div className="rounded-xl border border-border bg-surface p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
-            <span>记忆保持率</span>
+            <span>{isEn ? 'Memory Retention' : '记忆保持率'}</span>
             <Badge variant={retentionBadgeMeta.variant} className="text-[10px]">
               {retentionBadgeMeta.label}
             </Badge>
@@ -778,10 +859,16 @@ export function AnalyticsDashboard() {
           </div>
           <div className="text-[11.5px] text-muted-foreground tabular-nums">
             {analytics.kpis.retentionSource === 'actual'
-              ? `基于 ${fsrsReviewLogs.length} 次复习实测`
+              ? isEn
+                ? `Measured across ${fsrsReviewLogs.length} reviews`
+                : `基于 ${fsrsReviewLogs.length} 次复习实测`
               : analytics.kpis.retentionSource === 'estimated'
-                ? '由 FSRS 稳定性公式推算'
-                : '完成首轮复习后开始统计'}
+                ? isEn
+                  ? 'Estimated from FSRS stability curve'
+                  : '由 FSRS 稳定性公式推算'
+                : isEn
+                  ? 'Starts tracking after your first review'
+                  : '完成首轮复习后开始统计'}
           </div>
         </div>
 
@@ -792,34 +879,45 @@ export function AnalyticsDashboard() {
           className="rounded-xl border border-border bg-surface p-4 text-left space-y-1.5 hover:border-primary/45 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>复习负荷</span>
+            <span>{isEn ? 'Review Load' : '复习负荷'}</span>
             <Activity className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div className="text-2xl font-semibold tracking-tight text-primary tabular-nums">
-            今日到期 {analytics.kpis.dueTodayCount}
+            {isEn
+              ? `${analytics.kpis.dueTodayCount} due today`
+              : `今日到期 ${analytics.kpis.dueTodayCount}`}
           </div>
           <div className="text-[11.5px] text-muted-foreground tabular-nums">
-            未来7天 {analytics.kpis.dueNext7DaysCount} · 优先强化 {analytics.kpis.boostedDueCount}
+            {isEn
+              ? `Next 7d ${analytics.kpis.dueNext7DaysCount} · Boosted ${analytics.kpis.boostedDueCount}`
+              : `未来7天 ${analytics.kpis.dueNext7DaysCount} · 优先强化 ${analytics.kpis.boostedDueCount}`}
           </div>
         </button>
 
         {/* KPI 4: Focus & Streak */}
         <div className="rounded-xl border border-border bg-surface p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>学习专注力</span>
+            <span>{isEn ? 'Study Focus' : '学习专注力'}</span>
             <Clock className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-            连续 {analytics.kpis.currentStreakDays} 天
+            {isEn
+              ? `${analytics.kpis.currentStreakDays}-day streak`
+              : `连续 ${analytics.kpis.currentStreakDays} 天`}
           </div>
           <div className="text-[11.5px] text-muted-foreground tabular-nums">
-            近7日有效 {analytics.kpis.activeMinutesLast7d} 分钟 · 最长 {analytics.kpis.longestStreakDays} 天
+            {isEn
+              ? `7d active ${analytics.kpis.activeMinutesLast7d} min · Best ${analytics.kpis.longestStreakDays}d`
+              : `近7日有效 ${analytics.kpis.activeMinutesLast7d} 分钟 · 最长 ${analytics.kpis.longestStreakDays} 天`}
           </div>
         </div>
       </section>
 
       {/* 7-Chart Responsive Grid */}
-      <section aria-label="多维学习数据图表" className="space-y-5">
+      <section
+        aria-label={isEn ? 'Multi-dimensional learning analytics charts' : '多维学习数据图表'}
+        className="space-y-5"
+      >
         {/* Chart 1: Full-width Activity Heatmap */}
         <ActivityHeatmapSvg
           days={analytics.heatmapDays}
@@ -843,10 +941,12 @@ export function AnalyticsDashboard() {
             stabilityHistogram={analytics.stabilityHistogram}
             highLapseCards={analytics.highLapseCards}
             onSelectConcept={(cid) => openConceptDrawer(cid)}
+            conceptTitles={conceptTitles}
           />
           <ModuleMasteryBarSvg
             moduleMastery={analytics.moduleMastery}
             onSelectModule={(moduleId) => navigate({ view: 'module', moduleId })}
+            moduleTitles={moduleTitles}
           />
           <ExamTrendAndBloomSvg
             examTrend={analytics.examTrend}
@@ -855,6 +955,7 @@ export function AnalyticsDashboard() {
           <WeaknessQuadrantSvg
             points={analytics.quadrantPoints}
             onSelectConcept={(cid) => openConceptDrawer(cid)}
+            conceptTitles={conceptTitles}
           />
         </div>
       </section>
@@ -869,20 +970,30 @@ export function AnalyticsDashboard() {
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
               <h2 className="text-base font-semibold tracking-tight text-foreground">
-                AI 深度诊断报告（BYOK 本地精算输入）
+                {isEn
+                  ? 'AI Diagnostic Report (BYOK Deterministic Input)'
+                  : 'AI 深度诊断报告（BYOK 本地精算输入）'}
               </h2>
             </div>
             <p className="text-xs text-muted-foreground">
-              所有核心统计由本地确定性公式精确算出并压缩为紧凑快照，严禁模型编造数据；报告中提及的知识点均可一键直达复习。
+              {isEn
+                ? 'All core statistics are deterministically computed on-device into a compact snapshot to prevent hallucinated numbers; every referenced concept opens directly for review.'
+                : '所有核心统计由本地确定性公式精确算出并压缩为紧凑快照，严禁模型编造数据；报告中提及的知识点均可一键直达复习。'}
             </p>
           </div>
           <div className="text-xs text-muted-foreground tabular-nums">
             {hasReadyAiProfile ? (
               <Badge variant="ok">
-                当前模型：{activeProfile.model || activeProfile.name}
+                {isEn
+                  ? `Model: ${activeProfile.model || activeProfile.name}`
+                  : `当前模型：${activeProfile.model || activeProfile.name}`}
               </Badge>
             ) : (
-              <Badge variant="neutral">未配置 API Key · 离线数据包可用</Badge>
+              <Badge variant="neutral">
+                {isEn
+                  ? 'No API Key · Offline pack available'
+                  : '未配置 API Key · 离线数据包可用'}
+              </Badge>
             )}
           </div>
         </div>
@@ -890,7 +1001,7 @@ export function AnalyticsDashboard() {
         {/* 3 Preset Pill Selectors */}
         <div
           role="radiogroup"
-          aria-label="选择诊断报告场景"
+          aria-label={isEn ? 'Select diagnostic report preset' : '选择诊断报告场景'}
           className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
         >
           {REPORT_PRESETS.map((preset) => {
@@ -910,9 +1021,11 @@ export function AnalyticsDashboard() {
                     : 'border-border bg-surface-subtle/35 hover:border-primary/40',
                 )}
               >
-                <div className="text-xs font-semibold text-foreground">{preset.label}</div>
+                <div className="text-xs font-semibold text-foreground">
+                  {isEn ? preset.label.en : preset.label.zh}
+                </div>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                  {preset.desc}
+                  {isEn ? preset.desc.en : preset.desc.zh}
                 </p>
               </button>
             );
@@ -929,7 +1042,7 @@ export function AnalyticsDashboard() {
               onClick={handleStopStreaming}
             >
               <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
-              停止生成
+              {t('ai.stop')}
             </Button>
           ) : (
             <Button
@@ -940,7 +1053,7 @@ export function AnalyticsDashboard() {
               onClick={() => void handleGenerateReport()}
             >
               <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-              生成 AI 诊断报告
+              {isEn ? 'Generate AI Diagnostic Report' : '生成 AI 诊断报告'}
             </Button>
           )}
 
@@ -953,12 +1066,12 @@ export function AnalyticsDashboard() {
             {copiedPack ? (
               <>
                 <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                已复制诊断数据包
+                {isEn ? 'Diagnostics Pack Copied' : '已复制诊断数据包'}
               </>
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                复制诊断数据包 (Markdown)
+                {isEn ? 'Copy Diagnostics Pack (Markdown)' : '复制诊断数据包 (Markdown)'}
               </>
             )}
           </Button>
@@ -973,20 +1086,26 @@ export function AnalyticsDashboard() {
                 onClick={() => void handleSaveDraftReport()}
               >
                 <Save className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {draftSaved ? '已保存报告' : '保存报告'}
+                {draftSaved
+                  ? isEn
+                    ? 'Report Saved'
+                    : '已保存报告'
+                  : isEn
+                    ? 'Save Report'
+                    : '保存报告'}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() =>
                   handleExportReportMd(
-                    draftTitle || PRESET_LABEL_MAP[presetId],
+                    draftTitle || getPresetLabel(presetId, locale),
                     draftMarkdown,
                   )
                 }
               >
                 <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-                导出 .md
+                {isEn ? 'Export .md' : '导出 .md'}
               </Button>
             </>
           )}
@@ -1000,10 +1119,14 @@ export function AnalyticsDashboard() {
           >
             <div className="space-y-0.5 text-muted-foreground leading-relaxed">
               <div className="font-medium text-foreground">
-                当前未配置站内 AI API Key，您可零配置使用离线诊断数据包
+                {isEn
+                  ? 'No in-app AI API key configured — use the offline diagnostics pack with zero setup'
+                  : '当前未配置站内 AI API Key，您可零配置使用离线诊断数据包'}
               </div>
               <p>
-                点击上方「复制诊断数据包 (Markdown)」直接粘贴到 ChatGPT / DeepSeek / Claude / Gemini 获取深度诊断，或在 AI 助教面板中配置 BYOK API。
+                {isEn
+                  ? 'Click "Copy Diagnostics Pack (Markdown)" above to paste into ChatGPT / DeepSeek / Claude / Gemini for a full diagnosis, or configure your BYOK API in the AI Tutor panel.'
+                  : '点击上方「复制诊断数据包 (Markdown)」直接粘贴到 ChatGPT / DeepSeek / Claude / Gemini 获取深度诊断，或在 AI 助教面板中配置 BYOK API。'}
               </p>
             </div>
             <Button
@@ -1012,7 +1135,7 @@ export function AnalyticsDashboard() {
               onClick={() => openAiTutor()}
               className="shrink-0"
             >
-              前往配置 API
+              {isEn ? 'Configure API' : '前往配置 API'}
               <ArrowRight className="h-3 w-3" strokeWidth={1.75} />
             </Button>
           </div>
@@ -1021,7 +1144,7 @@ export function AnalyticsDashboard() {
         {/* Stream Error Banner */}
         {streamError && (
           <div className="rounded-xl border border-sem-core/30 bg-sem-core-soft/40 px-3.5 py-2.5 text-xs text-sem-core">
-            生成失败：{streamError}
+            {isEn ? `Generation failed: ${streamError}` : `生成失败：${streamError}`}
           </div>
         )}
 
@@ -1034,10 +1157,10 @@ export function AnalyticsDashboard() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                 <FileText className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                <span>{draftTitle || PRESET_LABEL_MAP[presetId]}</span>
+                <span>{draftTitle || getPresetLabel(presetId, locale)}</span>
                 {isStreaming && (
                   <Badge variant="primary" className="text-[10px]">
-                    流式生成中…
+                    {isEn ? 'Streaming…' : '流式生成中…'}
                   </Badge>
                 )}
               </div>
@@ -1053,7 +1176,9 @@ export function AnalyticsDashboard() {
                 onSelectConcept={(cid) => openConceptDrawer(cid)}
               />
             ) : (
-              <p className="text-xs text-muted-foreground">正在等待模型响应…</p>
+              <p className="text-xs text-muted-foreground">
+                {isEn ? 'Waiting for model response…' : '正在等待模型响应…'}
+              </p>
             )}
           </div>
         )}
@@ -1063,10 +1188,14 @@ export function AnalyticsDashboard() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
               <h3 className="text-xs font-semibold text-foreground">
-                历史诊断报告归档 ({studyReports.length})
+                {isEn
+                  ? `Saved Diagnostic Reports (${studyReports.length})`
+                  : `历史诊断报告归档 (${studyReports.length})`}
               </h3>
               <p className="text-[11px] text-muted-foreground">
-                勾选任意 2 份历史报告可展开并排对比，直观追踪掌握率、保持率与错题攻克进展。
+                {isEn
+                  ? 'Select any 2 archived reports to compare mastery, retention, and mistake progress side by side.'
+                  : '勾选任意 2 份历史报告可展开并排对比，直观追踪掌握率、保持率与错题攻克进展。'}
               </p>
             </div>
             {compareIds.length > 0 && (
@@ -1076,14 +1205,18 @@ export function AnalyticsDashboard() {
                 onClick={() => setCompareIds([])}
               >
                 <X className="h-3 w-3" strokeWidth={1.75} />
-                清除对比 ({compareIds.length}/2)
+                {isEn
+                  ? `Clear comparison (${compareIds.length}/2)`
+                  : `清除对比 (${compareIds.length}/2)`}
               </Button>
             )}
           </div>
 
           {studyReports.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-subtle/25 px-4 py-5 text-center text-xs text-muted-foreground">
-              暂无已保存的诊断报告。生成报告后点击「保存报告」，即可长期留档并与后续报告进行对比。
+              {isEn
+                ? 'No saved diagnostic reports yet. Generate a report and click "Save Report" to archive and compare progress over time.'
+                : '暂无已保存的诊断报告。生成报告后点击「保存报告」，即可长期留档并与后续报告进行对比。'}
             </div>
           ) : (
             <div className="space-y-2">
@@ -1107,7 +1240,11 @@ export function AnalyticsDashboard() {
                           type="checkbox"
                           checked={isCompared}
                           onChange={() => toggleCompareSelection(rep.id)}
-                          aria-label={`选择报告「${rep.title}」参与双报告对比`}
+                          aria-label={
+                            isEn
+                              ? `Select report "${rep.title}" for side-by-side comparison`
+                              : `选择报告「${rep.title}」参与双报告对比`
+                          }
                           className="h-3.5 w-3.5 shrink-0 rounded border-border accent-primary cursor-pointer"
                         />
                         <div className="min-w-0 flex-1">
@@ -1116,19 +1253,25 @@ export function AnalyticsDashboard() {
                               {rep.title}
                             </span>
                             <Badge variant="default" className="text-[10px]">
-                              {PRESET_LABEL_MAP[rep.presetId] ?? rep.presetId}
+                              {getPresetLabel(rep.presetId, locale)}
                             </Badge>
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
-                            <span>{formatReportDate(rep.createdAt)}</span>
+                            <span>{formatReportDate(rep.createdAt, locale)}</span>
                             {rep.modelName && <span className="font-mono">{rep.modelName}</span>}
                             {snap && (
                               <span>
-                                掌握 {snap.kpis.masteryRatePct}% · 保持{' '}
-                                {snap.kpis.retentionDisplayPct !== null
-                                  ? `${snap.kpis.retentionDisplayPct}%`
-                                  : '—'}{' '}
-                                · 到期 {snap.kpis.dueTodayCount}
+                                {isEn
+                                  ? `Mastery ${snap.kpis.masteryRatePct}% · Retention ${
+                                      snap.kpis.retentionDisplayPct !== null
+                                        ? `${snap.kpis.retentionDisplayPct}%`
+                                        : '—'
+                                    } · Due ${snap.kpis.dueTodayCount}`
+                                  : `掌握 ${snap.kpis.masteryRatePct}% · 保持 ${
+                                      snap.kpis.retentionDisplayPct !== null
+                                        ? `${snap.kpis.retentionDisplayPct}%`
+                                        : '—'
+                                    } · 到期 ${snap.kpis.dueTodayCount}`}
                               </span>
                             )}
                           </div>
@@ -1143,13 +1286,13 @@ export function AnalyticsDashboard() {
                             setExpandedReportId((prev) => (prev === rep.id ? null : rep.id))
                           }
                         >
-                          {isExpanded ? '收起' : '查看'}
+                          {isExpanded ? (isEn ? 'Hide' : '收起') : isEn ? 'View' : '查看'}
                         </Button>
                         <Button
                           size="xs"
                           variant="ghost"
                           onClick={() => handleExportReportMd(rep.title, rep.markdownContent)}
-                          title="导出为 .md 文件"
+                          title={isEn ? 'Export as .md file' : '导出为 .md 文件'}
                         >
                           <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
                         </Button>
@@ -1158,9 +1301,9 @@ export function AnalyticsDashboard() {
                           variant="ghost"
                           onClick={() => {
                             void deleteStudyReport(rep.id);
-                            showToast('已删除诊断报告');
+                            showToast(isEn ? 'Diagnostic report deleted' : '已删除诊断报告');
                           }}
-                          title="删除报告"
+                          title={isEn ? 'Delete report' : '删除报告'}
                           className="text-muted-foreground hover:text-sem-core"
                         >
                           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1192,38 +1335,42 @@ export function AnalyticsDashboard() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <Columns2 className="h-4 w-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                  <span>历史报告并排对比（左侧较早 → 右侧较新）</span>
+                  <span>
+                    {isEn
+                      ? 'Side-by-Side Report Comparison (Earlier → Newer)'
+                      : '历史报告并排对比（左侧较早 → 右侧较新）'}
+                  </span>
                 </div>
                 <span className="text-[11px] text-muted-foreground tabular-nums">
-                  {formatReportDate(comparedPair.older.createdAt)} →{' '}
-                  {formatReportDate(comparedPair.newer.createdAt)}
+                  {formatReportDate(comparedPair.older.createdAt, locale)} →{' '}
+                  {formatReportDate(comparedPair.newer.createdAt, locale)}
                 </span>
               </div>
 
               {/* KPI Deltas */}
               <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
                 <DeltaMetricCard
-                  label="课程掌握率变化"
+                  label={isEn ? 'Course Mastery Delta' : '课程掌握率变化'}
                   prevValue={comparedPair.olderSnap?.kpis.masteryRatePct ?? null}
                   nextValue={comparedPair.newerSnap?.kpis.masteryRatePct ?? null}
                   unit="%"
                   higherIsBetter={true}
                 />
                 <DeltaMetricCard
-                  label="记忆保持率变化"
+                  label={isEn ? 'Memory Retention Delta' : '记忆保持率变化'}
                   prevValue={comparedPair.olderSnap?.kpis.retentionDisplayPct ?? null}
                   nextValue={comparedPair.newerSnap?.kpis.retentionDisplayPct ?? null}
                   unit="%"
                   higherIsBetter={true}
                 />
                 <DeltaMetricCard
-                  label="今日到期负荷变化"
+                  label={isEn ? 'Due Today Load Delta' : '今日到期负荷变化'}
                   prevValue={comparedPair.olderSnap?.kpis.dueTodayCount ?? null}
                   nextValue={comparedPair.newerSnap?.kpis.dueTodayCount ?? null}
                   higherIsBetter={false}
                 />
                 <DeltaMetricCard
-                  label="未攻克错题变化"
+                  label={isEn ? 'Unresolved Errors Delta' : '未攻克错题变化'}
                   prevValue={comparedPair.olderSnap?.unresolvedWrongCount ?? null}
                   nextValue={comparedPair.newerSnap?.unresolvedWrongCount ?? null}
                   higherIsBetter={false}
@@ -1233,8 +1380,8 @@ export function AnalyticsDashboard() {
               {/* Dual Markdown Columns */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[
-                  { tag: '较早基线', rep: comparedPair.older },
-                  { tag: '较新复盘', rep: comparedPair.newer },
+                  { tag: isEn ? 'Earlier Baseline' : '较早基线', rep: comparedPair.older },
+                  { tag: isEn ? 'Newer Review' : '较新复盘', rep: comparedPair.newer },
                 ].map(({ tag, rep }) => (
                   <div
                     key={rep.id}
@@ -1243,7 +1390,7 @@ export function AnalyticsDashboard() {
                     <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
                       <div className="min-w-0">
                         <Badge variant="neutral" className="mb-1 text-[10px]">
-                          {tag} · {formatReportDate(rep.createdAt)}
+                          {tag} · {formatReportDate(rep.createdAt, locale)}
                         </Badge>
                         <div className="truncate text-xs font-semibold text-foreground">
                           {rep.title}

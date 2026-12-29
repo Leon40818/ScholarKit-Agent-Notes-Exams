@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { CompiledQuestion } from '@schema/index';
 import type { CollectionAccent } from '@/engine/db';
-import { useConceptFilter, useStudy } from '@/engine/study-context';
+import { DEFAULT_COLLECTION_NAME, useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
@@ -32,6 +32,7 @@ import {
   evaluateConceptFilter,
 } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 export const ALL_COLLECTED_VIEW_ID = '__all_collected__';
@@ -39,14 +40,13 @@ export const ALL_FLAGGED_VIEW_ID = '__all_flagged__';
 
 const ACCENT_OPTIONS: Array<{
   key: CollectionAccent;
-  label: string;
   dotClass: string;
 }> = [
-  { key: 'primary', label: '靛蓝', dotClass: 'bg-primary' },
-  { key: 'core', label: '珊瑚红', dotClass: 'bg-sem-core' },
-  { key: 'warn', label: '琥珀金', dotClass: 'bg-sem-warn' },
-  { key: 'ok', label: '翠绿', dotClass: 'bg-sem-ok' },
-  { key: 'l4', label: '青碧', dotClass: 'bg-sem-l4' },
+  { key: 'primary', dotClass: 'bg-primary' },
+  { key: 'core', dotClass: 'bg-sem-core' },
+  { key: 'warn', dotClass: 'bg-sem-warn' },
+  { key: 'ok', dotClass: 'bg-sem-ok' },
+  { key: 'l4', dotClass: 'bg-sem-l4' },
 ];
 
 const ACCENT_DOT_MAP: Record<CollectionAccent, string> = {
@@ -57,7 +57,63 @@ const ACCENT_DOT_MAP: Record<CollectionAccent, string> = {
   l4: 'bg-sem-l4',
 };
 
+function getAccentLabel(key: CollectionAccent, locale: UiLocale): string {
+  switch (key) {
+    case 'primary':
+      return locale === 'en' ? 'Indigo' : '靛蓝';
+    case 'core':
+      return locale === 'en' ? 'Coral Red' : '珊瑚红';
+    case 'warn':
+      return locale === 'en' ? 'Amber Gold' : '琥珀金';
+    case 'ok':
+      return locale === 'en' ? 'Emerald' : '翠绿';
+    case 'l4':
+      return locale === 'en' ? 'Teal' : '青碧';
+  }
+}
+
+function getFlagLabel(color: FlagColor, locale: UiLocale): string {
+  switch (color) {
+    case 'red':
+      return locale === 'en' ? 'Red Flag' : '红旗';
+    case 'yellow':
+      return locale === 'en' ? 'Yellow Flag' : '黄旗';
+    case 'green':
+      return locale === 'en' ? 'Green Flag' : '绿旗';
+    case 'blue':
+      return locale === 'en' ? 'Blue Flag' : '蓝旗';
+    case 'purple':
+      return locale === 'en' ? 'Purple Flag' : '紫旗';
+  }
+}
+
+function getFlagShortLabel(color: FlagColor, locale: UiLocale): string {
+  switch (color) {
+    case 'red':
+      return locale === 'en' ? 'Red' : '红';
+    case 'yellow':
+      return locale === 'en' ? 'Yellow' : '黄';
+    case 'green':
+      return locale === 'en' ? 'Green' : '绿';
+    case 'blue':
+      return locale === 'en' ? 'Blue' : '蓝';
+    case 'purple':
+      return locale === 'en' ? 'Purple' : '紫';
+  }
+}
+
+function getCollectionDisplayName(
+  col: { name: string; isDefault?: boolean },
+  locale: UiLocale,
+): string {
+  if (col.isDefault && col.name === DEFAULT_COLLECTION_NAME) {
+    return locale === 'en' ? 'Key Bookmarks' : col.name;
+  }
+  return col.name;
+}
+
 export function CollectionsView() {
+  const { locale, t, pickText } = useI18n();
   const {
     activeCourse,
     route,
@@ -159,10 +215,18 @@ export function CollectionsView() {
   const isVirtualFlagged = selectedId === ALL_FLAGGED_VIEW_ID;
 
   const activeGroupName = isVirtualCollected
-    ? '全部已收藏'
+    ? locale === 'en'
+      ? 'All Collected'
+      : '全部已收藏'
     : isVirtualFlagged
-      ? '全部已标旗'
-      : activeCollection?.name ?? '重点收藏';
+      ? locale === 'en'
+        ? 'All Flagged'
+        : '全部已标旗'
+      : activeCollection
+        ? getCollectionDisplayName(activeCollection, locale)
+        : locale === 'en'
+          ? 'Key Bookmarks'
+          : '重点收藏';
 
   // Concept order index from course modules for deterministic editorial ordering
   const conceptOrderMap = useMemo(() => {
@@ -180,12 +244,15 @@ export function CollectionsView() {
   }, [activeCourse.modules, activeCourse.concepts]);
 
   const moduleMetaMap = useMemo(() => {
-    const map = new Map<string, { order: number; week?: number; titleZh: string }>();
+    const map = new Map<
+      string,
+      { order: number; week?: number; title: { en: string; zh: string } }
+    >();
     for (const mod of activeCourse.modules) {
       map.set(mod.meta.id, {
         order: mod.meta.order,
         week: mod.meta.week,
-        titleZh: mod.meta.title.zh,
+        title: mod.meta.title,
       });
     }
     return map;
@@ -343,7 +410,9 @@ export function CollectionsView() {
       conceptIds: targetIds,
       scopeLabel:
         visibleIds.length < activeIds.length
-          ? `${activeGroupName} · 已筛选 (${targetIds.length})`
+          ? locale === 'en'
+            ? `${activeGroupName} · Filtered (${targetIds.length})`
+            : `${activeGroupName} · 已筛选 (${targetIds.length})`
           : activeGroupName,
     });
   };
@@ -356,7 +425,10 @@ export function CollectionsView() {
     navigate({
       view: 'exam',
       examId: activeCourse.exams[0].id,
-      customTitle: `重点复习 · ${activeGroupName} (${questions.length} 题)`,
+      customTitle:
+        locale === 'en'
+          ? `Focused Review · ${activeGroupName} (${questions.length} Qs)`
+          : `重点复习 · ${activeGroupName} (${questions.length} 题)`,
       customQuestions: questions,
     });
   };
@@ -366,8 +438,14 @@ export function CollectionsView() {
     openAiTutor({
       conceptIds: targetIds,
       promptModeId: 'exam_trap',
-      sourceLabel: `${activeGroupName} 集中复盘`,
-      promptPreset: `请针对「${activeGroupName}」中筛选出的 ${targetIds.length} 个知识点进行集中复盘，归纳核心差异、高频易错点与速记要点。`,
+      sourceLabel:
+        locale === 'en'
+          ? `${activeGroupName} Focused Review`
+          : `${activeGroupName} 集中复盘`,
+      promptPreset:
+        locale === 'en'
+          ? `Conduct a focused review of the ${targetIds.length} filtered concepts in "${activeGroupName}", summarizing core distinctions, high-frequency exam pitfalls, and quick-recall takeaways.`
+          : `请针对「${activeGroupName}」中筛选出的 ${targetIds.length} 个知识点进行集中复盘，归纳核心差异、高频易错点与速记要点。`,
       autoSubmit: true,
     });
   };
@@ -378,14 +456,18 @@ export function CollectionsView() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
-            <Bookmark className="h-4 w-4" />
-            多分组自定义收藏夹与标旗定位工作台
+            <Bookmark className="h-4 w-4" strokeWidth={1.75} />
+            {locale === 'en'
+              ? 'Custom Collections & Flagged Concepts Studio'
+              : '多分组自定义收藏夹与标旗定位工作台'}
           </div>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
-            我的收藏夹
+            {locale === 'en' ? 'My Collections' : '我的收藏夹'}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            将高频考点、易混概念与考前冲刺清单按主题分组归档，一键发起本组 FSRS 记忆卡抽背或按考点组卷刷题。
+            {locale === 'en'
+              ? 'Organize high-yield topics, easily confused concepts, and cram lists into custom groups, then launch scoped FSRS flashcards or targeted exams in one click.'
+              : '将高频考点、易混概念与考前冲刺清单按主题分组归档，一键发起本组 FSRS 记忆卡抽背或按考点组卷刷题。'}
           </p>
         </div>
 
@@ -397,13 +479,13 @@ export function CollectionsView() {
         >
           {createOpen ? (
             <>
-              <X className="h-3.5 w-3.5" />
-              取消新建
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {locale === 'en' ? 'Cancel' : '取消新建'}
             </>
           ) : (
             <>
-              <FolderPlus className="h-4 w-4" />
-              新建收藏夹
+              <FolderPlus className="h-4 w-4" strokeWidth={1.75} />
+              {locale === 'en' ? 'New Collection' : '新建收藏夹'}
             </>
           )}
         </Button>
@@ -416,7 +498,9 @@ export function CollectionsView() {
           data-testid="collections-create-form"
           className="rounded-xl border border-primary/30 bg-primary-soft/25 p-4 space-y-3"
         >
-          <div className="text-xs font-semibold text-primary">新建自定义收藏夹</div>
+          <div className="text-xs font-semibold text-primary">
+            {locale === 'en' ? 'Create Custom Collection' : '新建自定义收藏夹'}
+          </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <input
               type="text"
@@ -430,42 +514,56 @@ export function CollectionsView() {
                   setCreateOpen(false);
                 }
               }}
-              placeholder="例如：期中必考大题、SQL 易错点、规范化推导..."
+              placeholder={
+                locale === 'en'
+                  ? 'e.g., Midterm Key Questions, SQL Pitfalls, Normalization...'
+                  : '例如：期中必考大题、SQL 易错点、规范化推导...'
+              }
               maxLength={36}
               autoFocus
               className="h-8 min-w-[220px] flex-1 rounded-md border border-border bg-surface px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
             <div className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1">
-              <span className="text-[11px] text-muted-foreground">色标:</span>
-              {ACCENT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  title={opt.label}
-                  aria-label={`选择色标 ${opt.label}`}
-                  aria-pressed={createAccent === opt.key}
-                  onClick={() => setCreateAccent(opt.key)}
-                  className={cn(
-                    'flex h-4 w-4 items-center justify-center rounded-full transition-transform cursor-pointer',
-                    opt.dotClass,
-                    createAccent === opt.key
-                      ? 'ring-2 ring-foreground/60 ring-offset-1 ring-offset-surface scale-110'
-                      : 'opacity-70 hover:opacity-100',
-                  )}
-                >
-                  {createAccent === opt.key && (
-                    <Check className="h-2.5 w-2.5 text-white dark:text-background" />
-                  )}
-                </button>
-              ))}
+              <span className="text-[11px] text-muted-foreground">
+                {locale === 'en' ? 'Color:' : '色标:'}
+              </span>
+              {ACCENT_OPTIONS.map((opt) => {
+                const optLabel = getAccentLabel(opt.key, locale);
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    title={optLabel}
+                    aria-label={
+                      locale === 'en' ? `Select color ${optLabel}` : `选择色标 ${optLabel}`
+                    }
+                    aria-pressed={createAccent === opt.key}
+                    onClick={() => setCreateAccent(opt.key)}
+                    className={cn(
+                      'flex h-4 w-4 items-center justify-center rounded-full transition-transform cursor-pointer',
+                      opt.dotClass,
+                      createAccent === opt.key
+                        ? 'ring-2 ring-foreground/60 ring-offset-1 ring-offset-surface scale-110'
+                        : 'opacity-70 hover:opacity-100',
+                    )}
+                  >
+                    {createAccent === opt.key && (
+                      <Check
+                        className="h-2.5 w-2.5 text-white dark:text-background"
+                        strokeWidth={1.75}
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
             <Button
               type="submit"
               size="sm"
               disabled={!createName.trim() || submittingCreate}
             >
-              <Plus className="h-3.5 w-3.5" />
-              创建
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {locale === 'en' ? 'Create' : '创建'}
             </Button>
           </div>
         </form>
@@ -490,7 +588,7 @@ export function CollectionsView() {
             )}
           >
             <Bookmark className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>全部已收藏</span>
+            <span>{locale === 'en' ? 'All Collected' : '全部已收藏'}</span>
             <span className="font-mono text-[11px] opacity-80">
               ({collectedConceptIds.length})
             </span>
@@ -509,7 +607,7 @@ export function CollectionsView() {
             )}
           >
             <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>全部已标旗</span>
+            <span>{locale === 'en' ? 'All Flagged' : '全部已标旗'}</span>
             <span className="font-mono text-[11px] opacity-80">
               ({flaggedConceptIds.length})
             </span>
@@ -535,10 +633,10 @@ export function CollectionsView() {
                 )}
               >
                 <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)} />
-                <span>{col.name}</span>
+                <span>{getCollectionDisplayName(col, locale)}</span>
                 {col.isDefault && (
                   <span className="rounded bg-surface px-1 text-[10px] font-normal text-muted-foreground">
-                    默认
+                    {t('common.default')}
                   </span>
                 )}
                 <span className="font-mono text-[11px] opacity-80">
@@ -552,7 +650,9 @@ export function CollectionsView() {
         {/* 5-Color Flag Summary Strip across Course */}
         {flaggedConceptIds.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2 text-[11px]">
-            <span className="text-muted-foreground">按旗色快速聚焦:</span>
+            <span className="text-muted-foreground">
+              {locale === 'en' ? 'Filter by flag color:' : '按旗色快速聚焦:'}
+            </span>
             {FLAG_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
               const meta = FLAG_META[color];
               const isSelected =
@@ -572,7 +672,7 @@ export function CollectionsView() {
                   )}
                 >
                   <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  <span>{meta.label}</span>
+                  <span>{getFlagLabel(color, locale)}</span>
                   <span className="font-mono">{flaggedCountByColor[color]}</span>
                 </button>
               );
@@ -615,7 +715,12 @@ export function CollectionsView() {
                     <button
                       key={opt.key}
                       type="button"
-                      title={opt.label}
+                      title={getAccentLabel(opt.key, locale)}
+                      aria-label={
+                        locale === 'en'
+                          ? `Select color ${getAccentLabel(opt.key, locale)}`
+                          : `选择色标 ${getAccentLabel(opt.key, locale)}`
+                      }
                       onClick={() => setEditAccent(opt.key)}
                       className={cn(
                         'h-3.5 w-3.5 rounded-full cursor-pointer',
@@ -628,7 +733,7 @@ export function CollectionsView() {
                   ))}
                 </div>
                 <Button type="submit" size="xs" disabled={!editName.trim()}>
-                  保存
+                  {t('common.save')}
                 </Button>
                 <Button
                   type="button"
@@ -636,7 +741,7 @@ export function CollectionsView() {
                   variant="ghost"
                   onClick={() => setEditingId(null)}
                 >
-                  取消
+                  {t('common.cancel')}
                 </Button>
               </form>
             ) : (
@@ -658,7 +763,9 @@ export function CollectionsView() {
                 )}
                 <h2 className="text-base font-semibold text-foreground">{activeGroupName}</h2>
                 <Badge variant="neutral" className="font-mono tabular-nums">
-                  {activeIds.length} 个知识点
+                  {locale === 'en'
+                    ? `${activeIds.length} concepts`
+                    : `${activeIds.length} 个知识点`}
                 </Badge>
 
                 {activeCollection && (
@@ -667,23 +774,29 @@ export function CollectionsView() {
                       size="xs"
                       variant="ghost"
                       onClick={startRename}
-                      title="重命名或调整色标"
+                      title={
+                        locale === 'en'
+                          ? 'Rename or change accent color'
+                          : '重命名或调整色标'
+                      }
                     >
-                      <Pencil className="h-3 w-3" />
-                      重命名
+                      <Pencil className="h-3 w-3" strokeWidth={1.75} />
+                      {locale === 'en' ? 'Rename' : '重命名'}
                     </Button>
 
                     {!activeCollection.isDefault &&
                       (confirmDeleteId === activeCollection.id ? (
                         <div className="inline-flex items-center gap-1.5 rounded-md border border-sem-core/40 bg-sem-core-soft/75 px-2 py-0.5 text-[11px]">
-                          <span className="font-medium text-sem-core">确认删除此分组？</span>
+                          <span className="font-medium text-sem-core">
+                            {locale === 'en' ? 'Delete this collection?' : '确认删除此分组？'}
+                          </span>
                           <Button
                             size="xs"
                             variant="destructive"
                             className="h-6 px-2 text-[11px]"
                             onClick={() => void handleConfirmDelete()}
                           >
-                            确认
+                            {t('common.confirm')}
                           </Button>
                           <Button
                             size="xs"
@@ -691,7 +804,7 @@ export function CollectionsView() {
                             className="h-6 px-1.5 text-[11px]"
                             onClick={() => setConfirmDeleteId(null)}
                           >
-                            取消
+                            {t('common.cancel')}
                           </Button>
                         </div>
                       ) : (
@@ -700,10 +813,14 @@ export function CollectionsView() {
                           variant="ghost"
                           className="text-muted-foreground hover:text-sem-core"
                           onClick={() => setConfirmDeleteId(activeCollection.id)}
-                          title="删除自定义收藏夹（不会删除知识点本身）"
+                          title={
+                            locale === 'en'
+                              ? 'Delete custom collection (concepts themselves are kept)'
+                              : '删除自定义收藏夹（不会删除知识点本身）'
+                          }
                         >
-                          <Trash2 className="h-3 w-3" />
-                          删除
+                          <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                          {t('common.delete')}
                         </Button>
                       ))}
                   </div>
@@ -722,7 +839,9 @@ export function CollectionsView() {
               onClick={() => launchScopedFsrs()}
             >
               <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-              仅抽本组 FSRS 记忆卡 ({matchingFsrsCards.length} 张)
+              {locale === 'en'
+                ? `Study Group Flashcards (${matchingFsrsCards.length})`
+                : `仅抽本组 FSRS 记忆卡 (${matchingFsrsCards.length} 张)`}
             </Button>
             <Button
               size="sm"
@@ -732,7 +851,9 @@ export function CollectionsView() {
               onClick={() => launchScopedExam()}
             >
               <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              按本组考点组卷刷题 ({matchingExamQuestions.length} 题)
+              {locale === 'en'
+                ? `Practice Group Exam (${matchingExamQuestions.length})`
+                : `按本组考点组卷刷题 (${matchingExamQuestions.length} 题)`}
             </Button>
           </div>
         </div>
@@ -746,7 +867,11 @@ export function CollectionsView() {
                 data-testid="collections-filter-toggle"
                 aria-expanded={filterBarOpen}
                 onClick={toggleFilterBar}
-                title="点击展开或收起组合筛选设置面板（快捷键 \）"
+                title={
+                  locale === 'en'
+                    ? 'Toggle composable filter panel (shortcut \\)'
+                    : '点击展开或收起组合筛选设置面板（快捷键 \\）'
+                }
                 className={cn(
                   'inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
                   filterBarOpen
@@ -757,7 +882,7 @@ export function CollectionsView() {
                 )}
               >
                 <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span>筛选</span>
+                <span>{locale === 'en' ? 'Filter' : '筛选'}</span>
                 {activeFilterFacetCount > 0 && (
                   <span
                     className={cn(
@@ -786,8 +911,12 @@ export function CollectionsView() {
                     aria-pressed={filterEnabled}
                     title={
                       filterEnabled
-                        ? '当前筛选已启用，点击暂停（保留已选条件）'
-                        : '当前筛选已暂停，点击重新启用'
+                        ? locale === 'en'
+                          ? 'Filter active — click to pause (keeps selections)'
+                          : '当前筛选已启用，点击暂停（保留已选条件）'
+                        : locale === 'en'
+                          ? 'Filter paused — click to resume'
+                          : '当前筛选已暂停，点击重新启用'
                     }
                     onClick={toggleFilterEnabled}
                     className={cn(
@@ -804,14 +933,22 @@ export function CollectionsView() {
                         filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
                       )}
                     />
-                    <span>{filterEnabled ? '已启用' : '已暂停'}</span>
+                    <span>
+                      {filterEnabled
+                        ? locale === 'en'
+                          ? 'Active'
+                          : '已启用'
+                        : locale === 'en'
+                          ? 'Paused'
+                          : '已暂停'}
+                    </span>
                   </button>
                   <button
                     type="button"
                     data-testid="collections-filter-reset"
                     onClick={resetConceptFilter}
-                    title="清空全部筛选条件"
-                    aria-label="清空全部筛选条件"
+                    title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                    aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
                     className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
                   >
                     <X className="h-3 w-3" strokeWidth={1.75} />
@@ -821,7 +958,9 @@ export function CollectionsView() {
             </div>
 
             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              显示 {visibleIds.length} / {activeIds.length}
+              {locale === 'en'
+                ? `Showing ${visibleIds.length} / ${activeIds.length}`
+                : `显示 ${visibleIds.length} / ${activeIds.length}`}
             </span>
 
             {FLAG_COLORS.filter((c) => groupFlagCounts[c] > 0).map((color) => {
@@ -835,7 +974,7 @@ export function CollectionsView() {
                   )}
                 >
                   <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  {meta.shortLabel} {groupFlagCounts[color]}
+                  {getFlagShortLabel(color, locale)} {groupFlagCounts[color]}
                 </span>
               );
             })}
@@ -857,7 +996,7 @@ export function CollectionsView() {
               ) : (
                 <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
               )}
-              全部挖空
+              {locale === 'en' ? 'Cloze All' : '全部挖空'}
             </button>
             {clozeEnabled && (
               <>
@@ -866,14 +1005,14 @@ export function CollectionsView() {
                   onClick={triggerRevealAllCloze}
                   className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                 >
-                  全揭晓
+                  {locale === 'en' ? 'Reveal All' : '全揭晓'}
                 </button>
                 <button
                   type="button"
                   onClick={triggerHideAllCloze}
                   className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                 >
-                  全重遮
+                  {locale === 'en' ? 'Hide All' : '全重遮'}
                 </button>
               </>
             )}
@@ -895,19 +1034,27 @@ export function CollectionsView() {
       {activeIds.length === 0 ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
           {isVirtualFlagged ? (
-            <Flag className="mx-auto h-9 w-9 text-sem-warn" />
+            <Flag className="mx-auto h-9 w-9 text-sem-warn" strokeWidth={1.75} />
           ) : (
-            <Bookmark className="mx-auto h-9 w-9 text-primary" />
+            <Bookmark className="mx-auto h-9 w-9 text-primary" strokeWidth={1.75} />
           )}
           <h3 className="text-base font-semibold text-foreground">
             {isVirtualFlagged
-              ? '当前还没有标旗任何知识点'
-              : `「${activeGroupName}」中暂无知识点`}
+              ? locale === 'en'
+                ? 'No Flagged Concepts Yet'
+                : '当前还没有标旗任何知识点'
+              : locale === 'en'
+                ? `No concepts in "${activeGroupName}" yet`
+                : `「${activeGroupName}」中暂无知识点`}
           </h3>
           <p className="mx-auto max-w-md text-xs leading-relaxed text-muted-foreground">
             {isVirtualFlagged
-              ? '在阅读讲义时，点击知识卡右上角的旗标按钮，即可在长讲义大纲中一键跳转，并在此集中复习。'
-              : '在任意知识卡右上角点击书签按钮，即可一键加入「重点收藏」，或点击右侧小箭头归类到自定义收藏夹。'}
+              ? locale === 'en'
+                ? 'While reading lectures, click the flag icon on any concept card to jump quickly from the outline and review flagged concepts here.'
+                : '在阅读讲义时，点击知识卡右上角的旗标按钮，即可在长讲义大纲中一键跳转，并在此集中复习。'
+              : locale === 'en'
+                ? 'Click the bookmark icon on any concept card to add it to Key Bookmarks, or use the dropdown arrow to organize it into custom collections.'
+                : '在任意知识卡右上角点击书签按钮，即可一键加入「重点收藏」，或点击右侧小箭头归类到自定义收藏夹。'}
           </p>
           {activeCourse.modules[0] && (
             <Button
@@ -917,19 +1064,27 @@ export function CollectionsView() {
                 navigate({ view: 'module', moduleId: activeCourse.modules[0].meta.id })
               }
             >
-              <BookOpen className="h-4 w-4" />
-              前往讲义添加知识点
+              <BookOpen className="h-4 w-4" strokeWidth={1.75} />
+              {locale === 'en' ? 'Browse Modules to Add Concepts' : '前往讲义添加知识点'}
             </Button>
           )}
         </div>
       ) : visibleIds.length === 0 ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
-          <h3 className="text-base font-semibold text-foreground">当前组合筛选下无匹配知识点</h3>
+          <h3 className="text-base font-semibold text-foreground">
+            {locale === 'en'
+              ? 'No Concepts Match Current Filters'
+              : '当前组合筛选下无匹配知识点'}
+          </h3>
           <p className="text-xs text-muted-foreground">
-            本分组共有 {activeIds.length} 个知识点，清空筛选条件即可恢复查看完整列表。
+            {locale === 'en'
+              ? `This group has ${activeIds.length} concepts. Clear filters to view the full list.`
+              : `本分组共有 ${activeIds.length} 个知识点，清空筛选条件即可恢复查看完整列表。`}
           </p>
           <Button size="sm" variant="soft" onClick={resetConceptFilter}>
-            清空筛选并显示本组全部 ({activeIds.length})
+            {locale === 'en'
+              ? `Clear Filters & Show All (${activeIds.length})`
+              : `清空筛选并显示本组全部 (${activeIds.length})`}
           </Button>
         </div>
       ) : (
@@ -941,6 +1096,9 @@ export function CollectionsView() {
             const memberColIds = getConceptCollectionIds(cid);
             const itemFlagColor = getConceptFlag(cid);
             const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
+            const activeColDisplayName = activeCollection
+              ? getCollectionDisplayName(activeCollection, locale)
+              : '';
             return (
               <div key={cid} className="space-y-1.5">
                 <div className="no-print flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
@@ -948,8 +1106,8 @@ export function CollectionsView() {
                     <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
                       {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
                     </span>
-                    <span>{rec.moduleTitle.zh}</span>
-                    {itemFlagMeta && (
+                    <span>{pickText(rec.moduleTitle)}</span>
+                    {itemFlagColor && itemFlagMeta && (
                       <span
                         className={cn(
                           'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
@@ -957,7 +1115,7 @@ export function CollectionsView() {
                         )}
                       >
                         <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                        {itemFlagMeta.label}
+                        {getFlagLabel(itemFlagColor, locale)}
                       </span>
                     )}
                     <button
@@ -971,8 +1129,8 @@ export function CollectionsView() {
                       }
                       className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline cursor-pointer"
                     >
-                      前往本章定位
-                      <ArrowUpRight className="h-3 w-3" />
+                      {locale === 'en' ? 'Jump to Module' : '前往本章定位'}
+                      <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </div>
 
@@ -995,7 +1153,7 @@ export function CollectionsView() {
                                 ACCENT_DOT_MAP[col.accent ?? 'primary'],
                               )}
                             />
-                            {col.name}
+                            {getCollectionDisplayName(col, locale)}
                           </button>
                         );
                       })}
@@ -1005,10 +1163,14 @@ export function CollectionsView() {
                         type="button"
                         onClick={() => void toggleConceptInCollection(cid, activeCollection.id)}
                         className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
-                        title={`从「${activeCollection.name}」移出此知识点`}
+                        title={
+                          locale === 'en'
+                            ? `Remove from "${activeColDisplayName}"`
+                            : `从「${activeColDisplayName}」移出此知识点`
+                        }
                       >
-                        <X className="h-3 w-3" />
-                        移出本组
+                        <X className="h-3 w-3" strokeWidth={1.75} />
+                        {locale === 'en' ? 'Remove' : '移出本组'}
                       </button>
                     )}
 
@@ -1018,8 +1180,8 @@ export function CollectionsView() {
                         onClick={() => void setConceptFlag(cid, null)}
                         className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
                       >
-                        <FlagOff className="h-3 w-3" />
-                        取消标旗
+                        <FlagOff className="h-3 w-3" strokeWidth={1.75} />
+                        {locale === 'en' ? 'Clear Flag' : '取消标旗'}
                       </button>
                     )}
                   </div>
