@@ -50,35 +50,93 @@ export interface HistoryWindowResult {
   historyMessages: AiChatMessage[];
   deliveredConceptIds: string[];
   usedChars: number;
+  firstKeptMessageId: string | null;
+  droppedTurnCount: number;
+  activeCompactionAnchorId: string | null;
+  compactionChars: number;
+  historyTurnsKept: number;
+  historyTurnsTotalSinceBoundary: number;
 }
+
+const COMPACTION_REHYDRATION_ACK =
+  '已承接上方压缩水合上下文，我将基于你的学习目标与未解要点继续讲解。';
 
 /**
  * Slices recent valid conversation turns within the depth-specific history budget,
- * runs `sanitizeMessageHistory` (for Anthropic/Gemini 400 prevention), and returns
- * the Window-Scoped Concept Delivery Ledger (`deliveredConceptIds`) for all concepts
- * already delivered inside the active history window.
+ * respects both `context_divider` and `compaction_anchor` boundaries (injecting stable
+ * KV-cache-friendly rehydrated compaction prefixes), runs `sanitizeMessageHistory`, and
+ * returns the Window-Scoped Concept Delivery Ledger (`deliveredConceptIds`) including
+ * all concept pointers carried by the active compaction anchor.
  */
 export function buildHistoryWindow(
   messages: readonly AiMessageRecord[],
   contextDepth: AiContextDepth = 'standard',
 ): HistoryWindowResult {
   const budget = HISTORY_CHAR_BUDGETS[contextDepth] ?? HISTORY_CHAR_BUDGETS.standard;
-  // Respect explicit "Clear Context" dividers: only messages after the latest divider enter LLM context
-  let lastDividerIdx = -1;
+  // Scan backward to find the latest context boundary (`context_divider` or `compaction_anchor`)
+  let lastBoundaryIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.kind === 'context_divider') {
-      lastDividerIdx = i;
+    const kind = messages[i]?.kind;
+    if (kind === 'context_divider' || kind === 'compaction_anchor') {
+      lastBoundaryIdx = i;
       break;
     }
   }
-  const afterDivider = lastDividerIdx >= 0 ? messages.slice(lastDividerIdx + 1) : messages;
-  const valid = afterDivider.filter(
-    (m) => m.kind !== 'context_divider' && !m.error && !m.errorInfo && m.content.trim().length > 0,
+
+  const boundaryMsg = lastBoundaryIdx >= 0 ? messages[lastBoundaryIdx] : null;
+  const activeAnchor =
+    boundaryMsg?.kind === 'compaction_anchor' &&
+    boundaryMsg.compaction?.rehydratedPromptText?.trim()
+      ? boundaryMsg
+      : null;
+
+  const afterBoundary = lastBoundaryIdx >= 0 ? messages.slice(lastBoundaryIdx + 1) : messages;
+  const valid = afterBoundary.filter(
+    (m) =>
+      m.kind !== 'context_divider' &&
+      m.kind !== 'compaction_anchor' &&
+      !m.error &&
+      !m.errorInfo &&
+      m.content.trim().length > 0,
   );
-  if (valid.length === 0) {
-    return { historyMessages: [], deliveredConceptIds: [], usedChars: 0 };
+
+  const historyTurnsTotalSinceBoundary = valid.filter((m) => m.role === 'user').length;
+  const deliveredSet = new Set<string>();
+  const compactionPrefix: AiChatMessage[] = [];
+  let compactionChars = 0;
+
+  if (activeAnchor?.compaction) {
+    const rehydrated = activeAnchor.compaction.rehydratedPromptText.trim();
+    compactionPrefix.push(
+      { role: 'user', content: rehydrated },
+      { role: 'assistant', content: COMPACTION_REHYDRATION_ACK },
+    );
+    compactionChars = rehydrated.length + COMPACTION_REHYDRATION_ACK.length;
+    for (const ptr of activeAnchor.compaction.conceptPointers ?? []) {
+      if (ptr.conceptId) deliveredSet.add(ptr.conceptId);
+    }
   }
 
+  if (valid.length === 0) {
+    const historyMessages =
+      compactionPrefix.length > 0 ? sanitizeMessageHistory(compactionPrefix) : [];
+    const usedChars = historyMessages.reduce((sum, m) => sum + m.content.length, 0);
+    return {
+      historyMessages,
+      deliveredConceptIds: Array.from(deliveredSet),
+      usedChars,
+      firstKeptMessageId: null,
+      droppedTurnCount: 0,
+      activeCompactionAnchorId: activeAnchor?.id ?? null,
+      compactionChars,
+      historyTurnsKept: 0,
+      historyTurnsTotalSinceBoundary: 0,
+    };
+  }
+
+  const verbatimBudget = activeAnchor
+    ? Math.max(1200, budget - compactionChars)
+    : budget;
   const pickedReverse: AiMessageRecord[] = [];
   let charSum = 0;
 
@@ -89,12 +147,12 @@ export function buildHistoryWindow(
         ? formatUserMessageForModel(msg.content.trim(), msg.quotedExcerpts)
         : msg.content.trim();
     const len = formattedContent.length;
-    if (pickedReverse.length >= 2 && charSum + len > budget) {
+    if (pickedReverse.length >= 2 && charSum + len > verbatimBudget) {
       break;
     }
     pickedReverse.push(msg);
     charSum += len;
-    if (charSum >= budget && pickedReverse.length >= 2) {
+    if (charSum >= verbatimBudget && pickedReverse.length >= 2) {
       break;
     }
   }
@@ -108,16 +166,18 @@ export function buildHistoryWindow(
   }
   const activeWindowRecords = windowRecords.slice(firstUserIdx);
 
-  const rawChat: AiChatMessage[] = activeWindowRecords.map((m) => ({
-    role: m.role,
-    content:
-      m.role === 'user'
-        ? formatUserMessageForModel(m.content.trim(), m.quotedExcerpts)
-        : m.content.trim(),
-  }));
+  const rawChat: AiChatMessage[] = [
+    ...compactionPrefix,
+    ...activeWindowRecords.map((m) => ({
+      role: m.role,
+      content:
+        m.role === 'user'
+          ? formatUserMessageForModel(m.content.trim(), m.quotedExcerpts)
+          : m.content.trim(),
+    })),
+  ];
   const historyMessages = sanitizeMessageHistory(rawChat);
 
-  const deliveredSet = new Set<string>();
   for (const rec of activeWindowRecords) {
     for (const c of rec.citedConcepts ?? []) {
       if (c.conceptId) deliveredSet.add(c.conceptId);
@@ -125,10 +185,19 @@ export function buildHistoryWindow(
   }
 
   const usedChars = historyMessages.reduce((sum, m) => sum + m.content.length, 0);
+  const historyTurnsKept = activeWindowRecords.filter((m) => m.role === 'user').length;
+  const droppedTurnCount = Math.max(0, historyTurnsTotalSinceBoundary - historyTurnsKept);
+
   return {
     historyMessages,
     deliveredConceptIds: Array.from(deliveredSet),
     usedChars,
+    firstKeptMessageId: activeWindowRecords[0]?.id ?? null,
+    droppedTurnCount,
+    activeCompactionAnchorId: activeAnchor?.id ?? null,
+    compactionChars,
+    historyTurnsKept,
+    historyTurnsTotalSinceBoundary,
   };
 }
 

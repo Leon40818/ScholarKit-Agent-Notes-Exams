@@ -16,6 +16,16 @@ export interface ConceptAnnotationRecord {
   createdAt: string;
 }
 
+export type ConceptWeaknessSource = 'ai_misconception' | 'ai_repeat_ask' | 'wrong_item' | 'manual';
+
+export interface ConceptWeaknessSignal {
+  id: string;
+  source: ConceptWeaknessSource;
+  reason: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
 export interface ConceptProgressRecord {
   key: string; // `${courseId}:${conceptId}`
   courseId: string;
@@ -25,6 +35,9 @@ export interface ConceptProgressRecord {
   flagColor?: FlagColor | null;
   flagged?: boolean;
   annotations?: ConceptAnnotationRecord[];
+  aiAskCount?: number;
+  lastAiAskedAt?: string;
+  weaknessSignals?: ConceptWeaknessSignal[];
   updatedAt: string;
 }
 
@@ -56,7 +69,58 @@ export interface StoredFsrsCard {
   reps: number;
   lapses: number;
   cardJson: string; // serialized ts-fsrs Card
+  priorityBoost?: 0 | 1 | 2 | 3;
+  boostReason?: string;
+  boostUpdatedAt?: string;
+  consecutivePassCount?: number;
   updatedAt: string;
+}
+
+export type FsrsRatingKey = 'again' | 'hard' | 'good' | 'easy';
+
+export interface FsrsReviewLogRecord {
+  id: string; // `${courseId}:${cardId}:${reviewedAt}`
+  courseId: string;
+  cardId: string;
+  conceptId: string;
+  moduleId?: string;
+  rating: FsrsRatingKey;
+  stateBefore: number; // 0..3 (ts-fsrs State)
+  stabilityAfter: number; // days
+  difficultyAfter: number; // 1..10
+  elapsedDays: number;
+  scheduledDays: number;
+  durationMs: number; // clamped [0, 120_000]
+  reviewedAt: number; // epoch ms
+}
+
+export interface DailyStudyStatRecord {
+  key: string; // `${courseId}:${YYYY-MM-DD}`
+  courseId: string;
+  date: string; // local YYYY-MM-DD
+  fsrsReviewed: number;
+  fsrsPassed: number; // hard + good + easy
+  fsrsAgain: number;
+  examQuestions: number;
+  examCorrect: number;
+  aiTurns: number;
+  annotationsAdded: number;
+  conceptsAssessed: number;
+  activeDurationSec: number;
+  updatedAt: string;
+}
+
+export type StudyReportPresetId = 'exam_sprint' | 'weekly_review' | 'fsrs_tuning';
+
+export interface StudyReportRecord {
+  id: string;
+  courseId: string;
+  presetId: StudyReportPresetId;
+  title: string;
+  diagnosticsSnapshotJson: string;
+  markdownContent: string;
+  modelName?: string;
+  createdAt: number;
 }
 
 export interface QuestionResponse {
@@ -140,7 +204,34 @@ export interface AiMessageCitedConcept {
   moduleId: string;
 }
 
-export type AiMessageKind = 'message' | 'context_divider';
+export type AiMessageKind = 'message' | 'context_divider' | 'compaction_anchor';
+
+export interface AiCompactionPhaseAnchor {
+  cpId: string;
+  summary: string;
+  conceptIds: string[];
+}
+
+export interface AiCompactionConceptPointer {
+  conceptId: string;
+  titleZh: string;
+  masteryLabel: string;
+  oneLineAnchor: string;
+}
+
+export interface AiCompactionPayload {
+  checkpointId: string;
+  mode: 'llm_summary' | 'local_degraded';
+  compactedTurnCount: number;
+  savedCharsEstimate: number;
+  initialGoal: string;
+  phaseAnchors: AiCompactionPhaseAnchor[]; // max 4, compact <= 300B each
+  resolvedTakeaways: string[];
+  unresolvedBlockers: string[];
+  conceptPointers: AiCompactionConceptPointer[];
+  rehydratedPromptText: string;
+  createdAt: number;
+}
 
 export interface AiMessageTelemetry {
   ttftMs?: number | null;
@@ -151,6 +242,11 @@ export interface AiMessageTelemetry {
   tokensPerSec?: number | null;
   promptTokens?: number;
   completionTokens?: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  usageSource?: 'actual' | 'estimated';
+  streamingTps?: number | null;
+  e2eTps?: number | null;
   usedFallback?: boolean;
   usedKeyLabel?: string;
 }
@@ -176,6 +272,7 @@ export interface AiMessageRecord {
   role: 'user' | 'assistant';
   content: string;
   kind?: AiMessageKind;
+  compaction?: AiCompactionPayload;
   modelName?: string;
   providerLabel?: string;
   telemetry?: AiMessageTelemetry;
@@ -247,6 +344,7 @@ export type ProgressSectionKey =
   | 'wrong_exams'
   | 'fsrs'
   | 'ai_memories_presets'
+  | 'analytics_logs'
   | 'ai_threads';
 
 export const ALL_PROGRESS_SECTIONS: readonly ProgressSectionKey[] = [
@@ -255,6 +353,7 @@ export const ALL_PROGRESS_SECTIONS: readonly ProgressSectionKey[] = [
   'wrong_exams',
   'fsrs',
   'ai_memories_presets',
+  'analytics_logs',
   'ai_threads',
 ] as const;
 
@@ -264,6 +363,7 @@ export const TIER1_PROGRESS_SECTIONS: readonly ProgressSectionKey[] = [
   'wrong_exams',
   'fsrs',
   'ai_memories_presets',
+  'analytics_logs',
 ] as const;
 
 const VALID_SECTION_SET = new Set<string>(ALL_PROGRESS_SECTIONS);
@@ -298,6 +398,9 @@ export interface ProgressSnapshot {
   collections?: ConceptCollectionRecord[];
   aiMemories?: AiMemoryRecord[];
   userSettings?: UserSettingRecord[];
+  fsrsReviewLogs?: FsrsReviewLogRecord[];
+  dailyStudyStats?: DailyStudyStatRecord[];
+  studyReports?: StudyReportRecord[];
   aiThreads?: AiThreadRecord[];
 }
 
@@ -319,6 +422,9 @@ class ScholarKitDB extends Dexie {
   aiThreads!: Table<AiThreadRecord, string>;
   aiMemories!: Table<AiMemoryRecord, string>;
   userSettings!: Table<UserSettingRecord, string>;
+  fsrsReviewLogs!: Table<FsrsReviewLogRecord, string>;
+  dailyStudyStats!: Table<DailyStudyStatRecord, string>;
+  studyReports!: Table<StudyReportRecord, string>;
 
   constructor() {
     super('ScholarKitLocalDB');
@@ -370,6 +476,22 @@ class ScholarKitDB extends Dexie {
             rec.status = normalizeMasteryStatus(rec.status);
           });
       });
+    // Version 5: additive analytics tables (fsrsReviewLogs, dailyStudyStats, studyReports)
+    this.version(5).stores({
+      conceptProgress: 'key, courseId, conceptId, status',
+      fsrsCards: 'id, courseId, cardType, conceptId, dueAt',
+      examAttempts: 'id, examId, courseId, startedAt',
+      wrongItems: 'id, courseId, examId',
+      examDrafts: 'id, courseId, examId, updatedAt',
+      readingPositions: 'key, courseId, moduleId, updatedAt',
+      collections: 'id, courseId, updatedAt',
+      aiThreads: 'id, courseId, [courseId+updatedAt], updatedAt, anchorConceptId',
+      aiMemories: 'id, courseId, kind, updatedAt',
+      userSettings: 'key, scope, kind, updatedAt',
+      fsrsReviewLogs: 'id, [courseId+reviewedAt], [courseId+conceptId], cardId',
+      dailyStudyStats: 'key, courseId, date',
+      studyReports: 'id, [courseId+createdAt]',
+    });
   }
 }
 
@@ -514,6 +636,103 @@ export function mergeConceptAnnotations(
   return Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+const VALID_WEAKNESS_SOURCES = new Set<ConceptWeaknessSource>([
+  'ai_misconception',
+  'ai_repeat_ask',
+  'wrong_item',
+  'manual',
+]);
+
+const VALID_FSRS_RATINGS = new Set<FsrsRatingKey>(['again', 'hard', 'good', 'easy']);
+const VALID_REPORT_PRESETS = new Set<StudyReportPresetId>([
+  'exam_sprint',
+  'weekly_review',
+  'fsrs_tuning',
+]);
+
+export function normalizeConceptWeaknessSignal(
+  raw: unknown,
+): ConceptWeaknessSignal | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const source =
+    typeof obj.source === 'string' && VALID_WEAKNESS_SOURCES.has(obj.source as ConceptWeaknessSource)
+      ? (obj.source as ConceptWeaknessSource)
+      : null;
+  const reason = typeof obj.reason === 'string' ? obj.reason.trim() : '';
+  if (!id || !source || !reason) return null;
+
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt.trim()
+      ? obj.createdAt.trim()
+      : new Date().toISOString();
+  const resolvedAt =
+    typeof obj.resolvedAt === 'string' && obj.resolvedAt.trim()
+      ? obj.resolvedAt.trim()
+      : undefined;
+
+  return {
+    id: id.slice(0, 120),
+    source,
+    reason: reason.slice(0, 300),
+    createdAt,
+    ...(resolvedAt !== undefined ? { resolvedAt } : {}),
+  };
+}
+
+export function normalizeConceptWeaknessSignals(
+  raw: unknown,
+): ConceptWeaknessSignal[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const byId = new Map<string, ConceptWeaknessSignal>();
+  for (const item of raw) {
+    const normalized = normalizeConceptWeaknessSignal(item);
+    if (normalized) byId.set(normalized.id, normalized);
+  }
+  if (byId.size === 0) return undefined;
+  return Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+function weaknessSignalsEqual(
+  a: ConceptWeaknessSignal[] | undefined,
+  b: ConceptWeaknessSignal[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.source !== y.source ||
+      x.reason !== y.reason ||
+      x.createdAt !== y.createdAt ||
+      x.resolvedAt !== y.resolvedAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function mergeConceptWeaknessSignals(
+  localSignals?: readonly ConceptWeaknessSignal[],
+  incomingSignals?: readonly ConceptWeaknessSignal[],
+): ConceptWeaknessSignal[] | undefined {
+  const byId = new Map<string, ConceptWeaknessSignal>();
+  for (const item of localSignals ?? []) {
+    const norm = normalizeConceptWeaknessSignal(item);
+    if (norm) byId.set(norm.id, norm);
+  }
+  for (const item of incomingSignals ?? []) {
+    const norm = normalizeConceptWeaknessSignal(item);
+    if (norm) byId.set(norm.id, norm);
+  }
+  if (byId.size === 0) return undefined;
+  return Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
 export function normalizeConceptProgressRecord(
   rec: ConceptProgressRecord,
 ): ConceptProgressRecord {
@@ -523,13 +742,28 @@ export function normalizeConceptProgressRecord(
   const note = typeof rec.note === 'string' ? rec.note : '';
   const annotations =
     rec.annotations !== undefined ? normalizeConceptAnnotations(rec.annotations) : undefined;
+  const aiAskCount =
+    typeof rec.aiAskCount === 'number' && Number.isFinite(rec.aiAskCount) && rec.aiAskCount > 0
+      ? Math.floor(rec.aiAskCount)
+      : undefined;
+  const lastAiAskedAt =
+    typeof rec.lastAiAskedAt === 'string' && rec.lastAiAskedAt.trim().length > 0
+      ? rec.lastAiAskedAt.trim()
+      : undefined;
+  const weaknessSignals =
+    rec.weaknessSignals !== undefined
+      ? normalizeConceptWeaknessSignals(rec.weaknessSignals)
+      : undefined;
 
   if (
     status === rec.status &&
     flagColor === rec.flagColor &&
     flagged === rec.flagged &&
     note === rec.note &&
-    annotationsEqual(annotations, rec.annotations)
+    annotationsEqual(annotations, rec.annotations) &&
+    aiAskCount === rec.aiAskCount &&
+    lastAiAskedAt === rec.lastAiAskedAt &&
+    weaknessSignalsEqual(weaknessSignals, rec.weaknessSignals)
   ) {
     return rec;
   }
@@ -544,6 +778,21 @@ export function normalizeConceptProgressRecord(
     next.annotations = annotations;
   } else {
     delete next.annotations;
+  }
+  if (aiAskCount !== undefined) {
+    next.aiAskCount = aiAskCount;
+  } else {
+    delete next.aiAskCount;
+  }
+  if (lastAiAskedAt !== undefined) {
+    next.lastAiAskedAt = lastAiAskedAt;
+  } else {
+    delete next.lastAiAskedAt;
+  }
+  if (weaknessSignals && weaknessSignals.length > 0) {
+    next.weaknessSignals = weaknessSignals;
+  } else {
+    delete next.weaknessSignals;
   }
   return next;
 }
@@ -573,6 +822,242 @@ function normalizeCollectionRecord(rec: ConceptCollectionRecord): ConceptCollect
 
 const MAX_QUOTED_EXCERPTS_PER_MESSAGE = 6;
 const MAX_QUOTED_EXCERPT_CHARS = 1800;
+
+export function normalizeAiCompactionPayload(raw: unknown): AiCompactionPayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const checkpointId = typeof obj.checkpointId === 'string' ? obj.checkpointId.trim() : '';
+  const rehydratedPromptText =
+    typeof obj.rehydratedPromptText === 'string' ? obj.rehydratedPromptText.trim() : '';
+  if (!checkpointId || !rehydratedPromptText) return null;
+
+  const mode: AiCompactionPayload['mode'] =
+    obj.mode === 'llm_summary' ? 'llm_summary' : 'local_degraded';
+  const compactedTurnCount =
+    typeof obj.compactedTurnCount === 'number' &&
+    Number.isFinite(obj.compactedTurnCount) &&
+    obj.compactedTurnCount >= 0
+      ? Math.floor(obj.compactedTurnCount)
+      : 0;
+  const savedCharsEstimate =
+    typeof obj.savedCharsEstimate === 'number' &&
+    Number.isFinite(obj.savedCharsEstimate) &&
+    obj.savedCharsEstimate >= 0
+      ? Math.floor(obj.savedCharsEstimate)
+      : 0;
+  const initialGoal =
+    typeof obj.initialGoal === 'string' ? obj.initialGoal.trim().slice(0, 400) : '';
+
+  const phaseAnchors: AiCompactionPhaseAnchor[] = [];
+  if (Array.isArray(obj.phaseAnchors)) {
+    for (const item of obj.phaseAnchors) {
+      if (!item || typeof item !== 'object') continue;
+      const a = item as Record<string, unknown>;
+      const cpId = typeof a.cpId === 'string' ? a.cpId.trim().slice(0, 40) : '';
+      const summary = typeof a.summary === 'string' ? a.summary.trim().slice(0, 260) : '';
+      if (!cpId || !summary) continue;
+      const conceptIds = Array.isArray(a.conceptIds)
+        ? Array.from(
+            new Set(
+              a.conceptIds
+                .filter((cid): cid is string => typeof cid === 'string' && cid.trim().length > 0)
+                .map((cid) => cid.trim()),
+            ),
+          )
+        : [];
+      phaseAnchors.push({ cpId, summary, conceptIds });
+    }
+  }
+
+  const resolvedTakeaways = Array.isArray(obj.resolvedTakeaways)
+    ? obj.resolvedTakeaways
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => s.trim().slice(0, 300))
+        .slice(0, 10)
+    : [];
+
+  const unresolvedBlockers = Array.isArray(obj.unresolvedBlockers)
+    ? obj.unresolvedBlockers
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => s.trim().slice(0, 300))
+        .slice(0, 10)
+    : [];
+
+  const conceptPointers: AiCompactionConceptPointer[] = [];
+  if (Array.isArray(obj.conceptPointers)) {
+    const seen = new Set<string>();
+    for (const item of obj.conceptPointers) {
+      if (!item || typeof item !== 'object') continue;
+      const p = item as Record<string, unknown>;
+      const conceptId = typeof p.conceptId === 'string' ? p.conceptId.trim() : '';
+      const titleZh = typeof p.titleZh === 'string' ? p.titleZh.trim() : '';
+      const masteryLabel = typeof p.masteryLabel === 'string' ? p.masteryLabel.trim() : '';
+      const oneLineAnchor = typeof p.oneLineAnchor === 'string' ? p.oneLineAnchor.trim() : '';
+      if (!conceptId || seen.has(conceptId)) continue;
+      seen.add(conceptId);
+      conceptPointers.push({
+        conceptId: conceptId.slice(0, 120),
+        titleZh: (titleZh || conceptId).slice(0, 120),
+        masteryLabel: (masteryLabel || '未评估').slice(0, 40),
+        oneLineAnchor: oneLineAnchor.slice(0, 200),
+      });
+    }
+  }
+
+  const createdAt =
+    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt)
+      ? obj.createdAt
+      : Date.now();
+
+  return {
+    checkpointId: checkpointId.slice(0, 80),
+    mode,
+    compactedTurnCount,
+    savedCharsEstimate,
+    initialGoal,
+    phaseAnchors: phaseAnchors.slice(-4),
+    resolvedTakeaways,
+    unresolvedBlockers,
+    conceptPointers,
+    rehydratedPromptText: rehydratedPromptText.slice(0, 6000),
+    createdAt,
+  };
+}
+
+export function normalizeFsrsReviewLogRecord(raw: unknown): FsrsReviewLogRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const courseId = typeof obj.courseId === 'string' ? obj.courseId.trim() : '';
+  const cardId = typeof obj.cardId === 'string' ? obj.cardId.trim() : '';
+  const conceptId = typeof obj.conceptId === 'string' ? obj.conceptId.trim() : '';
+  const rating =
+    typeof obj.rating === 'string' && VALID_FSRS_RATINGS.has(obj.rating as FsrsRatingKey)
+      ? (obj.rating as FsrsRatingKey)
+      : null;
+  if (!id || !courseId || !cardId || !rating) return null;
+
+  const reviewedAt =
+    typeof obj.reviewedAt === 'number' && Number.isFinite(obj.reviewedAt)
+      ? Math.round(obj.reviewedAt)
+      : Date.now();
+  const stateBefore =
+    typeof obj.stateBefore === 'number' && Number.isFinite(obj.stateBefore)
+      ? Math.min(3, Math.max(0, Math.round(obj.stateBefore)))
+      : 0;
+  const stabilityAfter =
+    typeof obj.stabilityAfter === 'number' && Number.isFinite(obj.stabilityAfter)
+      ? Math.max(0, obj.stabilityAfter)
+      : 0;
+  const difficultyAfter =
+    typeof obj.difficultyAfter === 'number' && Number.isFinite(obj.difficultyAfter)
+      ? Math.min(10, Math.max(0, obj.difficultyAfter))
+      : 0;
+  const elapsedDays =
+    typeof obj.elapsedDays === 'number' && Number.isFinite(obj.elapsedDays)
+      ? Math.max(0, obj.elapsedDays)
+      : 0;
+  const scheduledDays =
+    typeof obj.scheduledDays === 'number' && Number.isFinite(obj.scheduledDays)
+      ? Math.max(0, obj.scheduledDays)
+      : 0;
+  const durationMs =
+    typeof obj.durationMs === 'number' && Number.isFinite(obj.durationMs)
+      ? Math.min(120_000, Math.max(0, Math.round(obj.durationMs)))
+      : 0;
+  const moduleId =
+    typeof obj.moduleId === 'string' && obj.moduleId.trim().length > 0
+      ? obj.moduleId.trim()
+      : undefined;
+
+  return {
+    id,
+    courseId,
+    cardId,
+    conceptId,
+    ...(moduleId !== undefined ? { moduleId } : {}),
+    rating,
+    stateBefore,
+    stabilityAfter,
+    difficultyAfter,
+    elapsedDays,
+    scheduledDays,
+    durationMs,
+    reviewedAt,
+  };
+}
+
+export function normalizeDailyStudyStatRecord(raw: unknown): DailyStudyStatRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const courseId = typeof obj.courseId === 'string' ? obj.courseId.trim() : '';
+  const date = typeof obj.date === 'string' ? obj.date.trim() : '';
+  const key =
+    typeof obj.key === 'string' && obj.key.trim()
+      ? obj.key.trim()
+      : courseId && date
+        ? `${courseId}:${date}`
+        : '';
+  if (!key || !courseId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+
+  const nonNegInt = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+
+  return {
+    key,
+    courseId,
+    date,
+    fsrsReviewed: nonNegInt(obj.fsrsReviewed),
+    fsrsPassed: nonNegInt(obj.fsrsPassed),
+    fsrsAgain: nonNegInt(obj.fsrsAgain),
+    examQuestions: nonNegInt(obj.examQuestions),
+    examCorrect: nonNegInt(obj.examCorrect),
+    aiTurns: nonNegInt(obj.aiTurns),
+    annotationsAdded: nonNegInt(obj.annotationsAdded),
+    conceptsAssessed: nonNegInt(obj.conceptsAssessed),
+    activeDurationSec: nonNegInt(obj.activeDurationSec),
+    updatedAt:
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt.trim()
+        : new Date().toISOString(),
+  };
+}
+
+export function normalizeStudyReportRecord(raw: unknown): StudyReportRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const courseId = typeof obj.courseId === 'string' ? obj.courseId.trim() : '';
+  const presetId: StudyReportPresetId =
+    typeof obj.presetId === 'string' && VALID_REPORT_PRESETS.has(obj.presetId as StudyReportPresetId)
+      ? (obj.presetId as StudyReportPresetId)
+      : 'weekly_review';
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const markdownContent = typeof obj.markdownContent === 'string' ? obj.markdownContent : '';
+  if (!id || !courseId || !title || !markdownContent.trim()) return null;
+
+  const diagnosticsSnapshotJson =
+    typeof obj.diagnosticsSnapshotJson === 'string' ? obj.diagnosticsSnapshotJson : '{}';
+  const modelName =
+    typeof obj.modelName === 'string' && obj.modelName.trim()
+      ? obj.modelName.trim().slice(0, 120)
+      : undefined;
+  const createdAt =
+    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt)
+      ? Math.round(obj.createdAt)
+      : Date.now();
+
+  return {
+    id: id.slice(0, 120),
+    courseId,
+    presetId,
+    title: title.slice(0, 160),
+    diagnosticsSnapshotJson,
+    markdownContent,
+    ...(modelName !== undefined ? { modelName } : {}),
+    createdAt,
+  };
+}
 
 export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -691,8 +1176,18 @@ export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   if (typeof obj.error === 'string' && obj.error.trim()) {
     msg.error = obj.error.trim();
   }
-  if (obj.kind === 'context_divider' || obj.kind === 'message') {
+  if (
+    obj.kind === 'context_divider' ||
+    obj.kind === 'compaction_anchor' ||
+    obj.kind === 'message'
+  ) {
     msg.kind = obj.kind;
+  }
+  if (obj.compaction !== undefined) {
+    const normalizedCompaction = normalizeAiCompactionPayload(obj.compaction);
+    if (normalizedCompaction) {
+      msg.compaction = normalizedCompaction;
+    }
   }
   if (typeof obj.modelName === 'string' && obj.modelName.trim()) {
     msg.modelName = obj.modelName.trim().slice(0, 120);
@@ -735,6 +1230,35 @@ export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
     }
     if (typeof rawTel.completionTokens === 'number' && Number.isFinite(rawTel.completionTokens)) {
       tel.completionTokens = rawTel.completionTokens;
+    }
+    if (
+      typeof rawTel.cachedInputTokens === 'number' &&
+      Number.isFinite(rawTel.cachedInputTokens) &&
+      rawTel.cachedInputTokens >= 0
+    ) {
+      tel.cachedInputTokens = rawTel.cachedInputTokens;
+    }
+    if (
+      typeof rawTel.cacheWriteTokens === 'number' &&
+      Number.isFinite(rawTel.cacheWriteTokens) &&
+      rawTel.cacheWriteTokens >= 0
+    ) {
+      tel.cacheWriteTokens = rawTel.cacheWriteTokens;
+    }
+    if (rawTel.usageSource === 'actual' || rawTel.usageSource === 'estimated') {
+      tel.usageSource = rawTel.usageSource;
+    }
+    if (
+      rawTel.streamingTps === null ||
+      (typeof rawTel.streamingTps === 'number' && Number.isFinite(rawTel.streamingTps))
+    ) {
+      tel.streamingTps = rawTel.streamingTps;
+    }
+    if (
+      rawTel.e2eTps === null ||
+      (typeof rawTel.e2eTps === 'number' && Number.isFinite(rawTel.e2eTps))
+    ) {
+      tel.e2eTps = rawTel.e2eTps;
     }
     if (typeof rawTel.usedFallback === 'boolean') {
       tel.usedFallback = rawTel.usedFallback;
@@ -789,7 +1313,11 @@ export function compactAiThreadReasoning(
   let keptAssistantTurns = 0;
   const keepReasoningIdx = new Set<number>();
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'assistant' && messages[i].kind !== 'context_divider') {
+    if (
+      messages[i].role === 'assistant' &&
+      messages[i].kind !== 'context_divider' &&
+      messages[i].kind !== 'compaction_anchor'
+    ) {
       if (keptAssistantTurns < maxFullTurns) {
         keepReasoningIdx.add(i);
       }
@@ -1161,12 +1689,16 @@ function applyLoadFilters(
   const userSettings = (snapshot.userSettings ?? []).filter((s) =>
     courseId ? s.scope === courseId || s.scope === 'global' : true,
   );
+  let fsrsReviewLogs = filterByCourse(snapshot.fsrsReviewLogs ?? []);
+  const dailyStudyStats = filterByCourse(snapshot.dailyStudyStats ?? []);
+  const studyReports = filterByCourse(snapshot.studyReports ?? []);
 
   let aiThreads = includeThreads ? filterByCourse(snapshot.aiThreads ?? []) : undefined;
 
   if (conceptSet) {
     conceptProgress = conceptProgress.filter((rec) => conceptSet.has(rec.conceptId));
     fsrsCards = fsrsCards.filter((card) => conceptSet.has(card.conceptId));
+    fsrsReviewLogs = fsrsReviewLogs.filter((log) => conceptSet.has(log.conceptId));
     wrongItems = wrongItems.filter((item) =>
       item.conceptIds.some((cid) => conceptSet.has(cid)),
     );
@@ -1230,6 +1762,9 @@ function applyLoadFilters(
     collections,
     aiMemories,
     userSettings,
+    fsrsReviewLogs,
+    dailyStudyStats,
+    studyReports,
     ...(aiThreads !== undefined ? { aiThreads } : {}),
   };
 
@@ -1255,6 +1790,9 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
       idbCollections,
       rawMemories,
       rawSettings,
+      rawReviewLogs,
+      rawDailyStats,
+      rawStudyReports,
       rawThreads,
     ] = await Promise.all([
       db.conceptProgress.toArray(),
@@ -1266,6 +1804,9 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
       db.collections.toArray().catch(() => [] as ConceptCollectionRecord[]),
       db.aiMemories.toArray().catch(() => [] as AiMemoryRecord[]),
       db.userSettings.toArray().catch(() => [] as UserSettingRecord[]),
+      db.fsrsReviewLogs.toArray().catch(() => [] as FsrsReviewLogRecord[]),
+      db.dailyStudyStats.toArray().catch(() => [] as DailyStudyStatRecord[]),
+      db.studyReports.toArray().catch(() => [] as StudyReportRecord[]),
       wantThreads
         ? db.aiThreads.toArray().catch(() => [] as AiThreadRecord[])
         : Promise.resolve(undefined),
@@ -1296,6 +1837,15 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
     const userSettings = rawSettings
       .map((s) => normalizeUserSettingRecord(s))
       .filter((s): s is UserSettingRecord => s !== null);
+    const fsrsReviewLogs = rawReviewLogs
+      .map((r) => normalizeFsrsReviewLogRecord(r))
+      .filter((r): r is FsrsReviewLogRecord => r !== null);
+    const dailyStudyStats = rawDailyStats
+      .map((d) => normalizeDailyStudyStatRecord(d))
+      .filter((d): d is DailyStudyStatRecord => d !== null);
+    const studyReports = rawStudyReports
+      .map((r) => normalizeStudyReportRecord(r))
+      .filter((r): r is StudyReportRecord => r !== null);
     const aiThreads =
       rawThreads !== undefined
         ? rawThreads
@@ -1315,6 +1865,9 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
       collections,
       aiMemories,
       userSettings,
+      fsrsReviewLogs,
+      dailyStudyStats,
+      studyReports,
       ...(aiThreads !== undefined ? { aiThreads } : {}),
     };
 
@@ -1352,6 +1905,15 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
         userSettings: (parsed.userSettings ?? [])
           .map((s) => normalizeUserSettingRecord(s))
           .filter((s): s is UserSettingRecord => s !== null),
+        fsrsReviewLogs: (parsed.fsrsReviewLogs ?? [])
+          .map((r) => normalizeFsrsReviewLogRecord(r))
+          .filter((r): r is FsrsReviewLogRecord => r !== null),
+        dailyStudyStats: (parsed.dailyStudyStats ?? [])
+          .map((d) => normalizeDailyStudyStatRecord(d))
+          .filter((d): d is DailyStudyStatRecord => d !== null),
+        studyReports: (parsed.studyReports ?? [])
+          .map((r) => normalizeStudyReportRecord(r))
+          .filter((r): r is StudyReportRecord => r !== null),
         ...(memoryThreads !== undefined ? { aiThreads: memoryThreads } : {}),
       };
       return applyLoadFilters(fallbackSnap, options);
@@ -1369,6 +1931,9 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
       collections: Object.values(collectionsMirror),
       aiMemories: [],
       userSettings: [],
+      fsrsReviewLogs: [],
+      dailyStudyStats: [],
+      studyReports: [],
       ...(memoryThreads !== undefined ? { aiThreads: memoryThreads } : {}),
     };
     return applyLoadFilters(emptySnap, options);
@@ -1650,6 +2215,183 @@ export async function deleteUserSetting(key: string): Promise<void> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Tier-1 Analytics Logs, Daily Study Stats & Saved Study Reports CRUD
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function appendFsrsReviewLog(
+  record: FsrsReviewLogRecord,
+): Promise<FsrsReviewLogRecord> {
+  const normalized = normalizeFsrsReviewLogRecord(record);
+  if (!normalized) {
+    throw new Error('Invalid FsrsReviewLogRecord');
+  }
+  try {
+    await db.fsrsReviewLogs.put(normalized);
+  } catch {
+    const snap = await loadAllProgress();
+    const list = snap.fsrsReviewLogs ?? [];
+    const idx = list.findIndex((item) => item.id === normalized.id);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
+    snap.fsrsReviewLogs = list;
+    await persistFallbackSnapshot(snap);
+  }
+  return normalized;
+}
+
+export async function listFsrsReviewLogs(
+  courseId?: string,
+  options?: { sinceMs?: number },
+): Promise<FsrsReviewLogRecord[]> {
+  const sinceMs =
+    typeof options?.sinceMs === 'number' && Number.isFinite(options.sinceMs)
+      ? options.sinceMs
+      : undefined;
+  const filterAndSort = (items: FsrsReviewLogRecord[]): FsrsReviewLogRecord[] =>
+    items
+      .map((r) => normalizeFsrsReviewLogRecord(r))
+      .filter((r): r is FsrsReviewLogRecord => {
+        if (!r) return false;
+        if (courseId && r.courseId !== courseId) return false;
+        if (sinceMs !== undefined && r.reviewedAt < sinceMs) return false;
+        return true;
+      })
+      .sort((a, b) => b.reviewedAt - a.reviewedAt || a.id.localeCompare(b.id));
+
+  try {
+    const raw = await db.fsrsReviewLogs.toArray();
+    return filterAndSort(raw);
+  } catch {
+    const snap = await loadAllProgress();
+    return filterAndSort(snap.fsrsReviewLogs ?? []);
+  }
+}
+
+export async function pruneOldFsrsReviewLogs(
+  courseId: string,
+  keepDays: number = 180,
+): Promise<number> {
+  const safeDays = Math.max(1, Math.floor(Number.isFinite(keepDays) ? keepDays : 180));
+  const cutoffMs = Date.now() - safeDays * 86_400_000;
+  try {
+    const all = await db.fsrsReviewLogs.toArray();
+    const toDelete = all
+      .filter((r) => r.courseId === courseId && r.reviewedAt < cutoffMs)
+      .map((r) => r.id);
+    if (toDelete.length > 0) {
+      await db.fsrsReviewLogs.bulkDelete(toDelete);
+    }
+    return toDelete.length;
+  } catch {
+    const snap = await loadAllProgress();
+    const prev = snap.fsrsReviewLogs ?? [];
+    const kept = prev.filter((r) => !(r.courseId === courseId && r.reviewedAt < cutoffMs));
+    const removed = prev.length - kept.length;
+    if (removed > 0) {
+      snap.fsrsReviewLogs = kept;
+      await persistFallbackSnapshot(snap);
+    }
+    return removed;
+  }
+}
+
+export async function upsertDailyStudyStat(
+  record: DailyStudyStatRecord,
+): Promise<DailyStudyStatRecord> {
+  const normalized = normalizeDailyStudyStatRecord(record);
+  if (!normalized) {
+    throw new Error('Invalid DailyStudyStatRecord');
+  }
+  try {
+    await db.dailyStudyStats.put(normalized);
+  } catch {
+    const snap = await loadAllProgress();
+    const list = snap.dailyStudyStats ?? [];
+    const idx = list.findIndex((item) => item.key === normalized.key);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
+    snap.dailyStudyStats = list;
+    await persistFallbackSnapshot(snap);
+  }
+  return normalized;
+}
+
+export async function listDailyStudyStats(courseId?: string): Promise<DailyStudyStatRecord[]> {
+  const filterAndSort = (items: DailyStudyStatRecord[]): DailyStudyStatRecord[] =>
+    items
+      .map((d) => normalizeDailyStudyStatRecord(d))
+      .filter((d): d is DailyStudyStatRecord => {
+        if (!d) return false;
+        if (courseId && d.courseId !== courseId) return false;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+  try {
+    const raw = courseId
+      ? await db.dailyStudyStats.where('courseId').equals(courseId).toArray()
+      : await db.dailyStudyStats.toArray();
+    return filterAndSort(raw);
+  } catch {
+    const snap = await loadAllProgress();
+    return filterAndSort(snap.dailyStudyStats ?? []);
+  }
+}
+
+export async function upsertStudyReport(
+  record: StudyReportRecord,
+): Promise<StudyReportRecord> {
+  const normalized = normalizeStudyReportRecord(record);
+  if (!normalized) {
+    throw new Error('Invalid StudyReportRecord');
+  }
+  try {
+    await db.studyReports.put(normalized);
+  } catch {
+    const snap = await loadAllProgress();
+    const list = snap.studyReports ?? [];
+    const idx = list.findIndex((item) => item.id === normalized.id);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
+    snap.studyReports = list;
+    await persistFallbackSnapshot(snap);
+  }
+  return normalized;
+}
+
+export async function listStudyReports(courseId?: string): Promise<StudyReportRecord[]> {
+  const filterAndSort = (items: StudyReportRecord[]): StudyReportRecord[] =>
+    items
+      .map((r) => normalizeStudyReportRecord(r))
+      .filter((r): r is StudyReportRecord => {
+        if (!r) return false;
+        if (courseId && r.courseId !== courseId) return false;
+        return true;
+      })
+      .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+
+  try {
+    const raw = await db.studyReports.toArray();
+    return filterAndSort(raw);
+  } catch {
+    const snap = await loadAllProgress();
+    return filterAndSort(snap.studyReports ?? []);
+  }
+}
+
+export async function deleteStudyReport(id: string): Promise<void> {
+  try {
+    await db.studyReports.delete(id);
+  } catch {
+    const snap = await loadAllProgress();
+    if (snap.studyReports) {
+      snap.studyReports = snap.studyReports.filter((r) => r.id !== id);
+      await persistFallbackSnapshot(snap);
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Modular Slice Merge & Replace
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1683,6 +2425,13 @@ export function resolveImportSections(
   }
   if (Array.isArray(snapshot.aiMemories) || Array.isArray(snapshot.userSettings)) {
     inferred.add('ai_memories_presets');
+  }
+  if (
+    Array.isArray(snapshot.fsrsReviewLogs) ||
+    Array.isArray(snapshot.dailyStudyStats) ||
+    Array.isArray(snapshot.studyReports)
+  ) {
+    inferred.add('analytics_logs');
   }
   if (Array.isArray(snapshot.aiThreads)) {
     inferred.add('ai_threads');
@@ -1733,6 +2482,15 @@ export function mergeProgressSnapshots(
   let nextUserSettings = (current.userSettings ?? [])
     .map((s) => normalizeUserSettingRecord(s))
     .filter((s): s is UserSettingRecord => s !== null);
+  let nextFsrsReviewLogs = (current.fsrsReviewLogs ?? [])
+    .map((r) => normalizeFsrsReviewLogRecord(r))
+    .filter((r): r is FsrsReviewLogRecord => r !== null);
+  let nextDailyStudyStats = (current.dailyStudyStats ?? [])
+    .map((d) => normalizeDailyStudyStatRecord(d))
+    .filter((d): d is DailyStudyStatRecord => d !== null);
+  let nextStudyReports = (current.studyReports ?? [])
+    .map((r) => normalizeStudyReportRecord(r))
+    .filter((r): r is StudyReportRecord => r !== null);
   let nextAiThreads = (current.aiThreads ?? [])
     .map((t) => normalizeAiThreadRecord(t))
     .filter((t): t is AiThreadRecord => t !== null);
@@ -1747,10 +2505,23 @@ export function mergeProgressSnapshots(
       const normalized = normalizeConceptProgressRecord(rawRec);
       const local = existingByKey.get(normalized.key);
       const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations);
-      if (mergedAnns && mergedAnns.length > 0) {
-        return { ...normalized, annotations: mergedAnns };
-      }
-      return normalized;
+      const mergedSignals = mergeConceptWeaknessSignals(
+        local?.weaknessSignals,
+        normalized.weaknessSignals,
+      );
+      const mergedAskCount = Math.max(local?.aiAskCount ?? 0, normalized.aiAskCount ?? 0);
+      const mergedLastAsked =
+        normalized.lastAiAskedAt && local?.lastAiAskedAt
+          ? normalized.lastAiAskedAt >= local.lastAiAskedAt
+            ? normalized.lastAiAskedAt
+            : local.lastAiAskedAt
+          : normalized.lastAiAskedAt ?? local?.lastAiAskedAt;
+      const outRec: ConceptProgressRecord = { ...normalized };
+      if (mergedAnns && mergedAnns.length > 0) outRec.annotations = mergedAnns;
+      if (mergedSignals && mergedSignals.length > 0) outRec.weaknessSignals = mergedSignals;
+      if (mergedAskCount > 0) outRec.aiAskCount = mergedAskCount;
+      if (mergedLastAsked) outRec.lastAiAskedAt = mergedLastAsked;
+      return outRec;
     });
     nextConceptProgress = replaceScoped(
       nextConceptProgress,
@@ -1759,7 +2530,7 @@ export function mergeProgressSnapshots(
       (r) => r.courseId,
     );
   } else if (hasFlagsCollections && !hasMasteryNotes) {
-    // Merge ONLY flagColor/flagged onto existing conceptProgress, preserving local status, note & annotations
+    // Merge ONLY flagColor/flagged onto existing conceptProgress, preserving local status, note, annotations & telemetry
     const byKey = new Map<string, ConceptProgressRecord>();
     for (const rec of nextConceptProgress) {
       byKey.set(rec.key, { ...rec });
@@ -1790,7 +2561,7 @@ export function mergeProgressSnapshots(
     }
     nextConceptProgress = Array.from(byKey.values());
   } else if (hasMasteryNotes && !hasFlagsCollections) {
-    // Merge status/note/annotations onto existing conceptProgress, preserving local flagColor/flagged
+    // Merge status/note/annotations/weakness onto existing conceptProgress, preserving local flagColor/flagged
     const existingByKey = new Map<string, ConceptProgressRecord>();
     for (const rec of nextConceptProgress) {
       existingByKey.set(rec.key, rec);
@@ -1815,6 +2586,17 @@ export function mergeProgressSnapshots(
       const local = existingByKey.get(rawRec.key);
       const preservedFlag = local ? normalizeFlagColor(local.flagColor, local.flagged) : null;
       const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations);
+      const mergedSignals = mergeConceptWeaknessSignals(
+        local?.weaknessSignals,
+        normalized.weaknessSignals,
+      );
+      const mergedAskCount = Math.max(local?.aiAskCount ?? 0, normalized.aiAskCount ?? 0);
+      const mergedLastAsked =
+        normalized.lastAiAskedAt && local?.lastAiAskedAt
+          ? normalized.lastAiAskedAt >= local.lastAiAskedAt
+            ? normalized.lastAiAskedAt
+            : local.lastAiAskedAt
+          : normalized.lastAiAskedAt ?? local?.lastAiAskedAt;
       const nextRec: ConceptProgressRecord = {
         ...normalized,
         flagColor: preservedFlag,
@@ -1824,6 +2606,21 @@ export function mergeProgressSnapshots(
         nextRec.annotations = mergedAnns;
       } else {
         delete nextRec.annotations;
+      }
+      if (mergedSignals && mergedSignals.length > 0) {
+        nextRec.weaknessSignals = mergedSignals;
+      } else {
+        delete nextRec.weaknessSignals;
+      }
+      if (mergedAskCount > 0) {
+        nextRec.aiAskCount = mergedAskCount;
+      } else {
+        delete nextRec.aiAskCount;
+      }
+      if (mergedLastAsked) {
+        nextRec.lastAiAskedAt = mergedLastAsked;
+      } else {
+        delete nextRec.lastAiAskedAt;
       }
       resultByKey.set(rawRec.key, nextRec);
     }
@@ -1925,6 +2722,42 @@ export function mergeProgressSnapshots(
     }
   }
 
+  if (sectionSet.has('analytics_logs')) {
+    if (Array.isArray(incoming.fsrsReviewLogs)) {
+      const incomingLogs = incoming.fsrsReviewLogs
+        .map((r) => normalizeFsrsReviewLogRecord(r))
+        .filter((r): r is FsrsReviewLogRecord => r !== null);
+      nextFsrsReviewLogs = replaceScoped(
+        nextFsrsReviewLogs,
+        incomingLogs,
+        scopedCourseId,
+        (r) => r.courseId,
+      );
+    }
+    if (Array.isArray(incoming.dailyStudyStats)) {
+      const incomingStats = incoming.dailyStudyStats
+        .map((d) => normalizeDailyStudyStatRecord(d))
+        .filter((d): d is DailyStudyStatRecord => d !== null);
+      nextDailyStudyStats = replaceScoped(
+        nextDailyStudyStats,
+        incomingStats,
+        scopedCourseId,
+        (d) => d.courseId,
+      );
+    }
+    if (Array.isArray(incoming.studyReports)) {
+      const incomingReports = incoming.studyReports
+        .map((r) => normalizeStudyReportRecord(r))
+        .filter((r): r is StudyReportRecord => r !== null);
+      nextStudyReports = replaceScoped(
+        nextStudyReports,
+        incomingReports,
+        scopedCourseId,
+        (r) => r.courseId,
+      );
+    }
+  }
+
   if (sectionSet.has('ai_threads') && Array.isArray(incoming.aiThreads)) {
     const incomingThreads = incoming.aiThreads
       .map((t) => normalizeAiThreadRecord(t))
@@ -1951,6 +2784,9 @@ export function mergeProgressSnapshots(
       collections: nextCollections,
       aiMemories: nextAiMemories,
       userSettings: nextUserSettings,
+      fsrsReviewLogs: nextFsrsReviewLogs,
+      dailyStudyStats: nextDailyStudyStats,
+      studyReports: nextStudyReports,
       aiThreads: nextAiThreads,
     },
   };
@@ -1999,6 +2835,11 @@ export async function replaceAllProgress(
     }
     if (sectionSet.has('ai_memories_presets')) {
       tablesToTouch.push(db.aiMemories, db.userSettings);
+    }
+    if (sectionSet.has('analytics_logs')) {
+      if (Array.isArray(snapshot.fsrsReviewLogs)) tablesToTouch.push(db.fsrsReviewLogs);
+      if (Array.isArray(snapshot.dailyStudyStats)) tablesToTouch.push(db.dailyStudyStats);
+      if (Array.isArray(snapshot.studyReports)) tablesToTouch.push(db.studyReports);
     }
     if (sectionSet.has('ai_threads')) {
       tablesToTouch.push(db.aiThreads);
@@ -2064,6 +2905,26 @@ export async function replaceAllProgress(
             }
           }
         }
+        if (sectionSet.has('analytics_logs')) {
+          if (Array.isArray(snapshot.fsrsReviewLogs)) {
+            await db.fsrsReviewLogs.clear();
+            if ((merged.fsrsReviewLogs ?? []).length) {
+              await db.fsrsReviewLogs.bulkPut(merged.fsrsReviewLogs!);
+            }
+          }
+          if (Array.isArray(snapshot.dailyStudyStats)) {
+            await db.dailyStudyStats.clear();
+            if ((merged.dailyStudyStats ?? []).length) {
+              await db.dailyStudyStats.bulkPut(merged.dailyStudyStats!);
+            }
+          }
+          if (Array.isArray(snapshot.studyReports)) {
+            await db.studyReports.clear();
+            if ((merged.studyReports ?? []).length) {
+              await db.studyReports.bulkPut(merged.studyReports!);
+            }
+          }
+        }
         if (sectionSet.has('ai_threads') && Array.isArray(snapshot.aiThreads)) {
           await db.aiThreads.clear();
           if ((merged.aiThreads ?? []).length) {
@@ -2117,6 +2978,9 @@ export async function clearBrowserStudyTables(): Promise<void> {
         db.aiThreads,
         db.aiMemories,
         db.userSettings,
+        db.fsrsReviewLogs,
+        db.dailyStudyStats,
+        db.studyReports,
       ],
       async () => {
         await Promise.all([
@@ -2130,6 +2994,9 @@ export async function clearBrowserStudyTables(): Promise<void> {
           db.aiThreads.clear(),
           db.aiMemories.clear(),
           db.userSettings.clear(),
+          db.fsrsReviewLogs.clear(),
+          db.dailyStudyStats.clear(),
+          db.studyReports.clear(),
         ]);
       },
     );

@@ -37,9 +37,13 @@ import {
   type MasteryFilter,
 } from '@/lib/mastery';
 import { isShortcutBlockedTarget } from '@/lib/shortcuts';
+import { getLocalDateKey } from '@/lib/learning-analytics';
+import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import {
+  appendFsrsReviewLog,
   deleteCollectionRecord,
   deleteExamDraft,
+  deleteStudyReport as deleteStudyReportRecord,
   deleteUserSetting,
   listUserSettings,
   loadAllProgress,
@@ -48,24 +52,32 @@ import {
   loadReadingPositionsSync,
   normalizeConceptAnnotationRecord,
   normalizeConceptProgressRecord,
+  pruneOldFsrsReviewLogs,
   requestDurableBrowserStorage,
   saveExamDraftSyncAndAsync,
   saveReadingPositionSyncAndAsync,
   upsertCollection,
   upsertConceptProgress,
+  upsertDailyStudyStat,
   upsertExamAttempt,
   upsertFsrsCard,
+  upsertStudyReport,
   upsertUserSetting,
   upsertWrongItem,
   type CollectionAccent,
   type ConceptAnnotationRecord,
   type ConceptCollectionRecord,
   type ConceptProgressRecord,
+  type ConceptWeaknessSignal,
+  type ConceptWeaknessSource,
+  type DailyStudyStatRecord,
   type ExamAttemptRecord,
   type ExamDraftRecord,
+  type FsrsReviewLogRecord,
   type ProgressSnapshot,
   type ReadingPositionRecord,
   type StoredFsrsCard,
+  type StudyReportRecord,
   type UserSettingRecord,
   type WrongItemRecord,
 } from './db';
@@ -104,7 +116,8 @@ export type AppRoute =
   | { view: 'flashcards'; conceptIds?: string[]; scopeLabel?: string }
   | { view: 'collections'; collectionId?: string }
   | { view: 'errors' }
-  | { view: 'graph' };
+  | { view: 'graph' }
+  | { view: 'analytics' };
 
 export type RightPanelTab = 'context' | 'ai';
 export type ExportCenterTab = 'json' | 'ai_pack';
@@ -365,7 +378,8 @@ interface PersistedSessionState {
     | { view: 'flashcards' }
     | { view: 'collections'; collectionId?: string }
     | { view: 'errors' }
-    | { view: 'graph' };
+    | { view: 'graph' }
+    | { view: 'analytics' };
   updatedAt: string;
 }
 
@@ -388,6 +402,8 @@ function routeToHash(route: AppRoute): string | null {
       return '#/errors';
     case 'graph':
       return '#/graph';
+    case 'analytics':
+      return '#/analytics';
   }
 }
 
@@ -406,6 +422,7 @@ function parseHashRoute(course: CompiledCourse): AppRoute | null {
     }
     if (view === 'errors') return { view: 'errors' };
     if (view === 'graph') return { view: 'graph' };
+    if (view === 'analytics') return { view: 'analytics' };
     if (view === 'module' && parts[1] && course.modules.some((m) => m.meta.id === parts[1])) {
       return { view: 'module', moduleId: parts[1] };
     }
@@ -666,7 +683,28 @@ interface StudyContextValue {
 
   fsrsCards: StoredFsrsCard[];
   dueFsrsCards: StoredFsrsCard[];
-  rateFsrsCard: (cardId: string, grade: ReviewGradeKey) => Promise<void>;
+  rateFsrsCard: (cardId: string, grade: ReviewGradeKey, durationMs?: number) => Promise<void>;
+
+  fsrsReviewLogs: FsrsReviewLogRecord[];
+  dailyStudyStats: DailyStudyStatRecord[];
+  studyReports: StudyReportRecord[];
+  recordAiConceptAsk: (conceptIds: string[]) => Promise<void>;
+  markConceptWeakness: (
+    conceptId: string,
+    options: {
+      source: ConceptWeaknessSource;
+      reason: string;
+      boostFsrs?: boolean;
+      boostLevel?: 1 | 2 | 3;
+      lowerMasteryTo2?: boolean;
+    },
+  ) => Promise<void>;
+  resolveConceptWeakness: (conceptId: string) => Promise<void>;
+  saveStudyReport: (
+    report: Omit<StudyReportRecord, 'id' | 'courseId' | 'createdAt'>,
+  ) => Promise<StudyReportRecord>;
+  deleteStudyReport: (id: string) => Promise<void>;
+  pruneOldAnalyticsLogs: (keepDays?: number) => Promise<number>;
 
   examAttempts: ExamAttemptRecord[];
   saveExamAttempt: (attempt: ExamAttemptRecord) => Promise<void>;
@@ -829,6 +867,16 @@ export function StudyProvider({
     Object.values(loadCollectionsSync()),
   );
   const collectionsRef = useRef<ConceptCollectionRecord[]>(allCollections);
+  const [allFsrsReviewLogs, setAllFsrsReviewLogs] = useState<FsrsReviewLogRecord[]>([]);
+  const allFsrsReviewLogsRef = useRef<FsrsReviewLogRecord[]>(allFsrsReviewLogs);
+  allFsrsReviewLogsRef.current = allFsrsReviewLogs;
+  const [allDailyStudyStats, setAllDailyStudyStats] = useState<DailyStudyStatRecord[]>([]);
+  const allDailyStudyStatsRef = useRef<DailyStudyStatRecord[]>(allDailyStudyStats);
+  allDailyStudyStatsRef.current = allDailyStudyStats;
+  const [allStudyReports, setAllStudyReports] = useState<StudyReportRecord[]>([]);
+  const allStudyReportsRef = useRef<StudyReportRecord[]>(allStudyReports);
+  allStudyReportsRef.current = allStudyReports;
+  const lastActivityAtRef = useRef<number>(Date.now());
   const customFilterPresetsRef = useRef<FilterPresetRecord[]>(customFilterPresets);
   customFilterPresetsRef.current = customFilterPresets;
   const [durableStorageGranted, setDurableStorageGranted] = useState<boolean | null>(null);
@@ -1223,6 +1271,18 @@ export function StudyProvider({
       collectionsRef.current = cols;
       setAllCollections(cols);
 
+      const logs = snap.fsrsReviewLogs ?? [];
+      allFsrsReviewLogsRef.current = logs;
+      setAllFsrsReviewLogs(logs);
+
+      const stats = snap.dailyStudyStats ?? [];
+      allDailyStudyStatsRef.current = stats;
+      setAllDailyStudyStats(stats);
+
+      const reports = snap.studyReports ?? [];
+      allStudyReportsRef.current = reports;
+      setAllStudyReports(reports);
+
       const parsedPresets: FilterPresetRecord[] = [];
       for (const setting of snap.userSettings ?? []) {
         if (setting.kind !== FILTER_PRESET_SETTING_KIND) continue;
@@ -1260,6 +1320,9 @@ export function StudyProvider({
         readingPositions: Object.values(allReadingPositionsRef.current),
         collections: collectionsRef.current,
         userSettings: filterPresetSettings,
+        fsrsReviewLogs: allFsrsReviewLogsRef.current,
+        dailyStudyStats: allDailyStudyStatsRef.current,
+        studyReports: allStudyReportsRef.current,
       };
     });
     return () => {
@@ -1328,6 +1391,17 @@ export function StudyProvider({
       collectionsRef.current = snap.collections;
       setAllCollections(snap.collections);
     }
+    const nextLogs = snap.fsrsReviewLogs ?? [];
+    allFsrsReviewLogsRef.current = nextLogs;
+    setAllFsrsReviewLogs(nextLogs);
+
+    const nextStats = snap.dailyStudyStats ?? [];
+    allDailyStudyStatsRef.current = nextStats;
+    setAllDailyStudyStats(nextStats);
+
+    const nextReports = snap.studyReports ?? [];
+    allStudyReportsRef.current = nextReports;
+    setAllStudyReports(nextReports);
 
     try {
       const presetSettings = await listUserSettings({ kind: FILTER_PRESET_SETTING_KIND });
@@ -1607,11 +1681,101 @@ export function StudyProvider({
     [courseConceptProgress],
   );
 
+  const bumpDailyStudyStat = useCallback(
+    async (
+      deltas: Partial<
+        Pick<
+          DailyStudyStatRecord,
+          | 'fsrsReviewed'
+          | 'fsrsPassed'
+          | 'fsrsAgain'
+          | 'examQuestions'
+          | 'examCorrect'
+          | 'aiTurns'
+          | 'annotationsAdded'
+          | 'conceptsAssessed'
+          | 'activeDurationSec'
+        >
+      >,
+      options?: { skipSync?: boolean },
+    ) => {
+      const courseId = activeCourse.meta.id;
+      const date = getLocalDateKey();
+      const key = `${courseId}:${date}`;
+      const existing = allDailyStudyStatsRef.current.find((s) => s.key === key);
+      const updated: DailyStudyStatRecord = {
+        key,
+        courseId,
+        date,
+        fsrsReviewed: (existing?.fsrsReviewed ?? 0) + (deltas.fsrsReviewed ?? 0),
+        fsrsPassed: (existing?.fsrsPassed ?? 0) + (deltas.fsrsPassed ?? 0),
+        fsrsAgain: (existing?.fsrsAgain ?? 0) + (deltas.fsrsAgain ?? 0),
+        examQuestions: (existing?.examQuestions ?? 0) + (deltas.examQuestions ?? 0),
+        examCorrect: (existing?.examCorrect ?? 0) + (deltas.examCorrect ?? 0),
+        aiTurns: (existing?.aiTurns ?? 0) + (deltas.aiTurns ?? 0),
+        annotationsAdded: (existing?.annotationsAdded ?? 0) + (deltas.annotationsAdded ?? 0),
+        conceptsAssessed: (existing?.conceptsAssessed ?? 0) + (deltas.conceptsAssessed ?? 0),
+        activeDurationSec: (existing?.activeDurationSec ?? 0) + (deltas.activeDurationSec ?? 0),
+        updatedAt: new Date().toISOString(),
+      };
+      const nextList = existing
+        ? allDailyStudyStatsRef.current.map((s) => (s.key === key ? updated : s))
+        : [...allDailyStudyStatsRef.current, updated];
+      allDailyStudyStatsRef.current = nextList;
+      setAllDailyStudyStats(nextList);
+      if (!isLocalFileOnlyActive()) {
+        await upsertDailyStudyStat(updated);
+      }
+      if (!options?.skipSync) {
+        void syncToBoundFile();
+      }
+    },
+    [activeCourse.meta.id],
+  );
+
+  // Effective study-time heartbeat: increments activeDurationSec every 60s ONLY when tab is
+  // visible and user interacted within the last 90s.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const markActive = () => {
+      lastActivityAtRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    window.addEventListener('scroll', markActive, { passive: true });
+    window.addEventListener('touchstart', markActive, { passive: true });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastActivityAtRef.current > 90_000) return;
+      void bumpDailyStudyStat({ activeDurationSec: 60 }, { skipSync: true });
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('scroll', markActive);
+      window.removeEventListener('touchstart', markActive);
+      window.clearInterval(intervalId);
+    };
+  }, [bumpDailyStudyStat]);
+
+  const preserveConceptProgressExtras = (
+    source?: ConceptProgressRecord,
+  ): Pick<ConceptProgressRecord, 'aiAskCount' | 'lastAiAskedAt' | 'weaknessSignals'> => ({
+    ...(source?.aiAskCount !== undefined ? { aiAskCount: source.aiAskCount } : {}),
+    ...(source?.lastAiAskedAt !== undefined ? { lastAiAskedAt: source.lastAiAskedAt } : {}),
+    ...(source?.weaknessSignals && source.weaknessSignals.length > 0
+      ? { weaknessSignals: source.weaknessSignals }
+      : {}),
+  });
+
   const setConceptMastery = useCallback(
     async (conceptId: string, rawStatus: MasteryStatus) => {
       const status = normalizeMasteryStatus(rawStatus);
       const key = `${activeCourse.meta.id}:${conceptId}`;
       const existing = conceptProgressRef.current[key];
+      const prevStatus = normalizeMasteryStatus(existing?.status);
       const existingFlag = existing
         ? normalizeFlagColor(existing.flagColor, existing.flagged)
         : null;
@@ -1626,6 +1790,7 @@ export function StudyProvider({
         ...(existing?.annotations && existing.annotations.length > 0
           ? { annotations: existing.annotations }
           : {}),
+        ...preserveConceptProgressExtras(existing),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
@@ -1643,6 +1808,7 @@ export function StudyProvider({
           ...(preservedAnnotations && preservedAnnotations.length > 0
             ? { annotations: preservedAnnotations }
             : {}),
+          ...preserveConceptProgressExtras(prevRec ?? existing),
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -1650,9 +1816,12 @@ export function StudyProvider({
       if (!isLocalFileOnlyActive()) {
         await upsertConceptProgress(conceptProgressRef.current[key]);
       }
+      if (status !== 'unassessed' && status !== prevStatus) {
+        void bumpDailyStudyStat({ conceptsAssessed: 1 }, { skipSync: true });
+      }
       void syncToBoundFile();
     },
-    [activeCourse.meta.id],
+    [activeCourse.meta.id, bumpDailyStudyStat],
   );
 
   const setConceptNote = useCallback(
@@ -1673,6 +1842,7 @@ export function StudyProvider({
         ...(existing?.annotations && existing.annotations.length > 0
           ? { annotations: existing.annotations }
           : {}),
+        ...preserveConceptProgressExtras(existing),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
@@ -1690,6 +1860,7 @@ export function StudyProvider({
           ...(preservedAnnotations && preservedAnnotations.length > 0
             ? { annotations: preservedAnnotations }
             : {}),
+          ...preserveConceptProgressExtras(prevRec ?? existing),
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -1726,6 +1897,7 @@ export function StudyProvider({
         ...(existing?.annotations && existing.annotations.length > 0
           ? { annotations: existing.annotations }
           : {}),
+        ...preserveConceptProgressExtras(existing),
         updatedAt: new Date().toISOString(),
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
@@ -1741,6 +1913,7 @@ export function StudyProvider({
           ...(preservedAnnotations && preservedAnnotations.length > 0
             ? { annotations: preservedAnnotations }
             : {}),
+          ...preserveConceptProgressExtras(prevRec ?? existing),
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -1797,6 +1970,7 @@ export function StudyProvider({
         flagColor: existingFlag,
         flagged: Boolean(existingFlag),
         annotations: nextAnns,
+        ...preserveConceptProgressExtras(existing),
         updatedAt: nowIso,
       };
       conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
@@ -1818,6 +1992,7 @@ export function StudyProvider({
           flagColor: preservedFlag,
           flagged: Boolean(preservedFlag),
           annotations: mergedAnns,
+          ...preserveConceptProgressExtras(prevRec ?? existing),
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
@@ -1827,10 +2002,11 @@ export function StudyProvider({
       if (!isLocalFileOnlyActive()) {
         await upsertConceptProgress(conceptProgressRef.current[key]);
       }
+      void bumpDailyStudyStat({ annotationsAdded: 1 }, { skipSync: true });
       void syncToBoundFile();
       return normalized;
     },
-    [activeCourse.meta.id, activeCourse.concepts, showToast],
+    [activeCourse.meta.id, activeCourse.concepts, bumpDailyStudyStat, showToast],
   );
 
   const updateConceptAnnotation = useCallback(
@@ -2076,50 +2252,444 @@ export function StudyProvider({
 
   const dueFsrsCards = useMemo(() => {
     const now = Date.now();
-    return courseFsrsCards
-      .filter((c) => c.dueAt <= now)
-      .sort((a, b) => a.dueAt - b.dueAt);
+    return sortFsrsQueueByUrgency(
+      courseFsrsCards.filter((c) => c.dueAt <= now),
+      now,
+    );
   }, [courseFsrsCards]);
 
-  const rateFsrsCard = useCallback(async (cardId: string, grade: ReviewGradeKey) => {
-    const target = allFsrsCards.find((c) => c.id === cardId);
-    if (!target) return;
-    const now = new Date();
-    const nextCard = applyFsrsGrade(deserializeCard(target.cardJson), grade, now);
-    const updated: StoredFsrsCard = {
-      ...target,
-      dueAt: nextCard.due.getTime(),
-      reps: nextCard.reps,
-      lapses: nextCard.lapses,
-      cardJson: serializeCard(nextCard),
-      updatedAt: now.toISOString(),
-    };
-    setAllFsrsCards((prev) => {
-      const next = prev.map((c) => (c.id === cardId ? updated : c));
-      allFsrsCardsRef.current = next;
-      return next;
-    });
-    if (!isLocalFileOnlyActive()) {
-      await upsertFsrsCard(updated);
-    }
-    void syncToBoundFile();
-  }, [allFsrsCards]);
+  const courseFsrsReviewLogs = useMemo(
+    () => allFsrsReviewLogs.filter((l) => l.courseId === activeCourse.meta.id),
+    [allFsrsReviewLogs, activeCourse.meta.id],
+  );
 
-  const saveExamAttempt = useCallback(async (attempt: ExamAttemptRecord) => {
-    setAllExamAttempts((prev) => {
-      const idx = prev.findIndex((a) => a.id === attempt.id);
-      const next =
-        idx >= 0
-          ? prev.map((a, i) => (i === idx ? attempt : a))
-          : [attempt, ...prev];
-      allExamAttemptsRef.current = next;
-      return next;
-    });
+  const courseDailyStudyStats = useMemo(
+    () => allDailyStudyStats.filter((s) => s.courseId === activeCourse.meta.id),
+    [allDailyStudyStats, activeCourse.meta.id],
+  );
+
+  const courseStudyReports = useMemo(
+    () => allStudyReports.filter((r) => r.courseId === activeCourse.meta.id),
+    [allStudyReports, activeCourse.meta.id],
+  );
+
+  const rateFsrsCard = useCallback(
+    async (cardId: string, grade: ReviewGradeKey, durationMs?: number) => {
+      const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+      if (!target) return;
+      const now = new Date();
+      const nowMs = now.getTime();
+      const nowIso = now.toISOString();
+      const prevCard = deserializeCard(target.cardJson);
+      const stateBefore = Number(prevCard.state ?? 0);
+      const nextCard = applyFsrsGrade(prevCard, grade, now);
+
+      const isPass = grade !== 'again';
+      const nextConsecutivePassCount = isPass ? (target.consecutivePassCount ?? 0) + 1 : 0;
+      const shouldAutoCool = (target.priorityBoost ?? 0) > 0 && nextConsecutivePassCount >= 2;
+
+      const updated: StoredFsrsCard = {
+        ...target,
+        dueAt: nextCard.due.getTime(),
+        reps: nextCard.reps,
+        lapses: nextCard.lapses,
+        cardJson: serializeCard(nextCard),
+        consecutivePassCount: nextConsecutivePassCount,
+        ...(shouldAutoCool
+          ? {
+              priorityBoost: 0 as const,
+              boostReason: undefined,
+              boostUpdatedAt: nowIso,
+            }
+          : {}),
+        updatedAt: nowIso,
+      };
+      if (shouldAutoCool) {
+        delete updated.boostReason;
+      }
+
+      setAllFsrsCards((prev) => {
+        const next = prev.map((c) => (c.id === cardId ? updated : c));
+        allFsrsCardsRef.current = next;
+        return next;
+      });
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(updated);
+      }
+
+      // Auto-cooling resolves active ai_* weakness signals on the linked concept
+      if (shouldAutoCool && target.conceptId) {
+        const progressKey = `${target.courseId}:${target.conceptId}`;
+        const existingRec = conceptProgressRef.current[progressKey];
+        if (existingRec?.weaknessSignals && existingRec.weaknessSignals.length > 0) {
+          let changed = false;
+          const cooledSignals = existingRec.weaknessSignals.map((sig) => {
+            if (
+              !sig.resolvedAt &&
+              (sig.source === 'ai_misconception' || sig.source === 'ai_repeat_ask')
+            ) {
+              changed = true;
+              return { ...sig, resolvedAt: nowIso };
+            }
+            return sig;
+          });
+          if (changed) {
+            const nextRec: ConceptProgressRecord = {
+              ...existingRec,
+              weaknessSignals: cooledSignals,
+              updatedAt: nowIso,
+            };
+            conceptProgressRef.current = { ...conceptProgressRef.current, [progressKey]: nextRec };
+            setConceptProgressMap((prev) => ({ ...prev, [progressKey]: nextRec }));
+            if (!isLocalFileOnlyActive()) {
+              await upsertConceptProgress(nextRec);
+            }
+          }
+        }
+      }
+
+      const clampedDurationMs =
+        typeof durationMs === 'number' && Number.isFinite(durationMs)
+          ? Math.min(120_000, Math.max(0, Math.round(durationMs)))
+          : 0;
+      const prevReviewMs =
+        prevCard.last_review instanceof Date
+          ? prevCard.last_review.getTime()
+          : prevCard.last_review
+            ? Date.parse(String(prevCard.last_review))
+            : NaN;
+      const elapsedDays = Number.isFinite(prevReviewMs)
+        ? Math.max(0, Math.round(((nowMs - prevReviewMs) / 86_400_000) * 100) / 100)
+        : 0;
+      const logRecord: FsrsReviewLogRecord = {
+        id: `${target.courseId}:${target.id}:${nowMs}`,
+        courseId: target.courseId,
+        cardId: target.id,
+        conceptId: target.conceptId,
+        ...(target.moduleId ? { moduleId: target.moduleId } : {}),
+        rating: grade,
+        stateBefore: Number.isFinite(stateBefore) ? Math.min(3, Math.max(0, Math.round(stateBefore))) : 0,
+        stabilityAfter: Number.isFinite(nextCard.stability) ? nextCard.stability : 0,
+        difficultyAfter: Number.isFinite(nextCard.difficulty) ? nextCard.difficulty : 0,
+        elapsedDays,
+        scheduledDays: Number.isFinite(nextCard.scheduled_days) ? nextCard.scheduled_days : 0,
+        durationMs: clampedDurationMs,
+        reviewedAt: nowMs,
+      };
+      const nextLogs = [logRecord, ...allFsrsReviewLogsRef.current];
+      allFsrsReviewLogsRef.current = nextLogs;
+      setAllFsrsReviewLogs(nextLogs);
+      if (!isLocalFileOnlyActive()) {
+        await appendFsrsReviewLog(logRecord);
+      }
+
+      await bumpDailyStudyStat(
+        {
+          fsrsReviewed: 1,
+          fsrsPassed: isPass ? 1 : 0,
+          fsrsAgain: isPass ? 0 : 1,
+        },
+        { skipSync: true },
+      );
+
+      void syncToBoundFile();
+    },
+    [bumpDailyStudyStat],
+  );
+
+  const recordAiConceptAsk = useCallback(
+    async (conceptIds: string[]) => {
+      const courseId = activeCourse.meta.id;
+      const nowIso = new Date().toISOString();
+      const validIds = Array.from(
+        new Set(
+          conceptIds
+            .map((id) => (typeof id === 'string' ? id.trim() : ''))
+            .filter((id) => id.length > 0 && Boolean(activeCourse.concepts[id])),
+        ),
+      );
+
+      const updatedRecords: ConceptProgressRecord[] = [];
+      for (const conceptId of validIds) {
+        const key = `${courseId}:${conceptId}`;
+        const existing = conceptProgressRef.current[key];
+        const existingFlag = existing
+          ? normalizeFlagColor(existing.flagColor, existing.flagged)
+          : null;
+        const nextRec: ConceptProgressRecord = {
+          key,
+          courseId,
+          conceptId,
+          status: normalizeMasteryStatus(existing?.status),
+          note: existing?.note ?? '',
+          flagColor: existingFlag,
+          flagged: Boolean(existingFlag),
+          ...(existing?.annotations && existing.annotations.length > 0
+            ? { annotations: existing.annotations }
+            : {}),
+          ...(existing?.weaknessSignals && existing.weaknessSignals.length > 0
+            ? { weaknessSignals: existing.weaknessSignals }
+            : {}),
+          aiAskCount: (existing?.aiAskCount ?? 0) + 1,
+          lastAiAskedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: nextRec };
+        updatedRecords.push(nextRec);
+      }
+
+      if (updatedRecords.length > 0) {
+        setConceptProgressMap((prev) => {
+          const next = { ...prev };
+          for (const rec of updatedRecords) next[rec.key] = rec;
+          return next;
+        });
+        if (!isLocalFileOnlyActive()) {
+          await Promise.all(updatedRecords.map((rec) => upsertConceptProgress(rec)));
+        }
+      }
+
+      await bumpDailyStudyStat({ aiTurns: 1 }, { skipSync: true });
+      void syncToBoundFile();
+    },
+    [activeCourse.meta.id, activeCourse.concepts, bumpDailyStudyStat],
+  );
+
+  const markConceptWeakness = useCallback(
+    async (
+      conceptId: string,
+      options: {
+        source: ConceptWeaknessSource;
+        reason: string;
+        boostFsrs?: boolean;
+        boostLevel?: 1 | 2 | 3;
+        lowerMasteryTo2?: boolean;
+      },
+    ) => {
+      const courseId = activeCourse.meta.id;
+      const key = `${courseId}:${conceptId}`;
+      const nowIso = new Date().toISOString();
+      const existing = conceptProgressRef.current[key];
+      const existingFlag = existing
+        ? normalizeFlagColor(existing.flagColor, existing.flagged)
+        : null;
+      const currentStatus = normalizeMasteryStatus(existing?.status);
+      const nextStatus: MasteryStatus =
+        options.lowerMasteryTo2 && currentStatus !== 'level_1'
+          ? 'level_2'
+          : currentStatus;
+
+      const reasonClean = options.reason.trim().slice(0, 300) || '标记为薄弱知识点';
+      const newSignal: ConceptWeaknessSignal = {
+        id: `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        source: options.source,
+        reason: reasonClean,
+        createdAt: nowIso,
+      };
+      const prevSignals = existing?.weaknessSignals ?? [];
+      const hasSameActive = prevSignals.some(
+        (s) => !s.resolvedAt && s.source === newSignal.source && s.reason === newSignal.reason,
+      );
+      const nextSignals = hasSameActive ? prevSignals : [...prevSignals, newSignal];
+
+      const nextRec: ConceptProgressRecord = {
+        key,
+        courseId,
+        conceptId,
+        status: nextStatus,
+        note: existing?.note ?? '',
+        flagColor: existingFlag,
+        flagged: Boolean(existingFlag),
+        ...(existing?.annotations && existing.annotations.length > 0
+          ? { annotations: existing.annotations }
+          : {}),
+        ...(existing?.aiAskCount !== undefined ? { aiAskCount: existing.aiAskCount } : {}),
+        ...(existing?.lastAiAskedAt !== undefined ? { lastAiAskedAt: existing.lastAiAskedAt } : {}),
+        weaknessSignals: nextSignals,
+        updatedAt: nowIso,
+      };
+      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: nextRec };
+      setConceptProgressMap((prev) => ({ ...prev, [key]: nextRec }));
+      if (!isLocalFileOnlyActive()) {
+        await upsertConceptProgress(nextRec);
+      }
+
+      if (options.boostFsrs) {
+        const boostLevel = (options.boostLevel ?? 2) as 1 | 2 | 3;
+        const touchedCards: StoredFsrsCard[] = [];
+        const nextCards = allFsrsCardsRef.current.map((card) => {
+          if (card.courseId !== courseId || card.conceptId !== conceptId) return card;
+          const nextBoost = Math.max(card.priorityBoost ?? 0, boostLevel) as 0 | 1 | 2 | 3;
+          const updatedCard: StoredFsrsCard = {
+            ...card,
+            priorityBoost: nextBoost,
+            boostReason: reasonClean,
+            boostUpdatedAt: nowIso,
+            consecutivePassCount: 0,
+            updatedAt: nowIso,
+          };
+          touchedCards.push(updatedCard);
+          return updatedCard;
+        });
+        if (touchedCards.length > 0) {
+          allFsrsCardsRef.current = nextCards;
+          setAllFsrsCards(nextCards);
+          if (!isLocalFileOnlyActive()) {
+            await Promise.all(touchedCards.map((c) => upsertFsrsCard(c)));
+          }
+        }
+      }
+
+      void syncToBoundFile();
+    },
+    [activeCourse.meta.id],
+  );
+
+  const resolveConceptWeakness = useCallback(
+    async (conceptId: string) => {
+      const courseId = activeCourse.meta.id;
+      const key = `${courseId}:${conceptId}`;
+      const nowIso = new Date().toISOString();
+      const existing = conceptProgressRef.current[key];
+      if (existing?.weaknessSignals && existing.weaknessSignals.length > 0) {
+        const resolvedSignals = existing.weaknessSignals.map((s) =>
+          s.resolvedAt ? s : { ...s, resolvedAt: nowIso },
+        );
+        const nextRec: ConceptProgressRecord = {
+          ...existing,
+          weaknessSignals: resolvedSignals,
+          updatedAt: nowIso,
+        };
+        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: nextRec };
+        setConceptProgressMap((prev) => ({ ...prev, [key]: nextRec }));
+        if (!isLocalFileOnlyActive()) {
+          await upsertConceptProgress(nextRec);
+        }
+      }
+
+      const touchedCards: StoredFsrsCard[] = [];
+      const nextCards = allFsrsCardsRef.current.map((card) => {
+        if (card.courseId !== courseId || card.conceptId !== conceptId) return card;
+        if (!(card.priorityBoost && card.priorityBoost > 0) && !card.boostReason) return card;
+        const updatedCard: StoredFsrsCard = {
+          ...card,
+          priorityBoost: 0,
+          boostUpdatedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        delete updatedCard.boostReason;
+        touchedCards.push(updatedCard);
+        return updatedCard;
+      });
+      if (touchedCards.length > 0) {
+        allFsrsCardsRef.current = nextCards;
+        setAllFsrsCards(nextCards);
+        if (!isLocalFileOnlyActive()) {
+          await Promise.all(touchedCards.map((c) => upsertFsrsCard(c)));
+        }
+      }
+
+      void syncToBoundFile();
+    },
+    [activeCourse.meta.id],
+  );
+
+  const saveStudyReport = useCallback(
+    async (
+      report: Omit<StudyReportRecord, 'id' | 'courseId' | 'createdAt'>,
+    ): Promise<StudyReportRecord> => {
+      const now = Date.now();
+      const record: StudyReportRecord = {
+        ...report,
+        id: `rep-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        courseId: activeCourse.meta.id,
+        createdAt: now,
+      };
+      const nextList = [record, ...allStudyReportsRef.current.filter((r) => r.id !== record.id)];
+      allStudyReportsRef.current = nextList;
+      setAllStudyReports(nextList);
+      if (!isLocalFileOnlyActive()) {
+        await upsertStudyReport(record);
+      }
+      void syncToBoundFile();
+      return record;
+    },
+    [activeCourse.meta.id],
+  );
+
+  const deleteStudyReport = useCallback(async (id: string) => {
+    const nextList = allStudyReportsRef.current.filter((r) => r.id !== id);
+    allStudyReportsRef.current = nextList;
+    setAllStudyReports(nextList);
     if (!isLocalFileOnlyActive()) {
-      await upsertExamAttempt(attempt);
+      await deleteStudyReportRecord(id);
     }
     void syncToBoundFile();
   }, []);
+
+  const pruneOldAnalyticsLogs = useCallback(
+    async (keepDays = 180): Promise<number> => {
+      const courseId = activeCourse.meta.id;
+      const safeDays = Math.max(1, Math.floor(Number.isFinite(keepDays) ? keepDays : 180));
+      const cutoffMs = Date.now() - safeDays * 86_400_000;
+      const prev = allFsrsReviewLogsRef.current;
+      const kept = prev.filter((r) => !(r.courseId === courseId && r.reviewedAt < cutoffMs));
+      const removedLocal = prev.length - kept.length;
+      if (removedLocal > 0) {
+        allFsrsReviewLogsRef.current = kept;
+        setAllFsrsReviewLogs(kept);
+      }
+      if (!isLocalFileOnlyActive()) {
+        const removedDb = await pruneOldFsrsReviewLogs(courseId, safeDays);
+        void syncToBoundFile();
+        return Math.max(removedLocal, removedDb);
+      }
+      if (removedLocal > 0) {
+        void syncToBoundFile();
+      }
+      return removedLocal;
+    },
+    [activeCourse.meta.id],
+  );
+
+  const saveExamAttempt = useCallback(
+    async (attempt: ExamAttemptRecord) => {
+      const prevAttempt = allExamAttemptsRef.current.find((a) => a.id === attempt.id);
+      const countStats = (att?: ExamAttemptRecord) => {
+        if (!att) return { submitted: 0, correct: 0 };
+        const resps = Object.values(att.responses ?? {}).filter((r) => r.submitted);
+        return {
+          submitted: resps.length,
+          correct: resps.filter((r) => r.isCorrect === true).length,
+        };
+      };
+      const prevCounts = countStats(prevAttempt);
+      const nextCounts = countStats(attempt);
+      const deltaQuestions = Math.max(0, nextCounts.submitted - prevCounts.submitted);
+      const deltaCorrect = Math.max(0, nextCounts.correct - prevCounts.correct);
+
+      setAllExamAttempts((prev) => {
+        const idx = prev.findIndex((a) => a.id === attempt.id);
+        const next =
+          idx >= 0
+            ? prev.map((a, i) => (i === idx ? attempt : a))
+            : [attempt, ...prev];
+        allExamAttemptsRef.current = next;
+        return next;
+      });
+      if (!isLocalFileOnlyActive()) {
+        await upsertExamAttempt(attempt);
+      }
+      if (deltaQuestions > 0 || deltaCorrect > 0) {
+        void bumpDailyStudyStat(
+          { examQuestions: deltaQuestions, examCorrect: deltaCorrect },
+          { skipSync: true },
+        );
+      }
+      void syncToBoundFile();
+    },
+    [bumpDailyStudyStat],
+  );
 
   const recordQuestionOutcome = useCallback(
     async (
@@ -2757,6 +3327,15 @@ export function StudyProvider({
     fsrsCards: courseFsrsCards,
     dueFsrsCards,
     rateFsrsCard,
+    fsrsReviewLogs: courseFsrsReviewLogs,
+    dailyStudyStats: courseDailyStudyStats,
+    studyReports: courseStudyReports,
+    recordAiConceptAsk,
+    markConceptWeakness,
+    resolveConceptWeakness,
+    saveStudyReport,
+    deleteStudyReport,
+    pruneOldAnalyticsLogs,
     examAttempts: courseExamAttempts,
     saveExamAttempt,
     examDrafts: courseExamDrafts,

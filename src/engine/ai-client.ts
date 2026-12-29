@@ -62,8 +62,13 @@ export interface AiStreamTelemetry {
   outputChars: number;
   estimatedOutputTokens: number;
   tokensPerSec: number | null;
+  streamingTps?: number | null;
+  e2eTps?: number | null;
   promptTokens?: number;
   completionTokens?: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  usageSource?: 'actual' | 'estimated';
   usedKeyLabel?: string;
   usedFallback?: boolean;
   resolvedModel: string;
@@ -138,6 +143,13 @@ export interface FetchProviderModelsResult {
 export interface BuildProviderRequestOptions {
   apiKeyOverride?: string;
   stripThinking?: boolean;
+  omitStreamOptions?: boolean;
+}
+
+const STREAM_OPTIONS_UNSUPPORTED_ENDPOINTS = new Set<string>();
+
+export function resetStreamOptionsUnsupportedEndpoints(): void {
+  STREAM_OPTIONS_UNSUPPORTED_ENDPOINTS.clear();
 }
 
 export class AiClientError extends Error {
@@ -424,10 +436,20 @@ export function buildProviderRequest(
     const headers = applyCustomHeaders(baseHeaders, customHeaders);
 
     let effectiveMaxTokens = isUnlimited ? 8192 : profile.maxTokens;
+    const systemField =
+      profile.enableAnthropicPromptCache && systemPrompt.trim().length > 0
+        ? [
+            {
+              type: 'text',
+              text: systemPrompt,
+              cache_control: { type: 'ephemeral' },
+            },
+          ]
+        : systemPrompt;
     const body: Record<string, unknown> = {
       model: modelId,
       max_tokens: effectiveMaxTokens,
-      system: systemPrompt,
+      system: systemField,
       messages: effectiveMessages.map((m) => ({
         role: m.role,
         content: m.content,
@@ -524,6 +546,9 @@ export function buildProviderRequest(
       ...effectiveMessages.map((m) => ({ role: m.role, content: m.content })),
     ],
     stream: streamEnabled,
+    ...(streamEnabled && !options?.omitStreamOptions
+      ? { stream_options: { include_usage: true } }
+      : {}),
   };
 
   if (!isUnlimited) {
@@ -619,8 +644,9 @@ const MODEL_NOT_FOUND_REGEX =
   /model[_ ]?not[_ ]?found|model.*does not exist|invalid model|unknown model|no such model|is not found for api version/i;
 const TIMEOUT_OR_NET_REGEX =
   /超时|timeout|timed out|etimedout|econnreset|econnrefused|enotfound|socket|network\s*error|aborted due to timeout/i;
+const STREAM_OPTIONS_400_REGEX = /stream_options|include_usage/i;
 const THINKING_PARAM_400_REGEX =
-  /reasoning_effort|thinking_budget|enable_thinking|thinking|stream_options/i;
+  /reasoning_effort|thinking_budget|enable_thinking|thinking/i;
 
 export function classifyAiError(
   err: unknown,
@@ -982,7 +1008,13 @@ export interface ExtractedPayloadChunk {
   usage?: {
     promptTokens?: number;
     completionTokens?: number;
+    cachedInputTokens?: number;
+    cacheWriteTokens?: number;
   };
+}
+
+function asNonNegTokenNumber(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : undefined;
 }
 
 export function extractFromJsonPayload(
@@ -1043,14 +1075,24 @@ export function extractFromJsonPayload(
     }
     if (obj.type === 'response.completed') {
       const resp = obj.response as
-        | { usage?: { input_tokens?: number; output_tokens?: number } }
+        | {
+            usage?: {
+              input_tokens?: number;
+              output_tokens?: number;
+              input_tokens_details?: { cached_tokens?: number };
+            };
+          }
         | undefined;
       const u = resp?.usage;
+      const inputTokens = asNonNegTokenNumber(u?.input_tokens);
+      const outputTokens = asNonNegTokenNumber(u?.output_tokens);
+      const cachedInputTokens = asNonNegTokenNumber(u?.input_tokens_details?.cached_tokens);
       const usage =
-        u && (typeof u.input_tokens === 'number' || typeof u.output_tokens === 'number')
+        inputTokens !== undefined || outputTokens !== undefined || cachedInputTokens !== undefined
           ? {
-              ...(typeof u.input_tokens === 'number' ? { promptTokens: u.input_tokens } : {}),
-              ...(typeof u.output_tokens === 'number' ? { completionTokens: u.output_tokens } : {}),
+              ...(inputTokens !== undefined ? { promptTokens: inputTokens } : {}),
+              ...(outputTokens !== undefined ? { completionTokens: outputTokens } : {}),
+              ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
             }
           : undefined;
       return { text: '', reasoning: '', ...(usage ? { usage } : {}) };
@@ -1091,17 +1133,22 @@ export function extractFromJsonPayload(
         text = collectedText;
       }
     }
-    const rawUsage = obj.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+    const rawUsage = obj.usage as
+      | {
+          input_tokens?: number;
+          output_tokens?: number;
+          input_tokens_details?: { cached_tokens?: number };
+        }
+      | undefined;
+    const inputTokens = asNonNegTokenNumber(rawUsage?.input_tokens);
+    const outputTokens = asNonNegTokenNumber(rawUsage?.output_tokens);
+    const cachedInputTokens = asNonNegTokenNumber(rawUsage?.input_tokens_details?.cached_tokens);
     const usage =
-      rawUsage &&
-      (typeof rawUsage.input_tokens === 'number' || typeof rawUsage.output_tokens === 'number')
+      inputTokens !== undefined || outputTokens !== undefined || cachedInputTokens !== undefined
         ? {
-            ...(typeof rawUsage.input_tokens === 'number'
-              ? { promptTokens: rawUsage.input_tokens }
-              : {}),
-            ...(typeof rawUsage.output_tokens === 'number'
-              ? { completionTokens: rawUsage.output_tokens }
-              : {}),
+            ...(inputTokens !== undefined ? { promptTokens: inputTokens } : {}),
+            ...(outputTokens !== undefined ? { completionTokens: outputTokens } : {}),
+            ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
           }
         : undefined;
     return { text, reasoning, ...(usage ? { usage } : {}) };
@@ -1120,37 +1167,90 @@ export function extractFromJsonPayload(
       else text += part.text;
     }
     const meta = obj.usageMetadata as
-      | { promptTokenCount?: number; candidatesTokenCount?: number }
+      | {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          cachedContentTokenCount?: number;
+        }
       | undefined;
+    const promptTokens = asNonNegTokenNumber(meta?.promptTokenCount);
+    const completionTokens = asNonNegTokenNumber(meta?.candidatesTokenCount);
+    const cachedInputTokens = asNonNegTokenNumber(meta?.cachedContentTokenCount);
     const usage =
-      meta &&
-      (typeof meta.promptTokenCount === 'number' || typeof meta.candidatesTokenCount === 'number')
+      promptTokens !== undefined ||
+      completionTokens !== undefined ||
+      cachedInputTokens !== undefined
         ? {
-            ...(typeof meta.promptTokenCount === 'number'
-              ? { promptTokens: meta.promptTokenCount }
-              : {}),
-            ...(typeof meta.candidatesTokenCount === 'number'
-              ? { completionTokens: meta.candidatesTokenCount }
-              : {}),
+            ...(promptTokens !== undefined ? { promptTokens } : {}),
+            ...(completionTokens !== undefined ? { completionTokens } : {}),
+            ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
           }
         : undefined;
     return { text, reasoning, ...(usage ? { usage } : {}) };
   }
 
   if (provider === 'anthropic') {
-    if (obj.type === 'message_start') {
-      const msg = obj.message as { usage?: { input_tokens?: number } } | undefined;
-      if (typeof msg?.usage?.input_tokens === 'number') {
-        return { text: '', reasoning: '', usage: { promptTokens: msg.usage.input_tokens } };
+    const parseAnthropicUsage = (
+      u:
+        | {
+            input_tokens?: number;
+            output_tokens?: number;
+            cache_read_input_tokens?: number;
+            cache_creation_input_tokens?: number;
+          }
+        | undefined,
+    ): ExtractedPayloadChunk['usage'] => {
+      if (!u) return undefined;
+      const rawInput = asNonNegTokenNumber(u.input_tokens);
+      const outputTokens = asNonNegTokenNumber(u.output_tokens);
+      const cacheRead = asNonNegTokenNumber(u.cache_read_input_tokens);
+      const cacheWrite = asNonNegTokenNumber(u.cache_creation_input_tokens);
+      const hasInputPart =
+        rawInput !== undefined || cacheRead !== undefined || cacheWrite !== undefined;
+      const totalPromptTokens = hasInputPart
+        ? (rawInput ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+        : undefined;
+      if (
+        totalPromptTokens === undefined &&
+        outputTokens === undefined &&
+        cacheRead === undefined &&
+        cacheWrite === undefined
+      ) {
+        return undefined;
       }
-      return { text: '', reasoning: '' };
+      return {
+        ...(totalPromptTokens !== undefined ? { promptTokens: totalPromptTokens } : {}),
+        ...(outputTokens !== undefined ? { completionTokens: outputTokens } : {}),
+        ...(cacheRead !== undefined ? { cachedInputTokens: cacheRead } : {}),
+        ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
+      };
+    };
+
+    if (obj.type === 'message_start') {
+      const msg = obj.message as
+        | {
+            usage?: {
+              input_tokens?: number;
+              output_tokens?: number;
+              cache_read_input_tokens?: number;
+              cache_creation_input_tokens?: number;
+            };
+          }
+        | undefined;
+      const usage = parseAnthropicUsage(msg?.usage);
+      return { text: '', reasoning: '', ...(usage ? { usage } : {}) };
     }
     if (obj.type === 'message_delta') {
-      const u = obj.usage as { output_tokens?: number } | undefined;
-      if (typeof u?.output_tokens === 'number') {
-        return { text: '', reasoning: '', usage: { completionTokens: u.output_tokens } };
-      }
-      return { text: '', reasoning: '' };
+      const u = obj.usage as
+        | {
+            input_tokens?: number;
+            output_tokens?: number;
+            cache_read_input_tokens?: number;
+            cache_creation_input_tokens?: number;
+          }
+        | undefined;
+      const usage = parseAnthropicUsage(u);
+      return { text: '', reasoning: '', ...(usage ? { usage } : {}) };
     }
     // Streaming delta event
     if (obj.type === 'content_block_delta' && obj.delta && typeof obj.delta === 'object') {
@@ -1171,14 +1271,15 @@ export function extractFromJsonPayload(
         if (blk.type === 'text' && typeof blk.text === 'string') text += blk.text;
         if (blk.type === 'thinking' && typeof blk.thinking === 'string') reasoning += blk.thinking;
       }
-      const u = obj.usage as { input_tokens?: number; output_tokens?: number } | undefined;
-      const usage =
-        u && (typeof u.input_tokens === 'number' || typeof u.output_tokens === 'number')
-          ? {
-              ...(typeof u.input_tokens === 'number' ? { promptTokens: u.input_tokens } : {}),
-              ...(typeof u.output_tokens === 'number' ? { completionTokens: u.output_tokens } : {}),
-            }
-          : undefined;
+      const u = obj.usage as
+        | {
+            input_tokens?: number;
+            output_tokens?: number;
+            cache_read_input_tokens?: number;
+            cache_creation_input_tokens?: number;
+          }
+        | undefined;
+      const usage = parseAnthropicUsage(u);
       return { text, reasoning, ...(usage ? { usage } : {}) };
     }
     return { text: '', reasoning: '' };
@@ -1191,25 +1292,30 @@ export function extractFromJsonPayload(
         completion_tokens?: number;
         input_tokens?: number;
         output_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+        prompt_cache_hit_tokens?: number;
+        cache_creation_input_tokens?: number;
       }
     | undefined;
   const promptTokens =
-    typeof rawUsage?.prompt_tokens === 'number'
-      ? rawUsage.prompt_tokens
-      : typeof rawUsage?.input_tokens === 'number'
-        ? rawUsage.input_tokens
-        : undefined;
+    asNonNegTokenNumber(rawUsage?.prompt_tokens) ?? asNonNegTokenNumber(rawUsage?.input_tokens);
   const completionTokens =
-    typeof rawUsage?.completion_tokens === 'number'
-      ? rawUsage.completion_tokens
-      : typeof rawUsage?.output_tokens === 'number'
-        ? rawUsage.output_tokens
-        : undefined;
+    asNonNegTokenNumber(rawUsage?.completion_tokens) ??
+    asNonNegTokenNumber(rawUsage?.output_tokens);
+  const cachedInputTokens =
+    asNonNegTokenNumber(rawUsage?.prompt_tokens_details?.cached_tokens) ??
+    asNonNegTokenNumber(rawUsage?.prompt_cache_hit_tokens);
+  const cacheWriteTokens = asNonNegTokenNumber(rawUsage?.cache_creation_input_tokens);
   const usage =
-    promptTokens !== undefined || completionTokens !== undefined
+    promptTokens !== undefined ||
+    completionTokens !== undefined ||
+    cachedInputTokens !== undefined ||
+    cacheWriteTokens !== undefined
       ? {
           ...(promptTokens !== undefined ? { promptTokens } : {}),
           ...(completionTokens !== undefined ? { completionTokens } : {}),
+          ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+          ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
         }
       : undefined;
 
@@ -1370,10 +1476,19 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     apiKey: string;
     keyLabel?: string;
     stripThinking: boolean;
+    omitStreamOptions: boolean;
     timeoutMs: number;
     usedFallback: boolean;
   }): Promise<StreamAiChatResult> => {
-    const { targetProfile, apiKey, keyLabel, stripThinking, timeoutMs, usedFallback } = params;
+    const {
+      targetProfile,
+      apiKey,
+      keyLabel,
+      stripThinking,
+      omitStreamOptions,
+      timeoutMs,
+      usedFallback,
+    } = params;
     const customHeadersCheck = parseCustomHeadersJson(targetProfile.customHeadersJson ?? '');
     const secrets = collectProfileSecrets(
       targetProfile,
@@ -1381,9 +1496,22 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       customHeadersCheck.ok ? customHeadersCheck.value : null,
     );
 
+    const previewEndpoint = resolveProviderEndpointUrl({
+      provider: targetProfile.provider,
+      baseUrl: targetProfile.baseUrl,
+      model: targetProfile.model,
+      operation: 'chat',
+      stream: targetProfile.streamEnabled !== false,
+    });
+    const endpointKey = previewEndpoint.ok ? previewEndpoint.url : '';
+    const effectiveOmitStreamOptions =
+      omitStreamOptions ||
+      (endpointKey !== '' && STREAM_OPTIONS_UNSUPPORTED_ENDPOINTS.has(endpointKey));
+
     const built = buildProviderRequest(targetProfile, systemPrompt, messages, {
       apiKeyOverride: apiKey,
       stripThinking,
+      omitStreamOptions: effectiveOmitStreamOptions,
     });
 
     const fetchUrl = proxyActive ? validatedProxyUrl : built.url;
@@ -1475,6 +1603,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     let thinkingEndAt: number | null = null;
     let promptTokens: number | undefined;
     let completionTokens: number | undefined;
+    let cachedInputTokens: number | undefined;
+    let cacheWriteTokens: number | undefined;
     let sawNativeReasoning = false;
     const inlineThinkingExtractor = createAnchoredThinkingExtractor();
 
@@ -1506,6 +1636,12 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         if (chunk.usage.promptTokens !== undefined) promptTokens = chunk.usage.promptTokens;
         if (chunk.usage.completionTokens !== undefined) {
           completionTokens = chunk.usage.completionTokens;
+        }
+        if (chunk.usage.cachedInputTokens !== undefined) {
+          cachedInputTokens = chunk.usage.cachedInputTokens;
+        }
+        if (chunk.usage.cacheWriteTokens !== undefined) {
+          cacheWriteTokens = chunk.usage.cacheWriteTokens;
         }
       }
       if (chunk.streamError) {
@@ -1545,10 +1681,20 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       const outputChars = fullText.length;
       const estimatedOutputTokens = estimateTokensFromText(fullText);
       const effectiveOutputTokens = completionTokens ?? estimatedOutputTokens;
+      const rawStreamingSec = firstTokenAt !== null ? (finishedAt - firstTokenAt) / 1000 : 0;
+      const streamingTps =
+        firstTokenAt !== null && rawStreamingSec >= 0.25 && effectiveOutputTokens > 0
+          ? Math.round((effectiveOutputTokens / rawStreamingSec) * 10) / 10
+          : null;
+      const e2eSec = Math.max(0.05, totalMs / 1000);
+      const e2eTps =
+        effectiveOutputTokens > 0
+          ? Math.round((effectiveOutputTokens / e2eSec) * 10) / 10
+          : null;
       const generationSec =
         firstTokenAt !== null
-          ? Math.max(0.05, (finishedAt - firstTokenAt) / 1000)
-          : Math.max(0.05, totalMs / 1000);
+          ? Math.max(0.05, rawStreamingSec)
+          : e2eSec;
       const tokensPerSec =
         effectiveOutputTokens > 0
           ? Math.round((effectiveOutputTokens / generationSec) * 10) / 10
@@ -1561,8 +1707,13 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         outputChars,
         estimatedOutputTokens,
         tokensPerSec,
+        streamingTps,
+        e2eTps,
+        usageSource: promptTokens !== undefined ? 'actual' : 'estimated',
         ...(promptTokens !== undefined ? { promptTokens } : {}),
         ...(completionTokens !== undefined ? { completionTokens } : {}),
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
         ...(keyLabel ? { usedKeyLabel: keyLabel } : {}),
         usedFallback,
         resolvedModel: targetProfile.model.trim(),
@@ -1712,6 +1863,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
 
     let didParamRepair = false;
     let stripThinking = false;
+    let didStreamOptionsRepair = false;
+    let omitStreamOptions = false;
     let retryAttempt = 0;
 
     while (true) {
@@ -1721,6 +1874,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           apiKey: currentKey,
           keyLabel: currentKeyEntry?.label,
           stripThinking,
+          omitStreamOptions,
           timeoutMs: effectiveTimeoutMs,
           usedFallback,
         });
@@ -1736,7 +1890,37 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         const status = clientErr?.status;
         const detailText = `${clientErr?.rawDetail ?? ''} ${clientErr?.message ?? ''}`;
 
-        // Layer 1: HTTP 400 one-shot auto-repair when thinking/reasoning params are rejected
+        // Layer 1a: HTTP 400 one-shot auto-repair when stream_options / include_usage is rejected
+        if (
+          !didStreamOptionsRepair &&
+          status === 400 &&
+          STREAM_OPTIONS_400_REGEX.test(detailText)
+        ) {
+          didStreamOptionsRepair = true;
+          omitStreamOptions = true;
+          const resolvedEndpoint = resolveProviderEndpointUrl({
+            provider: targetProfile.provider,
+            baseUrl: targetProfile.baseUrl,
+            model: targetProfile.model,
+            operation: 'chat',
+            stream: targetProfile.streamEnabled !== false,
+          });
+          if (resolvedEndpoint.ok) {
+            STREAM_OPTIONS_UNSUPPORTED_ENDPOINTS.add(resolvedEndpoint.url);
+          }
+          retryAttempts++;
+          onTransportEvent?.({
+            kind: 'param_repair',
+            attempt: 1,
+            maxAttempts: 1,
+            message: '上游接口不支持 stream_options，已自动关闭流式用量选项并重试一次',
+            targetModel: targetProfile.model,
+            targetProfileName: targetProfile.name,
+          });
+          continue;
+        }
+
+        // Layer 1b: HTTP 400 one-shot auto-repair when thinking/reasoning params are rejected
         if (!didParamRepair && status === 400 && THINKING_PARAM_400_REGEX.test(detailText)) {
           didParamRepair = true;
           stripThinking = true;

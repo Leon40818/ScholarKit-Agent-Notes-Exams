@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   AlertOctagon,
+  BarChart3,
   Bookmark,
   BookOpen,
   Check,
@@ -607,6 +608,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             badgeVariant="core"
             onClick={() => {
               navigate({ view: 'errors' });
+              setMobileMenuOpen(false);
+            }}
+          />
+          <NavItem
+            testId="nav-analytics"
+            active={route.view === 'analytics'}
+            icon={BarChart3}
+            iconClassName="h-4 w-4 shrink-0"
+            label="学习统计与洞察"
+            onClick={() => {
+              navigate({ view: 'analytics' });
               setMobileMenuOpen(false);
             }}
           />
@@ -1815,23 +1827,28 @@ function CompactLanguageSwitcher({
 function NavItem({
   active,
   icon: Icon,
+  iconClassName,
   label,
   badge,
   badgeVariant = 'neutral',
   flaggedCount,
+  testId,
   onClick,
 }: {
   active: boolean;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  iconClassName?: string;
   label: string;
   badge?: string;
   badgeVariant?: 'primary' | 'core' | 'neutral';
   flaggedCount?: number;
+  testId?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
+      data-testid={testId}
       onClick={onClick}
       className={cn(
         'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors cursor-pointer',
@@ -1841,7 +1858,7 @@ function NavItem({
       )}
     >
       <span className="flex items-center gap-2">
-        <Icon className="h-3.5 w-3.5 shrink-0" />
+        <Icon className={iconClassName ?? 'h-3.5 w-3.5 shrink-0'} strokeWidth={1.75} />
         {label}
       </span>
       <span className="flex items-center gap-1 shrink-0">

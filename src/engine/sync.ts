@@ -1,4 +1,5 @@
 import {
+  ALL_PROGRESS_SECTIONS,
   TIER1_PROGRESS_SECTIONS,
   isProgressSectionKey,
   loadAllProgress,
@@ -44,6 +45,7 @@ export const PROGRESS_SECTION_LABELS: Record<ProgressSectionKey, string> = {
   wrong_exams: '错题本与模考记录',
   fsrs: 'FSRS 记忆卡片',
   ai_memories_presets: 'AI 记忆与预设',
+  analytics_logs: '学习分析与复盘日志',
   ai_threads: 'AI 对话历史',
 };
 
@@ -106,7 +108,7 @@ export async function buildModularSnapshotPayload(
     payloadObj.readingPositions = snapshot.readingPositions ?? [];
     payloadObj.collections = snapshot.collections ?? [];
   } else if (hasMastery) {
-    // Strip flagColor/flagged from mastery-only slice while preserving annotations
+    // Strip flagColor/flagged from mastery-only slice while preserving annotations & weakness telemetry
     payloadObj.conceptProgress = snapshot.conceptProgress.map(
       (rec): ConceptProgressRecord => ({
         key: rec.key,
@@ -116,6 +118,11 @@ export async function buildModularSnapshotPayload(
         note: rec.note,
         ...(rec.annotations && rec.annotations.length > 0
           ? { annotations: rec.annotations }
+          : {}),
+        ...(rec.aiAskCount !== undefined ? { aiAskCount: rec.aiAskCount } : {}),
+        ...(rec.lastAiAskedAt !== undefined ? { lastAiAskedAt: rec.lastAiAskedAt } : {}),
+        ...(rec.weaknessSignals && rec.weaknessSignals.length > 0
+          ? { weaknessSignals: rec.weaknessSignals }
           : {}),
         updatedAt: rec.updatedAt,
       }),
@@ -153,6 +160,12 @@ export async function buildModularSnapshotPayload(
   if (sectionSet.has('ai_memories_presets')) {
     payloadObj.aiMemories = snapshot.aiMemories ?? [];
     payloadObj.userSettings = snapshot.userSettings ?? [];
+  }
+
+  if (sectionSet.has('analytics_logs')) {
+    payloadObj.fsrsReviewLogs = snapshot.fsrsReviewLogs ?? [];
+    payloadObj.dailyStudyStats = snapshot.dailyStudyStats ?? [];
+    payloadObj.studyReports = snapshot.studyReports ?? [];
   }
 
   if (sectionSet.has('ai_threads')) {
@@ -387,11 +400,16 @@ export async function importProgressFromFile(
         `${snapshot.aiMemories?.length ?? 0} 条 AI 记忆 / ${snapshot.userSettings?.length ?? 0} 项预设`,
       );
     }
+    if (appliedSections.includes('analytics_logs')) {
+      parts.push(
+        `${snapshot.fsrsReviewLogs?.length ?? 0} 条复习日志 / ${snapshot.dailyStudyStats?.length ?? 0} 天统计 / ${snapshot.studyReports?.length ?? 0} 份学习报告`,
+      );
+    }
     if (appliedSections.includes('ai_threads')) {
       parts.push(`${snapshot.aiThreads?.length ?? 0} 条 AI 对话`);
     }
 
-    const isPartial = appliedSections.length < 6;
+    const isPartial = appliedSections.length < ALL_PROGRESS_SECTIONS.length;
     const tail = isPartial ? '（未包含的本地数据已保留）' : '';
     return {
       ok: true,

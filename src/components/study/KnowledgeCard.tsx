@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Bookmark,
   BookMarked,
   Check,
@@ -13,10 +14,12 @@ import {
   FolderPlus,
   History,
   Link2,
+  MessageSquare,
   MessageSquarePlus,
   MessageSquareText,
   PenLine,
   Plus,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -78,11 +81,14 @@ export function KnowledgeCard({
   const {
     clozeEnabled,
     languageMode,
+    conceptProgress,
     getConceptStatus,
     getConceptNote,
     getConceptAnnotations,
     setConceptMastery,
     setConceptNote,
+    markConceptWeakness,
+    resolveConceptWeakness,
     updateConceptAnnotation,
     deleteConceptAnnotation,
     activeConceptId,
@@ -288,6 +294,12 @@ export function KnowledgeCard({
 
   const effectiveLang = localLang ?? languageMode;
   const isMasked = localClozeOverride ?? clozeEnabled;
+  const progress = conceptProgress[concept.id];
+  const aiAskCount = progress?.aiAskCount ?? 0;
+  const activeWeaknessSignals = (progress?.weaknessSignals ?? []).filter(
+    (sig) => !sig.resolvedAt,
+  );
+  const hasActiveWeakness = activeWeaknessSignals.length > 0;
   const status = getConceptStatus(concept.id);
   const note = getConceptNote(concept.id);
   const hasNote = Boolean(note.trim());
@@ -459,6 +471,26 @@ export function KnowledgeCard({
               >
                 <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                 {flagMeta.label}
+              </span>
+            )}
+            {aiAskCount > 0 && (
+              <span
+                data-testid="concept-ai-ask-badge"
+                title={`累计向 AI 助教围绕本知识点提问 ${aiAskCount} 次`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium leading-tight text-muted-foreground tabular-nums whitespace-nowrap"
+              >
+                <MessageSquare className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                <span>{aiAskCount} 次提问</span>
+              </span>
+            )}
+            {hasActiveWeakness && (
+              <span
+                data-testid="concept-weakness-badge"
+                title={activeWeaknessSignals.map((sig) => sig.reason).join('；')}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sem-warn/40 bg-sem-warn-soft/55 px-2 py-0.5 text-[11px] font-medium leading-tight text-sem-warn whitespace-nowrap"
+              >
+                <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                <span>薄弱待强化</span>
               </span>
             )}
             {concept.sourceRef && (
@@ -922,6 +954,47 @@ export function KnowledgeCard({
                 document.body,
               )}
           </div>
+
+          {/* Manual Weakness Mark / Resolve Toggle */}
+          <Button
+            variant="ghost"
+            size="icon"
+            data-testid="concept-weakness-toggle"
+            aria-pressed={hasActiveWeakness}
+            className={cn(
+              'h-7 w-7 shrink-0 border',
+              hasActiveWeakness
+                ? 'border-sem-warn/40 bg-sem-warn-soft/55 text-sem-warn hover:bg-sem-warn-soft'
+                : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => {
+              if (hasActiveWeakness) {
+                void resolveConceptWeakness(concept.id);
+                showToast('已解除该知识点的薄弱标记');
+              } else {
+                void markConceptWeakness(concept.id, {
+                  source: 'manual',
+                  reason: '手动标为薄弱待强化',
+                  boostFsrs: true,
+                  boostLevel: 2,
+                  lowerMasteryTo2: false,
+                });
+                showToast('已加入薄弱知识点本并提升 FSRS 复习优先级');
+              }
+            }}
+            title={
+              hasActiveWeakness
+                ? '标为已攻克（解除薄弱待强化标记）'
+                : '标为薄弱知识点并提升 FSRS 复习优先级'
+            }
+            aria-label={hasActiveWeakness ? '解除薄弱标记' : '标为薄弱知识点'}
+          >
+            {hasActiveWeakness ? (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            ) : (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            )}
+          </Button>
 
           {/* Ask-AI Quick Trigger */}
           <Button
