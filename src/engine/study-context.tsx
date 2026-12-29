@@ -134,6 +134,34 @@ export type ConceptAnnotationPatch = Partial<
   Pick<ConceptAnnotationRecord, 'quote' | 'question' | 'answerExcerpt'>
 >;
 
+export const REVEAL_CONCEPT_ANNOTATION_EVENT = 'scholarkit:reveal-concept-annotation';
+
+export interface RevealConceptAnnotationDetail {
+  conceptId: string;
+  annotationId?: string;
+}
+
+export interface PendingRevealAnnotationPayload extends RevealConceptAnnotationDetail {
+  timestamp: number;
+}
+
+export function revealConceptAnnotation(conceptId: string, annotationId?: string): void {
+  if (typeof window === 'undefined' || !conceptId) return;
+  const win = window as unknown as {
+    __skPendingRevealAnnotation?: PendingRevealAnnotationPayload;
+  };
+  win.__skPendingRevealAnnotation = {
+    conceptId,
+    annotationId,
+    timestamp: Date.now(),
+  };
+  window.dispatchEvent(
+    new CustomEvent<RevealConceptAnnotationDetail>(REVEAL_CONCEPT_ANNOTATION_EVENT, {
+      detail: { conceptId, annotationId },
+    }),
+  );
+}
+
 export type TabletDrawerMode = 'overlay' | 'split';
 export type ViewportTier = 'mobile' | 'tablet' | 'desktop';
 
@@ -1794,14 +1822,15 @@ export function StudyProvider({
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
         return { ...prev, [key]: merged };
       });
-      showToast('已保存结构化批注到知识卡');
+      const conceptTitle = activeCourse.concepts[conceptId]?.concept.titleZh;
+      showToast(conceptTitle ? `已批注至「${conceptTitle}」` : '已保存批注到知识卡');
       if (!isLocalFileOnlyActive()) {
         await upsertConceptProgress(conceptProgressRef.current[key]);
       }
       void syncToBoundFile();
       return normalized;
     },
-    [activeCourse.meta.id, showToast],
+    [activeCourse.meta.id, activeCourse.concepts, showToast],
   );
 
   const updateConceptAnnotation = useCallback(
