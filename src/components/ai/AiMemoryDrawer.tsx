@@ -35,6 +35,7 @@ import {
   DialogTitle,
   SheetContent,
 } from '@/components/ui/dialog';
+import { FormFieldHeader } from '@/components/ui/filter-checkbox';
 import { cn } from '@/lib/utils';
 
 const MEMORY_KINDS: readonly AiMemoryKind[] = [
@@ -359,8 +360,8 @@ export function AiMemoryDrawer({
         {/* Header */}
         <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border bg-surface px-4 py-3.5">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
-              <Bookmark className="h-3.5 w-3.5 shrink-0" />
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Bookmark className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               轻量个人记忆库 · 本课 + 全局偏好
             </div>
             <DialogTitle className="mt-0.5 text-sm">
@@ -376,7 +377,7 @@ export function AiMemoryDrawer({
             aria-label="关闭个人记忆库"
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
 
@@ -391,10 +392,10 @@ export function AiMemoryDrawer({
                 data-testid="ai-memory-filter-all"
                 onClick={() => setKindFilter('all')}
                 className={cn(
-                  'rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                  'rounded-full border px-2 py-0.5 text-[11px] transition-colors cursor-pointer whitespace-nowrap',
                   kindFilter === 'all'
-                    ? 'border-primary bg-primary-soft text-primary'
-                    : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                    ? 'border-border-strong bg-surface font-semibold text-foreground shadow-xs'
+                    : 'border-border bg-surface/60 font-medium text-muted-foreground hover:text-foreground',
                 )}
               >
                 全部 ({countsByKind.all})
@@ -408,10 +409,10 @@ export function AiMemoryDrawer({
                   data-testid={`ai-memory-filter-${k}`}
                   onClick={() => setKindFilter(k)}
                   className={cn(
-                    'rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    'rounded-full border px-2 py-0.5 text-[11px] transition-colors cursor-pointer whitespace-nowrap',
                     kindFilter === k
-                      ? 'border-primary bg-primary-soft text-primary'
-                      : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                      ? 'border-border-strong bg-surface font-semibold text-foreground shadow-xs'
+                      : 'border-border bg-surface/60 font-medium text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {SHORT_KIND_LABELS[k]} ({countsByKind[k]})
@@ -422,25 +423,28 @@ export function AiMemoryDrawer({
             <Button
               type="button"
               size="xs"
-              variant={formOpen && !form.editingId ? 'secondary' : 'soft'}
+              variant="outline"
               data-testid="ai-memory-add-btn"
               onClick={() => (formOpen && !form.editingId ? setFormOpen(false) : openCreateForm())}
               className="h-6 px-2 text-[11px]"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-3 w-3" strokeWidth={1.75} />
               新增记忆
             </Button>
           </div>
 
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+              strokeWidth={1.75}
+            />
             <input
               type="text"
               data-testid="ai-memory-search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索记忆标题、内容、标签或关联知识点..."
-              className="h-7 w-full rounded-md border border-border bg-surface pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              placeholder="搜索记忆标题、内容、标签或关联知识点…"
+              className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
             {searchQuery && (
               <button
@@ -449,7 +453,7 @@ export function AiMemoryDrawer({
                 aria-label="清空搜索"
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                <X className="h-3 w-3" />
+                <X className="h-3 w-3" strokeWidth={1.75} />
               </button>
             )}
           </div>
@@ -461,10 +465,10 @@ export function AiMemoryDrawer({
                 'flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]',
                 activePinnedCount > MAX_PINNED_INJECTED
                   ? 'border-sem-warn/40 bg-sem-warn-soft/55 text-sem-warn'
-                  : 'border-primary/25 bg-primary-soft/35 text-primary',
+                  : 'border-border bg-surface text-muted-foreground',
               )}
             >
-              <Pin className="h-3 w-3 shrink-0" />
+              <Pin className="h-3 w-3 shrink-0" strokeWidth={1.75} />
               <span>
                 {activePinnedCount > MAX_PINNED_INJECTED
                   ? `当前已置顶 ${activePinnedCount} 条启用记忆，系统提示词每轮最多常驻注入前 ${MAX_PINNED_INJECTED} 条，建议精简置顶项。`
@@ -480,12 +484,12 @@ export function AiMemoryDrawer({
           {editableDrafts.length > 0 && (
             <section
               data-testid="ai-memory-distill-review"
-              className="rounded-xl border border-primary/40 bg-primary-soft/20 p-3 space-y-2.5"
+              className="rounded-xl border border-border-strong bg-surface-subtle/40 p-3 space-y-2.5"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                     对话提炼候选记忆（待你确认后入库）
                   </div>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -498,7 +502,7 @@ export function AiMemoryDrawer({
                   aria-label="关闭提炼预览"
                   className="rounded p-1 text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </button>
               </div>
 
@@ -664,11 +668,12 @@ export function AiMemoryDrawer({
                 <Button
                   type="button"
                   size="xs"
+                  variant={formOpen ? 'outline' : 'default'}
                   data-testid="ai-memory-confirm-drafts-btn"
                   disabled={selectedDrafts.length === 0 || savingDrafts}
                   onClick={() => void handleConfirmDrafts()}
                 >
-                  <Check className="h-3.5 w-3.5" />
+                  <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                   确认保存选中 ({selectedDrafts.length})
                 </Button>
               </div>
@@ -680,7 +685,7 @@ export function AiMemoryDrawer({
             <form
               data-testid="ai-memory-inline-form"
               onSubmit={(e) => void handleSubmitForm(e)}
-              className="rounded-xl border border-primary/35 bg-surface-subtle/50 p-3 space-y-2.5"
+              className="rounded-xl border border-border-strong bg-surface-subtle/45 p-3 space-y-2.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">
@@ -692,25 +697,20 @@ export function AiMemoryDrawer({
                   aria-label="收起表单"
                   className="rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </button>
               </div>
 
               {/* Kind & Scope */}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-start">
                 <div className="space-y-1">
-                  <label
-                    htmlFor="ai-mem-kind"
-                    className="block text-[11px] font-medium text-muted-foreground"
-                  >
-                    记忆类型
-                  </label>
+                  <FormFieldHeader label="记忆类型" htmlFor="ai-mem-kind" />
                   <select
                     id="ai-mem-kind"
                     data-testid="ai-memory-form-kind"
                     value={form.kind}
                     onChange={(e) => handleFormKindChange(e.target.value as AiMemoryKind)}
-                    className="h-7 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                    className="h-9 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
                   >
                     {MEMORY_KINDS.map((k) => (
                       <option key={k} value={k}>
@@ -721,13 +721,11 @@ export function AiMemoryDrawer({
                 </div>
 
                 <div className="space-y-1">
-                  <span className="block text-[11px] font-medium text-muted-foreground">
-                    生效范围
-                  </span>
+                  <FormFieldHeader label="生效范围" />
                   <div
                     role="radiogroup"
                     aria-label="记忆生效范围"
-                    className="inline-flex h-7 w-full rounded-md border border-border bg-surface p-0.5 text-[11px]"
+                    className="inline-flex h-9 w-full rounded-md border border-border bg-surface-subtle p-0.5 text-xs"
                   >
                     <button
                       type="button"
@@ -738,7 +736,7 @@ export function AiMemoryDrawer({
                       className={cn(
                         'flex-1 rounded px-2 transition-colors cursor-pointer',
                         !form.isGlobal
-                          ? 'bg-primary-soft font-medium text-primary'
+                          ? 'bg-surface font-semibold text-foreground shadow-xs'
                           : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
@@ -765,7 +763,7 @@ export function AiMemoryDrawer({
                         form.kind !== 'preference'
                           ? 'cursor-not-allowed opacity-45 text-muted-foreground'
                           : form.isGlobal
-                            ? 'bg-primary-soft font-medium text-primary cursor-pointer'
+                            ? 'bg-surface font-semibold text-foreground shadow-xs cursor-pointer'
                             : 'text-muted-foreground hover:text-foreground cursor-pointer',
                       )}
                     >
@@ -946,10 +944,11 @@ export function AiMemoryDrawer({
                   <Button
                     type="submit"
                     size="xs"
+                    variant="default"
                     data-testid="ai-memory-form-submit"
                     disabled={!form.title.trim() || !form.content.trim() || savingForm}
                   >
-                    <Check className="h-3 w-3" />
+                    <Check className="h-3 w-3" strokeWidth={1.75} />
                     {form.editingId ? '保存修改' : '保存到记忆库'}
                   </Button>
                 </div>
@@ -989,7 +988,7 @@ export function AiMemoryDrawer({
                       !m.enabled
                         ? 'border-border/70 bg-surface-subtle/30 opacity-65'
                         : m.pinned
-                          ? 'border-primary/35 bg-primary-soft/15'
+                          ? 'border-border-strong bg-surface shadow-xs'
                           : 'border-border bg-surface',
                     )}
                   >
@@ -1000,16 +999,16 @@ export function AiMemoryDrawer({
                             {AI_MEMORY_KIND_LABELS[m.kind]}
                           </Badge>
                           {isGlobal ? (
-                            <Badge variant="primary">
-                              <Globe className="h-2.5 w-2.5" />
+                            <Badge variant="default">
+                              <Globe className="h-2.5 w-2.5" strokeWidth={1.75} />
                               跨课全局
                             </Badge>
                           ) : (
                             <Badge variant="neutral">仅本课</Badge>
                           )}
                           {m.pinned && (
-                            <Badge variant="primary">
-                              <Pin className="h-2.5 w-2.5" />
+                            <Badge variant="default">
+                              <Pin className="h-2.5 w-2.5" strokeWidth={1.75} />
                               置顶常驻
                             </Badge>
                           )}
@@ -1031,14 +1030,14 @@ export function AiMemoryDrawer({
                           className={cn(
                             'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer',
                             m.pinned
-                              ? 'bg-primary-soft text-primary'
+                              ? 'bg-surface-subtle text-foreground'
                               : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
                           )}
                         >
                           {m.pinned ? (
-                            <PinOff className="h-3.5 w-3.5" />
+                            <PinOff className="h-3.5 w-3.5" strokeWidth={1.75} />
                           ) : (
-                            <Pin className="h-3.5 w-3.5" />
+                            <Pin className="h-3.5 w-3.5" strokeWidth={1.75} />
                           )}
                         </button>
 
@@ -1056,9 +1055,9 @@ export function AiMemoryDrawer({
                           )}
                         >
                           {m.enabled ? (
-                            <PauseCircle className="h-3.5 w-3.5" />
+                            <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
                           ) : (
-                            <PlayCircle className="h-3.5 w-3.5" />
+                            <PlayCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
                           )}
                         </button>
 
@@ -1070,7 +1069,7 @@ export function AiMemoryDrawer({
                           aria-label="编辑记忆"
                           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                         >
-                          <Edit3 className="h-3.5 w-3.5" />
+                          <Edit3 className="h-3.5 w-3.5" strokeWidth={1.75} />
                         </button>
 
                         <button
@@ -1084,7 +1083,7 @@ export function AiMemoryDrawer({
                           aria-label="删除记忆"
                           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                         </button>
                       </div>
                     </div>

@@ -22,6 +22,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { FormFieldHeader } from '@/components/ui/filter-checkbox';
 import { cn } from '@/lib/utils';
 
 const RAG_BIAS_OPTIONS: Array<{
@@ -203,8 +204,8 @@ export function AiPromptManagerDialog({
         className="max-h-[88vh] w-[min(94vw,46rem)] overflow-y-auto sk-scroll-pane p-5"
       >
         <div className="pr-8">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
             教学模式与自定义 Prompt 预设管理
           </div>
           <DialogTitle className="mt-1">AI 教学模式与预设管理</DialogTitle>
@@ -225,7 +226,7 @@ export function AiPromptManagerDialog({
               <Button
                 type="button"
                 size="xs"
-                variant="soft"
+                variant="outline"
                 data-testid="ai-prompt-new-custom-btn"
                 onClick={() => {
                   setError(null);
@@ -233,7 +234,7 @@ export function AiPromptManagerDialog({
                 }}
                 className="h-6 px-2 text-[11px]"
               >
-                <Plus className="h-3 w-3" />
+                <Plus className="h-3 w-3" strokeWidth={1.75} />
                 新建自定义预设
               </Button>
             </div>
@@ -244,10 +245,10 @@ export function AiPromptManagerDialog({
                 ref={editorFormRef}
                 data-testid="ai-prompt-editor-form"
                 onSubmit={(e) => void handleSave(e)}
-                className="rounded-xl border border-primary/40 bg-primary-soft/15 p-3.5 space-y-3"
+                className="rounded-xl border border-border-strong bg-surface-subtle/45 p-3.5 space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-primary">
+                  <span className="text-xs font-semibold text-foreground">
                     {editing.isNew ? '新建 / 复制自定义预设' : `编辑预设：${editing.label}`}
                   </span>
                   <button
@@ -256,18 +257,13 @@ export function AiPromptManagerDialog({
                     aria-label="关闭预设编辑器"
                     className="rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-start">
                   <div className="space-y-1 sm:col-span-1">
-                    <label
-                      htmlFor="ai-preset-label"
-                      className="block text-[11px] font-medium text-foreground"
-                    >
-                      预设名称 *
-                    </label>
+                    <FormFieldHeader label="预设名称 *" htmlFor="ai-preset-label" />
                     <input
                       id="ai-preset-label"
                       data-testid="ai-prompt-input-label"
@@ -279,17 +275,12 @@ export function AiPromptManagerDialog({
                         setEditing((prev) => (prev ? { ...prev, label: e.target.value } : prev))
                       }
                       placeholder="例如：英文简答题润色"
-                      className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                      className="h-9 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label
-                      htmlFor="ai-preset-short"
-                      className="block text-[11px] font-medium text-foreground"
-                    >
-                      短标签（最多 12 字）
-                    </label>
+                    <FormFieldHeader label="短标签（最多 12 字）" htmlFor="ai-preset-short" />
                     <input
                       id="ai-preset-short"
                       data-testid="ai-prompt-input-short"
@@ -302,17 +293,12 @@ export function AiPromptManagerDialog({
                         )
                       }
                       placeholder="例如：润色"
-                      className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                      className="h-9 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label
-                      htmlFor="ai-preset-bias"
-                      className="block text-[11px] font-medium text-foreground"
-                    >
-                      RAG 检索偏置
-                    </label>
+                    <FormFieldHeader label="RAG 检索偏置" htmlFor="ai-preset-bias" />
                     <select
                       id="ai-preset-bias"
                       data-testid="ai-prompt-input-bias"
@@ -324,7 +310,7 @@ export function AiPromptManagerDialog({
                             : prev,
                         )
                       }
-                      className="h-8 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                      className="h-9 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                     >
                       {RAG_BIAS_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -336,12 +322,7 @@ export function AiPromptManagerDialog({
                 </div>
 
                 <div className="space-y-1">
-                  <label
-                    htmlFor="ai-preset-desc"
-                    className="block text-[11px] font-medium text-foreground"
-                  >
-                    一句话简介
-                  </label>
+                  <FormFieldHeader label="一句话简介" htmlFor="ai-preset-desc" />
                   <input
                     id="ai-preset-desc"
                     data-testid="ai-prompt-input-desc"
@@ -353,8 +334,8 @@ export function AiPromptManagerDialog({
                         prev ? { ...prev, description: e.target.value } : prev,
                       )
                     }
-                    placeholder="说明这个模式适合什么学习场景..."
-                    className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                    placeholder="说明这个模式适合什么学习场景…"
+                    className="h-9 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
                   />
                 </div>
 
@@ -437,10 +418,11 @@ export function AiPromptManagerDialog({
                   <Button
                     type="submit"
                     size="xs"
+                    variant="default"
                     data-testid="ai-prompt-save-btn"
                     disabled={saving}
                   >
-                    <Check className="h-3.5 w-3.5" />
+                    <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                     保存预设
                   </Button>
                 </div>
@@ -462,7 +444,7 @@ export function AiPromptManagerDialog({
                       className={cn(
                         'rounded-xl border p-3 space-y-1.5 transition-colors',
                         isActive
-                          ? 'border-primary bg-primary-soft/20'
+                          ? 'border-border-strong bg-surface-subtle/40'
                           : 'border-border bg-surface',
                       )}
                     >
@@ -472,7 +454,7 @@ export function AiPromptManagerDialog({
                             <span className="truncate text-xs font-semibold text-foreground">
                               {preset.label}
                             </span>
-                            <Badge variant="primary">{RAG_BIAS_LABEL[preset.ragBias]}</Badge>
+                            <Badge variant="default">{RAG_BIAS_LABEL[preset.ragBias]}</Badge>
                           </div>
                           {preset.description && (
                             <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
@@ -488,7 +470,7 @@ export function AiPromptManagerDialog({
                             aria-label="编辑预设"
                             className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                           >
-                            <Edit3 className="h-3.5 w-3.5" />
+                            <Edit3 className="h-3.5 w-3.5" strokeWidth={1.75} />
                           </button>
                           <button
                             type="button"
@@ -497,7 +479,7 @@ export function AiPromptManagerDialog({
                             aria-label="删除预设"
                             className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                           </button>
                         </div>
                       </div>
@@ -535,7 +517,7 @@ export function AiPromptManagerDialog({
           {/* Built-in 7 Pedagogical Modes Section */}
           <section className="space-y-2.5">
             <div className="flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-primary" />
+              <Sparkles className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
               <h3 className="text-xs font-semibold text-foreground">
                 内置教学模式（{BUILT_IN_PROMPT_MODES.length} 种）
               </h3>
@@ -551,8 +533,8 @@ export function AiPromptManagerDialog({
                     className={cn(
                       'rounded-xl border p-3 space-y-2',
                       isActive
-                        ? 'border-primary/50 bg-primary-soft/15'
-                        : 'border-border bg-surface-subtle/30',
+                        ? 'border-border-strong bg-surface-subtle/50'
+                        : 'border-border bg-surface-subtle/20',
                     )}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -562,7 +544,7 @@ export function AiPromptManagerDialog({
                             {mode.label}
                           </span>
                           <Badge variant="default">{mode.shortLabel}</Badge>
-                          <Badge variant="primary">
+                          <Badge variant="neutral">
                             RAG: {RAG_BIAS_LABEL[mode.ragBias]}
                           </Badge>
                           {isActive && <Badge variant="ok">当前模式</Badge>}
@@ -581,14 +563,14 @@ export function AiPromptManagerDialog({
                           onClick={() => startCloneBuiltIn(mode)}
                           className="h-6 px-2 text-[11px]"
                         >
-                          <Copy className="h-3 w-3" />
+                          <Copy className="h-3 w-3" strokeWidth={1.75} />
                           复制为自定义预设
                         </Button>
                         {!isActive && (
                           <Button
                             type="button"
                             size="xs"
-                            variant="soft"
+                            variant="outline"
                             onClick={() => {
                               onSelectMode(mode.id);
                               onOpenChange(false);

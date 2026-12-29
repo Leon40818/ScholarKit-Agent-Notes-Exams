@@ -85,15 +85,15 @@ export function ErrorNotebook() {
           {activeItems.length > 0 && (
             <>
               <Button
-                variant="soft"
+                variant="outline"
                 data-testid="error-ai-drill-btn"
                 onClick={launchAiDrillFromErrors}
               >
-                <Sparkles className="h-4 w-4" />
-                ✨ AI 基于错题补充出题
+                <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+                AI 基于错题补充出题
               </Button>
-              <Button onClick={launchWrongDrill}>
-                <RotateCcw className="h-4 w-4" />
+              <Button variant="default" onClick={launchWrongDrill}>
+                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
                 一键重刷未攻克错题 ({activeItems.length})
               </Button>
             </>
@@ -104,7 +104,7 @@ export function ErrorNotebook() {
               data-testid="error-export-ai-btn"
               onClick={() => openExportCenter('ai_pack')}
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4" strokeWidth={1.75} />
               导出错题给外部 AI
             </Button>
           )}
@@ -166,7 +166,7 @@ export function ErrorNotebook() {
                     </Button>
                     <Button
                       size="xs"
-                      variant="soft"
+                      variant="outline"
                       onClick={() => void toggleWrongResolved(item.id, true)}
                     >
                       标记已攻克

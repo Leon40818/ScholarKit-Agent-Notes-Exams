@@ -10,39 +10,51 @@ import {
   Hash,
   Layers,
   Moon,
+  RotateCcw,
   Search,
   Sparkles,
   Sun,
 } from 'lucide-react';
-import type { SearchDocument } from '@schema/index';
-import { useStudy, type MasteryFilter } from '@/engine/study-context';
+import type { MasteryLevel, SearchDocument } from '@schema/index';
+import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
-import { MASTERY_LEVELS, MASTERY_STATUS_META } from '@/lib/mastery';
+import {
+  MASTERY_LEVELS,
+  MASTERY_STATUS_META,
+  masteryToScore,
+} from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 
-const KIND_LABELS = {
-  concept: { label: '核心知识点', Icon: Layers },
-  term: { label: '术语', Icon: Hash },
-  question: { label: '练习题', Icon: FileCheck2 },
-  module: { label: '章节', Icon: BookOpen },
+const KIND_LABELS: Record<
+  SearchDocument['kind'],
+  { label: string; shortLabel: string; Icon: typeof Layers }
+> = {
+  concept: { label: '核心知识点', shortLabel: '知识点', Icon: Layers },
+  term: { label: '术语', shortLabel: '术语', Icon: Hash },
+  question: { label: '练习题', shortLabel: '练习题', Icon: FileCheck2 },
+  module: { label: '章节', shortLabel: '章节', Icon: BookOpen },
 };
 
-const MASTERY_CHIPS: Array<{ key: MasteryFilter; label: string }> = [
-  { key: 'all', label: '全部状态' },
-  { key: 'flagged', label: '已标旗' },
-  { key: 'collected', label: '已收藏' },
-  { key: 'weak', label: '薄弱(1–3)' },
-  { key: 'proficient', label: '已熟练(4–5)' },
-  ...MASTERY_LEVELS.map((lv) => ({
-    key: lv.status as MasteryFilter,
-    label: `${lv.level}分 ${lv.label}`,
-  })),
-  { key: 'unassessed', label: '未评估' },
+const KIND_OPTIONS: Array<{ kind: SearchDocument['kind']; label: string }> = [
+  { kind: 'concept', label: '知识点' },
+  { kind: 'term', label: '术语' },
+  { kind: 'question', label: '练习题' },
+  { kind: 'module', label: '章节' },
 ];
 
-type KindFilter = 'all' | SearchDocument['kind'];
+const WEAK_LEVELS: readonly MasteryLevel[] = [1, 2, 3];
+const PROFICIENT_LEVELS: readonly MasteryLevel[] = [4, 5];
+
+function sameLevels(a: readonly MasteryLevel[], b: readonly MasteryLevel[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export function CommandPalette() {
   const {
@@ -60,20 +72,63 @@ export function CommandPalette() {
     getConceptStatus,
     getConceptFlag,
     isConceptCollected,
-    matchesMasteryFilter,
     setMasteryFilter,
     openExportCenter,
   } = useStudy();
+  const { setFilterEnabled } = useConceptFilter();
 
   const [query, setQuery] = useState('');
-  const [kindFilter, setKindFilter] = useState<KindFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<MasteryFilter>('all');
+  const [selectedKinds, setSelectedKinds] = useState<SearchDocument['kind'][]>([]);
+  const [selectedLevels, setSelectedLevels] = useState<MasteryLevel[]>([]);
+  const [includeUnassessed, setIncludeUnassessed] = useState(false);
   const [flagColorFilter, setFlagColorFilter] = useState<FlagColor[]>([]);
+  const [requireFlagged, setRequireFlagged] = useState(false);
+  const [requireCollected, setRequireCollected] = useState(false);
+
+  const toggleKind = (kind: SearchDocument['kind']) => {
+    setSelectedKinds((prev) =>
+      prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind],
+    );
+  };
+
+  const toggleLevel = (level: MasteryLevel) => {
+    setSelectedLevels((prev) =>
+      prev.includes(level)
+        ? prev.filter((lv) => lv !== level)
+        : [...prev, level].sort((a, b) => a - b),
+    );
+  };
+
+  const applyQuickLevels = (levels: readonly MasteryLevel[]) => {
+    if (!includeUnassessed && sameLevels(selectedLevels, levels)) {
+      setSelectedLevels([]);
+    } else {
+      setSelectedLevels([...levels]);
+      setIncludeUnassessed(false);
+    }
+  };
 
   const togglePaletteFlagColor = (color: FlagColor) => {
     setFlagColorFilter((prev) =>
       prev.includes(color) ? prev.filter((c) => c !== color) : [...prev, color],
     );
+  };
+
+  const hasAnyFilter =
+    selectedKinds.length > 0 ||
+    selectedLevels.length > 0 ||
+    includeUnassessed ||
+    flagColorFilter.length > 0 ||
+    requireFlagged ||
+    requireCollected;
+
+  const clearAllFilters = () => {
+    setSelectedKinds([]);
+    setSelectedLevels([]);
+    setIncludeUnassessed(false);
+    setFlagColorFilter([]);
+    setRequireFlagged(false);
+    setRequireCollected(false);
   };
 
   const questionConceptMap = useMemo(() => {
@@ -91,62 +146,83 @@ export function CommandPalette() {
       ? searchEngine.search(query, 40, activeCourse.meta.id)
       : activeCourse.searchDocs;
 
-    const matchesPaletteFlagColor = (conceptId: string) => {
-      if (flagColorFilter.length === 0) return true;
-      const color = getConceptFlag(conceptId);
-      return color !== null && flagColorFilter.includes(color);
+    const getDocConceptIds = (doc: SearchDocument): string[] => {
+      if (doc.kind === 'concept') return [doc.targetId];
+      if (doc.kind === 'term') {
+        return activeCourse.concepts[doc.targetId] ? [doc.targetId] : [];
+      }
+      if (doc.kind === 'question' && doc.examId) {
+        return questionConceptMap.get(`${doc.examId}:${doc.targetId}`) ?? [];
+      }
+      return [];
     };
+
+    const hasMasteryFacet = selectedLevels.length > 0 || includeUnassessed;
+    const hasFlagColorFacet = flagColorFilter.length > 0;
 
     return base
       .filter((doc) => {
-        if (kindFilter !== 'all' && doc.kind !== kindFilter) return false;
-        if (statusFilter !== 'all') {
-          if (doc.kind === 'concept') {
-            if (!matchesMasteryFilter(doc.targetId, statusFilter)) return false;
-          } else if (doc.kind === 'term') {
-            if (
-              !activeCourse.concepts[doc.targetId] ||
-              !matchesMasteryFilter(doc.targetId, statusFilter)
-            ) {
-              return false;
-            }
-          } else if (doc.kind === 'question' && doc.examId) {
-            const cids = questionConceptMap.get(`${doc.examId}:${doc.targetId}`) ?? [];
-            if (!cids.some((cid) => matchesMasteryFilter(cid, statusFilter))) return false;
-          } else {
+        // Group 1: Content Kind (OR within group)
+        if (selectedKinds.length > 0 && !selectedKinds.includes(doc.kind)) {
+          return false;
+        }
+
+        const cids =
+          hasMasteryFacet || hasFlagColorFacet || requireFlagged || requireCollected
+            ? getDocConceptIds(doc)
+            : [];
+
+        // Group 2: Mastery Levels + Unassessed (OR within group)
+        if (hasMasteryFacet) {
+          if (cids.length === 0) return false;
+          const ok = cids.some((cid) => {
+            const score = masteryToScore(getConceptStatus(cid));
+            if (score === 0) return includeUnassessed;
+            return selectedLevels.includes(score as MasteryLevel);
+          });
+          if (!ok) return false;
+        }
+
+        // Group 3: Flag Colors (OR within group)
+        if (hasFlagColorFacet) {
+          if (cids.length === 0) return false;
+          const ok = cids.some((cid) => {
+            const color = getConceptFlag(cid);
+            return color !== null && flagColorFilter.includes(color);
+          });
+          if (!ok) return false;
+        }
+
+        // Group 4: Mark Signals (Flagged / Collected)
+        if (requireFlagged) {
+          if (cids.length === 0 || !cids.some((cid) => getConceptFlag(cid) !== null)) {
             return false;
           }
         }
-        if (flagColorFilter.length > 0) {
-          if (doc.kind === 'concept') {
-            return matchesPaletteFlagColor(doc.targetId);
+        if (requireCollected) {
+          if (cids.length === 0 || !cids.some((cid) => isConceptCollected(cid))) {
+            return false;
           }
-          if (doc.kind === 'term') {
-            return (
-              Boolean(activeCourse.concepts[doc.targetId]) &&
-              matchesPaletteFlagColor(doc.targetId)
-            );
-          }
-          if (doc.kind === 'question' && doc.examId) {
-            const cids = questionConceptMap.get(`${doc.examId}:${doc.targetId}`) ?? [];
-            return cids.some((cid) => matchesPaletteFlagColor(cid));
-          }
-          return false;
         }
+
         return true;
       })
       .slice(0, 24);
   }, [
     query,
-    kindFilter,
-    statusFilter,
+    selectedKinds,
+    selectedLevels,
+    includeUnassessed,
     flagColorFilter,
+    requireFlagged,
+    requireCollected,
     searchEngine,
     activeCourse.meta.id,
     activeCourse.searchDocs,
     activeCourse.concepts,
+    getConceptStatus,
     getConceptFlag,
-    matchesMasteryFilter,
+    isConceptCollected,
     questionConceptMap,
   ]);
 
@@ -168,21 +244,25 @@ export function CommandPalette() {
     }
   };
 
+  const isWeakQuickActive = !includeUnassessed && sameLevels(selectedLevels, WEAK_LEVELS);
+  const isProficientQuickActive =
+    !includeUnassessed && sameLevels(selectedLevels, PROFICIENT_LEVELS);
+
   return (
     <Dialog open={commandOpen} onOpenChange={setCommandOpen}>
       <DialogContent
         hideClose
-        className="w-[min(94vw,42rem)] overflow-hidden p-0 gap-0"
+        className="w-[min(94vw,44rem)] overflow-hidden p-0 gap-0"
       >
         <DialogTitle className="sr-only">离线中英全局检索与按掌握状态筛选</DialogTitle>
         <Command shouldFilter={false} className="bg-surface text-foreground">
           {/* Input Row */}
           <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
-            <Search className="h-4 w-4 text-muted-foreground shrink-0" />
+            <Search className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.75} />
             <Command.Input
               value={query}
               onValueChange={setQuery}
-              placeholder="搜知识点、术语、题号（中英混搜），或直接按下方掌握状态筛选..."
+              placeholder="搜知识点、术语、题号（中英混搜），或勾选下方条件筛选..."
               className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -190,108 +270,182 @@ export function CommandPalette() {
             </kbd>
           </div>
 
-          {/* Faceted Filter Bar: Kind + Mastery Status */}
-          <div className="border-b border-border bg-surface-subtle/50 px-3.5 py-2 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="mr-1 text-muted-foreground">类型:</span>
-              {(
-                [
-                  ['all', '全部'],
-                  ['concept', '知识点'],
-                  ['term', '术语'],
-                  ['question', '练习题'],
-                  ['module', '章节'],
-                ] as Array<[KindFilter, string]>
-              ).map(([k, label]) => (
+          {/* 4 Orthogonal Grouped Linear Checkbox Filter Fieldsets */}
+          <div className="border-b border-border bg-surface-subtle/45 px-3.5 py-2.5 space-y-2">
+            {hasAnyFilter && (
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-muted-foreground">
+                  已启用多维筛选（组间交集、组内并集）
+                </span>
                 <button
-                  key={k}
                   type="button"
-                  onClick={() => setKindFilter(k)}
-                  className={cn(
-                    'rounded px-2 py-0.5 transition-colors cursor-pointer',
-                    kindFilter === k
-                      ? 'bg-primary text-primary-foreground font-medium'
-                      : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-                  )}
+                  onClick={clearAllFilters}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
                 >
-                  {label}
+                  <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                  清空筛选
                 </button>
-              ))}
-            </div>
+              </div>
+            )}
 
-            <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="mr-1 text-muted-foreground">熟练度:</span>
-              {MASTERY_CHIPS.map((chip) => (
-                <button
-                  key={chip.key}
-                  type="button"
-                  onClick={() => setStatusFilter(chip.key)}
-                  className={cn(
-                    'rounded px-2 py-0.5 transition-colors cursor-pointer',
-                    statusFilter === chip.key
-                      ? 'bg-primary-soft text-primary font-medium ring-1 ring-primary/35'
-                      : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-                  )}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="mr-1 text-muted-foreground">旗帜色标:</span>
-              {FLAG_COLORS.map((color) => {
-                const meta = FLAG_META[color];
-                const active = flagColorFilter.includes(color);
-                return (
-                  <button
-                    key={color}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => togglePaletteFlagColor(color)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 transition-colors cursor-pointer',
-                      active
-                        ? meta.activePillClass
-                        : 'border-border bg-surface text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Flag
-                      className={cn(
-                        'h-2.5 w-2.5 fill-current',
-                        active ? 'text-current' : meta.textClass,
-                      )}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {/* Group 1: Content Kind */}
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0">
+                <legend className="sr-only">内容类型</legend>
+                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
+                  内容类型
+                </div>
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  {KIND_OPTIONS.map((opt) => (
+                    <FilterCheckbox
+                      key={opt.kind}
+                      size="xs"
+                      checked={selectedKinds.includes(opt.kind)}
+                      onChange={() => toggleKind(opt.kind)}
+                      label={opt.label}
                     />
-                    {meta.label}
-                  </button>
-                );
-              })}
-              {flagColorFilter.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setFlagColorFilter([])}
-                  className="rounded px-1.5 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  清除色标
-                </button>
-              )}
+                  ))}
+                </div>
+              </fieldset>
+
+              {/* Group 4: Mark Signals (Flagged / Collected) */}
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0">
+                <legend className="sr-only">标记状态</legend>
+                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
+                  标记状态
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <FilterCheckbox
+                    size="xs"
+                    checked={requireFlagged}
+                    onChange={setRequireFlagged}
+                    icon={
+                      <Flag
+                        className="h-3 w-3 shrink-0 text-sem-warn"
+                        strokeWidth={1.75}
+                      />
+                    }
+                    label="已标旗"
+                  />
+                  <FilterCheckbox
+                    size="xs"
+                    checked={requireCollected}
+                    onChange={setRequireCollected}
+                    icon={
+                      <Bookmark
+                        className="h-3 w-3 shrink-0 text-primary"
+                        strokeWidth={1.75}
+                      />
+                    }
+                    label="已收藏"
+                  />
+                </div>
+              </fieldset>
+
+              {/* Group 2: Mastery Levels */}
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0 sm:col-span-2">
+                <legend className="sr-only">熟练度</legend>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    熟练度
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => applyQuickLevels(WEAK_LEVELS)}
+                      className={cn(
+                        'cursor-pointer transition-colors hover:text-foreground',
+                        isWeakQuickActive
+                          ? 'font-semibold text-foreground underline underline-offset-2'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      薄弱 1–3
+                    </button>
+                    <span aria-hidden="true" className="text-border-strong">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => applyQuickLevels(PROFICIENT_LEVELS)}
+                      className={cn(
+                        'cursor-pointer transition-colors hover:text-foreground',
+                        isProficientQuickActive
+                          ? 'font-semibold text-foreground underline underline-offset-2'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      熟练 4–5
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {MASTERY_LEVELS.map((lv) => (
+                    <FilterCheckbox
+                      key={lv.level}
+                      size="xs"
+                      checked={selectedLevels.includes(lv.level)}
+                      onChange={() => toggleLevel(lv.level)}
+                      icon={
+                        <span
+                          aria-hidden="true"
+                          className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
+                        />
+                      }
+                      label={`${lv.level}分`}
+                      title={lv.scoreLabel}
+                    />
+                  ))}
+                  <FilterCheckbox
+                    size="xs"
+                    checked={includeUnassessed}
+                    onChange={setIncludeUnassessed}
+                    label="未评估"
+                  />
+                </div>
+              </fieldset>
+
+              {/* Group 3: Flag Colors */}
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0 sm:col-span-2">
+                <legend className="sr-only">旗帜色标</legend>
+                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
+                  旗帜色标
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {FLAG_COLORS.map((color) => {
+                    const meta = FLAG_META[color];
+                    return (
+                      <FilterCheckbox
+                        key={color}
+                        size="xs"
+                        checked={flagColorFilter.includes(color)}
+                        onChange={() => togglePaletteFlagColor(color)}
+                        icon={
+                          <Flag
+                            className={cn('h-3 w-3 shrink-0', meta.textClass)}
+                            strokeWidth={1.75}
+                          />
+                        }
+                        label={meta.label}
+                      />
+                    );
+                  })}
+                </div>
+              </fieldset>
             </div>
           </div>
 
-          <Command.List className="max-h-[54vh] overflow-y-auto p-2">
+          <Command.List className="max-h-[48vh] overflow-y-auto p-2 sk-scroll-pane">
             {results.length === 0 && (
               <div className="py-10 text-center text-sm text-muted-foreground">
-                当前搜索/状态筛选下没有匹配条目，可放宽掌握度、旗色或清空关键词。
+                当前搜索/状态筛选下没有匹配条目，可放宽熟练度、旗色或清空关键词。
               </div>
             )}
 
             {results.length > 0 && (
               <Command.Group
                 heading={
-                  query.trim() ||
-                  statusFilter !== 'all' ||
-                  kindFilter !== 'all' ||
-                  flagColorFilter.length > 0
+                  query.trim() || hasAnyFilter
                     ? `筛选结果（${results.length}）`
                     : '快速直达'
                 }
@@ -315,7 +469,10 @@ export function CommandPalette() {
                       onSelect={() => handleSelectDoc(doc)}
                       className="flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-sm aria-selected:bg-primary-soft/65"
                     >
-                      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                      <Icon
+                        className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+                        strokeWidth={1.75}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate font-medium text-foreground">
@@ -340,7 +497,7 @@ export function CommandPalette() {
                                 itemFlagMeta.textClass,
                               )}
                             >
-                              <Flag className="h-3 w-3 fill-current" />
+                              <Flag className="h-3 w-3" strokeWidth={1.75} />
                             </span>
                           )}
                           {itemCollected && (
@@ -348,7 +505,7 @@ export function CommandPalette() {
                               title="已收藏"
                               className="inline-flex items-center text-primary shrink-0"
                             >
-                              <Bookmark className="h-3 w-3 fill-current" />
+                              <Bookmark className="h-3 w-3" strokeWidth={1.75} />
                             </span>
                           )}
                         </div>
@@ -376,7 +533,7 @@ export function CommandPalette() {
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
-                <Bookmark className="h-3.5 w-3.5 text-primary" />
+                <Bookmark className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 打开「我的收藏夹」
               </Command.Item>
               <Command.Item
@@ -387,18 +544,19 @@ export function CommandPalette() {
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
-                <EyeOff className="h-3.5 w-3.5 text-primary" />
+                <EyeOff className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 {clozeEnabled ? '关闭全页卡片挖空模式 (Alt+C)' : '开启全页卡片挖空模式 (Alt+C)'}
               </Command.Item>
               <Command.Item
                 value="action-weak-only"
                 onSelect={() => {
+                  setFilterEnabled(true);
                   setMasteryFilter('weak');
                   setCommandOpen(false);
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
-                <Sparkles className="h-3.5 w-3.5 text-sem-core" />
+                <Sparkles className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
                 讲义页仅显示「薄弱（1–3分）」知识点
               </Command.Item>
               <Command.Item
@@ -409,7 +567,7 @@ export function CommandPalette() {
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
-                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 切换到「考前速记模式」
               </Command.Item>
               <Command.Item
@@ -420,7 +578,7 @@ export function CommandPalette() {
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
-                <Download className="h-3.5 w-3.5 text-primary" />
+                <Download className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 打开「备份与 AI 导出中心」
               </Command.Item>
               <Command.Item
@@ -432,9 +590,9 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 {theme === 'dark' ? (
-                  <Sun className="h-3.5 w-3.5 text-sem-warn" />
+                  <Sun className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
                 ) : (
-                  <Moon className="h-3.5 w-3.5 text-primary" />
+                  <Moon className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 )}
                 切换浅色纸墨 / 深色暗夜主题
               </Command.Item>

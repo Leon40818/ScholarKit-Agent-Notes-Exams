@@ -202,23 +202,25 @@ export function ExamReport({
         </div>
 
         <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-border pt-4">
-          <Button onClick={onReviewAll}>逐题复盘全部解析</Button>
+          <Button variant="default" onClick={onReviewAll}>
+            逐题复盘全部解析
+          </Button>
           {stats.wrongOrWeak.length > 0 && (
             <>
               <Button
-                variant="soft"
+                variant="outline"
                 onClick={() => onRetryWrong(stats.wrongOrWeak)}
               >
-                <RotateCcw className="h-4 w-4" />
+                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
                 仅重刷错题与存疑题 ({stats.wrongOrWeak.length})
               </Button>
               <Button
-                variant="soft"
+                variant="outline"
                 data-testid="exam-report-ai-drill-btn"
                 onClick={handleLaunchAiDrill}
               >
-                <Sparkles className="h-4 w-4" />
-                ✨ AI 基于错题补充出题
+                <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+                AI 基于错题补充出题
               </Button>
             </>
           )}
@@ -227,14 +229,14 @@ export function ExamReport({
             data-testid="exam-report-export-ai-btn"
             onClick={() => openExportCenter('ai_pack')}
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4" strokeWidth={1.75} />
             导出错题给外部 AI
           </Button>
           <Button
             variant="outline"
             onClick={() => navigate({ view: 'flashcards' })}
           >
-            <Sparkles className="h-4 w-4" />
+            <Sparkles className="h-4 w-4" strokeWidth={1.75} />
             前往 FSRS 抽认卡巩固
           </Button>
         </div>

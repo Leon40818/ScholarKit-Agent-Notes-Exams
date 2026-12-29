@@ -589,7 +589,10 @@ export function ModuleView({ module }: { module: CompiledModule }) {
               <Button
                 key={k}
                 size="xs"
-                variant={cramPriorityFilter === k ? 'default' : 'outline'}
+                variant={cramPriorityFilter === k ? 'secondary' : 'outline'}
+                className={cn(
+                  cramPriorityFilter === k && 'border-foreground/50 font-semibold',
+                )}
                 onClick={() => setCramPriorityFilter(k)}
               >
                 {label}
@@ -606,11 +609,11 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           </span>
           <div className="flex items-center gap-1.5">
             <Button size="xs" variant="outline" onClick={triggerHideAllCloze}>
-              <EyeOff className="h-3.5 w-3.5" />
+              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
               全部重遮
             </Button>
-            <Button size="xs" variant="default" onClick={triggerRevealAllCloze}>
-              <Eye className="h-3.5 w-3.5" />
+            <Button size="xs" variant="outline" onClick={triggerRevealAllCloze}>
+              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
               全部揭晓
             </Button>
             <Button size="xs" variant="ghost" onClick={() => setClozeEnabled(false)}>
@@ -623,14 +626,14 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       {/* Empty State when Composable Filter matches 0 items */}
       {isConceptFilterActive && visibleBlocks.length === 0 ? (
         <div className="mt-8 rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
-          <CheckCircle2 className="mx-auto h-9 w-9 text-sem-ok" />
+          <CheckCircle2 className="mx-auto h-9 w-9 text-sem-ok" strokeWidth={1.75} />
           <h2 className="text-base font-semibold text-foreground">
             本章当前组合筛选下没有匹配的知识点
           </h2>
           <p className="text-xs text-muted-foreground">
-            你可以放宽旗标/熟练度等筛选条件，或按 \ 展开筛选面板调整组合，也可以清空条件查看完整讲义。
+            你可以点击顶部「筛选」按钮展开筛选面板调整条件，也可以暂停或清空筛选查看完整讲义。
           </p>
-          <Button size="sm" variant="soft" onClick={resetConceptFilter}>
+          <Button size="sm" variant="outline" onClick={resetConceptFilter}>
             恢复显示全部内容
           </Button>
         </div>
@@ -711,14 +714,14 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         </div>
       )}
 
-      {/* Bottom Study Loop Action Bar */}
+      {/* Bottom Study Loop Action Bar — Single Primary CTA */}
       <footer className="no-print mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
         {firstExam ? (
           <Button
-            variant="soft"
+            variant={nextModule ? 'outline' : 'default'}
             onClick={() => navigate({ view: 'exam', examId: firstExam.id })}
           >
-            <FileCheck2 className="h-4 w-4" />
+            <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
             前往配套模拟卷检验掌握度
           </Button>
         ) : (
@@ -731,7 +734,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
             onClick={() => navigate({ view: 'module', moduleId: nextModule.meta.id })}
           >
             下一章：{nextModule.meta.title.zh}
-            <ArrowRight className="h-4 w-4" />
+            <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
           </Button>
         )}
       </footer>

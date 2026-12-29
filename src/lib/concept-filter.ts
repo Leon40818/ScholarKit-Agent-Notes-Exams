@@ -15,12 +15,13 @@ import {
 export type RatingComparator = 'gte' | 'lte' | 'eq';
 export type FlagFilterMode = 'any' | 'any_flagged' | 'unflagged' | 'colors';
 export type StudySignalFilter = 'has_note' | 'has_wrong' | 'fsrs_due';
-export type MasteryFilterMode = 'any' | 'unassessed_only' | 'comparator';
+export type MasteryFilterMode = 'any' | 'unassessed_only' | 'comparator' | 'levels';
 
 export interface ConceptMasteryFilter {
   mode: MasteryFilterMode;
   comparator: RatingComparator;
   level: MasteryLevel;
+  selectedLevels?: MasteryLevel[];
   includeUnassessed: boolean;
 }
 
@@ -77,6 +78,7 @@ export const DEFAULT_CONCEPT_FILTER: ConceptFilterState = {
     mode: 'any',
     comparator: 'lte',
     level: 3,
+    selectedLevels: [],
     includeUnassessed: false,
   },
   priorities: [],
@@ -90,7 +92,10 @@ export function cloneConceptFilter(filter: ConceptFilterState): ConceptFilterSta
   return {
     flagMode: filter.flagMode,
     flagColors: [...filter.flagColors],
-    mastery: { ...filter.mastery },
+    mastery: {
+      ...filter.mastery,
+      selectedLevels: [...(filter.mastery.selectedLevels ?? [])],
+    },
     priorities: [...filter.priorities],
     collectionIds: [...filter.collectionIds],
     collectionMatchMode: filter.collectionMatchMode,
@@ -147,7 +152,12 @@ const VALID_PRIORITIES = new Set<Priority>(['core', 'important', 'background']);
 const VALID_SIGNALS = new Set<StudySignalFilter>(['has_note', 'has_wrong', 'fsrs_due']);
 const VALID_FLAG_MODES = new Set<FlagFilterMode>(['any', 'any_flagged', 'unflagged', 'colors']);
 const VALID_COMPARATORS = new Set<RatingComparator>(['gte', 'lte', 'eq']);
-const VALID_MASTERY_MODES = new Set<MasteryFilterMode>(['any', 'unassessed_only', 'comparator']);
+const VALID_MASTERY_MODES = new Set<MasteryFilterMode>([
+  'any',
+  'unassessed_only',
+  'comparator',
+  'levels',
+]);
 
 function normalizeMasteryLevel(raw: unknown, fallback: MasteryLevel = 3): MasteryLevel {
   const num = typeof raw === 'number' ? raw : Number(raw);
@@ -155,6 +165,18 @@ function normalizeMasteryLevel(raw: unknown, fallback: MasteryLevel = 3): Master
     return num as MasteryLevel;
   }
   return fallback;
+}
+
+function normalizeSelectedLevels(raw: unknown): MasteryLevel[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<MasteryLevel>();
+  for (const item of raw) {
+    const num = typeof item === 'number' ? item : Number(item);
+    if (Number.isInteger(num) && num >= 1 && num <= 5) {
+      seen.add(num as MasteryLevel);
+    }
+  }
+  return Array.from(seen).sort((a, b) => a - b);
 }
 
 export function normalizeConceptFilter(raw: unknown): ConceptFilterState {
@@ -185,7 +207,7 @@ export function normalizeConceptFilter(raw: unknown): ConceptFilterState {
     obj.mastery && typeof obj.mastery === 'object'
       ? (obj.mastery as Record<string, unknown>)
       : {};
-  const masteryMode: MasteryFilterMode =
+  let masteryMode: MasteryFilterMode =
     typeof rawMastery.mode === 'string' &&
     VALID_MASTERY_MODES.has(rawMastery.mode as MasteryFilterMode)
       ? (rawMastery.mode as MasteryFilterMode)
@@ -196,7 +218,11 @@ export function normalizeConceptFilter(raw: unknown): ConceptFilterState {
       ? (rawMastery.comparator as RatingComparator)
       : 'lte';
   const level = normalizeMasteryLevel(rawMastery.level, 3);
+  const selectedLevels = normalizeSelectedLevels(rawMastery.selectedLevels);
   const includeUnassessed = Boolean(rawMastery.includeUnassessed);
+  if (masteryMode === 'levels' && selectedLevels.length === 0 && !includeUnassessed) {
+    masteryMode = 'any';
+  }
 
   const priorities = Array.isArray(obj.priorities)
     ? Array.from(
@@ -241,6 +267,7 @@ export function normalizeConceptFilter(raw: unknown): ConceptFilterState {
       mode: masteryMode,
       comparator,
       level,
+      selectedLevels,
       includeUnassessed,
     },
     priorities,
@@ -276,7 +303,12 @@ export function countActiveFacets(filter: ConceptFilterState): number {
   ) {
     count++;
   }
-  if (filter.mastery.mode !== 'any') {
+  if (
+    filter.mastery.mode === 'comparator' ||
+    filter.mastery.mode === 'unassessed_only' ||
+    (filter.mastery.mode === 'levels' &&
+      ((filter.mastery.selectedLevels?.length ?? 0) > 0 || filter.mastery.includeUnassessed))
+  ) {
     count++;
   }
   if (filter.priorities.length > 0) {
@@ -374,6 +406,12 @@ function matchesFlagFacet(flag: FlagColor | null, filter: ConceptFilterState): b
 function matchesMasteryFacet(score: number, mastery: ConceptMasteryFilter): boolean {
   if (mastery.mode === 'any') return true;
   if (mastery.mode === 'unassessed_only') return score === 0;
+  if (mastery.mode === 'levels') {
+    const selected = mastery.selectedLevels ?? [];
+    if (selected.length === 0 && !mastery.includeUnassessed) return true;
+    if (score === 0) return mastery.includeUnassessed;
+    return selected.includes(score as MasteryLevel);
+  }
   // comparator mode
   if (score === 0) return mastery.includeUnassessed;
   switch (mastery.comparator) {
@@ -544,7 +582,9 @@ export function computeFacetCounts(
   const requireWrong = filter.signals.includes('has_wrong');
   const requireDue = filter.signals.includes('fsrs_due');
   const trackHiddenUnassessed =
-    filter.mastery.mode === 'comparator' && !filter.mastery.includeUnassessed;
+    (filter.mastery.mode === 'comparator' ||
+      (filter.mastery.mode === 'levels' && (filter.mastery.selectedLevels?.length ?? 0) > 0)) &&
+    !filter.mastery.includeUnassessed;
 
   for (let i = 0; i < conceptIds.length; i++) {
     const cid = conceptIds[i];
