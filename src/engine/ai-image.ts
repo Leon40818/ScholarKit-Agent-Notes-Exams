@@ -257,12 +257,14 @@ function base64ToBlob(b64: string, mimeType = 'image/png'): Blob {
 export async function generateAiImage(
   aiConfig: AiConfigState,
   directive: ImageGenDirective,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; promptKey?: string },
 ): Promise<GeneratedImageResult> {
   const cfg = resolveEffectiveImageGenConfig(aiConfig);
   if (!cfg) {
     throw new Error('请先在 AI 设置 →「向量与绘图」中启用并配置绘图 API');
   }
+  const cachePromptKey =
+    options?.promptKey?.trim() || computeImagePromptKey(directive.prompt, directive.aspectRatio);
 
   const req = buildImageGenRequest(cfg, directive);
   const canUseProxy = Boolean(aiConfig.useCorsProxy && isHttpOrigin());
@@ -341,9 +343,10 @@ export async function generateAiImage(
   if (rawB64) {
     const blob = base64ToBlob(rawB64, mimeType);
     const cached = await putCachedImageBlob({
-      promptKey: computeImagePromptKey(directive.prompt, directive.aspectRatio),
+      promptKey: cachePromptKey,
       rawBlob: blob,
       prompt: directive.prompt,
+      aspectRatio: directive.aspectRatio,
       caption: directive.caption,
     });
     const displayUrl =
@@ -366,9 +369,10 @@ export async function generateAiImage(
       if (imgRes.ok) {
         const imgBlob = await imgRes.blob();
         const cached = await putCachedImageBlob({
-          promptKey: computeImagePromptKey(directive.prompt, directive.aspectRatio),
+          promptKey: cachePromptKey,
           rawBlob: imgBlob,
           prompt: directive.prompt,
+          aspectRatio: directive.aspectRatio,
           caption: directive.caption,
         });
         const displayUrl =

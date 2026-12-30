@@ -1,5 +1,15 @@
 import Dexie, { type Table } from 'dexie';
 import {
+  loadAllTextHighlights,
+  replaceAllTextHighlights,
+  setTextHighlightsMemoryOnly,
+} from '@/lib/text-highlights';
+import {
+  loadAllPersonalCards,
+  replaceAllPersonalCards,
+  setPersonalCardsMemoryOnly,
+} from '@/lib/exam-sprint';
+import {
   clearBrowserStudyTables,
   isProgressSectionKey,
   loadAllProgress,
@@ -240,6 +250,8 @@ function createEmptyProgressSnapshot(): ProgressSnapshot {
     wrongItems: [],
     examDrafts: [],
     readingPositions: [],
+    textHighlights: [],
+    personalCards: [],
     collections: [],
     aiMemories: [],
     userSettings: [],
@@ -283,6 +295,8 @@ export async function getLiveCombinedSnapshot(): Promise<ProgressSnapshot> {
       wrongItems: studyPart.wrongItems ?? base.wrongItems ?? [],
       examDrafts: studyPart.examDrafts ?? base.examDrafts ?? [],
       readingPositions: studyPart.readingPositions ?? base.readingPositions ?? [],
+      textHighlights: studyPart.textHighlights ?? loadAllTextHighlights(),
+      personalCards: studyPart.personalCards ?? loadAllPersonalCards(),
       collections: studyPart.collections ?? base.collections ?? [],
       userSettings: combinedUserSettings,
       aiMemories: aiPart?.aiMemories ?? base.aiMemories ?? [],
@@ -313,6 +327,18 @@ export async function importSnapshotInLocalFileOnlyMode(
 ): Promise<{ appliedSections: ProgressSectionKey[]; written: boolean }> {
   const current = await getLiveCombinedSnapshot();
   const { merged, appliedSections } = mergeProgressSnapshots(current, incoming);
+  setTextHighlightsMemoryOnly(true);
+  setPersonalCardsMemoryOnly(true);
+  if (appliedSections.includes('mastery_notes')) {
+    replaceAllTextHighlights(merged.textHighlights ?? [], {
+      persistToStorage: false,
+      source: 'hydrate',
+    });
+    replaceAllPersonalCards(merged.personalCards ?? [], {
+      persistToStorage: false,
+      source: 'hydrate',
+    });
+  }
   emitSnapshotHydrate(merged);
   const written = await writeSnapshotToMountedFile(merged, { immediate: true });
   return { appliedSections, written };
@@ -403,11 +429,21 @@ async function readAndApplyFromHandle(
     }
 
     if (localFileOnlyMode) {
-      // Strictly hydrate in-memory without writing study content back into browser Dexie
+      // Strictly hydrate in-memory without writing study content back into browser Dexie/localStorage
       const { merged, appliedSections } = mergeProgressSnapshots(
         createEmptyProgressSnapshot(),
         parsed.incoming,
       );
+      setTextHighlightsMemoryOnly(true);
+      setPersonalCardsMemoryOnly(true);
+      replaceAllTextHighlights(merged.textHighlights ?? [], {
+        persistToStorage: false,
+        source: 'hydrate',
+      });
+      replaceAllPersonalCards(merged.personalCards ?? [], {
+        persistToStorage: false,
+        source: 'hydrate',
+      });
       emitSnapshotHydrate(merged);
       const summary = summarizeImportedSnapshot(parsed.incoming, appliedSections);
       return {
@@ -908,6 +944,16 @@ export async function setLocalFileOnlyMode(
     lastHydratedSnapshot = fullSnapshot;
     privacyTransitionLock = true;
     try {
+      setTextHighlightsMemoryOnly(true);
+      setPersonalCardsMemoryOnly(true);
+      replaceAllTextHighlights(fullSnapshot.textHighlights ?? [], {
+        persistToStorage: false,
+        source: 'hydrate',
+      });
+      replaceAllPersonalCards(fullSnapshot.personalCards ?? [], {
+        persistToStorage: false,
+        source: 'hydrate',
+      });
       await writeStoredHandleRecord({
         ...stored,
         localFileOnlyMode: true,
@@ -930,6 +976,8 @@ export async function setLocalFileOnlyMode(
 
   // Turning OFF privacy mode: persist current in-memory snapshot back to browser storage safely
   const liveSnapshot = await getLiveCombinedSnapshot();
+  setTextHighlightsMemoryOnly(false);
+  setPersonalCardsMemoryOnly(false);
   if (stored) {
     await writeStoredHandleRecord({
       ...stored,
@@ -969,6 +1017,8 @@ export async function unmountLocalFile(): Promise<void> {
 
   const wasPrivacyMode = isLocalFileOnlyActive();
   const liveSnapshot = wasPrivacyMode ? await getLiveCombinedSnapshot() : null;
+  setTextHighlightsMemoryOnly(false);
+  setPersonalCardsMemoryOnly(false);
 
   activeHandle = null;
   await deleteStoredHandleRecord();

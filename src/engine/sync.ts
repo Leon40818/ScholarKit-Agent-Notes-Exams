@@ -115,6 +115,8 @@ export async function buildModularSnapshotPayload(
   if (hasMastery && hasFlags) {
     payloadObj.conceptProgress = snapshot.conceptProgress;
     payloadObj.readingPositions = snapshot.readingPositions ?? [];
+    payloadObj.textHighlights = snapshot.textHighlights ?? [];
+    payloadObj.personalCards = snapshot.personalCards ?? [];
     payloadObj.collections = snapshot.collections ?? [];
   } else if (hasMastery) {
     // Strip flagColor/flagged from mastery-only slice while preserving annotations & weakness telemetry
@@ -143,6 +145,8 @@ export async function buildModularSnapshotPayload(
       }),
     );
     payloadObj.readingPositions = snapshot.readingPositions ?? [];
+    payloadObj.textHighlights = snapshot.textHighlights ?? [];
+    payloadObj.personalCards = snapshot.personalCards ?? [];
   } else if (hasFlags) {
     // Include flagged rows (preserving explicit flagColor) + collections without notes/status noise
     payloadObj.conceptProgress = snapshot.conceptProgress
@@ -404,7 +408,14 @@ export async function importProgressFromFile(
     const parts: string[] = [];
 
     if (appliedSections.includes('mastery_notes')) {
-      parts.push(`${snapshot.conceptProgress?.length ?? 0} 条熟练度/批注`);
+      const hlCount = snapshot.textHighlights?.length ?? 0;
+      const pCardCount = snapshot.personalCards?.length ?? 0;
+      const extras: string[] = [];
+      if (hlCount > 0) extras.push(`${hlCount} 条高亮`);
+      if (pCardCount > 0) extras.push(`${pCardCount} 张补充卡`);
+      parts.push(
+        `${snapshot.conceptProgress?.length ?? 0} 条熟练度/批注${extras.length > 0 ? `（含 ${extras.join('、')}）` : ''}`,
+      );
     }
     if (appliedSections.includes('flags_collections')) {
       const flagCount = (snapshot.conceptProgress ?? []).filter(

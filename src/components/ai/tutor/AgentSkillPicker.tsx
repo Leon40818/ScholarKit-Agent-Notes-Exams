@@ -107,7 +107,7 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
     styleSliders.analogy !== 2;
 
   return (
-    <div ref={containerRef} className="inline-flex items-center">
+    <div ref={containerRef} className="inline-flex min-w-0 items-center">
       <button
         type="button"
         data-testid="ai-agent-skill-picker-btn"
@@ -115,7 +115,7 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
         onClick={() => setOpen((v) => !v)}
         title={getModeDescription(activePromptMode)}
         className={cn(
-          'inline-flex h-7 max-w-[11.5rem] items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer',
+          'inline-flex h-7 min-w-0 max-w-[7.5rem] items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
           open
             ? 'border-border-strong bg-surface-subtle text-foreground shadow-xs'
             : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
