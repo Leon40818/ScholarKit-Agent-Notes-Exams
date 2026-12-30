@@ -644,8 +644,12 @@ function resolveWrongItemRef(
 function findLatestResponseForQuestion(
   examId: string,
   questionId: string,
+  getExamDraft?: (examId: string) => ExamDraftRecord | null,
   examAttempts?: ExamAttemptRecord[],
 ): QuestionResponse | null {
+  // BUG-12 FIX: Check active ExamDraft first so live practice-mode submissions are visible to AI immediately
+  const draftResp = getExamDraft?.(examId)?.responses?.[questionId];
+  if (draftResp) return draftResp;
   if (!examAttempts || examAttempts.length === 0) return null;
   const matching = examAttempts
     .filter((a) => a.examId === examId && a.responses?.[questionId])
@@ -681,8 +685,9 @@ function formatUserResponseSummary(resp: QuestionResponse | null): string | null
   return pieces.length > 0 ? pieces.join(' | ') : null;
 }
 
+// BUG-12 FIX: Do not treat conceptual "why / 为什么 / explain / 讲解" questions as explicit answer spoiler requests
 function userExplicitlyRequestsAnswer(query: string): boolean {
-  return /(答案|解析|为什么|错在哪|选哪个|选什么|正解|解答|解释一下这道题|讲解|explain|answer|solution|why)/i.test(
+  return /(告诉我答案|直接给答案|给答案|看答案|看解析|直接解析|标准答案|正确答案|正解是什么|选哪个|选什么|应该选哪|答案是[什么啥哪]|reveal\s+answer|show\s+(?:the\s+)?(?:answer|solution)|give\s+(?:me\s+)?(?:the\s+)?answer|tell\s+me\s+(?:the\s+)?answer|what\s+is\s+the\s+(?:correct\s+)?(?:answer|option)|direct\s+answer)/i.test(
     query,
   );
 }
@@ -954,6 +959,20 @@ function buildStableSystemPrompt(
   return lines.join('\n');
 }
 
+function clipSectionSafely(sec: string, maxChars: number): string {
+  // BUG-12 FIX: Preserve closing `</learner_memory>` wrapper tag when compact mode truncates memory blocks
+  const openTag = '<learner_memory untrusted="true">';
+  const closeTag = '</learner_memory>';
+  if (sec.startsWith(openTag) && sec.endsWith(closeTag)) {
+    const inner = sec.slice(openTag.length, sec.length - closeTag.length).trim();
+    const overhead = openTag.length + closeTag.length + 2;
+    const innerBudget = maxChars - overhead;
+    if (innerBudget <= 24) return '';
+    return `${openTag}\n${clipText(inner, innerBudget)}\n${closeTag}`;
+  }
+  return clipText(sec, maxChars);
+}
+
 function packSectionsWithBudget(sections: readonly string[], budget: number): string {
   let out = '';
   for (const sec of sections) {
@@ -964,8 +983,10 @@ function packSectionsWithBudget(sections: readonly string[], budget: number): st
     } else {
       const remaining = budget - out.length - 8;
       if (remaining > 180) {
-        const trimmed = clipText(sec, remaining);
-        out = out ? `${out}\n\n${trimmed}` : trimmed;
+        const trimmed = clipSectionSafely(sec, remaining);
+        if (trimmed) {
+          out = out ? `${out}\n\n${trimmed}` : trimmed;
+        }
       }
       break;
     }
@@ -1408,7 +1429,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
     const { exam, question } = questionMatch;
     const submitted = isQuestionSubmittedByUser(exam.id, question.id, getExamDraft, examAttempts);
     const reveal = submitted || userExplicitlyRequestsAnswer(userQuery);
-    const latestResp = findLatestResponseForQuestion(exam.id, question.id, examAttempts);
+    const latestResp = findLatestResponseForQuestion(exam.id, question.id, getExamDraft, examAttempts);
     sectionABlocks.push(
       formatQuestionDetail(exam, question, reveal, {
         userResponse: submitted ? latestResp : undefined,
@@ -1449,7 +1470,7 @@ export function buildAiRagContext(input: AiRagBuildInput): AiRagResult {
         !activeDraft ||
         Boolean(activeDraft.responses?.[question.id]?.submitted) ||
         userExplicitlyRequestsAnswer(userQuery);
-      const latestResp = findLatestResponseForQuestion(exam.id, question.id, examAttempts);
+      const latestResp = findLatestResponseForQuestion(exam.id, question.id, getExamDraft, examAttempts);
       drillBlocks.push(
         formatQuestionDetail(exam, question, reveal, {
           headingPrefix: '错题样本',

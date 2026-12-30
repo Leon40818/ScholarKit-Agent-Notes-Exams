@@ -11,6 +11,7 @@ export const FLAG_COLORS: readonly FlagColor[] = [
 export interface FlagColorMeta {
   color: FlagColor;
   label: string;
+  enLabel: string;
   shortLabel: string;
   keyDigit: '1' | '2' | '3' | '4' | '5';
   dotClass: string;
@@ -29,6 +30,7 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
   red: {
     color: 'red',
     label: '红旗',
+    enLabel: 'Red flag',
     shortLabel: '红',
     keyDigit: '1',
     dotClass: 'bg-flag-red',
@@ -43,6 +45,7 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
   yellow: {
     color: 'yellow',
     label: '黄旗',
+    enLabel: 'Yellow flag',
     shortLabel: '黄',
     keyDigit: '2',
     dotClass: 'bg-flag-yellow',
@@ -57,6 +60,7 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
   green: {
     color: 'green',
     label: '绿旗',
+    enLabel: 'Green flag',
     shortLabel: '绿',
     keyDigit: '3',
     dotClass: 'bg-flag-green',
@@ -71,6 +75,7 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
   blue: {
     color: 'blue',
     label: '蓝旗',
+    enLabel: 'Blue flag',
     shortLabel: '蓝',
     keyDigit: '4',
     dotClass: 'bg-flag-blue',
@@ -85,6 +90,7 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
   purple: {
     color: 'purple',
     label: '紫旗',
+    enLabel: 'Purple flag',
     shortLabel: '紫',
     keyDigit: '5',
     dotClass: 'bg-flag-purple',

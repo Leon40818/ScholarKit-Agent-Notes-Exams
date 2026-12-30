@@ -139,8 +139,6 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     triggerRevealAllCloze,
     triggerHideAllCloze,
     setClozeEnabled,
-    cramPriorityFilter,
-    setCramPriorityFilter,
     getConceptStatus,
     setConceptMastery,
     toggleConceptInDefaultCollection,
@@ -155,6 +153,8 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     navigate,
   } = useStudy();
   const {
+    cramPriorityFilter,
+    setCramPriorityFilter,
     isConceptFilterActive,
     matchesConceptFilter,
     resetConceptFilter,
@@ -348,11 +348,19 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       return true;
     });
 
-    // Drop trailing or empty section headings that have no content blocks beneath them
+    // BUG-08 FIX: Keep any heading (e.g. `<h2>`) that has at least one non-heading content block
+    // before the next sibling/higher heading (so `<h2>` immediately followed by `<h3>` is NEVER dropped!)
     const pruned = kept.filter((b, idx) => {
       if (b.type !== 'heading') return true;
-      const next = kept[idx + 1];
-      return Boolean(next && next.type !== 'heading');
+      for (let j = idx + 1; j < kept.length; j++) {
+        const probe = kept[j];
+        if (probe.type === 'heading') {
+          if (probe.level <= b.level) return false;
+          continue;
+        }
+        return true;
+      }
+      return false;
     });
 
     return { visibleBlocks: pruned };

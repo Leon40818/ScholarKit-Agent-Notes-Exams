@@ -101,7 +101,8 @@ function scoreDynamicMemory(
   score += overlap * 12;
 
   // Keyword hits in title / tags / content
-  const haystack = `${memory.title} ${memory.tags.join(' ')} ${memory.content}`.toLowerCase();
+  const safeTags = Array.isArray(memory.tags) ? memory.tags : [];
+  const haystack = `${memory.title} ${safeTags.join(' ')} ${memory.content}`.toLowerCase();
   if (queryLower) {
     if (memory.title.toLowerCase().includes(queryLower) || queryLower.includes(memory.title.toLowerCase())) {
       score += 6;
@@ -111,7 +112,7 @@ function scoreDynamicMemory(
         score += 3;
       }
     }
-    for (const tag of memory.tags) {
+    for (const tag of safeTags) {
       if (tag && queryLower.includes(tag.toLowerCase())) {
         score += 4;
       }

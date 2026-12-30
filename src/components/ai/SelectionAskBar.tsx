@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, HelpCircle, Scale, Sparkles } from 'lucide-react';
-import { useStudy, type AiContextSeed } from '@/engine/study-context';
+import { useDrawerLayout, useStudy, type AiContextSeed } from '@/engine/study-context';
 import { useI18n } from '@/lib/i18n';
 
 interface FloatingSelectionState {
@@ -55,11 +55,13 @@ export function SelectionAskBar() {
   const {
     activeCourse,
     drawerOpen,
+    openAiTutor,
+  } = useStudy();
+  const {
     effectiveDrawerWidth,
     shouldPushMainForDrawer,
     viewportTier,
-    openAiTutor,
-  } = useStudy();
+  } = useDrawerLayout();
   const [selectionState, setSelectionState] = useState<FloatingSelectionState | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<number | null>(null);

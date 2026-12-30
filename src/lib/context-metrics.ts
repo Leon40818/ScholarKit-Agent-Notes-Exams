@@ -249,14 +249,22 @@ export function computeBudgetBuckets(input: {
     level = 'warn';
   }
 
-  const buckets: BudgetBucketItem[] = input.categories.map((c) => {
+  const rawBuckets = input.categories.map((c) => {
     const cleanTokens = Math.max(0, Math.round(Number.isFinite(c.tokens) ? c.tokens : 0));
     return {
       ...c,
       tokens: cleanTokens,
-      sharePct: computeContextUsedPercent(cleanTokens, safeBudget),
+      rawShare: (cleanTokens / safeBudget) * 100,
     };
   });
+  // BUG-18 FIX: Calibrate category shares when sum of category tokens exceeds `safeBudget`
+  // or rounding pushes total stacked bar share past 100%.
+  const sumRawShare = rawBuckets.reduce((s, b) => s + b.rawShare, 0);
+  const scale = sumRawShare > 100 ? 100 / sumRawShare : 1;
+  const buckets: BudgetBucketItem[] = rawBuckets.map(({ rawShare, ...rest }) => ({
+    ...rest,
+    sharePct: Math.min(100, Math.max(0, rawShare * scale)),
+  }));
 
   return {
     used: safeUsed,

@@ -686,27 +686,45 @@ export function useAiWorkspace(
     [courseId, createThread, persistThreadIfEnabled],
   );
 
+  // BUG-15 FIX: Per-thread serial mutation queue prevents concurrent updateThread calls
+  // from overwriting each other while awaiting IndexedDB persistence.
+  const threadMutationQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
+
   const updateThread = useCallback(
     async (
       threadId: string,
       updater: (prev: AiThreadRecord) => AiThreadRecord,
     ): Promise<AiThreadRecord | null> => {
-      const existing = threadsRef.current.find((t) => t.id === threadId);
-      if (!existing) return null;
-      const updatedRaw = updater(existing);
-      const updated: AiThreadRecord = {
-        ...updatedRaw,
-        messageCount: updatedRaw.messages.length,
-        updatedAt: updatedRaw.updatedAt || Date.now(),
-      };
-      const saved = await persistThreadIfEnabled(updated);
-      const next = sortThreads(
-        threadsRef.current.map((t) => (t.id === saved.id ? saved : t)),
-      );
-      threadsRef.current = next;
-      setThreads(next);
-      void syncToBoundFile();
-      return saved;
+      const prevTask = threadMutationQueueRef.current.get(threadId) ?? Promise.resolve();
+      const run = prevTask
+        .catch(() => undefined)
+        .then(async (): Promise<AiThreadRecord | null> => {
+          const existing = threadsRef.current.find((t) => t.id === threadId);
+          if (!existing) return null;
+          const updatedRaw = updater(existing);
+          const updated: AiThreadRecord = {
+            ...updatedRaw,
+            messageCount: updatedRaw.messages.length,
+            updatedAt: updatedRaw.updatedAt || Date.now(),
+          };
+          const saved = await persistThreadIfEnabled(updated);
+          const next = sortThreads(
+            threadsRef.current.map((t) => (t.id === saved.id ? saved : t)),
+          );
+          threadsRef.current = next;
+          setThreads(next);
+          void syncToBoundFile();
+          return saved;
+        });
+
+      threadMutationQueueRef.current.set(threadId, run);
+      try {
+        return await run;
+      } finally {
+        if (threadMutationQueueRef.current.get(threadId) === run) {
+          threadMutationQueueRef.current.delete(threadId);
+        }
+      }
     },
     [persistThreadIfEnabled],
   );

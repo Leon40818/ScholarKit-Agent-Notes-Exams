@@ -538,17 +538,19 @@ async function compileBilingualSplitRows(
 ): Promise<CompiledBilingualRow[] | undefined> {
   if (enNodes.length === 0 || zhNodes.length === 0) return undefined;
 
+  // BUG-24 FIX: Render split EN rows with the exact same sequential cloze prefix & counter as `enHtml`,
+  // then render split ZH rows continuing the same counter with `${prefix}-zh`, so `data-cloze-id` matches 1:1.
+  const sharedClozeCounter = { value: 0 };
   const renderUnit = async (
     nodes: MdastNode[],
     lang: 'en' | 'zh',
-    rowIdx: number,
   ): Promise<string> => {
     if (nodes.length === 0) return '';
     return renderNodesToHtml(nodes, {
-      prefix: `${prefix}-split-${lang}-${rowIdx}`,
+      prefix: `${prefix}-${lang}`,
       lang,
       clozeItems: [],
-      clozeCounter: { value: 0 },
+      clozeCounter: sharedClozeCounter,
       assetBaseDir,
     });
   };
@@ -644,19 +646,21 @@ async function compileBilingualSplitRows(
 
   if (pairs.length === 0) return undefined;
 
-  const rows: CompiledBilingualRow[] = [];
+  const enHtmlList: string[] = [];
   for (let i = 0; i < pairs.length; i++) {
-    const p = pairs[i];
-    const enHtml = await renderUnit(p.en, 'en', i);
-    const zhHtml = await renderUnit(p.zh, 'zh', i);
-    rows.push({
-      kind: p.kind,
-      ordered: p.ordered,
-      index: p.index,
-      enHtml,
-      zhHtml,
-    });
+    enHtmlList.push(await renderUnit(pairs[i].en, 'en'));
   }
+  const zhHtmlList: string[] = [];
+  for (let i = 0; i < pairs.length; i++) {
+    zhHtmlList.push(await renderUnit(pairs[i].zh, 'zh'));
+  }
+  const rows: CompiledBilingualRow[] = pairs.map((p, i) => ({
+    kind: p.kind,
+    ordered: p.ordered,
+    index: p.index,
+    enHtml: enHtmlList[i],
+    zhHtml: zhHtmlList[i],
+  }));
   return rows;
 }
 
@@ -1034,15 +1038,8 @@ export async function compileModuleMarkdown(
         const sourceRef = attrs.src || undefined;
         const reason = attrs.reason || undefined;
 
-        const enDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'en',
-        );
-        const zhDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'zh',
-        );
-
-        const enNodes = enDir ? enDir.children || [] : contentChildren;
-        const zhNodes = zhDir ? zhDir.children || [] : [];
+        // BUG-14 FIX: Reuse unified `extractBilingualSubContainers` across concept & bilingual blocks
+        const { enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
 
         const clozeItems: ClozeItem[] = [];
         const clozeCounter = { value: 0 };
@@ -1097,14 +1094,7 @@ export async function compileModuleMarkdown(
 
       if (node.name === 'bilingual') {
         const id = attrs.id || `${meta.id}-bilingual-${++blockCounter}`;
-        const enDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'en',
-        );
-        const zhDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'zh',
-        );
-        const enNodes = enDir?.children || [];
-        const zhNodes = zhDir?.children || [];
+        const { enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
         const clozeItems: ClozeItem[] = [];
         const clozeCounter = { value: 0 };
         const enHtml = await renderNodesToHtml(enNodes, {

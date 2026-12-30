@@ -143,6 +143,41 @@ export function ExamWorkbench({
     finished,
   };
   const skipPersistOnUnmountRef = useRef(false);
+  const submittingRef = useRef(false);
+  const finishedAtRef = useRef<string | undefined>(undefined);
+  // BUG-10 FIX: Track per-question elapsed seconds in a ref so the 1Hz timer does not mutate
+  // `responses` state every second and trigger 1Hz disk/IndexedDB draft write thrashing.
+  const questionTimeSpentRef = useRef<Record<string, number>>(
+    (() => {
+      const init: Record<string, number> = {};
+      for (const [qid, r] of Object.entries(initialDraft?.responses ?? {})) {
+        if (typeof r.timeSpentSec === 'number' && r.timeSpentSec > 0) {
+          init[qid] = r.timeSpentSec;
+        }
+      }
+      return init;
+    })(),
+  );
+
+  const mergeResponsesWithTimeSpent = useCallback(
+    (source: Record<string, QuestionResponse>): Record<string, QuestionResponse> => {
+      const merged: Record<string, QuestionResponse> = {};
+      for (const [qid, resp] of Object.entries(source)) {
+        const tracked = questionTimeSpentRef.current[qid];
+        merged[qid] =
+          tracked !== undefined && tracked > (resp.timeSpentSec ?? 0)
+            ? { ...resp, timeSpentSec: tracked }
+            : resp;
+      }
+      for (const [qid, sec] of Object.entries(questionTimeSpentRef.current)) {
+        if (!merged[qid] && sec > 0) {
+          merged[qid] = { questionId: qid, timeSpentSec: sec };
+        }
+      }
+      return merged;
+    },
+    [],
+  );
 
   const hasMeaningfulProgress = useCallback(
     (s: typeof latestRef.current) => {
@@ -178,13 +213,20 @@ export function ExamWorkbench({
       elapsedSec: s.elapsedSec,
       hideTimer: s.hideTimer,
       scratchpadText: s.scratchpadText,
-      responses: s.responses,
+      responses: mergeResponsesWithTimeSpent(s.responses),
       attemptId: s.attemptId,
       startedAt: s.startedAt,
       updatedAt: new Date().toISOString(),
     };
     saveExamDraftState(draft);
-  }, [persistable, exam.courseId, exam.id, hasMeaningfulProgress, saveExamDraftState]);
+  }, [
+    persistable,
+    exam.courseId,
+    exam.id,
+    hasMeaningfulProgress,
+    mergeResponsesWithTimeSpent,
+    saveExamDraftState,
+  ]);
 
   // Persist immediately on any meaningful state change
   useEffect(() => {
@@ -219,6 +261,9 @@ export function ExamWorkbench({
 
   const handleRestartExam = useCallback(async () => {
     skipPersistOnUnmountRef.current = true;
+    submittingRef.current = false;
+    finishedAtRef.current = undefined;
+    questionTimeSpentRef.current = {};
     await clearExamDraftState(exam.id);
     setResponses({});
     setCurrentIndex(0);
@@ -250,19 +295,20 @@ export function ExamWorkbench({
     navigate({ view: 'dashboard' });
   }, [persistable, finished, hasMeaningfulProgress, flushDraftNow, locale, showToast, navigate]);
 
-  const currentQuestion = questions[currentIndex] ?? questions[0];
-  const currentResp: QuestionResponse = responses[currentQuestion.id] ?? {
-    questionId: currentQuestion.id,
-  };
+  const currentQuestion: CompiledQuestion | undefined = questions[currentIndex] ?? questions[0];
+  const currentQuestionId = currentQuestion?.id ?? '';
+  const currentResp: QuestionResponse = currentQuestion
+    ? (responses[currentQuestion.id] ?? { questionId: currentQuestion.id })
+    : { questionId: '' };
 
   // Auto-clear split media inspector when switching questions, viewing report, or exiting ExamWorkbench
-  const prevQuestionIdRef = useRef(currentQuestion.id);
+  const prevQuestionIdRef = useRef(currentQuestionId);
   useEffect(() => {
-    if (prevQuestionIdRef.current !== currentQuestion.id) {
-      prevQuestionIdRef.current = currentQuestion.id;
+    if (prevQuestionIdRef.current !== currentQuestionId) {
+      prevQuestionIdRef.current = currentQuestionId;
       closeMediaInspector({ preserveScroll: false });
     }
-  }, [currentQuestion.id, closeMediaInspector]);
+  }, [currentQuestionId, closeMediaInspector]);
 
   useEffect(() => {
     if (showReport) {
@@ -276,22 +322,16 @@ export function ExamWorkbench({
     };
   }, [closeMediaInspector]);
 
-  // Timer tick (tracks both exam elapsed time and active per-question timeSpentSec)
+  // Timer tick (tracks exam elapsedSec + ref-based per-question timeSpentSec without 1Hz draft thrashing)
   useEffect(() => {
-    if (finished || showReport) return;
-    const activeQid = currentQuestion.id;
+    if (finished || showReport || !currentQuestionId) return;
+    const activeQid = currentQuestionId;
     const timer = window.setInterval(() => {
       setElapsedSec((s) => s + 1);
-      setResponses((prev) => {
-        const cur = prev[activeQid] ?? { questionId: activeQid };
-        return {
-          ...prev,
-          [activeQid]: { ...cur, timeSpentSec: (cur.timeSpentSec ?? 0) + 1 },
-        };
-      });
+      questionTimeSpentRef.current[activeQid] = (questionTimeSpentRef.current[activeQid] ?? 0) + 1;
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [finished, showReport, currentQuestion.id]);
+  }, [finished, showReport, currentQuestionId]);
 
   const timeLimitSec = exam.timeLimitMinutes * 60;
   const remainingSec = Math.max(0, timeLimitSec - elapsedSec);
@@ -307,19 +347,54 @@ export function ExamWorkbench({
 
   const updateCurrentResponse = useCallback(
     (patch: Partial<QuestionResponse>) => {
-      setResponses((prev) => {
-        const cur = prev[currentQuestion.id] ?? { questionId: currentQuestion.id };
-        return {
-          ...prev,
-          [currentQuestion.id]: { ...cur, ...patch },
+      if (!currentQuestionId) return;
+      const prevMap = latestRef.current.responses;
+      const cur = prevMap[currentQuestionId] ?? { questionId: currentQuestionId };
+      const updatedResp: QuestionResponse = {
+        ...cur,
+        ...patch,
+        ...(questionTimeSpentRef.current[currentQuestionId]
+          ? { timeSpentSec: questionTimeSpentRef.current[currentQuestionId] }
+          : {}),
+      };
+      const nextMap = { ...prevMap, [currentQuestionId]: updatedResp };
+      setResponses(nextMap);
+
+      // BUG-10 FIX: When self-grading subjective rubrics AFTER exam submission,
+      // persist updated scores & checkedRubricIds back to the saved ExamAttemptRecord so refresh never wipes them.
+      if (latestRef.current.finished) {
+        const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
+        const earnedMarks = questions.reduce(
+          (s, q) => s + (nextMap[q.id]?.earnedMarks ?? 0),
+          0,
+        );
+        const record: ExamAttemptRecord = {
+          id: latestRef.current.attemptId,
+          examId: exam.id,
+          courseId: exam.courseId,
+          mode: latestRef.current.mode,
+          startedAt: latestRef.current.startedAt,
+          finishedAt: finishedAtRef.current ?? new Date().toISOString(),
+          elapsedSec: latestRef.current.elapsedSec,
+          responses: mergeResponsesWithTimeSpent(nextMap),
+          earnedMarks,
+          totalMarks,
         };
-      });
+        void saveExamAttempt(record);
+      }
     },
-    [currentQuestion.id],
+    [currentQuestionId, questions, exam.id, exam.courseId, mergeResponsesWithTimeSpent, saveExamAttempt],
   );
 
   const handleCheckPractice = useCallback(() => {
-    const evaluated = evaluateQuestion(currentQuestion, currentResp);
+    if (!currentQuestion) return;
+    const withTime: QuestionResponse = {
+      ...currentResp,
+      ...(questionTimeSpentRef.current[currentQuestion.id]
+        ? { timeSpentSec: questionTimeSpentRef.current[currentQuestion.id] }
+        : {}),
+    };
+    const evaluated = evaluateQuestion(currentQuestion, withTime);
     setResponses((prev) => ({
       ...prev,
       [currentQuestion.id]: evaluated,
@@ -332,51 +407,61 @@ export function ExamWorkbench({
   }, [currentQuestion, currentResp, exam.id, recordQuestionOutcome]);
 
   const finalizeExam = useCallback(async () => {
-    const nextResponses: Record<string, QuestionResponse> = {};
-    let earnedMarks = 0;
-    const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
+    // BUG-10 FIX: Guard against duplicate submissions (e.g. clicking submit button twice or post-finish)
+    if (submittingRef.current || latestRef.current.finished || questions.length === 0) return;
+    submittingRef.current = true;
+    try {
+      const mergedResponses = mergeResponsesWithTimeSpent(latestRef.current.responses);
+      const nextResponses: Record<string, QuestionResponse> = {};
+      let earnedMarks = 0;
+      const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
 
-    for (const q of questions) {
-      const evaluated = evaluateQuestion(q, responses[q.id] ?? { questionId: q.id });
-      nextResponses[q.id] = evaluated;
-      earnedMarks += evaluated.earnedMarks ?? 0;
-      const isWrong = evaluated.isCorrect === false;
-      const isLowConf = evaluated.confidence === 'guess';
-      if (isWrong || isLowConf) {
-        await recordQuestionOutcome(exam.id, q, isWrong, isLowConf);
+      for (const q of questions) {
+        const evaluated = evaluateQuestion(q, mergedResponses[q.id] ?? { questionId: q.id });
+        nextResponses[q.id] = evaluated;
+        earnedMarks += evaluated.earnedMarks ?? 0;
+        const isWrong = evaluated.isCorrect === false;
+        const isLowConf = evaluated.confidence === 'guess';
+        if (isWrong || isLowConf) {
+          await recordQuestionOutcome(exam.id, q, isWrong, isLowConf);
+        }
       }
-    }
 
-    setResponses(nextResponses);
-    setFinished(true);
-    setShowReport(true);
-    setConfirmSubmitOpen(false);
+      const finishedAtIso = new Date().toISOString();
+      finishedAtRef.current = finishedAtIso;
+      setResponses(nextResponses);
+      setFinished(true);
+      setShowReport(true);
+      setConfirmSubmitOpen(false);
 
-    const record: ExamAttemptRecord = {
-      id: attemptId,
-      examId: exam.id,
-      courseId: exam.courseId,
-      mode,
-      startedAt,
-      finishedAt: new Date().toISOString(),
-      elapsedSec,
-      responses: nextResponses,
-      earnedMarks,
-      totalMarks,
-    };
-    await saveExamAttempt(record);
-    if (persistable) {
-      skipPersistOnUnmountRef.current = true;
-      await clearExamDraftState(exam.id);
+      const record: ExamAttemptRecord = {
+        id: attemptId,
+        examId: exam.id,
+        courseId: exam.courseId,
+        mode,
+        startedAt,
+        finishedAt: finishedAtIso,
+        elapsedSec,
+        responses: nextResponses,
+        earnedMarks,
+        totalMarks,
+      };
+      await saveExamAttempt(record);
+      if (persistable) {
+        skipPersistOnUnmountRef.current = true;
+        await clearExamDraftState(exam.id);
+      }
+      showToast(
+        locale === 'en'
+          ? 'Exam submitted. Diagnostic report is ready.'
+          : '交卷完成，已生成考情诊断报告',
+      );
+    } finally {
+      submittingRef.current = false;
     }
-    showToast(
-      locale === 'en'
-        ? 'Exam submitted. Diagnostic report is ready.'
-        : '交卷完成，已生成考情诊断报告',
-    );
   }, [
     questions,
-    responses,
+    mergeResponsesWithTimeSpent,
     exam.id,
     exam.courseId,
     attemptId,
@@ -452,7 +537,12 @@ export function ExamWorkbench({
         }
         e.preventDefault();
         handleCheckPractice();
-      } else if (noMods && isObjectiveType(currentQuestion.type) && currentQuestion.options) {
+      } else if (
+        noMods &&
+        currentQuestion &&
+        isObjectiveType(currentQuestion.type) &&
+        currentQuestion.options
+      ) {
         const numIdx = ['1', '2', '3', '4', '5'].indexOf(key);
         const byLetter = currentQuestion.options.find(
           (o) => o.key.toLowerCase() === key,
@@ -524,6 +614,24 @@ export function ExamWorkbench({
   const nextKeyLabel = shortcutBindings['exam-next']
     ? formatCombo(shortcutBindings['exam-next'])
     : '→';
+
+  // BUG-10 FIX: Graceful empty-exam fallback instead of crashing when questions array is empty
+  if (questions.length === 0 || !currentQuestion) {
+    return (
+      <div className="min-h-screen bg-background sk-drawer-aware-main flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <h2 className="text-lg font-semibold text-foreground">{displayTitle}</h2>
+        <p className="text-sm text-muted-foreground">
+          {locale === 'en'
+            ? 'This exam currently contains no questions.'
+            : '当前试卷暂无可用题目。'}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => navigate({ view: 'dashboard' })}>
+          <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+          {locale === 'en' ? 'Back to overview' : '返回课程总览'}
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -825,16 +933,24 @@ export function ExamWorkbench({
                   size="sm"
                   onClick={() => {
                     if (currentIndex === questions.length - 1) {
-                      setConfirmSubmitOpen(true);
+                      if (finished) {
+                        setShowReport(true);
+                      } else {
+                        setConfirmSubmitOpen(true);
+                      }
                     } else {
                       setCurrentIndex((i) => Math.min(questions.length - 1, i + 1));
                     }
                   }}
                 >
                   {currentIndex === questions.length - 1
-                    ? locale === 'en'
-                      ? 'Finish & submit'
-                      : '完成并交卷'
+                    ? finished
+                      ? locale === 'en'
+                        ? 'View diagnostic report'
+                        : '查看诊断报告'
+                      : locale === 'en'
+                        ? 'Finish & submit'
+                        : '完成并交卷'
                     : locale === 'en'
                       ? `${t('exam.nextQuestion')} (${nextKeyLabel})`
                       : `下一题 (${nextKeyLabel})`}

@@ -18,6 +18,7 @@ import {
   type AiModelEntry,
   type AiProfile,
 } from './ai-config';
+import { estimateTextTokens } from '@/lib/context-metrics';
 
 export interface AiChatMessage {
   role: 'user' | 'assistant';
@@ -995,6 +996,13 @@ export function createAnchoredThinkingExtractor(): AnchoredThinkingExtractor {
         state = 'passthrough';
         return { text: out, reasoning: '' };
       }
+      // BUG-09 FIX: Never drop buffered inline reasoning when native reasoning arrives mid-block
+      if (state === 'in_think') {
+        const out = thinkBuffer;
+        thinkBuffer = '';
+        state = 'passthrough';
+        return { text: '', reasoning: out };
+      }
       state = 'passthrough';
       return { text: '', reasoning: '' };
     },
@@ -1390,17 +1398,9 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+// BUG-18 FIX: Single authoritative bilingual token estimator shared with context-metrics.ts
 function estimateTokensFromText(text: string): number {
-  if (!text) return 0;
-  let cjkCount = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code >= 0x4e00 && code <= 0x9fff) {
-      cjkCount++;
-    }
-  }
-  const nonCjkCount = text.length - cjkCount;
-  return Math.max(1, Math.round(cjkCount * 0.72 + nonCjkCount * 0.28));
+  return estimateTextTokens(text);
 }
 
 function computeBackoffDelayMs(
@@ -1654,6 +1654,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         if (!sawNativeReasoning) {
           sawNativeReasoning = true;
           const flushed = inlineThinkingExtractor.disable();
+          if (flushed.reasoning) emitReasoning(flushed.reasoning);
           if (flushed.text) emitContent(flushed.text);
         }
         emitReasoning(chunk.reasoning);
@@ -1743,8 +1744,12 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      let trailingCR = false;
       let rawFallbackBuffer = '';
       let sawSseEvent = false;
+      // BUG-09 FIX: Idle chunk timeout so stalled SSE streams never hang forever,
+      // plus guaranteed reader cancel/releaseLock and cross-chunk `\r\n` normalization.
+      const idleTimeoutMs = Math.max(25_000, timeoutMs);
 
       const processFrame = (frame: string) => {
         const lines = frame.split('\n');
@@ -1772,33 +1777,79 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         }
       };
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        const decoded = decoder.decode(value, { stream: true });
-        if (!sawSseEvent && rawFallbackBuffer.length < 256_000) {
-          rawFallbackBuffer += decoded;
+      const appendNormalizedChunk = (chunkText: string) => {
+        if (!chunkText) return;
+        let combined = trailingCR ? `\r${chunkText}` : chunkText;
+        trailingCR = combined.endsWith('\r');
+        if (trailingCR) {
+          combined = combined.slice(0, -1);
         }
-        buffer += decoded.replace(/\r\n/g, '\n');
+        buffer += combined.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      };
 
-        let sepIdx = buffer.indexOf('\n\n');
-        while (sepIdx !== -1) {
-          const frame = buffer.slice(0, sepIdx);
-          buffer = buffer.slice(sepIdx + 2);
-          processFrame(frame);
-          sepIdx = buffer.indexOf('\n\n');
+      const readWithIdleTimeout = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+        let idleTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          return await new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+            idleTimer = globalThis.setTimeout(() => {
+              controller.abort();
+              reject(
+                new AiClientError('流式响应空闲超时，请检查模型服务状态或重试', {
+                  category: 'network',
+                }),
+              );
+            }, idleTimeoutMs);
+            reader.read().then(resolve, reject);
+          });
+        } finally {
+          if (idleTimer !== null) globalThis.clearTimeout(idleTimer);
         }
-      }
+      };
 
-      const tail = decoder.decode();
-      if (tail) {
-        buffer += tail.replace(/\r\n/g, '\n');
-        if (!sawSseEvent && rawFallbackBuffer.length < 256_000) {
-          rawFallbackBuffer += tail;
+      try {
+        while (true) {
+          const { value, done } = await readWithIdleTimeout();
+          if (done) break;
+          const decoded = decoder.decode(value, { stream: true });
+          if (!sawSseEvent && rawFallbackBuffer.length < 256_000) {
+            rawFallbackBuffer += decoded;
+          }
+          appendNormalizedChunk(decoded);
+
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx !== -1) {
+            const frame = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            processFrame(frame);
+            sepIdx = buffer.indexOf('\n\n');
+          }
         }
-      }
-      if (buffer.trim()) {
-        processFrame(buffer);
+
+        const tail = decoder.decode();
+        if (tail) {
+          if (!sawSseEvent && rawFallbackBuffer.length < 256_000) {
+            rawFallbackBuffer += tail;
+          }
+          appendNormalizedChunk(tail);
+        }
+        if (trailingCR) {
+          buffer += '\n';
+          trailingCR = false;
+        }
+        if (buffer.trim()) {
+          processFrame(buffer);
+        }
+      } finally {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore cancel errors on already-closed streams
+        }
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore releaseLock errors
+        }
       }
 
       if (!sawSseEvent && rawFallbackBuffer.trim().startsWith('{')) {
@@ -1890,10 +1941,10 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         const status = clientErr?.status;
         const detailText = `${clientErr?.rawDetail ?? ''} ${clientErr?.message ?? ''}`;
 
-        // Layer 1a: HTTP 400 one-shot auto-repair when stream_options / include_usage is rejected
+        // Layer 1a: HTTP 400/422 one-shot auto-repair when stream_options / include_usage is rejected
         if (
           !didStreamOptionsRepair &&
-          status === 400 &&
+          (status === 400 || status === 422) &&
           STREAM_OPTIONS_400_REGEX.test(detailText)
         ) {
           didStreamOptionsRepair = true;
@@ -1920,8 +1971,12 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           continue;
         }
 
-        // Layer 1b: HTTP 400 one-shot auto-repair when thinking/reasoning params are rejected
-        if (!didParamRepair && status === 400 && THINKING_PARAM_400_REGEX.test(detailText)) {
+        // Layer 1b: HTTP 400/422 one-shot auto-repair when thinking/reasoning params are rejected
+        if (
+          !didParamRepair &&
+          (status === 400 || status === 422) &&
+          THINKING_PARAM_400_REGEX.test(detailText)
+        ) {
           didParamRepair = true;
           stripThinking = true;
           retryAttempts++;

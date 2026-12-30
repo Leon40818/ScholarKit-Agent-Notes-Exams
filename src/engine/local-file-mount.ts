@@ -92,7 +92,8 @@ let currentStatus: LocalMountStatus = {
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSnapshot: ProgressSnapshot | null = null;
 let pendingResolvers: Array<(ok: boolean) => void> = [];
-let inFlightWrite: Promise<boolean> | null = null;
+let writeQueueTail: Promise<void> = Promise.resolve();
+let privacyTransitionLock = false;
 
 export function supportsLocalFileMount(): boolean {
   return (
@@ -108,9 +109,10 @@ export function getLocalMountStatus(): LocalMountStatus {
 
 export function isLocalFileOnlyActive(): boolean {
   return Boolean(
-    currentStatus.mounted &&
-      currentStatus.localFileOnlyMode &&
-      currentStatus.permissionState === 'granted',
+    privacyTransitionLock ||
+      (currentStatus.mounted &&
+        currentStatus.localFileOnlyMode &&
+        currentStatus.permissionState === 'granted'),
   );
 }
 
@@ -259,7 +261,19 @@ export async function getLiveCombinedSnapshot(): Promise<ProgressSnapshot> {
       ? { ...lastHydratedSnapshot }
       : createEmptyProgressSnapshot();
     const studyPart = studySnapshotProvider?.() ?? {};
-    const aiPart = aiSnapshotProvider?.() ?? {};
+    const aiPart = aiSnapshotProvider?.() ?? null;
+    // BUG-02 FIX: When AiTutorPanel is unmounted (drawer closed), `aiSnapshotProvider` is null.
+    // Preserve AI-owned `userSettings` (e.g. `prompt_preset`) from `base.userSettings` so closing
+    // the drawer never wipes custom AI prompt presets on subsequent disk writes.
+    const studySettings = studyPart.userSettings ?? [];
+    const aiSettings =
+      aiPart?.userSettings ??
+      (base.userSettings ?? []).filter(
+        (s) => s.kind === 'prompt_preset' || !studySettings.some((st) => st.key === s.key),
+      );
+    const combinedUserSettings = [...studySettings, ...aiSettings].filter(
+      (s, idx, arr) => arr.findIndex((item) => item.key === s.key) === idx,
+    );
     const combined: ProgressSnapshot = {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
@@ -270,28 +284,13 @@ export async function getLiveCombinedSnapshot(): Promise<ProgressSnapshot> {
       examDrafts: studyPart.examDrafts ?? base.examDrafts ?? [],
       readingPositions: studyPart.readingPositions ?? base.readingPositions ?? [],
       collections: studyPart.collections ?? base.collections ?? [],
-      userSettings: [
-        ...(studyPart.userSettings ?? []),
-        ...(aiPart.userSettings ?? []),
-      ].filter(
-        (s, idx, arr) => arr.findIndex((item) => item.key === s.key) === idx,
-      ),
-      aiMemories: aiPart.aiMemories ?? base.aiMemories ?? [],
+      userSettings: combinedUserSettings,
+      aiMemories: aiPart?.aiMemories ?? base.aiMemories ?? [],
       fsrsReviewLogs: studyPart.fsrsReviewLogs ?? base.fsrsReviewLogs ?? [],
       dailyStudyStats: studyPart.dailyStudyStats ?? base.dailyStudyStats ?? [],
       studyReports: studyPart.studyReports ?? base.studyReports ?? [],
-      aiThreads: aiPart.aiThreads ?? base.aiThreads ?? [],
+      aiThreads: aiPart?.aiThreads ?? base.aiThreads ?? [],
     };
-    if (
-      combined.userSettings &&
-      combined.userSettings.length === 0 &&
-      base.userSettings &&
-      base.userSettings.length > 0 &&
-      !studyPart.userSettings &&
-      !aiPart.userSettings
-    ) {
-      combined.userSettings = base.userSettings;
-    }
     lastHydratedSnapshot = combined;
     return combined;
   }
@@ -303,6 +302,20 @@ export async function getLiveCombinedSnapshot(): Promise<ProgressSnapshot> {
     dbSnap.aiThreads = aiPart.aiThreads;
   }
   return dbSnap;
+}
+
+/**
+ * BUG-04 FIX: Applies an imported JSON snapshot strictly in-memory when `localFileOnlyMode`
+ * is active, then flushes to the mounted local file without ever writing to browser Dexie.
+ */
+export async function importSnapshotInLocalFileOnlyMode(
+  incoming: ProgressImportSnapshot,
+): Promise<{ appliedSections: ProgressSectionKey[]; written: boolean }> {
+  const current = await getLiveCombinedSnapshot();
+  const { merged, appliedSections } = mergeProgressSnapshots(current, incoming);
+  emitSnapshotHydrate(merged);
+  const written = await writeSnapshotToMountedFile(merged, { immediate: true });
+  return { appliedSections, written };
 }
 
 function parseSnapshotText(
@@ -755,46 +768,45 @@ async function performAtomicDiskWrite(snapshot: ProgressSnapshot): Promise<boole
     return false;
   }
 
-  const runWrite = async (): Promise<boolean> => {
-    const handle = activeHandle;
-    if (!handle) return false;
-    try {
-      const writable = await handle.createWritable();
-      await writable.write(JSON.stringify(snapshot, null, 2));
-      await writable.close();
+  // BUG-05 FIX: Strict FIFO promise serialization prevents concurrent `createWritable()`
+  // locks when multiple immediate/debounced writes overlap.
+  const previousTail = writeQueueTail;
+  let releaseTail!: () => void;
+  writeQueueTail = new Promise<void>((resolve) => {
+    releaseTail = resolve;
+  });
 
-      const nowIso = new Date().toISOString();
-      lastHydratedSnapshot = snapshot;
-      const stored = await readStoredHandleRecord();
-      if (stored) {
-        await writeStoredHandleRecord({
-          ...stored,
-          lastSyncedAt: nowIso,
-        });
-      }
-      updateStatus({
-        lastSyncedAt: nowIso,
-        lastError: null,
-      });
-      return true;
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : '写入本地文件失败';
-      updateStatus({ lastError: detail });
+  await previousTail.catch(() => undefined);
+
+  try {
+    const handle = activeHandle;
+    if (!handle || !currentStatus.mounted || currentStatus.permissionState !== 'granted') {
       return false;
     }
-  };
+    const writable = await handle.createWritable();
+    await writable.write(JSON.stringify(snapshot, null, 2));
+    await writable.close();
 
-  if (inFlightWrite) {
-    await inFlightWrite.catch(() => false);
-  }
-  const promise = runWrite();
-  inFlightWrite = promise;
-  try {
-    return await promise;
-  } finally {
-    if (inFlightWrite === promise) {
-      inFlightWrite = null;
+    const nowIso = new Date().toISOString();
+    lastHydratedSnapshot = snapshot;
+    const stored = await readStoredHandleRecord();
+    if (stored) {
+      await writeStoredHandleRecord({
+        ...stored,
+        lastSyncedAt: nowIso,
+      });
     }
+    updateStatus({
+      lastSyncedAt: nowIso,
+      lastError: null,
+    });
+    return true;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : '写入本地文件失败';
+    updateStatus({ lastError: detail });
+    return false;
+  } finally {
+    releaseTail();
   }
 }
 
@@ -879,19 +891,30 @@ export async function setLocalFileOnlyMode(
       };
     }
 
-    await clearBrowserStudyTables();
+    // BUG-03 FIX: Latch privacy mode & hydrated snapshot BEFORE clearing browser tables
+    // so any concurrent sync triggered during clearBrowserStudyTables() NEVER reads empty IDB
+    // and overwrites the mounted file on disk.
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    pendingSnapshot = null;
     lastHydratedSnapshot = fullSnapshot;
-
-    await writeStoredHandleRecord({
-      ...stored,
-      localFileOnlyMode: true,
-      lastSyncedAt: currentStatus.lastSyncedAt ?? new Date().toISOString(),
-    });
-
-    updateStatus({
-      localFileOnlyMode: true,
-      lastError: null,
-    });
+    privacyTransitionLock = true;
+    try {
+      await writeStoredHandleRecord({
+        ...stored,
+        localFileOnlyMode: true,
+        lastSyncedAt: currentStatus.lastSyncedAt ?? new Date().toISOString(),
+      });
+      updateStatus({
+        localFileOnlyMode: true,
+        lastError: null,
+      });
+      await clearBrowserStudyTables();
+    } finally {
+      privacyTransitionLock = false;
+    }
 
     return {
       ok: true,

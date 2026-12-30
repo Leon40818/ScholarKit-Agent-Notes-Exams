@@ -154,7 +154,14 @@ export function closeFencesAndMath(text: string, maxChars: number): string {
     if (limit === 0) break;
   }
 
-  return text.slice(0, cap);
+  // Fallback: safely slice and always close any remaining open code/math fences within `cap`
+  const hardSlice = text.slice(0, cap);
+  const hardState = scanFenceState(hardSlice);
+  const hardSuffix = buildClosingSuffix(hardState);
+  if (!hardSuffix) return hardSlice;
+  const trimmed = text.slice(0, Math.max(0, cap - hardSuffix.length)).replace(/[`~$]+$/, '');
+  const finalSuffix = buildClosingSuffix(scanFenceState(trimmed));
+  return trimmed + (trimmed.length + finalSuffix.length <= cap ? finalSuffix : '');
 }
 
 function utf8ByteLength(str: string): number {
@@ -187,6 +194,7 @@ function extractLeadConclusion(content: string, maxLen = 120): string {
 
 function getBoundaryContext(messages: readonly AiMessageRecord[]): {
   priorAnchor: AiCompactionPayload | null;
+  afterBoundary: AiMessageRecord[];
   activeMessages: AiMessageRecord[];
   initialGoal: string;
 } {
@@ -227,7 +235,21 @@ function getBoundaryContext(messages: readonly AiMessageRecord[]): {
     initialGoal = firstUser ? stripMarkdownForPreview(firstUser.content, 200) : '课程问答与复习推进';
   }
 
-  return { priorAnchor, activeMessages, initialGoal };
+  return { priorAnchor, afterBoundary, activeMessages, initialGoal };
+}
+
+function nextPhaseAnchorIndex(priorAnchors: readonly AiCompactionPhaseAnchor[]): number {
+  let maxIdx = priorAnchors.length;
+  for (const anchor of priorAnchors) {
+    const m = anchor.cpId.match(/(\d+)$/);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxIdx) {
+        maxIdx = n;
+      }
+    }
+  }
+  return maxIdx + 1;
 }
 
 function collectConceptPointers(params: {
@@ -369,7 +391,7 @@ export function buildDegradedCompactionPayload(
 ): AiCompactionPayload {
   const { messages, course, getConceptStatus, memories, wrongItems } = params;
   const maxRehydrateChars = Math.max(400, params.maxRehydrateChars ?? DEFAULT_MAX_REHYDRATE_CHARS);
-  const { priorAnchor, activeMessages, initialGoal } = getBoundaryContext(messages);
+  const { priorAnchor, afterBoundary, activeMessages, initialGoal } = getBoundaryContext(messages);
 
   const rawChars = activeMessages.reduce((sum, m) => sum + m.content.length, 0);
   const userMessages = activeMessages.filter((m) => m.role === 'user');
@@ -431,12 +453,12 @@ export function buildDegradedCompactionPayload(
     }
   }
 
-  // Last unanswered user message or trailing error message
+  // Last unanswered user message or trailing error message (BUG-19 FIX: scope to afterBoundary only)
   const lastActive = activeMessages[activeMessages.length - 1];
   if (lastActive && lastActive.role === 'user') {
     pushBlocker(`待继续解答：${stripMarkdownForPreview(lastActive.content, 110)}`);
   } else {
-    const trailingErr = [...messages]
+    const trailingErr = [...afterBoundary]
       .reverse()
       .find((m) => m.kind !== 'context_divider' && m.kind !== 'compaction_anchor' && (m.error || m.errorInfo));
     if (trailingErr) {
@@ -445,9 +467,9 @@ export function buildDegradedCompactionPayload(
     }
   }
 
-  // Chain compact phase anchors (max 4, <= 300B each)
+  // Chain compact phase anchors (max 4, <= 300B each, monotonic cpId even past 4 checkpoints)
   const priorAnchors = priorAnchor?.phaseAnchors ?? [];
-  const nextIndex = priorAnchors.length + 1;
+  const nextIndex = nextPhaseAnchorIndex(priorAnchors);
   const phaseConceptIds = conceptPointers.slice(0, 3).map((p) => p.conceptId);
   const phaseSummaryRaw =
     resolvedTakeaways.length > 0
@@ -672,7 +694,7 @@ export async function runAiCompaction(
 
     const priorAnchors = priorAnchor?.phaseAnchors ?? [];
     const newAnchor = clampPhaseAnchorToBytes({
-      cpId: `cp-${priorAnchors.length + 1}`,
+      cpId: `cp-${nextPhaseAnchorIndex(priorAnchors)}`,
       summary: parsed.summary,
       conceptIds: conceptPointers.slice(0, 3).map((p) => p.conceptId),
     });
@@ -689,6 +711,12 @@ export async function runAiCompaction(
       maxRehydrateChars,
     });
 
+    if (signal?.aborted) {
+      const abortErr = new Error('Compaction aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
     return {
       checkpointId: degraded.checkpointId,
       mode: 'llm_summary',
@@ -702,7 +730,15 @@ export async function runAiCompaction(
       rehydratedPromptText,
       createdAt: Date.now(),
     };
-  } catch {
+  } catch (err) {
+    // BUG-15 FIX: Propagate explicit user/navigation abort instead of silently returning degraded payload
+    if (
+      signal?.aborted ||
+      (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') ||
+      (err && typeof err === 'object' && 'isAbort' in err && Boolean((err as { isAbort?: boolean }).isAbort))
+    ) {
+      throw err;
+    }
     return degraded;
   }
 }

@@ -85,10 +85,9 @@ export function CommandPalette() {
     getConceptStatus,
     getConceptFlag,
     isConceptCollected,
-    setMasteryFilter,
     openExportCenter,
   } = useStudy();
-  const { setFilterEnabled } = useConceptFilter();
+  const { setFilterEnabled, setConceptFilter } = useConceptFilter();
   const { locale, t } = useI18n();
 
   const [query, setQuery] = useState('');
@@ -598,7 +597,15 @@ export function CommandPalette() {
                 value="action-weak-only"
                 onSelect={() => {
                   setFilterEnabled(true);
-                  setMasteryFilter('weak');
+                  setConceptFilter((prev) => ({
+                    ...prev,
+                    mastery: {
+                      mode: 'comparator',
+                      comparator: 'lte',
+                      level: 3,
+                      includeUnassessed: false,
+                    },
+                  }));
                   setCommandOpen(false);
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"

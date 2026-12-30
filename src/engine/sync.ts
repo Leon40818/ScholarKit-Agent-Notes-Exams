@@ -1,6 +1,7 @@
 import {
   ALL_PROGRESS_SECTIONS,
   TIER1_PROGRESS_SECTIONS,
+  applyLoadFilters,
   isProgressSectionKey,
   loadAllProgress,
   replaceAllProgress,
@@ -12,6 +13,8 @@ import {
 import {
   getLiveCombinedSnapshot,
   getLocalMountStatus,
+  importSnapshotInLocalFileOnlyMode,
+  isLocalFileOnlyActive,
   writeSnapshotToMountedFile,
 } from './local-file-mount';
 
@@ -80,14 +83,18 @@ export async function buildModularSnapshotPayload(
       : [...TIER1_PROGRESS_SECTIONS];
 
   const sectionSet = new Set(requested);
-  const snapshot = await loadAllProgress({
+  const loadOpts = {
     includeAiThreads: sectionSet.has('ai_threads'),
     sections: requested,
     courseId: options?.courseId,
     stripReasoning: options?.stripReasoning,
     conceptIdsFilter: options?.conceptIdsFilter,
     filterDescription: options?.filterDescription,
-  });
+  };
+  // BUG-04 FIX: Never bypass local-file-only privacy mode by reading empty browser Dexie.
+  const snapshot = isLocalFileOnlyActive()
+    ? applyLoadFilters(await getLiveCombinedSnapshot(), loadOpts)
+    : await loadAllProgress(loadOpts);
 
   const payloadObj: ProgressImportSnapshot = {
     schemaVersion: 1,
@@ -119,10 +126,16 @@ export async function buildModularSnapshotPayload(
         ...(rec.annotations && rec.annotations.length > 0
           ? { annotations: rec.annotations }
           : {}),
+        ...(rec.deletedAnnotationIds && rec.deletedAnnotationIds.length > 0
+          ? { deletedAnnotationIds: rec.deletedAnnotationIds }
+          : {}),
         ...(rec.aiAskCount !== undefined ? { aiAskCount: rec.aiAskCount } : {}),
         ...(rec.lastAiAskedAt !== undefined ? { lastAiAskedAt: rec.lastAiAskedAt } : {}),
         ...(rec.weaknessSignals && rec.weaknessSignals.length > 0
           ? { weaknessSignals: rec.weaknessSignals }
+          : {}),
+        ...(rec.deletedWeaknessSignalIds && rec.deletedWeaknessSignalIds.length > 0
+          ? { deletedWeaknessSignalIds: rec.deletedWeaknessSignalIds }
           : {}),
         updatedAt: rec.updatedAt,
       }),
@@ -141,6 +154,7 @@ export async function buildModularSnapshotPayload(
           note: '',
           flagColor: rec.flagColor ?? null,
           flagged: Boolean(rec.flagColor),
+          ...(rec.flaggedAt ? { flaggedAt: rec.flaggedAt } : {}),
           updatedAt: rec.updatedAt,
         }),
       );
@@ -304,7 +318,10 @@ export async function syncToBoundFile(): Promise<boolean> {
             for (const r of resolvers) r(false);
             return;
           }
-          void loadAllProgress({ includeAiThreads: false })
+          const loadSnapshot = isLocalFileOnlyActive()
+            ? getLiveCombinedSnapshot()
+            : loadAllProgress({ includeAiThreads: false });
+          void loadSnapshot
             .then(async (snapshot) => {
               const writable = await handle.createWritable();
               await writable.write(JSON.stringify(snapshot));
@@ -374,7 +391,11 @@ export async function importProgressFromFile(
     }
 
     const { snapshot, sections } = validated;
-    const { appliedSections } = await replaceAllProgress(snapshot);
+    // BUG-04 FIX: In local-file-only mode, import strictly into memory + mounted disk file
+    // without leaking study data back into browser IndexedDB/localStorage.
+    const { appliedSections } = isLocalFileOnlyActive()
+      ? await importSnapshotInLocalFileOnlyMode(snapshot)
+      : await replaceAllProgress(snapshot);
     const parts: string[] = [];
 
     if (appliedSections.includes('mastery_notes')) {

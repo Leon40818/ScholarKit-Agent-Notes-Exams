@@ -553,59 +553,163 @@ async function main() {
     const targetArgIdx = args.indexOf('--target');
     const targetSpec = targetArgIdx >= 0 ? args[targetArgIdx + 1] : undefined;
 
-    let targetCourse = courses[0];
-    let targetType: PortableBundle['targetType'] = 'course';
-    let targetId = targetCourse.meta.id;
-
+    let selectedCourse = courses[0];
     if (targetSpec) {
-      // Accepts "<courseId>", "module:<moduleId>", or "exam:<examId>"
       if (targetSpec.startsWith('module:')) {
         const modId = targetSpec.slice('module:'.length);
         const foundCourse = courses.find((c) => c.modules.some((m) => m.meta.id === modId));
         if (!foundCourse) throw new Error(`Portable target module not found: ${modId}`);
-        targetCourse = {
-          ...foundCourse,
-          modules: foundCourse.modules.filter((m) => m.meta.id === modId),
-          exams: [],
-        };
-        targetType = 'module';
-        targetId = modId;
+        selectedCourse = foundCourse;
       } else if (targetSpec.startsWith('exam:')) {
         const examId = targetSpec.slice('exam:'.length);
         const foundCourse = courses.find((c) => c.exams.some((e) => e.id === examId));
         if (!foundCourse) throw new Error(`Portable target exam not found: ${examId}`);
-        targetCourse = {
-          ...foundCourse,
-          modules: [],
-          exams: foundCourse.exams.filter((e) => e.id === examId),
-        };
-        targetType = 'exam';
-        targetId = examId;
+        selectedCourse = foundCourse;
       } else {
         const foundCourse = courses.find((c) => c.meta.id === targetSpec);
         if (!foundCourse) throw new Error(`Portable target course not found: ${targetSpec}`);
-        targetCourse = foundCourse;
-        targetType = 'course';
-        targetId = targetSpec;
+        selectedCourse = foundCourse;
       }
     }
 
-    const portableBundle: PortableBundle = {
-      version: '1.0',
-      generatedAt: new Date().toISOString(),
-      targetType,
-      targetId,
-      course: targetCourse,
-    };
+    const portableBundle = slicePortableCourse(selectedCourse, targetSpec);
     const outPath = path.join(GENERATED_DIR, 'portable-bundle.json');
     await fs.writeFile(outPath, JSON.stringify(dehydratePortableBundle(portableBundle)), 'utf8');
     console.log(
-      `[scholarkit:portable] Prepared portable bundle (${targetType}:${targetId}) -> ${path.relative(ROOT_DIR, outPath)}`,
+      `[scholarkit:portable] Prepared portable bundle (${portableBundle.targetType}:${portableBundle.targetId}) -> ${path.relative(ROOT_DIR, outPath)}`,
     );
     return;
   }
 
   throw new Error(`Unknown command "${command}". Use build | check | portable.`);
+}
+
+// BUG-13 FIX: Prune `searchDocs`, `relatedQuestionIds`, `glossary` (and unreachable concepts on exam slices)
+// so single-module/single-exam portable bundles never emit dead search routes or unused exam payloads,
+// while preserving cross-module concept lookups required by `module:<id>` ContextDrawer & bundle-dedup contracts.
+function pruneCourseForSlice(
+  course: CompiledCourse,
+  keptModules: CompiledModule[],
+  keptExams: CompiledExam[],
+  sliceMode: 'module' | 'exam',
+): CompiledCourse {
+  const keptModuleIds = new Set(keptModules.map((m) => m.meta.id));
+  const keptExamIds = new Set(keptExams.map((e) => e.id));
+
+  const primaryConceptIds = new Set<string>();
+  for (const mod of keptModules) {
+    for (const cid of mod.conceptIds) primaryConceptIds.add(cid);
+  }
+  for (const exam of keptExams) {
+    for (const q of exam.questions) {
+      for (const cid of q.conceptIds) primaryConceptIds.add(cid);
+    }
+  }
+
+  // Compute transitive prereq closure for exam slices so every prereq link in ContextDrawer stays valid
+  const keptConceptIds = new Set<string>(
+    sliceMode === 'module' ? Object.keys(course.concepts) : primaryConceptIds,
+  );
+  if (sliceMode === 'exam') {
+    const queue = Array.from(primaryConceptIds);
+    while (queue.length > 0) {
+      const cid = queue.pop()!;
+      const rec = course.concepts[cid];
+      if (!rec) continue;
+      for (const prereqId of rec.concept.prereqs) {
+        if (course.concepts[prereqId] && !keptConceptIds.has(prereqId)) {
+          keptConceptIds.add(prereqId);
+          queue.push(prereqId);
+        }
+      }
+    }
+  }
+
+  const prunedConcepts: CompiledCourse['concepts'] = {};
+  for (const cid of keptConceptIds) {
+    const rec = course.concepts[cid];
+    if (!rec) continue;
+    prunedConcepts[cid] = {
+      ...rec,
+      relatedQuestionIds: rec.relatedQuestionIds.filter((qid) => {
+        const examId = qid.split(':')[0];
+        return keptExamIds.has(examId);
+      }),
+    };
+  }
+
+  // Collect term IDs referenced in kept HTML plus primary/kept concept-bound glossary entries
+  const referencedTermIds = new Set<string>(primaryConceptIds);
+  const scanHtmlForTerms = (html?: string) => {
+    if (!html) return;
+    for (const m of html.matchAll(/data-term-id="([^"]+)"/g)) {
+      referencedTermIds.add(m[1]);
+    }
+  };
+  for (const mod of keptModules) {
+    for (const b of mod.blocks) {
+      if (b.type === 'prose') scanHtmlForTerms(b.html);
+      else if (b.type === 'concept' || b.type === 'bilingual') {
+        scanHtmlForTerms(b.enHtml);
+        scanHtmlForTerms(b.zhHtml);
+      } else if (b.type === 'callout') {
+        scanHtmlForTerms(b.bodyHtml);
+        scanHtmlForTerms(b.bodyZhHtml);
+      } else if (b.type === 'example') {
+        scanHtmlForTerms(b.introHtml);
+        scanHtmlForTerms(b.introZhHtml);
+        scanHtmlForTerms(b.bodyHtml);
+        scanHtmlForTerms(b.bodyZhHtml);
+        for (const s of b.steps) {
+          scanHtmlForTerms(s.bodyHtml);
+          scanHtmlForTerms(s.bodyZhHtml);
+        }
+      } else if (b.type === 'compare') {
+        for (const r of b.rows) {
+          for (const c of r.cellsHtml) scanHtmlForTerms(c);
+          for (const c of r.cellsZhHtml ?? []) scanHtmlForTerms(c);
+        }
+      }
+    }
+  }
+  for (const exam of keptExams) {
+    for (const q of exam.questions) {
+      scanHtmlForTerms(q.stemHtml);
+      scanHtmlForTerms(q.explanationHtml);
+    }
+  }
+
+  const prunedGlossary: CompiledCourse['glossary'] = {};
+  for (const [termId, entry] of Object.entries(course.glossary)) {
+    if (
+      referencedTermIds.has(termId) ||
+      (entry.conceptId && primaryConceptIds.has(entry.conceptId))
+    ) {
+      prunedGlossary[termId] = entry;
+    }
+  }
+
+  const prunedSearchDocs = course.searchDocs.filter((doc) => {
+    if (doc.kind === 'module') return keptModuleIds.has(doc.targetId);
+    if (doc.kind === 'concept') return primaryConceptIds.has(doc.targetId);
+    if (doc.kind === 'question') return Boolean(doc.examId && keptExamIds.has(doc.examId));
+    if (doc.kind === 'term') {
+      const termId = doc.id.startsWith(`${course.meta.id}:term:`)
+        ? doc.id.slice(`${course.meta.id}:term:`.length)
+        : doc.targetId;
+      return Boolean(prunedGlossary[termId]);
+    }
+    return false;
+  });
+
+  return {
+    ...course,
+    modules: keptModules,
+    exams: keptExams,
+    concepts: prunedConcepts,
+    glossary: prunedGlossary,
+    searchDocs: prunedSearchDocs,
+  };
 }
 
 export function slicePortableCourse(
@@ -622,11 +726,12 @@ export function slicePortableCourse(
       if (!course.modules.some((m) => m.meta.id === modId)) {
         throw new Error(`Portable target module not found: ${modId}`);
       }
-      targetCourse = {
-        ...course,
-        modules: course.modules.filter((m) => m.meta.id === modId),
-        exams: [],
-      };
+      targetCourse = pruneCourseForSlice(
+        course,
+        course.modules.filter((m) => m.meta.id === modId),
+        [],
+        'module',
+      );
       targetType = 'module';
       targetId = modId;
     } else if (targetSpec.startsWith('exam:')) {
@@ -634,11 +739,12 @@ export function slicePortableCourse(
       if (!course.exams.some((e) => e.id === examId)) {
         throw new Error(`Portable target exam not found: ${examId}`);
       }
-      targetCourse = {
-        ...course,
-        modules: [],
-        exams: course.exams.filter((e) => e.id === examId),
-      };
+      targetCourse = pruneCourseForSlice(
+        course,
+        [],
+        course.exams.filter((e) => e.id === examId),
+        'exam',
+      );
       targetType = 'exam';
       targetId = examId;
     } else if (targetSpec !== course.meta.id) {

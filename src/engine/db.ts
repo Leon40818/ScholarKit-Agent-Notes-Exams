@@ -34,10 +34,13 @@ export interface ConceptProgressRecord {
   note: string;
   flagColor?: FlagColor | null;
   flagged?: boolean;
+  flaggedAt?: string;
   annotations?: ConceptAnnotationRecord[];
+  deletedAnnotationIds?: string[];
   aiAskCount?: number;
   lastAiAskedAt?: string;
   weaknessSignals?: ConceptWeaknessSignal[];
+  deletedWeaknessSignalIds?: string[];
   updatedAt: string;
 }
 
@@ -49,6 +52,7 @@ export interface ConceptCollectionRecord {
   name: string; // default: '重点收藏'
   accent?: CollectionAccent;
   conceptIds: string[];
+  addedAtByConcept?: Record<string, string>;
   isDefault?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -167,8 +171,10 @@ export interface WrongItemRecord {
   conceptIds: string[];
   wrongCount: number;
   lowConfidenceCount: number;
+  firstTriggeredAt?: string;
   lastTriggeredAt: string;
   resolved: boolean;
+  resolvedAt?: string;
 }
 
 export interface ExamDraftRecord {
@@ -716,18 +722,58 @@ function weaknessSignalsEqual(
   return true;
 }
 
+const MAX_TOMBSTONE_IDS = 128;
+
+function normalizeTombstoneIds(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = Array.from(
+    new Set(
+      raw
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim().slice(0, 120)),
+    ),
+  );
+  if (cleaned.length === 0) return undefined;
+  return cleaned.slice(-MAX_TOMBSTONE_IDS);
+}
+
+function stringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export function mergeTombstoneIds(
+  localIds?: readonly string[],
+  incomingIds?: readonly string[],
+): string[] | undefined {
+  const merged = Array.from(
+    new Set([...(localIds ?? []), ...(incomingIds ?? [])].filter(Boolean)),
+  );
+  if (merged.length === 0) return undefined;
+  return merged.slice(-MAX_TOMBSTONE_IDS);
+}
+
 export function mergeConceptWeaknessSignals(
   localSignals?: readonly ConceptWeaknessSignal[],
   incomingSignals?: readonly ConceptWeaknessSignal[],
+  deletedIds?: readonly string[],
 ): ConceptWeaknessSignal[] | undefined {
+  const tombstones = new Set(deletedIds ?? []);
   const byId = new Map<string, ConceptWeaknessSignal>();
   for (const item of localSignals ?? []) {
     const norm = normalizeConceptWeaknessSignal(item);
-    if (norm) byId.set(norm.id, norm);
+    if (norm && !tombstones.has(norm.id)) byId.set(norm.id, norm);
   }
   for (const item of incomingSignals ?? []) {
     const norm = normalizeConceptWeaknessSignal(item);
-    if (norm) byId.set(norm.id, norm);
+    if (norm && !tombstones.has(norm.id)) byId.set(norm.id, norm);
   }
   if (byId.size === 0) return undefined;
   return Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -739,9 +785,21 @@ export function normalizeConceptProgressRecord(
   const status = normalizeMasteryStatus(rec.status);
   const flagColor = normalizeFlagColor(rec.flagColor, rec.flagged);
   const flagged = Boolean(flagColor);
+  const flaggedAt =
+    flagged && typeof rec.flaggedAt === 'string' && rec.flaggedAt.trim().length > 0
+      ? rec.flaggedAt.trim()
+      : undefined;
   const note = typeof rec.note === 'string' ? rec.note : '';
-  const annotations =
+  const deletedAnnotationIds = normalizeTombstoneIds(rec.deletedAnnotationIds);
+  const deletedAnnSet = deletedAnnotationIds ? new Set(deletedAnnotationIds) : null;
+  const rawAnnotations =
     rec.annotations !== undefined ? normalizeConceptAnnotations(rec.annotations) : undefined;
+  const annotations =
+    rawAnnotations && deletedAnnSet
+      ? rawAnnotations.filter((item) => !deletedAnnSet.has(item.id))
+      : rawAnnotations;
+  const cleanedAnnotations =
+    annotations && annotations.length > 0 ? annotations : undefined;
   const aiAskCount =
     typeof rec.aiAskCount === 'number' && Number.isFinite(rec.aiAskCount) && rec.aiAskCount > 0
       ? Math.floor(rec.aiAskCount)
@@ -750,20 +808,31 @@ export function normalizeConceptProgressRecord(
     typeof rec.lastAiAskedAt === 'string' && rec.lastAiAskedAt.trim().length > 0
       ? rec.lastAiAskedAt.trim()
       : undefined;
-  const weaknessSignals =
+  const deletedWeaknessSignalIds = normalizeTombstoneIds(rec.deletedWeaknessSignalIds);
+  const deletedSigSet = deletedWeaknessSignalIds ? new Set(deletedWeaknessSignalIds) : null;
+  const rawWeaknessSignals =
     rec.weaknessSignals !== undefined
       ? normalizeConceptWeaknessSignals(rec.weaknessSignals)
       : undefined;
+  const weaknessSignals =
+    rawWeaknessSignals && deletedSigSet
+      ? rawWeaknessSignals.filter((item) => !deletedSigSet.has(item.id))
+      : rawWeaknessSignals;
+  const cleanedWeaknessSignals =
+    weaknessSignals && weaknessSignals.length > 0 ? weaknessSignals : undefined;
 
   if (
     status === rec.status &&
     flagColor === rec.flagColor &&
     flagged === rec.flagged &&
+    flaggedAt === rec.flaggedAt &&
     note === rec.note &&
-    annotationsEqual(annotations, rec.annotations) &&
+    annotationsEqual(cleanedAnnotations, rec.annotations) &&
+    stringArraysEqual(deletedAnnotationIds, rec.deletedAnnotationIds) &&
     aiAskCount === rec.aiAskCount &&
     lastAiAskedAt === rec.lastAiAskedAt &&
-    weaknessSignalsEqual(weaknessSignals, rec.weaknessSignals)
+    weaknessSignalsEqual(cleanedWeaknessSignals, rec.weaknessSignals) &&
+    stringArraysEqual(deletedWeaknessSignalIds, rec.deletedWeaknessSignalIds)
   ) {
     return rec;
   }
@@ -774,10 +843,20 @@ export function normalizeConceptProgressRecord(
     flagColor,
     flagged,
   };
-  if (annotations && annotations.length > 0) {
-    next.annotations = annotations;
+  if (flaggedAt !== undefined) {
+    next.flaggedAt = flaggedAt;
+  } else {
+    delete next.flaggedAt;
+  }
+  if (cleanedAnnotations && cleanedAnnotations.length > 0) {
+    next.annotations = cleanedAnnotations;
   } else {
     delete next.annotations;
+  }
+  if (deletedAnnotationIds && deletedAnnotationIds.length > 0) {
+    next.deletedAnnotationIds = deletedAnnotationIds;
+  } else {
+    delete next.deletedAnnotationIds;
   }
   if (aiAskCount !== undefined) {
     next.aiAskCount = aiAskCount;
@@ -789,10 +868,15 @@ export function normalizeConceptProgressRecord(
   } else {
     delete next.lastAiAskedAt;
   }
-  if (weaknessSignals && weaknessSignals.length > 0) {
-    next.weaknessSignals = weaknessSignals;
+  if (cleanedWeaknessSignals && cleanedWeaknessSignals.length > 0) {
+    next.weaknessSignals = cleanedWeaknessSignals;
   } else {
     delete next.weaknessSignals;
+  }
+  if (deletedWeaknessSignalIds && deletedWeaknessSignalIds.length > 0) {
+    next.deletedWeaknessSignalIds = deletedWeaknessSignalIds;
+  } else {
+    delete next.deletedWeaknessSignalIds;
   }
   return next;
 }
@@ -805,6 +889,19 @@ function normalizeCollectionRecord(rec: ConceptCollectionRecord): ConceptCollect
       ),
     ),
   );
+  const conceptSet = new Set(uniqueConceptIds);
+  let addedAtByConcept: Record<string, string> | undefined;
+  if (rec.addedAtByConcept && typeof rec.addedAtByConcept === 'object' && !Array.isArray(rec.addedAtByConcept)) {
+    const cleaned: Record<string, string> = {};
+    for (const [cid, ts] of Object.entries(rec.addedAtByConcept)) {
+      if (conceptSet.has(cid) && typeof ts === 'string' && ts.trim().length > 0) {
+        cleaned[cid] = ts.trim();
+      }
+    }
+    if (Object.keys(cleaned).length > 0) {
+      addedAtByConcept = cleaned;
+    }
+  }
   const accent: CollectionAccent =
     rec.accent && VALID_COLLECTION_ACCENTS.has(rec.accent) ? rec.accent : 'primary';
   const nowIso = new Date().toISOString();
@@ -814,6 +911,7 @@ function normalizeCollectionRecord(rec: ConceptCollectionRecord): ConceptCollect
     name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '重点收藏',
     accent,
     conceptIds: uniqueConceptIds,
+    ...(addedAtByConcept ? { addedAtByConcept } : {}),
     isDefault: Boolean(rec.isDefault || rec.id === `${rec.courseId}:default`),
     createdAt: rec.createdAt || nowIso,
     updatedAt: rec.updatedAt || nowIso,
@@ -1646,7 +1744,7 @@ function readFallbackSnapshotSync(): ProgressSnapshot | null {
   }
 }
 
-function applyLoadFilters(
+export function applyLoadFilters(
   snapshot: ProgressSnapshot,
   options?: ProgressLoadOptions,
 ): ProgressSnapshot {
@@ -1703,10 +1801,22 @@ function applyLoadFilters(
       item.conceptIds.some((cid) => conceptSet.has(cid)),
     );
     collections = collections
-      .map((col) => ({
-        ...col,
-        conceptIds: col.conceptIds.filter((cid) => conceptSet.has(cid)),
-      }))
+      .map((col) => {
+        const nextIds = col.conceptIds.filter((cid) => conceptSet.has(cid));
+        let nextAddedAt: Record<string, string> | undefined;
+        if (col.addedAtByConcept) {
+          const filtered: Record<string, string> = {};
+          for (const cid of nextIds) {
+            if (col.addedAtByConcept[cid]) filtered[cid] = col.addedAtByConcept[cid];
+          }
+          if (Object.keys(filtered).length > 0) nextAddedAt = filtered;
+        }
+        return {
+          ...col,
+          conceptIds: nextIds,
+          ...(nextAddedAt ? { addedAtByConcept: nextAddedAt } : {}),
+        };
+      })
       .filter((col) => col.conceptIds.length > 0);
     aiMemories = aiMemories.filter(
       (m) =>
@@ -1819,7 +1929,7 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
       return normalized;
     });
     if (migratedRecords.length > 0) {
-      void db.conceptProgress.bulkPut(migratedRecords).catch(() => {
+      await db.conceptProgress.bulkPut(migratedRecords).catch(() => {
         // Ignore background write-back errors
       });
     }
@@ -2259,7 +2369,17 @@ export async function listFsrsReviewLogs(
       .sort((a, b) => b.reviewedAt - a.reviewedAt || a.id.localeCompare(b.id));
 
   try {
-    const raw = await db.fsrsReviewLogs.toArray();
+    const raw = courseId
+      ? await db.fsrsReviewLogs
+          .where('[courseId+reviewedAt]')
+          .between(
+            [courseId, sinceMs ?? Dexie.minKey],
+            [courseId, Dexie.maxKey],
+            true,
+            true,
+          )
+          .toArray()
+      : await db.fsrsReviewLogs.toArray();
     return filterAndSort(raw);
   } catch {
     const snap = await loadAllProgress();
@@ -2274,10 +2394,10 @@ export async function pruneOldFsrsReviewLogs(
   const safeDays = Math.max(1, Math.floor(Number.isFinite(keepDays) ? keepDays : 180));
   const cutoffMs = Date.now() - safeDays * 86_400_000;
   try {
-    const all = await db.fsrsReviewLogs.toArray();
-    const toDelete = all
-      .filter((r) => r.courseId === courseId && r.reviewedAt < cutoffMs)
-      .map((r) => r.id);
+    const toDelete = await db.fsrsReviewLogs
+      .where('[courseId+reviewedAt]')
+      .between([courseId, Dexie.minKey], [courseId, cutoffMs], true, false)
+      .primaryKeys();
     if (toDelete.length > 0) {
       await db.fsrsReviewLogs.bulkDelete(toDelete);
     }
@@ -2371,7 +2491,12 @@ export async function listStudyReports(courseId?: string): Promise<StudyReportRe
       .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
 
   try {
-    const raw = await db.studyReports.toArray();
+    const raw = courseId
+      ? await db.studyReports
+          .where('[courseId+createdAt]')
+          .between([courseId, Dexie.minKey], [courseId, Dexie.maxKey], true, true)
+          .toArray()
+      : await db.studyReports.toArray();
     return filterAndSort(raw);
   } catch {
     const snap = await loadAllProgress();
@@ -2504,10 +2629,22 @@ export function mergeProgressSnapshots(
     const incomingList = (incoming.conceptProgress ?? []).map((rawRec) => {
       const normalized = normalizeConceptProgressRecord(rawRec);
       const local = existingByKey.get(normalized.key);
-      const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations);
+      const deletedAnnIds = mergeTombstoneIds(
+        local?.deletedAnnotationIds,
+        normalized.deletedAnnotationIds,
+      );
+      const deletedSigIds = mergeTombstoneIds(
+        local?.deletedWeaknessSignalIds,
+        normalized.deletedWeaknessSignalIds,
+      );
+      const annTombstones = new Set(deletedAnnIds ?? []);
+      const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations)?.filter(
+        (item) => !annTombstones.has(item.id),
+      );
       const mergedSignals = mergeConceptWeaknessSignals(
         local?.weaknessSignals,
         normalized.weaknessSignals,
+        deletedSigIds,
       );
       const mergedAskCount = Math.max(local?.aiAskCount ?? 0, normalized.aiAskCount ?? 0);
       const mergedLastAsked =
@@ -2518,9 +2655,18 @@ export function mergeProgressSnapshots(
           : normalized.lastAiAskedAt ?? local?.lastAiAskedAt;
       const outRec: ConceptProgressRecord = { ...normalized };
       if (mergedAnns && mergedAnns.length > 0) outRec.annotations = mergedAnns;
+      else delete outRec.annotations;
+      if (deletedAnnIds && deletedAnnIds.length > 0) outRec.deletedAnnotationIds = deletedAnnIds;
+      else delete outRec.deletedAnnotationIds;
       if (mergedSignals && mergedSignals.length > 0) outRec.weaknessSignals = mergedSignals;
+      else delete outRec.weaknessSignals;
+      if (deletedSigIds && deletedSigIds.length > 0) outRec.deletedWeaknessSignalIds = deletedSigIds;
+      else delete outRec.deletedWeaknessSignalIds;
       if (mergedAskCount > 0) outRec.aiAskCount = mergedAskCount;
       if (mergedLastAsked) outRec.lastAiAskedAt = mergedLastAsked;
+      if (outRec.flagColor && !outRec.flaggedAt) {
+        outRec.flaggedAt = local?.flaggedAt ?? outRec.updatedAt;
+      }
       return outRec;
     });
     nextConceptProgress = replaceScoped(
@@ -2585,10 +2731,22 @@ export function mergeProgressSnapshots(
       const normalized = normalizeConceptProgressRecord(rawRec);
       const local = existingByKey.get(rawRec.key);
       const preservedFlag = local ? normalizeFlagColor(local.flagColor, local.flagged) : null;
-      const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations);
+      const deletedAnnIds = mergeTombstoneIds(
+        local?.deletedAnnotationIds,
+        normalized.deletedAnnotationIds,
+      );
+      const deletedSigIds = mergeTombstoneIds(
+        local?.deletedWeaknessSignalIds,
+        normalized.deletedWeaknessSignalIds,
+      );
+      const annTombstones = new Set(deletedAnnIds ?? []);
+      const mergedAnns = mergeConceptAnnotations(local?.annotations, normalized.annotations)?.filter(
+        (item) => !annTombstones.has(item.id),
+      );
       const mergedSignals = mergeConceptWeaknessSignals(
         local?.weaknessSignals,
         normalized.weaknessSignals,
+        deletedSigIds,
       );
       const mergedAskCount = Math.max(local?.aiAskCount ?? 0, normalized.aiAskCount ?? 0);
       const mergedLastAsked =
@@ -2601,16 +2759,27 @@ export function mergeProgressSnapshots(
         ...normalized,
         flagColor: preservedFlag,
         flagged: Boolean(preservedFlag),
+        ...(preservedFlag && local?.flaggedAt ? { flaggedAt: local.flaggedAt } : {}),
       };
       if (mergedAnns && mergedAnns.length > 0) {
         nextRec.annotations = mergedAnns;
       } else {
         delete nextRec.annotations;
       }
+      if (deletedAnnIds && deletedAnnIds.length > 0) {
+        nextRec.deletedAnnotationIds = deletedAnnIds;
+      } else {
+        delete nextRec.deletedAnnotationIds;
+      }
       if (mergedSignals && mergedSignals.length > 0) {
         nextRec.weaknessSignals = mergedSignals;
       } else {
         delete nextRec.weaknessSignals;
+      }
+      if (deletedSigIds && deletedSigIds.length > 0) {
+        nextRec.deletedWeaknessSignalIds = deletedSigIds;
+      } else {
+        delete nextRec.deletedWeaknessSignalIds;
       }
       if (mergedAskCount > 0) {
         nextRec.aiAskCount = mergedAskCount;
