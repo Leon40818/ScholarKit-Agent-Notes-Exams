@@ -82,6 +82,7 @@ import {
   extractConceptRecallCues,
   mergeSeededConceptCardPreservingProgress,
 } from '../src/lib/concept-cues';
+import { sanitizeStudyHtml } from '../src/lib/html-sanitize';
 import { DEFAULT_FSRS_DECK_SETTINGS } from '../src/lib/fsrs-session';
 import {
   computeAdaptiveSignalProfile,
@@ -1891,6 +1892,10 @@ test('V22-13: Concept Recall Cues support single-signal cards (4 bullets / 3 sub
   assert.ok(enFront.includes('Concept Active Recall'));
   assert.ok(enFront.includes('4 key points'));
   assert.equal(enFront.includes('Balanced height'), false, 'Front HTML must never leak answer bullets');
+  assert.ok(
+    sanitizeStudyHtml(enFront).includes('data-sk-recall-cues="true"'),
+    'sanitizeStudyHtml must preserve data-sk-recall-cues attribute for mature card cue folding',
+  );
 
   const subHeadingConcept = makeCompiledConcept(
     'subheadings',

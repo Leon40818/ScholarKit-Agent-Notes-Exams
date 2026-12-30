@@ -290,8 +290,10 @@ export function getCourseConceptImportanceMap(
     }
   }
 
-  const denomQ = Math.max(3, maxExamQ);
-  const denomMarks = Math.max(10, maxExamMarks);
+  // Cap exam normalization denominators (8 Qs / 28 marks) so a single outlier summary card
+  // referenced by 15+ questions never compresses 4-paper high-yield core topics out of S-tier.
+  const denomQ = Math.max(3, Math.min(8, maxExamQ));
+  const denomMarks = Math.max(10, Math.min(28, maxExamMarks));
   // Cap transitive downstream reference at 12 so foundational hub concepts unlocking >=10 concepts
   // aren't compressed by a single course root node with 80+ transitive descendants.
   const denomDown = Math.max(3, Math.min(12, maxDownstream));
@@ -307,9 +309,9 @@ export function getCourseConceptImportanceMap(
 
     let rawExam = 0;
     if (hasExams && examQuestionCount > 0) {
-      const qNorm = Math.log1p(examQuestionCount) / Math.log1p(denomQ);
+      const qNorm = Math.min(1, Math.log1p(examQuestionCount) / Math.log1p(denomQ));
       const paperNorm = examTotalPapers > 0 ? examPaperCount / examTotalPapers : 0;
-      const marksNorm = Math.log1p(examMarksTotal) / Math.log1p(denomMarks);
+      const marksNorm = Math.min(1, Math.log1p(examMarksTotal) / Math.log1p(denomMarks));
       rawExam = clamp(Math.round(qNorm * 16 + paperNorm * 11 + marksNorm * 8), 0, 35);
     }
 
