@@ -48,7 +48,7 @@ export function DialogContent({
             aria-label={t('common.close')}
             className="absolute right-3.5 top-3.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

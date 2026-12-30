@@ -313,7 +313,7 @@ export function MasteryDashboard() {
   return (
     <div className="mx-auto max-w-5xl space-y-8 pb-16">
       {/* Editorial Hero */}
-      <section className="rounded-2xl border border-border bg-surface p-6 sm:p-8">
+      <section className="overflow-hidden rounded-2xl border border-border bg-surface p-6 sm:p-8">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {activeCourse.meta.code && (
             <Badge variant="primary" className="font-mono">
@@ -340,70 +340,103 @@ export function MasteryDashboard() {
         </p>
 
         <div className="mt-6 flex flex-wrap items-center gap-2.5">
-          {lastModule ? (
-            <Button
-              onClick={() => navigate({ view: 'module', moduleId: lastModule.meta.id })}
-            >
-              <Play className="h-4 w-4" strokeWidth={1.75} />
-              {locale === 'en'
-                ? `${kbCopy.continueStudyLabel}: ${pickText(lastModule.meta.title)}`
-                : `${kbCopy.continueStudyLabel}：${pickText(lastModule.meta.title)}`}
-              {lastModulePos && lastModulePos.scrollPct >= 5
+          {lastModule ? (() => {
+            const modTitle = pickText(lastModule.meta.title);
+            const pctSuffix =
+              lastModulePos && lastModulePos.scrollPct >= 5
                 ? ` · ${lastModulePos.scrollPct}%`
-                : ''}
-            </Button>
-          ) : (
+                : '';
+            const fullLabel =
+              locale === 'en'
+                ? `${kbCopy.continueStudyLabel}: ${modTitle}${pctSuffix}`
+                : `${kbCopy.continueStudyLabel}：${modTitle}${pctSuffix}`;
+            return (
+              <Button
+                title={fullLabel}
+                className="max-w-full min-w-0"
+                onClick={() => navigate({ view: 'module', moduleId: lastModule.meta.id })}
+              >
+                <Play className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">
+                  {locale === 'en'
+                    ? `${kbCopy.continueStudyLabel}: ${modTitle}`
+                    : `${kbCopy.continueStudyLabel}：${modTitle}`}
+                </span>
+                {pctSuffix && (
+                  <span className="shrink-0 tabular-nums">{pctSuffix}</span>
+                )}
+              </Button>
+            );
+          })() : (
             activeCourse.modules[0] && (
               <Button
+                className="max-w-full min-w-0"
                 onClick={() =>
                   navigate({ view: 'module', moduleId: activeCourse.modules[0].meta.id })
                 }
               >
-                <BookOpen className="h-4 w-4" strokeWidth={1.75} />
-                {kbCopy.startStudyLabel}
+                <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">{kbCopy.startStudyLabel}</span>
               </Button>
             )
           )}
           {activeResumeExam ? (
             <Button
               variant="secondary"
+              className="max-w-full min-w-0"
               onClick={() => navigate({ view: 'exam', examId: activeResumeExam.exam.id })}
             >
-              <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
-              {locale === 'en'
-                ? `${t('exam.resumeDraft')} (${activeResumeExam.answered}/${activeResumeExam.exam.questions.length})`
-                : `继续未完刷题（${activeResumeExam.answered}/${activeResumeExam.exam.questions.length} 题）`}
+              <FileCheck2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">
+                {locale === 'en'
+                  ? `${t('exam.resumeDraft')} (${activeResumeExam.answered}/${activeResumeExam.exam.questions.length})`
+                  : `继续未完刷题（${activeResumeExam.answered}/${activeResumeExam.exam.questions.length} 题）`}
+              </span>
             </Button>
           ) : (
             activeCourse.exams[0] && (
               <Button
                 variant="secondary"
+                className="max-w-full min-w-0"
                 onClick={() => navigate({ view: 'exam', examId: activeCourse.exams[0].id })}
               >
-                <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
-                {locale === 'en' ? 'Practice mock exam' : '进入模拟刷题'}
+                <FileCheck2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">
+                  {locale === 'en' ? 'Practice mock exam' : '进入模拟刷题'}
+                </span>
               </Button>
             )
           )}
           {activeCourse.exams.length > 0 && (
-            <Button variant="outline" onClick={startInterleavedMix}>
-              <Shuffle className="h-4 w-4" strokeWidth={1.75} />
-              {locale === 'en' ? 'Interleaved Mix' : '跨章穿插抽题 (Interleaving)'}
+            <Button variant="outline" className="max-w-full min-w-0" onClick={startInterleavedMix}>
+              <Shuffle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">
+                {locale === 'en' ? 'Interleaved Mix' : '跨章穿插抽题 (Interleaving)'}
+              </span>
             </Button>
           )}
-          <Button variant="outline" onClick={() => navigate({ view: 'flashcards' })}>
-            <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-            {locale === 'en'
-              ? `${t('nav.flashcards')} (${dueFsrsCards.length})`
-              : `FSRS 间隔复习 (${dueFsrsCards.length})`}
+          <Button
+            variant="outline"
+            className="max-w-full min-w-0"
+            onClick={() => navigate({ view: 'flashcards' })}
+          >
+            <Sparkles className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">
+              {locale === 'en'
+                ? `${t('nav.flashcards')} (${dueFsrsCards.length})`
+                : `FSRS 间隔复习 (${dueFsrsCards.length})`}
+            </span>
           </Button>
           <Button
             variant="outline"
+            className="max-w-full min-w-0"
             data-testid="dashboard-export-center-btn"
             onClick={() => openExportCenter('ai_pack')}
           >
-            <Download className="h-4 w-4" strokeWidth={1.75} />
-            {locale === 'en' ? 'Backup / Export for AI' : '备份 / 导出给 AI'}
+            <Download className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">
+              {locale === 'en' ? 'Backup / Export for AI' : '备份 / 导出给 AI'}
+            </span>
           </Button>
         </div>
 

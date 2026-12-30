@@ -261,30 +261,30 @@ export function AiMediaEmbeddingSettingsTab({
   return (
     <div data-testid="ai-settings-media-embedding-tab" className="space-y-4">
       {/* Section 1: Tier 2 Semantic Embedding RAG (3A + 3B Unified) */}
-      <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Database className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-              <span>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-snug text-foreground">
+              <Database className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="truncate">
                 {isEn
                   ? 'Tier-2 Semantic Vector RAG (Optional Enhancement)'
                   : 'Tier 2 语义向量 RAG（可选增强，默认 Tier 0 离线混合已启用）'}
               </span>
             </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              {isEn
-                ? 'Reuse your active chat provider with 1 click (e.g. SiliconFlow BAAI/bge-m3) or mix with an independent Embedding API. Vectors stay isolated in local browser cache and NEVER enter .scholarkit.json.'
-                : '支持一键复用当前聊天厂商（如硅基流动 BAAI/bge-m3、OpenAI、Ollama），也支持完全独立的 Embedding API 混搭。向量仅存于独立本地缓存，绝不写入 .scholarkit.json。'}
-            </p>
+            <LinearSwitch
+              size="sm"
+              data-testid="ai-setting-embedding-enabled"
+              checked={emb.enabled}
+              onCheckedChange={(checked) => updateEmb({ enabled: checked })}
+              aria-label={isEn ? 'Enable Tier-2 semantic embedding RAG' : '开启 Tier 2 语义向量检索'}
+            />
           </div>
-          <LinearSwitch
-            size="sm"
-            data-testid="ai-setting-embedding-enabled"
-            checked={emb.enabled}
-            onCheckedChange={(checked) => updateEmb({ enabled: checked })}
-            aria-label={isEn ? 'Enable Tier-2 semantic embedding RAG' : '开启 Tier 2 语义向量检索'}
-          />
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {isEn
+              ? 'Reuse your active chat provider with 1 click (e.g. SiliconFlow BAAI/bge-m3) or mix with an independent Embedding API. Vectors stay isolated in local browser cache and NEVER enter .scholarkit.json.'
+              : '支持一键复用当前聊天厂商（如硅基流动 BAAI/bge-m3、OpenAI、Ollama），也支持完全独立的 Embedding API 混搭。向量仅存于独立本地缓存，绝不写入 .scholarkit.json。'}
+          </p>
         </div>
 
         {emb.enabled && (
@@ -515,30 +515,30 @@ export function AiMediaEmbeddingSettingsTab({
       </section>
 
       {/* Section 2: Independent Image Generation API (Two-Stage Chat -> Image) */}
-      <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <ImageIcon className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-              <span>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-snug text-foreground">
+              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="truncate">
                 {isEn
                   ? 'Independent Image Generation API (/draw & Visual Analogies)'
                   : '独立绘图 API（两阶段文本编排 → 高清插图回显）'}
               </span>
             </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              {isEn
-                ? 'Adapts SiliconFlow FLUX (image_size), OpenAI gpt-image-1/dall-e-3 (size), and Gemini Image (responseModalities). Generated WebP blobs stay in isolated local cache (LRU <= 50).'
-                : '原生适配硅基流动 FLUX（image_size）、OpenAI（size）与 Gemini Image（responseModalities）。图片自动转存本地 WebP 缓存（LRU ≤ 50 张），绝不撑大导出 JSON。'}
-            </p>
+            <LinearSwitch
+              size="sm"
+              data-testid="ai-setting-imagegen-enabled"
+              checked={img.enabled}
+              onCheckedChange={(checked) => updateImg({ enabled: checked })}
+              aria-label={isEn ? 'Enable independent image generation API' : '启用独立绘图 API'}
+            />
           </div>
-          <LinearSwitch
-            size="sm"
-            data-testid="ai-setting-imagegen-enabled"
-            checked={img.enabled}
-            onCheckedChange={(checked) => updateImg({ enabled: checked })}
-            aria-label={isEn ? 'Enable independent image generation API' : '启用独立绘图 API'}
-          />
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {isEn
+              ? 'Adapts SiliconFlow FLUX (image_size), OpenAI gpt-image-1/dall-e-3 (size), and Gemini Image (responseModalities). Generated WebP blobs stay in isolated local cache (LRU <= 50).'
+              : '原生适配硅基流动 FLUX（image_size）、OpenAI（size）与 Gemini Image（responseModalities）。图片自动转存本地 WebP 缓存（LRU ≤ 50 张），绝不撑大导出 JSON。'}
+          </p>
         </div>
 
         {img.enabled && (
@@ -702,30 +702,30 @@ export function AiMediaEmbeddingSettingsTab({
       </section>
 
       {/* Section 2.5: Web Search & Rich Media Retrieval (Tier A Native + Tier B Independent) */}
-      <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Globe className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-              <span>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-snug text-foreground">
+              <Globe className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="truncate">
                 {isEn
                   ? 'Web Search & Rich Media Retrieval (/search)'
                   : '联网搜索与富媒体检索（/search · Tier A 原生 + Tier B 独立引擎）'}
               </span>
             </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              {isEn
-                ? 'Default off per turn (use /search or composer toggle for one-shot search). API keys stay strictly in Web Storage and never enter exported JSON.'
-                : '默认关闭（可随时用 /search 或输入框「+」菜单单轮开启）。搜索密钥仅存浏览器 Web Storage，绝不进导出 JSON。'}
-            </p>
+            <LinearSwitch
+              size="sm"
+              data-testid="ai-setting-websearch-enabled"
+              checked={webSearch.enabled}
+              onCheckedChange={(checked) => updateWebSearch({ enabled: checked })}
+              aria-label={isEn ? 'Enable web search by default' : '默认开启联网搜索'}
+            />
           </div>
-          <LinearSwitch
-            size="sm"
-            data-testid="ai-setting-websearch-enabled"
-            checked={webSearch.enabled}
-            onCheckedChange={(checked) => updateWebSearch({ enabled: checked })}
-            aria-label={isEn ? 'Enable web search by default' : '默认开启联网搜索'}
-          />
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {isEn
+              ? 'Default off per turn (use /search or composer toggle for one-shot search). API keys stay strictly in Web Storage and never enter exported JSON.'
+              : '默认关闭（可随时用 /search 或输入框「+」菜单单轮开启）。搜索密钥仅存浏览器 Web Storage，绝不进导出 JSON。'}
+          </p>
         </div>
 
         <div className="space-y-3 border-t border-border/75 pt-3">
@@ -810,8 +810,8 @@ export function AiMediaEmbeddingSettingsTab({
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
-              <span className="text-[11px] text-foreground">
+            <div className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
+              <span className="text-[11px] leading-snug text-foreground">
                 {isEn ? 'Include verified web images' : '同步检索相关图片画廊'}
               </span>
               <LinearSwitch
@@ -821,8 +821,8 @@ export function AiMediaEmbeddingSettingsTab({
                 aria-label={isEn ? 'Include web images' : '检索图片'}
               />
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
-              <span className="text-[11px] text-foreground">
+            <div className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
+              <span className="text-[11px] leading-snug text-foreground">
                 {isEn ? 'Include educational videos' : '同步检索教学视频（YouTube / B站）'}
               </span>
               <LinearSwitch

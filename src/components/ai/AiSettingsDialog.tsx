@@ -904,15 +904,15 @@ export function AiSettingsDialog({
         {/* Top Modal Header */}
         <div className="shrink-0 border-b border-border bg-surface px-5 py-3.5 pr-12">
           <div className="flex flex-wrap items-center gap-2">
-            <DialogTitle className="text-sm font-semibold text-foreground">
+            <DialogTitle className="text-sm font-semibold leading-snug text-foreground">
               {isEn ? 'AI Tutor API Settings' : 'AI 助教 API 配置'}
             </DialogTitle>
-            <span className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-              <ShieldCheck className="h-3 w-3 text-sem-ok" strokeWidth={1.75} />
-              {isEn ? 'BYOK · Local Browser Only' : 'BYOK 仅存本机浏览器'}
+            <span className="inline-flex h-5 items-center gap-1 rounded border border-border bg-surface-subtle px-1.5 text-[10.5px] font-medium leading-none text-muted-foreground">
+              <ShieldCheck className="h-3 w-3 shrink-0 text-sem-ok" strokeWidth={1.75} />
+              <span>{isEn ? 'BYOK · Local Browser Only' : 'BYOK 仅存本机浏览器'}</span>
             </span>
           </div>
-          <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
+          <DialogDescription className="mt-1 text-xs leading-snug text-muted-foreground">
             {isEn
               ? 'Supports OpenAI Chat, OpenAI Responses, Anthropic Claude, and Google Gemini with multi-key rotation and automatic failover.'
               : '支持 OpenAI Chat、OpenAI Responses、Anthropic Claude 与 Google Gemini 协议，多 Key 自动轮询与故障降级。'}
@@ -1094,7 +1094,7 @@ export function AiSettingsDialog({
                         data-testid={`ai-settings-tab-${tab.id}`}
                         onClick={() => setActiveTab(tab.id)}
                         className={cn(
-                          'relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer whitespace-nowrap',
+                          'relative inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2.5 py-0 text-xs leading-none transition-colors cursor-pointer whitespace-nowrap',
                           selected
                             ? 'bg-surface text-foreground font-semibold shadow-xs'
                             : 'text-muted-foreground hover:text-foreground',
@@ -1112,7 +1112,7 @@ export function AiSettingsDialog({
                   })}
                 </div>
 
-                <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <div className="hidden sm:flex h-7 items-center gap-1.5 text-[11px] leading-none text-muted-foreground">
                   <span
                     className={cn(
                       'h-1.5 w-1.5 rounded-full',
@@ -3301,10 +3301,10 @@ export function AiSettingsDialog({
                     href={matchedPreset.docsUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="hidden sm:inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                    className="hidden sm:inline-flex h-8 items-center gap-1 text-[11px] leading-none text-muted-foreground hover:text-foreground transition-colors"
                   >
                     <span>{isEn ? 'API Key Docs' : '获取密钥文档'}</span>
-                    <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                    <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                   </a>
                 );
               })()}
