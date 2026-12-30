@@ -535,9 +535,11 @@ function buildSeedFsrsCards(course: CompiledCourse): StoredFsrsCard[] {
       updatedAt: now.toISOString(),
     });
 
-    // Also seed concise English cloze cards (max 2 per concept to keep queue focused)
-    const enClozes = c.clozeItems.filter((item) => item.lang === 'en').slice(0, 2);
-    for (const item of enClozes) {
+    // Seed ALL cloze cards for this concept (removed legacy 2-card English truncation limit;
+    // falls back to Chinese clozes on zh-only courses with zero English clozes)
+    const enClozes = c.clozeItems.filter((item) => item.lang === 'en');
+    const selectedClozes = enClozes.length > 0 ? enClozes : c.clozeItems;
+    for (const item of selectedClozes) {
       const clozeCard = createInitialFsrsCard(now);
       cards.push({
         id: `${course.meta.id}:cloze:${item.id}`,

@@ -488,6 +488,11 @@ function formatConceptDetail(
   if (concept.sourceRef) {
     lines.push(`- 教材/讲义出处：${concept.sourceRef}`);
   }
+  if (concept.supersededBy && concept.supersededBy.length > 0) {
+    lines.push(
+      `- [过时决策警示] 该条目已被更新方案/决策 [${concept.supersededBy.join(', ')}] 取代，请勿将旧结论当作当前有效方案！`,
+    );
+  }
   if (concept.reason) {
     lines.push(`- 考点提示：${concept.reason}`);
   }

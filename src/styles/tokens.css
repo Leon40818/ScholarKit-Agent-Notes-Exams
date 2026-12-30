@@ -762,6 +762,40 @@ html[data-font="serif"] {
 }
 
 /* Print-Friendly Academic Sheet */
+/* Shiki Enhanced Code Blocks: Line Numbers, Highlighted Lines & Diff Styling */
+pre.sk-code-linenos code {
+  counter-reset: sk-code-line;
+}
+pre.sk-code-linenos code .line::before {
+  counter-increment: sk-code-line;
+  content: counter(sk-code-line);
+  display: inline-block;
+  width: 2.2rem;
+  margin-right: 0.9rem;
+  text-align: right;
+  color: var(--muted-foreground);
+  opacity: 0.55;
+  user-select: none;
+}
+pre code .line.sk-line-highlighted {
+  display: inline-block;
+  width: 100%;
+  background-color: color-mix(in oklch, var(--primary-soft) 65%, transparent);
+  border-left: 2px solid var(--primary);
+  margin-left: -0.75rem;
+  padding-left: calc(0.75rem - 2px);
+}
+pre code .line.sk-diff-add {
+  display: inline-block;
+  width: 100%;
+  background-color: color-mix(in oklch, var(--sem-ok-soft) 72%, transparent);
+}
+pre code .line.sk-diff-del {
+  display: inline-block;
+  width: 100%;
+  background-color: color-mix(in oklch, var(--sem-core-soft) 65%, transparent);
+}
+
 @media print {
   :root,
   .dark {

@@ -368,6 +368,19 @@ export async function compileCourseDir(courseDir: string): Promise<{
     }
   }
 
+  // Compute reverse `supersededBy` links so RAG & UI warn against outdated ADR/concepts
+  for (const [cid, rec] of Object.entries(concepts)) {
+    for (const rel of rec.concept.relations ?? []) {
+      if (rel.type === 'supersedes' && concepts[rel.targetId]) {
+        const target = concepts[rel.targetId].concept;
+        const prev = target.supersededBy ?? [];
+        if (!prev.includes(cid)) {
+          target.supersededBy = [...prev, cid];
+        }
+      }
+    }
+  }
+
   // Merge glossary from course.yaml + auto-seeded concept titles
   const glossary: Record<string, GlossaryEntry> = {};
   for (const entry of meta.glossary) {

@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  ClipboardCheck,
   Code,
   Compass,
+  FileWarning,
   Info,
   Lightbulb,
   PanelTop,
@@ -55,6 +57,18 @@ const CALLOUT_STYLES: Record<
     bg: 'bg-surface-subtle/60',
     iconColor: 'text-muted-foreground',
     Icon: Info,
+  },
+  adr: {
+    border: 'border-l-primary',
+    bg: 'bg-primary-soft/30',
+    iconColor: 'text-primary',
+    Icon: ClipboardCheck,
+  },
+  postmortem: {
+    border: 'border-l-sem-core',
+    bg: 'bg-sem-core-soft/35',
+    iconColor: 'text-sem-core',
+    Icon: FileWarning,
   },
 };
 

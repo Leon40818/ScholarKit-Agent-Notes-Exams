@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Command } from 'cmdk';
 import {
   Bookmark,
@@ -7,20 +7,27 @@ import {
   EyeOff,
   FileCheck2,
   Flag,
+  Globe,
   Hash,
+  Highlighter,
   Layers,
+  MessageSquareText,
   Moon,
   RotateCcw,
   Search,
   Sparkles,
+  StickyNote,
   Sun,
 } from 'lucide-react';
 import type { MasteryLevel, MasteryStatus, SearchDocument } from '@schema/index';
+import { listAiMemories, type AiMemoryRecord } from '@/engine/db';
 import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { loadCoursePersonalCards } from '@/lib/exam-sprint';
+import { loadCourseTextHighlights } from '@/lib/text-highlights';
 import { useI18n } from '@/lib/i18n';
 import {
   MASTERY_LEVELS,
@@ -74,14 +81,18 @@ export function CommandPalette() {
     commandOpen,
     setCommandOpen,
     searchEngine,
+    courses,
     activeCourse,
+    selectCourse,
     navigate,
     openConceptDrawer,
+    openAiTutor,
     theme,
     toggleTheme,
     setReadingMode,
     clozeEnabled,
     toggleClozeEnabled,
+    conceptProgress,
     getConceptStatus,
     getConceptFlag,
     isConceptCollected,
@@ -91,12 +102,121 @@ export function CommandPalette() {
   const { locale, t } = useI18n();
 
   const [query, setQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<'course' | 'all'>('course');
+  const [courseMemories, setCourseMemories] = useState<AiMemoryRecord[]>([]);
   const [selectedKinds, setSelectedKinds] = useState<SearchDocument['kind'][]>([]);
   const [selectedLevels, setSelectedLevels] = useState<MasteryLevel[]>([]);
   const [includeUnassessed, setIncludeUnassessed] = useState(false);
   const [flagColorFilter, setFlagColorFilter] = useState<FlagColor[]>([]);
   const [requireFlagged, setRequireFlagged] = useState(false);
   const [requireCollected, setRequireCollected] = useState(false);
+
+  useEffect(() => {
+    if (!commandOpen) return;
+    let active = true;
+    void listAiMemories(activeCourse.meta.id)
+      .then((list) => {
+        if (active) setCourseMemories(list);
+      })
+      .catch(() => {
+        if (active) setCourseMemories([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [commandOpen, activeCourse.meta.id]);
+
+  const courseTitleMap = useMemo(
+    () => new Map(courses.map((c) => [c.meta.id, locale === 'en' ? c.meta.title.en : c.meta.title.zh])),
+    [courses, locale],
+  );
+
+  // Personal knowledge index: notes, AI annotations, offline highlights, personal memories, supplement cards
+  const personalHits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits: Array<{
+      id: string;
+      kind: 'note' | 'annotation' | 'highlight' | 'memory' | 'supplement';
+      title: string;
+      snippet: string;
+      conceptId?: string;
+      moduleId?: string;
+    }> = [];
+
+    for (const rec of Object.values(conceptProgress)) {
+      const cRec = activeCourse.concepts[rec.conceptId];
+      const title = cRec
+        ? locale === 'en'
+          ? cRec.concept.titleEn
+          : cRec.concept.titleZh
+        : rec.conceptId;
+      if (rec.note && rec.note.toLowerCase().includes(q)) {
+        hits.push({
+          id: `note:${rec.conceptId}`,
+          kind: 'note',
+          title,
+          snippet: rec.note.slice(0, 140),
+          conceptId: rec.conceptId,
+          moduleId: cRec?.concept.moduleId,
+        });
+      }
+      for (const ann of rec.annotations ?? []) {
+        const hay = `${ann.quote ?? ''} ${ann.question ?? ''} ${ann.answerExcerpt}`.toLowerCase();
+        if (hay.includes(q)) {
+          hits.push({
+            id: `ann:${ann.id}`,
+            kind: 'annotation',
+            title,
+            snippet: ann.answerExcerpt.slice(0, 140),
+            conceptId: rec.conceptId,
+            moduleId: cRec?.concept.moduleId,
+          });
+        }
+      }
+    }
+
+    for (const hl of loadCourseTextHighlights(activeCourse.meta.id)) {
+      if (hl.text.toLowerCase().includes(q)) {
+        hits.push({
+          id: `hl:${hl.id}`,
+          kind: 'highlight',
+          title:
+            (hl.conceptId && activeCourse.concepts[hl.conceptId]?.concept.titleZh) ||
+            (locale === 'en' ? 'Text Highlight' : '荧光笔高亮'),
+          snippet: hl.text.slice(0, 140),
+          conceptId: hl.conceptId,
+          moduleId: hl.moduleId,
+        });
+      }
+    }
+
+    for (const mem of courseMemories) {
+      if (`${mem.title} ${mem.content} ${mem.tags.join(' ')}`.toLowerCase().includes(q)) {
+        hits.push({
+          id: `mem:${mem.id}`,
+          kind: 'memory',
+          title: mem.title,
+          snippet: mem.content.slice(0, 140),
+          conceptId: mem.conceptIds[0],
+        });
+      }
+    }
+
+    for (const card of loadCoursePersonalCards(activeCourse.meta.id)) {
+      if (`${card.title} ${card.bodyMarkdown}`.toLowerCase().includes(q)) {
+        hits.push({
+          id: `pcard:${card.id}`,
+          kind: 'supplement',
+          title: card.title,
+          snippet: card.bodyMarkdown.slice(0, 140),
+          moduleId: card.moduleId,
+        });
+      }
+    }
+
+    return hits.slice(0, 10);
+  }, [query, conceptProgress, activeCourse.concepts, activeCourse.meta.id, courseMemories, locale]);
 
   const toggleKind = (kind: SearchDocument['kind']) => {
     setSelectedKinds((prev) =>
@@ -155,9 +275,13 @@ export function CommandPalette() {
   }, [activeCourse.exams]);
 
   const results = useMemo(() => {
+    const scopeCourseId =
+      searchScope === 'all' && courses.length > 1 ? undefined : activeCourse.meta.id;
     const base = query.trim()
-      ? searchEngine.search(query, 40, activeCourse.meta.id)
-      : activeCourse.searchDocs;
+      ? searchEngine.search(query, 40, scopeCourseId)
+      : scopeCourseId
+        ? activeCourse.searchDocs
+        : courses.flatMap((c) => c.searchDocs).slice(0, 48);
 
     const getDocConceptIds = (doc: SearchDocument): string[] => {
       if (doc.kind === 'concept') return [doc.targetId];
@@ -223,6 +347,8 @@ export function CommandPalette() {
       .slice(0, 24);
   }, [
     query,
+    searchScope,
+    courses,
     selectedKinds,
     selectedLevels,
     includeUnassessed,
@@ -242,12 +368,15 @@ export function CommandPalette() {
   const handleSelectDoc = (doc: SearchDocument) => {
     setCommandOpen(false);
     setQuery('');
+    if (doc.courseId && doc.courseId !== activeCourse.meta.id) {
+      selectCourse(doc.courseId);
+    }
     if (doc.kind === 'module' && doc.moduleId) {
       navigate({ view: 'module', moduleId: doc.moduleId });
     } else if (doc.kind === 'concept' && doc.moduleId) {
       navigate({ view: 'module', moduleId: doc.moduleId, anchor: `concept-${doc.targetId}` });
     } else if (doc.kind === 'term') {
-      if (activeCourse.concepts[doc.targetId]) {
+      if (doc.courseId === activeCourse.meta.id && activeCourse.concepts[doc.targetId]) {
         openConceptDrawer(doc.targetId);
       } else if (doc.moduleId) {
         navigate({ view: 'module', moduleId: doc.moduleId });
@@ -284,11 +413,43 @@ export function CommandPalette() {
               onValueChange={setQuery}
               placeholder={
                 locale === 'en'
-                  ? 'Search concepts, terms, questions (EN/ZH), or filter below...'
-                  : '搜知识点、术语、题号（中英混搜），或勾选下方条件筛选...'
+                  ? 'Search concepts, terms, questions, personal notes, highlights, or memories...'
+                  : '搜知识点、术语、题号、个人笔记、AI 批注、高亮或学习记忆…'
               }
               className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
+            {courses.length > 1 && (
+              <div
+                data-testid="cmdk-course-scope-toggle"
+                className="inline-flex shrink-0 rounded-md border border-border bg-surface-subtle p-0.5 text-[10.5px]"
+              >
+                <button
+                  type="button"
+                  onClick={() => setSearchScope('course')}
+                  className={cn(
+                    'rounded px-2 py-0.5 transition-colors cursor-pointer whitespace-nowrap',
+                    searchScope === 'course'
+                      ? 'bg-surface font-semibold text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {locale === 'en' ? 'This KB' : '本课'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchScope('all')}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors cursor-pointer whitespace-nowrap',
+                    searchScope === 'all'
+                      ? 'bg-surface font-semibold text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Globe className="h-2.5 w-2.5" strokeWidth={1.75} />
+                  {locale === 'en' ? 'All KBs' : '全部知识库'}
+                </button>
+              </div>
+            )}
             <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               ESC
             </kbd>
@@ -550,7 +711,86 @@ export function CommandPalette() {
                           )}
                         </div>
                         <p className="truncate text-xs text-muted-foreground mt-0.5">
+                          {doc.courseId !== activeCourse.meta.id && (
+                            <span className="mr-1.5 rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-primary">
+                              {courseTitleMap.get(doc.courseId) ?? doc.courseId}
+                            </span>
+                          )}
                           {doc.titleZh}
+                        </p>
+                      </div>
+                    </Command.Item>
+                  );
+                })}
+              </Command.Group>
+            )}
+
+            {/* Personal Knowledge Hits (Notes, AI Annotations, Highlights, Memories, Supplement Cards) */}
+            {personalHits.length > 0 && (
+              <Command.Group
+                data-testid="cmdk-personal-knowledge-group"
+                heading={
+                  locale === 'en'
+                    ? `Personal Knowledge (${personalHits.length})`
+                    : `个人笔记、批注、高亮与记忆 (${personalHits.length})`
+                }
+                className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {personalHits.map((hit) => {
+                  const Icon =
+                    hit.kind === 'highlight'
+                      ? Highlighter
+                      : hit.kind === 'annotation'
+                        ? MessageSquareText
+                        : hit.kind === 'memory'
+                          ? Sparkles
+                          : StickyNote;
+                  const tagLabel =
+                    hit.kind === 'highlight'
+                      ? locale === 'en'
+                        ? 'Highlight'
+                        : '高亮'
+                      : hit.kind === 'annotation'
+                        ? locale === 'en'
+                          ? 'Annotation'
+                          : '批注'
+                        : hit.kind === 'memory'
+                          ? locale === 'en'
+                            ? 'AI Memory'
+                            : '个人记忆'
+                          : hit.kind === 'supplement'
+                            ? locale === 'en'
+                              ? 'Supplement'
+                              : '补充卡'
+                            : locale === 'en'
+                              ? 'Note'
+                              : '笔记';
+                  return (
+                    <Command.Item
+                      key={hit.id}
+                      value={`personal-${hit.id}`}
+                      onSelect={() => {
+                        setCommandOpen(false);
+                        if (hit.kind === 'memory') {
+                          openAiTutor({ conceptId: hit.conceptId });
+                        } else if (hit.conceptId && activeCourse.concepts[hit.conceptId]) {
+                          openConceptDrawer(hit.conceptId);
+                        } else if (hit.moduleId) {
+                          navigate({ view: 'module', moduleId: hit.moduleId });
+                        }
+                      }}
+                      className="flex cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
+                    >
+                      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{hit.title}</span>
+                          <Badge variant="neutral" className="shrink-0 text-[10px]">
+                            {tagLabel}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">
+                          {hit.snippet}
                         </p>
                       </div>
                     </Command.Item>
