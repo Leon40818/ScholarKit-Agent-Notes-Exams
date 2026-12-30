@@ -45,6 +45,7 @@ export interface CompileDiagnostic {
     | 'OVERSIZED_CLOZE'
     | 'UNKNOWN_DIRECTIVE'
     | 'INVALID_PRIORITY'
+    | 'INVALID_IMPORTANCE'
     | 'INVALID_RELATION_TYPE'
     | 'MISSING_CONCEPT_ID'
     | 'MISSING_BILINGUAL_SIDE'
@@ -1284,6 +1285,21 @@ export async function compileModuleMarkdown(
         const priority = (['core', 'important', 'background'].includes(attrs.priority || '')
           ? attrs.priority
           : 'core') as Priority;
+        let importance: number | undefined;
+        if (attrs.importance !== undefined && String(attrs.importance).trim() !== '') {
+          const parsedImp = Number(attrs.importance);
+          if (Number.isFinite(parsedImp)) {
+            importance = Math.max(0, Math.min(100, Math.round(parsedImp)));
+          } else {
+            diagnostics?.push({
+              severity: 'warning',
+              code: 'INVALID_IMPORTANCE',
+              filePath,
+              blockId: id,
+              message: `Invalid concept importance "${attrs.importance}" on "${id}". Expected an integer 0–100.`,
+            });
+          }
+        }
         const prereqs = parseListAttr(attrs.prereqs);
         const relations = parseRelationsAttr(attrs.relations, diagnostics, filePath, id);
         const date =
@@ -1354,6 +1370,7 @@ export async function compileModuleMarkdown(
           titleEn,
           titleZh,
           priority,
+          ...(importance !== undefined ? { importance } : {}),
           reason,
           prereqs,
           ...(relations.length > 0 ? { relations } : {}),

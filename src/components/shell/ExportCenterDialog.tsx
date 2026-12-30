@@ -23,7 +23,7 @@ import {
   Unplug,
   Upload,
 } from 'lucide-react';
-import type { MasteryLevel, Priority } from '@schema/index';
+import type { ImportanceTier, MasteryLevel, Priority } from '@schema/index';
 import {
   TIER1_PROGRESS_SECTIONS,
   listAiMemories,
@@ -66,6 +66,12 @@ import {
   type RatingComparator,
   type StudySignalFilter,
 } from '@/lib/concept-filter';
+import {
+  CORE_FOCUS_IMPORTANCE_TIERS,
+  HIDE_LOW_IMPORTANCE_TIERS,
+  IMPORTANCE_TIERS,
+  IMPORTANCE_TIER_META,
+} from '@/lib/concept-importance';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { MASTERY_LEVELS } from '@/lib/mastery';
@@ -236,15 +242,13 @@ function sameLevels(a: readonly MasteryLevel[], b: readonly MasteryLevel[]): boo
   return true;
 }
 
-const PRIORITY_OPTIONS: Array<{
-  key: Priority;
-  label: { zh: string; en: string };
-  dotClass: string;
-}> = [
-  { key: 'core', label: { zh: '核心', en: 'Core' }, dotClass: 'bg-sem-core' },
-  { key: 'important', label: { zh: '重要', en: 'Important' }, dotClass: 'bg-sem-warn' },
-  { key: 'background', label: { zh: '背景', en: 'Background' }, dotClass: 'bg-sem-neutral' },
-];
+function sameTiers(a: readonly ImportanceTier[], b: readonly ImportanceTier[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: { zh: string; en: string } }> = [
   { key: 'has_note', label: { zh: '有批注', en: 'Has Note' } },
@@ -323,6 +327,14 @@ function summarizeGranularFilter(
       ? { core: 'Core', important: 'Important', background: 'Background' }
       : { core: '核心', important: '重要', background: '背景' };
     parts.push(filter.priorities.map((p) => pMap[p]).join('/'));
+  }
+
+  if ((filter.importanceTiers?.length ?? 0) > 0) {
+    parts.push(
+      isEn
+        ? `Importance ${filter.importanceTiers.join('/')}`
+        : `量化重要度 ${filter.importanceTiers.join('/')}`,
+    );
   }
 
   if (moduleIds.length > 0) {
@@ -2291,13 +2303,27 @@ function GranularExportFilterSection({
     });
   };
 
-  const togglePriority = (priority: Priority) => {
-    onChangeFilter((prev) => ({
-      ...prev,
-      priorities: prev.priorities.includes(priority)
-        ? prev.priorities.filter((p) => p !== priority)
-        : [...prev.priorities, priority],
-    }));
+  const toggleImportanceTier = (tier: ImportanceTier) => {
+    onChangeFilter((prev) => {
+      const curr = prev.importanceTiers ?? [];
+      const next = curr.includes(tier)
+        ? curr.filter((t) => t !== tier)
+        : [...curr, tier];
+      return {
+        ...prev,
+        importanceTiers: IMPORTANCE_TIERS.filter((t) => next.includes(t)),
+      };
+    });
+  };
+
+  const applyQuickImportanceTiers = (targetTiers: readonly ImportanceTier[]) => {
+    onChangeFilter((prev) => {
+      const curr = prev.importanceTiers ?? [];
+      return {
+        ...prev,
+        importanceTiers: sameTiers(curr, targetTiers) ? [] : [...targetTiers],
+      };
+    });
   };
 
   const toggleModule = (modId: string) => {
@@ -2332,6 +2358,14 @@ function GranularExportFilterSection({
     filter.mastery.mode === 'levels' &&
     !filter.mastery.includeUnassessed &&
     sameLevels(filter.mastery.selectedLevels ?? [], PROFICIENT_LEVELS);
+  const isHideLowImportanceActive = sameTiers(
+    filter.importanceTiers ?? [],
+    HIDE_LOW_IMPORTANCE_TIERS,
+  );
+  const isCoreFocusImportanceActive = sameTiers(
+    filter.importanceTiers ?? [],
+    CORE_FOCUS_IMPORTANCE_TIERS,
+  );
 
   return (
     <div className="rounded-xl border border-border bg-surface-subtle/35 p-3 space-y-2.5">
@@ -2519,28 +2553,67 @@ function GranularExportFilterSection({
               </div>
             </fieldset>
 
-            {/* 3. Priority */}
+            {/* 3. Quantified Importance (S–D) */}
             <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0">
-              <legend className="sr-only">{isEn ? 'Priority' : '重要度'}</legend>
-              <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                {isEn ? 'Priority' : '重要度'}
+              <legend className="sr-only">
+                {isEn ? 'Importance (S–D)' : '量化重要度 (S–D)'}
+              </legend>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  {isEn ? 'Importance (S–D)' : '量化重要度 (S–D)'}
+                </span>
+                <div className="flex items-center gap-1.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    data-testid="export-hide-low-importance"
+                    onClick={() => applyQuickImportanceTiers(HIDE_LOW_IMPORTANCE_TIERS)}
+                    className={cn(
+                      'cursor-pointer transition-colors hover:text-foreground',
+                      isHideLowImportanceActive
+                        ? 'font-semibold text-primary underline underline-offset-2'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    {isEn ? 'Hide Low (S–B)' : '隐藏低重要度'}
+                  </button>
+                  <span aria-hidden="true" className="text-border-strong">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => applyQuickImportanceTiers(CORE_FOCUS_IMPORTANCE_TIERS)}
+                    className={cn(
+                      'cursor-pointer transition-colors hover:text-foreground',
+                      isCoreFocusImportanceActive
+                        ? 'font-semibold text-sem-core underline underline-offset-2'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    {isEn ? 'Core (S–A)' : '仅 S/A'}
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                {PRIORITY_OPTIONS.map((p) => (
-                  <FilterCheckbox
-                    key={p.key}
-                    size="xs"
-                    checked={filter.priorities.includes(p.key)}
-                    onChange={() => togglePriority(p.key)}
-                    icon={
-                      <span
-                        aria-hidden="true"
-                        className={cn('h-1.5 w-1.5 rounded-full', p.dotClass)}
-                      />
-                    }
-                    label={pickText(p.label)}
-                  />
-                ))}
+                {IMPORTANCE_TIERS.map((tier) => {
+                  const meta = IMPORTANCE_TIER_META[tier];
+                  return (
+                    <FilterCheckbox
+                      key={tier}
+                      size="xs"
+                      data-testid={`export-granular-importance-${tier}`}
+                      checked={(filter.importanceTiers ?? []).includes(tier)}
+                      onChange={() => toggleImportanceTier(tier)}
+                      title={`${isEn ? meta.labelEn : meta.labelZh} (${meta.rangeLabel})`}
+                      icon={
+                        <span
+                          aria-hidden="true"
+                          className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)}
+                        />
+                      }
+                      label={isEn ? meta.shortEn : meta.shortZh}
+                    />
+                  );
+                })}
               </div>
             </fieldset>
 

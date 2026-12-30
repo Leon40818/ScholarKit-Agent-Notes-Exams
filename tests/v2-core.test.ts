@@ -451,8 +451,8 @@ test('2. concept-filter: AND/OR evaluation, comparators, hiddenUnassessedCount, 
   };
   const allIds = Object.keys(items);
 
-  // Built-in presets sanity
-  assert.equal(BUILT_IN_FILTER_PRESETS.length, 4);
+  // Built-in presets sanity (4 original + 2 Round-3 quantified importance presets)
+  assert.equal(BUILT_IN_FILTER_PRESETS.length, 6);
   assert.equal(isFilterActive(DEFAULT_CONCEPT_FILTER), false);
 
   // Red flag + mastery <= 3 (exclude unassessed)

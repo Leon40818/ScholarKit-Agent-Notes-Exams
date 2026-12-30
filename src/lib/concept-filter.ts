@@ -1,4 +1,4 @@
-import type { MasteryLevel, MasteryStatus, Priority } from '@schema/index';
+import type { ImportanceTier, MasteryLevel, MasteryStatus, Priority } from '@schema/index';
 import {
   FLAG_COLORS,
   createEmptyFlagCounts,
@@ -30,6 +30,7 @@ export interface ConceptFilterState {
   flagColors: FlagColor[];
   mastery: ConceptMasteryFilter;
   priorities: Priority[];
+  importanceTiers: ImportanceTier[];
   collectionIds: string[];
   collectionMatchMode: 'any' | 'all';
   signals: StudySignalFilter[];
@@ -49,6 +50,8 @@ export interface ConceptFilterEnv {
   getStatus: (conceptId: string) => MasteryStatus;
   getFlag: (conceptId: string) => FlagColor | null;
   getPriority: (conceptId: string) => Priority | undefined;
+  getImportanceTier?: (conceptId: string) => ImportanceTier | undefined;
+  getImportanceScore?: (conceptId: string) => number | undefined;
   getNote: (conceptId: string) => string;
   getCollectionIds: (conceptId: string) => string[];
   hasUnresolvedWrong: (conceptId: string) => boolean;
@@ -67,6 +70,7 @@ export interface FacetCounts {
   unassessed: number;
   hiddenUnassessedCount: number;
   priorities: Record<Priority, number>;
+  importanceTiers: Record<ImportanceTier, number>;
   signals: Record<StudySignalFilter, number>;
   collectionIds: Record<string, number>;
 }
@@ -82,6 +86,7 @@ export const DEFAULT_CONCEPT_FILTER: ConceptFilterState = {
     includeUnassessed: false,
   },
   priorities: [],
+  importanceTiers: [],
   collectionIds: [],
   collectionMatchMode: 'any',
   signals: [],
@@ -97,6 +102,7 @@ export function cloneConceptFilter(filter: ConceptFilterState): ConceptFilterSta
       selectedLevels: [...(filter.mastery.selectedLevels ?? [])],
     },
     priorities: [...filter.priorities],
+    importanceTiers: [...(filter.importanceTiers ?? [])],
     collectionIds: [...filter.collectionIds],
     collectionMatchMode: filter.collectionMatchMode,
     signals: [...filter.signals],
@@ -105,6 +111,24 @@ export function cloneConceptFilter(filter: ConceptFilterState): ConceptFilterSta
 }
 
 export const BUILT_IN_FILTER_PRESETS: readonly FilterPresetRecord[] = [
+  {
+    id: 'builtin-hide-low-importance',
+    name: '隐藏低重要度 (S/A/B)',
+    isBuiltIn: true,
+    filter: {
+      ...DEFAULT_CONCEPT_FILTER,
+      importanceTiers: ['S', 'A', 'B'],
+    },
+  },
+  {
+    id: 'builtin-core-focus-sa',
+    name: '必考冲刺 (仅 S/A)',
+    isBuiltIn: true,
+    filter: {
+      ...DEFAULT_CONCEPT_FILTER,
+      importanceTiers: ['S', 'A'],
+    },
+  },
   {
     id: 'builtin-weak-lte-3',
     name: '薄弱项 <=3分',
@@ -149,6 +173,14 @@ export const BUILT_IN_FILTER_PRESETS: readonly FilterPresetRecord[] = [
 ] as const;
 
 const VALID_PRIORITIES = new Set<Priority>(['core', 'important', 'background']);
+const VALID_IMPORTANCE_TIERS = new Set<ImportanceTier>(['S', 'A', 'B', 'C', 'D']);
+const IMPORTANCE_TIER_ORDER: Record<ImportanceTier, number> = {
+  S: 0,
+  A: 1,
+  B: 2,
+  C: 3,
+  D: 4,
+};
 const VALID_SIGNALS = new Set<StudySignalFilter>(['has_note', 'has_wrong', 'fsrs_due']);
 const VALID_FLAG_MODES = new Set<FlagFilterMode>(['any', 'any_flagged', 'unflagged', 'colors']);
 const VALID_COMPARATORS = new Set<RatingComparator>(['gte', 'lte', 'eq']);
@@ -234,6 +266,19 @@ export function normalizeConceptFilter(raw: unknown): ConceptFilterState {
       )
     : [];
 
+  const importanceTiers = Array.isArray(obj.importanceTiers)
+    ? Array.from(
+        new Set(
+          obj.importanceTiers
+            .map((t) => (typeof t === 'string' ? t.trim().toUpperCase() : t))
+            .filter(
+              (t): t is ImportanceTier =>
+                typeof t === 'string' && VALID_IMPORTANCE_TIERS.has(t as ImportanceTier),
+            ),
+        ),
+      ).sort((a, b) => IMPORTANCE_TIER_ORDER[a] - IMPORTANCE_TIER_ORDER[b])
+    : [];
+
   const collectionIds = Array.isArray(obj.collectionIds)
     ? Array.from(
         new Set(
@@ -271,6 +316,7 @@ export function normalizeConceptFilter(raw: unknown): ConceptFilterState {
       includeUnassessed,
     },
     priorities,
+    importanceTiers,
     collectionIds,
     collectionMatchMode,
     signals,
@@ -312,6 +358,9 @@ export function countActiveFacets(filter: ConceptFilterState): number {
     count++;
   }
   if (filter.priorities.length > 0) {
+    count++;
+  }
+  if ((filter.importanceTiers?.length ?? 0) > 0) {
     count++;
   }
   if (filter.collectionIds.length > 0) {
@@ -432,6 +481,27 @@ function matchesPriorityFacet(
   return priority !== undefined && priorities.includes(priority);
 }
 
+function resolveImportanceTierFromEnv(
+  conceptId: string,
+  env: ConceptFilterEnv,
+  priority: Priority | undefined,
+): ImportanceTier | undefined {
+  const explicit = env.getImportanceTier?.(conceptId);
+  if (explicit) return explicit;
+  if (priority === 'core') return 'A';
+  if (priority === 'important') return 'B';
+  if (priority === 'background') return 'D';
+  return undefined;
+}
+
+function matchesImportanceTierFacet(
+  tier: ImportanceTier | undefined,
+  tiers: readonly ImportanceTier[] | undefined,
+): boolean {
+  if (!tiers || tiers.length === 0) return true;
+  return tier !== undefined && tiers.includes(tier);
+}
+
 function matchesCollectionFacet(
   conceptCols: readonly string[],
   selectedCols: readonly string[],
@@ -483,6 +553,13 @@ export function evaluateConceptFilter(
     }
   }
 
+  if ((filter.importanceTiers?.length ?? 0) > 0) {
+    const tier = resolveImportanceTierFromEnv(conceptId, env, env.getPriority(conceptId));
+    if (!matchesImportanceTierFacet(tier, filter.importanceTiers)) {
+      return false;
+    }
+  }
+
   if (filter.collectionIds.length > 0) {
     const colIds = env.getCollectionIds(conceptId);
     if (!matchesCollectionFacet(colIds, filter.collectionIds, filter.collectionMatchMode)) {
@@ -516,6 +593,7 @@ const BIT_QUERY = 1 << 4;
 const BIT_SIG_NOTE = 1 << 5;
 const BIT_SIG_WRONG = 1 << 6;
 const BIT_SIG_DUE = 1 << 7;
+const BIT_IMPORTANCE = 1 << 8;
 const ALL_BITS =
   BIT_FLAG |
   BIT_MASTERY |
@@ -524,11 +602,13 @@ const ALL_BITS =
   BIT_QUERY |
   BIT_SIG_NOTE |
   BIT_SIG_WRONG |
-  BIT_SIG_DUE;
+  BIT_SIG_DUE |
+  BIT_IMPORTANCE;
 
 const MASK_WITHOUT_FLAG = ALL_BITS & ~BIT_FLAG;
 const MASK_WITHOUT_MASTERY = ALL_BITS & ~BIT_MASTERY;
 const MASK_WITHOUT_PRIORITY = ALL_BITS & ~BIT_PRIORITY;
+const MASK_WITHOUT_IMPORTANCE = ALL_BITS & ~BIT_IMPORTANCE;
 const MASK_WITHOUT_COLLECTION = ALL_BITS & ~BIT_COLLECTION;
 const MASK_WITHOUT_SIG_NOTE = ALL_BITS & ~BIT_SIG_NOTE;
 const MASK_WITHOUT_SIG_WRONG = ALL_BITS & ~BIT_SIG_WRONG;
@@ -564,6 +644,14 @@ export function computeFacetCounts(
     background: 0,
   };
 
+  const importanceTiers: Record<ImportanceTier, number> = {
+    S: 0,
+    A: 0,
+    B: 0,
+    C: 0,
+    D: 0,
+  };
+
   const signals: Record<StudySignalFilter, number> = {
     has_note: 0,
     has_wrong: 0,
@@ -591,6 +679,7 @@ export function computeFacetCounts(
     const flag = env.getFlag(cid);
     const score = masteryToScore(normalizeMasteryStatus(env.getStatus(cid)));
     const priority = env.getPriority(cid);
+    const importanceTier = resolveImportanceTierFromEnv(cid, env, priority);
     const colList = env.getCollectionIds(cid);
     const hasNote = env.getNote(cid).trim().length > 0;
     const hasWrong = env.hasUnresolvedWrong(cid);
@@ -600,6 +689,9 @@ export function computeFacetCounts(
     if (matchesFlagFacet(flag, filter)) mask |= BIT_FLAG;
     if (matchesMasteryFacet(score, filter.mastery)) mask |= BIT_MASTERY;
     if (matchesPriorityFacet(priority, filter.priorities)) mask |= BIT_PRIORITY;
+    if (matchesImportanceTierFacet(importanceTier, filter.importanceTiers)) {
+      mask |= BIT_IMPORTANCE;
+    }
     if (matchesCollectionFacet(colList, filter.collectionIds, filter.collectionMatchMode)) {
       mask |= BIT_COLLECTION;
     }
@@ -634,6 +726,10 @@ export function computeFacetCounts(
 
     if ((mask & MASK_WITHOUT_PRIORITY) === MASK_WITHOUT_PRIORITY && priority) {
       priorities[priority]++;
+    }
+
+    if ((mask & MASK_WITHOUT_IMPORTANCE) === MASK_WITHOUT_IMPORTANCE && importanceTier) {
+      importanceTiers[importanceTier]++;
     }
 
     if (hasNote && (mask & MASK_WITHOUT_SIG_NOTE) === MASK_WITHOUT_SIG_NOTE) {
@@ -673,6 +769,7 @@ export function computeFacetCounts(
     unassessed,
     hiddenUnassessedCount,
     priorities,
+    importanceTiers,
     signals,
     collectionIds,
   };

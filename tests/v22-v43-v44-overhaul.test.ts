@@ -55,7 +55,26 @@ import {
   unlockAiVault,
 } from '../src/engine/ai-config';
 import { resolveWebSearchMediaFlags, testWebSearchConnection } from '../src/engine/ai-search';
-import { fetchProviderModels } from '../src/engine/ai-client';
+import { fetchProviderModels, probeModelContextMetadata } from '../src/engine/ai-client';
+import { importanceScoreToTier } from '../packages/schema/index';
+import { compileModuleMarkdown } from '../packages/compiler/markdown';
+import {
+  BUILT_IN_FILTER_PRESETS,
+  DEFAULT_CONCEPT_FILTER,
+  computeFacetCounts,
+  evaluateConceptFilter,
+  type ConceptFilterEnv,
+} from '../src/lib/concept-filter';
+import {
+  HIDE_LOW_IMPORTANCE_TIERS,
+  computePersonalWeaknessScore,
+  formatImportanceEvidenceTooltip,
+  getCourseConceptImportanceMap,
+} from '../src/lib/concept-importance';
+import {
+  filterAndSortBubbleRankingItems,
+  type BubbleRankedNodeItem,
+} from '../src/components/study/SemanticBubbleGraph';
 import { inferModelContextLimit } from '../src/lib/context-metrics';
 import { checkChatProfileSupportsEmbeddingReuse } from '../src/engine/vector-store';
 import {
@@ -1647,4 +1666,413 @@ test('V22-10: Static & runtime rendered-copy hygiene guard (C6 zero engineering/
     [],
     `Found student-facing engineering/algorithm jargon leaks:\n${violations.join('\n')}`,
   );
+});
+
+test('V22-11: Transparent 0–100 Quantified Concept Importance Engine (4-dim breakdown, 0-exam normalization, cross-paper recurrence, explicit override & compiler parsing)', async () => {
+  // 1. Tier boundary mapping S/A/B/C/D
+  assert.equal(importanceScoreToTier(100), 'S');
+  assert.equal(importanceScoreToTier(85), 'S');
+  assert.equal(importanceScoreToTier(84), 'A');
+  assert.equal(importanceScoreToTier(70), 'A');
+  assert.equal(importanceScoreToTier(69), 'B');
+  assert.equal(importanceScoreToTier(55), 'B');
+  assert.equal(importanceScoreToTier(54), 'C');
+  assert.equal(importanceScoreToTier(40), 'C');
+  assert.equal(importanceScoreToTier(39), 'D');
+  assert.equal(importanceScoreToTier(0), 'D');
+
+  // 2. Multi-paper exam fixture verifying 4-dim breakdown, cross-paper recurrence, explicit importance & zero personal leakage
+  const baseCourse = makeCourseFixture();
+  const exam2 = {
+    ...baseCourse.exams[0],
+    id: 'exam-2',
+    title: 'Mock Exam 2',
+    questions: [
+      {
+        ...baseCourse.exams[0].questions[0],
+        id: 'q2-1',
+        examId: 'exam-2',
+        marks: 6,
+        conceptIds: ['c_mid1'],
+      },
+      {
+        ...baseCourse.exams[0].questions[1],
+        id: 'q2-2',
+        examId: 'exam-2',
+        marks: 4,
+        conceptIds: ['c_mid1', 'c_root'],
+      },
+    ],
+  };
+  const richCourse: CompiledCourse = {
+    ...baseCourse,
+    concepts: {
+      ...baseCourse.concepts,
+      c_mid1: {
+        ...baseCourse.concepts.c_mid1,
+        concept: {
+          ...baseCourse.concepts.c_mid1.concept,
+          priority: 'core',
+          reason: 'Core exam must-know topic',
+          memoryAnchor: 'Remember mid1 boundary',
+          enHtml: '<p>Mid1</p><span class="katex">x</span><table><tr><td>a</td></tr></table>',
+          clozeItems: [
+            { id: 'cl1', answer: 'a', lang: 'en', contextSnippet: 'a' },
+            { id: 'cl2', answer: 'b', lang: 'en', contextSnippet: 'b' },
+            { id: 'cl3', answer: 'c', lang: 'en', contextSnippet: 'c' },
+          ],
+        },
+      },
+      c_leaf2: {
+        ...baseCourse.concepts.c_leaf2,
+        concept: {
+          ...baseCourse.concepts.c_leaf2.concept,
+          priority: 'background',
+          importance: 10,
+        },
+      },
+    },
+    exams: [baseCourse.exams[0], exam2],
+  };
+
+  const map = getCourseConceptImportanceMap(richCourse);
+  const mid1 = map.get('c_mid1')!;
+  const leaf2 = map.get('c_leaf2')!;
+
+  assert.equal(mid1.hasExams, true);
+  assert.equal(mid1.examQuestionCount, 4); // q1, q2 in exam-1 + q2-1, q2-2 in exam-2
+  assert.equal(mid1.examPaperCount, 2);
+  assert.equal(mid1.examTotalPapers, 2);
+  assert.equal(mid1.breakdown.maxBasePts + mid1.breakdown.maxExamPts + mid1.breakdown.maxTopologyPts + mid1.breakdown.maxDepthPts, 100);
+  assert.equal(
+    mid1.score,
+    mid1.breakdown.basePts + mid1.breakdown.examPts + mid1.breakdown.topologyPts + mid1.breakdown.depthPts,
+  );
+  assert.ok(mid1.score >= 70, `Expected high-yield c_mid1 score >= 70, got ${mid1.score}`);
+  assert.ok(mid1.score > leaf2.score, 'Cross-paper core concept must outrank low explicit-importance background concept');
+  assert.equal(leaf2.explicitImportance, 10);
+  assert.equal(leaf2.breakdown.basePts, 3); // round(10 * 0.30) = 3
+
+  // Tooltip exposes exact mock-exam evidence
+  const tipZh = formatImportanceEvidenceTooltip(mid1, 'zh-CN');
+  assert.ok(tipZh.includes('命中 4 题') && tipZh.includes('2/2 套卷'));
+  const tipEn = formatImportanceEvidenceTooltip(mid1, 'en');
+  assert.ok(tipEn.includes('4 Qs across 2/2 papers'));
+
+  // 3. Zero-exam KB gracefully re-normalizes remaining 3 dimensions to 100 (46 + 31 + 23 = 100)
+  const noExamCourse: CompiledCourse = { ...richCourse, exams: [] };
+  const noExamMap = getCourseConceptImportanceMap(noExamCourse);
+  const noExamMid1 = noExamMap.get('c_mid1')!;
+  assert.equal(noExamMid1.hasExams, false);
+  assert.equal(noExamMid1.breakdown.examPts, 0);
+  assert.equal(noExamMid1.breakdown.maxExamPts, 0);
+  assert.equal(
+    noExamMid1.breakdown.maxBasePts + noExamMid1.breakdown.maxTopologyPts + noExamMid1.breakdown.maxDepthPts,
+    100,
+  );
+  assert.ok(noExamMid1.score >= 50 && noExamMid1.score <= 100);
+
+  // 4. Decoupled Personal Weakness Score (0–100) responds to live mistakes/lapses/mastery without mutating objective score
+  const wZero = computePersonalWeaknessScore({
+    unresolvedWrongHits: 0,
+    fsrsLapses: 0,
+    masteryStatus: 'level_5',
+    aiAskCount: 0,
+  });
+  const wHigh = computePersonalWeaknessScore({
+    unresolvedWrongHits: 5,
+    fsrsLapses: 4,
+    masteryStatus: 'level_1',
+    aiAskCount: 3,
+    activeWeaknessSignals: 1,
+  });
+  assert.equal(wZero, 0);
+  assert.ok(wHigh >= 75 && wHigh <= 100);
+
+  // 5. Compiler parses optional `importance="0-100"` cleanly and clamps out-of-range values
+  const md = `---
+id: test-imp
+order: 1
+title:
+  en: Test Module
+  zh: 测试模块
+summary:
+  en: Summary
+  zh: 概要
+---
+
+::::concept{id="imp-high" titleEn="High Concept" titleZh="高重要度概念" priority="core" importance="92"}
+:::en
+Core explanation.
+:::
+:::zh
+核心说明。
+:::
+::::
+
+::::concept{id="imp-clamp" titleEn="Clamped Concept" titleZh="边界裁剪概念" priority="background" importance="150"}
+:::en
+Clamped explanation.
+:::
+:::zh
+边界裁剪说明。
+:::
+::::
+`;
+  const compiled = await compileModuleMarkdown(md, 'c1', 'modules/01-test.md');
+  const concepts = compiled.blocks.filter((b) => b.type === 'concept');
+  assert.equal(concepts.length, 2);
+  assert.equal(concepts[0].importance, 92);
+  assert.equal(concepts[1].importance, 100);
+});
+
+test('V22-12: ConceptFilter 5-tier importanceTiers filtering, facet counts & built-in Hide Low Importance preset', () => {
+  const tiers: Record<string, 'S' | 'A' | 'B' | 'C' | 'D'> = {
+    c1: 'S',
+    c2: 'A',
+    c3: 'B',
+    c4: 'C',
+    c5: 'D',
+  };
+  const env: ConceptFilterEnv = {
+    getStatus: () => 'unassessed',
+    getFlag: () => null,
+    getPriority: (id) => (id === 'c1' || id === 'c2' ? 'core' : id === 'c3' ? 'important' : 'background'),
+    getImportanceTier: (id) => tiers[id],
+    getNote: () => '',
+    getCollectionIds: () => [],
+    hasUnresolvedWrong: () => false,
+    isFsrsDue: () => false,
+  };
+  const ids = ['c1', 'c2', 'c3', 'c4', 'c5'];
+  const hideLowFilter = {
+    ...DEFAULT_CONCEPT_FILTER,
+    importanceTiers: [...HIDE_LOW_IMPORTANCE_TIERS],
+  };
+  const matched = ids.filter((id) => evaluateConceptFilter(id, hideLowFilter, env));
+  assert.deepEqual(matched, ['c1', 'c2', 'c3']);
+
+  const counts = computeFacetCounts(ids, hideLowFilter, env);
+  assert.equal(counts.matched, 3);
+  assert.deepEqual(counts.importanceTiers, { S: 1, A: 1, B: 1, C: 1, D: 1 });
+
+  const hidePreset = BUILT_IN_FILTER_PRESETS.find((p) => p.id === 'builtin-hide-low-importance');
+  assert.ok(hidePreset);
+  assert.deepEqual(hidePreset!.filter.importanceTiers, ['S', 'A', 'B']);
+});
+
+test('V22-13: Concept Recall Cues support single-signal cards (4 bullets / 3 subheadings / formulas) + live ZH/EN localization', () => {
+  const bulletOnlyConcept = makeCompiledConcept(
+    'bullets-only',
+    'm1',
+    'B+ Tree Properties',
+    'B+ 树特性',
+    [],
+    '<ul><li>Balanced height</li><li>All values in leaves</li><li>Linked leaf nodes</li><li>High fanout</li></ul>',
+  );
+  const zhCues = extractConceptRecallCues(bulletOnlyConcept, 'zh-CN');
+  const enCues = extractConceptRecallCues(bulletOnlyConcept, 'en');
+  assert.ok(zhCues.structureHints.length >= 1, '4-bullet card must show structural cue instead of dropping <2 signals');
+  assert.ok(zhCues.structureHints[0].includes('4 条'));
+  assert.ok(enCues.structureHints[0].includes('4 key points'));
+
+  const enFront = buildConceptCardFrontHtml(bulletOnlyConcept, 'en');
+  assert.ok(enFront.includes('Concept Active Recall'));
+  assert.ok(enFront.includes('4 key points'));
+  assert.equal(enFront.includes('Balanced height'), false, 'Front HTML must never leak answer bullets');
+
+  const subHeadingConcept = makeCompiledConcept(
+    'subheadings',
+    'm1',
+    'Lock Modes',
+    '锁模式',
+    [],
+    '<h4>Shared Lock</h4><p>Read</p><h4>Exclusive Lock</h4><p>Write</p><h4>Intention Lock</h4><p>Hierarchy</p>',
+  );
+  const subCuesZh = extractConceptRecallCues(subHeadingConcept, 'zh-CN');
+  const subCuesEn = extractConceptRecallCues(subHeadingConcept, 'en');
+  assert.ok(subCuesZh.structureHints.some((h) => h.includes('3 个方面')));
+  assert.ok(subCuesEn.structureHints.some((h) => h.includes('3 key aspects')));
+});
+
+test('V22-14: FlashcardSession single-entry unified filter & live localized concept cues guard', () => {
+  const rootDir = path.resolve(process.cwd());
+  const src = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'retention', 'FlashcardSession.tsx'),
+    'utf8',
+  );
+  // Old fragmented bars must be eliminated
+  assert.equal(src.includes('data-testid="fsrs-filtered-cram-panel"'), false);
+  assert.equal(src.includes('data-testid="flashcard-unified-filter-bar"'), false);
+  // New true single-entry toggle + unified panel must exist
+  assert.ok(src.includes('data-testid="flashcard-unified-filter-toggle"'));
+  assert.ok(src.includes('data-testid="flashcard-unified-filter-panel"'));
+  assert.ok(src.includes('data-testid="flashcard-hide-low-importance-btn"'));
+  // Rhythm presets must live inside Deck Options panel (after fsrs-deck-settings-panel, before unified filter row)
+  const settingsIdx = src.indexOf('data-testid="fsrs-deck-settings-panel"');
+  const rhythmIdx = src.indexOf('data-testid="fsrs-rhythm-presets"');
+  const filterRowIdx = src.indexOf('data-testid="flashcard-unified-filter-row"');
+  assert.ok(settingsIdx > 0 && rhythmIdx > settingsIdx && filterRowIdx > rhythmIdx);
+  // Concept cards must live-render localized cues via buildConceptCardFrontHtml(linkedConcept, locale)
+  assert.ok(src.includes('buildConceptCardFrontHtml(linkedConcept, locale)'));
+});
+
+test('V22-15: SemanticBubbleGraph Ranking Sidebar multi-metric sort, hide low-importance & bidirectional sync', () => {
+  const makeItem = (
+    id: string,
+    titleZh: string,
+    score: number,
+    tier: 'S' | 'A' | 'B' | 'C' | 'D',
+    examQ: number,
+    weakScore: number,
+    masteryScore: number,
+    clusterId = 0,
+  ): BubbleRankedNodeItem => ({
+    node: {
+      id,
+      titleZh,
+      titleEn: id,
+      moduleId: 'm1',
+      moduleOrder: 1,
+      moduleTitleZh: '第1章',
+      moduleTitleEn: 'M1',
+      priority: 'core',
+      clusterId,
+      hubScore: score / 100,
+      downstreamCount: Math.floor(score / 20),
+      x: 100,
+      y: 100,
+      baseRadius: 18,
+    },
+    importance: {
+      conceptId: id,
+      score,
+      tier,
+      hasExams: true,
+      breakdown: {
+        basePts: 25,
+        maxBasePts: 30,
+        examPts: 20,
+        maxExamPts: 35,
+        topologyPts: 15,
+        maxTopologyPts: 20,
+        depthPts: 10,
+        maxDepthPts: 15,
+      },
+      examQuestionCount: examQ,
+      examPaperCount: examQ > 0 ? 1 : 0,
+      examTotalPapers: 2,
+      examMarksTotal: examQ * 3,
+      downstreamCount: Math.floor(score / 20),
+      hubScore: score / 100,
+      compareCount: 1,
+      exampleCount: 1,
+      clozeCount: 2,
+      richMediaSignals: 1,
+    },
+    weakness: {
+      conceptId: id,
+      score: weakScore,
+      unresolvedWrongCount: weakScore > 0 ? 1 : 0,
+      unresolvedWrongHits: weakScore > 0 ? 2 : 0,
+      lapses: 0,
+      aiAskCount: 0,
+      masteryScore,
+      activeWeaknessSignals: 0,
+    },
+    masteryStatus: masteryScore === 0 ? 'unassessed' : (`level_${masteryScore}` as MasteryStatus),
+    masteryScore,
+  });
+
+  const items = [
+    makeItem('low-d', '低重要度点', 28, 'D', 0, 10, 5, 1),
+    makeItem('core-s', '核心必考点', 92, 'S', 6, 20, 4, 0),
+    makeItem('weak-a', '个人薄弱重点', 76, 'A', 3, 88, 1, 0),
+    makeItem('supp-c', '补充细节点', 45, 'C', 1, 5, 3, 1),
+  ];
+
+  // Default importance descending
+  const byImp = filterAndSortBubbleRankingItems(items, { sortBy: 'importance', sortDir: 'desc' });
+  assert.deepEqual(byImp.map((i) => i.node.id), ['core-s', 'weak-a', 'supp-c', 'low-d']);
+
+  // Hide low importance drops C & D
+  const hideLow = filterAndSortBubbleRankingItems(items, { hideLowImportance: true });
+  assert.deepEqual(hideLow.map((i) => i.node.id), ['core-s', 'weak-a']);
+
+  // Sort by personal weakness heat puts weak-a first
+  const byWeak = filterAndSortBubbleRankingItems(items, { sortBy: 'weakness', sortDir: 'desc' });
+  assert.equal(byWeak[0].node.id, 'weak-a');
+
+  // Sort by exam frequency puts core-s first
+  const byExam = filterAndSortBubbleRankingItems(items, { sortBy: 'exam_freq', sortDir: 'desc' });
+  assert.equal(byExam[0].node.id, 'core-s');
+
+  // Sort by mastery weakest first puts masteryScore=1 first
+  const byMastery = filterAndSortBubbleRankingItems(items, { sortBy: 'mastery', sortDir: 'asc' });
+  assert.equal(byMastery[0].node.id, 'weak-a');
+
+  // Source guards for accurate metric naming + sidebar sync
+  const rootDir = path.resolve(process.cwd());
+  const bubbleSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'study', 'SemanticBubbleGraph.tsx'),
+    'utf8',
+  );
+  assert.equal(bubbleSrc.includes('薄弱与考频热度'), false, 'Misleading combined metric label must be removed');
+  assert.ok(bubbleSrc.includes('data-testid="bubble-ranking-sidebar"'));
+  assert.ok(bubbleSrc.includes('data-testid="bubble-toggle-ranking-btn"'));
+  assert.ok(bubbleSrc.includes('data-testid="bubble-hide-low-importance-btn"'));
+  assert.ok(bubbleSrc.includes('data-testid="bubble-ranking-sort"'));
+});
+
+test('V22-16: Cloud contextWindow auto-probe metadata & reuse_chat embedding auto-fetch guards', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        data: [
+          {
+            id: 'deepseek-ai/DeepSeek-V3',
+            context_length: 131072,
+            max_completion_tokens: 8192,
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )) as typeof fetch;
+
+  try {
+    const def = createDefaultAiConfig();
+    const meta = await probeModelContextMetadata({
+      profile: {
+        ...def.profiles[0],
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.siliconflow.com/v1',
+        apiKey: 'sk-test-probe',
+        model: 'deepseek-ai/DeepSeek-V3',
+      },
+    });
+    assert.ok(meta);
+    assert.equal(meta!.contextWindow, 131072);
+    assert.equal(meta!.maxOutputTokens, 8192);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  const rootDir = path.resolve(process.cwd());
+  const settingsSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'ai', 'AiSettingsDialog.tsx'),
+    'utf8',
+  );
+  assert.ok(settingsSrc.includes('probeModelContextMetadata'));
+  const tutorSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'ai', 'tutor', 'useAiTutorController.ts'),
+    'utf8',
+  );
+  assert.ok(tutorSrc.includes('probedContextKeysRef'));
+  assert.ok(tutorSrc.includes('probeModelContextMetadata'));
+  const embTabSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'ai', 'AiMediaEmbeddingSettingsTab.tsx'),
+    'utf8',
+  );
+  assert.ok(embTabSrc.includes('autoFetchedEmbFpRef'));
 });

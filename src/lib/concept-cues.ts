@@ -4,11 +4,13 @@
  * Design invariants:
  * - Single-counts KaTeX equations via `/class="[^"]*\bkatex\b(?!-)/g` (immune to `.katex-mathml/.katex-html` double-counting).
  * - Never leaks cloze answers or verbatim body definitions onto the flashcard front.
- * - Never fabricates artificial counts on short cards (< 2 structural signals).
+ * - Surfaces non-spoiler structural hints whenever >= 1 real structural signal exists, while guarding trivial 1-line notes.
+ * - Full ZH/EN bilingual localization so live UI language toggles update flashcard cues immediately.
  */
 
 import type { CompiledConceptBlock } from '@schema/index';
 import type { StoredFsrsCard } from '@/engine/db';
+import type { UiLocale } from '@/lib/i18n';
 
 export interface ConceptRecallCues {
   examFocus?: string;
@@ -19,7 +21,8 @@ export interface ConceptRecallCues {
   hasDiagram: boolean;
   clozeCount: number;
   prereqCount: number;
-  /** Compact non-spoiler structural checklist items (empty for very short < 2-structure notes). */
+  subHeadingCount: number;
+  /** Compact non-spoiler structural checklist items (empty only for trivial 1-line notes). */
   structureHints: string[];
   /** Actionable non-spoiler recall prompts guiding active retrieval. */
   prompts: string[];
@@ -52,70 +55,137 @@ function stripTags(html: string): string {
 /**
  * Extracts structured, non-spoiler active-recall cues from a compiled concept using pure string scanning.
  */
-export function extractConceptRecallCues(concept: CompiledConceptBlock): ConceptRecallCues {
-  const primaryHtml = (concept.enHtml || '').trim() || (concept.zhHtml || '').trim();
+export function extractConceptRecallCues(
+  concept: CompiledConceptBlock,
+  locale: UiLocale = 'zh-CN',
+): ConceptRecallCues {
+  const isEn = locale === 'en';
+  const primaryHtml = isEn
+    ? (concept.enHtml || '').trim() || (concept.zhHtml || '').trim()
+    : (concept.zhHtml || '').trim() || (concept.enHtml || '').trim();
+  const fallbackHtml = isEn
+    ? (concept.zhHtml || '').trim()
+    : (concept.enHtml || '').trim();
+  const structureScanHtml = (concept.enHtml || '').trim() || (concept.zhHtml || '').trim();
   const combinedHtml = `${concept.enHtml || ''}\n${concept.zhHtml || ''}`;
 
   // Count KaTeX formulas on the primary language side to avoid EN+ZH double-counting
-  const formulaCount = (primaryHtml.match(KATEX_SPAN_RE) ?? []).length;
-  const bulletCount = (primaryHtml.match(LI_TAG_RE) ?? []).length;
+  const formulaCount = (structureScanHtml.match(KATEX_SPAN_RE) ?? []).length;
+  const bulletCount = Math.max(
+    (structureScanHtml.match(LI_TAG_RE) ?? []).length,
+    ((concept.zhHtml || '').match(LI_TAG_RE) ?? []).length,
+  );
   const hasCodeBlock = CODE_BLOCK_RE.test(combinedHtml);
   const hasTable = TABLE_TAG_RE.test(combinedHtml);
   const hasDiagram = DIAGRAM_RE.test(combinedHtml);
   const clozeCount = concept.clozeItems?.length ?? 0;
   const prereqCount = concept.prereqs?.length ?? 0;
 
-  // Extract short sub-heading labels (if any) without leaking answers
-  const subHeadings: string[] = [];
-  let hMatch: RegExpExecArray | null;
-  HEADING_RE.lastIndex = 0;
-  while ((hMatch = HEADING_RE.exec(primaryHtml)) !== null) {
-    const label = stripTags(hMatch[1]).slice(0, 48);
-    if (label && label.length >= 2 && !subHeadings.includes(label)) {
-      subHeadings.push(label);
+  // Extract short sub-heading labels (if any) without leaking answers; fallback to alternate language side if needed
+  const extractSubHeadings = (html: string): string[] => {
+    const out: string[] = [];
+    let hMatch: RegExpExecArray | null;
+    HEADING_RE.lastIndex = 0;
+    while ((hMatch = HEADING_RE.exec(html)) !== null) {
+      const label = stripTags(hMatch[1]).slice(0, 48);
+      if (label && label.length >= 2 && !out.includes(label)) {
+        out.push(label);
+      }
+      if (out.length >= 4) break;
     }
-    if (subHeadings.length >= 3) break;
+    return out;
+  };
+  let subHeadings = extractSubHeadings(primaryHtml);
+  if (subHeadings.length < 2 && fallbackHtml && fallbackHtml !== primaryHtml) {
+    const altHeadings = extractSubHeadings(fallbackHtml);
+    if (altHeadings.length > subHeadings.length) {
+      subHeadings = altHeadings;
+    }
   }
 
-  // Count distinct structural features so short notes (< 2 structures) never show forced counters
+  // Surface structural cues whenever >= 1 genuine structure exists (guards trivial 1-line notes)
   const structuralSignals: string[] = [];
   if (bulletCount >= 2) {
-    structuralSignals.push(`核心要点约 ${Math.min(bulletCount, 12)} 条`);
+    const capped = Math.min(bulletCount, 12);
+    structuralSignals.push(
+      isEn ? `Includes ~${capped} key points` : `含 ${capped} 条核心要点`,
+    );
+  }
+  if (subHeadings.length >= 2) {
+    structuralSignals.push(
+      isEn ? `Covers ${subHeadings.length} key aspects` : `分 ${subHeadings.length} 个方面`,
+    );
   }
   if (formulaCount >= 1) {
-    structuralSignals.push(`含 ${formulaCount} 处核心公式/推导`);
+    structuralSignals.push(
+      isEn
+        ? `Includes ${formulaCount} core ${formulaCount === 1 ? 'formula' : 'formulas'}`
+        : `含 ${formulaCount} 处核心公式/推导`,
+    );
   }
   if (hasTable) {
-    structuralSignals.push('含关键维度对比表');
+    structuralSignals.push(isEn ? 'Includes comparison table' : '含对比辨析表');
   }
   if (hasDiagram) {
-    structuralSignals.push('含结构/流程图示');
+    structuralSignals.push(isEn ? 'Includes structural diagram' : '含结构/流程图示');
   }
   if (hasCodeBlock) {
-    structuralSignals.push('含代码/伪代码实现');
+    structuralSignals.push(isEn ? 'Includes code implementation' : '含代码/伪代码实现');
   }
   if (prereqCount >= 1) {
-    structuralSignals.push(`衔接 ${prereqCount} 个先修知识点`);
+    structuralSignals.push(
+      isEn
+        ? `Builds on ${prereqCount} ${prereqCount === 1 ? 'prerequisite' : 'prerequisites'}`
+        : `衔接 ${prereqCount} 个先修知识点`,
+    );
   }
 
-  const structureHints = structuralSignals.length >= 2 ? structuralSignals.slice(0, 4) : [];
+  const structureHints = structuralSignals.length >= 1 ? structuralSignals.slice(0, 4) : [];
 
   const prompts: string[] = [];
-  prompts.push('用自己的话复述它的核心定义与解决的问题');
+  prompts.push(
+    isEn
+      ? 'Restate the core definition and the problem it solves in your own words'
+      : '用自己的话复述它的核心定义与解决的问题',
+  );
   if (formulaCount >= 1) {
-    prompts.push('尝试默写关键公式或成立条件，并说明各符号含义');
+    prompts.push(
+      isEn
+        ? 'Write down the key formula/conditions from memory and explain each symbol'
+        : '尝试默写关键公式或成立条件，并说明各符号含义',
+    );
   } else if (hasTable) {
-    prompts.push('说出它与易混淆概念的核心区别与适用边界');
+    prompts.push(
+      isEn
+        ? 'Contrast it with confusable concepts and state the exact decision boundary'
+        : '说出它与易混淆概念的核心区别与适用边界',
+    );
   } else if (hasCodeBlock) {
-    prompts.push('口述关键执行步骤、边界条件与复杂度/代价');
+    prompts.push(
+      isEn
+        ? 'Walk through the core execution steps, edge cases, and complexity/cost'
+        : '口述关键执行步骤、边界条件与复杂度/代价',
+    );
   } else if (bulletCount >= 2) {
-    prompts.push('按条回忆关键机制、必要条件与典型反例');
+    prompts.push(
+      isEn
+        ? `Recall all ${Math.min(bulletCount, 12)} core points, required conditions, and typical counterexamples`
+        : `按条回忆 ${Math.min(bulletCount, 12)} 个关键机制、必要条件与典型反例`,
+    );
   } else {
-    prompts.push('举出一个典型应用场景或常见易错陷阱');
+    prompts.push(
+      isEn
+        ? 'Give one typical use case or a common exam pitfall'
+        : '举出一个典型应用场景或常见易错陷阱',
+    );
   }
 
   if (subHeadings.length > 0 && prompts.length < 3) {
-    prompts.push(`检查是否涵盖：${subHeadings.join(' / ')}`);
+    prompts.push(
+      isEn
+        ? `Check coverage: ${subHeadings.slice(0, 3).join(' / ')}`
+        : `检查是否涵盖：${subHeadings.slice(0, 3).join(' / ')}`,
+    );
   }
 
   const examFocus = concept.reason?.trim() ? concept.reason.trim().slice(0, 140) : undefined;
@@ -129,6 +199,7 @@ export function extractConceptRecallCues(concept: CompiledConceptBlock): Concept
     hasDiagram,
     clozeCount,
     prereqCount,
+    subHeadingCount: subHeadings.length,
     structureHints,
     prompts: prompts.slice(0, 3),
   };
@@ -138,12 +209,19 @@ export function extractConceptRecallCues(concept: CompiledConceptBlock): Concept
  * Builds the non-spoiler structured concept flashcard front HTML.
  * Wraps cue checklists inside `[data-sk-recall-cues="true"]` so mature cards can collapse cues by default.
  */
-export function buildConceptCardFrontHtml(concept: CompiledConceptBlock): string {
-  const cues = extractConceptRecallCues(concept);
+export function buildConceptCardFrontHtml(
+  concept: CompiledConceptBlock,
+  locale: UiLocale = 'zh-CN',
+): string {
+  const isEn = locale === 'en';
+  const cues = extractConceptRecallCues(concept, locale);
   const titleEn = escapeHtml(concept.titleEn || '');
   const titleZh = escapeHtml(concept.titleZh || '');
+  const primaryTitle = isEn ? titleEn || titleZh : titleEn || titleZh;
+  const secondaryTitle = titleZh && titleZh !== primaryTitle ? titleZh : '';
+
   const focusHtml = cues.examFocus
-    ? `<p class="mt-2 rounded-lg border border-border/70 bg-surface-subtle/60 px-2.5 py-1.5 text-xs text-muted-foreground"><strong class="font-medium text-foreground">考查重心：</strong>${escapeHtml(cues.examFocus)}</p>`
+    ? `<p class="mt-2 rounded-lg border border-border/70 bg-surface-subtle/60 px-2.5 py-1.5 text-xs text-muted-foreground"><strong class="font-medium text-foreground">${isEn ? 'Exam Focus: ' : '考查重心：'}</strong>${escapeHtml(cues.examFocus)}</p>`
     : '';
 
   const hintsHtml =
@@ -164,9 +242,9 @@ export function buildConceptCardFrontHtml(concept: CompiledConceptBlock): string
       : '';
 
   return [
-    `<p class="text-xs font-medium text-primary">概念主动回忆</p>`,
-    `<p class="mt-1 text-lg font-semibold leading-snug text-foreground">${titleEn}</p>`,
-    titleZh ? `<p class="mt-0.5 text-sm text-muted-foreground">${titleZh}</p>` : '',
+    `<p class="text-xs font-medium text-primary">${isEn ? 'Concept Active Recall' : '概念主动回忆'}</p>`,
+    `<p class="mt-1 text-lg font-semibold leading-snug text-foreground">${primaryTitle}</p>`,
+    secondaryTitle ? `<p class="mt-0.5 text-sm text-muted-foreground">${secondaryTitle}</p>` : '',
     `<div data-sk-recall-cues="true" class="mt-2.5">`,
     focusHtml,
     hintsHtml,

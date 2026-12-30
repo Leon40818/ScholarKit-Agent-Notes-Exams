@@ -39,6 +39,11 @@ import { stripMarkdownForPreview } from '@/lib/ai-thread-nav';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { MASTERY_LEVELS, MASTERY_STATUS_META, type AssessedMasteryStatus } from '@/lib/mastery';
+import {
+  IMPORTANCE_TIER_META,
+  formatImportanceEvidenceTooltip,
+  getConceptImportance,
+} from '@/lib/concept-importance';
 import { getConceptTopologyNeighborhood } from '@/lib/concept-topology';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { FlagPickerPopover } from './FlagPickerPopover';
@@ -201,6 +206,7 @@ export function KnowledgeCard({
   const [localHideSig, setLocalHideSig] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
+  const [importanceDetailOpen, setImportanceDetailOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
@@ -228,11 +234,33 @@ export function KnowledgeCard({
   useEffect(() => {
     setPickerOpen(false);
     setFlagPickerOpen(false);
+    setImportanceDetailOpen(false);
     setEditingAnnId(null);
     setHandwrittenEditorOpen(false);
     setHighlightedAnnId(null);
     setHighlightedNotePanel(false);
   }, [activeCourse.meta.id]);
+
+  // Close importance breakdown popover on outside click or Escape
+  useEffect(() => {
+    if (!importanceDetailOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-testid="concept-importance-popover"], [data-testid="concept-importance-badge"]')) {
+        return;
+      }
+      setImportanceDetailOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setImportanceDetailOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [importanceDetailOpen]);
 
   // Clear pending highlight timer on unmount
   useEffect(() => {
@@ -402,6 +430,11 @@ export function KnowledgeCard({
   const inCustomCollectionsOnly = collected && !inDefaultCollection;
   const prio = PRIORITY_META[concept.priority];
   const prioLabel = getPriorityLabel(concept.priority, locale);
+  const importanceRec = getConceptImportance(activeCourse, concept.id);
+  const importanceMeta = importanceRec ? IMPORTANCE_TIER_META[importanceRec.tier] : null;
+  const importanceTooltip = importanceRec
+    ? formatImportanceEvidenceTooltip(importanceRec, locale)
+    : undefined;
   const contextRec = activeCourse.concepts[concept.id];
   const noteInputId = `concept-note-${inDrawer ? 'drawer-' : ''}${concept.id}`;
   const conceptDisplayTitle = pickText(
@@ -565,9 +598,87 @@ export function KnowledgeCard({
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-            <Badge variant={prio.badgeVariant} className="shrink-0">
-              {prioLabel}
-            </Badge>
+            {importanceRec && importanceMeta ? (
+              <div className="relative inline-flex shrink-0">
+                <button
+                  type="button"
+                  data-testid="concept-importance-badge"
+                  data-importance-tier={importanceRec.tier}
+                  data-importance-score={importanceRec.score}
+                  aria-expanded={importanceDetailOpen}
+                  title={importanceTooltip}
+                  onClick={() => setImportanceDetailOpen((v) => !v)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-tight tabular-nums whitespace-nowrap transition-colors cursor-pointer hover:brightness-95',
+                    importanceMeta.pillClass,
+                  )}
+                >
+                  <span>{importanceRec.tier}</span>
+                  <span aria-hidden="true" className="opacity-60">·</span>
+                  <span>{importanceRec.score}</span>
+                </button>
+                {importanceDetailOpen && (
+                  <div
+                    data-sk-popover="true"
+                    data-testid="concept-importance-popover"
+                    className="absolute left-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-border-strong bg-surface p-3 text-xs shadow-lg space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-border/75 pb-1.5">
+                      <span className="font-semibold text-foreground">
+                        {locale === 'en' ? importanceMeta.labelEn : importanceMeta.labelZh}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">
+                        {importanceRec.score} / 100
+                      </span>
+                    </div>
+                    <div className="space-y-1 text-[11px] text-muted-foreground tabular-nums">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{locale === 'en' ? 'Syllabus & Priority' : '大纲基础权重'}</span>
+                        <span className="font-mono text-foreground">
+                          {importanceRec.breakdown.basePts}/{importanceRec.breakdown.maxBasePts}
+                        </span>
+                      </div>
+                      {importanceRec.hasExams && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span>
+                            {locale === 'en'
+                              ? `Mock Exams (${importanceRec.examQuestionCount}Q · ${importanceRec.examPaperCount}/${importanceRec.examTotalPapers} papers)`
+                              : `模拟卷考频（${importanceRec.examQuestionCount}题 · ${importanceRec.examPaperCount}/${importanceRec.examTotalPapers}套）`}
+                          </span>
+                          <span className="font-mono text-foreground">
+                            {importanceRec.breakdown.examPts}/{importanceRec.breakdown.maxExamPts}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          {locale === 'en'
+                            ? `Graph Hub (unlocks ${importanceRec.downstreamCount})`
+                            : `图谱枢纽（解锁 ${importanceRec.downstreamCount} 项）`}
+                        </span>
+                        <span className="font-mono text-foreground">
+                          {importanceRec.breakdown.topologyPts}/{importanceRec.breakdown.maxTopologyPts}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          {locale === 'en'
+                            ? `Pedagogical Density (${importanceRec.compareCount} cmp · ${importanceRec.exampleCount} ex)`
+                            : `教学密度（${importanceRec.compareCount}辨析 · ${importanceRec.exampleCount}例题）`}
+                        </span>
+                        <span className="font-mono text-foreground">
+                          {importanceRec.breakdown.depthPts}/{importanceRec.breakdown.maxDepthPts}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Badge variant={prio.badgeVariant} className="shrink-0">
+                {prioLabel}
+              </Badge>
+            )}
             {flagMeta && flagLabel && (
               <span
                 data-testid="concept-flagged-badge"

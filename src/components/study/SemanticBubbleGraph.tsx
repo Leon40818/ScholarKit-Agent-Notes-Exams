@@ -1,10 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  ArrowUpRight,
+  BookOpen,
+  EyeOff,
   Map as MapIcon,
+  PanelRightClose,
+  PanelRightOpen,
+  RotateCcw,
+  Search,
+  Sparkles,
   X,
 } from 'lucide-react';
-import type { MasteryStatus } from '@schema/index';
+import type { ImportanceTier, MasteryStatus } from '@schema/index';
 import { useStudy } from '@/engine/study-context';
 import { loadAiConfig } from '@/engine/ai-config';
 import {
@@ -18,12 +28,24 @@ import {
   type SemanticNetworkEdge,
   type SemanticNetworkNode,
 } from '@/lib/concept-network';
+import {
+  HIDE_LOW_IMPORTANCE_TIERS,
+  IMPORTANCE_TIERS,
+  IMPORTANCE_TIER_META,
+  computeCoursePersonalWeaknessMap,
+  getCourseConceptImportanceMap,
+  type ConceptImportanceRecord,
+  type PersonalWeaknessRecord,
+} from '@/lib/concept-importance';
 import { MASTERY_STATUS_META, masteryToScore } from '@/lib/mastery';
 import {
   GraphLockedNodeBar,
   GraphViewportShell,
   useNonPassiveWheel,
 } from '@/components/study/GraphViewportShell';
+import { Button } from '@/components/ui/button';
+import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { useListView } from '@/hooks/useListView';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -44,8 +66,100 @@ function estimateLabelScreenMetrics(
   return { halfW: pxW / 2, h: pxH };
 }
 
-type BubbleSizeMetric = 'hub' | 'heat' | 'gap' | 'downstream';
+export type BubbleSizeMetric =
+  | 'importance'
+  | 'exam_freq'
+  | 'weakness'
+  | 'hub'
+  | 'gap'
+  | 'downstream';
 type BubbleColorMetric = 'cluster' | 'module' | 'mastery';
+
+export type BubbleRankingSortKey =
+  | 'importance'
+  | 'exam_freq'
+  | 'weakness'
+  | 'hub'
+  | 'mastery';
+
+export interface BubbleRankedNodeItem {
+  node: SemanticNetworkNode;
+  importance?: ConceptImportanceRecord;
+  weakness?: PersonalWeaknessRecord;
+  masteryStatus: MasteryStatus;
+  masteryScore: number;
+}
+
+export interface BubbleRankingFilterOptions {
+  query?: string;
+  hideLowImportance?: boolean;
+  tiers?: readonly ImportanceTier[];
+  clusterId?: number | null;
+  moduleId?: string | null;
+  sortBy?: BubbleRankingSortKey;
+  sortDir?: 'desc' | 'asc';
+}
+
+/**
+ * Pure deterministic filter + multi-metric sorter backing the Bubble Graph Ranking Sidebar.
+ */
+export function filterAndSortBubbleRankingItems(
+  items: readonly BubbleRankedNodeItem[],
+  opts: BubbleRankingFilterOptions = {},
+): BubbleRankedNodeItem[] {
+  const q = (opts.query ?? '').trim().toLowerCase();
+  const explicitTiers = opts.tiers && opts.tiers.length > 0 ? new Set(opts.tiers) : null;
+  const hideLowSet = opts.hideLowImportance ? new Set(HIDE_LOW_IMPORTANCE_TIERS) : null;
+  const sortBy: BubbleRankingSortKey = opts.sortBy ?? 'importance';
+  const dir = opts.sortDir ?? (sortBy === 'mastery' ? 'asc' : 'desc');
+
+  const filtered = items.filter((item) => {
+    const tier = item.importance?.tier;
+    if (explicitTiers && (!tier || !explicitTiers.has(tier))) return false;
+    if (!explicitTiers && hideLowSet && (!tier || !hideLowSet.has(tier))) return false;
+    if (opts.clusterId !== undefined && opts.clusterId !== null && item.node.clusterId !== opts.clusterId) {
+      return false;
+    }
+    if (opts.moduleId && item.node.moduleId !== opts.moduleId) {
+      return false;
+    }
+    if (q) {
+      const hit =
+        item.node.titleEn.toLowerCase().includes(q) ||
+        item.node.titleZh.toLowerCase().includes(q) ||
+        item.node.id.toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    return true;
+  });
+
+  const metricVal = (item: BubbleRankedNodeItem): number => {
+    switch (sortBy) {
+      case 'importance':
+        return item.importance?.score ?? 0;
+      case 'exam_freq':
+        return (item.importance?.examQuestionCount ?? 0) * 100 + (item.importance?.examMarksTotal ?? 0);
+      case 'weakness':
+        return item.weakness?.score ?? 0;
+      case 'hub':
+        return item.node.hubScore * 100 + item.node.downstreamCount * 6;
+      case 'mastery':
+        // Unassessed (0) sorts after weakest assessed (1..5) in weakest-first asc mode
+        return item.masteryScore === 0 ? 5.5 : item.masteryScore;
+    }
+  };
+
+  return [...filtered].sort((a, b) => {
+    const va = metricVal(a);
+    const vb = metricVal(b);
+    if (va !== vb) {
+      return dir === 'asc' ? va - vb : vb - va;
+    }
+    const impDiff = (b.importance?.score ?? 0) - (a.importance?.score ?? 0);
+    if (impDiff !== 0) return impDiff;
+    return a.node.id.localeCompare(b.node.id);
+  });
+}
 
 const MASTERY_HEAT_COLORS: Record<MasteryStatus, { light: string; dark: string }> = {
   unassessed: { light: '#94A3B8', dark: '#64748B' },
@@ -80,7 +194,7 @@ export function SemanticBubbleGraph({
   const isEn = locale === 'en';
   const isDark = theme === 'dark';
 
-  const [sizeMetric, setSizeMetric] = useState<BubbleSizeMetric>('hub');
+  const [sizeMetric, setSizeMetric] = useState<BubbleSizeMetric>('importance');
   const [colorMetric, setColorMetric] = useState<BubbleColorMetric>('cluster');
   const [edgeThreshold, setEdgeThreshold] = useState<number>(0.28);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -89,10 +203,19 @@ export function SemanticBubbleGraph({
   const [wheelMode, setWheelMode] = useState<'zoom' | 'pan'>('zoom');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMinimap, setShowMinimap] = useState(true);
+  const [showRankingSidebar, setShowRankingSidebar] = useState(true);
   const [viewportSize, setViewportSize] = useState({ w: 960, h: 580 });
   const [cachedConceptVectors, setCachedConceptVectors] = useState<
     ReadonlyMap<string, Float32Array> | undefined
   >(undefined);
+
+  // Ranking Sidebar filters & sort state
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [hideLowImportance, setHideLowImportance] = useState(false);
+  const [sidebarTiers, setSidebarTiers] = useState<ImportanceTier[]>([]);
+  const [sidebarGroupFilter, setSidebarGroupFilter] = useState<string>('all');
+  const [rankingSortBy, setRankingSortBy] = useState<BubbleRankingSortKey>('importance');
+  const [rankingSortDir, setRankingSortDir] = useState<'desc' | 'asc'>('desc');
 
   // Per-node manual drag overrides
   const [nodeOverrides, setNodeOverrides] = useState<Record<string, { x: number; y: number }>>({});
@@ -146,6 +269,28 @@ export function SemanticBubbleGraph({
     [activeCourse, cachedConceptVectors],
   );
 
+  // Objective Importance (0–100, strictly from syllabus + course.exams + graph hub + depth)
+  const importanceMap = useMemo(
+    () => getCourseConceptImportanceMap(activeCourse),
+    [activeCourse],
+  );
+  const hasCourseExams = useMemo(
+    () => activeCourse.exams.some((ex) => ex.questions.length > 0),
+    [activeCourse.exams],
+  );
+
+  // Decoupled Personal Weakness Heat (0–100, strictly from live user mistakes/lapses/mastery/AI asks)
+  const personalWeaknessMap = useMemo(
+    () =>
+      computeCoursePersonalWeaknessMap(activeCourse, {
+        wrongItems,
+        fsrsCards,
+        conceptProgress,
+        getConceptStatus,
+      }),
+    [activeCourse, wrongItems, fsrsCards, conceptProgress, getConceptStatus],
+  );
+
   // Track canvas size for accurate minimap viewport indicator
   useEffect(() => {
     const el = containerRef.current;
@@ -160,14 +305,27 @@ export function SemanticBubbleGraph({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [isFullscreen]);
+  }, [isFullscreen, showRankingSidebar]);
 
   // Reset overrides when switching courses
   useEffect(() => {
     setNodeOverrides({});
     setLockedId(null);
     setHoveredId(null);
+    setSidebarSearch('');
+    setHideLowImportance(false);
+    setSidebarTiers([]);
+    setSidebarGroupFilter('all');
   }, [activeCourse.meta.id]);
+
+  useEffect(() => {
+    if (!hasCourseExams && sizeMetric === 'exam_freq') {
+      setSizeMetric('importance');
+    }
+    if (!hasCourseExams && rankingSortBy === 'exam_freq') {
+      setRankingSortBy('importance');
+    }
+  }, [hasCourseExams, sizeMetric, rankingSortBy]);
 
   // Fit network cleanly to container viewport
   const fitViewport = useCallback(() => {
@@ -175,7 +333,10 @@ export function SemanticBubbleGraph({
     if (!el) return;
     const w = el.clientWidth || 960;
     const h = el.clientHeight || 580;
-    const scale = Math.min(1.15, Math.max(0.35, Math.min(w / network.worldWidth, h / network.worldHeight) * 0.94));
+    const scale = Math.min(
+      1.15,
+      Math.max(0.35, Math.min(w / network.worldWidth, h / network.worldHeight) * 0.94),
+    );
     const tx = Math.round((w - network.worldWidth * scale) / 2);
     const ty = Math.round((h - network.worldHeight * scale) / 2);
     setTransform({ tx, ty, scale });
@@ -184,51 +345,110 @@ export function SemanticBubbleGraph({
   useEffect(() => {
     const raf = window.requestAnimationFrame(fitViewport);
     return () => window.cancelAnimationFrame(raf);
-  }, [fitViewport, isFullscreen]);
+  }, [fitViewport, isFullscreen, showRankingSidebar]);
 
-  // Compute learning heat (mistakes + AI asks + FSRS lapses) per concept
-  const heatByConcept = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const w of wrongItems) {
-      if (w.resolved) continue;
-      for (const cid of w.conceptIds) {
-        map.set(cid, (map.get(cid) ?? 0) + Math.max(1, w.wrongCount) * 2.5);
-      }
-    }
-    for (const card of fsrsCards) {
-      if (card.lapses > 0) {
-        map.set(card.conceptId, (map.get(card.conceptId) ?? 0) + card.lapses * 1.5);
-      }
-    }
-    for (const rec of Object.values(conceptProgress)) {
-      if ((rec.aiAskCount ?? 0) > 0) {
-        map.set(rec.conceptId, (map.get(rec.conceptId) ?? 0) + (rec.aiAskCount ?? 0));
-      }
-    }
-    return map;
-  }, [wrongItems, fsrsCards, conceptProgress]);
-
-  const maxHeat = useMemo(() => Math.max(1, ...Array.from(heatByConcept.values())), [heatByConcept]);
+  const maxExamQuestions = useMemo(
+    () =>
+      Math.max(
+        1,
+        ...Array.from(importanceMap.values()).map((r) => r.examQuestionCount),
+      ),
+    [importanceMap],
+  );
   const maxDownstream = useMemo(
     () => Math.max(1, ...network.nodes.map((n) => n.downstreamCount)),
     [network.nodes],
   );
 
-  // Apply optional active concept filter + edge threshold (preserving top-4 strong edges per node)
+  // Parse sidebar cluster/module dropdown value
+  const parsedSidebarGroup = useMemo(() => {
+    if (sidebarGroupFilter.startsWith('cluster:')) {
+      return { clusterId: Number(sidebarGroupFilter.slice('cluster:'.length)), moduleId: null };
+    }
+    if (sidebarGroupFilter.startsWith('module:')) {
+      return { clusterId: null, moduleId: sidebarGroupFilter.slice('module:'.length) };
+    }
+    return { clusterId: null, moduleId: null };
+  }, [sidebarGroupFilter]);
+
+  const effectiveSidebarTierSet = useMemo<ReadonlySet<ImportanceTier> | null>(() => {
+    if (sidebarTiers.length > 0) return new Set(sidebarTiers);
+    if (hideLowImportance) return new Set(HIDE_LOW_IMPORTANCE_TIERS);
+    return null;
+  }, [sidebarTiers, hideLowImportance]);
+
+  // Apply BOTH global filteredConceptIds AND synchronized sidebar filters (hide low importance / tiers / group)
   const visibleNodes = useMemo(() => {
-    const list = filteredConceptIds
-      ? network.nodes.filter((n) => filteredConceptIds.has(n.id))
-      : network.nodes;
-    return list.map((n) => {
-      const ov = nodeOverrides[n.id];
-      return ov ? { ...n, x: ov.x, y: ov.y } : n;
-    });
-  }, [network.nodes, filteredConceptIds, nodeOverrides]);
+    return network.nodes
+      .filter((n) => {
+        if (filteredConceptIds && !filteredConceptIds.has(n.id)) return false;
+        if (effectiveSidebarTierSet) {
+          const tier = importanceMap.get(n.id)?.tier;
+          if (!tier || !effectiveSidebarTierSet.has(tier)) return false;
+        }
+        if (parsedSidebarGroup.clusterId !== null && n.clusterId !== parsedSidebarGroup.clusterId) {
+          return false;
+        }
+        if (parsedSidebarGroup.moduleId && n.moduleId !== parsedSidebarGroup.moduleId) {
+          return false;
+        }
+        return true;
+      })
+      .map((n) => {
+        const ov = nodeOverrides[n.id];
+        return ov ? { ...n, x: ov.x, y: ov.y } : n;
+      });
+  }, [
+    network.nodes,
+    filteredConceptIds,
+    effectiveSidebarTierSet,
+    importanceMap,
+    parsedSidebarGroup,
+    nodeOverrides,
+  ]);
 
   const visibleNodeMap = useMemo(
     () => new Map(visibleNodes.map((n) => [n.id, n])),
     [visibleNodes],
   );
+
+  // Build ranked items for the right-side interactive Ranking Sidebar (synced 100% with visibleNodes + sidebarSearch)
+  const rankedItems = useMemo(() => {
+    const baseItems: BubbleRankedNodeItem[] = visibleNodes.map((node) => {
+      const masteryStatus = getConceptStatus(node.id);
+      return {
+        node,
+        importance: importanceMap.get(node.id),
+        weakness: personalWeaknessMap.get(node.id),
+        masteryStatus,
+        masteryScore: masteryToScore(masteryStatus),
+      };
+    });
+    return filterAndSortBubbleRankingItems(baseItems, {
+      query: sidebarSearch,
+      sortBy: rankingSortBy,
+      sortDir: rankingSortDir,
+    });
+  }, [
+    visibleNodes,
+    getConceptStatus,
+    importanceMap,
+    personalWeaknessMap,
+    sidebarSearch,
+    rankingSortBy,
+    rankingSortDir,
+  ]);
+
+  const rankingListView = useListView({
+    items: rankedItems,
+    initialPageSize: 20,
+  });
+
+  // Reset pagination when filter/sort changes
+  useEffect(() => {
+    rankingListView.resetPaging();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sidebarSearch, hideLowImportance, sidebarTiers, sidebarGroupFilter, rankingSortBy, rankingSortDir]);
 
   const visibleEdges = useMemo(() => {
     const inView = network.edges.filter(
@@ -271,20 +491,41 @@ export function SemanticBubbleGraph({
     return { neighborIds, incidentEdges };
   }, [activeFocusId, visibleEdges]);
 
-  const getBubbleRadius = (node: SemanticNetworkNode): number => {
-    if (sizeMetric === 'hub') return 13 + node.hubScore * 19;
-    if (sizeMetric === 'heat') {
-      const h = (heatByConcept.get(node.id) ?? 0) / maxHeat;
-      return 13 + h * 20;
-    }
-    if (sizeMetric === 'gap') {
-      const score = masteryToScore(getConceptStatus(node.id));
-      const gap = score === 0 ? 0.55 : (6 - score) / 5;
-      return 13 + gap * 18;
-    }
-    const d = node.downstreamCount / maxDownstream;
-    return 13 + d * 19;
-  };
+  const getBubbleRadius = useCallback(
+    (node: SemanticNetworkNode): number => {
+      if (sizeMetric === 'importance') {
+        const s = (importanceMap.get(node.id)?.score ?? 50) / 100;
+        return 12 + s * 20;
+      }
+      if (sizeMetric === 'exam_freq') {
+        const qc = importanceMap.get(node.id)?.examQuestionCount ?? 0;
+        const ratio = Math.log1p(qc) / Math.log1p(maxExamQuestions);
+        return 12 + ratio * 21;
+      }
+      if (sizeMetric === 'weakness') {
+        const w = (personalWeaknessMap.get(node.id)?.score ?? 0) / 100;
+        return 12 + w * 21;
+      }
+      if (sizeMetric === 'hub') {
+        return 13 + node.hubScore * 19;
+      }
+      if (sizeMetric === 'gap') {
+        const score = masteryToScore(getConceptStatus(node.id));
+        const gap = score === 0 ? 0.55 : (6 - score) / 5;
+        return 13 + gap * 18;
+      }
+      const d = node.downstreamCount / maxDownstream;
+      return 13 + d * 19;
+    },
+    [
+      sizeMetric,
+      importanceMap,
+      maxExamQuestions,
+      personalWeaknessMap,
+      getConceptStatus,
+      maxDownstream,
+    ],
+  );
 
   const getBubbleColor = (node: SemanticNetworkNode): string => {
     if (colorMetric === 'mastery') {
@@ -331,39 +572,50 @@ export function SemanticBubbleGraph({
 
   useNonPassiveWheel(containerRef, handleNonPassiveWheel);
 
+  // Reusable focus-pan helper for both external search jumps and Ranking Sidebar row clicks
+  const focusNodeOnCanvas = useCallback(
+    (node: SemanticNetworkNode) => {
+      setLockedId(node.id);
+      const el = containerRef.current;
+      const w = el?.clientWidth || viewportSize.w;
+      const h = el?.clientHeight || viewportSize.h;
+      setTransform((prev) => {
+        const nextScale = Math.max(prev.scale, 1.05);
+        return {
+          scale: nextScale,
+          tx: Math.round(w / 2 - node.x * nextScale),
+          ty: Math.round(h / 2 - node.y * nextScale),
+        };
+      });
+    },
+    [viewportSize.w, viewportSize.h],
+  );
+
   // Sync external search Locate jumps cleanly into the bubble canvas
   useEffect(() => {
     if (!focusTarget?.id) return;
     const node = visibleNodeMap.get(focusTarget.id);
     if (!node) return;
-    setLockedId(node.id);
-    const el = containerRef.current;
-    const w = el?.clientWidth || viewportSize.w;
-    const h = el?.clientHeight || viewportSize.h;
-    const nextScale = Math.max(transform.scale, 1.05);
-    setTransform({
-      scale: nextScale,
-      tx: Math.round(w / 2 - node.x * nextScale),
-      ty: Math.round(h / 2 - node.y * nextScale),
-    });
+    focusNodeOnCanvas(node);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTarget?.id, focusTarget?.seq]);
 
+  // Combine global graph searchQuery and Ranking Sidebar live search so BOTH highlight canvas bubbles
+  const effectiveSearchQuery = (sidebarSearch.trim() || searchQuery.trim()).toLowerCase();
   const searchMatchIdSet = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return null;
+    if (!effectiveSearchQuery) return null;
     const set = new Set<string>();
     for (const n of visibleNodes) {
       if (
-        n.titleEn.toLowerCase().includes(q) ||
-        n.titleZh.toLowerCase().includes(q) ||
-        n.id.toLowerCase().includes(q)
+        n.titleEn.toLowerCase().includes(effectiveSearchQuery) ||
+        n.titleZh.toLowerCase().includes(effectiveSearchQuery) ||
+        n.id.toLowerCase().includes(effectiveSearchQuery)
       ) {
         set.add(n.id);
       }
     }
     return set;
-  }, [searchQuery, visibleNodes]);
+  }, [effectiveSearchQuery, visibleNodes]);
 
   const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -444,7 +696,6 @@ export function SemanticBubbleGraph({
   };
 
   // Priority-ordered greedy 2D screen-space AABB collision culling guarantees ZERO overlapping labels
-  // across any course density (including 147+ concept graphs) and progressively reveals more as user zooms in.
   const visibleLabelIds = useMemo(() => {
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
     const allowed = new Set<string>();
@@ -452,6 +703,9 @@ export function SemanticBubbleGraph({
       const aFocus = a.id === activeFocusId ? 3 : focusedNeighborhood?.neighborIds.has(a.id) ? 2 : 0;
       const bFocus = b.id === activeFocusId ? 3 : focusedNeighborhood?.neighborIds.has(b.id) ? 2 : 0;
       if (aFocus !== bFocus) return bFocus - aFocus;
+      const aImp = importanceMap.get(a.id)?.score ?? 0;
+      const bImp = importanceMap.get(b.id)?.score ?? 0;
+      if (bImp !== aImp) return bImp - aImp;
       if (b.hubScore !== a.hubScore) return b.hubScore - a.hubScore;
       return a.id.localeCompare(b.id);
     });
@@ -496,15 +750,12 @@ export function SemanticBubbleGraph({
     visibleNodes,
     activeFocusId,
     focusedNeighborhood,
+    importanceMap,
     transform.tx,
     transform.ty,
     transform.scale,
     isEn,
-    sizeMetric,
-    heatByConcept,
-    maxHeat,
-    maxDownstream,
-    getConceptStatus,
+    getBubbleRadius,
   ]);
 
   const lockedNode = lockedId ? visibleNodeMap.get(lockedId) ?? null : null;
@@ -520,9 +771,17 @@ export function SemanticBubbleGraph({
     return list.sort((a, b) => b.edge.weight - a.edge.weight).slice(0, 4);
   }, [lockedId, visibleEdges, visibleNodeMap]);
 
-  const handleAskAiExplainCluster = () => {
-    if (!lockedNode) return;
-    const pinIds = [lockedNode.id, ...lockedTopNeighbors.map((n) => n.node.id)];
+  const handleAskAiExplainCluster = (targetNode?: SemanticNetworkNode) => {
+    const base = targetNode ?? lockedNode;
+    if (!base) return;
+    const neighborIds = targetNode
+      ? visibleEdges
+          .filter((e) => e.source === base.id || e.target === base.id)
+          .sort((a, b) => b.weight - a.weight)
+          .slice(0, 4)
+          .map((e) => (e.source === base.id ? e.target : e.source))
+      : lockedTopNeighbors.map((n) => n.node.id);
+    const pinIds = [base.id, ...neighborIds];
     const names = pinIds
       .map((cid) => {
         const rec = activeCourse.concepts[cid];
@@ -530,17 +789,399 @@ export function SemanticBubbleGraph({
       })
       .join(' / ');
     openAiTutor({
-      conceptId: lockedNode.id,
+      conceptId: base.id,
       conceptIds: pinIds,
-      sourceLabel: isEn ? `Cluster: ${lockedNode.titleEn}` : `语义星团：${lockedNode.titleZh}`,
+      sourceLabel: isEn ? `Cluster: ${base.titleEn}` : `语义星团：${base.titleZh}`,
       promptPreset: isEn
-        ? `Explain how "${lockedNode.titleEn}" connects to its top related concepts (${names}), contrasting their core roles and exam boundaries.`
-        : `请以「${lockedNode.titleZh}」为核心，把这组强关联知识星团（${names}）串讲清楚：它们之间是什么演进/对比关系？考试如何区分？`,
+        ? `Explain how "${base.titleEn}" connects to its top related concepts (${names}), contrasting their core roles and exam boundaries.`
+        : `请以「${base.titleZh}」为核心，把这组强关联知识星团（${names}）串讲清楚：它们之间是什么演进/对比关系？考试如何区分？`,
       promptModeId: 'exam_trap',
       autoSubmit: false,
       startNewThread: true,
     });
   };
+
+  const hasSidebarFilters =
+    Boolean(sidebarSearch.trim()) ||
+    hideLowImportance ||
+    sidebarTiers.length > 0 ||
+    sidebarGroupFilter !== 'all';
+
+  const resetSidebarFilters = () => {
+    setSidebarSearch('');
+    setHideLowImportance(false);
+    setSidebarTiers([]);
+    setSidebarGroupFilter('all');
+  };
+
+  const toggleSidebarTier = (tier: ImportanceTier) => {
+    setHideLowImportance(false);
+    setSidebarTiers((prev) => {
+      const next = prev.includes(tier) ? prev.filter((t) => t !== tier) : [...prev, tier];
+      return IMPORTANCE_TIERS.filter((t) => next.includes(t));
+    });
+  };
+
+  const hoveredNode = hoveredId ? visibleNodeMap.get(hoveredId) ?? null : null;
+  const hoveredImp = hoveredNode ? importanceMap.get(hoveredNode.id) : undefined;
+  const hoveredWeak = hoveredNode ? personalWeaknessMap.get(hoveredNode.id) : undefined;
+
+  const rankingSidebarNode = showRankingSidebar ? (
+    <aside
+      data-testid="bubble-ranking-sidebar"
+      aria-label={isEn ? 'Concept importance ranking sidebar' : '知识点重要度交互排行榜'}
+      className={cn(
+        'flex w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-xs lg:w-[340px] lg:shrink-0',
+        isFullscreen ? 'h-[360px] lg:h-full min-h-0' : 'h-[480px] lg:h-[580px]',
+      )}
+    >
+      {/* Sidebar Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-border/75 px-3 py-2.5">
+        <div className="min-w-0">
+          <div className="font-semibold text-foreground truncate">
+            {isEn ? 'Importance & Exam Ranking' : '知识点重要度排行'}
+          </div>
+          <div className="text-[10.5px] text-muted-foreground tabular-nums">
+            {isEn
+              ? `${rankedItems.length} shown · ${network.nodes.length} total`
+              : `当前展示 ${rankedItems.length} / 共 ${network.nodes.length} 项`}
+          </div>
+        </div>
+        {hasSidebarFilters && (
+          <button
+            type="button"
+            data-testid="bubble-ranking-reset-btn"
+            onClick={resetSidebarFilters}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-primary hover:bg-primary-soft/40 cursor-pointer"
+          >
+            <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+            {isEn ? 'Reset' : '重置'}
+          </button>
+        )}
+      </div>
+
+      {/* Live Search + Hide Low Importance + Tier Chips + Group Filter */}
+      <div className="space-y-2 border-b border-border/75 px-3 py-2">
+        <div className="relative flex items-center">
+          <Search
+            className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-muted-foreground"
+            strokeWidth={1.75}
+          />
+          <input
+            type="text"
+            data-testid="bubble-ranking-search"
+            value={sidebarSearch}
+            onChange={(e) => setSidebarSearch(e.target.value)}
+            placeholder={isEn ? 'Search concept (highlights bubbles)...' : '搜索知识点（同步高亮气泡）…'}
+            className="h-7 w-full rounded-md border border-border bg-surface-subtle/40 pl-7 pr-6 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+          />
+          {sidebarSearch && (
+            <button
+              type="button"
+              onClick={() => setSidebarSearch('')}
+              aria-label={isEn ? 'Clear search' : '清空搜索'}
+              className="absolute right-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3 w-3" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <button
+            type="button"
+            data-testid="bubble-hide-low-importance-btn"
+            aria-pressed={hideLowImportance}
+            onClick={() => {
+              setSidebarTiers([]);
+              setHideLowImportance((v) => !v);
+            }}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+              hideLowImportance
+                ? 'border-primary bg-primary-soft/65 text-primary'
+                : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <EyeOff className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            <span>{isEn ? 'Hide Low (C/D)' : '隐藏低重要度 (C/D)'}</span>
+          </button>
+
+          <select
+            data-testid="bubble-ranking-group-select"
+            aria-label={isEn ? 'Filter by cluster or chapter' : '按主题组或章节筛选'}
+            value={sidebarGroupFilter}
+            onChange={(e) => setSidebarGroupFilter(e.target.value)}
+            className="h-6 max-w-[155px] rounded-md border border-border bg-background px-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
+          >
+            <option value="all">{isEn ? 'All groups / chapters' : '全部主题 / 章节'}</option>
+            <optgroup label={isEn ? 'Topic Clusters' : '自动主题分组'}>
+              {network.clusters.map((c) => (
+                <option key={`c-${c.id}`} value={`cluster:${c.id}`}>
+                  {(isEn ? c.labelEn : c.labelZh).slice(0, 18)} ({c.nodeIds.length})
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label={isEn ? 'Course Chapters' : '所属章节'}>
+              {activeCourse.modules.map((m) => (
+                <option key={`m-${m.meta.id}`} value={`module:${m.meta.id}`}>
+                  {m.meta.week ? `W${m.meta.week} ` : `U${m.meta.order} `}
+                  {pickText(m.meta.title).slice(0, 16)}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </div>
+
+        {/* 5-Tier S/A/B/C/D Compact Chips */}
+        <div className="flex flex-wrap items-center gap-1">
+          {IMPORTANCE_TIERS.map((tier) => {
+            const meta = IMPORTANCE_TIER_META[tier];
+            const active =
+              sidebarTiers.includes(tier) ||
+              (sidebarTiers.length === 0 &&
+                hideLowImportance &&
+                HIDE_LOW_IMPORTANCE_TIERS.includes(tier));
+            return (
+              <button
+                key={tier}
+                type="button"
+                data-testid={`bubble-ranking-tier-${tier}`}
+                aria-pressed={active}
+                title={`${isEn ? meta.labelEn : meta.labelZh} (${meta.rangeLabel})`}
+                onClick={() => toggleSidebarTier(tier)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer',
+                  active
+                    ? meta.pillClass
+                    : 'border-border bg-surface-subtle/50 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)} />
+                <span>{tier}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Multi-Metric Sort Bar */}
+      <div className="flex items-center justify-between gap-1.5 border-b border-border/75 bg-surface-subtle/35 px-3 py-1.5">
+        <label className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="shrink-0 text-[10.5px] font-medium text-muted-foreground">
+            {isEn ? 'Sort' : '排序'}
+          </span>
+          <select
+            data-testid="bubble-ranking-sort"
+            value={rankingSortBy}
+            onChange={(e) => {
+              const next = e.target.value as BubbleRankingSortKey;
+              setRankingSortBy(next);
+              setRankingSortDir(next === 'mastery' ? 'asc' : 'desc');
+            }}
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-surface px-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
+          >
+            <option value="importance">
+              {isEn ? 'Importance Score (0–100)' : '量化重要度（0–100）'}
+            </option>
+            <option value="exam_freq" disabled={!hasCourseExams}>
+              {isEn
+                ? hasCourseExams
+                  ? 'Exam Frequency (Questions)'
+                  : 'Exam Frequency (No exams)'
+                : hasCourseExams
+                  ? '模拟卷考频（出题数）'
+                  : '模拟卷考频（本课无试卷）'}
+            </option>
+            <option value="weakness">
+              {isEn ? 'Personal Weakness Heat' : '个人薄弱热度'}
+            </option>
+            <option value="hub">
+              {isEn ? 'Graph Hub / Unlocks' : '图谱枢纽 / 后续解锁'}
+            </option>
+            <option value="mastery">
+              {isEn ? 'Mastery (Weakest First)' : '掌握度（薄弱优先）'}
+            </option>
+          </select>
+        </label>
+
+        <button
+          type="button"
+          data-testid="bubble-ranking-dir-btn"
+          onClick={() => setRankingSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+          title={rankingSortDir === 'desc' ? (isEn ? 'Descending' : '降序') : isEn ? 'Ascending' : '升序'}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-foreground cursor-pointer"
+        >
+          {rankingSortDir === 'desc' ? (
+            <ArrowDownWideNarrow className="h-3.5 w-3.5" strokeWidth={1.75} />
+          ) : (
+            <ArrowUpNarrowWide className="h-3.5 w-3.5" strokeWidth={1.75} />
+          )}
+        </button>
+      </div>
+
+      {/* Scrollable Ranked Concept Rows */}
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 sk-scroll-pane">
+        {rankingListView.pageItems.length === 0 ? (
+          <div className="p-6 text-center text-muted-foreground space-y-2">
+            <p className="text-xs">
+              {isEn ? 'No concepts match current sidebar filters.' : '当前筛选条件下暂无匹配知识点。'}
+            </p>
+            {hasSidebarFilters && (
+              <Button size="xs" variant="outline" onClick={resetSidebarFilters}>
+                {isEn ? 'Reset Filters' : '重置筛选'}
+              </Button>
+            )}
+          </div>
+        ) : (
+          rankingListView.pageItems.map((item, idx) => {
+            const rank = rankingListView.startIndex + idx + 1;
+            const imp = item.importance;
+            const tierMeta = imp ? IMPORTANCE_TIER_META[imp.tier] : IMPORTANCE_TIER_META.B;
+            const isHoveredRow = hoveredId === item.node.id;
+            const isLockedRow = lockedId === item.node.id;
+            const masteryMeta = MASTERY_STATUS_META[item.masteryStatus];
+
+            return (
+              <div
+                key={item.node.id}
+                data-testid={`bubble-ranking-row-${item.node.id}`}
+                data-highlighted={isHoveredRow || isLockedRow ? 'true' : 'false'}
+                onMouseEnter={() => setHoveredId(item.node.id)}
+                onMouseLeave={() =>
+                  setHoveredId((prev) => (prev === item.node.id ? null : prev))
+                }
+                onClick={() => focusNodeOnCanvas(item.node)}
+                className={cn(
+                  'group flex items-start gap-2 px-3 py-2 transition-colors cursor-pointer border-l-2',
+                  isLockedRow
+                    ? 'border-l-primary bg-primary-soft/35'
+                    : isHoveredRow
+                      ? 'border-l-primary/70 bg-surface-subtle/80'
+                      : 'border-l-transparent hover:bg-surface-subtle/55',
+                )}
+              >
+                <span className="mt-0.5 w-6 shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  #{rank}
+                </span>
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-0.2 font-mono text-[10px] font-semibold tabular-nums',
+                        tierMeta.pillClass,
+                      )}
+                    >
+                      {imp ? `${imp.tier}·${imp.score}` : 'B'}
+                    </span>
+                    <span
+                      className="truncate text-[12px] font-medium text-foreground"
+                      title={`${item.node.titleEn} · ${item.node.titleZh}`}
+                    >
+                      {isEn ? item.node.titleEn : item.node.titleZh}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+                    {hasCourseExams && (
+                      <span
+                        className={cn(
+                          (imp?.examQuestionCount ?? 0) > 0 && 'text-foreground/85 font-medium',
+                        )}
+                      >
+                        {isEn
+                          ? `Exam ${imp?.examQuestionCount ?? 0}Q`
+                          : `考频 ${imp?.examQuestionCount ?? 0} 题`}
+                      </span>
+                    )}
+                    <span>
+                      {isEn
+                        ? `Unlocks +${item.node.downstreamCount}`
+                        : `解锁 +${item.node.downstreamCount}`}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="h-1.5 w-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: masteryMeta.ringCssVar }}
+                      />
+                      <span>{masteryMeta.compactBadgeLabel}</span>
+                    </span>
+                    {(item.weakness?.score ?? 0) > 0 && (
+                      <span className="text-sem-warn font-medium">
+                        {isEn ? `Weak ${item.weakness!.score}` : `薄弱 ${item.weakness!.score}`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Compact Direct Action Buttons (Inspect Card / Module / Ask AI) */}
+                <div
+                  className={cn(
+                    'flex shrink-0 items-center gap-0.5 transition-opacity',
+                    isHoveredRow || isLockedRow
+                      ? 'opacity-100'
+                      : 'opacity-45 group-hover:opacity-100',
+                  )}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    data-testid={`bubble-ranking-card-${item.node.id}`}
+                    title={isEn ? 'Inspect concept card' : '预览知识卡'}
+                    onClick={() => openConceptDrawer(item.node.id)}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`bubble-ranking-jump-${item.node.id}`}
+                    title={isEn ? 'Jump to chapter' : '跳转所属章节'}
+                    onClick={() =>
+                      navigate({
+                        view: 'module',
+                        moduleId: item.node.moduleId,
+                        anchor: `concept-${item.node.id}`,
+                      })
+                    }
+                    className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                  >
+                    <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`bubble-ranking-ai-${item.node.id}`}
+                    title={isEn ? 'Ask AI Tutor' : 'AI 关联提问'}
+                    onClick={() => handleAskAiExplainCluster(item.node)}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-primary-soft/50 hover:text-primary cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Zero Silent Truncation Pagination Bar (20 / 50 / All) */}
+      <ListPaginationBar
+        testId="bubble-ranking-pagination"
+        totalItems={rankingListView.filteredCount}
+        page={rankingListView.page}
+        totalPages={rankingListView.totalPages}
+        pageSize={rankingListView.pageSize}
+        startIndex={rankingListView.startIndex}
+        endIndex={rankingListView.endIndex}
+        onPageChange={rankingListView.setPage}
+        onPageSizeChange={rankingListView.setPageSize}
+        pageSizeOptions={[20, 50, 'all']}
+        hideThreshold={20}
+        className="px-3 py-2 bg-surface-subtle/30"
+      />
+    </aside>
+  ) : null;
 
   return (
     <GraphViewportShell
@@ -571,91 +1212,122 @@ export function SemanticBubbleGraph({
       onToggleWheelMode={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
       showMinimap={showMinimap}
       onShowMinimap={() => setShowMinimap(true)}
+      sidebar={rankingSidebarNode}
       toolbar={
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {isEn ? 'Bubble Size' : '气泡大小'}
-            </span>
-            <select
-              data-testid="bubble-size-select"
-              value={sizeMetric}
-              onChange={(e) => setSizeMetric(e.target.value as BubbleSizeMetric)}
-              className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
-            >
-              <option value="hub">{isEn ? 'Hub Importance (Default)' : '综合核心度（默认）'}</option>
-              <option value="heat">{isEn ? 'Weakness & Exam Heat' : '薄弱与考频热度'}</option>
-              <option value="gap">{isEn ? 'Mastery Gap' : '掌握度缺口'}</option>
-              <option value="downstream">{isEn ? 'Downstream Impact' : '后续影响范围'}</option>
-            </select>
-          </label>
-
-          <label className="inline-flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {isEn ? 'Bubble Color' : '气泡颜色'}
-            </span>
-            <select
-              data-testid="bubble-color-select"
-              value={colorMetric}
-              onChange={(e) => setColorMetric(e.target.value as BubbleColorMetric)}
-              className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
-            >
-              <option value="cluster">{isEn ? 'Auto Topic Clusters' : '自动主题分组'}</option>
-              <option value="module">{isEn ? 'Course Chapter' : '所属章节'}</option>
-              <option value="mastery">{isEn ? '1–5 Mastery Scale' : '1–5 掌握度热力'}</option>
-            </select>
-          </label>
-
-          <label className="inline-flex items-center gap-2">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {isEn ? 'Link Threshold' : '关联阈值'}
-            </span>
-            <input
-              type="range"
-              data-testid="bubble-threshold-slider"
-              min={0.14}
-              max={0.72}
-              step={0.02}
-              value={edgeThreshold}
-              onChange={(e) => setEdgeThreshold(Number(e.target.value))}
-              className="h-1.5 w-24 accent-primary cursor-pointer"
-            />
-            <span className="w-8 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-              {edgeThreshold.toFixed(2)}
-            </span>
-          </label>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
-          {network.cycles.length > 0 && (
-            <span
-              data-testid="bubble-cycle-badge"
-              title={
-                isEn
-                  ? `Detected ${network.cycles.length} circular prerequisite loop(s): ${network.cycles.map((c) => c.join(' -> ')).join('; ')}`
-                  : `检测到 ${network.cycles.length} 处知识点循环依赖：${network.cycles.map((c) => c.join(' -> ')).join('；')}`
-              }
-              className="inline-flex items-center gap-1 rounded-md border border-sem-warn/45 bg-sem-warn-soft/50 px-1.5 py-0.5 text-[10.5px] font-medium text-sem-warn"
-            >
-              <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
-              <span>
-                {isEn
-                  ? `${network.cycles.length} loop${network.cycles.length > 1 ? 's' : ''}`
-                  : `${network.cycles.length} 处循环依赖`}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {isEn ? 'Bubble Size' : '气泡大小'}
               </span>
+              <select
+                data-testid="bubble-size-select"
+                value={sizeMetric}
+                onChange={(e) => setSizeMetric(e.target.value as BubbleSizeMetric)}
+                className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
+              >
+                <option value="importance">
+                  {isEn ? 'Importance Score (0–100, Default)' : '量化重要度（0–100，默认）'}
+                </option>
+                <option value="exam_freq" disabled={!hasCourseExams}>
+                  {isEn
+                    ? hasCourseExams
+                      ? 'Exam Frequency (Questions)'
+                      : 'Exam Frequency (No mock exams)'
+                    : hasCourseExams
+                      ? '模拟卷考频（出题数）'
+                      : '模拟卷考频（本课无试卷）'}
+                </option>
+                <option value="weakness">
+                  {isEn ? 'Personal Weakness Heat' : '个人薄弱热度（错题/遗忘）'}
+                </option>
+                <option value="hub">{isEn ? 'Graph Hub Centrality' : '图谱枢纽度'}</option>
+                <option value="gap">{isEn ? 'Mastery Gap' : '掌握度缺口'}</option>
+                <option value="downstream">
+                  {isEn ? 'Downstream Unlock Impact' : '后续解锁影响'}
+                </option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {isEn ? 'Bubble Color' : '气泡颜色'}
+              </span>
+              <select
+                data-testid="bubble-color-select"
+                value={colorMetric}
+                onChange={(e) => setColorMetric(e.target.value as BubbleColorMetric)}
+                className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
+              >
+                <option value="cluster">{isEn ? 'Auto Topic Clusters' : '自动主题分组'}</option>
+                <option value="module">{isEn ? 'Course Chapter' : '所属章节'}</option>
+                <option value="mastery">{isEn ? '1–5 Mastery Scale' : '1–5 掌握度热力'}</option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {isEn ? 'Link Threshold' : '关联阈值'}
+              </span>
+              <input
+                type="range"
+                data-testid="bubble-threshold-slider"
+                min={0.14}
+                max={0.72}
+                step={0.02}
+                value={edgeThreshold}
+                onChange={(e) => setEdgeThreshold(Number(e.target.value))}
+                className="h-1.5 w-24 accent-primary cursor-pointer"
+              />
+              <span className="w-8 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {edgeThreshold.toFixed(2)}
+              </span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+            {network.cycles.length > 0 && (
+              <span
+                data-testid="bubble-cycle-badge"
+                title={
+                  isEn
+                    ? `Detected ${network.cycles.length} circular prerequisite loop(s): ${network.cycles.map((c) => c.join(' -> ')).join('; ')}`
+                    : `检测到 ${network.cycles.length} 处知识点循环依赖：${network.cycles.map((c) => c.join(' -> ')).join('；')}`
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-sem-warn/45 bg-sem-warn-soft/50 px-1.5 py-0.5 text-[10.5px] font-medium text-sem-warn"
+              >
+                <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
+                <span>
+                  {isEn
+                    ? `${network.cycles.length} loop${network.cycles.length > 1 ? 's' : ''}`
+                    : `${network.cycles.length} 处循环依赖`}
+                </span>
+              </span>
+            )}
+            <span>
+              {isEn
+                ? `${visibleNodes.length} bubbles · ${visibleEdges.length} links · ${network.clusters.length} groups`
+                : `${visibleNodes.length} 气泡 · ${visibleEdges.length} 关联 · ${network.clusters.length} 主题组`}
             </span>
-          )}
-          <span>
-            {isEn
-              ? `${visibleNodes.length} bubbles · ${visibleEdges.length} links · ${network.clusters.length} groups`
-              : `${visibleNodes.length} 气泡 · ${visibleEdges.length} 关联 · ${network.clusters.length} 主题组`}
-          </span>
+            <Button
+              type="button"
+              size="xs"
+              variant={showRankingSidebar ? 'soft' : 'outline'}
+              data-testid="bubble-toggle-ranking-btn"
+              onClick={() => setShowRankingSidebar((v) => !v)}
+              className="h-7 px-2 text-[11px]"
+            >
+              {showRankingSidebar ? (
+                <PanelRightClose className="h-3.5 w-3.5" strokeWidth={1.75} />
+              ) : (
+                <PanelRightOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+              )}
+              <span>{isEn ? (showRankingSidebar ? 'Hide Ranking' : 'Show Ranking') : showRankingSidebar ? '收起排行' : '展开排行'}</span>
+            </Button>
+          </div>
         </div>
-      </div>
       }
     >
-
       {/* Interactive Semantic Bubble SVG Canvas (Non-passive wheel bound via useNonPassiveWheel) */}
       <div
         ref={containerRef}
@@ -681,7 +1353,7 @@ export function SemanticBubbleGraph({
           className="h-full w-full cursor-grab active:cursor-grabbing"
         >
           <g transform={`translate(${transform.tx}, ${transform.ty}) scale(${transform.scale})`}>
-            {/* Soft Translucent VOSviewer Cluster Halos & Watermark Labels */}
+            {/* Soft Translucent Cluster Halos & Watermark Labels */}
             {colorMetric === 'cluster' &&
               network.clusters.map((cluster) => {
                 const fill = isDark ? cluster.darkColorHex : cluster.colorHex;
@@ -799,7 +1471,7 @@ export function SemanticBubbleGraph({
                       fill="none"
                       stroke={fill}
                       strokeWidth={2}
-                      strokeOpacity={0.6}
+                      strokeOpacity={0.65}
                     />
                   )}
                   <circle
@@ -900,25 +1572,49 @@ export function SemanticBubbleGraph({
           </div>
         )}
 
-        {/* Hover Evidence Tooltip */}
-        {hoveredId && focusedNeighborhood && visibleNodeMap.has(hoveredId) && (
+        {/* Enriched Hover Evidence Tooltip (Importance Score + Exam Coverage + Semantic Link Evidences) */}
+        {hoveredNode && focusedNeighborhood && (
           <div
             data-testid="bubble-hover-tooltip"
             data-bubble-hud="true"
-            className="pointer-events-none absolute left-3 top-3 z-20 max-w-[320px] rounded-xl border border-border-strong bg-surface/96 p-2.5 text-xs shadow-xl backdrop-blur-md space-y-1.5"
+            className="pointer-events-none absolute left-3 top-3 z-20 max-w-[330px] rounded-xl border border-border-strong bg-surface/96 p-2.5 text-xs shadow-xl backdrop-blur-md space-y-1.5"
           >
-            <div className="font-semibold text-foreground">
-              {isEn
-                ? visibleNodeMap.get(hoveredId)!.titleEn
-                : visibleNodeMap.get(hoveredId)!.titleZh}
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-semibold text-foreground leading-snug">
+                {isEn ? hoveredNode.titleEn : hoveredNode.titleZh}
+              </div>
+              {hoveredImp && (
+                <span
+                  className={cn(
+                    'inline-flex shrink-0 items-center rounded border px-1.5 py-0.2 font-mono text-[10.5px] font-semibold tabular-nums',
+                    IMPORTANCE_TIER_META[hoveredImp.tier].pillClass,
+                  )}
+                >
+                  {hoveredImp.tier} · {hoveredImp.score}/100
+                </span>
+              )}
             </div>
-            <div className="text-[10.5px] text-muted-foreground">
-              {isEn
-                ? `M${visibleNodeMap.get(hoveredId)!.moduleOrder} · ${focusedNeighborhood.incidentEdges.length} strong links`
-                : `第 ${visibleNodeMap.get(hoveredId)!.moduleOrder} 章 · ${focusedNeighborhood.incidentEdges.length} 条强语义关联`}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+              <span>
+                {isEn
+                  ? `M${hoveredNode.moduleOrder} · ${focusedNeighborhood.incidentEdges.length} links`
+                  : `第 ${hoveredNode.moduleOrder} 章 · ${focusedNeighborhood.incidentEdges.length} 条关联`}
+              </span>
+              {hoveredImp?.hasExams && (
+                <span className="font-medium text-foreground/85">
+                  {isEn
+                    ? `Exam: ${hoveredImp.examQuestionCount}Q / ${hoveredImp.examPaperCount}/${hoveredImp.examTotalPapers} papers`
+                    : `命中 ${hoveredImp.examQuestionCount} 题 · ${hoveredImp.examPaperCount}/${hoveredImp.examTotalPapers} 套卷`}
+                </span>
+              )}
+              {(hoveredWeak?.score ?? 0) > 0 && (
+                <span className="font-medium text-sem-warn">
+                  {isEn ? `Weakness ${hoveredWeak!.score}` : `个人薄弱 ${hoveredWeak!.score}`}
+                </span>
+              )}
             </div>
             {focusedNeighborhood.incidentEdges.slice(0, 3).map((e) => {
-              const otherId = e.source === hoveredId ? e.target : e.source;
+              const otherId = e.source === hoveredNode.id ? e.target : e.source;
               const other = visibleNodeMap.get(otherId);
               if (!other) return null;
               const evStr = e.evidences
@@ -946,7 +1642,16 @@ export function SemanticBubbleGraph({
           <GraphLockedNodeBar
             testId="bubble-locked-action-bar"
             title={isEn ? lockedNode.titleEn : lockedNode.titleZh}
-            badgeVariant={MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].badgeVariant}
+            badgeText={
+              importanceMap.get(lockedNode.id)
+                ? `${importanceMap.get(lockedNode.id)!.tier} · ${importanceMap.get(lockedNode.id)!.score}`
+                : undefined
+            }
+            badgeVariant={
+              importanceMap.get(lockedNode.id)
+                ? IMPORTANCE_TIER_META[importanceMap.get(lockedNode.id)!.tier].badgeVariant
+                : MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].badgeVariant
+            }
             metaText={
               isEn
                 ? `${lockedTopNeighbors.length} top related peers`
@@ -967,7 +1672,7 @@ export function SemanticBubbleGraph({
             onToggleIsolate={() => setIsolateNeighborhood((v) => !v)}
             isolateLabelZh="仅看近邻"
             isolateLabelEn="Neighbors only"
-            onAskAi={handleAskAiExplainCluster}
+            onAskAi={() => handleAskAiExplainCluster(lockedNode)}
             askAiLabelZh="AI 关联提问"
             askAiLabelEn="Ask AI"
             onClear={() => {

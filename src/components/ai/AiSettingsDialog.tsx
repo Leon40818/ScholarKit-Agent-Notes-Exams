@@ -87,6 +87,7 @@ import {
 import {
   checkProfileKeysHealth,
   fetchProviderModels,
+  probeModelContextMetadata,
   probeOllamaModelContextWindow,
   type ProfileHealthCheckSummary,
 } from '@/engine/ai-client';
@@ -1114,28 +1115,58 @@ export function AiSettingsDialog({
       setAuth401HelpOpen(hasAuthFail);
 
       let updatedDraftSnapshot: AiConfigState = draft;
-      // On successful local Ollama connection, probe single model context window ONCE (never mutating contextWindowOverride)
+      // On successful connection (local Ollama OR any cloud provider), auto-fill real contextWindow/maxOutputTokens ONCE
+      // whenever the active model lacks a measured contextWindow (NEVER overwriting user's manual contextWindowOverride).
       if (summary.passedCount > 0) {
-        const probedCtx = await probeOllamaModelContextWindow(runtimeProfile, runtimeProfile.model, {
-          signal: controller.signal,
-        });
-        if (probedCtx) {
-          const applyCtx = (prev: AiConfigState): AiConfigState => ({
-            ...prev,
-            profiles: prev.profiles.map((p) => {
-              if (p.id !== activeProfile.id) return p;
-              const existing = p.models ?? [];
-              const hasTarget = existing.some((m) => m.id === p.model.trim());
-              const nextModels = hasTarget
-                ? existing.map((m) =>
-                    m.id === p.model.trim() ? { ...m, contextWindow: probedCtx } : m,
-                  )
-                : [{ ...createModelEntry(p.model), contextWindow: probedCtx }, ...existing];
-              return { ...p, models: nextModels };
-            }),
+        const targetModelId = runtimeProfile.model.trim();
+        const existingModelEntry = (activeProfile.models ?? []).find(
+          (m) => m.id.trim() === targetModelId,
+        );
+        const alreadyMeasured = Boolean(
+          existingModelEntry?.contextWindow && existingModelEntry.contextWindow > 0,
+        );
+        if (targetModelId && !alreadyMeasured) {
+          const probedMeta = await probeModelContextMetadata({
+            profile: runtimeProfile,
+            modelId: targetModelId,
+            useCorsProxy: httpOrigin && draft.useCorsProxy,
+            corsProxyUrl: proxyUrlValidation.ok ? proxyUrlValidation.url : DEFAULT_CORS_PROXY_URL,
+            signal: controller.signal,
           });
-          updatedDraftSnapshot = applyCtx(draft);
-          setDraft(applyCtx);
+          if (probedMeta && (probedMeta.contextWindow || probedMeta.maxOutputTokens)) {
+            const applyMeta = (prev: AiConfigState): AiConfigState => ({
+              ...prev,
+              profiles: prev.profiles.map((p) => {
+                if (p.id !== activeProfile.id) return p;
+                const existing = p.models ?? [];
+                const targetId = p.model.trim();
+                const hasTarget = existing.some((m) => m.id.trim() === targetId);
+                const nextModels = hasTarget
+                  ? existing.map((m) =>
+                      m.id.trim() === targetId
+                        ? {
+                            ...m,
+                            ...(probedMeta.contextWindow ? { contextWindow: probedMeta.contextWindow } : {}),
+                            ...(probedMeta.maxOutputTokens && !m.maxOutputTokens
+                              ? { maxOutputTokens: probedMeta.maxOutputTokens }
+                              : {}),
+                          }
+                        : m,
+                    )
+                  : [
+                      {
+                        ...createModelEntry(targetId),
+                        ...(probedMeta.contextWindow ? { contextWindow: probedMeta.contextWindow } : {}),
+                        ...(probedMeta.maxOutputTokens ? { maxOutputTokens: probedMeta.maxOutputTokens } : {}),
+                      },
+                      ...existing,
+                    ];
+                return { ...p, models: nextModels };
+              }),
+            });
+            updatedDraftSnapshot = applyMeta(draft);
+            setDraft(applyMeta);
+          }
         }
       }
       return { ok: summary.passedCount > 0, draftSnapshot: updatedDraftSnapshot };

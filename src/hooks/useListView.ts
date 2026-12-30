@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
-export type ListPageSizeOption = 10 | 25 | 50 | 'all';
+export type ListPageSizeOption = 10 | 20 | 25 | 50 | 'all';
 
 export interface UseListViewOptions<T, TSort extends string = string> {
   items: readonly T[];

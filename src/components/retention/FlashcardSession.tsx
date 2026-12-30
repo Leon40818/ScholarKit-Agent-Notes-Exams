@@ -6,6 +6,8 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Edit3,
   EyeOff,
@@ -14,6 +16,7 @@ import {
   Lightbulb,
   PauseCircle,
   Plus,
+  RotateCcw,
   RotateCw,
   Scissors,
   SlidersHorizontal,
@@ -25,13 +28,21 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { MasteryStatus } from '@schema/index';
+import type { ImportanceTier, MasteryStatus } from '@schema/index';
 import type { StoredFsrsCard } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
 import { deserializeCard, type ReviewGradeKey } from '@/engine/fsrs';
 import { useListView } from '@/hooks/useListView';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { SearchableMultiSelect, type MultiSelectOption } from '@/components/ui/searchable-multi-select';
+import { buildConceptCardFrontHtml } from '@/lib/concept-cues';
+import {
+  CORE_FOCUS_IMPORTANCE_TIERS,
+  HIDE_LOW_IMPORTANCE_TIERS,
+  IMPORTANCE_TIERS,
+  IMPORTANCE_TIER_META,
+  getCourseConceptImportanceMap,
+} from '@/lib/concept-importance';
 import {
   EXAM_DATE_CHANGE_EVENT,
   computeSprintCappedQueue,
@@ -83,7 +94,21 @@ const FLASHCARD_SCOPE_KEY = 'scholarkit:flashcards-scope:v1';
 interface SavedFlashcardScope {
   selectedModuleIds: string[];
   cardTypeFilter: CardTypeFilter;
+  importanceTiers?: ImportanceTier[];
 }
+
+function sameImportanceTiers(
+  a: readonly ImportanceTier[],
+  b: readonly ImportanceTier[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+const VALID_IMPORTANCE_TIER_SET = new Set<ImportanceTier>(IMPORTANCE_TIERS);
 
 function formatLocalizedRelativeDue(dueAtMs: number, nowMs: number, locale: UiLocale): string {
   const diffSec = Math.round((dueAtMs - nowMs) / 1000);
@@ -153,9 +178,14 @@ function loadFlashcardScope(courseId: string, validModuleIds: string[]): SavedFl
       entry.cardTypeFilter === 'question'
         ? entry.cardTypeFilter
         : 'all';
-    return { selectedModuleIds, cardTypeFilter };
+    const importanceTiers: ImportanceTier[] = Array.isArray(entry.importanceTiers)
+      ? IMPORTANCE_TIERS.filter((t) =>
+          entry.importanceTiers!.includes(t) && VALID_IMPORTANCE_TIER_SET.has(t),
+        )
+      : [];
+    return { selectedModuleIds, cardTypeFilter, importanceTiers };
   } catch {
-    return { selectedModuleIds: [], cardTypeFilter: 'all' };
+    return { selectedModuleIds: [], cardTypeFilter: 'all', importanceTiers: [] };
   }
 }
 
@@ -232,18 +262,22 @@ export function FlashcardSession() {
     loadFsrsDeckSettings(activeCourse.meta.id),
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [newStudiedToday, setNewStudiedToday] = useState<number>(() =>
     loadDailyNewStudiedCount(activeCourse.meta.id),
   );
   const [clockTick, setClockTick] = useState(() => Date.now());
   const [undoStack, setUndoStack] = useState<FsrsUndoEntry[]>([]);
 
-  // Custom Filtered Cram Deck state (Anki-style rescheduleLongTerm switch default OFF)
+  // Unified signal & filtered cram deck criteria (rescheduleLongTerm default OFF protects memory curve)
   const [cramCriteria, setCramCriteria] = useState<FilteredCramCriteria>(() => ({
     rescheduleLongTerm: false,
     ...(route.view === 'flashcards' ? route.initialCramFilter : {}),
   }));
   const [localCramQueueIds, setLocalCramQueueIds] = useState<string[] | null>(null);
+  const [selectedImportanceTiers, setSelectedImportanceTiers] = useState<ImportanceTier[]>(
+    initialScope.importanceTiers ?? [],
+  );
 
   // Card-level mnemonic / custom deck tags editing & flag picker popover
   const [editingMnemonicCardId, setEditingMnemonicCardId] = useState<string | null>(null);
@@ -314,6 +348,7 @@ export function FlashcardSession() {
   useEffect(() => {
     setSelectedModuleIds(initialScope.selectedModuleIds);
     setCardTypeFilter(initialScope.cardTypeFilter);
+    setSelectedImportanceTiers(initialScope.importanceTiers ?? []);
     setFlipped(false);
   }, [initialScope]);
 
@@ -321,12 +356,16 @@ export function FlashcardSession() {
     try {
       const raw = localStorage.getItem(FLASHCARD_SCOPE_KEY);
       const all = raw ? (JSON.parse(raw) as Record<string, SavedFlashcardScope>) : {};
-      all[activeCourse.meta.id] = { selectedModuleIds, cardTypeFilter };
+      all[activeCourse.meta.id] = {
+        selectedModuleIds,
+        cardTypeFilter,
+        importanceTiers: selectedImportanceTiers,
+      };
       localStorage.setItem(FLASHCARD_SCOPE_KEY, JSON.stringify(all));
     } catch {
       // ignore quota errors
     }
-  }, [activeCourse.meta.id, selectedModuleIds, cardTypeFilter]);
+  }, [activeCourse.meta.id, selectedModuleIds, cardTypeFilter, selectedImportanceTiers]);
 
   const getCardModuleIds = useCallback(
     (card: StoredFsrsCard): string[] => {
@@ -377,8 +416,13 @@ export function FlashcardSession() {
     [fsrsCards, todayYmd],
   );
 
-  // Scoped cards (excluding suspended, keeping buried handled by dual-track builder)
-  const unitScopedCards = useMemo(() => {
+  const courseImportanceMap = useMemo(
+    () => getCourseConceptImportanceMap(activeCourse),
+    [activeCourse],
+  );
+
+  // Base scope by unit, card type & optional external concept set (excluding suspended)
+  const unitAndTypeCards = useMemo(() => {
     return fsrsCards.filter((c) => {
       if (isCardSuspended(c)) return false;
       if (cardTypeFilter !== 'all' && c.cardType !== cardTypeFilter) return false;
@@ -390,6 +434,51 @@ export function FlashcardSession() {
       return cMods.some((m) => selectedModuleIds.includes(m));
     });
   }, [fsrsCards, selectedModuleIds, cardTypeFilter, getCardModuleIds, scopedConceptSet]);
+
+  const hasSignalFilters = useMemo(
+    () =>
+      Boolean(
+        (cramCriteria.minLapses && cramCriteria.minLapses > 0) ||
+          cramCriteria.maxRetrievability !== undefined ||
+          cramCriteria.weakMasteryOnly ||
+          cramCriteria.wrongItemsOnly ||
+          (cramCriteria.flagColors && cramCriteria.flagColors.length > 0) ||
+          cramCriteria.starredOnly ||
+          cramCriteria.dueWithinDays !== undefined ||
+          Boolean(cramCriteria.deckTag),
+      ),
+    [cramCriteria],
+  );
+
+  // Apply active signal/flag/tag filters uniformly across ALL queue modes (due / all / sprint / cram)
+  const signalFilteredBaseCards = useMemo(() => {
+    if (!hasSignalFilters) return unitAndTypeCards;
+    return filterCardsForCramDeck(unitAndTypeCards, cramCriteria, {
+      nowMs: clockTick,
+      getConceptStatus,
+      wrongConceptIds,
+    });
+  }, [unitAndTypeCards, hasSignalFilters, cramCriteria, clockTick, getConceptStatus, wrongConceptIds]);
+
+  // Disjunctive importance facet counts (computed under current unit + cardType + signal filters)
+  const importanceFacetCounts = useMemo(() => {
+    const counts: Record<ImportanceTier, number> = { S: 0, A: 0, B: 0, C: 0, D: 0 };
+    for (const c of signalFilteredBaseCards) {
+      const tier = c.conceptId ? courseImportanceMap.get(c.conceptId)?.tier : undefined;
+      if (tier) counts[tier]++;
+    }
+    return counts;
+  }, [signalFilteredBaseCards, courseImportanceMap]);
+
+  // Final unified filtered pool used across Due / All / Sprint / High-Frequency Cram
+  const unitScopedCards = useMemo(() => {
+    if (selectedImportanceTiers.length === 0) return signalFilteredBaseCards;
+    const tierSet = new Set(selectedImportanceTiers);
+    return signalFilteredBaseCards.filter((c) => {
+      const tier = c.conceptId ? courseImportanceMap.get(c.conceptId)?.tier : undefined;
+      return Boolean(tier && tierSet.has(tier));
+    });
+  }, [signalFilteredBaseCards, selectedImportanceTiers, courseImportanceMap]);
 
   // Dual-Track Anki Queue (Track A UTC + Track B Intra-day Learn Ahead & single wakeup timer)
   const dualTrack = useMemo(
@@ -716,14 +805,228 @@ export function FlashcardSession() {
     ? ['all', 'concept', 'cloze', 'question']
     : ['all', 'concept', 'cloze'];
 
+  const toggleImportanceTier = (tier: ImportanceTier) => {
+    setLocalCramQueueIds(null);
+    setFlipped(false);
+    setSelectedImportanceTiers((prev) => {
+      const next = prev.includes(tier) ? prev.filter((t) => t !== tier) : [...prev, tier];
+      return IMPORTANCE_TIERS.filter((t) => next.includes(t));
+    });
+  };
+
+  const applyQuickImportanceTiers = (targetTiers: readonly ImportanceTier[]) => {
+    setLocalCramQueueIds(null);
+    setFlipped(false);
+    setSelectedImportanceTiers((prev) =>
+      sameImportanceTiers(prev, targetTiers) ? [] : [...targetTiers],
+    );
+  };
+
+  const resetAllFilters = () => {
+    setScope('due');
+    setSelectedModuleIds([]);
+    setCardTypeFilter('all');
+    setSelectedImportanceTiers([]);
+    setCramCriteria({ rescheduleLongTerm: false });
+    setLocalCramQueueIds(null);
+    setFlipped(false);
+  };
+
+  const getScopeModeLabel = (mode: DeckScopeMode): string => {
+    if (mode === 'due') return isEn ? 'Due Today' : '今日到期';
+    if (mode === 'all') return isEn ? 'All Cards' : '全部卡片';
+    if (mode === 'sprint') return isEn ? 'Exam Sprint (≤30)' : '考前冲刺 (≤30)';
+    return isEn ? 'High-Frequency Focus' : '高频薄弱加练';
+  };
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ id: string; label: string; toneClass?: string; onRemove: () => void }> =
+      [];
+    if (scope !== 'due') {
+      chips.push({
+        id: 'scope',
+        label: isEn ? `Queue: ${getScopeModeLabel(scope)}` : `模式：${getScopeModeLabel(scope)}`,
+        toneClass: 'border-primary/40 bg-primary-soft/45 text-primary',
+        onRemove: () => {
+          setScope('due');
+          setFlipped(false);
+        },
+      });
+    }
+    if (!scopedConceptSet && selectedModuleIds.length > 0) {
+      const label =
+        selectedModuleIds.length === 1
+          ? (() => {
+              const mod = moduleStats.find((m) => m.id === selectedModuleIds[0]);
+              return mod
+                ? `${mod.week ? `W${mod.week}` : `U${mod.order}`} ${pickText(mod.title)}`
+                : selectedModuleIds[0];
+            })()
+          : isEn
+            ? `${selectedModuleIds.length} units`
+            : `已选 ${selectedModuleIds.length} 个单元`;
+      chips.push({
+        id: 'units',
+        label,
+        onRemove: () => {
+          setSelectedModuleIds([]);
+          setLocalCramQueueIds(null);
+          setFlipped(false);
+        },
+      });
+    }
+    if (cardTypeFilter !== 'all') {
+      chips.push({
+        id: 'card-type',
+        label: getCardTypeFilterLabel(cardTypeFilter, locale, t),
+        onRemove: () => {
+          setCardTypeFilter('all');
+          setLocalCramQueueIds(null);
+          setFlipped(false);
+        },
+      });
+    }
+    if (selectedImportanceTiers.length > 0) {
+      const label = sameImportanceTiers(selectedImportanceTiers, HIDE_LOW_IMPORTANCE_TIERS)
+        ? isEn
+          ? 'Hide Low Priority (S–B)'
+          : '已隐藏低重要度 (S·A·B)'
+        : sameImportanceTiers(selectedImportanceTiers, CORE_FOCUS_IMPORTANCE_TIERS)
+          ? isEn
+            ? 'Must-Know Only (S–A)'
+            : '仅看必考重点 (S·A)'
+          : isEn
+            ? `Importance ${selectedImportanceTiers.join('/')}`
+            : `重要度 ${selectedImportanceTiers.join('/')}`;
+      chips.push({
+        id: 'importance',
+        label,
+        toneClass: sameImportanceTiers(selectedImportanceTiers, CORE_FOCUS_IMPORTANCE_TIERS)
+          ? 'border-sem-core/40 bg-sem-core-soft/45 text-sem-core'
+          : 'border-primary/35 bg-primary-soft/40 text-primary',
+        onRemove: () => {
+          setSelectedImportanceTiers([]);
+          setLocalCramQueueIds(null);
+          setFlipped(false);
+        },
+      });
+    }
+    if (cramCriteria.minLapses && cramCriteria.minLapses >= 2) {
+      chips.push({
+        id: 'sig-lapses',
+        label: isEn ? `Lapses ≥${cramCriteria.minLapses}` : `高遗忘 ≥${cramCriteria.minLapses}`,
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, minLapses: undefined }));
+        },
+      });
+    }
+    if (cramCriteria.maxRetrievability !== undefined) {
+      chips.push({
+        id: 'sig-ret',
+        label: isEn ? 'Retention <80%' : '保留率 <80%',
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, maxRetrievability: undefined }));
+        },
+      });
+    }
+    if (cramCriteria.weakMasteryOnly) {
+      chips.push({
+        id: 'sig-weak',
+        label: isEn ? 'Concept Lv.1–2' : '关联知识点 1–2 分',
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, weakMasteryOnly: false }));
+        },
+      });
+    }
+    if (cramCriteria.wrongItemsOnly) {
+      chips.push({
+        id: 'sig-wrong',
+        label: isEn ? 'Wrong Items Linked' : '错题关联',
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, wrongItemsOnly: false }));
+        },
+      });
+    }
+    if (cramCriteria.starredOnly) {
+      chips.push({
+        id: 'sig-starred',
+        label: isEn ? 'Starred Only' : '收藏星标',
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, starredOnly: false }));
+        },
+      });
+    }
+    if (cramCriteria.dueWithinDays) {
+      chips.push({
+        id: 'sig-due3d',
+        label: isEn ? `Due ≤${cramCriteria.dueWithinDays}d` : `未来 ${cramCriteria.dueWithinDays} 天到期`,
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, dueWithinDays: undefined }));
+        },
+      });
+    }
+    if (cramCriteria.flagColors && cramCriteria.flagColors.length > 0) {
+      const label = cramCriteria.flagColors
+        .map((c) => (isEn ? FLAG_META[c].enLabel : FLAG_META[c].label))
+        .join('/');
+      chips.push({
+        id: 'sig-flags',
+        label,
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, flagColors: undefined }));
+        },
+      });
+    }
+    if (cramCriteria.deckTag) {
+      chips.push({
+        id: 'sig-tag',
+        label: `#${cramCriteria.deckTag}`,
+        onRemove: () => {
+          setLocalCramQueueIds(null);
+          setCramCriteria((p) => ({ ...p, deckTag: undefined }));
+        },
+      });
+    }
+    return chips;
+  }, [
+    scope,
+    scopedConceptSet,
+    selectedModuleIds,
+    moduleStats,
+    pickText,
+    cardTypeFilter,
+    locale,
+    t,
+    selectedImportanceTiers,
+    cramCriteria,
+    isEn,
+  ]);
+
+  const activeFilterCount = activeFilterChips.length;
+  const isHideLowImportanceActive = sameImportanceTiers(
+    selectedImportanceTiers,
+    HIDE_LOW_IMPORTANCE_TIERS,
+  );
+  const isCoreFocusImportanceActive = sameImportanceTiers(
+    selectedImportanceTiers,
+    CORE_FOCUS_IMPORTANCE_TIERS,
+  );
+
   const waitingWakeupMin =
     dualTrack.nextWakeupAtMs !== null
       ? Math.max(1, Math.ceil((dualTrack.nextWakeupAtMs - clockTick) / 60_000))
       : null;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5 pb-12">
-      {/* Header */}
+    <div className="mx-auto max-w-3xl space-y-4 pb-12">
+      {/* Clean Header: Title on left; ONLY 3-Color Counters + Undo + Deck Options + New Card on right */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
@@ -776,144 +1079,89 @@ export function FlashcardSession() {
           </p>
         </div>
 
-        {/* Queue Mode Switcher + Controls */}
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="inline-flex flex-wrap rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-            {(
-              [
-                [
-                  'due',
-                  isEn
-                    ? `Due (${dualTrack.queue.length})`
-                    : `今日到期 (${dualTrack.queue.length})`,
-                ],
-                [
-                  'cram',
-                  isEn
-                    ? `Filtered Cram (${cramMatchedCards.length})`
-                    : `过滤加频 (${cramMatchedCards.length})`,
-                ],
-                [
-                  'all',
-                  isEn
-                    ? `All (${unitScopedCards.length})`
-                    : `全部 (${unitScopedCards.length})`,
-                ],
-                ...(showAcademicExamChrome
-                  ? ([
-                      [
-                        'sprint',
-                        isEn ? `Exam Sprint (≤30)` : `考前冲刺 (≤30)`,
-                      ],
-                    ] as const)
-                  : []),
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                data-testid={`fsrs-scope-${k}`}
-                data-active={scope === k ? 'true' : 'false'}
-                onClick={() => {
-                  setScope(k);
-                  setFlipped(false);
-                }}
-                className={cn(
-                  'rounded-md px-2.5 py-1 transition-colors cursor-pointer tabular-nums',
-                  scope === k
-                    ? 'bg-surface font-medium text-primary shadow-xs'
-                    : 'text-muted-foreground',
-                )}
-              >
-                {label}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {/* Classic 3-Color Live Queue Counters: Blue (New) · Red (Learning) · Green (Review) */}
+          <div
+            data-testid="fsrs-three-color-counters"
+            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-mono tabular-nums"
+            title={
+              isEn
+                ? 'Blue: New cards today · Red: Intra-day learning/relearning · Green: Long-term reviews due'
+                : '蓝：今日待学新卡 · 红：当日巩固/重学 · 绿：到期长期复习'
+            }
+          >
+            <span className="inline-flex items-center gap-1 text-primary font-semibold">
+              <span className="h-2 w-2 rounded-full bg-primary" />
+              {dualTrack.counts.newReady}
+            </span>
+            <span className="text-border">·</span>
+            <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
+              <span className="h-2 w-2 rounded-full bg-sem-core" />
+              {dualTrack.counts.learningActive}
+            </span>
+            <span className="text-border">·</span>
+            <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
+              <span className="h-2 w-2 rounded-full bg-sem-ok" />
+              {dualTrack.counts.reviewReady}
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {/* Anki Classic 3-Color Live Queue Counters: Blue (New) · Red (Learning) · Green (Review) */}
-            <div
-              data-testid="fsrs-three-color-counters"
-              className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-mono tabular-nums"
-              title={
-                isEn
-                  ? 'Blue: New cards today · Red: Intra-day learning/relearning · Green: Long-term reviews due'
-                  : '蓝：今日待学新卡 · 红：当日巩固/重学 · 绿：到期长期复习'
-              }
-            >
-              <span className="inline-flex items-center gap-1 text-primary font-semibold">
-                <span className="h-2 w-2 rounded-full bg-primary" />
-                {dualTrack.counts.newReady}
-              </span>
-              <span className="text-border">·</span>
-              <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
-                <span className="h-2 w-2 rounded-full bg-sem-core" />
-                {dualTrack.counts.learningActive}
-              </span>
-              <span className="text-border">·</span>
-              <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
-                <span className="h-2 w-2 rounded-full bg-sem-ok" />
-                {dualTrack.counts.reviewReady}
-              </span>
-            </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="fsrs-undo-btn"
+            disabled={undoStack.length === 0}
+            onClick={() => void handleUndo()}
+            title={isEn ? 'Undo last rating (Ctrl+Z)' : '撤销上次评分（Ctrl+Z）'}
+          >
+            <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>{isEn ? 'Undo' : '撤销'}</span>
+            {undoStack.length > 0 && (
+              <span className="font-mono text-[10px] opacity-75">({undoStack.length})</span>
+            )}
+          </Button>
 
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="fsrs-undo-btn"
-              disabled={undoStack.length === 0}
-              onClick={() => void handleUndo()}
-              title={isEn ? 'Undo last rating (Ctrl+Z)' : '撤销上次评分（Ctrl+Z）'}
-            >
-              <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>{isEn ? 'Undo' : '撤销'}</span>
-              {undoStack.length > 0 && (
-                <span className="font-mono text-[10px] opacity-75">({undoStack.length})</span>
-              )}
-            </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant={settingsOpen ? 'soft' : 'outline'}
+            data-testid="fsrs-deck-settings-btn"
+            onClick={() => setSettingsOpen((v) => !v)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {isEn ? 'Deck Options' : '牌组设置'}
+          </Button>
 
-            <Button
-              type="button"
-              size="xs"
-              variant={settingsOpen ? 'soft' : 'outline'}
-              data-testid="fsrs-deck-settings-btn"
-              onClick={() => setSettingsOpen((v) => !v)}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isEn ? 'Deck Options' : '牌组设置'}
-            </Button>
-
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="fsrs-new-custom-card-btn"
-              onClick={() => {
-                setEditingCustomId(null);
-                setCustomTitle('');
-                setCustomFront('');
-                setCustomBack('');
-                setCustomFormOpen((v) => !v);
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isEn ? 'New Card' : '新建闪卡'}
-            </Button>
-          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="fsrs-new-custom-card-btn"
+            onClick={() => {
+              setEditingCustomId(null);
+              setCustomTitle('');
+              setCustomFront('');
+              setCustomBack('');
+              setCustomFormOpen((v) => !v);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {isEn ? 'New Card' : '新建闪卡'}
+          </Button>
         </div>
       </div>
 
-      {/* Collapsible Deck Settings Drawer (Retention / Daily New Cap / Learn Ahead / Sibling Bury) */}
+      {/* Collapsible Deck Settings Drawer (Study Rhythm Presets + Retention / Daily New Cap / Learn Ahead / Sibling Bury) */}
       {settingsOpen && (
         <section
           data-testid="fsrs-deck-settings-panel"
-          className="rounded-xl border border-border-strong bg-surface p-4 space-y-3 shadow-xs"
+          className="rounded-xl border border-border-strong bg-surface p-4 space-y-3.5 shadow-xs"
         >
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <SlidersHorizontal className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-              {isEn ? 'Dual-Track Review & Deck Limit Settings' : '智能复习双轨计时与牌组限流设置'}
+              {isEn ? 'Deck Options & Study Rhythm' : '牌组设置与复习节奏预设'}
             </span>
             <button
               type="button"
@@ -924,344 +1172,10 @@ export function FlashcardSession() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-            <label className="space-y-1">
-              <span className="flex items-center justify-between text-[11px] font-medium text-foreground">
-                <span>{isEn ? 'Target Retention' : '目标记忆留存率'}</span>
-                <span className="font-mono text-primary">
-                  {Math.round(deckSettings.requestRetention * 100)}%
-                </span>
-              </span>
-              <input
-                type="range"
-                min={80}
-                max={95}
-                step={1}
-                value={Math.round(deckSettings.requestRetention * 100)}
-                onChange={(e) =>
-                  updateDeckSettingsPatch({ requestRetention: Number(e.target.value) / 100 })
-                }
-                className="w-full accent-primary cursor-pointer"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span className="block text-[11px] font-medium text-foreground">
-                {isEn
-                  ? `Daily New Limit (studied today: ${newStudiedToday})`
-                  : `每日新卡上限（今日已学 ${newStudiedToday}）`}
-              </span>
-              <input
-                type="number"
-                min={0}
-                max={200}
-                value={deckSettings.dailyNewLimit}
-                onChange={(e) =>
-                  updateDeckSettingsPatch({ dailyNewLimit: Number(e.target.value) || 0 })
-                }
-                className="h-8 w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 font-mono text-xs text-foreground"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span className="block text-[11px] font-medium text-foreground">
-                {isEn ? 'Learn Ahead Buffer (min)' : 'Learn Ahead 提前缓冲（分钟）'}
-              </span>
-              <input
-                type="number"
-                min={0}
-                max={60}
-                value={deckSettings.learnAheadMinutes}
-                onChange={(e) =>
-                  updateDeckSettingsPatch({ learnAheadMinutes: Number(e.target.value) || 0 })
-                }
-                className="h-8 w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 font-mono text-xs text-foreground"
-              />
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-2.5">
-            <div className="flex items-center gap-2 text-xs">
-              <LinearSwitch
-                size="sm"
-                checked={deckSettings.buryRelatedClozeSiblings}
-                onCheckedChange={(checked) =>
-                  updateDeckSettingsPatch({ buryRelatedClozeSiblings: checked })
-                }
-                aria-label={isEn ? 'Bury sibling cloze cards' : '同源挖空兄弟卡次日搁置'}
-              />
-              <span className="text-[11.5px] text-foreground">
-                {isEn
-                  ? 'Auto-bury sibling cloze cards from the same concept until tomorrow (anti-spoiler)'
-                  : '开启「同源挖空兄弟卡自动搁置至明日」（防同日互透剧透）'}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {showAcademicExamChrome && (
-                <label className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-subtle/50 px-2 text-[11px] text-muted-foreground">
-                  <Calendar className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
-                  <span>
-                    {daysUntilExam !== null && daysUntilExam >= 0
-                      ? isEn
-                        ? `${daysUntilExam}d left`
-                        : `距考 ${daysUntilExam} 天`
-                      : isEn
-                        ? 'Exam date'
-                        : '考试日'}
-                  </span>
-                  <input
-                    type="date"
-                    data-testid="fsrs-exam-date-input"
-                    value={examDate}
-                    onChange={(e) => {
-                      setExamDate(e.target.value);
-                      saveCourseExamDate(activeCourse.meta.id, e.target.value);
-                    }}
-                    className="bg-transparent text-[11px] text-foreground focus:outline-none cursor-pointer"
-                  />
-                </label>
-              )}
-              <FilterCheckbox
-                data-testid="fsrs-pull-boosted-toggle"
-                checked={pullBoosted}
-                onChange={(checked) => {
-                  setPullBoosted(checked);
-                  setFlipped(false);
-                }}
-                size="xs"
-                tone="primary"
-                icon={<Zap className="h-3 w-3 text-sem-warn" strokeWidth={1.75} />}
-                label={isEn ? 'Pull boosted (72h)' : '提前拉取高优卡 (72h)'}
-                count={boostedUpcomingCount > 0 ? boostedUpcomingCount : undefined}
-              />
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Custom High-Frequency Filtered Cram Deck Panel */}
-      {scope === 'cram' && (
-        <section
-          data-testid="fsrs-filtered-cram-panel"
-          className="rounded-xl border border-primary/35 bg-primary-soft/20 p-4 space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Filter className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-              <span>
-                {isEn
-                  ? `Custom High-Frequency Filtered Deck (${cramMatchedCards.length} matched)`
-                  : `自定义高频薄弱过滤牌组（已命中 ${cramMatchedCards.length} 张）`}
-              </span>
-            </div>
-
-            {/* Anki-style Reschedule Toggle */}
-            <label
-              data-testid="fsrs-cram-reschedule-toggle"
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] cursor-pointer"
-            >
-              <LinearSwitch
-                size="sm"
-                checked={cramCriteria.rescheduleLongTerm}
-                onCheckedChange={(checked) =>
-                  setCramCriteria((prev) => ({ ...prev, rescheduleLongTerm: checked }))
-                }
-                aria-label={isEn ? 'Reschedule long-term memory curve' : '本次加练更新长期记忆曲线'}
-              />
-              <span className="font-medium text-foreground">
-                {isEn ? 'Update long-term memory curve' : '本次加练更新长期记忆曲线'}
-              </span>
-              {!cramCriteria.rescheduleLongTerm && (
-                <Badge variant="ok">{isEn ? 'Curve Protected' : '安全保护中'}</Badge>
-              )}
-            </label>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5 text-xs">
-            <FilterCheckbox
-              size="xs"
-              checked={Boolean(cramCriteria.minLapses && cramCriteria.minLapses >= 2)}
-              onChange={(checked) => {
-                setLocalCramQueueIds(null);
-                setCramCriteria((p) => ({ ...p, minLapses: checked ? 2 : undefined }));
-              }}
-              label={isEn ? 'High Lapses (≥2)' : '高遗忘次数 (≥2)'}
-            />
-            <FilterCheckbox
-              size="xs"
-              checked={Boolean(cramCriteria.maxRetrievability)}
-              onChange={(checked) => {
-                setLocalCramQueueIds(null);
-                setCramCriteria((p) => ({ ...p, maxRetrievability: checked ? 0.8 : undefined }));
-              }}
-              label={isEn ? 'Retention < 80%' : '记忆保留率 < 80%'}
-            />
-            <FilterCheckbox
-              size="xs"
-              checked={Boolean(cramCriteria.weakMasteryOnly)}
-              onChange={(checked) => {
-                setLocalCramQueueIds(null);
-                setCramCriteria((p) => ({ ...p, weakMasteryOnly: checked }));
-              }}
-              label={isEn ? 'Mastery Lv.1–2' : '关联知识点 1–2 分'}
-            />
-            <FilterCheckbox
-              size="xs"
-              checked={Boolean(cramCriteria.wrongItemsOnly)}
-              onChange={(checked) => {
-                setLocalCramQueueIds(null);
-                setCramCriteria((p) => ({ ...p, wrongItemsOnly: checked }));
-              }}
-              label={isEn ? 'Wrong Items Linked' : '错题关联'}
-            />
-            <FilterCheckbox
-              size="xs"
-              checked={Boolean(cramCriteria.starredOnly)}
-              onChange={(checked) => {
-                setLocalCramQueueIds(null);
-                setCramCriteria((p) => ({ ...p, starredOnly: checked }));
-              }}
-              label={isEn ? 'Starred Only' : '收藏星标'}
-            />
-            <FilterCheckbox
-              size="xs"
-              checked={Boolean(cramCriteria.dueWithinDays)}
-              onChange={(checked) => {
-                setLocalCramQueueIds(null);
-                setCramCriteria((p) => ({ ...p, dueWithinDays: checked ? 3 : undefined }));
-              }}
-              label={isEn ? 'Due Within 3 Days' : '未来 3 天到期'}
-            />
-            {FLAG_COLORS.map((color) => {
-              const active = Boolean(cramCriteria.flagColors?.includes(color));
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  onClick={() => {
-                    setLocalCramQueueIds(null);
-                    setCramCriteria((prev) => {
-                      const list = prev.flagColors ?? [];
-                      const next = list.includes(color)
-                        ? list.filter((c) => c !== color)
-                        : [...list, color];
-                      return { ...prev, flagColors: next.length > 0 ? next : undefined };
-                    });
-                  }}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                    active
-                      ? 'border-primary bg-surface font-medium text-foreground shadow-xs'
-                      : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Flag className={cn('h-3 w-3', FLAG_META[color].textClass)} strokeWidth={1.75} />
-                  <span>{isEn ? FLAG_META[color].enLabel : FLAG_META[color].label}</span>
-                </button>
-              );
-            })}
-            {availableDeckTags.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 basis-full pt-1 border-t border-border/60">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                  <Tag className="h-3 w-3" strokeWidth={1.75} />
-                  {isEn ? 'Deck Tags:' : '自定义分组：'}
-                </span>
-                {availableDeckTags.map(({ tag, count }) => {
-                  const active = cramCriteria.deckTag === tag;
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      data-testid={`fsrs-cram-tag-${tag}`}
-                      onClick={() => {
-                        setLocalCramQueueIds(null);
-                        setCramCriteria((prev) => ({
-                          ...prev,
-                          deckTag: prev.deckTag === tag ? undefined : tag,
-                        }));
-                      }}
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                        active
-                          ? 'border-primary bg-primary-soft text-primary font-medium'
-                          : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      <span>{tag}</span>
-                      <span className="opacity-75">({count})</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {localCramQueueIds !== null && (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => setLocalCramQueueIds(null)}
-              >
-                {isEn ? 'Reset Cram Queue' : '重装过滤队列'}
-              </Button>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Scoped Collection / Remediation Banner OR Unit Multi-Selector */}
-      {scopedConceptSet ? (
-        <section
-          data-testid="flashcard-scope-banner"
-          className="rounded-xl border border-primary/35 bg-primary-soft/35 p-4 space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-primary">
-              <Bookmark className="h-4 w-4 shrink-0 fill-current" strokeWidth={1.75} />
-              <span>
-                {isEn ? (
-                  <>
-                    Focused deck mode: <strong>{scopedLabel || 'Custom Concept Set'}</strong> (
-                    <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
-                    concepts ·{' '}
-                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> cards)
-                  </>
-                ) : (
-                  <>
-                    当前处于专项记忆卡模式：<strong>{scopedLabel || '自定义知识点集合'}</strong>
-                    （涉及 <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
-                    个知识点 ·{' '}
-                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> 张卡）
-                  </>
-                )}
-              </span>
-            </div>
-            <Button
-              size="xs"
-              variant="outline"
-              data-testid="flashcard-restore-full-btn"
-              onClick={() => {
-                setFlipped(false);
-                navigate({ view: 'flashcards' });
-              }}
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isCourseKb
-                ? isEn
-                  ? 'Restore Full Course'
-                  : '恢复全课复习'
-                : isEn
-                  ? 'Restore All Sections'
-                  : '恢复全部单元'}
-            </Button>
-          </div>
-        </section>
-      ) : (
-        <>
-          {/* 4 Scenario Review Rhythm Presets (clearly states reversible & non-destructive to long-term curve) */}
+          {/* 4 Scenario Study Rhythm Presets (cleanly tucked inside Deck Options) */}
           <div
             data-testid="fsrs-rhythm-presets"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3 text-xs"
           >
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-medium text-muted-foreground mr-1">
@@ -1337,98 +1251,656 @@ export function FlashcardSession() {
             </span>
           </div>
 
-          {/* Single Unified Filter Entry (SearchableMultiSelect Unit Picker + Card Type) */}
-          <section
-            data-testid="flashcard-unified-filter-bar"
-            className="rounded-xl border border-border bg-surface px-4 py-3 space-y-2.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Filter className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                  {isEn ? 'Filter Scope' : '统一筛选'}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+            <label className="space-y-1">
+              <span className="flex items-center justify-between text-[11px] font-medium text-foreground">
+                <span>{isEn ? 'Target Retention' : '目标记忆留存率'}</span>
+                <span className="font-mono text-primary">
+                  {Math.round(deckSettings.requestRetention * 100)}%
                 </span>
+              </span>
+              <input
+                type="range"
+                min={80}
+                max={95}
+                step={1}
+                value={Math.round(deckSettings.requestRetention * 100)}
+                onChange={(e) =>
+                  updateDeckSettingsPatch({ requestRetention: Number(e.target.value) / 100 })
+                }
+                className="w-full accent-primary cursor-pointer"
+              />
+            </label>
 
-                <SearchableMultiSelect
-                  testId="flashcard-unit-multiselect"
-                  options={moduleStats.map(
-                    (mod): MultiSelectOption => ({
-                      id: mod.id,
-                      label: `${mod.week ? `W${mod.week}` : `U${mod.order}`} ${pickText(mod.title)}`,
-                      sublabel: isEn
-                        ? `${mod.dueCards} due / ${mod.totalCards} cards`
-                        : `到期 ${mod.dueCards} / 共 ${mod.totalCards} 张`,
-                      count: mod.totalCards,
-                    }),
-                  )}
-                  selectedIds={selectedModuleIds}
-                  onChange={(nextIds) => {
-                    setSelectedModuleIds(nextIds);
-                    setLocalCramQueueIds(null);
-                    setFlipped(false);
-                  }}
-                  allLabel={
-                    isEn
-                      ? `All Units (${activeCourse.modules.length})`
-                      : `全部单元（${activeCourse.modules.length}）`
-                  }
-                  quickPresetLabel={isEn ? 'Weak units' : '薄弱单元'}
-                  quickPresetIds={
-                    hasWeakModules
-                      ? moduleStats.filter((m) => m.weakConceptCount > 0).map((m) => m.id)
-                      : undefined
-                  }
-                />
+            <label className="space-y-1">
+              <span className="block text-[11px] font-medium text-foreground">
+                {isEn
+                  ? `Daily New Limit (studied today: ${newStudiedToday})`
+                  : `每日新卡上限（今日已学 ${newStudiedToday}）`}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={200}
+                value={deckSettings.dailyNewLimit}
+                onChange={(e) =>
+                  updateDeckSettingsPatch({ dailyNewLimit: Number(e.target.value) || 0 })
+                }
+                className="h-8 w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 font-mono text-xs text-foreground"
+              />
+            </label>
 
-                <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-subtle/70 p-0.5 text-xs">
+            <label className="space-y-1">
+              <span className="block text-[11px] font-medium text-foreground">
+                {isEn ? 'Learn Ahead Buffer (min)' : '提前复习缓冲（分钟）'}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={60}
+                value={deckSettings.learnAheadMinutes}
+                onChange={(e) =>
+                  updateDeckSettingsPatch({ learnAheadMinutes: Number(e.target.value) || 0 })
+                }
+                className="h-8 w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 font-mono text-xs text-foreground"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-2.5">
+            <div className="flex items-center gap-2 text-xs">
+              <LinearSwitch
+                size="sm"
+                checked={deckSettings.buryRelatedClozeSiblings}
+                onCheckedChange={(checked) =>
+                  updateDeckSettingsPatch({ buryRelatedClozeSiblings: checked })
+                }
+                aria-label={isEn ? 'Bury sibling cloze cards' : '同源挖空兄弟卡次日搁置'}
+              />
+              <span className="text-[11.5px] text-foreground">
+                {isEn
+                  ? 'Auto-bury sibling cloze cards from the same concept until tomorrow (anti-spoiler)'
+                  : '开启「同源挖空兄弟卡自动搁置至明日」（防同日互透剧透）'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {showAcademicExamChrome && (
+                <label className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-subtle/50 px-2 text-[11px] text-muted-foreground">
+                  <Calendar className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
+                  <span>
+                    {daysUntilExam !== null && daysUntilExam >= 0
+                      ? isEn
+                        ? `${daysUntilExam}d left`
+                        : `距考 ${daysUntilExam} 天`
+                      : isEn
+                        ? 'Exam date'
+                        : '考试日'}
+                  </span>
+                  <input
+                    type="date"
+                    data-testid="fsrs-exam-date-input"
+                    value={examDate}
+                    onChange={(e) => {
+                      setExamDate(e.target.value);
+                      saveCourseExamDate(activeCourse.meta.id, e.target.value);
+                    }}
+                    className="bg-transparent text-[11px] text-foreground focus:outline-none cursor-pointer"
+                  />
+                </label>
+              )}
+              <FilterCheckbox
+                data-testid="fsrs-pull-boosted-toggle"
+                checked={pullBoosted}
+                onChange={(checked) => {
+                  setPullBoosted(checked);
+                  setFlipped(false);
+                }}
+                size="xs"
+                tone="primary"
+                icon={<Zap className="h-3 w-3 text-sem-warn" strokeWidth={1.75} />}
+                label={isEn ? 'Pull boosted (72h)' : '提前拉取高优卡 (72h)'}
+                count={boostedUpcomingCount > 0 ? boostedUpcomingCount : undefined}
+              />
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Scoped Collection / Remediation Banner (preserved cleanly when navigated from Collections / ConceptFilterBar) */}
+      {scopedConceptSet && (
+        <section
+          data-testid="flashcard-scope-banner"
+          className="rounded-xl border border-primary/35 bg-primary-soft/35 px-4 py-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-primary">
+              <Bookmark className="h-4 w-4 shrink-0 fill-current" strokeWidth={1.75} />
+              <span>
+                {isEn ? (
+                  <>
+                    Focused deck mode: <strong>{scopedLabel || 'Custom Concept Set'}</strong> (
+                    <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
+                    concepts ·{' '}
+                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> cards)
+                  </>
+                ) : (
+                  <>
+                    当前处于专项记忆卡模式：<strong>{scopedLabel || '自定义知识点集合'}</strong>
+                    （涉及 <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
+                    个知识点 ·{' '}
+                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> 张卡）
+                  </>
+                )}
+              </span>
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="flashcard-restore-full-btn"
+              onClick={() => {
+                setFlipped(false);
+                navigate({ view: 'flashcards' });
+              }}
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {isCourseKb
+                ? isEn
+                  ? 'Restore Full Course'
+                  : '恢复全课复习'
+                : isEn
+                  ? 'Restore All Sections'
+                  : '恢复全部单元'}
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {/* True Single-Entry Unified Filter Row + One Expandable Filter Panel (C3 parity with CollectionsView/ConceptFilterBar) */}
+      <div className="space-y-2.5">
+        <div
+          data-testid="flashcard-unified-filter-row"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="inline-flex h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5">
+              <button
+                type="button"
+                data-testid="flashcard-unified-filter-toggle"
+                aria-expanded={filterPanelOpen}
+                onClick={() => setFilterPanelOpen((v) => !v)}
+                className={cn(
+                  'inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
+                  filterPanelOpen
+                    ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
+                    : activeFilterCount > 0
+                      ? 'bg-surface font-medium text-foreground shadow-xs'
+                      : 'text-foreground/85 hover:bg-surface hover:text-foreground',
+                )}
+              >
+                <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>{isEn ? 'Filter' : '筛选'}</span>
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-foreground px-1.5 font-mono text-[10px] font-semibold text-background tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+                {filterPanelOpen ? (
+                  <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                )}
+              </button>
+            </div>
+
+            <span
+              data-testid="flashcard-active-summary"
+              className="text-[11.5px] text-muted-foreground tabular-nums whitespace-nowrap"
+            >
+              {isEn
+                ? `Scope: ${getScopeModeLabel(scope)} · ${queue.length} queued / ${unitScopedCards.length} matched`
+                : `范围：${getScopeModeLabel(scope)} · ${queue.length} 张待练 / ${unitScopedCards.length} 张命中`}
+            </span>
+
+            {activeFilterChips.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeFilterChips.map((chip) => (
+                  <span
+                    key={chip.id}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                      chip.toneClass ?? 'border-border bg-surface-subtle text-foreground',
+                    )}
+                  >
+                    <span>{chip.label}</span>
+                    <button
+                      type="button"
+                      onClick={chip.onRemove}
+                      aria-label={isEn ? `Remove ${chip.label}` : `移除 ${chip.label}`}
+                      className="inline-flex h-3.5 w-3.5 items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer"
+                    >
+                      <X className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {activeFilterCount > 0 && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="flashcard-filter-reset-all"
+              onClick={resetAllFilters}
+              className="h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-sem-core"
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+              {isEn ? 'Reset all' : '全部重置'}
+            </Button>
+          )}
+        </div>
+
+        {/* Single Expandable Unified Filter Panel */}
+        {filterPanelOpen && (
+          <section
+            data-testid="flashcard-unified-filter-panel"
+            aria-label={isEn ? 'Unified flashcard filter panel' : '闪卡统一筛选面板'}
+            className="rounded-xl border border-border-strong/75 bg-surface p-3.5 shadow-sm space-y-2.5 text-xs"
+          >
+            {/* 1. Review Queue Mode (+ inline curve-protection toggle when cram selected) */}
+            <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5">
+              <legend className="sr-only">
+                {isEn ? 'Review Queue Mode' : '复习队列模式'}
+              </legend>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  {isEn ? 'Review Queue Mode' : '复习队列模式'}
+                </span>
+                {scope === 'cram' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      data-testid="fsrs-cram-reschedule-toggle"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] cursor-pointer"
+                    >
+                      <LinearSwitch
+                        size="xs"
+                        checked={cramCriteria.rescheduleLongTerm}
+                        onCheckedChange={(checked) =>
+                          setCramCriteria((prev) => ({ ...prev, rescheduleLongTerm: checked }))
+                        }
+                        aria-label={
+                          isEn ? 'Update long-term memory curve' : '本次加练更新长期记忆曲线'
+                        }
+                      />
+                      <span className="font-medium text-foreground">
+                        {isEn ? 'Update long-term memory curve' : '本次加练更新长期记忆曲线'}
+                      </span>
+                      {!cramCriteria.rescheduleLongTerm && (
+                        <Badge variant="ok">{isEn ? 'Protected' : '安全保护中'}</Badge>
+                      )}
+                    </label>
+                    {localCramQueueIds !== null && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => setLocalCramQueueIds(null)}
+                      >
+                        {isEn ? 'Reset Cram Queue' : '重装过滤队列'}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    [
+                      'due',
+                      isEn
+                        ? `Due Today (${dualTrack.queue.length})`
+                        : `今日到期 (${dualTrack.queue.length})`,
+                    ],
+                    [
+                      'all',
+                      isEn
+                        ? `All Cards (${unitScopedCards.length})`
+                        : `全部卡片 (${unitScopedCards.length})`,
+                    ],
+                    ...(showAcademicExamChrome
+                      ? ([
+                          [
+                            'sprint',
+                            isEn ? 'Exam Sprint (≤30)' : '考前冲刺 (≤30)',
+                          ],
+                        ] as const)
+                      : []),
+                    [
+                      'cram',
+                      isEn
+                        ? `High-Frequency Focus (${cramMatchedCards.length})`
+                        : `高频薄弱加练 (${cramMatchedCards.length})`,
+                    ],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    data-testid={`fsrs-scope-${k}`}
+                    data-active={scope === k ? 'true' : 'false'}
+                    onClick={() => {
+                      setScope(k);
+                      setLocalCramQueueIds(null);
+                      setFlipped(false);
+                    }}
+                    className={cn(
+                      'rounded-md border px-2.5 py-1 text-[11px] transition-colors cursor-pointer tabular-nums',
+                      scope === k
+                        ? 'border-primary bg-primary-soft/65 font-semibold text-primary'
+                        : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {/* 2. Units */}
+              <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 min-w-0">
+                <legend className="sr-only">{isEn ? 'Units' : '课程单元'}</legend>
+                <div className="mb-2 text-[11px] font-semibold text-muted-foreground">
+                  {isEn ? 'Units' : '课程单元'}
+                </div>
+                {scopedConceptSet ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {isEn
+                      ? 'Unit selector locked while viewing a focused concept set.'
+                      : '专项知识点集合模式下已锁定范围，点击上方可恢复全课。'}
+                  </p>
+                ) : (
+                  <SearchableMultiSelect
+                    testId="flashcard-unit-multiselect"
+                    options={moduleStats.map(
+                      (mod): MultiSelectOption => ({
+                        id: mod.id,
+                        label: `${mod.week ? `W${mod.week}` : `U${mod.order}`} ${pickText(mod.title)}`,
+                        sublabel: isEn
+                          ? `${mod.dueCards} due / ${mod.totalCards} cards`
+                          : `到期 ${mod.dueCards} / 共 ${mod.totalCards} 张`,
+                        count: mod.totalCards,
+                      }),
+                    )}
+                    selectedIds={selectedModuleIds}
+                    onChange={(nextIds) => {
+                      setSelectedModuleIds(nextIds);
+                      setLocalCramQueueIds(null);
+                      setFlipped(false);
+                    }}
+                    allLabel={
+                      isEn
+                        ? `All Units (${activeCourse.modules.length})`
+                        : `全部单元（${activeCourse.modules.length}）`
+                    }
+                    quickPresetLabel={isEn ? 'Weak units' : '薄弱单元'}
+                    quickPresetIds={
+                      hasWeakModules
+                        ? moduleStats.filter((m) => m.weakConceptCount > 0).map((m) => m.id)
+                        : undefined
+                    }
+                  />
+                )}
+              </fieldset>
+
+              {/* 3. Card Type */}
+              <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 min-w-0">
+                <legend className="sr-only">{isEn ? 'Card Type' : '卡片类型'}</legend>
+                <div className="mb-2 text-[11px] font-semibold text-muted-foreground">
+                  {isEn ? 'Card Type' : '卡片类型'}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
                   {cardTypeOptions.map((k) => (
                     <button
                       key={k}
                       type="button"
+                      data-testid={`flashcard-type-${k}`}
                       onClick={() => {
                         setCardTypeFilter(k);
                         setLocalCramQueueIds(null);
                         setFlipped(false);
                       }}
                       className={cn(
-                        'rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer',
+                        'rounded-md border px-2.5 py-1 text-[11px] transition-colors cursor-pointer',
                         cardTypeFilter === k
-                          ? 'bg-surface font-semibold text-primary shadow-2xs'
-                          : 'text-muted-foreground hover:text-foreground',
+                          ? 'border-primary bg-primary-soft/65 font-semibold text-primary'
+                          : 'border-border bg-surface text-muted-foreground hover:text-foreground',
                       )}
                     >
                       {getCardTypeFilterLabel(k, locale, t)}
                     </button>
                   ))}
                 </div>
-              </div>
+              </fieldset>
+            </div>
 
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
-                <span>
-                  {isEn
-                    ? `${unitScopedCards.length} cards in scope`
-                    : `当前范围 ${unitScopedCards.length} 张卡`}
+            {/* 4. Quantified Importance (S–D) + Hide Low Importance quick toggle */}
+            <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5">
+              <legend className="sr-only">
+                {isEn ? 'Quantified Importance (S–D)' : '量化重要度 (S–D)'}
+              </legend>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  {isEn ? 'Quantified Importance (S–D)' : '量化重要度 (S–D)'}
                 </span>
-                {(selectedModuleIds.length > 0 || cardTypeFilter !== 'all') && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
                   <button
                     type="button"
-                    data-testid="flashcard-filter-reset-all"
-                    onClick={() => {
-                      setSelectedModuleIds([]);
-                      setCardTypeFilter('all');
-                      setLocalCramQueueIds(null);
-                      setFlipped(false);
-                    }}
-                    className="font-medium text-primary hover:underline cursor-pointer"
+                    data-testid="flashcard-hide-low-importance-btn"
+                    onClick={() => applyQuickImportanceTiers(HIDE_LOW_IMPORTANCE_TIERS)}
+                    className={cn(
+                      'cursor-pointer transition-colors hover:text-foreground',
+                      isHideLowImportanceActive
+                        ? 'font-semibold text-primary underline underline-offset-2'
+                        : 'text-muted-foreground',
+                    )}
                   >
-                    {isEn ? 'Reset all' : '全部重置'}
+                    {isEn ? 'Hide Low Importance (S–B)' : '隐藏低重要度 (仅看 S·A·B)'}
                   </button>
-                )}
+                  <span aria-hidden="true" className="text-border-strong">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="flashcard-core-focus-btn"
+                    onClick={() => applyQuickImportanceTiers(CORE_FOCUS_IMPORTANCE_TIERS)}
+                    className={cn(
+                      'cursor-pointer transition-colors hover:text-foreground',
+                      isCoreFocusImportanceActive
+                        ? 'font-semibold text-sem-core underline underline-offset-2'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    {isEn ? 'Must-Know Only (S–A)' : '仅看必考重点 (S·A)'}
+                  </button>
+                </div>
               </div>
-            </div>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                {IMPORTANCE_TIERS.map((tier) => {
+                  const meta = IMPORTANCE_TIER_META[tier];
+                  return (
+                    <FilterCheckbox
+                      key={tier}
+                      size="xs"
+                      data-testid={`flashcard-importance-${tier}`}
+                      checked={selectedImportanceTiers.includes(tier)}
+                      onChange={() => toggleImportanceTier(tier)}
+                      title={`${isEn ? meta.labelEn : meta.labelZh} (${meta.rangeLabel})`}
+                      icon={
+                        <span
+                          aria-hidden="true"
+                          className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)}
+                        />
+                      }
+                      label={`${tier} (${meta.rangeLabel})`}
+                      count={importanceFacetCounts[tier]}
+                    />
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 5. Memory & Study Signals + Flags + Custom Deck Tags */}
+            <fieldset className="rounded-lg border border-border/70 bg-surface-subtle/30 px-3 py-2.5 space-y-2">
+              <legend className="sr-only">
+                {isEn ? 'Memory & Study Signals' : '记忆与学习信号'}
+              </legend>
+              <div className="text-[11px] font-semibold text-muted-foreground">
+                {isEn ? 'Memory & Study Signals' : '记忆与学习信号'}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                <FilterCheckbox
+                  size="xs"
+                  data-testid="flashcard-signal-lapses"
+                  checked={Boolean(cramCriteria.minLapses && cramCriteria.minLapses >= 2)}
+                  onChange={(checked) => {
+                    setLocalCramQueueIds(null);
+                    setCramCriteria((p) => ({ ...p, minLapses: checked ? 2 : undefined }));
+                  }}
+                  label={isEn ? 'High Lapses (≥2)' : '高遗忘次数 (≥2)'}
+                />
+                <FilterCheckbox
+                  size="xs"
+                  data-testid="flashcard-signal-retention"
+                  checked={Boolean(cramCriteria.maxRetrievability)}
+                  onChange={(checked) => {
+                    setLocalCramQueueIds(null);
+                    setCramCriteria((p) => ({
+                      ...p,
+                      maxRetrievability: checked ? 0.8 : undefined,
+                    }));
+                  }}
+                  label={isEn ? 'Retention < 80%' : '记忆保留率 < 80%'}
+                />
+                <FilterCheckbox
+                  size="xs"
+                  data-testid="flashcard-signal-weak"
+                  checked={Boolean(cramCriteria.weakMasteryOnly)}
+                  onChange={(checked) => {
+                    setLocalCramQueueIds(null);
+                    setCramCriteria((p) => ({ ...p, weakMasteryOnly: checked }));
+                  }}
+                  label={isEn ? 'Linked Concept Lv.1–2' : '关联知识点 1–2 分'}
+                />
+                <FilterCheckbox
+                  size="xs"
+                  data-testid="flashcard-signal-wrong"
+                  checked={Boolean(cramCriteria.wrongItemsOnly)}
+                  onChange={(checked) => {
+                    setLocalCramQueueIds(null);
+                    setCramCriteria((p) => ({ ...p, wrongItemsOnly: checked }));
+                  }}
+                  label={isEn ? 'Wrong Items Linked' : '错题关联'}
+                />
+                <FilterCheckbox
+                  size="xs"
+                  data-testid="flashcard-signal-starred"
+                  checked={Boolean(cramCriteria.starredOnly)}
+                  onChange={(checked) => {
+                    setLocalCramQueueIds(null);
+                    setCramCriteria((p) => ({ ...p, starredOnly: checked }));
+                  }}
+                  label={isEn ? 'Starred Only' : '收藏星标'}
+                />
+                <FilterCheckbox
+                  size="xs"
+                  data-testid="flashcard-signal-due3d"
+                  checked={Boolean(cramCriteria.dueWithinDays)}
+                  onChange={(checked) => {
+                    setLocalCramQueueIds(null);
+                    setCramCriteria((p) => ({ ...p, dueWithinDays: checked ? 3 : undefined }));
+                  }}
+                  label={isEn ? 'Due Within 3 Days' : '未来 3 天到期'}
+                />
+              </div>
+
+              {/* 5-Color Flags */}
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+                <span className="text-[11px] font-medium text-muted-foreground mr-1">
+                  {isEn ? 'Flags:' : '旗标：'}
+                </span>
+                {FLAG_COLORS.map((color) => {
+                  const active = Boolean(cramCriteria.flagColors?.includes(color));
+                  return (
+                    <button
+                      key={color}
+                      type="button"
+                      data-testid={`flashcard-signal-flag-${color}`}
+                      onClick={() => {
+                        setLocalCramQueueIds(null);
+                        setCramCriteria((prev) => {
+                          const list = prev.flagColors ?? [];
+                          const next = list.includes(color)
+                            ? list.filter((c) => c !== color)
+                            : [...list, color];
+                          return { ...prev, flagColors: next.length > 0 ? next : undefined };
+                        });
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                        active
+                          ? 'border-primary bg-surface font-medium text-foreground shadow-xs'
+                          : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <Flag className={cn('h-3 w-3', FLAG_META[color].textClass)} strokeWidth={1.75} />
+                      <span>{isEn ? FLAG_META[color].enLabel : FLAG_META[color].label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Deck Tags */}
+              {availableDeckTags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                    <Tag className="h-3 w-3" strokeWidth={1.75} />
+                    {isEn ? 'Deck Tags:' : '自定义分组：'}
+                  </span>
+                  {availableDeckTags.map(({ tag, count }) => {
+                    const active = cramCriteria.deckTag === tag;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        data-testid={`fsrs-cram-tag-${tag}`}
+                        onClick={() => {
+                          setLocalCramQueueIds(null);
+                          setCramCriteria((prev) => ({
+                            ...prev,
+                            deckTag: prev.deckTag === tag ? undefined : tag,
+                          }));
+                        }}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
+                          active
+                            ? 'border-primary bg-primary-soft text-primary font-medium'
+                            : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        <span>{tag}</span>
+                        <span className="opacity-75">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </fieldset>
           </section>
-        </>
-      )}
+        )}
+      </div>
 
       {/* Suspended & Buried-Today Recovery Strip (All card types supported) */}
       {(suspendedCards.length > 0 || buriedTodayCards.length > 0) && (
@@ -1617,6 +2089,27 @@ export function FlashcardSession() {
                 </Button>
               </div>
             </>
+          ) : unitScopedCards.length === 0 && activeFilterCount > 0 ? (
+            <>
+              <Filter className="mx-auto h-10 w-10 text-muted-foreground" strokeWidth={1.75} />
+              <h2 className="text-lg font-semibold">
+                {isEn ? 'No cards match current filters' : '当前筛选条件下暂无匹配卡片'}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {isEn
+                  ? 'Try relaxing one of the active filter criteria or reset all filters to return to your review queue.'
+                  : '可以放宽部分筛选条件（如重要度、单元或学习信号），或一键重置恢复默认复习队列。'}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button variant="soft" data-testid="flashcard-empty-reset-btn" onClick={resetAllFilters}>
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {isEn ? 'Reset All Filters' : '重置全部筛选'}
+                </Button>
+                <Button variant="outline" onClick={() => setFilterPanelOpen(true)}>
+                  {isEn ? 'Adjust Filters' : '调整筛选条件'}
+                </Button>
+              </div>
+            </>
           ) : (
             <>
               <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
@@ -1626,25 +2119,25 @@ export function FlashcardSession() {
               <p className="text-sm text-muted-foreground">
                 {scope === 'cram'
                   ? isEn
-                    ? 'You finished this filtered cram pass. Adjust filter tags or reset the cram queue to drill again.'
-                    : '本轮过滤加频复习已完成！你可以调整筛选标签或点击「重装过滤队列」继续强化。'
+                    ? 'You finished this high-frequency pass. Adjust filters or reset the cram queue to drill again.'
+                    : '本轮高频强化已完成！你可以调整筛选条件或点击「重刷本组」继续练习。'
                   : sessionDoneCount > 0
                     ? isEn
                       ? `You completed ${sessionDoneCount} card(s) this session. All due cards in scope are scheduled on your memory curve.`
                       : `本轮已完成 ${sessionDoneCount} 张卡片复习！当前范围到期卡片均已排入长期记忆曲线。`
                     : isEn
-                      ? 'All due cards in the selected units are scheduled. Switch to Filtered Cram or All in Scope to study ahead.'
-                      : '当前选定单元中的到期卡片均已排入后续计划。你可以切换「过滤加频」或「全部」继续练习。'}
+                      ? 'All due cards in the selected scope are scheduled. Switch queue mode in Filter to study ahead.'
+                      : '当前选定范围内的到期卡片均已排入后续计划。可在「筛选」中切换模式继续加练。'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {scope === 'cram' && cramMatchedCards.length > 0 && (
                   <Button variant="soft" onClick={() => setLocalCramQueueIds(null)}>
-                    {isEn ? 'Restart Filtered Cram Pass' : '重刷本组过滤牌组'}
+                    {isEn ? 'Restart High-Frequency Pass' : '重刷本组过滤牌组'}
                   </Button>
                 )}
                 {scope === 'due' && unitScopedCards.length > 0 && (
                   <Button variant="soft" onClick={() => setScope('cram')}>
-                    {isEn ? 'Open Filtered Cram Deck' : '开启自定义高频过滤牌组'}
+                    {isEn ? 'Switch to High-Frequency Focus' : '切换高频薄弱加练'}
                   </Button>
                 )}
                 {scopedConceptSet ? (
@@ -1658,9 +2151,9 @@ export function FlashcardSession() {
                     {isEn ? 'Restore Full Course' : '恢复全课复习'}
                   </Button>
                 ) : (
-                  selectedModuleIds.length > 0 && (
-                    <Button variant="outline" onClick={() => setSelectedModuleIds([])}>
-                      {isEn ? 'Switch to All Units' : '切换到全部单元'}
+                  activeFilterCount > 0 && (
+                    <Button variant="outline" onClick={resetAllFilters}>
+                      {isEn ? 'Reset All Filters' : '重置全部筛选'}
                     </Button>
                   )
                 )}
@@ -2070,8 +2563,14 @@ export function FlashcardSession() {
             </div>
           )}
 
-          {/* Front Prompt (sanitized against imported XSS; mature concept cards collapse recall cues by default) */}
+          {/* Front Prompt (sanitized against imported XSS; concept cards live-render localized non-spoiler cues) */}
           {(() => {
+            const effectiveFrontHtml =
+              currentCard.cardType === 'concept' &&
+              linkedConcept &&
+              !currentCard.id.includes(':custom:')
+                ? buildConceptCardFrontHtml(linkedConcept, locale)
+                : currentCard.frontHtml;
             const parsedStability = (() => {
               try {
                 return Number(deserializeCard(currentCard.cardJson)?.stability ?? 0);
@@ -2082,7 +2581,7 @@ export function FlashcardSession() {
             const isMatureConceptCard =
               currentCard.cardType === 'concept' &&
               (currentCard.reps >= 4 || parsedStability >= 21) &&
-              currentCard.frontHtml.includes('data-sk-recall-cues');
+              effectiveFrontHtml.includes('data-sk-recall-cues');
             const cuesHidden = isMatureConceptCard && !showMatureCues;
             return (
               <div className="p-6 sm:p-8 min-h-[180px] space-y-3">
@@ -2108,7 +2607,7 @@ export function FlashcardSession() {
                   )}
                 </div>
                 <div className={cn(cuesHidden && '[&_[data-sk-recall-cues]]:hidden')}>
-                  <RichHtml html={currentCard.frontHtml} sanitize />
+                  <RichHtml html={effectiveFrontHtml} sanitize />
                 </div>
                 {(currentCard.deckTags?.length ?? 0) > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">

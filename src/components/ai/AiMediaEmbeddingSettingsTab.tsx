@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Database,
@@ -14,6 +14,7 @@ import {
 import {
   DEFAULT_CORS_PROXY_URL,
   DEFAULT_PLANTUML_ENDPOINT,
+  allowsEmptyApiKey,
   getActiveAiProfile,
   loadAiConfig,
   resolveEmbeddingKeyPortal,
@@ -153,6 +154,7 @@ export function AiMediaEmbeddingSettingsTab({
   const [embFeedback, setEmbFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testingSearch, setTestingSearch] = useState(false);
   const [searchFeedback, setSearchFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const autoFetchedEmbFpRef = useRef<string | null>(null);
 
   const refreshStats = () => {
     void getVectorCacheStats(activeCourse.meta.id).then(setVecStats).catch(() => undefined);
@@ -273,6 +275,42 @@ export function AiMediaEmbeddingSettingsTab({
       setFetchingEmbModels(false);
     }
   };
+
+  // Auto-fetch available embedding models ONCE per (profileId, baseUrl) when reuse_chat is enabled & ready
+  useEffect(() => {
+    if (!emb.enabled || emb.mode !== 'reuse_chat' || !reuseEmbCheck.supported) return;
+    if (fetchedEmbModels.length > 0 || fetchingEmbModels) return;
+    const fp = `${activeChatProfile.id}::${activeChatProfile.baseUrl}::${suggestedEmb.baseUrl}`;
+    if (autoFetchedEmbFpRef.current === fp) return;
+
+    const runtimeCfg = buildRuntimeConfigForProbe();
+    const runtimeChat = getActiveAiProfile(runtimeCfg);
+    const hasKey = Boolean(
+      runtimeChat.apiKey?.trim() ||
+        runtimeChat.apiKeys?.some((k) => k.enabled && k.key.trim()),
+    );
+    const probeTarget: AiProfile = {
+      ...runtimeChat,
+      provider: suggestedEmb.provider,
+      baseUrl: suggestedEmb.baseUrl,
+    };
+    if (!suggestedEmb.baseUrl.trim() || (!hasKey && !allowsEmptyApiKey(probeTarget))) {
+      return;
+    }
+
+    autoFetchedEmbFpRef.current = fp;
+    void handleFetchEmbeddingModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    emb.enabled,
+    emb.mode,
+    reuseEmbCheck.supported,
+    activeChatProfile.id,
+    activeChatProfile.baseUrl,
+    suggestedEmb.baseUrl,
+    fetchedEmbModels.length,
+    fetchingEmbModels,
+  ]);
 
   const handleTestWebSearch = async () => {
     setTestingSearch(true);

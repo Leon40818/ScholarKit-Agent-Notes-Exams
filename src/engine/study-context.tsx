@@ -12,6 +12,7 @@ import {
   buildConceptCardFrontHtml,
   mergeSeededConceptCardPreservingProgress,
 } from '@/lib/concept-cues';
+import { getCourseConceptImportanceMap } from '@/lib/concept-importance';
 import {
   BUILT_IN_FILTER_PRESETS,
   DEFAULT_CONCEPT_FILTER,
@@ -3770,12 +3771,21 @@ function StudyProviderInner({
     return map;
   }, [activeCourse.concepts]);
 
+  const courseImportanceMap = useMemo(
+    () => getCourseConceptImportanceMap(activeCourse),
+    [activeCourse],
+  );
+
   const courseFilterEnv = useMemo<ConceptFilterEnv>(
     () => ({
       getStatus: getConceptStatus,
       getFlag: getConceptFlag,
       getPriority: (conceptId: string): Priority | undefined =>
         activeCourse.concepts[conceptId]?.concept.priority,
+      getImportanceTier: (conceptId: string) =>
+        courseImportanceMap.get(conceptId)?.tier,
+      getImportanceScore: (conceptId: string) =>
+        courseImportanceMap.get(conceptId)?.score,
       getNote: (conceptId: string) => {
         const note = getConceptNote(conceptId).trim();
         const anns = getConceptAnnotations(conceptId);
@@ -3804,6 +3814,7 @@ function StudyProviderInner({
     [
       activeCourse.concepts,
       conceptSearchTextMap,
+      courseImportanceMap,
       dueFsrsConceptSet,
       getConceptAnnotations,
       getConceptCollectionIds,

@@ -3394,3 +3394,85 @@ export async function checkProfileKeysHealth(options: {
     results,
   };
 }
+
+export interface ProbedModelContextMetadata {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+}
+
+/**
+ * Probes real `contextWindow` (and optional `maxOutputTokens`) for a single model:
+ * - Local Ollama: uses ONE `POST /api/show` call via `probeOllamaModelContextWindow`.
+ * - Any Cloud / OpenAI-compatible / Gemini / Anthropic / OpenRouter / SiliconFlow endpoint:
+ *   uses ONE non-blocking `fetchProviderModels` call and matches the target model ID.
+ * Never throws; returns null when unavailable so callers stay completely non-blocking.
+ */
+export async function probeModelContextMetadata(options: {
+  profile: AiProfile;
+  modelId?: string;
+  useCorsProxy?: boolean;
+  corsProxyUrl?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<ProbedModelContextMetadata | null> {
+  const {
+    profile,
+    modelId: explicitModelId,
+    useCorsProxy = false,
+    corsProxyUrl,
+    signal,
+    timeoutMs = 8_000,
+  } = options;
+  const targetModelId = (explicitModelId ?? profile.model ?? '').trim();
+  if (!targetModelId) return null;
+
+  try {
+    // 1. Local Ollama exact context window probe
+    const ollamaCtx = await probeOllamaModelContextWindow(profile, targetModelId, {
+      signal,
+      timeoutMs: Math.min(timeoutMs, 5_000),
+    });
+    if (ollamaCtx && ollamaCtx > 0) {
+      return { contextWindow: ollamaCtx };
+    }
+
+    // 2. Cloud / generic provider single `/models` metadata lookup
+    const fetched = await fetchProviderModels({
+      profile,
+      kind: 'chat',
+      useCorsProxy,
+      corsProxyUrl,
+      signal,
+      timeoutMs,
+    });
+    if (!fetched.ok || fetched.models.length === 0) return null;
+
+    const norm = (s: string) => s.trim().toLowerCase().replace(/^models\//, '');
+    const targetNorm = norm(targetModelId);
+    const matched =
+      fetched.models.find((m) => m.id.trim().toLowerCase() === targetModelId.toLowerCase()) ??
+      fetched.models.find((m) => norm(m.id) === targetNorm);
+
+    if (!matched) return null;
+    const contextWindow =
+      typeof matched.contextWindow === 'number' &&
+      Number.isFinite(matched.contextWindow) &&
+      matched.contextWindow > 0
+        ? Math.round(matched.contextWindow)
+        : undefined;
+    const maxOutputTokens =
+      typeof matched.maxOutputTokens === 'number' &&
+      Number.isFinite(matched.maxOutputTokens) &&
+      matched.maxOutputTokens > 0
+        ? Math.round(matched.maxOutputTokens)
+        : undefined;
+
+    if (!contextWindow && !maxOutputTokens) return null;
+    return {
+      ...(contextWindow ? { contextWindow } : {}),
+      ...(maxOutputTokens ? { maxOutputTokens } : {}),
+    };
+  } catch {
+    return null;
+  }
+}

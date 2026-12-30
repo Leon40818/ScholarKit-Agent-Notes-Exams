@@ -4,6 +4,7 @@ import {
   DEFAULT_CORS_PROXY_URL,
   PROVIDER_LABEL,
   collectSecretsForRedaction as collectConfigSecrets,
+  createModelEntry,
   getActiveAiProfile,
   isAiVaultLocked,
   isHttpOrigin,
@@ -18,6 +19,7 @@ import {
   AiClientError,
   classifyAiError,
   hydrateMultimodalMessages,
+  probeModelContextMetadata,
   redactSecrets,
   streamAiChat,
   type AiChatMessage,
@@ -483,6 +485,7 @@ export function useAiTutorController() {
   const [stallLowerMasteryTo2, setStallLowerMasteryTo2] = useState(false);
   const [dismissedStallKey, setDismissedStallKey] = useState<string | null>(null);
   const [confirmedStallKey, setConfirmedStallKey] = useState<string | null>(null);
+  const probedContextKeysRef = useRef<Set<string>>(new Set());
   const [autoWeaknessApplied, setAutoWeaknessApplied] = useState<{
     key: string;
     conceptId: string;
@@ -3563,6 +3566,72 @@ export function useAiTutorController() {
 
         if (!controller.signal.aborted && rag.injectedMemoryIds.length > 0) {
           void workspace.markMemoriesUsed(rag.injectedMemoryIds);
+        }
+
+        // After first successful live chat completion, silently probe & persist measured contextWindow ONCE
+        // for any (profileId, modelId) that still lacks measured metadata (never overwriting manual override).
+        if (!controller.signal.aborted && !isAiVaultLocked()) {
+          const targetModelId = (session.modelName || requestProfile.model || '').trim();
+          const probeKey = `${requestProfile.id}::${targetModelId}`;
+          const existingMeasured = (requestProfile.models ?? []).find(
+            (m) => m.id.trim() === targetModelId,
+          )?.contextWindow;
+          if (
+            targetModelId &&
+            !(existingMeasured && existingMeasured > 0) &&
+            !probedContextKeysRef.current.has(probeKey)
+          ) {
+            probedContextKeysRef.current.add(probeKey);
+            void (async () => {
+              const meta = await probeModelContextMetadata({
+                profile: requestProfile,
+                modelId: targetModelId,
+                useCorsProxy: Boolean(currentConfig.useCorsProxy && isHttpOrigin()),
+                corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+              });
+              if (!meta?.contextWindow || isAiVaultLocked()) return;
+              const latest = loadAiConfig();
+              let changed = false;
+              const nextConfig: AiConfigState = {
+                ...latest,
+                profiles: latest.profiles.map((p) => {
+                  if (p.id !== requestProfile.id) return p;
+                  const list = p.models ?? [];
+                  const hasTarget = list.some((m) => m.id.trim() === targetModelId);
+                  const nextModels = hasTarget
+                    ? list.map((m) => {
+                        if (m.id.trim() !== targetModelId) return m;
+                        if (m.contextWindow === meta.contextWindow) return m;
+                        changed = true;
+                        return {
+                          ...m,
+                          contextWindow: meta.contextWindow,
+                          ...(meta.maxOutputTokens && !m.maxOutputTokens
+                            ? { maxOutputTokens: meta.maxOutputTokens }
+                            : {}),
+                        };
+                      })
+                    : (() => {
+                        changed = true;
+                        return [
+                          {
+                            ...createModelEntry(targetModelId),
+                            contextWindow: meta.contextWindow,
+                            ...(meta.maxOutputTokens
+                              ? { maxOutputTokens: meta.maxOutputTokens }
+                              : {}),
+                          },
+                          ...list,
+                        ];
+                      })();
+                  return { ...p, models: nextModels };
+                }),
+              };
+              if (!changed) return;
+              const saved = await saveAiConfigAsync(nextConfig);
+              setConfig(saved);
+            })().catch(() => undefined);
+          }
         }
       } catch (err) {
         const isUserAbort =
