@@ -1284,7 +1284,7 @@ export function RetentionLineSvg({
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block w-3.5 border-t-2 border-primary" />
-              {isEn ? 'Weekly true retention' : '周实测留存率'}
+              {isEn ? 'Weekly recall rate' : '周实测留存率'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block w-3.5 border-t border-dashed border-sem-ok" />
@@ -1317,7 +1317,7 @@ export function RetentionLineSvg({
             <div className="text-muted-foreground">
               {isEn ? (
                 <>
-                  True retention <strong className="text-foreground">{activeWeek.retentionPct}%</strong>{' '}
+                  Recall rate <strong className="text-foreground">{activeWeek.retentionPct}%</strong>{' '}
                   (Passed {activeWeek.passed}/{activeWeek.reviewed})
                 </>
               ) : (

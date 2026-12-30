@@ -1035,13 +1035,19 @@ export function getVisibleModuleRows<T>(
   modules: readonly T[],
   showAll: boolean,
   limit = 8,
+  isPinned?: (item: T) => boolean,
 ): { rows: readonly T[]; hasHidden: boolean; hiddenCount: number } {
   const hasHidden = modules.length > limit;
-  const rows = showAll || !hasHidden ? modules : modules.slice(0, limit);
+  if (showAll || !hasHidden) {
+    return { rows: modules, hasHidden, hiddenCount: 0 };
+  }
+  const head = modules.slice(0, limit);
+  const pinnedTail = isPinned ? modules.slice(limit).filter(isPinned) : [];
+  const rows = pinnedTail.length > 0 ? [...head, ...pinnedTail] : head;
   return {
     rows,
     hasHidden,
-    hiddenCount: hasHidden && !showAll ? modules.length - limit : 0,
+    hiddenCount: Math.max(0, modules.length - rows.length),
   };
 }
 
@@ -1050,15 +1056,17 @@ export function SelfVsExamDumbbellChart({
   adaptiveProfile,
   selectedModuleIds,
   onSelectModule,
+  defaultShowAll = false,
 }: {
   modules: readonly ModuleDiagnosticRow[];
   adaptiveProfile: AdaptiveSignalProfile;
   selectedModuleIds: readonly string[];
   onSelectModule: (moduleId: string) => void;
+  defaultShowAll?: boolean;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(defaultShowAll);
   const hasMasteryRatings = adaptiveProfile.masteryRatingTier !== 'degraded';
 
   if (modules.length === 0) {
@@ -1069,7 +1077,9 @@ export function SelfVsExamDumbbellChart({
     );
   }
 
-  const { rows, hasHidden } = getVisibleModuleRows(modules, showAll, 8);
+  const { rows, hasHidden } = getVisibleModuleRows(modules, showAll, 8, (m) =>
+    selectedModuleIds.includes(m.moduleId),
+  );
   const maxAvgSec = Math.max(60, ...modules.map((r) => r.avgActiveSec));
 
   return (
@@ -1132,6 +1142,7 @@ export function SelfVsExamDumbbellChart({
             <button
               key={m.moduleId}
               type="button"
+              data-testid={`self-vs-exam-row-${m.moduleId}`}
               onClick={() => onSelectModule(m.moduleId)}
               className={cn(
                 'w-full rounded-lg border px-3 py-2 text-left transition-all cursor-pointer',

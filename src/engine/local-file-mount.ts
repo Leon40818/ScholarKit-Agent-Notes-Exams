@@ -617,7 +617,7 @@ export async function mountExistingLocalFile(): Promise<{
   if (!supportsLocalFileMount()) {
     return {
       ok: false,
-      message: '当前浏览器不支持 File System Access API，请使用 Chrome / Edge 桌面端',
+      message: '当前浏览器不支持本地文件直连，请使用 Chrome / Edge 桌面端',
     };
   }
 
@@ -710,7 +710,7 @@ export async function mountNewLocalFile(initialSnapshot?: ProgressSnapshot): Pro
   if (!supportsLocalFileMount()) {
     return {
       ok: false,
-      message: '当前浏览器不支持 File System Access API，请使用 Chrome / Edge 桌面端',
+      message: '当前浏览器不支持本地文件直连，请使用 Chrome / Edge 桌面端',
     };
   }
 

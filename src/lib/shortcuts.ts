@@ -246,7 +246,7 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     defaultCombo: 'Space',
     scope: 'flashcards',
     label: '闪卡翻面查看答案',
-    description: '在 FSRS 主动回忆闪卡中翻转查看背面参考答案',
+    description: '在间隔复习闪卡中翻转查看背面参考答案',
     customizable: true,
   },
   {

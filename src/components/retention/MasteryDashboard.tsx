@@ -430,7 +430,11 @@ export function MasteryDashboard() {
           >
             <Sparkles className="h-4 w-4 shrink-0" strokeWidth={1.75} />
             <span className="truncate">
-              {`${formatUxTerm('fsrs', interfaceMode, locale)} (${dueFsrsCards.length})`}
+              {`${
+                interfaceMode === 'standard'
+                  ? formatUxTerm('fsrs', 'standard', locale)
+                  : t('nav.flashcards')
+              } (${dueFsrsCards.length})`}
             </span>
           </Button>
           <Button

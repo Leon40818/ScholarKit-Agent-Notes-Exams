@@ -1227,7 +1227,7 @@ test('5. learning-analytics: retrievability formula, zero-cold-start NaN safety,
   const reportPrompt = buildDiagnosticsReportPrompt(pack, 'exam_sprint');
   assert.ok(reportPrompt.userPrompt.includes('"trueRetentionPct":50'));
   const mdOut = formatDiagnosticsPackMarkdown(pack, 'fsrs_tuning');
-  assert.ok(mdOut.includes('FSRS 记忆曲线'));
+  assert.ok(mdOut.includes('记忆曲线与复习节奏调优报告'));
 
   // 5d. Older snapshot without analytics_logs imports cleanly without wiping local analytics!
   const currentWithAnalytics: ProgressSnapshot = {

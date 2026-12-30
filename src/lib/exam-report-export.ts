@@ -261,11 +261,11 @@ export function buildExamCoachPrompt(
   if (isEn) {
     return [
       'Please act as my Post-Exam Diagnostic & Study Planning Coach (`exam_coach`).',
-      `${examCountdownLine} · Current FSRS due flashcards: ${options.dueFsrsCount}.`,
+      `${examCountdownLine} · Current spaced-review flashcards due: ${options.dueFsrsCount}.`,
       '',
       'Using the 8-dimension diagnostic JSON below, deliver:',
       '1. **Root-Cause Score Loss Attribution**: clearly separate Knowledge Gaps vs. Pacing/Carelessness (Fast-Wrong / Time-Sinks / Answer-Change reversals) vs. Specific Assessment-Type Strategy gaps.',
-      '2. **Day-by-Day Actionable Study Schedule**: exact concept cards to review, FSRS flashcard load per day, and targeted question types to drill.',
+      '2. **Day-by-Day Actionable Study Schedule**: exact concept cards to review, daily flashcard review load, and targeted question types to drill.',
       '3. **Weakest Assessment-Type Playbook + 2–3 Targeted Variant Micro-Drill Questions** (with answers & option-by-option explanations tucked at the end).',
       '',
       '```json',
@@ -276,11 +276,11 @@ export function buildExamCoachPrompt(
 
   return [
     '请你作为「考后诊断与学习规划师 (`exam_coach`)」，结合我本场的 8 维考试诊断数据为我生成专属学习与提分方案。',
-    `${examCountdownLine} · 当前 FSRS 待复习闪卡负荷：${options.dueFsrsCount} 张。`,
+    `${examCountdownLine} · 当前待复习记忆卡片负荷：${options.dueFsrsCount} 张。`,
     '',
     '请严格按以下 3 个模块输出：',
     '1. **失分归因诊断**：明确拆分「核心知识缺口」vs「审题/节奏失误（快而错、时间沉没、对改错）」vs「薄弱考察类型解题策略缺失」；',
-    '2. **按天可执行的复习日程表**：结合距考天数与每日 FSRS 复习量，具体到每天看哪几张知识卡、刷哪组闪卡、练哪类题型；',
+    '2. **按天可执行的复习日程表**：结合距考天数与每日记忆卡片复习量，具体到每天看哪几张知识卡、刷哪组闪卡、练哪类题型；',
     '3. **最薄弱考察类型破题方法论 + 2–3 道即时定向变式微练题**（先出题给提示，答案与逐项排错解析放在文末分隔线后）。',
     '',
     '```json',
@@ -548,7 +548,7 @@ export function buildShareCardSvg(
               </g>`;
             })
             .join('')
-        : `<text x="18" y="88" fill="${skin.muted}" font-size="12">${escapeXml(isEn ? 'Legacy exam without assessmentType tags (Bloom & Difficulty active).' : '传统题库未标注考察类型（已启用难度阶梯与 Bloom 诊断）。')}</text>`;
+        : `<text x="18" y="88" fill="${skin.muted}" font-size="12">${escapeXml(isEn ? 'Legacy exam without assessment-type tags (difficulty ladder & thinking-depth diagnostics active).' : '传统题库未标注考察类型（已启用难度阶梯与考察深度诊断）。')}</text>`;
 
     // Panel C: Metacognition + Answer-Change Audit
     const row4Y = row3Y + 245;
@@ -648,7 +648,7 @@ export function buildShareCardSvg(
 
   <g transform="translate(${pacePanelX}, ${pacePanelY})">
     <rect width="${pacePanelW}" height="${pacePanelH}" rx="18" fill="${skin.card}" stroke="${skin.cardBorder}" stroke-width="1.25"/>
-    <text x="20" y="34" fill="${skin.fg}" font-size="15" font-weight="700">${escapeXml(isEn ? 'Pacing & Stamina Curve (Q1 → QN)' : 'GMAT 题序耗时节奏曲线')}</text>
+    <text x="20" y="34" fill="${skin.fg}" font-size="15" font-weight="700">${escapeXml(isEn ? 'Pacing & Stamina Curve (Q1 → QN)' : '全卷题序用时节奏曲线')}</text>
     <polyline points="${estPolyline}" fill="none" stroke="${skin.muted}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.7"/>
     <polyline points="${pacePolyline}" fill="none" stroke="${skin.accent2}" stroke-width="2.2"/>
     ${paceDots}
@@ -660,7 +660,7 @@ export function buildShareCardSvg(
   ${badgesSvg}
 
   <text x="${pad}" y="${footerY}" fill="${skin.muted}" font-size="12">${escapeXml(truncateVisualWidth(isEn ? report.strategyOneLinerEn : report.strategyOneLinerZh, isLandscape ? 110 : 78))}</text>
-  <text x="${width - pad}" y="${footerY}" text-anchor="end" fill="${skin.muted}" font-size="11" font-weight="600">ScholarKit v4.2</text>
+  <text x="${width - pad}" y="${footerY}" text-anchor="end" fill="${skin.muted}" font-size="11" font-weight="600">ScholarKit v4.4</text>
 </svg>`;
 
   return { svg, width, height };

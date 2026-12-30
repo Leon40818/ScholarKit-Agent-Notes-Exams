@@ -13,6 +13,21 @@ import type {
 import type { QuestionResponse, StoredFsrsCard } from '../src/engine/db';
 import { normalizeExamAttemptRecord } from '../src/engine/db';
 import { PROGRESS_SECTION_LABELS, parseAndValidateProgressSnapshot } from '../src/engine/sync';
+import { ALL_BUILT_IN_AGENTS } from '../src/engine/ai-prompts';
+import { mountExistingLocalFile, mountNewLocalFile } from '../src/engine/local-file-mount';
+import { SHORTCUT_DEFINITIONS } from '../src/lib/shortcuts';
+import {
+  buildExamCoachPrompt,
+  buildExamReportMarkdown,
+  buildShareCardSvg,
+  buildStandaloneExamReportHtml,
+} from '../src/lib/exam-report-export';
+import {
+  buildAnalyticsSnapshot,
+  buildDiagnosticsReportPrompt,
+  buildLearningDiagnosticsPack,
+  formatDiagnosticsPackMarkdown,
+} from '../src/lib/learning-analytics';
 import {
   SelfVsExamDumbbellChart,
   getVisibleModuleRows,
@@ -1171,7 +1186,14 @@ test('V22-9: SelfVsExamDumbbellChart supports expanding >8 modules without silen
   assert.equal(empty.rows.length, 0);
   assert.equal(empty.hasHidden, false);
 
-  // 2. Real SSR rendering via React in ZH and EN locales
+  // 1b. Cross-filter selection of a hidden module (e.g. m11) keeps it visible even while collapsed
+  const pinnedCollapsed = getVisibleModuleRows(mods13, false, 8, (m) => m.moduleId === 'm11');
+  assert.equal(pinnedCollapsed.rows.length, 9);
+  assert.equal(pinnedCollapsed.hasHidden, true);
+  assert.equal(pinnedCollapsed.hiddenCount, 4);
+  assert.ok(pinnedCollapsed.rows.some((r) => r.moduleId === 'm11'));
+
+  // 2. Real SSR rendering via React in ZH and EN locales (collapsed, expanded, pinned, degraded)
   const profile = computeAdaptiveSignalProfile({
     items: Array.from({ length: 10 }, () => ({
       isObjective: true,
@@ -1181,6 +1203,18 @@ test('V22-9: SelfVsExamDumbbellChart supports expanding >8 modules without silen
       usedElimination: false,
     })),
     masteryRatedCount: 10,
+    masteryTotalCount: 13,
+  });
+
+  const degradedProfile = computeAdaptiveSignalProfile({
+    items: Array.from({ length: 10 }, () => ({
+      isObjective: true,
+      answered: true,
+      hasExplicitConfidence: false,
+      hasMouseDwell: false,
+      usedElimination: false,
+    })),
+    masteryRatedCount: 0,
     masteryTotalCount: 13,
   });
 
@@ -1197,6 +1231,41 @@ test('V22-9: SelfVsExamDumbbellChart supports expanding >8 modules without silen
   assert.ok(html13Zh.includes('data-testid="self-vs-exam-toggle-all"'), 'Must render explicit expand toggle when modules > 8');
   assert.ok(html13Zh.includes('aria-expanded="false"'), 'Toggle must start collapsed with aria-expanded=false');
   assert.ok(html13Zh.includes('展开全部 (13)'), 'ZH toggle must display total module count (13)');
+  assert.equal(html13Zh.includes('self-vs-exam-row-m13'), false, 'Collapsed view must hide m13 until expanded');
+
+  const html13ZhExpanded = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: mods13,
+      adaptiveProfile: profile,
+      selectedModuleIds: [],
+      onSelectModule: () => {},
+      defaultShowAll: true,
+    }),
+  );
+  assert.ok(html13ZhExpanded.includes('aria-expanded="true"'), 'Expanded toggle must set aria-expanded=true');
+  assert.ok(html13ZhExpanded.includes('收起'), 'ZH expanded toggle must display 收起');
+  assert.ok(html13ZhExpanded.includes('self-vs-exam-row-m13'), 'Expanded view must render 13th module row');
+
+  const html13Pinned = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: mods13,
+      adaptiveProfile: profile,
+      selectedModuleIds: ['m11'],
+      onSelectModule: () => {},
+    }),
+  );
+  assert.ok(html13Pinned.includes('self-vs-exam-row-m11'), 'Cross-filtered hidden module m11 must remain visible');
+  assert.ok(html13Pinned.includes('self-vs-exam-toggle-all'), 'Toggle remains available while other modules are hidden');
+
+  const html13Degraded = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: mods13,
+      adaptiveProfile: degradedProfile,
+      selectedModuleIds: [],
+      onSelectModule: () => {},
+    }),
+  );
+  assert.ok(html13Degraded.includes('self-vs-exam-toggle-all'), 'Degraded mode must still expose expand toggle');
 
   storage.local.set('scholarkit:locale:v1', 'en');
   const html13En = renderToStaticMarkup(
@@ -1208,6 +1277,18 @@ test('V22-9: SelfVsExamDumbbellChart supports expanding >8 modules without silen
     }),
   );
   assert.ok(html13En.includes('Show all (13)'), 'EN toggle must display Show all (13)');
+
+  const html13EnExpanded = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: mods13,
+      adaptiveProfile: profile,
+      selectedModuleIds: [],
+      onSelectModule: () => {},
+      defaultShowAll: true,
+    }),
+  );
+  assert.ok(html13EnExpanded.includes('Collapse'), 'EN expanded toggle must display Collapse');
+  assert.ok(html13EnExpanded.includes('self-vs-exam-row-m13'), 'EN expanded view must render all 13 modules');
 
   const html8 = renderToStaticMarkup(
     React.createElement(SelfVsExamDumbbellChart, {
@@ -1244,7 +1325,7 @@ test('V22-9: SelfVsExamDumbbellChart supports expanding >8 modules without silen
   assert.ok(dumbbellBody.includes("'Collapse'") && dumbbellBody.includes("'收起'"));
 });
 
-test('V22-10: Static rendered-copy hygiene guard (C6 zero engineering/algorithm jargon leaks in student UI)', () => {
+test('V22-10: Static & runtime rendered-copy hygiene guard (C6 zero engineering/algorithm jargon leaks in student UI)', async () => {
   const rootDir = path.resolve(process.cwd());
   const componentsDir = path.join(rootDir, 'src', 'components');
 
@@ -1259,56 +1340,126 @@ test('V22-10: Static rendered-copy hygiene guard (C6 zero engineering/algorithm 
   };
 
   /**
-   * Comment stripper preserving newlines & string literals (never strips `https://...`
-   * inside quotes and never lets JSX apostrophes like `don't` bleed across lines),
-   * while removing `// ...`, `/* ... *\/`, `{/* ... *\/}`, and `import` statements.
+   * Stateful comment stripper preserving newlines, string literals, and multi-line template
+   * literals (never strips `https://...` or interior `// ...` lines inside template literals,
+   * and resets single/double quotes at newline so JSX apostrophes like `Don't` cannot bleed).
    */
   const stripCommentsAndImports = (src: string): string => {
-    const noBlockComments = src
-      .replace(/\{\/\*[\s\S]*?\*\/\}/g, (m) => m.replace(/[^\n]/g, ''))
-      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''));
+    let out = '';
+    let state: 'code' | 'sq' | 'dq' | 'bt' | 'regex' | 'line' | 'block' | 'jsx_block' = 'code';
+    let regexInClass = false;
+    let lastNonSpace = '';
+    const n = src.length;
+    for (let i = 0; i < n; i++) {
+      const ch = src[i];
+      const next = i + 1 < n ? src[i + 1] : '';
+      const next2 = i + 2 < n ? src[i + 2] : '';
 
-    const stripLineComment = (line: string): string => {
-      if (/^\s*\/\//.test(line)) return '';
-      let quote: "'" | '"' | '`' | null = null;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        const next = i + 1 < line.length ? line[i + 1] : '';
-        if (quote) {
-          if (ch === '\\') {
-            i++;
-            continue;
-          }
-          if (ch === quote) quote = null;
+      if (state === 'code') {
+        if (ch === '{' && next === '/' && next2 === '*') {
+          state = 'jsx_block';
+          i += 2;
           continue;
         }
-        if (ch === '/' && next === '/' && (i === 0 || /\s/.test(line[i - 1]))) {
-          return line.slice(0, i);
+        if (ch === '/' && next === '*') {
+          state = 'block';
+          i += 1;
+          continue;
         }
-        if (ch === "'" || ch === '"' || ch === '`') {
-          quote = ch;
+        if (ch === '/' && next === '/' && (i === 0 || /\s|[;{(,[]/.test(src[i - 1]))) {
+          state = 'line';
+          i += 1;
+          continue;
+        }
+        if (ch === '/' && next !== '/' && next !== '*' && /[\(=,:\[!&|?;{}]/.test(lastNonSpace)) {
+          state = 'regex';
+          regexInClass = false;
+          out += ch;
+          continue;
+        }
+        if (ch === "'") state = 'sq';
+        else if (ch === '"') state = 'dq';
+        else if (ch === '`') state = 'bt';
+        if (!/\s/.test(ch)) lastNonSpace = ch;
+        out += ch;
+      } else if (state === 'regex') {
+        if (ch === '\\' && i + 1 < n) {
+          out += ch + next;
+          i += 1;
+          continue;
+        }
+        out += ch;
+        if (ch === '[') regexInClass = true;
+        else if (ch === ']') regexInClass = false;
+        else if ((ch === '/' && !regexInClass) || ch === '\n') {
+          state = 'code';
+          lastNonSpace = '/';
+        }
+      } else if (state === 'line') {
+        if (ch === '\n') {
+          state = 'code';
+          out += '\n';
+        }
+      } else if (state === 'block') {
+        if (ch === '*' && next === '/') {
+          state = 'code';
+          i += 1;
+        } else if (ch === '\n') {
+          out += '\n';
+        }
+      } else if (state === 'jsx_block') {
+        if (ch === '*' && next === '/' && next2 === '}') {
+          state = 'code';
+          i += 2;
+        } else if (ch === '\n') {
+          out += '\n';
+        }
+      } else if (state === 'sq' || state === 'dq') {
+        const q = state === 'sq' ? "'" : '"';
+        if (ch === '\\' && i + 1 < n) {
+          out += ch + next;
+          i += 1;
+          continue;
+        }
+        out += ch;
+        if (ch === q || ch === '\n') {
+          state = 'code';
+          lastNonSpace = q;
+        }
+      } else if (state === 'bt') {
+        if (ch === '\\' && i + 1 < n) {
+          out += ch + next;
+          i += 1;
+          continue;
+        }
+        out += ch;
+        if (ch === '`') {
+          state = 'code';
+          lastNonSpace = '`';
         }
       }
-      return line;
-    };
+    }
 
-    return noBlockComments
+    return out
       .split(/\r?\n/)
       .map((line) => {
         if (/^\s*import\s/.test(line) || /^\s*from\s+['"]/.test(line)) return '';
-        return stripLineComment(line).replace(/\bdata-testid=["'][^"']*["']/g, '');
+        return line
+          .replace(/\bdata-testid=["'][^"']*["']/g, '')
+          .replace(/\bdata-testid=\{`[^`]*`\}/g, '');
       })
       .join('\n');
   };
 
-  // Self-check the stripper so it cannot silently mask leaks or break on JSX apostrophes
+  // Self-check the stripper so it cannot silently mask leaks (including multi-line template literals & regex backticks)
   const probe = stripCommentsAndImports(
-    "import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';\n<p>Don't worry</p>\n// BYOK comment\n{/* IndexedDB comment */}\nconst s = 'https://example.com BYOK leak'; // FSRS trailing comment",
+    "import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';\nif (/^\\s*```/.test(line)) {}\n<p>Don't worry</p>\n// BYOK comment\n{/* IndexedDB comment */}\nconst s = 'https://example.com BYOK leak'; // FSRS trailing comment\nconst tpl = `line1\n  // GMAT inside template literal\nline3`;",
   );
   assert.equal(/\bwrite-only\b/i.test(probe), false, 'Import path should be ignored');
-  assert.equal(/\bIndexedDB\b/i.test(probe), false, 'JSX block comment should be ignored');
+  assert.equal(/\bIndexedDB\b/i.test(probe), false, 'JSX block comment after regex with backticks should be ignored');
   assert.equal(/\bFSRS\b/.test(probe), false, 'Trailing comment after string should be ignored');
   assert.equal(/\bBYOK\b/.test(probe), true, 'BYOK inside string after https:// must still be caught');
+  assert.equal(/\bGMAT\b/.test(probe), true, 'GMAT inside multi-line template literal after // must still be caught');
 
   const targetFiles = [
     ...walkTsFiles(componentsDir),
@@ -1352,9 +1503,17 @@ test('V22-10: Static rendered-copy hygiene guard (C6 zero engineering/algorithm 
     { label: 'sk_enc_v2', re: /\bsk_enc_v2\b/i },
     { label: 'FSRS', re: /\bFSRS\b/ },
     { label: 'ts-fsrs', re: /\bts-fsrs\b/i },
+    { label: 'true retention', re: /\btrue\s+retention\b/i },
   ];
 
   const violations: string[] = [];
+  const checkText = (source: string, text: string) => {
+    for (const { label, re } of forbiddenPatterns) {
+      if (re.test(text)) {
+        violations.push(`${source} [${label}] ${text.replace(/\s+/g, ' ').trim().slice(0, 140)}`);
+      }
+    }
+  };
 
   for (const filePath of targetFiles) {
     const raw = fs.readFileSync(filePath, 'utf8');
@@ -1368,16 +1527,119 @@ test('V22-10: Static rendered-copy hygiene guard (C6 zero engineering/algorithm 
           violations.push(`${rel}:${idx + 1} [${label}] ${line.trim().slice(0, 140)}`);
         }
       }
+      // Prevent any component from calling formatUxTerm('fsrs'|'indexeddb', non-'standard')
+      for (const m of line.matchAll(
+        /formatUxTerm\s*\(\s*['"](?:fsrs|indexeddb)['"]\s*,\s*([^,)]+)/g,
+      )) {
+        const modeArg = m[1].trim();
+        if (modeArg !== "'standard'" && modeArg !== '"standard"') {
+          violations.push(
+            `${rel}:${idx + 1} [ux-mode dynamic leak] ${line.trim().slice(0, 140)}`,
+          );
+        }
+      }
     }
   }
 
-  // Also verify sync progress section labels exported to UI toasts
+  // Runtime student-facing copy checks for data/export modules rendered directly by components
   for (const [key, label] of Object.entries(PROGRESS_SECTION_LABELS)) {
-    for (const { label: patLabel, re } of forbiddenPatterns) {
-      if (re.test(label)) {
-        violations.push(`src/engine/sync.ts#PROGRESS_SECTION_LABELS.${key} [${patLabel}] ${label}`);
-      }
+    checkText(`src/engine/sync.ts#PROGRESS_SECTION_LABELS.${key}`, label);
+  }
+  for (const def of SHORTCUT_DEFINITIONS) {
+    checkText(`src/lib/shortcuts.ts#${def.id}.label`, def.label);
+    checkText(`src/lib/shortcuts.ts#${def.id}.description`, def.description);
+  }
+  for (const agent of ALL_BUILT_IN_AGENTS) {
+    checkText(`src/engine/ai-prompts.ts#${agent.id}.label`, agent.label);
+    checkText(`src/engine/ai-prompts.ts#${agent.id}.shortLabel`, agent.shortLabel);
+    checkText(`src/engine/ai-prompts.ts#${agent.id}.description`, agent.description);
+    checkText(`src/engine/ai-prompts.ts#${agent.id}.systemInstruction`, agent.systemInstruction);
+    if (agent.starterPrompt) {
+      checkText(`src/engine/ai-prompts.ts#${agent.id}.starterPrompt`, agent.starterPrompt);
     }
+  }
+
+  // Local-file-mount unsupported-browser user error strings
+  installMockStorage('https:');
+  const mountOpenRes = await mountExistingLocalFile();
+  checkText('src/engine/local-file-mount.ts#mountExistingLocalFile', mountOpenRes.message);
+  const mountNewRes = await mountNewLocalFile();
+  checkText('src/engine/local-file-mount.ts#mountNewLocalFile', mountNewRes.message);
+
+  // Exam report share SVG, HTML, Markdown & AI coach prompt outputs (ZH & EN)
+  const course = makeCourseFixture();
+  const { facts, adaptiveProfile } = extractQuestionFacts({
+    attemptId: 'att-hygiene',
+    examId: 'exam-1',
+    course,
+    questions: course.exams[0].questions,
+    responses: {
+      q1: { questionId: 'q1', selectedKeys: ['A'], earnedMarks: 2, isCorrect: true, submitted: true, timeSpentSec: 30 },
+    },
+    getConceptStatus: () => 'unassessed',
+  });
+  const report = aggregateDiagnostics({
+    examId: 'exam-1',
+    currentAttemptId: 'att-hygiene',
+    title: 'Mock Exam 1',
+    course,
+    facts,
+    adaptiveProfile,
+    elapsedSec: 30,
+    passingPercent: 60,
+    getConceptStatus: () => 'unassessed',
+    fsrsCards: [],
+  });
+  for (const loc of ['zh-CN', 'en'] as const) {
+    const svgOut = buildShareCardSvg(report, {
+      layout: 'scroll',
+      skin: 'paper',
+      redactSensitive: false,
+      locale: loc,
+      courseCode: 'CS101',
+    }).svg;
+    checkText(`src/lib/exam-report-export.ts#buildShareCardSvg(${loc})`, svgOut);
+    checkText(
+      `src/lib/exam-report-export.ts#buildExamReportMarkdown(${loc})`,
+      buildExamReportMarkdown(report, { redactSensitive: false, locale: loc, courseCode: 'CS101' }),
+    );
+    checkText(
+      `src/lib/exam-report-export.ts#buildStandaloneExamReportHtml(${loc})`,
+      buildStandaloneExamReportHtml(report, {
+        layout: 'card_4_5',
+        skin: 'paper',
+        redactSensitive: false,
+        locale: loc,
+        courseCode: 'CS101',
+      }),
+    );
+    checkText(
+      `src/lib/exam-report-export.ts#buildExamCoachPrompt(${loc})`,
+      buildExamCoachPrompt(report, course, { locale: loc, dueFsrsCount: 5, daysUntilExam: 7 }),
+    );
+  }
+
+  // Learning analytics AI report presets (titles, prompts & markdown pack)
+  const snap = buildAnalyticsSnapshot(course, {
+    conceptProgress: [],
+    fsrsCards: [],
+    fsrsReviewLogs: [],
+    dailyStudyStats: [],
+    examAttempts: [],
+    wrongItems: [],
+    aiThreads: [],
+    aiMemories: [],
+  });
+  const pack = buildLearningDiagnosticsPack(course, snap, [], []);
+  for (const presetId of ['exam_sprint', 'weekly_review', 'fsrs_tuning'] as const) {
+    const p = buildDiagnosticsReportPrompt(pack, presetId);
+    checkText(`src/lib/learning-analytics.ts#${presetId}.title`, p.title);
+    checkText(`src/lib/learning-analytics.ts#${presetId}.systemPrompt`, p.systemPrompt);
+    // Strip JSON snapshot block before checking human-readable prompt text (JSON field keys like fsrsLapses are internal schema keys)
+    const userProse = p.userPrompt.replace(/```json[\s\S]*?```/g, '');
+    checkText(`src/lib/learning-analytics.ts#${presetId}.userPrompt`, userProse);
+    const mdProse = formatDiagnosticsPackMarkdown(pack, presetId).replace(/```json[\s\S]*?```/g, '');
+    checkText(`src/lib/learning-analytics.ts#${presetId}.markdown`, mdProse);
   }
 
   assert.deepEqual(
