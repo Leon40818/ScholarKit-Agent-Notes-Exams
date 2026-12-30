@@ -44,15 +44,8 @@ import { cn } from '@/lib/utils';
 // 0. Lightweight SVG Sanitizer & CSS-Variable Resolver for Safe Download
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function sanitizeRenderedSvg(rawSvg: string): string {
-  if (!rawSvg) return '';
-  return rawSvg
-    .replace(/@import\s+url\([^)]*https?:\/\/[^)]*\);?/gi, '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(?:xlink:)?href\s*=\s*["']\s*javascript:[^"']*["']/gi, '');
-}
+import { sanitizeRenderedSvg } from '@/lib/html-sanitize';
+export { sanitizeRenderedSvg };
 
 function resolveSvgCssVariablesForDownload(svg: string): string {
   if (typeof window === 'undefined' || typeof document === 'undefined') return svg;

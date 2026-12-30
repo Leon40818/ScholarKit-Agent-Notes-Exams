@@ -29,14 +29,27 @@ Explain in complete, standalone English prose why this mechanism is needed befor
 :::
 ::::
 
-::::concept{id="stable-topic-id" titleEn="English Concept Name" titleZh="中文概念术语" priority="core" prereqs="" src="lec01:p5-7" reason="说明该知识点为何是核心以及后续哪些机制依赖它"}
+::::concept{id="stable-topic-id" titleEn="English Concept Name" titleZh="中文概念术语" priority="core" prereqs="" src="lec01:p5-7" memoryAnchor="核心前提决定结果：条件不满足立即触发保护边界" reason="说明该知识点为何是核心以及后续哪些机制依赖它"}
 :::en
-- **First independent definition:** Accurate definition with ==active-recall key phrase::提示词== and necessary condition.
-- **Second independent property:** Separate bullet item with explicit formula $E = mc^2$ or ==necessary constraint::适用条件==.
+- **First independent definition:** Concise atomic definition (keep card <= 140 EN words) with ==key mechanism::提示词== and necessary condition.
+- **Second independent property:** Separate bullet item with explicit formula $E = mc^2$ and ==boundary constraint::适用条件== (2–4 short clozes, <= 4 words each).
 :::
 :::zh
-- **第一个独立定义（First independent definition）：** 忠实中文译文，对应 ==主动回忆关键短语::提示词== 与必要条件。
+- **第一个独立定义（First independent definition）：** 忠实中文译文，对应 ==核心机制::提示词== 与必要条件。
 - **第二个独立性质（Second independent property）：** 与英文逐项对应，保留公式 $E = mc^2$ 与 ==适用边界条件::适用条件==。
+:::
+::::
+
+::::intuition{title="Intuition Analogy · 直觉类比（三步弧）"}
+:::en
+1. **Everyday anchor:** Compare the mechanism to a familiar real-world process.
+2. **Structural mapping:** Map each concrete role back to the formal system component above.
+3. **Where the analogy stops:** State the exact formal boundary where the metaphor breaks down.
+:::
+:::zh
+1. **生活锚点：** 用熟悉场景类比该抽象机制。
+2. **结构映射：** 将类比角色逐一对应回上方正式系统组件。
+3. **类比失效边界：** 点明该比喻不再成立的精确正式条件。
 :::
 ::::
 
@@ -59,14 +72,14 @@ graph LR
 :::en
 | Dimension | Concept A | Concept B |
 | :--- | :--- | :--- |
-| [!] **Key Differentiator** | Exact condition or timing for A | Exact condition or timing for B |
-| **Mechanism** | Primary mechanism of A | Primary mechanism of B |
+| [!] **Binary Decision Rule** | Trigger X holds | Trigger X absent |
+| **Mechanism** | Primary mechanism A | Primary mechanism B |
 :::
 :::zh
 | 对比维度 | 概念 A（Concept A） | 概念 B（Concept B） |
 | :--- | :--- | :--- |
-| [!] **决定性辨析边界** | 概念 A 的精确触发条件或时机 | 概念 B 的精确触发条件或时机 |
-| **核心机制** | 概念 A 的主要实现机制 | 概念 B 的主要实现机制 |
+| [!] **二元决策规则** | 触发条件 X 成立 | 触发条件 X 不成立 |
+| **核心机制** | 概念 A 的实现机制 | 概念 B 的实现机制 |
 :::
 ::::
 
@@ -96,11 +109,11 @@ State the typical misconception, why it fails (counterexample or violated bounda
 :::
 ::::
 
-::::intuition{title="Intuition Analogy · 直觉类比（按需）"}
+::::note{collapsible="true" title="Slide Errata & Textbook Cross-Check · 课件勘误与教材考据"}
 :::en
-Use a concrete, familiar analogy to build intuition for the abstract mechanism; all formal conditions and conclusions must still appear in the English concept cards above.
+Isolate slide typos, notation discrepancies, or textbook edition notes inside a collapsed note so they remain verifiable without interrupting the main memory flow.
 :::
 :::zh
-用熟悉情境帮助理解抽象机制；必要前提与结论必须已完整存在于上方英文主线中。
+将课件笔误、符号差异或教材版本考据隔离在默认折叠的补充说明中，既保留可追溯性又不打断核心记忆主线。
 :::
 ::::

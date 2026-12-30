@@ -3,10 +3,10 @@ courseId: my-course-slug
 title: "Practice Exam · Topic Title"
 subtitle: "覆盖第 1–2 周核心概念 · 含单选 / 简答 Rubric / 图文分小问综合大题"
 modeDefault: practice
-timeLimitMinutes: 30
+timeLimitMinutes: 15
 passingPercent: 70
 instructions: |
-  - 随堂练习模式可逐题即做即判；全真模考模式限时交卷并生成诊断报告。
+  - 随堂练习模式可逐题即做即判；全真模考模式限时交卷并生成 8 维诊断报告。
   - 选项上右键可划除干扰项；`1–4` / `A–D` 快捷选答，`J/K` 切题，`F` 存疑标旗，`?` 查看快捷键。
 questions:
   - id: q-01
@@ -14,6 +14,13 @@ questions:
     marks: 2
     estimatedSec: 75
     cognitiveLevel: analysis
+    difficultyScore: 5
+    assessmentType: boundary_discrimination
+    scenarioRole: light_context
+    distractorBasis:
+      A: "Near-sibling confusion on precondition timing"
+      C: "Plausible value of a neighboring mechanism"
+      D: "Boundary inversion on scope"
     conceptIds: ["stable-topic-id"]
     sourceRef: "lec01:p6"
     stem: |
@@ -42,6 +49,9 @@ questions:
     marks: 4
     estimatedSec: 180
     cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: diagnosis_and_fix
+    scenarioRole: substantive_constraint
     conceptIds: ["stable-topic-id"]
     sourceRef: "lec01:p10"
     stem: |
@@ -67,6 +77,9 @@ questions:
     marks: 5
     estimatedSec: 210
     cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: trace_execution
+    scenarioRole: multi_step_case
     conceptIds: ["stable-topic-id"]
     sourceRef: "lec01:p12"
     media:
@@ -85,6 +98,8 @@ questions:
         label: "(a)"
         marks: 2
         kind: fill_blank
+        difficultyScore: 5
+        assessmentType: trace_execution
         prompt: |
           Fill in the two key states shown in the transition path.
         blanks:
@@ -100,6 +115,8 @@ questions:
         label: "(b)"
         marks: 3
         kind: short_answer
+        difficultyScore: 8
+        assessmentType: diagnosis_and_fix
         prompt: |
           Explain why reaching the terminal state requires the necessary invariant to hold before transition.
         referenceAnswerEn: |
@@ -116,4 +133,4 @@ questions:
             criterionEn: "Explains the invariant and the failure consequence if skipped."
             criterionZh: "阐明不变量及跳过该检查导致的失效后果"
     explanationZh: |
-      综合大题支持将「自动判分多空填空小问」与「Rubric 逐条自评主观小问」结合在统一单列考场流中一并作答，并可随时一键打开非阻塞「对照放大」分屏对照图示。
+      综合大题支持将「自动判分多空填空小问」与「Rubric 逐条自评主观小问」结合在图示旁一并作答，并支持小问级难度与考察类型标注。

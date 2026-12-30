@@ -360,9 +360,33 @@ export function ExamWorkbench({
       if (!currentQuestionId) return;
       const prevMap = latestRef.current.responses;
       const cur = prevMap[currentQuestionId] ?? { questionId: currentQuestionId };
+
+      // M6 Answer-Change Audit: record objective selection revisions silently and locally
+      let nextAnswerChanges = cur.answerChanges;
+      if (
+        patch.selectedKeys &&
+        cur.selectedKeys &&
+        cur.selectedKeys.length > 0 &&
+        patch.selectedKeys.length > 0
+      ) {
+        const prevSorted = [...cur.selectedKeys].sort().join('|');
+        const nextSorted = [...patch.selectedKeys].sort().join('|');
+        if (prevSorted !== nextSorted) {
+          nextAnswerChanges = [
+            ...(cur.answerChanges ?? []),
+            {
+              atMs: Date.now(),
+              from: [...cur.selectedKeys],
+              to: [...patch.selectedKeys],
+            },
+          ].slice(-20);
+        }
+      }
+
       const updatedResp: QuestionResponse = {
         ...cur,
         ...patch,
+        ...(nextAnswerChanges ? { answerChanges: nextAnswerChanges } : {}),
         ...(questionTimeSpentRef.current[currentQuestionId]
           ? { timeSpentSec: questionTimeSpentRef.current[currentQuestionId] }
           : {}),
@@ -674,32 +698,37 @@ export function ExamWorkbench({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Practice / Timed Exam Switcher */}
+          {/* Practice / Timed Exam Switcher (Visible on both Mobile & Desktop) */}
           {!finished && (
-            <div className="hidden md:inline-flex items-center rounded-md border border-border bg-surface-subtle p-0.5 text-xs shrink-0">
+            <div
+              data-testid="exam-mode-switcher"
+              className="inline-flex items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px] sm:text-xs shrink-0"
+            >
               <button
                 type="button"
+                data-testid="exam-mode-practice-btn"
                 onClick={() => setMode('practice')}
                 className={cn(
-                  'rounded px-2 py-0.5 whitespace-nowrap cursor-pointer',
+                  'rounded px-1.5 sm:px-2 py-0.5 whitespace-nowrap cursor-pointer',
                   mode === 'practice'
                     ? 'bg-surface font-medium text-primary shadow-xs'
                     : 'text-muted-foreground',
                 )}
               >
-                {locale === 'en' ? 'Practice' : '随堂练习'}
+                {locale === 'en' ? 'Practice' : '练习'}
               </button>
               <button
                 type="button"
+                data-testid="exam-mode-exam-btn"
                 onClick={() => setMode('exam')}
                 className={cn(
-                  'rounded px-2 py-0.5 whitespace-nowrap cursor-pointer',
+                  'rounded px-1.5 sm:px-2 py-0.5 whitespace-nowrap cursor-pointer',
                   mode === 'exam'
                     ? 'bg-surface font-medium text-primary shadow-xs'
                     : 'text-muted-foreground',
                 )}
               >
-                {locale === 'en' ? 'Timed Exam' : '全真模考'}
+                {locale === 'en' ? 'Exam' : '模考'}
               </button>
             </div>
           )}
@@ -1144,7 +1173,7 @@ export function ExamWorkbench({
         </DialogContent>
       </Dialog>
 
-      {/* Scratchpad Modal */}
+      {/* Scratchpad Modal (Domain-Neutral Cross-Disciplinary Copy) */}
       <Dialog open={scratchpadOpen} onOpenChange={setScratchpadOpen}>
         <DialogContent>
           <DialogTitle>
@@ -1152,8 +1181,8 @@ export function ExamWorkbench({
           </DialogTitle>
           <DialogDescription className="mt-1">
             {locale === 'en'
-              ? 'Draft precedence graph edges, calculate LSNs, or outline answers. Preserved for the duration of this exam session.'
-              : '用于推演前驱图边、计算 LSN 或列提纲，本场考试期间保持不清空。'}
+              ? 'Jot down intermediate calculations, outline key reasoning steps, or record option elimination notes. Preserved throughout this session.'
+              : '用于列提纲、演算中间步骤、记录边界条件或整理排除依据，本场考试期间保持不清空。'}
           </DialogDescription>
           <textarea
             rows={8}
@@ -1161,8 +1190,8 @@ export function ExamWorkbench({
             onChange={(e) => setScratchpadText(e.target.value)}
             placeholder={
               locale === 'en'
-                ? 'e.g. T1 -> T2 (X: R1->W2), T2 -> T1 (Y: R2->W1) => cycle detected...'
-                : '例如：T1 -> T2 (X: R1->W2), T2 -> T1 (Y: R2->W1) => 有环...'
+                ? 'e.g. Constraints -> Eliminate A & C -> Verify edge case -> Final outline...'
+                : '例如：核心约束 -> 排除 A/C 理由 -> 核对边界条件 -> 简答要点提纲…'
             }
             className="mt-3 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
           />

@@ -18,6 +18,7 @@ import type { CompiledQuestion, CompiledQuestionMedia, CompiledQuestionPart } fr
 import type { ConfidenceLevel, QuestionResponse } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
 import { useI18n, type UiLocale } from '@/lib/i18n';
+import { getAssessmentTypeLabel, getDifficultyBadgeLabel } from '@/lib/exam-taxonomy';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DiagramViewport } from '@/components/study/DiagramViewport';
@@ -256,6 +257,7 @@ export function QuestionCard({
   } = useStudy();
   const { locale, t, pickText } = useI18n();
   const [showHint, setShowHint] = React.useState(false);
+  const [showPracticeMetaEarly, setShowPracticeMetaEarly] = React.useState(false);
   const resolvedExamId = examId || question.examId;
 
   React.useEffect(() => {
@@ -264,6 +266,15 @@ export function QuestionCard({
 
   const revealFeedback =
     (mode === 'practice' && Boolean(response.submitted)) || examFinished;
+  const hasV42Meta =
+    question.difficultyScore !== undefined || question.assessmentType !== undefined;
+  // Anti-spoiler rule: hide 1-10 difficulty & assessmentType during live Timed Exam;
+  // in Practice mode, show after submit/reveal unless learner explicitly opts in before answering.
+  const canShowV42Meta =
+    hasV42Meta &&
+    (examFinished ||
+      revealFeedback ||
+      (mode === 'practice' && showPracticeMetaEarly));
   const isObj = isObjectiveType(question.type);
   const hasParts = Boolean(question.parts && question.parts.length > 0);
   const isMultiBlank =
@@ -1248,6 +1259,35 @@ export function QuestionCard({
             </Badge>
           )}
           <Badge variant="neutral">{getCognitiveLabel(question.cognitiveLevel, locale)}</Badge>
+          {canShowV42Meta && question.difficultyScore !== undefined && (
+            <Badge
+              variant={
+                question.difficultyScore >= 9
+                  ? 'core'
+                  : question.difficultyScore >= 7
+                    ? 'warn'
+                    : 'primary'
+              }
+              data-testid="question-difficulty-badge"
+            >
+              {getDifficultyBadgeLabel(question.difficultyScore, locale)}
+            </Badge>
+          )}
+          {canShowV42Meta && question.assessmentType && (
+            <Badge variant="neutral" data-testid="question-assessment-type-badge">
+              {getAssessmentTypeLabel(question.assessmentType, locale)}
+            </Badge>
+          )}
+          {hasV42Meta && !canShowV42Meta && mode === 'practice' && (
+            <button
+              type="button"
+              data-testid="question-reveal-meta-toggle"
+              onClick={() => setShowPracticeMetaEarly(true)}
+              className="rounded border border-border/80 bg-surface-subtle/60 px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {locale === 'en' ? 'Show Difficulty / Type' : '显示难度/考法'}
+            </button>
+          )}
           <span className="text-xs text-muted-foreground tabular-nums">
             {formatMarks(question.marks, locale)}
           </span>

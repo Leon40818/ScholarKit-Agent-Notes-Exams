@@ -6,6 +6,7 @@ import {
   loadAllProgress,
   replaceAllProgress,
   resolveImportSections,
+  sanitizeStoredFsrsCard,
   type ConceptProgressRecord,
   type ProgressImportSnapshot,
   type ProgressSectionKey,
@@ -386,7 +387,15 @@ export function parseAndValidateProgressSnapshot(
     return { ok: false, message: '文件缺少有效的 ScholarKit v1 数据模块，无法导入' };
   }
 
-  return { ok: true, snapshot: obj, sections };
+  // Security hardening: sanitize all imported flashcard HTML at ingestion boundary
+  const sanitizedSnapshot: ProgressImportSnapshot = Array.isArray(obj.fsrsCards)
+    ? {
+        ...obj,
+        fsrsCards: obj.fsrsCards.map((card) => sanitizeStoredFsrsCard(card)),
+      }
+    : obj;
+
+  return { ok: true, snapshot: sanitizedSnapshot, sections };
 }
 
 export async function importProgressFromFile(

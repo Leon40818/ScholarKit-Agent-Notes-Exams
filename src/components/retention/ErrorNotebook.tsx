@@ -13,7 +13,14 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import type { CompiledQuestion, MasteryStatus } from '@schema/index';
+import type { AssessmentType, CompiledQuestion, DifficultyBand, MasteryStatus } from '@schema/index';
+import {
+  DIFFICULTY_BAND_META,
+  DIFFICULTY_BAND_ORDER,
+  getAssessmentTypeLabel,
+  getAssessmentTypeShort,
+  getDifficultyBand,
+} from '@/lib/exam-taxonomy';
 import { listAiMemories, type AiMemoryRecord } from '@/engine/db';
 import { AI_MEMORY_CHANGE_EVENT, AI_WORKSPACE_RELOAD_EVENT } from '@/engine/ai-store';
 import {
@@ -177,6 +184,8 @@ export function ErrorNotebook() {
     ...DEFAULT_DATE_RANGE_FILTER,
   }));
   const [errorSort, setErrorSort] = useState<ErrorSortMode>('recent');
+  const [selectedDiffBands, setSelectedDiffBands] = useState<DifficultyBand[]>([]);
+  const [selectedAssessTypes, setSelectedAssessTypes] = useState<AssessmentType[]>([]);
   const [weakDateFilter, setWeakDateFilter] = useState<DateRangeFilterState>(() => ({
     ...DEFAULT_DATE_RANGE_FILTER,
   }));
@@ -262,10 +271,34 @@ export function ErrorNotebook() {
   const activeItems = useMemo(() => wrongItems.filter((w) => !w.resolved), [wrongItems]);
   const resolvedItems = useMemo(() => wrongItems.filter((w) => w.resolved), [wrongItems]);
 
+  const availableAssessTypes = useMemo(() => {
+    const counts = new Map<AssessmentType, number>();
+    for (const item of activeItems) {
+      const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
+      if (q?.assessmentType) {
+        counts.set(q.assessmentType, (counts.get(q.assessmentType) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([type, count]) => ({ type, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [activeItems, questionLookup]);
+
   const filteredActiveItems = useMemo(() => {
-    const matched = activeItems.filter((item) =>
-      matchesDateRange(item.lastTriggeredAt, errorDateFilter),
-    );
+    const diffSet = selectedDiffBands.length > 0 ? new Set(selectedDiffBands) : null;
+    const typeSet = selectedAssessTypes.length > 0 ? new Set(selectedAssessTypes) : null;
+    const matched = activeItems.filter((item) => {
+      if (!matchesDateRange(item.lastTriggeredAt, errorDateFilter)) return false;
+      const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
+      if (diffSet) {
+        if (!q || q.difficultyScore === undefined) return false;
+        if (!diffSet.has(getDifficultyBand(q.difficultyScore))) return false;
+      }
+      if (typeSet) {
+        if (!q || !q.assessmentType || !typeSet.has(q.assessmentType)) return false;
+      }
+      return true;
+    });
     return [...matched].sort((a, b) => {
       if (errorSort === 'recent') {
         return compareOptionalTimestamps(a.lastTriggeredAt, b.lastTriggeredAt, 'desc');
@@ -292,7 +325,15 @@ export function ErrorNotebook() {
       if (oa !== ob) return oa - ob;
       return compareOptionalTimestamps(a.lastTriggeredAt, b.lastTriggeredAt, 'desc');
     });
-  }, [activeItems, errorDateFilter, errorSort, conceptOrderMap, questionLookup]);
+  }, [
+    activeItems,
+    errorDateFilter,
+    errorSort,
+    conceptOrderMap,
+    questionLookup,
+    selectedDiffBands,
+    selectedAssessTypes,
+  ]);
 
   const filteredResolvedItems = useMemo(
     () =>
@@ -381,15 +422,31 @@ export function ErrorNotebook() {
     if (sourceItems.length === 0) return;
     const wrongItemIds = sourceItems.map((w) => w.id);
     const conceptIds = Array.from(new Set(sourceItems.flatMap((w) => w.conceptIds)));
+    const focusTypes =
+      selectedAssessTypes.length > 0
+        ? selectedAssessTypes
+        : availableAssessTypes.slice(0, 2).map((t) => t.type);
+    const focusTypeClause =
+      focusTypes.length > 0
+        ? locale === 'en'
+          ? ` Focus specifically on these weak assessment types: ${focusTypes.map((t) => getAssessmentTypeLabel(t, 'en')).join(', ')}.`
+          : ` 请重点针对以下薄弱考察类型命题：${focusTypes.map((t) => getAssessmentTypeLabel(t, 'zh-CN')).join('、')}。`
+        : '';
+    const focusDiffClause =
+      selectedDiffBands.length > 0
+        ? locale === 'en'
+          ? ` Target difficulty band(s): ${selectedDiffBands.map((b) => DIFFICULTY_BAND_META[b].rangeLabel).join(', ')}.`
+          : ` 目标难度分档：${selectedDiffBands.map((b) => `${DIFFICULTY_BAND_META[b].rangeLabel} ${DIFFICULTY_BAND_META[b].labelZh}`).join('、')}。`
+        : '';
     openAiTutor({
       wrongItemIds,
       conceptIds,
       promptModeId: 'drill_from_errors',
-      sourceLabel: locale === 'en' ? 'Wrong-Item Variant Drill' : '错题变式补题',
+      sourceLabel: locale === 'en' ? 'Targeted Variant Drill' : '薄弱考察类型定向补题',
       promptPreset:
         locale === 'en'
-          ? 'Based on my current wrong items and weak concepts, generate 5 high-quality variant practice questions (do not copy the original stems verbatim; present the questions first, then include item-by-item explanations and common-pitfall comparisons at the end).'
-          : '请基于我当前的错题记录与薄弱知识点，为我针对性补充 5 道高质量变式练习题（不照搬原题干，先出题再在文末附逐项解析与易错点对照）。',
+          ? `Based on my current wrong items and weak concepts, generate 5 high-quality variant practice questions (do not copy the original stems verbatim; present the questions first, then include item-by-item explanations and common-pitfall comparisons at the end).${focusTypeClause}${focusDiffClause}`
+          : `请基于我当前的错题记录与薄弱知识点，为我针对性补充 5 道高质量变式练习题（不照搬原题干，先出题再在文末附逐项解析与易错点对照）。${focusTypeClause}${focusDiffClause}`,
       autoSubmit: true,
     });
   };
@@ -572,6 +629,91 @@ export function ErrorNotebook() {
               totalCount={activeItems.length}
               testIdPrefix="errors-date-bar"
             />
+
+            {/* Difficulty Band x Assessment Type Filter Bar */}
+            {(availableAssessTypes.length > 0 ||
+              activeItems.some((item) => {
+                const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
+                return q?.difficultyScore !== undefined;
+              })) && (
+              <div
+                data-testid="errors-taxonomy-filter-bar"
+                className="rounded-xl border border-border bg-surface p-3 space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-muted-foreground mr-1">
+                    {locale === 'en' ? 'Difficulty:' : '难度档：'}
+                  </span>
+                  {DIFFICULTY_BAND_ORDER.map((band) => {
+                    const meta = DIFFICULTY_BAND_META[band];
+                    const active = selectedDiffBands.includes(band);
+                    return (
+                      <button
+                        key={band}
+                        type="button"
+                        data-testid={`errors-diff-${band}`}
+                        onClick={() =>
+                          setSelectedDiffBands((prev) =>
+                            prev.includes(band) ? prev.filter((b) => b !== band) : [...prev, band],
+                          )
+                        }
+                        className={cn(
+                          'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                          active
+                            ? 'border-primary bg-primary-soft text-primary font-medium'
+                            : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {meta.rangeLabel} {locale === 'en' ? meta.labelEn : meta.labelZh}
+                      </button>
+                    );
+                  })}
+                  {(selectedDiffBands.length > 0 || selectedAssessTypes.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDiffBands([]);
+                        setSelectedAssessTypes([]);
+                      }}
+                      className="ml-auto text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                    >
+                      {locale === 'en' ? 'Reset' : '清空筛选'}
+                    </button>
+                  )}
+                </div>
+
+                {availableAssessTypes.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-muted-foreground mr-1">
+                      {locale === 'en' ? 'Assessment Type:' : '考察类型：'}
+                    </span>
+                    {availableAssessTypes.map(({ type, count }) => {
+                      const active = selectedAssessTypes.includes(type);
+                      return (
+                        <button
+                          key={type}
+                          type="button"
+                          data-testid={`errors-type-${type}`}
+                          onClick={() =>
+                            setSelectedAssessTypes((prev) =>
+                              prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type],
+                            )
+                          }
+                          className={cn(
+                            'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
+                            active
+                              ? 'border-primary bg-primary-soft text-primary font-medium'
+                              : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {getAssessmentTypeShort(type, locale)} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {filteredActiveItems.length === 0 && isDateRangeActive(errorDateFilter) ? (
               <div className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle/35 p-8 text-center space-y-2.5">

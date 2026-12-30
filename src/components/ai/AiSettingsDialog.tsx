@@ -17,6 +17,7 @@ import {
   KeyRound,
   Layers,
   Loader2,
+  Lock,
   Minimize2,
   Plus,
   Radio,
@@ -27,6 +28,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Unlock,
   Wrench,
   X,
   XCircle,
@@ -41,15 +43,22 @@ import {
   createProfileFromPreset,
   deriveModelGroupName,
   deriveProxyHealthUrl,
+  disableAiVaultEncryption,
+  enableAiVaultEncryption,
   getEnabledApiKeys,
+  isAiVaultLocked,
+  isAiVaultUnlocked,
   isHttpOrigin,
   isProfileReady,
+  lockAiVaultInMemory,
   maskApiKey,
   parseCustomHeadersJson,
   parseExtraBodyJson,
   parseMultiApiKeysInput,
   previewProviderEndpointUrl,
   probeSameOriginProxy,
+  resolveChatKeyPortal,
+  unlockAiVault,
   validateAiBaseUrl,
   validateCorsProxyUrl,
   type AiApiKeyEntry,
@@ -241,6 +250,21 @@ export function AiSettingsDialog({
   const [testing, setTesting] = useState(false);
   const [healthSummary, setHealthSummary] = useState<ProfileHealthCheckSummary | null>(null);
   const [testErrorBanner, setTestErrorBanner] = useState<string | null>(null);
+
+  // Local WebCrypto passphrase vault UI state (passphrase never persisted)
+  const [vaultPassphrase, setVaultPassphrase] = useState('');
+  const [vaultPassphraseConfirm, setVaultPassphraseConfirm] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultFeedback, setVaultFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [vaultTick, setVaultTick] = useState(0);
+  const vaultLocked = useMemo(() => {
+    void vaultTick;
+    return isAiVaultLocked();
+  }, [open, draft.vaultEncrypted, vaultTick]);
+  const vaultUnlocked = useMemo(() => {
+    void vaultTick;
+    return isAiVaultUnlocked();
+  }, [open, draft.vaultEncrypted, vaultTick]);
 
   const testAbortRef = useRef<AbortController | null>(null);
   const fetchModelsAbortRef = useRef<AbortController | null>(null);
@@ -1386,33 +1410,52 @@ export function AiSettingsDialog({
                         )}
                       </div>
 
-                      {/* Primary API Key + Multi-Key Pool */}
+                      {/* Primary API Key + Official Key Portal Direct Link + Multi-Key Pool */}
                       <div className="space-y-1.5">
-                        <FormFieldHeader
-                          label="API Key"
-                          htmlFor="ai-profile-apikey"
-                          action={
-                            localEmptyKeyAllowed ? (
-                              <span className="text-[11px] font-medium text-sem-ok">
-                                {isEn ? 'Optional for local server' : '本地服务可留空'}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-muted-foreground tabular-nums">
-                                {totalKeysCount > 1
-                                  ? isEn
-                                    ? `Key Pool: ${enabledKeys.length}/${totalKeysCount} active`
-                                    : `Key 池：已启用 ${enabledKeys.length}/${totalKeysCount}`
-                                  : enabledKeys.length === 1
-                                    ? isEn
-                                      ? 'Primary key set'
-                                      : '已配置主 Key'
-                                    : isEn
-                                      ? 'Not set'
-                                      : '未填写'}
-                              </span>
-                            )
-                          }
-                        />
+                        {(() => {
+                          const chatPortal = resolveChatKeyPortal(activeProfile);
+                          return (
+                            <FormFieldHeader
+                              label="API Key"
+                              htmlFor="ai-profile-apikey"
+                              action={
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {localEmptyKeyAllowed ? (
+                                    <span className="text-[11px] font-medium text-sem-ok">
+                                      {isEn ? 'Optional for local server' : '本地服务可留空'}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                                      {totalKeysCount > 1
+                                        ? isEn
+                                          ? `Key Pool: ${enabledKeys.length}/${totalKeysCount}`
+                                          : `Key 池：${enabledKeys.length}/${totalKeysCount}`
+                                        : enabledKeys.length === 1
+                                          ? isEn
+                                            ? 'Set'
+                                            : '已填写'
+                                          : isEn
+                                            ? 'Not set'
+                                            : '未填写'}
+                                    </span>
+                                  )}
+                                  {chatPortal && (
+                                    <a
+                                      href={chatPortal.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      data-testid="ai-chat-key-portal"
+                                      className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/75 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                                    >
+                                      <span>{isEn ? chatPortal.labelEn : chatPortal.labelZh}</span>
+                                      <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                                    </a>
+                                  )}
+                                </div>
+                              }
+                            />
+                          );
+                        })()}
                         <div className="relative flex items-center">
                           <input
                             id="ai-profile-apikey"
@@ -1452,6 +1495,13 @@ export function AiSettingsDialog({
                             )}
                           </button>
                         </div>
+                        {!localEmptyKeyAllowed && (
+                          <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+                            {isEn
+                              ? 'Tip: Create a dedicated sub-key with a monthly spend cap for browser study use.'
+                              : '安全建议：新建带月度消费上限的子 Key 专供网页学习使用；密钥仅存于本机浏览器。'}
+                          </p>
+                        )}
 
                         {/* Collapsible Multi-Key Rotation Pool */}
                         <div
@@ -3051,6 +3101,224 @@ export function AiSettingsDialog({
                           ? 'API keys stay strictly in browser storage and are stripped from JSON progress backups. Switching storage modes immediately clears the other store.'
                           : 'API Key 仅存本机浏览器，导出进度备份时自动剔除；切换保存位置时会立即清除另一存储区中的旧副本。'}
                       </p>
+
+                      {/* 1-Click Public Computer Mode toggle */}
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/45 px-3 py-2">
+                        <div>
+                          <div className="text-xs font-medium text-foreground">
+                            {isEn ? 'Public Computer Mode' : '公用电脑模式（关闭网页自动清空 Key）'}
+                          </div>
+                          <div className="text-[10.5px] text-muted-foreground">
+                            {isEn
+                              ? 'Stores keys strictly in sessionStorage so closing the tab wipes all credentials.'
+                              : '一键切换为仅当前标签页内存会话存储，离开关闭网页即刻清除密钥。'}
+                          </div>
+                        </div>
+                        <LinearSwitch
+                          size="sm"
+                          data-testid="ai-public-computer-mode-switch"
+                          checked={draft.storageMode === 'session'}
+                          onCheckedChange={(checked) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              storageMode: checked ? 'session' : 'local',
+                            }))
+                          }
+                          aria-label={isEn ? 'Public computer mode' : '公用电脑模式'}
+                        />
+                      </div>
+                    </section>
+
+                    {/* Optional Local WebCrypto AES-GCM Passphrase Vault */}
+                    <section
+                      data-testid="ai-vault-section"
+                      className="rounded-xl border border-border bg-surface p-4 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                          {vaultLocked ? (
+                            <Lock className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
+                          ) : (
+                            <ShieldCheck className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                          )}
+                          <span>
+                            {isEn
+                              ? 'Local Passphrase Vault (WebCrypto AES-256-GCM)'
+                              : '本地口令加密保险箱（WebCrypto PBKDF2 + AES-GCM）'}
+                          </span>
+                        </div>
+                        <Badge variant={vaultLocked ? 'warn' : draft.vaultEncrypted ? 'ok' : 'neutral'}>
+                          {vaultLocked
+                            ? isEn
+                              ? 'Locked'
+                              : '已上锁（待解锁）'
+                            : draft.vaultEncrypted
+                              ? isEn
+                                ? 'Encrypted & Unlocked'
+                                : '已加密保护'
+                              : isEn
+                                ? 'Off (Standard)'
+                                : '未开启（默认开箱即用）'}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {isEn
+                          ? 'Optional defense-in-depth: encrypts all stored API keys with PBKDF2 (150k iters) + AES-256-GCM before writing to Web Storage. Your passphrase stays strictly in tab memory and is never persisted.'
+                          : '可选纵深防护：使用浏览器原生 PBKDF2（15 万次迭代）+ AES-256-GCM 将全部密钥加密成密文再落盘，口令永不存储，关闭标签页即销毁明文内存。'}
+                      </p>
+
+                      {vaultLocked ? (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            type="password"
+                            data-testid="ai-vault-unlock-input"
+                            value={vaultPassphrase}
+                            onChange={(e) => setVaultPassphrase(e.target.value)}
+                            placeholder={isEn ? 'Enter vault passphrase...' : '输入保险箱口令解锁…'}
+                            className={cn(getInputClassName(), 'max-w-[240px]')}
+                          />
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            data-testid="ai-vault-unlock-btn"
+                            disabled={vaultBusy || vaultPassphrase.length < 4}
+                            onClick={async () => {
+                              setVaultBusy(true);
+                              setVaultFeedback(null);
+                              const res = await unlockAiVault(vaultPassphrase);
+                              setVaultBusy(false);
+                              if (res.ok) {
+                                setDraft(res.config);
+                                onSave(res.config);
+                                setVaultPassphrase('');
+                                setVaultTick((n) => n + 1);
+                                setVaultFeedback({
+                                  ok: true,
+                                  msg: isEn ? 'Vault unlocked in memory.' : '保险箱已解锁，密钥仅驻留当前页面内存。',
+                                });
+                              } else {
+                                setVaultFeedback({
+                                  ok: false,
+                                  msg: isEn ? 'Incorrect passphrase.' : '口令不正确，无法解密。',
+                                });
+                              }
+                            }}
+                          >
+                            <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            {isEn ? 'Unlock Vault' : '解锁保险箱'}
+                          </Button>
+                        </div>
+                      ) : draft.vaultEncrypted && vaultUnlocked ? (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              lockAiVaultInMemory();
+                              setVaultTick((n) => n + 1);
+                              setVaultFeedback({
+                                ok: true,
+                                msg: isEn ? 'Locked in memory.' : '已立即清空内存明文并上锁。',
+                              });
+                            }}
+                          >
+                            <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            {isEn ? 'Lock Now' : '立即上锁'}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={vaultBusy}
+                            onClick={async () => {
+                              setVaultBusy(true);
+                              const plain = await disableAiVaultEncryption();
+                              setDraft(plain);
+                              onSave(plain);
+                              setVaultBusy(false);
+                              setVaultTick((n) => n + 1);
+                              setVaultFeedback({
+                                ok: true,
+                                msg: isEn ? 'Vault encryption disabled.' : '已关闭本地口令加密。',
+                              });
+                            }}
+                          >
+                            {isEn ? 'Disable Vault Encryption' : '关闭加密保护'}
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            type="password"
+                            data-testid="ai-vault-new-passphrase"
+                            value={vaultPassphrase}
+                            onChange={(e) => setVaultPassphrase(e.target.value)}
+                            placeholder={isEn ? 'Set passphrase (min 4 chars)' : '设置主口令（至少 4 位）'}
+                            className={cn(getInputClassName(), 'max-w-[190px]')}
+                          />
+                          <input
+                            type="password"
+                            data-testid="ai-vault-confirm-passphrase"
+                            value={vaultPassphraseConfirm}
+                            onChange={(e) => setVaultPassphraseConfirm(e.target.value)}
+                            placeholder={isEn ? 'Confirm passphrase' : '确认主口令'}
+                            className={cn(getInputClassName(), 'max-w-[170px]')}
+                          />
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            data-testid="ai-vault-enable-btn"
+                            disabled={
+                              vaultBusy ||
+                              vaultPassphrase.length < 4 ||
+                              vaultPassphrase !== vaultPassphraseConfirm
+                            }
+                            onClick={async () => {
+                              setVaultBusy(true);
+                              setVaultFeedback(null);
+                              try {
+                                const enc = await enableAiVaultEncryption(vaultPassphrase, draft);
+                                setDraft(enc);
+                                setVaultPassphrase('');
+                                setVaultPassphraseConfirm('');
+                                setVaultTick((n) => n + 1);
+                                setVaultFeedback({
+                                  ok: true,
+                                  msg: isEn
+                                    ? 'All API keys are now encrypted with AES-256-GCM in Web Storage.'
+                                    : '已启用 AES-256-GCM 加密，硬盘 Web Storage 中不再保存明文 Key。',
+                                });
+                              } catch (err) {
+                                setVaultFeedback({
+                                  ok: false,
+                                  msg: err instanceof Error ? err.message : String(err),
+                                });
+                              } finally {
+                                setVaultBusy(false);
+                              }
+                            }}
+                          >
+                            <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            {isEn ? 'Encrypt & Protect Keys' : '加密保存 API Key'}
+                          </Button>
+                        </div>
+                      )}
+
+                      {vaultFeedback && (
+                        <div
+                          className={cn(
+                            'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                            vaultFeedback.ok
+                              ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
+                              : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
+                          )}
+                        >
+                          {vaultFeedback.msg}
+                        </div>
+                      )}
                     </section>
 
                     {/* Optional Same-Origin CORS Proxy */}

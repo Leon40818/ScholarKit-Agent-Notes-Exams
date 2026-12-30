@@ -1,0 +1,736 @@
+/**
+ * Native DOMParser-backed HTML & SVG allowlist sanitizer (zero external dependencies).
+ *
+ * Security invariants:
+ * - Blocks all script execution vectors: `<script>`, `<iframe>`, `<object>`, `<embed>`,
+ *   `<style>`, `<form>`, `<input>`, `<meta>`, `<link>`, `<base>`, `<math>` event handlers,
+ *   `<foreignObject>`, `<use>`, `<animate*>`, `<set>`, `<handler>`, and any `on*` attributes.
+ * - Blocks dangerous URL schemes (`javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`)
+ *   even after HTML entity decoding or control-character obfuscation.
+ * - Preserves legitimate ScholarKit study markup: KaTeX rendered spans/MathML, Shiki `<pre><code>`,
+ *   `.sk-cloze` / `.sk-term` interactive spans/buttons, GFM tables, lists, and raster images.
+ */
+
+const ALLOWED_HTML_TAGS = new Set<string>([
+  'p',
+  'div',
+  'span',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  's',
+  'del',
+  'ins',
+  'code',
+  'pre',
+  'ul',
+  'ol',
+  'li',
+  'br',
+  'hr',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'blockquote',
+  'sup',
+  'sub',
+  'mark',
+  'small',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'a',
+  'img',
+  'button',
+  'kbd',
+  'dl',
+  'dt',
+  'dd',
+  'figure',
+  'figcaption',
+  'details',
+  'summary',
+  'abbr',
+  // KaTeX MathML presentation tags (non-executable)
+  'math',
+  'semantics',
+  'mrow',
+  'mi',
+  'mo',
+  'mn',
+  'msup',
+  'msub',
+  'msubsup',
+  'mfrac',
+  'msqrt',
+  'mroot',
+  'mtable',
+  'mtr',
+  'mtd',
+  'mtext',
+  'mspace',
+  'mstyle',
+  'mover',
+  'munder',
+  'munderover',
+  'mpadded',
+  'mphantom',
+  'annotation',
+]);
+
+const DROP_WITH_CONTENT_HTML_TAGS = new Set<string>([
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'applet',
+  'noscript',
+  'template',
+  'textarea',
+  'title',
+  'xmp',
+  'form',
+  'input',
+  'select',
+  'option',
+  'meta',
+  'link',
+  'base',
+  'frame',
+  'frameset',
+]);
+
+const ALLOWED_GLOBAL_HTML_ATTRS = new Set<string>([
+  'class',
+  'dir',
+  'lang',
+  'title',
+  'role',
+  'tabindex',
+  'aria-hidden',
+  'aria-label',
+  'aria-pressed',
+  'aria-expanded',
+  'data-cloze-id',
+  'data-answer',
+  'data-hint',
+  'data-hint-label',
+  'data-revealed',
+  'data-term-id',
+  'data-language',
+  'style',
+]);
+
+const ALLOWED_TAG_SPECIFIC_HTML_ATTRS: Record<string, Set<string>> = {
+  a: new Set(['href', 'target', 'rel']),
+  img: new Set(['src', 'alt', 'width', 'height', 'loading']),
+  button: new Set(['type']),
+  td: new Set(['colspan', 'rowspan', 'align']),
+  th: new Set(['colspan', 'rowspan', 'scope', 'align']),
+  ol: new Set(['start']),
+  details: new Set(['open']),
+  math: new Set(['xmlns', 'display']),
+  annotation: new Set(['encoding']),
+  mo: new Set(['stretchy', 'fence', 'separator', 'lspace', 'rspace', 'minsize', 'maxsize']),
+  mspace: new Set(['width', 'height', 'depth']),
+  mpadded: new Set(['width', 'height', 'depth', 'lspace', 'voffset']),
+  mtable: new Set(['columnalign', 'rowspacing', 'columnspacing']),
+  mtd: new Set(['columnalign', 'columnspan', 'rowspan']),
+  mstyle: new Set(['displaystyle', 'scriptlevel']),
+};
+
+// Safe CSS properties allowed in inline `style` attributes (primarily for KaTeX layout & Shiki colors)
+const ALLOWED_INLINE_CSS_PROPS = new Set<string>([
+  'color',
+  'background-color',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'font-family',
+  'text-align',
+  'vertical-align',
+  'top',
+  'bottom',
+  'left',
+  'right',
+  'width',
+  'min-width',
+  'max-width',
+  'height',
+  'min-height',
+  'max-height',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'border',
+  'border-top',
+  'border-right',
+  'border-bottom',
+  'border-left',
+  'border-color',
+  'border-width',
+  'border-style',
+  'border-bottom-width',
+  'border-top-width',
+  'display',
+  'line-height',
+  'letter-spacing',
+  'opacity',
+  '--shiki-light',
+  '--shiki-dark',
+  '--shiki-light-bg',
+  '--shiki-dark-bg',
+]);
+
+const ALLOWED_SVG_TAGS = new Set<string>([
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'defs',
+  'marker',
+  'clippath',
+  'mask',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+  'title',
+  'desc',
+  'style',
+]);
+
+const DROP_WITH_CONTENT_SVG_TAGS = new Set<string>([
+  'script',
+  'foreignobject',
+  'iframe',
+  'object',
+  'embed',
+  'use',
+  'animate',
+  'animatetransform',
+  'animatemotion',
+  'set',
+  'handler',
+  'listener',
+  'feimage',
+]);
+
+const ALLOWED_SVG_ATTRS = new Set<string>([
+  'xmlns',
+  'viewbox',
+  'width',
+  'height',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'd',
+  'points',
+  'fill',
+  'fill-opacity',
+  'fill-rule',
+  'stroke',
+  'stroke-width',
+  'stroke-opacity',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-miterlimit',
+  'opacity',
+  'transform',
+  'class',
+  'id',
+  'style',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'text-anchor',
+  'dominant-baseline',
+  'alignment-baseline',
+  'dx',
+  'dy',
+  'letter-spacing',
+  'preserveaspectratio',
+  'marker-end',
+  'marker-start',
+  'marker-mid',
+  'markerwidth',
+  'markerheight',
+  'refx',
+  'refy',
+  'orient',
+  'markerunits',
+  'clip-path',
+  'clip-rule',
+  'mask',
+  'offset',
+  'stop-color',
+  'stop-opacity',
+  'gradientunits',
+  'gradienttransform',
+  'role',
+  'aria-label',
+  'aria-hidden',
+  'data-node-id',
+  'data-edge-id',
+]);
+
+function decodeEntitiesForInspection(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;|&newline;/gi, '');
+}
+
+function normalizeUrlForCheck(raw: string): string {
+  return decodeEntitiesForInspection(raw)
+    .replace(/[\u0000-\u0020\u007f-\u009f]+/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+export function isSafeLinkHref(raw: string): boolean {
+  const normalized = normalizeUrlForCheck(raw);
+  if (!normalized) return false;
+  if (
+    normalized.startsWith('javascript:') ||
+    normalized.startsWith('vbscript:') ||
+    normalized.startsWith('data:') ||
+    normalized.startsWith('file:')
+  ) {
+    return false;
+  }
+  return (
+    normalized.startsWith('https://') ||
+    normalized.startsWith('http://') ||
+    normalized.startsWith('#') ||
+    normalized.startsWith('/') ||
+    normalized.startsWith('mailto:')
+  );
+}
+
+export function isSafeImageSrc(raw: string): boolean {
+  const normalized = normalizeUrlForCheck(raw);
+  if (!normalized) return false;
+  if (
+    normalized.startsWith('javascript:') ||
+    normalized.startsWith('vbscript:') ||
+    normalized.startsWith('data:text/') ||
+    normalized.startsWith('data:image/svg')
+  ) {
+    return false;
+  }
+  if (normalized.startsWith('https://') || normalized.startsWith('http://') || normalized.startsWith('/')) {
+    return true;
+  }
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,[a-z0-9+/=]+$/i.test(normalized)) {
+    return true;
+  }
+  return false;
+}
+
+export function sanitizeInlineStyle(rawStyle: string): string {
+  if (!rawStyle) return '';
+  const decoded = decodeEntitiesForInspection(rawStyle);
+  if (/(?:expression|url\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding)/i.test(decoded)) {
+    return '';
+  }
+  const kept: string[] = [];
+  for (const decl of decoded.split(';')) {
+    const colon = decl.indexOf(':');
+    if (colon <= 0) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    const val = decl.slice(colon + 1).trim();
+    if (!prop || !val) continue;
+    if (!ALLOWED_INLINE_CSS_PROPS.has(prop)) continue;
+    if (/[<>\\]|url\s*\(|expression\s*\(|javascript:/i.test(val)) continue;
+    kept.push(`${prop}: ${val}`);
+  }
+  return kept.join('; ');
+}
+
+function sanitizeSvgStyleBlock(cssText: string): string {
+  if (!cssText) return '';
+  return cssText
+    .replace(/@import\b[^;]*;?/gi, '')
+    .replace(/url\s*\(\s*["']?\s*(?:https?:|javascript:|data:)[^)]*\)/gi, 'none')
+    .replace(/expression\s*\([^)]*\)/gi, '')
+    .replace(/javascript\s*:/gi, '');
+}
+
+function escapeAttrValue(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Browser DOMParser Implementation (Primary)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function sanitizeHtmlWithDomParser(rawHtml: string): string {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(`<body>${rawHtml}</body>`, 'text/html');
+
+  const cleanNode = (node: Node): void => {
+    const children = Array.from(node.childNodes);
+    for (const child of children) {
+      if (child.nodeType === 8 /* COMMENT_NODE */) {
+        child.parentNode?.removeChild(child);
+        continue;
+      }
+      if (child.nodeType !== 1 /* ELEMENT_NODE */) {
+        continue;
+      }
+      const el = child as Element;
+      const tag = el.tagName.toLowerCase();
+
+      if (DROP_WITH_CONTENT_HTML_TAGS.has(tag)) {
+        el.parentNode?.removeChild(el);
+        continue;
+      }
+
+      if (tag === 'svg') {
+        const cleanedSvg = sanitizeRenderedSvg(el.outerHTML);
+        if (!cleanedSvg) {
+          el.parentNode?.removeChild(el);
+        } else {
+          const wrapper = doc.createElement('span');
+          wrapper.innerHTML = cleanedSvg;
+          if (wrapper.firstChild) {
+            el.parentNode?.replaceChild(wrapper.firstChild, el);
+          } else {
+            el.parentNode?.removeChild(el);
+          }
+        }
+        continue;
+      }
+
+      if (!ALLOWED_HTML_TAGS.has(tag)) {
+        // Unwrap unknown non-dangerous formatting elements while sanitizing children
+        cleanNode(el);
+        while (el.firstChild) {
+          el.parentNode?.insertBefore(el.firstChild, el);
+        }
+        el.parentNode?.removeChild(el);
+        continue;
+      }
+
+      const tagSpecific = ALLOWED_TAG_SPECIFIC_HTML_ATTRS[tag];
+      for (const attr of Array.from(el.attributes)) {
+        const attrName = attr.name.toLowerCase();
+        if (attrName.startsWith('on')) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+        const allowed =
+          ALLOWED_GLOBAL_HTML_ATTRS.has(attrName) || Boolean(tagSpecific?.has(attrName));
+        if (!allowed) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+        if (attrName === 'href') {
+          if (!isSafeLinkHref(attr.value)) {
+            el.removeAttribute(attr.name);
+          }
+        } else if (attrName === 'src') {
+          if (!isSafeImageSrc(attr.value)) {
+            el.removeAttribute(attr.name);
+          }
+        } else if (attrName === 'style') {
+          const safeCss = sanitizeInlineStyle(attr.value);
+          if (safeCss) el.setAttribute('style', safeCss);
+          else el.removeAttribute(attr.name);
+        } else if (attrName === 'type' && tag === 'button') {
+          el.setAttribute('type', 'button');
+        }
+      }
+
+      if (tag === 'a' && el.hasAttribute('href')) {
+        el.setAttribute('rel', 'noopener noreferrer');
+      }
+
+      cleanNode(el);
+    }
+  };
+
+  cleanNode(doc.body);
+  return doc.body.innerHTML;
+}
+
+function sanitizeSvgWithDomParser(rawSvg: string): string {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(rawSvg, 'image/svg+xml');
+  const parseError = doc.querySelector('parsererror');
+  if (parseError || !doc.documentElement || doc.documentElement.tagName.toLowerCase() !== 'svg') {
+    // Fallback to strict non-DOM sanitizer on malformed XML fragments
+    return sanitizeSvgFallback(rawSvg);
+  }
+
+  const cleanSvgNode = (node: Node): void => {
+    const children = Array.from(node.childNodes);
+    for (const child of children) {
+      if (child.nodeType === 8 /* COMMENT_NODE */) {
+        child.parentNode?.removeChild(child);
+        continue;
+      }
+      if (child.nodeType !== 1 /* ELEMENT_NODE */) continue;
+      const el = child as Element;
+      const tag = el.tagName.toLowerCase();
+
+      if (DROP_WITH_CONTENT_SVG_TAGS.has(tag) || !ALLOWED_SVG_TAGS.has(tag)) {
+        el.parentNode?.removeChild(el);
+        continue;
+      }
+
+      if (tag === 'style') {
+        el.textContent = sanitizeSvgStyleBlock(el.textContent ?? '');
+      }
+
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (
+          name.startsWith('on') ||
+          name === 'href' ||
+          name === 'xlink:href' ||
+          !ALLOWED_SVG_ATTRS.has(name)
+        ) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+        const decodedVal = decodeEntitiesForInspection(attr.value);
+        if (
+          /(?:javascript:|vbscript:|data:text\/html|expression\s*\()/i.test(decodedVal) ||
+          /url\s*\(\s*["']?\s*(?:https?:|javascript:|data:)/i.test(decodedVal)
+        ) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+        if (name === 'style') {
+          const cleaned = sanitizeSvgStyleBlock(attr.value);
+          if (cleaned) el.setAttribute('style', cleaned);
+          else el.removeAttribute(attr.name);
+        }
+      }
+
+      cleanSvgNode(el);
+    }
+  };
+
+  // Also sanitize attributes on root <svg>
+  const root = doc.documentElement;
+  for (const attr of Array.from(root.attributes)) {
+    const name = attr.name.toLowerCase();
+    if (name.startsWith('on') || name === 'href' || name === 'xlink:href' || !ALLOWED_SVG_ATTRS.has(name)) {
+      root.removeAttribute(attr.name);
+    }
+  }
+  cleanSvgNode(root);
+  return new XMLSerializer().serializeToString(root);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pure JS Fallback (for Node.js unit tests / non-DOM environments)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function stripDropBlocks(input: string, dropTags: Set<string>): string {
+  let out = input.replace(/<!--[\s\S]*?-->/g, '');
+  // Loop until fixed point to prevent nested reconstruction tricks like `<scr<script>ipt>`
+  let prev = '';
+  let guard = 0;
+  while (out !== prev && guard < 8) {
+    prev = out;
+    guard++;
+    for (const tag of dropTags) {
+      const pairedRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, 'gi');
+      const unclosedRe = new RegExp(`<${tag}\\b[^>]*\\/?>(?:[\\s\\S]*?)(?=<\\/${tag}\\s*>|$)`, 'gi');
+      out = out.replace(pairedRe, '');
+      // Remove self-closing or stray opening dangerous tags
+      out = out.replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, 'gi'), '');
+      out = out.replace(new RegExp(`<\\/${tag}\\s*>`, 'gi'), '');
+      void unclosedRe;
+    }
+  }
+  return out;
+}
+
+function parseTagAttributes(attrString: string): Array<{ name: string; value: string }> {
+  const attrs: Array<{ name: string; value: string }> = [];
+  const re = /([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(attrString)) !== null) {
+    const name = m[1];
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    attrs.push({ name, value });
+  }
+  return attrs;
+}
+
+function sanitizeHtmlFallback(rawHtml: string): string {
+  // Handle nested <svg> blocks explicitly via sanitizeSvgFallback
+  let out = rawHtml.replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, (svgBlock) => sanitizeSvgFallback(svgBlock));
+  out = stripDropBlocks(out, DROP_WITH_CONTENT_HTML_TAGS);
+
+  return out.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g, (_match, slash: string, rawTag: string, rawAttrs: string) => {
+    const tag = rawTag.toLowerCase();
+    if (!ALLOWED_HTML_TAGS.has(tag)) {
+      return '';
+    }
+    if (slash === '/') {
+      return `</${tag}>`;
+    }
+    const selfClosing = /\/\s*$/.test(rawAttrs);
+    const cleanedAttrSource = rawAttrs.replace(/\/\s*$/, '');
+    const parsedAttrs = parseTagAttributes(cleanedAttrSource);
+    const tagSpecific = ALLOWED_TAG_SPECIFIC_HTML_ATTRS[tag];
+    const outAttrs: string[] = [];
+    let hasSafeHref = false;
+
+    for (const { name, value } of parsedAttrs) {
+      const lower = name.toLowerCase();
+      if (lower.startsWith('on')) continue;
+      const allowed = ALLOWED_GLOBAL_HTML_ATTRS.has(lower) || Boolean(tagSpecific?.has(lower));
+      if (!allowed) continue;
+
+      if (lower === 'href') {
+        if (!isSafeLinkHref(value)) continue;
+        hasSafeHref = true;
+        outAttrs.push(`href="${escapeAttrValue(value)}"`);
+      } else if (lower === 'src') {
+        if (!isSafeImageSrc(value)) continue;
+        outAttrs.push(`src="${escapeAttrValue(value)}"`);
+      } else if (lower === 'style') {
+        const safeCss = sanitizeInlineStyle(value);
+        if (safeCss) outAttrs.push(`style="${escapeAttrValue(safeCss)}"`);
+      } else if (lower === 'type' && tag === 'button') {
+        outAttrs.push('type="button"');
+      } else if (lower === 'rel' && tag === 'a') {
+        // normalized below
+      } else {
+        outAttrs.push(`${lower}="${escapeAttrValue(value)}"`);
+      }
+    }
+
+    if (tag === 'a' && hasSafeHref) {
+      outAttrs.push('rel="noopener noreferrer"');
+    }
+
+    const attrJoin = outAttrs.length > 0 ? ` ${outAttrs.join(' ')}` : '';
+    return `<${tag}${attrJoin}${selfClosing ? ' /' : ''}>`;
+  });
+}
+
+function sanitizeSvgFallback(rawSvg: string): string {
+  if (!rawSvg) return '';
+  let out = stripDropBlocks(rawSvg, DROP_WITH_CONTENT_SVG_TAGS);
+  // Sanitize inline <style> blocks inside SVG
+  out = out.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi, (_m, _a, css: string) => {
+    const cleaned = sanitizeSvgStyleBlock(css);
+    return `<style>${cleaned}</style>`;
+  });
+
+  out = out.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)([^>]*)>/g, (_match, slash: string, rawTag: string, rawAttrs: string) => {
+    const tag = rawTag.toLowerCase();
+    if (!ALLOWED_SVG_TAGS.has(tag)) return '';
+    if (slash === '/') return `</${tag}>`;
+
+    const selfClosing = /\/\s*$/.test(rawAttrs);
+    const cleanedAttrSource = rawAttrs.replace(/\/\s*$/, '');
+    const parsedAttrs = parseTagAttributes(cleanedAttrSource);
+    const outAttrs: string[] = [];
+
+    for (const { name, value } of parsedAttrs) {
+      const lower = name.toLowerCase();
+      if (lower.startsWith('on') || lower === 'href' || lower === 'xlink:href') continue;
+      if (!ALLOWED_SVG_ATTRS.has(lower)) continue;
+      const decoded = decodeEntitiesForInspection(value);
+      if (
+        /(?:javascript:|vbscript:|data:text\/html|expression\s*\()/i.test(decoded) ||
+        /url\s*\(\s*["']?\s*(?:https?:|javascript:|data:)/i.test(decoded)
+      ) {
+        continue;
+      }
+      if (lower === 'style') {
+        const cleaned = sanitizeSvgStyleBlock(value);
+        if (cleaned) outAttrs.push(`style="${escapeAttrValue(cleaned)}"`);
+      } else {
+        outAttrs.push(`${name}="${escapeAttrValue(value)}"`);
+      }
+    }
+
+    const attrJoin = outAttrs.length > 0 ? ` ${outAttrs.join(' ')}` : '';
+    return `<${rawTag}${attrJoin}${selfClosing ? ' /' : ''}>`;
+  });
+
+  return out;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Public API
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function sanitizeStudyHtml(rawHtml: string): string {
+  if (!rawHtml || typeof rawHtml !== 'string') return '';
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      return sanitizeHtmlWithDomParser(rawHtml);
+    } catch {
+      return sanitizeHtmlFallback(rawHtml);
+    }
+  }
+  return sanitizeHtmlFallback(rawHtml);
+}
+
+export function sanitizeRenderedSvg(rawSvg: string): string {
+  if (!rawSvg || typeof rawSvg !== 'string') return '';
+  if (typeof DOMParser !== 'undefined' && typeof XMLSerializer !== 'undefined') {
+    try {
+      return sanitizeSvgWithDomParser(rawSvg);
+    } catch {
+      return sanitizeSvgFallback(rawSvg);
+    }
+  }
+  return sanitizeSvgFallback(rawSvg);
+}

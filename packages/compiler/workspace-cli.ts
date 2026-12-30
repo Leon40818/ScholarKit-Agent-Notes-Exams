@@ -10,6 +10,7 @@ import {
   dehydrateStudioBundle,
 } from '@schema/bundle-codec';
 import { compileCourseDir, slicePortableCourse } from './index';
+import { auditCourseDir } from './audit/index';
 
 const ENGINE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -223,16 +224,40 @@ async function cmdBuild(args: string[]) {
   }
 }
 
+async function cmdAudit(args: string[]) {
+  const courseDir = path.resolve(getFlag(args, '--course-dir') || path.join(process.cwd(), 'outputs'));
+  const scopeRaw = getFlag(args, '--scope') || 'all';
+  const scope = (['all', 'notes', 'exams'].includes(scopeRaw) ? scopeRaw : 'all') as
+    | 'all'
+    | 'notes'
+    | 'exams';
+  const examId = getFlag(args, '--exam-id');
+  const requireV42Meta = hasFlag(args, '--require-v42-meta');
+
+  const report = await auditCourseDir(courseDir, {
+    scope,
+    examId,
+    requireV42Meta,
+  });
+
+  console.log(JSON.stringify(report, null, 2));
+  if (report.exitCode !== 0) {
+    process.exit(report.exitCode);
+  }
+}
+
 async function main() {
   const [, , subcommand = 'check', ...args] = process.argv;
   if (subcommand === 'init') {
     await cmdInit(args);
   } else if (subcommand === 'check') {
     await cmdCheck(args);
+  } else if (subcommand === 'audit') {
+    await cmdAudit(args);
   } else if (subcommand === 'build') {
     await cmdBuild(args);
   } else {
-    throw new Error(`Unknown subcommand "${subcommand}". Expected: init | check | build.`);
+    throw new Error(`Unknown subcommand "${subcommand}". Expected: init | check | audit | build.`);
   }
 }
 

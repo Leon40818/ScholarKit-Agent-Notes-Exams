@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Database,
+  ExternalLink,
   Globe,
   Image as ImageIcon,
   Loader2,
@@ -14,6 +15,9 @@ import {
   DEFAULT_CORS_PROXY_URL,
   DEFAULT_PLANTUML_ENDPOINT,
   getActiveAiProfile,
+  resolveEmbeddingKeyPortal,
+  resolveImageKeyPortal,
+  resolveWebSearchKeyPortal,
   type AiConfigState,
   type AiEmbeddingConfig,
   type AiImageAspectRatio,
@@ -393,10 +397,27 @@ export function AiMediaEmbeddingSettingsTab({
                   />
                 </div>
                 <div className="space-y-1">
-                  <FormFieldHeader
-                    label={isEn ? 'Embedding API Key' : '独立 API Key（本地 Ollama 可留空）'}
-                    htmlFor="ai-emb-key"
-                  />
+                  {(() => {
+                    const embPortal = resolveEmbeddingKeyPortal(emb);
+                    return (
+                      <FormFieldHeader
+                        label={isEn ? 'Embedding API Key' : '独立 API Key（本地 Ollama 可留空）'}
+                        htmlFor="ai-emb-key"
+                        action={
+                          <a
+                            href={embPortal.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid="ai-embedding-key-portal"
+                            className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                          >
+                            <span>{isEn ? embPortal.labelEn : embPortal.labelZh}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                          </a>
+                        }
+                      />
+                    );
+                  })()}
                   <input
                     id="ai-emb-key"
                     type="password"
@@ -632,7 +653,27 @@ export function AiMediaEmbeddingSettingsTab({
                     />
                   </div>
                   <div className="space-y-1 sm:col-span-2">
-                    <FormFieldHeader label={isEn ? 'Image API Key' : '独立绘图 API Key'} htmlFor="ai-img-key" />
+                    {(() => {
+                      const imgPortal = resolveImageKeyPortal(img);
+                      return (
+                        <FormFieldHeader
+                          label={isEn ? 'Image API Key' : '独立绘图 API Key'}
+                          htmlFor="ai-img-key"
+                          action={
+                            <a
+                              href={imgPortal.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="ai-image-key-portal"
+                              className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                            >
+                              <span>{isEn ? imgPortal.labelEn : imgPortal.labelZh}</span>
+                              <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                            </a>
+                          }
+                        />
+                      );
+                    })()}
                     <input
                       id="ai-img-key"
                       type="password"
@@ -779,10 +820,27 @@ export function AiMediaEmbeddingSettingsTab({
 
             {webSearch.provider === 'searxng' ? (
               <div className="space-y-1 sm:col-span-2">
-                <FormFieldHeader
-                  label={isEn ? 'SearXNG Base URL (Direct fetch only)' : '自建 SearXNG 地址（仅浏览器直连，不进公共代理）'}
-                  htmlFor="ai-ws-searxng"
-                />
+                {(() => {
+                  const wsPortal = resolveWebSearchKeyPortal('searxng');
+                  return (
+                    <FormFieldHeader
+                      label={isEn ? 'SearXNG Base URL (Direct fetch only)' : '自建 SearXNG 地址（仅浏览器直连，不进公共代理）'}
+                      htmlFor="ai-ws-searxng"
+                      action={
+                        <a
+                          href={wsPortal.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="ai-websearch-key-portal"
+                          className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                        >
+                          <span>{isEn ? wsPortal.labelEn : wsPortal.labelZh}</span>
+                          <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                        </a>
+                      }
+                    />
+                  );
+                })()}
                 <input
                   id="ai-ws-searxng"
                   type="text"
@@ -794,10 +852,27 @@ export function AiMediaEmbeddingSettingsTab({
               </div>
             ) : (
               <div className="space-y-1 sm:col-span-2">
-                <FormFieldHeader
-                  label={isEn ? 'Search Provider API Key' : '搜索引擎 API Key'}
-                  htmlFor="ai-ws-apikey"
-                />
+                {(() => {
+                  const wsPortal = resolveWebSearchKeyPortal(webSearch.provider);
+                  return (
+                    <FormFieldHeader
+                      label={isEn ? 'Search Provider API Key' : '搜索引擎 API Key'}
+                      htmlFor="ai-ws-apikey"
+                      action={
+                        <a
+                          href={wsPortal.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="ai-websearch-key-portal"
+                          className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                        >
+                          <span>{isEn ? wsPortal.labelEn : wsPortal.labelZh}</span>
+                          <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                        </a>
+                      }
+                    />
+                  );
+                })()}
                 <input
                   id="ai-ws-apikey"
                   data-testid="ai-setting-websearch-apikey"

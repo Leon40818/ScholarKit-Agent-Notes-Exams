@@ -156,6 +156,83 @@ class TestScholarKitCourseTools(unittest.TestCase):
             self.assertEqual(p_slice.returncode, 0, p_slice.stderr or p_slice.stdout)
             self.assertTrue((outputs / "portable" / "mod-01-topic.html").is_file())
 
+    def test_audit_layer1_hard_gates_and_layer2_radar(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sk-lecture-audit-") as tmp:
+            outputs = Path(tmp) / "outputs"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(COURSE_TOOLS),
+                    "init",
+                    "--course-dir",
+                    str(outputs),
+                    "--id",
+                    "audit-course",
+                    "--title-en",
+                    "Audit Course",
+                    "--title-zh",
+                    "审计测试课",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+
+            # 1. Clean template passes audit with exit 0 and 0 hard errors
+            mod_path = outputs / "modules" / "01-topic.md"
+            mod_path.write_text(WEEK_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
+            p_ok = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(COURSE_TOOLS),
+                    "audit",
+                    "--course-dir",
+                    str(outputs),
+                    "--scope",
+                    "notes",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr or p_ok.stdout)
+            ok_report = json.loads(p_ok.stdout)
+            self.assertEqual(ok_report["summary"]["hardErrorCount"], 0)
+
+            # 2. Layer 1 hard error: KaTeX syntax error + unknown directive -> exit 2
+            bad_md = WEEK_TEMPLATE.read_text(encoding="utf-8") + "\n\n:::concpet{id=\"typo\"}\nBroken $\\frac{1}{$\n:::\n"
+            mod_path.write_text(bad_md, encoding="utf-8")
+            p_fail = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(COURSE_TOOLS),
+                    "audit",
+                    "--course-dir",
+                    str(outputs),
+                    "--scope",
+                    "notes",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(p_fail.returncode, 2, p_fail.stderr or p_fail.stdout)
+            fail_report = json.loads(p_fail.stdout)
+            codes = {f["code"] for f in fail_report["notes"]["hardErrors"]}
+            self.assertIn("UNKNOWN_DIRECTIVE", codes)
+
 
 if __name__ == "__main__":
     unittest.main()

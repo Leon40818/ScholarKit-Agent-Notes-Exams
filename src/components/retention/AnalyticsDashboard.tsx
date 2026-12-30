@@ -41,6 +41,7 @@ import {
 import { streamAiChat } from '@/engine/ai-client';
 import { AI_MEMORY_CHANGE_EVENT, AI_WORKSPACE_RELOAD_EVENT } from '@/engine/ai-store';
 import { downloadMarkdownFile } from '@/engine/export-ai-pack';
+import { computeCardMaturityBreakdown } from '@/lib/fsrs-session';
 import { useStudy } from '@/engine/study-context';
 import {
   buildAnalyticsSnapshot,
@@ -924,6 +925,86 @@ export function AnalyticsDashboard() {
           currentStreakDays={analytics.kpis.currentStreakDays}
           longestStreakDays={analytics.kpis.longestStreakDays}
         />
+
+        {/* Card Maturity Distribution Strip (New / Learning / Young <21d / Mature >=21d / Suspended / Leech) */}
+        {(() => {
+          const mat = computeCardMaturityBreakdown(fsrsCards);
+          if (mat.total === 0) return null;
+          const pct = (n: number) => Math.round((n / mat.total) * 100);
+          return (
+            <div
+              data-testid="analytics-card-maturity"
+              className="rounded-2xl border border-border bg-surface p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-semibold text-foreground">
+                  {isEn ? 'Flashcard Maturity Distribution' : '闪卡记忆成熟度分布'}
+                </div>
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {isEn
+                    ? `${mat.total} total · ${mat.leechCount} leech · ${mat.suspendedCount} suspended`
+                    : `共 ${mat.total} 张 · 水蛭卡 ${mat.leechCount} · 暂停 ${mat.suspendedCount}`}
+                </span>
+              </div>
+              <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-subtle">
+                {mat.newCount > 0 && (
+                  <div
+                    className="h-full bg-primary/80"
+                    style={{ width: `${(mat.newCount / mat.total) * 100}%` }}
+                    title={isEn ? `New: ${mat.newCount}` : `新卡: ${mat.newCount}`}
+                  />
+                )}
+                {mat.learningCount > 0 && (
+                  <div
+                    className="h-full bg-sem-core/80"
+                    style={{ width: `${(mat.learningCount / mat.total) * 100}%` }}
+                    title={isEn ? `Learning: ${mat.learningCount}` : `学习中: ${mat.learningCount}`}
+                  />
+                )}
+                {mat.youngCount > 0 && (
+                  <div
+                    className="h-full bg-sem-warn/80"
+                    style={{ width: `${(mat.youngCount / mat.total) * 100}%` }}
+                    title={isEn ? `Young (<21d): ${mat.youngCount}` : `青年期 (<21天): ${mat.youngCount}`}
+                  />
+                )}
+                {mat.matureCount > 0 && (
+                  <div
+                    className="h-full bg-sem-ok/85"
+                    style={{ width: `${(mat.matureCount / mat.total) * 100}%` }}
+                    title={isEn ? `Mature (≥21d): ${mat.matureCount}` : `成熟期 (≥21天): ${mat.matureCount}`}
+                  />
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 tabular-nums">
+                <div className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-primary/80" />
+                  <span>{isEn ? 'New' : '新卡'}</span>
+                  <strong className="text-foreground">{mat.newCount}</strong>
+                  <span>({pct(mat.newCount)}%)</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-sem-core/80" />
+                  <span>{isEn ? 'Learning' : '当日巩固'}</span>
+                  <strong className="text-foreground">{mat.learningCount}</strong>
+                  <span>({pct(mat.learningCount)}%)</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-sem-warn/80" />
+                  <span>{isEn ? 'Young (<21d)' : '青年期 (<21天)'}</span>
+                  <strong className="text-foreground">{mat.youngCount}</strong>
+                  <span>({pct(mat.youngCount)}%)</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-sem-ok/85" />
+                  <span>{isEn ? 'Mature (≥21d)' : '成熟期 (≥21天)'}</span>
+                  <strong className="text-foreground">{mat.matureCount}</strong>
+                  <span>({pct(mat.matureCount)}%)</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Charts 2-7: 2-Column Responsive Grid */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">

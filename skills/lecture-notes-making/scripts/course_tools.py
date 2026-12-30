@@ -102,6 +102,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check", help="Validate course.yaml, modules/*.md, and exams/*.yaml")
     p_check.add_argument("--course-dir", required=True, help="Course outputs directory")
 
+    p_audit = sub.add_parser(
+        "audit",
+        help="Run 3-layer pedagogical & structural audit (Layer 1 hard gates = exit 2; Layer 2 radar = exit 0 JSON)",
+    )
+    p_audit.add_argument("--course-dir", required=True, help="Course outputs directory")
+    p_audit.add_argument(
+        "--scope",
+        choices=("all", "notes", "exams"),
+        default="notes",
+        help="Audit scope (default: notes)",
+    )
+    p_audit.add_argument("--exam-id", default=None, help="Optional exam id filter when auditing exams")
+    p_audit.add_argument(
+        "--require-v42-meta",
+        action="store_true",
+        help="Require difficultyScore (1-10) and assessmentType on all audited exam questions",
+    )
+
     p_build = sub.add_parser("build", help="Compile course into Studio site/ and portable index.html")
     p_build.add_argument("--course-dir", required=True, help="Course outputs directory")
     p_build.add_argument("--target", default=None, help="Optional portable slice: module:<id> or exam:<id>")
@@ -150,6 +168,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "check":
         return run_workspace_cli(engine_root, ["check", "--course-dir", course_dir])
+
+    if args.command == "audit":
+        cli_args = ["audit", "--course-dir", course_dir, "--scope", args.scope]
+        if args.exam_id:
+            cli_args.extend(["--exam-id", args.exam_id])
+        if args.require_v42_meta:
+            cli_args.append("--require-v42-meta")
+        return run_workspace_cli(engine_root, cli_args)
 
     if args.command == "build":
         cli_args = ["build", "--course-dir", course_dir]

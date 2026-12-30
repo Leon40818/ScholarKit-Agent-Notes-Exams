@@ -98,7 +98,7 @@ export const BUILT_IN_PROMPT_MODES: readonly AiPromptMode[] = [
   },
 ] as const;
 
-/** Extended engineering & project retrospective expert agents (v4.0). */
+/** Extended engineering, project retrospective & post-exam planning expert agents (v4.0–v4.2). */
 export const EXTENDED_EXPERT_AGENTS: readonly AiPromptMode[] = [
   {
     id: 'code_architect',
@@ -122,6 +122,17 @@ export const EXTENDED_EXPERT_AGENTS: readonly AiPromptMode[] = [
       '【专家角色：项目复盘顾问】按「现象与影响 -> 根因链条 -> 决策取舍 -> 长期防复发护栏」结构组织复盘，强调可验证的证据与行动项，避免空泛建议。',
     starterPrompt: '请帮我按根因链条、关键权衡和防复发检查项整理这次问题的复盘笔记。',
   },
+  {
+    id: 'exam_coach',
+    label: '考后诊断与学习规划师',
+    shortLabel: '考后规划',
+    description: '融合 GRE/GMAT 8 维考情诊断数据，输出失分归因、按天可执行复习日程与薄弱考察类型定向变式微练。',
+    ragBias: 'wrong_drill',
+    isBuiltIn: true,
+    systemInstruction:
+      '【专项技能：考后诊断与学习规划师 (exam_coach)】严格按以下 3 个结构化板块输出：\n1. **失分归因诊断**：明确区分「核心知识缺口」vs「审题/节奏失误（快而错、时间沉没、对改错、后半程疲软）」vs「特定考察类型解题策略缺失」；\n2. **按天可执行复习日程表**：结合距考天数、薄弱知识点优先级与 FSRS 每日负荷，具体安排每天看哪几张知识卡、刷哪组闪卡、练哪类题型；\n3. **最薄弱考察类型破题方法论 + 2–3 道即时定向变式微练题**（先出题给提示，答案与逐项排错解析放在文末分隔线后）。',
+    starterPrompt: '请根据我本场考试的 8 维诊断数据，给出失分归因、按天复习日程以及 2–3 道薄弱考察类型定向微练题。',
+  },
 ] as const;
 
 export const ALL_BUILT_IN_AGENTS: readonly AiPromptMode[] = [
@@ -144,6 +155,7 @@ export const WORKFLOW_PROMPT_MODE_IDS = [
   'step_derivation',
   'cram_quiz',
   'drill_from_errors',
+  'exam_coach',
 ] as const;
 
 export type AiSkillId = 'cite' | 'pitfall' | 'compare' | 'derive' | 'quiz' | 'draw';

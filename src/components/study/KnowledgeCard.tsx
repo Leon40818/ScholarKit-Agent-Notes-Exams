@@ -784,6 +784,17 @@ export function KnowledgeCard({
               {concept.reason}
             </p>
           )}
+          {concept.memoryAnchor && !compact && (
+            <div
+              data-testid={`concept-memory-anchor-${concept.id}`}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-primary/25 bg-primary-soft/25 px-2.5 py-1 text-[11.5px] text-foreground"
+            >
+              <span className="font-semibold text-primary">
+                {locale === 'en' ? 'Memory Anchor:' : '速记口诀：'}
+              </span>
+              <span>{concept.memoryAnchor}</span>
+            </div>
+          )}
         </div>
 
         {/* Action Controls */}

@@ -20,6 +20,7 @@ import {
   Flag,
   FlaskConical,
   FolderOpen,
+  Globe,
   GraduationCap,
   HardDrive,
   Keyboard,
@@ -63,6 +64,7 @@ import { ShortcutHelpDialog } from '@/components/shell/ShortcutHelpDialog';
 import { DEFAULT_CONCEPT_FILTER, cloneConceptFilter } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import { getLocaleDescriptor, useI18n, type UiLocale } from '@/lib/i18n';
+import { formatUxTerm, useInterfaceMode } from '@/lib/ux-mode';
 import { getKbUiCopy, shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import {
   MASTERY_STATUS_META,
@@ -203,6 +205,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   } = useConceptFilter();
 
   const { locale, t, pickText } = useI18n();
+  const { mode: interfaceMode } = useInterfaceMode();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
@@ -686,7 +689,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             testId="nav-flashcards"
             active={route.view === 'flashcards'}
             icon={Sparkles}
-            label={t('nav.flashcards')}
+            label={
+              interfaceMode === 'standard'
+                ? formatUxTerm('fsrs', 'standard', locale)
+                : t('nav.flashcards')
+            }
             badge={dueFsrsCards.length > 0 ? String(dueFsrsCards.length) : undefined}
             badgeVariant="primary"
             onClick={() => {
@@ -723,7 +730,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             testId="nav-graph"
             active={route.view === 'graph'}
             icon={Network}
-            label={t('nav.graph')}
+            label={
+              interfaceMode === 'standard'
+                ? formatUxTerm('prereq_dag', 'standard', locale)
+                : t('nav.graph')
+            }
             onClick={() => {
               navigate({ view: 'graph' });
               setMobileMenuOpen(false);
@@ -1485,7 +1496,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </Button>
 
-                {/* 1-Click UI Language Switcher Pill */}
+                {/* 1-Click UI Language Switcher Pill (Globe icon — distinct from content bilingual Languages icon) */}
                 <button
                   type="button"
                   data-testid="ui-locale-toggle"
@@ -1494,7 +1505,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   aria-label={t('topbar.localeToggle')}
                   className="inline-flex h-8 sm:h-9 xl:h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-subtle px-1.5 sm:px-2 text-[11px] font-semibold text-foreground hover:border-primary/45 hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Languages className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                  <Globe className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                   <span>{activeLocaleDesc.shortLabel}</span>
                 </button>
 
