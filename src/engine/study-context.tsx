@@ -67,6 +67,16 @@ import {
 import { getLocalDateKey } from '@/lib/learning-analytics';
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import {
+  TEXT_HIGHLIGHTS_CHANGE_EVENT,
+  loadAllTextHighlights,
+  replaceAllTextHighlights,
+} from '@/lib/text-highlights';
+import {
+  PERSONAL_CARDS_CHANGE_EVENT,
+  loadAllPersonalCards,
+  replaceAllPersonalCards,
+} from '@/lib/exam-sprint';
+import {
   appendFsrsReviewLog,
   deleteCollectionRecord,
   deleteExamDraft,
@@ -184,7 +194,12 @@ export type AppRoute =
       customTitle?: string;
       customQuestions?: CompiledQuestion[];
     }
-  | { view: 'flashcards'; conceptIds?: string[]; scopeLabel?: string }
+  | {
+      view: 'flashcards';
+      conceptIds?: string[];
+      scopeLabel?: string;
+      initialScope?: 'due' | 'all' | 'sprint';
+    }
   | { view: 'collections'; collectionId?: string }
   | { view: 'errors' }
   | { view: 'graph' }
@@ -1380,6 +1395,20 @@ function StudyProviderInner({
       }
       customFilterPresetsRef.current = parsedPresets;
       setCustomFilterPresets(parsedPresets);
+
+      const persistToStorage = !isLocalFileOnlyActive();
+      if (Array.isArray(snap.textHighlights)) {
+        replaceAllTextHighlights(snap.textHighlights, {
+          persistToStorage,
+          source: 'hydrate',
+        });
+      }
+      if (Array.isArray(snap.personalCards)) {
+        replaceAllPersonalCards(snap.personalCards, {
+          persistToStorage,
+          source: 'hydrate',
+        });
+      }
     },
     [courses],
   );
@@ -1404,6 +1433,8 @@ function StudyProviderInner({
         wrongItems: allWrongItemsRef.current,
         examDrafts: Object.values(allExamDraftsRef.current),
         readingPositions: Object.values(allReadingPositionsRef.current),
+        textHighlights: loadAllTextHighlights(),
+        personalCards: loadAllPersonalCards(),
         collections: collectionsRef.current,
         userSettings: filterPresetSettings,
         fsrsReviewLogs: allFsrsReviewLogsRef.current,
@@ -1415,6 +1446,22 @@ function StudyProviderInner({
       registerStudySnapshotProvider(null);
     };
   }, [activeCourse.meta.id]);
+
+  // Auto-sync user edits on offline text highlights & personal supplement cards to mounted `.scholarkit.json`
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onUserLocalChange = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ source?: string }>).detail;
+      if (detail?.source === 'hydrate') return;
+      void syncToBoundFile();
+    };
+    window.addEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onUserLocalChange);
+    window.addEventListener(PERSONAL_CARDS_CHANGE_EVENT, onUserLocalChange);
+    return () => {
+      window.removeEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onUserLocalChange);
+      window.removeEventListener(PERSONAL_CARDS_CHANGE_EVENT, onUserLocalChange);
+    };
+  }, []);
 
   const refreshLocalMountStatus = useCallback(async (): Promise<LocalMountStatus> => {
     const status = await inspectStoredMountHandle();

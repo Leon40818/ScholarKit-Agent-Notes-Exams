@@ -3,8 +3,12 @@ import type { MasteryStatus } from '@schema/index';
 import { masteryToScore } from './mastery';
 
 export const EXAM_DATE_STORAGE_KEY = 'scholarkit:course-exam-dates:v1';
+export const EXAM_DATE_CHANGE_EVENT = 'scholarkit:exam-date-changed';
 export const PERSONAL_CARDS_STORAGE_KEY = 'scholarkit:personal-cards:v1';
 export const PERSONAL_CARDS_CHANGE_EVENT = 'scholarkit:personal-cards-changed';
+
+let memoryPersonalCards: PersonalSupplementCard[] = [];
+let personalCardsMemoryOnly = false;
 
 export interface PersonalSupplementCard {
   id: string;
@@ -49,6 +53,9 @@ export function saveCourseExamDate(courseId: string, dateIso: string): void {
       delete parsed[courseId];
     }
     window.localStorage.setItem(EXAM_DATE_STORAGE_KEY, JSON.stringify(parsed));
+    window.dispatchEvent(
+      new CustomEvent(EXAM_DATE_CHANGE_EVENT, { detail: { courseId, dateIso } }),
+    );
   } catch {
     // ignore storage errors
   }
@@ -114,29 +121,90 @@ export function computeSprintCappedQueue(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Lightweight Personal Supplement Cards (localStorage + Markdown `.md` export)
+// Lightweight Personal Supplement Cards (Snapshot + localStorage + Markdown `.md` export)
 // ─────────────────────────────────────────────────────────────────────────────
 
+export function normalizePersonalSupplementCard(raw: unknown): PersonalSupplementCard | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === 'string' ? item.id.trim() : '';
+  const courseId = typeof item.courseId === 'string' ? item.courseId.trim() : '';
+  const moduleId = typeof item.moduleId === 'string' ? item.moduleId.trim() : '';
+  const title = typeof item.title === 'string' ? item.title.trim().slice(0, 120) : '';
+  const bodyMarkdown =
+    typeof item.bodyMarkdown === 'string' ? item.bodyMarkdown.trim().slice(0, 4000) : '';
+  if (!id || !courseId || !title || !bodyMarkdown) return null;
+  const sourceRef =
+    typeof item.sourceRef === 'string' && item.sourceRef.trim()
+      ? item.sourceRef.trim().slice(0, 180)
+      : undefined;
+  const nowIso = new Date().toISOString();
+  const createdAt =
+    typeof item.createdAt === 'string' && item.createdAt.trim() ? item.createdAt.trim() : nowIso;
+  const updatedAt =
+    typeof item.updatedAt === 'string' && item.updatedAt.trim() ? item.updatedAt.trim() : createdAt;
+  return {
+    id,
+    courseId,
+    moduleId,
+    title,
+    bodyMarkdown,
+    ...(sourceRef ? { sourceRef } : {}),
+    createdAt,
+    updatedAt,
+  };
+}
+
+function dedupePersonalCards(cards: readonly unknown[]): PersonalSupplementCard[] {
+  const seen = new Set<string>();
+  const out: PersonalSupplementCard[] = [];
+  for (const raw of cards) {
+    const rec = normalizePersonalSupplementCard(raw);
+    if (!rec || seen.has(rec.id)) continue;
+    seen.add(rec.id);
+    out.push(rec);
+    if (out.length >= 300) break;
+  }
+  return out;
+}
+
+export function setPersonalCardsMemoryOnly(enabled: boolean): void {
+  if (enabled && !personalCardsMemoryOnly) {
+    // Latch current storage records into memory before browser storage is cleared
+    memoryPersonalCards = loadAllPersonalCards();
+  }
+  personalCardsMemoryOnly = enabled;
+}
+
+export function clearPersonalCardsLocalStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PERSONAL_CARDS_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadAllPersonalCards(): PersonalSupplementCard[] {
-  if (typeof window === 'undefined') return [];
+  if (personalCardsMemoryOnly || typeof window === 'undefined') {
+    return memoryPersonalCards.slice();
+  }
   try {
     const raw = window.localStorage.getItem(PERSONAL_CARDS_STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw) {
+      memoryPersonalCards = [];
+      return [];
+    }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is PersonalSupplementCard =>
-        Boolean(
-          item &&
-            typeof item === 'object' &&
-            typeof item.id === 'string' &&
-            typeof item.courseId === 'string' &&
-            typeof item.title === 'string' &&
-            typeof item.bodyMarkdown === 'string',
-        ),
-    );
+    if (!Array.isArray(parsed)) {
+      memoryPersonalCards = [];
+      return [];
+    }
+    const normalized = dedupePersonalCards(parsed);
+    memoryPersonalCards = normalized;
+    return normalized.slice();
   } catch {
-    return [];
+    return memoryPersonalCards.slice();
   }
 }
 
@@ -149,14 +217,42 @@ export function loadCoursePersonalCards(
   );
 }
 
-function saveAllPersonalCards(cards: PersonalSupplementCard[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(PERSONAL_CARDS_STORAGE_KEY, JSON.stringify(cards.slice(0, 300)));
-    window.dispatchEvent(new CustomEvent(PERSONAL_CARDS_CHANGE_EVENT));
-  } catch {
-    // ignore storage errors
+function saveAllPersonalCards(
+  cards: readonly PersonalSupplementCard[],
+  options?: { persistToStorage?: boolean; source?: 'user' | 'hydrate' },
+): void {
+  const bounded = dedupePersonalCards(cards);
+  memoryPersonalCards = bounded;
+  const shouldPersist = options?.persistToStorage ?? !personalCardsMemoryOnly;
+  if (typeof window !== 'undefined') {
+    if (shouldPersist) {
+      try {
+        window.localStorage.setItem(PERSONAL_CARDS_STORAGE_KEY, JSON.stringify(bounded));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    try {
+      window.dispatchEvent(
+        new CustomEvent(PERSONAL_CARDS_CHANGE_EVENT, {
+          detail: { source: options?.source ?? 'user' },
+        }),
+      );
+    } catch {
+      // ignore non-DOM environments
+    }
   }
+}
+
+export function replaceAllPersonalCards(
+  cards: readonly PersonalSupplementCard[],
+  options?: { persistToStorage?: boolean; source?: 'user' | 'hydrate' },
+): PersonalSupplementCard[] {
+  saveAllPersonalCards(cards, {
+    persistToStorage: options?.persistToStorage,
+    source: options?.source ?? 'hydrate',
+  });
+  return memoryPersonalCards.slice();
 }
 
 export function upsertPersonalCard(input: {

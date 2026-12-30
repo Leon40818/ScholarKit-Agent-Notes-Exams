@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Code2,
@@ -20,6 +20,7 @@ import {
 } from '@/engine/ai-config';
 import {
   generateAiImage,
+  normalizeAspectRatio,
   resolveEffectiveImageGenConfig,
   type GeneratedImageResult,
   type ImageGenDirective,
@@ -365,14 +366,22 @@ export function AiImageGenBlock({
   const isEn = locale === 'en';
   const { openMediaInspector } = useStudy();
 
+  const directiveKey = useMemo(
+    () => computeImagePromptKey(directive.prompt, directive.aspectRatio),
+    [directive.prompt, directive.aspectRatio],
+  );
+
   const [promptDraft, setPromptDraft] = useState(directive.prompt);
   const [aspectRatio, setAspectRatio] = useState<AiImageAspectRatio>(directive.aspectRatio);
   const [editingPrompt, setEditingPrompt] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<GeneratedImageResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const autoTriggeredRef = useRef(false);
   const objectUrlRef = useRef<string | null>(null);
+
+  const cacheHydrated = !streaming && hydratedKey === directiveKey;
 
   const assignResultSafe = useCallback((next: GeneratedImageResult | null) => {
     const prevUrl = objectUrlRef.current;
@@ -392,42 +401,60 @@ export function AiImageGenBlock({
     };
   }, []);
 
+  // Hydrate previously cached WebP illustration + edited prompt/aspectRatio by stable original directive slot key.
+  // Gates `auto_execute` strictly behind `cacheHydrated` to eliminate duplicate paid API calls on remount.
   useEffect(() => {
     setPromptDraft(directive.prompt);
     setAspectRatio(directive.aspectRatio);
-  }, [directive.prompt, directive.aspectRatio]);
-
-  // Hydrate previously cached WebP illustration from ScholarKitMediaCacheDB on remount/reload
-  useEffect(() => {
+    assignResultSafe(null);
+    autoTriggeredRef.current = false;
+    setHydratedKey(null);
     if (streaming) return;
+
     let cancelled = false;
-    const key = computeImagePromptKey(directive.prompt, directive.aspectRatio);
-    void getLatestCachedImageByPromptKey(key).then((cached) => {
-      if (cancelled || !cached || !cached.blob) return;
-      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
-      const url = URL.createObjectURL(cached.blob);
-      assignResultSafe({
-        blobId: cached.id,
-        displayUrl: url,
-        isTemporaryUrl: false,
-        mimeType: cached.mimeType,
+    void getLatestCachedImageByPromptKey(directiveKey)
+      .catch(() => null)
+      .then((cached) => {
+        if (cancelled) return;
+        if (cached && cached.blob) {
+          if (cached.prompt) {
+            setPromptDraft(cached.prompt);
+          }
+          if (cached.aspectRatio) {
+            setAspectRatio(normalizeAspectRatio(cached.aspectRatio, directive.aspectRatio));
+          }
+          if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            const url = URL.createObjectURL(cached.blob);
+            assignResultSafe({
+              blobId: cached.id,
+              displayUrl: url,
+              isTemporaryUrl: false,
+              mimeType: cached.mimeType,
+            });
+          }
+          autoTriggeredRef.current = true;
+        }
+        setHydratedKey(directiveKey);
       });
-    });
     return () => {
       cancelled = true;
     };
-  }, [directive.prompt, directive.aspectRatio, streaming, assignResultSafe]);
+  }, [directiveKey, directive.prompt, directive.aspectRatio, streaming, assignResultSafe]);
 
   const handleGenerate = useCallback(async () => {
     setGenerating(true);
     setErrorMsg(null);
     try {
       const cfg = loadAiConfig();
-      const generated = await generateAiImage(cfg, {
-        prompt: promptDraft.trim() || directive.prompt,
-        aspectRatio,
-        caption: directive.caption,
-      });
+      const generated = await generateAiImage(
+        cfg,
+        {
+          prompt: promptDraft.trim() || directive.prompt,
+          aspectRatio,
+          caption: directive.caption,
+        },
+        { promptKey: directiveKey },
+      );
       assignResultSafe(generated);
       setEditingPrompt(false);
     } catch (err) {
@@ -435,17 +462,17 @@ export function AiImageGenBlock({
     } finally {
       setGenerating(false);
     }
-  }, [promptDraft, directive.prompt, directive.caption, aspectRatio, assignResultSafe]);
+  }, [promptDraft, directive.prompt, directive.caption, aspectRatio, directiveKey, assignResultSafe]);
 
   useEffect(() => {
-    if (streaming || autoTriggeredRef.current || result) return;
+    if (streaming || !cacheHydrated || autoTriggeredRef.current || result || generating) return;
     const cfg = loadAiConfig();
     const resolved = resolveEffectiveImageGenConfig(cfg);
     if (resolved && resolved.autoTriggerPolicy === 'auto_execute') {
       autoTriggeredRef.current = true;
       void handleGenerate();
     }
-  }, [streaming, result, handleGenerate]);
+  }, [streaming, cacheHydrated, result, generating, handleGenerate]);
 
   const handleDownloadImage = () => {
     if (!result) return;
@@ -460,6 +487,7 @@ export function AiImageGenBlock({
   return (
     <div
       data-testid="ai-image-gen-card"
+      data-cache-hydrated={cacheHydrated ? 'true' : 'false'}
       className="my-2.5 overflow-hidden rounded-xl border border-border bg-surface-subtle/50"
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/80 bg-surface px-2.5 py-1.5 text-[11px]">
@@ -470,6 +498,7 @@ export function AiImageGenBlock({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            data-testid="ai-image-gen-edit-btn"
             onClick={() => setEditingPrompt((v) => !v)}
             className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
           >
@@ -510,12 +539,16 @@ export function AiImageGenBlock({
             {editingPrompt ? (
               <textarea
                 rows={3}
+                data-testid="ai-image-gen-prompt-input"
                 value={promptDraft}
                 onChange={(e) => setPromptDraft(e.target.value)}
                 className="w-full rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
               />
             ) : (
-              <p className="rounded-md border border-border/70 bg-surface px-2 py-1.5 font-mono text-[11px] leading-relaxed text-muted-foreground line-clamp-3">
+              <p
+                data-testid="ai-image-gen-prompt-preview"
+                className="rounded-md border border-border/70 bg-surface px-2 py-1.5 font-mono text-[11px] leading-relaxed text-muted-foreground line-clamp-3"
+              >
                 {promptDraft}
               </p>
             )}
@@ -525,6 +558,8 @@ export function AiImageGenBlock({
                   <button
                     key={ar}
                     type="button"
+                    data-testid={`ai-image-gen-aspect-${ar}`}
+                    data-active={aspectRatio === ar ? 'true' : 'false'}
                     onClick={() => setAspectRatio(ar)}
                     className={cn(
                       'rounded border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer',
@@ -574,8 +609,9 @@ export function AiImageGenBlock({
         {result && (
           <div className="space-y-1.5">
             <img
+              data-testid="ai-image-gen-img"
               src={result.displayUrl}
-              alt={directive.caption || directive.prompt}
+              alt={directive.caption || promptDraft}
               onClick={() =>
                 openMediaInspector({
                   kind: 'image',

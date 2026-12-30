@@ -99,7 +99,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
   }, [thinkingCap, currentDialLevel, isEn]);
 
   return (
-    <div ref={containerRef} className="inline-flex items-center">
+    <div ref={containerRef} className="inline-flex min-w-0 items-center">
       <button
         type="button"
         data-testid="ai-quick-model-switcher"
@@ -111,7 +111,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
             : `切换模型与思考强度：${activeProfile.name}（${activeProfile.model}）`
         }
         className={cn(
-          'inline-flex h-7 max-w-[14.5rem] items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer',
+          'inline-flex h-7 min-w-0 max-w-[10.5rem] items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
           modelSwitcherOpen
             ? 'border-border-strong bg-surface-subtle text-foreground shadow-xs'
             : 'border-border bg-surface text-foreground hover:bg-surface-subtle',

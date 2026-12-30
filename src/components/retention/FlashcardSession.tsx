@@ -19,6 +19,7 @@ import type { StoredFsrsCard } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
 import { deserializeCard, previewCardGrades, type ReviewGradeKey } from '@/engine/fsrs';
 import {
+  EXAM_DATE_CHANGE_EVENT,
   computeSprintCappedQueue,
   getDaysUntilExam,
   loadCourseExamDate,
@@ -158,7 +159,9 @@ export function FlashcardSession() {
     [activeCourse.meta.id, activeCourse.modules],
   );
 
-  const [scope, setScope] = useState<'due' | 'all' | 'sprint'>('due');
+  const [scope, setScope] = useState<'due' | 'all' | 'sprint'>(() =>
+    route.view === 'flashcards' && route.initialScope ? route.initialScope : 'due',
+  );
   const [pullBoosted, setPullBoosted] = useState(false);
   const [examDate, setExamDate] = useState<string>(() =>
     loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate),
@@ -172,8 +175,21 @@ export function FlashcardSession() {
     initialScope.cardTypeFilter,
   );
 
+  const routeInitialScope = route.view === 'flashcards' ? route.initialScope : undefined;
   useEffect(() => {
-    setExamDate(loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate));
+    if (routeInitialScope) {
+      setScope(routeInitialScope);
+      setFlipped(false);
+    }
+  }, [routeInitialScope]);
+
+  useEffect(() => {
+    const syncExamDate = () =>
+      setExamDate(loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate));
+    syncExamDate();
+    if (typeof window === 'undefined') return;
+    window.addEventListener(EXAM_DATE_CHANGE_EVENT, syncExamDate);
+    return () => window.removeEventListener(EXAM_DATE_CHANGE_EVENT, syncExamDate);
   }, [activeCourse.meta.id, activeCourse.meta.examDate]);
 
   const daysUntilExam = useMemo(() => getDaysUntilExam(examDate), [examDate]);
@@ -488,6 +504,8 @@ export function FlashcardSession() {
               <button
                 key={k}
                 type="button"
+                data-testid={`fsrs-scope-${k}`}
+                data-active={scope === k ? 'true' : 'false'}
                 onClick={() => {
                   setScope(k);
                   setFlipped(false);

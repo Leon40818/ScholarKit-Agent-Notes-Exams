@@ -8,7 +8,7 @@ import Dexie, { type Table } from 'dexie';
  */
 export interface CachedAiImageRecord {
   id: string;
-  /** Deterministic lookup key derived from normalized prompt + aspect ratio for remount hydration. */
+  /** Deterministic lookup key derived from original directive slot for remount hydration. */
   promptKey?: string;
   mimeType: string;
   blob: Blob;
@@ -16,6 +16,7 @@ export interface CachedAiImageRecord {
   width?: number;
   height?: number;
   prompt: string;
+  aspectRatio?: string;
   caption?: string;
   createdAt: number;
   lastAccessedAt: number;
@@ -47,6 +48,13 @@ class ScholarKitMediaCacheDB extends Dexie {
 
 const mediaDb = new ScholarKitMediaCacheDB();
 const memoryMediaFallback = new Map<string, CachedAiImageRecord>();
+let lastCreatedTimestamp = 0;
+
+function nextMonotonicTimestamp(): number {
+  const now = Date.now();
+  lastCreatedTimestamp = now > lastCreatedTimestamp ? now : lastCreatedTimestamp + 1;
+  return lastCreatedTimestamp;
+}
 
 function hasIndexedDb(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -97,10 +105,11 @@ export async function putCachedImageBlob(input: {
   promptKey?: string;
   rawBlob: Blob;
   prompt: string;
+  aspectRatio?: string;
   caption?: string;
 }): Promise<CachedAiImageRecord> {
   const { blob, width, height } = await compressImageBlobToWebp(input.rawBlob);
-  const now = Date.now();
+  const now = nextMonotonicTimestamp();
   const record: CachedAiImageRecord = {
     id: input.id ?? `img-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     ...(input.promptKey ? { promptKey: input.promptKey } : {}),
@@ -109,7 +118,8 @@ export async function putCachedImageBlob(input: {
     byteSize: blob.size,
     width,
     height,
-    prompt: input.prompt.slice(0, 600),
+    prompt: input.prompt.slice(0, 1200),
+    ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
     caption: input.caption?.slice(0, 160),
     createdAt: now,
     lastAccessedAt: now,

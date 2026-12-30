@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Code2,
   CornerUpLeft,
   Database,
   Download,
@@ -17,6 +18,7 @@ import {
   FileCheck2,
   Filter,
   Flag,
+  FlaskConical,
   FolderOpen,
   GraduationCap,
   HardDrive,
@@ -35,6 +37,8 @@ import {
   PanelRightOpen,
   Pin,
   PinOff,
+  Scale,
+  ScrollText,
   Search,
   Sparkles,
   Sun,
@@ -59,6 +63,7 @@ import { ShortcutHelpDialog } from '@/components/shell/ShortcutHelpDialog';
 import { DEFAULT_CONCEPT_FILTER, cloneConceptFilter } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import { getLocaleDescriptor, useI18n, type UiLocale } from '@/lib/i18n';
+import { getKbUiCopy, shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import {
   MASTERY_STATUS_META,
   computeMasterySummary,
@@ -572,9 +577,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isFileProtocol =
     typeof window !== 'undefined' && window.location.protocol === 'file:';
 
+  const kbCopy = getKbUiCopy(activeCourse.meta.kbType, locale);
+  const showAcademicExamChrome = shouldShowAcademicExamChrome(
+    activeCourse.meta,
+    activeCourse.exams.length,
+  );
+  const BrandIcon =
+    kbCopy.kbType === 'codebase'
+      ? Code2
+      : kbCopy.kbType === 'project_log'
+        ? ScrollText
+        : kbCopy.kbType === 'adr'
+          ? Scale
+          : kbCopy.kbType === 'research'
+            ? FlaskConical
+            : GraduationCap;
+
   const sidebarContent = (
     <div className="flex h-full flex-col sk-safe-bottom">
-      {/* Brand / Course Switcher */}
+      {/* Brand / Workspace Switcher */}
       <div className="border-b border-border px-4 py-3.5">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -586,18 +607,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="flex items-center gap-2 text-left cursor-pointer"
           >
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <GraduationCap className="h-4 w-4" />
+              <BrandIcon className="h-4 w-4" />
             </span>
             <div>
               <div className="text-sm font-semibold tracking-tight text-foreground leading-none">
                 ScholarKit
               </div>
-              <div className="mt-0.5 text-[11px] text-muted-foreground">
-                {isPortable
-                  ? locale === 'en'
-                    ? 'Portable Offline Study Pack'
-                    : '便携离线学习包'
-                  : t('nav.brandSubtitle')}
+              <div
+                data-testid="sidebar-brand-subtitle"
+                className="mt-0.5 text-[11px] text-muted-foreground"
+              >
+                {isPortable ? kbCopy.portableSubtitle : kbCopy.brandSubtitle}
               </div>
             </div>
           </button>
@@ -615,7 +635,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <select
             value={activeCourse.meta.id}
             onChange={(e) => selectCourse(e.target.value)}
-            aria-label={t('nav.courseSelector')}
+            aria-label={kbCopy.switcherAriaLabel}
             className="mt-3 w-full rounded-md border border-border bg-surface-subtle px-2.5 py-1.5 text-xs text-foreground"
           >
             {courses.map((c) => (
@@ -630,20 +650,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Navigation Sections */}
       <nav
-        aria-label={locale === 'en' ? 'Course navigation' : '课程导航'}
+        aria-label={kbCopy.navAriaLabel}
         className="flex-1 overflow-y-auto px-3 py-3 space-y-5"
       >
         <div className="space-y-0.5">
           <NavItem
+            testId="nav-dashboard"
             active={route.view === 'dashboard'}
             icon={LayoutDashboard}
-            label={t('nav.dashboard')}
+            label={kbCopy.dashboardNav}
             onClick={() => {
               navigate({ view: 'dashboard' });
               setMobileMenuOpen(false);
             }}
           />
           <NavItem
+            testId="nav-collections"
             active={route.view === 'collections'}
             icon={Bookmark}
             label={t('nav.collections')}
@@ -661,6 +683,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             }}
           />
           <NavItem
+            testId="nav-flashcards"
             active={route.view === 'flashcards'}
             icon={Sparkles}
             label={t('nav.flashcards')}
@@ -671,17 +694,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               setMobileMenuOpen(false);
             }}
           />
-          <NavItem
-            active={route.view === 'errors'}
-            icon={AlertOctagon}
-            label={t('nav.errorsWeakness')}
-            badge={unresolvedWrongCount > 0 ? String(unresolvedWrongCount) : undefined}
-            badgeVariant="core"
-            onClick={() => {
-              navigate({ view: 'errors' });
-              setMobileMenuOpen(false);
-            }}
-          />
+          {showAcademicExamChrome && (
+            <NavItem
+              testId="nav-errors"
+              active={route.view === 'errors'}
+              icon={AlertOctagon}
+              label={t('nav.errorsWeakness')}
+              badge={unresolvedWrongCount > 0 ? String(unresolvedWrongCount) : undefined}
+              badgeVariant="core"
+              onClick={() => {
+                navigate({ view: 'errors' });
+                setMobileMenuOpen(false);
+              }}
+            />
+          )}
           <NavItem
             testId="nav-analytics"
             active={route.view === 'analytics'}
@@ -694,6 +720,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             }}
           />
           <NavItem
+            testId="nav-graph"
             active={route.view === 'graph'}
             icon={Network}
             label={t('nav.graph')}
@@ -706,8 +733,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {activeCourse.modules.length > 0 && (
           <div>
-            <p className="px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground">
-              {t('nav.modules')} ({activeCourse.modules.length})
+            <p
+              data-testid="sidebar-modules-heading"
+              className="px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground"
+            >
+              {kbCopy.modulesNav} ({activeCourse.modules.length})
             </p>
             <div className="space-y-0.5">
               {activeCourse.modules.map((mod) => {
@@ -760,8 +790,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        {activeCourse.exams.length > 0 && (
-          <div>
+        {showAcademicExamChrome && activeCourse.exams.length > 0 && (
+          <div data-testid="sidebar-exams-section">
             <p className="px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground">
               {t('nav.exams')} ({activeCourse.exams.length})
             </p>
@@ -1549,6 +1579,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {!focusMode && !leftSidebarCollapsed && (
             <aside
               data-testid="desktop-left-sidebar"
+              data-kb-type={kbCopy.kbType}
               className={cn(
                 'no-print hidden xl:block w-64 shrink-0 border-r border-border bg-surface/65',
                 isAppShellSplit
@@ -1565,14 +1596,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div
               role="dialog"
               aria-modal="true"
-              aria-label={locale === 'en' ? 'Course navigation menu' : '课程导航菜单'}
+              aria-label={kbCopy.navAriaLabel}
               className="no-print fixed inset-0 z-50 flex xl:hidden"
             >
               <div
                 className="fixed inset-0 bg-black/40"
                 onClick={() => setMobileMenuOpen(false)}
               />
-              <aside className="relative z-10 w-72 max-w-[85vw] bg-surface shadow-2xl overscroll-contain">
+              <aside
+                data-kb-type={kbCopy.kbType}
+                className="relative z-10 w-72 max-w-[85vw] bg-surface shadow-2xl overscroll-contain"
+              >
                 {sidebarContent}
               </aside>
             </div>

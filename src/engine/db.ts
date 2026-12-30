@@ -2,8 +2,23 @@ import Dexie, { type Table } from 'dexie';
 import type { MasteryStatus } from '@schema/index';
 import { FLAG_COLORS, normalizeFlagColor, type FlagColor } from '@/lib/flags';
 import { normalizeMasteryStatus } from '@/lib/mastery';
+import {
+  clearTextHighlightsLocalStorage,
+  loadAllTextHighlights,
+  normalizeTextHighlightRecord,
+  replaceAllTextHighlights,
+  type TextHighlightRecord,
+} from '@/lib/text-highlights';
+import {
+  clearPersonalCardsLocalStorage,
+  loadAllPersonalCards,
+  normalizePersonalSupplementCard,
+  replaceAllPersonalCards,
+  type PersonalSupplementCard,
+} from '@/lib/exam-sprint';
 
 export { FLAG_COLORS, normalizeFlagColor, type FlagColor };
+export type { TextHighlightRecord, PersonalSupplementCard };
 
 export type ConfidenceLevel = 'sure' | 'unsure' | 'guess';
 
@@ -430,6 +445,8 @@ export interface ProgressSnapshot {
   wrongItems: WrongItemRecord[];
   examDrafts?: ExamDraftRecord[];
   readingPositions?: ReadingPositionRecord[];
+  textHighlights?: TextHighlightRecord[];
+  personalCards?: PersonalSupplementCard[];
   collections?: ConceptCollectionRecord[];
   aiMemories?: AiMemoryRecord[];
   userSettings?: UserSettingRecord[];
@@ -1854,6 +1871,8 @@ export function applyLoadFilters(
   let wrongItems = filterByCourse(snapshot.wrongItems);
   const examDrafts = filterByCourse(snapshot.examDrafts ?? []);
   const readingPositions = filterByCourse(snapshot.readingPositions ?? []);
+  let textHighlights = filterByCourse(snapshot.textHighlights ?? []);
+  const personalCards = filterByCourse(snapshot.personalCards ?? []);
   let collections = filterByCourse(snapshot.collections ?? []);
   let aiMemories = (snapshot.aiMemories ?? []).filter((m) =>
     courseId
@@ -1872,6 +1891,7 @@ export function applyLoadFilters(
 
   if (conceptSet) {
     conceptProgress = conceptProgress.filter((rec) => conceptSet.has(rec.conceptId));
+    textHighlights = textHighlights.filter((hl) => Boolean(hl.conceptId && conceptSet.has(hl.conceptId)));
     fsrsCards = fsrsCards.filter((card) => conceptSet.has(card.conceptId));
     fsrsReviewLogs = fsrsReviewLogs.filter((log) => conceptSet.has(log.conceptId));
     wrongItems = wrongItems.filter((item) =>
@@ -1946,6 +1966,8 @@ export function applyLoadFilters(
     wrongItems,
     examDrafts,
     readingPositions,
+    textHighlights,
+    personalCards,
     collections,
     aiMemories,
     userSettings,
@@ -1962,6 +1984,8 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
   const draftMirror = loadExamDraftsSync();
   const posMirror = loadReadingPositionsSync();
   const collectionsMirror = loadCollectionsSync();
+  const highlightsMirror = loadAllTextHighlights();
+  const personalCardsMirror = loadAllPersonalCards();
   const wantThreads =
     Boolean(options?.includeAiThreads) ||
     Boolean(options?.sections && options.sections.includes('ai_threads'));
@@ -2049,6 +2073,8 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
       wrongItems,
       examDrafts,
       readingPositions,
+      textHighlights: highlightsMirror,
+      personalCards: personalCardsMirror,
       collections,
       aiMemories,
       userSettings,
@@ -2081,6 +2107,18 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
           posMirror,
           (p) => p.key,
         ),
+        textHighlights:
+          highlightsMirror.length > 0
+            ? highlightsMirror
+            : (parsed.textHighlights ?? [])
+                .map((h) => normalizeTextHighlightRecord(h))
+                .filter((h): h is TextHighlightRecord => h !== null),
+        personalCards:
+          personalCardsMirror.length > 0
+            ? personalCardsMirror
+            : (parsed.personalCards ?? [])
+                .map((c) => normalizePersonalSupplementCard(c))
+                .filter((c): c is PersonalSupplementCard => c !== null),
         collections: mergeByUpdatedAt(
           (parsed.collections ?? []).map(normalizeCollectionRecord),
           collectionsMirror,
@@ -2115,6 +2153,8 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
       wrongItems: [],
       examDrafts: Object.values(draftMirror),
       readingPositions: Object.values(posMirror),
+      textHighlights: highlightsMirror,
+      personalCards: personalCardsMirror,
       collections: Object.values(collectionsMirror),
       aiMemories: [],
       userSettings: [],
@@ -2619,7 +2659,11 @@ export function resolveImportSections(
     inferred.add('mastery_notes');
     inferred.add('flags_collections');
   }
-  if (Array.isArray(snapshot.readingPositions)) {
+  if (
+    Array.isArray(snapshot.readingPositions) ||
+    Array.isArray(snapshot.textHighlights) ||
+    Array.isArray(snapshot.personalCards)
+  ) {
     inferred.add('mastery_notes');
   }
   if (Array.isArray(snapshot.collections)) {
@@ -2686,6 +2730,12 @@ export function mergeProgressSnapshots(
 
   let nextConceptProgress = current.conceptProgress.map(normalizeConceptProgressRecord);
   let nextReadingPositions = current.readingPositions ?? [];
+  let nextTextHighlights = (current.textHighlights ?? [])
+    .map((h) => normalizeTextHighlightRecord(h))
+    .filter((h): h is TextHighlightRecord => h !== null);
+  let nextPersonalCards = (current.personalCards ?? [])
+    .map((c) => normalizePersonalSupplementCard(c))
+    .filter((c): c is PersonalSupplementCard => c !== null);
   let nextCollections = (current.collections ?? []).map(normalizeCollectionRecord);
   let nextFsrsCards = current.fsrsCards;
   let nextExamAttempts = current.examAttempts;
@@ -2895,6 +2945,30 @@ export function mergeProgressSnapshots(
     );
   }
 
+  if (hasMasteryNotes && Array.isArray(incoming.textHighlights)) {
+    const incomingHighlights = incoming.textHighlights
+      .map((h) => normalizeTextHighlightRecord(h))
+      .filter((h): h is TextHighlightRecord => h !== null);
+    nextTextHighlights = replaceScoped(
+      nextTextHighlights,
+      incomingHighlights,
+      scopedCourseId,
+      (h) => h.courseId,
+    );
+  }
+
+  if (hasMasteryNotes && Array.isArray(incoming.personalCards)) {
+    const incomingCards = incoming.personalCards
+      .map((c) => normalizePersonalSupplementCard(c))
+      .filter((c): c is PersonalSupplementCard => c !== null);
+    nextPersonalCards = replaceScoped(
+      nextPersonalCards,
+      incomingCards,
+      scopedCourseId,
+      (c) => c.courseId,
+    );
+  }
+
   if (hasFlagsCollections && Array.isArray(incoming.collections)) {
     const incomingCols = incoming.collections
       .filter(
@@ -3044,6 +3118,8 @@ export function mergeProgressSnapshots(
       wrongItems: nextWrongItems,
       examDrafts: nextExamDrafts,
       readingPositions: nextReadingPositions,
+      textHighlights: nextTextHighlights,
+      personalCards: nextPersonalCards,
       collections: nextCollections,
       aiMemories: nextAiMemories,
       userSettings: nextUserSettings,
@@ -3072,6 +3148,18 @@ export async function replaceAllProgress(
     const posMap: Record<string, ReadingPositionRecord> = {};
     for (const p of merged.readingPositions ?? []) posMap[p.key] = p;
     writeReadingPositionsMirror(posMap);
+  }
+  if (sectionSet.has('mastery_notes') && Array.isArray(snapshot.textHighlights)) {
+    replaceAllTextHighlights(merged.textHighlights ?? [], {
+      persistToStorage: true,
+      source: 'hydrate',
+    });
+  }
+  if (sectionSet.has('mastery_notes') && Array.isArray(snapshot.personalCards)) {
+    replaceAllPersonalCards(merged.personalCards ?? [], {
+      persistToStorage: true,
+      source: 'hydrate',
+    });
   }
   if (sectionSet.has('flags_collections') && Array.isArray(snapshot.collections)) {
     const colMap: Record<string, ConceptCollectionRecord> = {};
@@ -3232,6 +3320,8 @@ export async function clearBrowserStudyTables(): Promise<void> {
       // ignore storage errors
     }
   }
+  clearTextHighlightsLocalStorage();
+  clearPersonalCardsLocalStorage();
   try {
     await db.transaction(
       'rw',

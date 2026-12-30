@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
   BarChart3,
   Bookmark,
   BookOpen,
+  Calendar,
   Download,
   FileCheck2,
   Flag,
@@ -13,6 +14,7 @@ import {
   Search,
   Shuffle,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { CompiledQuestion } from '@schema/index';
 import { useConceptFilter, useStudy, type MasteryFilter } from '@/engine/study-context';
@@ -26,7 +28,19 @@ import {
   legacyMasteryFilterToState,
 } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import {
+  EXAM_DATE_CHANGE_EVENT,
+  computeSprintCappedQueue,
+  getDaysUntilExam,
+  loadCourseExamDate,
+  saveCourseExamDate,
+} from '@/lib/exam-sprint';
 import { useI18n } from '@/lib/i18n';
+import {
+  getKbUiCopy,
+  isAcademicCourseKb,
+  shouldShowAcademicExamChrome,
+} from '@/lib/kb-type';
 import { getLocalDateKey } from '@/lib/learning-analytics';
 import {
   MASTERY_LEVELS,
@@ -43,6 +57,7 @@ export function MasteryDashboard() {
     flaggedCountByColor,
     collections,
     collectedConceptIds,
+    fsrsCards,
     dueFsrsCards,
     fsrsReviewLogs,
     dailyStudyStats,
@@ -58,6 +73,37 @@ export function MasteryDashboard() {
   const { setConceptFilter, setFilterEnabled, resetConceptFilter } = useConceptFilter();
   const { locale, t, pickText } = useI18n();
   const [glossaryQuery, setGlossaryQuery] = useState('');
+  const [examDate, setExamDate] = useState<string>(() =>
+    loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate),
+  );
+
+  useEffect(() => {
+    const syncDate = () =>
+      setExamDate(loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate));
+    syncDate();
+    if (typeof window === 'undefined') return;
+    window.addEventListener(EXAM_DATE_CHANGE_EVENT, syncDate);
+    return () => window.removeEventListener(EXAM_DATE_CHANGE_EVENT, syncDate);
+  }, [activeCourse.meta.id, activeCourse.meta.examDate]);
+
+  const kbCopy = getKbUiCopy(activeCourse.meta.kbType, locale);
+  const isCourseKb = isAcademicCourseKb(activeCourse.meta.kbType);
+  const showAcademicExamChrome = shouldShowAcademicExamChrome(
+    activeCourse.meta,
+    activeCourse.exams.length,
+  );
+  const daysUntilExam = useMemo(() => getDaysUntilExam(examDate), [examDate]);
+  const sprintQueueCount = useMemo(
+    () =>
+      isCourseKb
+        ? computeSprintCappedQueue(fsrsCards, {
+            examDateIso: examDate || undefined,
+            dailyCap: 30,
+            getConceptStatus,
+          }).length
+        : 0,
+    [isCourseKb, fsrsCards, examDate, getConceptStatus],
+  );
 
   const getMasteryLabel = (level: 1 | 2 | 3 | 4 | 5) => {
     switch (level) {
@@ -274,6 +320,11 @@ export function MasteryDashboard() {
               {activeCourse.meta.code}
             </Badge>
           )}
+          {kbCopy.kbBadgeLabel && (
+            <Badge variant="default" data-testid="dashboard-kb-type-badge">
+              {kbCopy.kbBadgeLabel}
+            </Badge>
+          )}
           {activeCourse.meta.semester && <span>{activeCourse.meta.semester}</span>}
         </div>
         <h1 className="mt-3 text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
@@ -295,8 +346,8 @@ export function MasteryDashboard() {
             >
               <Play className="h-4 w-4" strokeWidth={1.75} />
               {locale === 'en'
-                ? `${t('dashboard.continueStudy')}: ${pickText(lastModule.meta.title)}`
-                : `继续上次学习：${pickText(lastModule.meta.title)}`}
+                ? `${kbCopy.continueStudyLabel}: ${pickText(lastModule.meta.title)}`
+                : `${kbCopy.continueStudyLabel}：${pickText(lastModule.meta.title)}`}
               {lastModulePos && lastModulePos.scrollPct >= 5
                 ? ` · ${lastModulePos.scrollPct}%`
                 : ''}
@@ -309,7 +360,7 @@ export function MasteryDashboard() {
                 }
               >
                 <BookOpen className="h-4 w-4" strokeWidth={1.75} />
-                {locale === 'en' ? 'Start studying notes' : '开始学习讲义'}
+                {kbCopy.startStudyLabel}
               </Button>
             )
           )}
@@ -362,7 +413,7 @@ export function MasteryDashboard() {
           className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-4 text-xs"
         >
           <span className="text-muted-foreground">
-            {locale === 'en' ? 'Jump to notes by mastery:' : '按熟练度直达讲义：'}
+            {kbCopy.masteryStripPrefix}
           </span>
           {MASTERY_LEVELS.map((item) => (
             <button
@@ -493,48 +544,193 @@ export function MasteryDashboard() {
           </div>
         </button>
 
-        <button
-          type="button"
-          onClick={() => navigate({ view: 'errors' })}
-          className="rounded-xl border border-border bg-surface p-4 text-left hover:border-sem-core/50 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>
-              {locale === 'en' ? 'Unresolved errors / guesses' : '未攻克错题/蒙对'}
-            </span>
-            <AlertOctagon className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
-          </div>
-          <div className="mt-2 text-2xl font-semibold text-sem-core tabular-nums">
-            {metrics.unresolvedWrong}
-          </div>
-          <div className="mt-1 text-[11px] text-muted-foreground">
-            {locale === 'en' ? 'Click to drill weak items' : '点击打包专项重刷'}
-          </div>
-        </button>
+        {showAcademicExamChrome ? (
+          <>
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'errors' })}
+              className="rounded-xl border border-border bg-surface p-4 text-left hover:border-sem-core/50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  {locale === 'en' ? 'Unresolved errors / guesses' : '未攻克错题/蒙对'}
+                </span>
+                <AlertOctagon className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
+              </div>
+              <div className="mt-2 text-2xl font-semibold text-sem-core tabular-nums">
+                {metrics.unresolvedWrong}
+              </div>
+              <div className="mt-1 text-[11px] text-muted-foreground">
+                {locale === 'en' ? 'Click to drill weak items' : '点击打包专项重刷'}
+              </div>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => navigate({ view: 'graph' })}
-          className="rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{locale === 'en' ? 'Best exam score' : '模考最高得分率'}</span>
-            <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-          </div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums">
-            {metrics.bestScore !== null ? `${metrics.bestScore}%` : '—'}
-          </div>
-          <div className="mt-1 text-[11px] text-muted-foreground">
-            {examAttempts.length > 0
-              ? locale === 'en'
-                ? `${examAttempts.length} ${examAttempts.length === 1 ? 'exam' : 'exams'} completed`
-                : `已完成 ${examAttempts.length} 场测验`
-              : locale === 'en'
-                ? 'No mock exams completed yet'
-                : '尚未完成模考'}
-          </div>
-        </button>
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'graph' })}
+              className="rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>{locale === 'en' ? 'Best exam score' : '模考最高得分率'}</span>
+                <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+              </div>
+              <div className="mt-2 text-2xl font-semibold tabular-nums">
+                {metrics.bestScore !== null ? `${metrics.bestScore}%` : '—'}
+              </div>
+              <div className="mt-1 text-[11px] text-muted-foreground">
+                {examAttempts.length > 0
+                  ? locale === 'en'
+                    ? `${examAttempts.length} ${examAttempts.length === 1 ? 'exam' : 'exams'} completed`
+                    : `已完成 ${examAttempts.length} 场测验`
+                  : locale === 'en'
+                    ? 'No mock exams completed yet'
+                    : '尚未完成模考'}
+              </div>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'collections' })}
+              className="rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>{locale === 'en' ? 'Bookmarked & Flagged' : '收藏与标旗条目'}</span>
+                <Bookmark className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+              </div>
+              <div className="mt-2 text-2xl font-semibold tabular-nums">
+                {collectedConceptIds.length + flaggedConceptIds.length}
+              </div>
+              <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                {locale === 'en'
+                  ? `${collectedConceptIds.length} bookmarked · ${flaggedConceptIds.length} flagged`
+                  : `已收藏 ${collectedConceptIds.length} · 已标旗 ${flaggedConceptIds.length}`}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'graph' })}
+              className="rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>{locale === 'en' ? 'Knowledge Graph' : '知识关联图谱'}</span>
+                <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+              </div>
+              <div className="mt-2 text-2xl font-semibold tabular-nums">
+                {metrics.total}
+              </div>
+              <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                {locale === 'en'
+                  ? `${activeCourse.modules.length} ${activeCourse.modules.length === 1 ? 'section' : 'sections'} indexed`
+                  : `覆盖 ${activeCourse.modules.length} 个文档分组`}
+              </div>
+            </button>
+          </>
+        )}
       </section>
+
+      {/* Compact, Calm Exam Countdown & Pre-Exam Sprint Strip (Course KBs only; <= 1 primary CTA preserved) */}
+      {isCourseKb && (
+        <section
+          data-testid="dashboard-exam-countdown"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-subtle text-primary">
+              <Calendar className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <div
+                data-testid="dashboard-exam-countdown-title"
+                className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground"
+              >
+                <span>
+                  {daysUntilExam !== null
+                    ? daysUntilExam > 0
+                      ? locale === 'en'
+                        ? `Exam Countdown · D-${daysUntilExam}`
+                        : `考前倒计时 · 距考试 ${daysUntilExam} 天`
+                      : daysUntilExam === 0
+                        ? locale === 'en'
+                          ? 'Exam Day Today'
+                          : '今日考试日'
+                        : locale === 'en'
+                          ? `Exam date passed (${Math.abs(daysUntilExam)}d ago)`
+                          : `考试日已过（${Math.abs(daysUntilExam)} 天前）`
+                    : locale === 'en'
+                      ? 'Exam Countdown & Pre-Exam Cram Sprint'
+                      : '考试倒计时与考前封顶冲刺'}
+                </span>
+                {examDate && (
+                  <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
+                    {examDate}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                {daysUntilExam !== null
+                  ? locale === 'en'
+                    ? 'Capped cram queue (<=30 cards/day) prioritizes weak & due cards without altering FSRS stability.'
+                    : '考前封顶冲刺队列（≤30 张/天）优先复习薄弱与到期卡，绝不破坏底层 FSRS 稳定性。'
+                  : locale === 'en'
+                    ? 'Set your target exam date to track countdown days and jump into a capped pre-exam flashcard sprint.'
+                    : '设置目标考试日期，即可追踪倒计时并一键进入考前封顶冲刺队列。'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <label className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-subtle/60 px-2 text-[11px] text-muted-foreground">
+              <span className="whitespace-nowrap">
+                {locale === 'en' ? 'Exam date' : '考试日'}
+              </span>
+              <input
+                type="date"
+                data-testid="dashboard-exam-date-input"
+                aria-label={locale === 'en' ? 'Target exam date' : '目标考试日期'}
+                value={examDate}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setExamDate(val);
+                  saveCourseExamDate(activeCourse.meta.id, val);
+                }}
+                className="bg-transparent text-[11px] text-foreground focus:outline-none cursor-pointer"
+              />
+              {examDate && (
+                <button
+                  type="button"
+                  data-testid="dashboard-exam-date-clear-btn"
+                  aria-label={locale === 'en' ? 'Clear exam date' : '清除考试日期'}
+                  title={locale === 'en' ? 'Clear exam date' : '清除考试日期'}
+                  onClick={() => {
+                    setExamDate('');
+                    saveCourseExamDate(activeCourse.meta.id, '');
+                  }}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.75} />
+                </button>
+              )}
+            </label>
+
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="dashboard-start-sprint-btn"
+              onClick={() => navigate({ view: 'flashcards', initialScope: 'sprint' })}
+              className="shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+              {locale === 'en'
+                ? `Pre-Exam Sprint (${sprintQueueCount})`
+                : `进入考前冲刺 (${sprintQueueCount})`}
+              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Button>
+          </div>
+        </section>
+      )}
 
       {/* Compact Analytics & Insights Preview Strip */}
       <section
@@ -592,13 +788,27 @@ export function MasteryDashboard() {
         </Button>
       </section>
 
-      {/* Modules & Exams Two-Column Overview */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      {/* Modules & Exams Overview */}
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-6',
+          showAcademicExamChrome && activeCourse.exams.length > 0 ? 'lg:grid-cols-2' : '',
+        )}
+      >
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-foreground">
-            {locale === 'en' ? t('dashboard.modulesOverview') : '课程讲义章节'}
+          <h2
+            data-testid="dashboard-modules-heading"
+            className="text-sm font-semibold text-foreground"
+          >
+            {kbCopy.dashboardModulesHeading}
           </h2>
-          <div className="space-y-3">
+          <div
+            className={cn(
+              showAcademicExamChrome && activeCourse.exams.length > 0
+                ? 'space-y-3'
+                : 'grid grid-cols-1 gap-3 md:grid-cols-2',
+            )}
+          >
             {activeCourse.modules.map((mod) => {
               const modSummary = computeMasterySummary(
                 mod.conceptIds.map((id) => getConceptStatus(id)),
@@ -664,74 +874,76 @@ export function MasteryDashboard() {
           </div>
         </section>
 
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-foreground">
-            {locale === 'en' ? 'Mock Exams & Practice Sets' : '模拟考试与练习册'}
-          </h2>
-          <div className="space-y-3">
-            {activeCourse.exams.map((exam) => {
-              const examDraft = draftByExamId.get(exam.id);
-              const draftAnswered = examDraft
-                ? exam.questions.filter((q) => hasQuestionAnswer(q, examDraft.responses[q.id]))
-                    .length
-                : 0;
-              const bestPct = bestScoreByExamId.get(exam.id);
-              const actionLabel =
-                examDraft && draftAnswered > 0
-                  ? t('exam.resumeDraft')
-                  : bestPct !== undefined
-                    ? t('exam.retakeExam')
-                    : t('exam.startExam');
+        {showAcademicExamChrome && activeCourse.exams.length > 0 && (
+          <section data-testid="dashboard-exams-section" className="space-y-3">
+            <h2 className="text-sm font-semibold text-foreground">
+              {locale === 'en' ? 'Mock Exams & Practice Sets' : '模拟考试与练习册'}
+            </h2>
+            <div className="space-y-3">
+              {activeCourse.exams.map((exam) => {
+                const examDraft = draftByExamId.get(exam.id);
+                const draftAnswered = examDraft
+                  ? exam.questions.filter((q) => hasQuestionAnswer(q, examDraft.responses[q.id]))
+                      .length
+                  : 0;
+                const bestPct = bestScoreByExamId.get(exam.id);
+                const actionLabel =
+                  examDraft && draftAnswered > 0
+                    ? t('exam.resumeDraft')
+                    : bestPct !== undefined
+                      ? t('exam.retakeExam')
+                      : t('exam.startExam');
 
-              return (
-                <button
-                  key={exam.id}
-                  type="button"
-                  onClick={() => navigate({ view: 'exam', examId: exam.id })}
-                  className="group w-full rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="default" className="tabular-nums">
-                          {locale === 'en'
-                            ? `${exam.questions.length} ${exam.questions.length === 1 ? 'Q' : 'Qs'} · ${exam.totalMarks} ${exam.totalMarks === 1 ? 'mark' : 'marks'}`
-                            : `${exam.questions.length} 题 · ${exam.totalMarks} 分`}
-                        </Badge>
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {locale === 'en'
-                            ? `${exam.timeLimitMinutes} min limit`
-                            : `限时 ${exam.timeLimitMinutes} 分钟`}
-                        </span>
-                        {examDraft && draftAnswered > 0 ? (
-                          <Badge variant="primary" className="tabular-nums">
+                return (
+                  <button
+                    key={exam.id}
+                    type="button"
+                    onClick={() => navigate({ view: 'exam', examId: exam.id })}
+                    className="group w-full rounded-xl border border-border bg-surface p-4 text-left hover:border-primary/50 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="default" className="tabular-nums">
                             {locale === 'en'
-                              ? `Draft ${draftAnswered}/${exam.questions.length}`
-                              : `草稿 ${draftAnswered}/${exam.questions.length}`}
+                              ? `${exam.questions.length} ${exam.questions.length === 1 ? 'Q' : 'Qs'} · ${exam.totalMarks} ${exam.totalMarks === 1 ? 'mark' : 'marks'}`
+                              : `${exam.questions.length} 题 · ${exam.totalMarks} 分`}
                           </Badge>
-                        ) : bestPct !== undefined ? (
-                          <Badge variant="ok" className="tabular-nums">
-                            {locale === 'en' ? `Best ${bestPct}%` : `最高 ${bestPct}%`}
-                          </Badge>
-                        ) : null}
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {locale === 'en'
+                              ? `${exam.timeLimitMinutes} min limit`
+                              : `限时 ${exam.timeLimitMinutes} 分钟`}
+                          </span>
+                          {examDraft && draftAnswered > 0 ? (
+                            <Badge variant="primary" className="tabular-nums">
+                              {locale === 'en'
+                                ? `Draft ${draftAnswered}/${exam.questions.length}`
+                                : `草稿 ${draftAnswered}/${exam.questions.length}`}
+                            </Badge>
+                          ) : bestPct !== undefined ? (
+                            <Badge variant="ok" className="tabular-nums">
+                              {locale === 'en' ? `Best ${bestPct}%` : `最高 ${bestPct}%`}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <h3 className="mt-1.5 text-sm font-semibold text-foreground group-hover:text-primary">
+                          {exam.title}
+                        </h3>
+                        {exam.subtitle && (
+                          <p className="mt-0.5 text-xs text-muted-foreground">{exam.subtitle}</p>
+                        )}
                       </div>
-                      <h3 className="mt-1.5 text-sm font-semibold text-foreground group-hover:text-primary">
-                        {exam.title}
-                      </h3>
-                      {exam.subtitle && (
-                        <p className="mt-0.5 text-xs text-muted-foreground">{exam.subtitle}</p>
-                      )}
+                      <span className="mt-1 inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-primary">
+                        <span className="hidden sm:inline">{actionLabel}</span>
+                        <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+                      </span>
                     </div>
-                    <span className="mt-1 inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-primary">
-                      <span className="hidden sm:inline">{actionLabel}</span>
-                      <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Bilingual Glossary Index */}

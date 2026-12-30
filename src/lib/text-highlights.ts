@@ -13,6 +13,74 @@ export interface TextHighlightRecord {
 export const TEXT_HIGHLIGHTS_STORAGE_KEY = 'scholarkit:highlights:v1';
 export const TEXT_HIGHLIGHTS_CHANGE_EVENT = 'scholarkit:highlights-changed';
 
+let memoryTextHighlights: TextHighlightRecord[] = [];
+let textHighlightsMemoryOnly = false;
+
+export function normalizeTextHighlightRecord(raw: unknown): TextHighlightRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === 'string' ? item.id.trim() : '';
+  const courseId = typeof item.courseId === 'string' ? item.courseId.trim() : '';
+  const text =
+    typeof item.text === 'string' ? item.text.replace(/\s+/g, ' ').trim().slice(0, 400) : '';
+  const color = item.color;
+  if (
+    !id ||
+    !courseId ||
+    text.length < 2 ||
+    (color !== 'yellow' && color !== 'red' && color !== 'green')
+  ) {
+    return null;
+  }
+  const moduleId =
+    typeof item.moduleId === 'string' && item.moduleId.trim() ? item.moduleId.trim() : undefined;
+  const conceptId =
+    typeof item.conceptId === 'string' && item.conceptId.trim() ? item.conceptId.trim() : undefined;
+  const createdAt =
+    typeof item.createdAt === 'string' && item.createdAt.trim()
+      ? item.createdAt.trim()
+      : new Date().toISOString();
+  return {
+    id,
+    courseId,
+    ...(moduleId ? { moduleId } : {}),
+    ...(conceptId ? { conceptId } : {}),
+    text,
+    color,
+    createdAt,
+  };
+}
+
+function dedupeTextHighlights(records: readonly unknown[]): TextHighlightRecord[] {
+  const seen = new Set<string>();
+  const out: TextHighlightRecord[] = [];
+  for (const raw of records) {
+    const rec = normalizeTextHighlightRecord(raw);
+    if (!rec || seen.has(rec.id)) continue;
+    seen.add(rec.id);
+    out.push(rec);
+    if (out.length >= 400) break;
+  }
+  return out;
+}
+
+export function setTextHighlightsMemoryOnly(enabled: boolean): void {
+  if (enabled && !textHighlightsMemoryOnly) {
+    // Latch current storage records into memory before browser storage is cleared
+    memoryTextHighlights = loadAllTextHighlights();
+  }
+  textHighlightsMemoryOnly = enabled;
+}
+
+export function clearTextHighlightsLocalStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(TEXT_HIGHLIGHTS_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const HIGHLIGHT_COLOR_STYLES: Record<
   TextHighlightColor,
   {
@@ -46,26 +114,25 @@ export const HIGHLIGHT_COLOR_STYLES: Record<
 };
 
 export function loadAllTextHighlights(): TextHighlightRecord[] {
-  if (typeof window === 'undefined') return [];
+  if (textHighlightsMemoryOnly || typeof window === 'undefined') {
+    return memoryTextHighlights.slice();
+  }
   try {
     const raw = window.localStorage.getItem(TEXT_HIGHLIGHTS_STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw) {
+      memoryTextHighlights = [];
+      return [];
+    }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is TextHighlightRecord =>
-        Boolean(
-          item &&
-            typeof item === 'object' &&
-            typeof item.id === 'string' &&
-            typeof item.courseId === 'string' &&
-            typeof item.text === 'string' &&
-            item.text.trim().length >= 2 &&
-            (item.color === 'yellow' || item.color === 'red' || item.color === 'green'),
-        ),
-    );
+    if (!Array.isArray(parsed)) {
+      memoryTextHighlights = [];
+      return [];
+    }
+    const normalized = dedupeTextHighlights(parsed);
+    memoryTextHighlights = normalized;
+    return normalized.slice();
   } catch {
-    return [];
+    return memoryTextHighlights.slice();
   }
 }
 
@@ -80,16 +147,43 @@ export function loadCourseTextHighlights(
   );
 }
 
-function writeAllTextHighlights(records: TextHighlightRecord[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    // Keep bounded (up to 400 highlights across courses) so localStorage stays lean
-    const bounded = records.slice(0, 400);
-    window.localStorage.setItem(TEXT_HIGHLIGHTS_STORAGE_KEY, JSON.stringify(bounded));
-    window.dispatchEvent(new CustomEvent(TEXT_HIGHLIGHTS_CHANGE_EVENT));
-  } catch {
-    // ignore storage quota errors
+function writeAllTextHighlights(
+  records: readonly TextHighlightRecord[],
+  options?: { persistToStorage?: boolean; source?: 'user' | 'hydrate' },
+): void {
+  // Keep bounded (up to 400 highlights across courses) so snapshots & localStorage stay lean
+  const bounded = dedupeTextHighlights(records);
+  memoryTextHighlights = bounded;
+  const shouldPersist = options?.persistToStorage ?? !textHighlightsMemoryOnly;
+  if (typeof window !== 'undefined') {
+    if (shouldPersist) {
+      try {
+        window.localStorage.setItem(TEXT_HIGHLIGHTS_STORAGE_KEY, JSON.stringify(bounded));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    try {
+      window.dispatchEvent(
+        new CustomEvent(TEXT_HIGHLIGHTS_CHANGE_EVENT, {
+          detail: { source: options?.source ?? 'user' },
+        }),
+      );
+    } catch {
+      // ignore non-DOM environments
+    }
   }
+}
+
+export function replaceAllTextHighlights(
+  records: readonly TextHighlightRecord[],
+  options?: { persistToStorage?: boolean; source?: 'user' | 'hydrate' },
+): TextHighlightRecord[] {
+  writeAllTextHighlights(records, {
+    persistToStorage: options?.persistToStorage,
+    source: options?.source ?? 'hydrate',
+  });
+  return memoryTextHighlights.slice();
 }
 
 export function addTextHighlight(input: {

@@ -848,9 +848,12 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
             className="sk-ai-input w-full resize-none overflow-y-auto sk-scroll-pane bg-transparent px-1 py-0.5 leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
 
-          {/* Compact Integrated Composer Footer */}
-          <div className="relative mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {/* Compact Single-Row Integrated Composer Footer */}
+          <div
+            data-testid="ai-composer-footer"
+            className="relative mt-1.5 flex flex-nowrap items-center justify-between gap-1.5"
+          >
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1">
               {/* Inline Provider-Grouped Model Switcher + 6-Level Thinking Effort Dial */}
               <ComposerModelSwitcher ctrl={ctrl} />
 
@@ -868,13 +871,13 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                     ? 'Insert a context divider (messages above remain readable but are omitted from future turns)'
                     : '插入清除上下文分割线（保留历史查阅，后续提问不携带上方上下文）'
                 }
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
                 aria-label={t('ai.clearContext')}
               >
                 <Eraser className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               </button>
 
-              {/* Explicit User-Triggered Memory Distillation */}
+              {/* Explicit User-Triggered Memory Distillation (compact icon button keeps footer strictly single-row) */}
               <button
                 type="button"
                 data-testid="ai-distill-memory-btn"
@@ -883,25 +886,24 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                 title={
                   canDistill
                     ? isEn
-                      ? 'Distill candidate learning memories from this conversation'
-                      : '从当前对话提炼候选学习记忆'
+                      ? `${t('ai.distillMemory')} — Distill candidate learning memories from this conversation`
+                      : `${t('ai.distillMemory')}：从当前对话提炼候选学习记忆`
                     : isEn
-                      ? 'Requires at least 1 completed turn (>=2 messages) to distill memories'
-                      : '至少进行 1 轮完整对话（≥2 条消息）后可提炼记忆'
+                      ? `${t('ai.distillMemory')} — Requires at least 1 completed turn (>=2 messages)`
+                      : `${t('ai.distillMemory')}：至少进行 1 轮完整对话（≥2 条消息）后可用`
                 }
                 aria-label={t('ai.distillMemory')}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
               >
                 {isDistilling ? (
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" strokeWidth={1.75} />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={1.75} />
                 ) : (
-                  <Wand2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <Wand2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                 )}
-                <span className="hidden sm:inline">{t('ai.distillMemory')}</span>
               </button>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {/* Context Window Ring Meter Pill & Monitor Trigger */}
               <div ref={contextPopover.anchorRef} className="relative inline-flex items-center">
                 {(() => {
@@ -949,7 +951,7 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                         setContextPopoverOpen((v) => !v);
                       }}
                       className={cn(
-                        'inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap',
+                        'inline-flex h-7 items-center gap-1 rounded-full border px-1.5 text-[11px] font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap',
                         contextPopoverOpen
                           ? 'border-border-strong bg-surface-subtle text-foreground'
                           : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
@@ -1012,7 +1014,7 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                   data-testid="ai-send-btn"
                   disabled={!input.trim()}
                   onClick={() => void sendQuestion(input)}
-                  className="h-7 shrink-0 px-3 text-xs"
+                  className="h-7 shrink-0 px-2.5 text-xs"
                 >
                   <Send className="h-3 w-3" strokeWidth={1.75} />
                   {t('ai.send')}
