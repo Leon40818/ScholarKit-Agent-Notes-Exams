@@ -1,11 +1,23 @@
 import type { CompiledConceptBlock, CompiledCourse, ImportanceTier, MasteryStatus, Priority } from '@schema/index';
-import { importanceScoreToTier } from '@schema/index';
 import type { ConceptProgressRecord, StoredFsrsCard, WrongItemRecord } from '@/engine/db';
 import { buildSemanticConceptNetwork } from '@/lib/concept-network';
 import type { UiLocale } from '@/lib/i18n';
 import { masteryToScore } from '@/lib/mastery';
 
 export type { ImportanceTier };
+
+/**
+ * Pure tier mapper kept local to frontend runtime so `src/` never value-imports `@schema/index`
+ * (keeping Zod authoring schemas out of client/portable bundles).
+ */
+export function importanceScoreToTier(score: number): ImportanceTier {
+  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  if (clamped >= 85) return 'S';
+  if (clamped >= 70) return 'A';
+  if (clamped >= 55) return 'B';
+  if (clamped >= 40) return 'C';
+  return 'D';
+}
 
 export const IMPORTANCE_TIERS: readonly ImportanceTier[] = ['S', 'A', 'B', 'C', 'D'];
 export const HIDE_LOW_IMPORTANCE_TIERS: readonly ImportanceTier[] = ['S', 'A', 'B'];
@@ -160,6 +172,7 @@ const KATEX_RE = /class="[^"]*\bkatex\b(?!-)/i;
 const DIAGRAM_RE = /sk-inline-diagram|<svg(?:\s[^>]*)?>/i;
 const CODE_RE = /<pre(?:\s[^>]*)?>/i;
 const TABLE_RE = /<table(?:\s[^>]*)?>/i;
+const LI_TAG_RE = /<li(?:\s[^>]*)?>/gi;
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
@@ -279,7 +292,9 @@ export function getCourseConceptImportanceMap(
 
   const denomQ = Math.max(3, maxExamQ);
   const denomMarks = Math.max(10, maxExamMarks);
-  const denomDown = Math.max(3, maxDownstream);
+  // Cap transitive downstream reference at 12 so foundational hub concepts unlocking >=10 concepts
+  // aren't compressed by a single course root node with 80+ transitive descendants.
+  const denomDown = Math.max(3, Math.min(12, maxDownstream));
 
   for (const cid of conceptIds) {
     const rec = course.concepts[cid];
@@ -301,8 +316,8 @@ export function getCourseConceptImportanceMap(
     const netNode = nodeById.get(cid);
     const downstreamCount = netNode?.downstreamCount ?? 0;
     const hubScore = netNode?.hubScore ?? 0;
-    const downNorm = Math.log1p(downstreamCount) / Math.log1p(denomDown);
-    const hubNorm = clamp(hubScore, 0, 1);
+    const downNorm = Math.min(1, Math.log1p(downstreamCount) / Math.log1p(denomDown));
+    const hubNorm = Math.sqrt(clamp(hubScore, 0, 1));
     const rawTopology = clamp(Math.round(downNorm * 11 + hubNorm * 9), 0, 20);
 
     const compareCount = Math.max(
@@ -312,16 +327,18 @@ export function getCourseConceptImportanceMap(
     const exampleCount = exampleCountByConcept.get(cid) ?? 0;
     const clozeCount = concept.clozeItems?.length ?? 0;
     const combinedHtml = `${concept.enHtml ?? ''}\n${concept.zhHtml ?? ''}`;
+    const primaryBullets = ((concept.enHtml ?? '').match(LI_TAG_RE) ?? []).length;
     let richMediaSignals = 0;
     if (KATEX_RE.test(combinedHtml)) richMediaSignals++;
     if (DIAGRAM_RE.test(combinedHtml)) richMediaSignals++;
     if (CODE_RE.test(combinedHtml)) richMediaSignals++;
     if (TABLE_RE.test(combinedHtml)) richMediaSignals++;
-    richMediaSignals = Math.min(3, richMediaSignals);
+    if (primaryBullets >= 3) richMediaSignals++;
+    richMediaSignals = Math.min(4, richMediaSignals);
 
-    const comparePts = Math.min(5, compareCount * 3);
-    const examplePts = Math.min(4, Math.round(exampleCount * 2.5));
-    const clozePts = Math.min(3, Math.round((Math.min(clozeCount, 4) / 4) * 3));
+    const comparePts = Math.min(4, compareCount * 2);
+    const examplePts = Math.min(3, exampleCount * 2);
+    const clozePts = Math.min(4, clozeCount >= 3 ? 4 : clozeCount >= 2 ? 3 : clozeCount >= 1 ? 2 : 0);
     const rawDepth = clamp(comparePts + examplePts + clozePts + richMediaSignals, 0, 15);
 
     let breakdown: ConceptImportanceBreakdown;

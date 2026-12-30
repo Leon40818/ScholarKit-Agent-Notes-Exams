@@ -1824,6 +1824,17 @@ Clamped explanation.
   assert.equal(concepts.length, 2);
   assert.equal(concepts[0].importance, 92);
   assert.equal(concepts[1].importance, 100);
+
+  // 6. Client bundle isolation guard: concept-importance.ts must NEVER value-import @schema/index (keeps Zod/Layer-3 out of portable HTML)
+  const impSrc = fs.readFileSync(
+    path.join(path.resolve(process.cwd()), 'src', 'lib', 'concept-importance.ts'),
+    'utf8',
+  );
+  assert.equal(
+    /^\s*import\s+(?!type\b)[\s\S]*?from\s+['"]@schema\/index['"]/m.test(impSrc),
+    false,
+    'concept-importance.ts must use import type only for @schema/index',
+  );
 });
 
 test('V22-12: ConceptFilter 5-tier importanceTiers filtering, facet counts & built-in Hide Low Importance preset', () => {
