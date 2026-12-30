@@ -2092,3 +2092,134 @@ test('V22-16: Cloud contextWindow auto-probe metadata & reuse_chat embedding aut
   );
   assert.ok(embTabSrc.includes('autoFetchedEmbFpRef'));
 });
+
+test('V22-17: Round-3 skeptical review regressions (ZH-only importance, trivial-note cue guard, mastery desc sort, single-source bubble tiers, multi-card popover isolation, flashcard flip/custom/due3d & AI fallback/profile-switch fixes)', () => {
+  // 1. ZH-only concept (empty enHtml, 4 zhHtml bullets) must still score richMediaSignals cleanly
+  const baseCourse = makeCourseFixture();
+  const zhOnlyCourse: CompiledCourse = {
+    ...baseCourse,
+    concepts: {
+      ...baseCourse.concepts,
+      c_leaf1: {
+        ...baseCourse.concepts.c_leaf1,
+        concept: {
+          ...baseCourse.concepts.c_leaf1.concept,
+          enHtml: '',
+          zhHtml: '<ul><li>要点一</li><li>要点二</li><li>要点三</li><li>要点四</li></ul>',
+        },
+      },
+    },
+  };
+  const zhImp = getCourseConceptImportanceMap(zhOnlyCourse).get('c_leaf1')!;
+  assert.ok(zhImp.richMediaSignals >= 1, 'ZH-only concept with >=3 bullets must count richMediaSignals');
+
+  // 2. Trivial 1-line note WITH prereqs must still keep structureHints empty; buildConceptCardFrontHtml localizes title order
+  const trivialWithPrereq = makeCompiledConcept(
+    'triv-prereq',
+    'm1',
+    'Trivial Term',
+    '极简术语',
+    ['c_root'],
+    '<p>Short one-liner.</p>',
+  );
+  const trivCues = extractConceptRecallCues(trivialWithPrereq, 'zh-CN');
+  assert.equal(
+    trivCues.structureHints.length,
+    0,
+    'Trivial 1-line note must not emit structureHints solely because of prereqs',
+  );
+  const zhFront = buildConceptCardFrontHtml(trivialWithPrereq, 'zh-CN');
+  const enFront = buildConceptCardFrontHtml(trivialWithPrereq, 'en');
+  assert.ok(
+    zhFront.indexOf('极简术语') < zhFront.indexOf('Trivial Term'),
+    'ZH locale flashcard front should display Chinese title first',
+  );
+  assert.ok(
+    enFront.indexOf('Trivial Term') < enFront.indexOf('极简术语'),
+    'EN locale flashcard front should display English title first',
+  );
+
+  // 3. Bubble ranking mastery sort puts unassessed (0) LAST in BOTH asc (weakest-first) and desc (strongest-first)
+  const mkRankItem = (id: string, masteryScore: number): BubbleRankedNodeItem => ({
+    node: {
+      id,
+      titleZh: id,
+      titleEn: id,
+      moduleId: 'm1',
+      moduleOrder: 1,
+      moduleTitleZh: '第1章',
+      moduleTitleEn: 'M1',
+      priority: 'core',
+      clusterId: 0,
+      hubScore: 0.5,
+      downstreamCount: 2,
+      x: 0,
+      y: 0,
+      baseRadius: 16,
+    },
+    masteryStatus: masteryScore === 0 ? 'unassessed' : (`level_${masteryScore}` as MasteryStatus),
+    masteryScore,
+  });
+  const mItems = [mkRankItem('unrated', 0), mkRankItem('lv1', 1), mkRankItem('lv5', 5), mkRankItem('lv3', 3)];
+  assert.deepEqual(
+    filterAndSortBubbleRankingItems(mItems, { sortBy: 'mastery', sortDir: 'asc' }).map((i) => i.node.id),
+    ['lv1', 'lv3', 'lv5', 'unrated'],
+  );
+  assert.deepEqual(
+    filterAndSortBubbleRankingItems(mItems, { sortBy: 'mastery', sortDir: 'desc' }).map((i) => i.node.id),
+    ['lv5', 'lv3', 'lv1', 'unrated'],
+  );
+
+  // 4. Component structural regression guards
+  const rootDir = path.resolve(process.cwd());
+  const kcSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'study', 'KnowledgeCard.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    kcSrc.includes('importanceWrapRef.current?.contains(target)'),
+    'KnowledgeCard importance popover outside-click must be scoped to its own ref so multiple cards never stack popovers',
+  );
+
+  const bubbleSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'study', 'SemanticBubbleGraph.tsx'),
+    'utf8',
+  );
+  assert.equal(
+    bubbleSrc.includes('setHideLowImportance'),
+    false,
+    'SemanticBubbleGraph must use single-source sidebarTiers (no split hideLowImportance state that inverts B-tier clicks)',
+  );
+  assert.ok(bubbleSrc.includes('combinedSearchQuery'), 'Bubble ranking sidebar must sync with global searchQuery');
+  assert.ok(bubbleSrc.includes('hoverOriginRef'), 'Bubble graph must track hover origin for smooth bidirectional scroll sync');
+
+  const flashSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'retention', 'FlashcardSession.tsx'),
+    'utf8',
+  );
+  assert.ok(flashSrc.includes('keepUnlinkedCustom'), 'Hide Low Importance in flashcards must not silently drop unlinked personal custom cards');
+  assert.ok(flashSrc.includes('data-testid="flashcard-importance-badge"'), 'Active flashcard header must surface quantified importance badge');
+  assert.equal(
+    flashSrc.includes('{ wrongItemsOnly: true, minLapses: 1'),
+    false,
+    'Mistake Focus preset must not inject invisible minLapses: 1 filter that hides 0-lapse exam mistakes',
+  );
+
+  const tutorSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'ai', 'tutor', 'useAiTutorController.ts'),
+    'utf8',
+  );
+  assert.ok(
+    tutorSrc.includes('result.telemetry?.resolvedProfileId') && tutorSrc.includes('configuredModelId'),
+    'Post-completion contextWindow probe must target resolvedProfileId and configuredModelId so context monitor upgrades cleanly',
+  );
+
+  const embTabSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'ai', 'AiMediaEmbeddingSettingsTab.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    embTabSrc.includes('lastTargetEmbFpRef') && embTabSrc.includes('hasReuseChatCredential'),
+    'Embedding tab must reset stale fetched models on profile/baseUrl change and react when runtime credentials become ready',
+  );
+});

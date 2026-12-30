@@ -3569,45 +3569,71 @@ export function useAiTutorController() {
         }
 
         // After first successful live chat completion, silently probe & persist measured contextWindow ONCE
-        // for any (profileId, modelId) that still lacks measured metadata (never overwriting manual override).
+        // for the actual resolved (profileId, configuredModelId) so fallback routes & dated response aliases
+        // upgrade the context monitor cleanly without overwriting manual contextWindowOverride.
         if (!controller.signal.aborted && !isAiVaultLocked()) {
-          const targetModelId = (session.modelName || requestProfile.model || '').trim();
-          const probeKey = `${requestProfile.id}::${targetModelId}`;
-          const existingMeasured = (requestProfile.models ?? []).find(
-            (m) => m.id.trim() === targetModelId,
+          const resolvedProfileId = result.telemetry?.resolvedProfileId;
+          const resolvedProfile =
+            (resolvedProfileId
+              ? currentConfig.profiles.find((p) => p.id === resolvedProfileId)
+              : undefined) ?? requestProfile;
+          const configuredModelId = (resolvedProfile.model || session.modelName || '').trim();
+          const responseModelId = (session.modelName || '').trim();
+          const normModel = (s: string) => s.trim().toLowerCase().replace(/^models\//, '');
+          const configuredNorm = normModel(configuredModelId);
+          const probeKey = `${resolvedProfile.id}::${configuredNorm}`;
+          const existingMeasured = (resolvedProfile.models ?? []).find(
+            (m) => m.id.trim() === configuredModelId || normModel(m.id) === configuredNorm,
           )?.contextWindow;
           if (
-            targetModelId &&
+            configuredModelId &&
             !(existingMeasured && existingMeasured > 0) &&
             !probedContextKeysRef.current.has(probeKey)
           ) {
             probedContextKeysRef.current.add(probeKey);
             void (async () => {
-              const meta = await probeModelContextMetadata({
-                profile: requestProfile,
-                modelId: targetModelId,
+              const probeOpts = {
+                profile: resolvedProfile,
                 useCorsProxy: Boolean(currentConfig.useCorsProxy && isHttpOrigin()),
                 corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+              };
+              let meta = await probeModelContextMetadata({
+                ...probeOpts,
+                modelId: configuredModelId,
               });
+              if (
+                !meta?.contextWindow &&
+                responseModelId &&
+                normModel(responseModelId) !== configuredNorm
+              ) {
+                meta = await probeModelContextMetadata({
+                  ...probeOpts,
+                  modelId: responseModelId,
+                });
+              }
               if (!meta?.contextWindow || isAiVaultLocked()) return;
               const latest = loadAiConfig();
               let changed = false;
               const nextConfig: AiConfigState = {
                 ...latest,
                 profiles: latest.profiles.map((p) => {
-                  if (p.id !== requestProfile.id) return p;
+                  if (p.id !== resolvedProfile.id) return p;
                   const list = p.models ?? [];
-                  const hasTarget = list.some((m) => m.id.trim() === targetModelId);
+                  const hasTarget = list.some(
+                    (m) => m.id.trim() === configuredModelId || normModel(m.id) === configuredNorm,
+                  );
                   const nextModels = hasTarget
                     ? list.map((m) => {
-                        if (m.id.trim() !== targetModelId) return m;
-                        if (m.contextWindow === meta.contextWindow) return m;
+                        if (m.id.trim() !== configuredModelId && normModel(m.id) !== configuredNorm) {
+                          return m;
+                        }
+                        if (m.contextWindow === meta!.contextWindow) return m;
                         changed = true;
                         return {
                           ...m,
-                          contextWindow: meta.contextWindow,
-                          ...(meta.maxOutputTokens && !m.maxOutputTokens
-                            ? { maxOutputTokens: meta.maxOutputTokens }
+                          contextWindow: meta!.contextWindow,
+                          ...(meta!.maxOutputTokens && !m.maxOutputTokens
+                            ? { maxOutputTokens: meta!.maxOutputTokens }
                             : {}),
                         };
                       })
@@ -3615,10 +3641,10 @@ export function useAiTutorController() {
                         changed = true;
                         return [
                           {
-                            ...createModelEntry(targetModelId),
-                            contextWindow: meta.contextWindow,
-                            ...(meta.maxOutputTokens
-                              ? { maxOutputTokens: meta.maxOutputTokens }
+                            ...createModelEntry(configuredModelId),
+                            contextWindow: meta!.contextWindow,
+                            ...(meta!.maxOutputTokens
+                              ? { maxOutputTokens: meta!.maxOutputTokens }
                               : {}),
                           },
                           ...list,

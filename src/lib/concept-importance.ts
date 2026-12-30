@@ -142,7 +142,7 @@ export interface ConceptImportanceRecord {
   exampleCount: number;
   /** Number of precision cloze items on this concept. */
   clozeCount: number;
-  /** Richness count of formula / diagram / code / table media (0..3). */
+  /** Richness count of formula / diagram / code / table / bullet signals (0..4). */
   richMediaSignals: number;
 }
 
@@ -329,7 +329,10 @@ export function getCourseConceptImportanceMap(
     const exampleCount = exampleCountByConcept.get(cid) ?? 0;
     const clozeCount = concept.clozeItems?.length ?? 0;
     const combinedHtml = `${concept.enHtml ?? ''}\n${concept.zhHtml ?? ''}`;
-    const primaryBullets = ((concept.enHtml ?? '').match(LI_TAG_RE) ?? []).length;
+    const primaryBullets = Math.max(
+      ((concept.enHtml ?? '').match(LI_TAG_RE) ?? []).length,
+      ((concept.zhHtml ?? '').match(LI_TAG_RE) ?? []).length,
+    );
     let richMediaSignals = 0;
     if (KATEX_RE.test(combinedHtml)) richMediaSignals++;
     if (DIAGRAM_RE.test(combinedHtml)) richMediaSignals++;

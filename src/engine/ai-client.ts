@@ -97,6 +97,7 @@ export interface AiStreamTelemetry {
   usageSource?: 'actual' | 'estimated';
   usedKeyLabel?: string;
   usedFallback?: boolean;
+  resolvedProfileId?: string;
   resolvedModel: string;
   resolvedProfileName: string;
   retryAttempts: number;
@@ -2302,6 +2303,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
         ...(keyLabel ? { usedKeyLabel: keyLabel } : {}),
         usedFallback,
+        resolvedProfileId: targetProfile.id,
         resolvedModel: targetProfile.model.trim(),
         resolvedProfileName: targetProfile.name,
         retryAttempts,

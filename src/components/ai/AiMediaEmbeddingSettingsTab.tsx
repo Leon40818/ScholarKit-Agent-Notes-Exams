@@ -155,6 +155,7 @@ export function AiMediaEmbeddingSettingsTab({
   const [testingSearch, setTestingSearch] = useState(false);
   const [searchFeedback, setSearchFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const autoFetchedEmbFpRef = useRef<string | null>(null);
+  const lastTargetEmbFpRef = useRef<string | null>(null);
 
   const refreshStats = () => {
     void getVectorCacheStats(activeCourse.meta.id).then(setVecStats).catch(() => undefined);
@@ -276,27 +277,42 @@ export function AiMediaEmbeddingSettingsTab({
     }
   };
 
+  // Clear stale fetched embedding models when user switches chat profile, baseUrl, or mode
+  const targetEmbEndpointFp = `${emb.mode}::${activeChatProfile.id}::${activeChatProfile.baseUrl}::${suggestedEmb.baseUrl}`;
+  useEffect(() => {
+    if (lastTargetEmbFpRef.current === null) {
+      lastTargetEmbFpRef.current = targetEmbEndpointFp;
+      return;
+    }
+    if (lastTargetEmbFpRef.current !== targetEmbEndpointFp) {
+      lastTargetEmbFpRef.current = targetEmbEndpointFp;
+      autoFetchedEmbFpRef.current = null;
+      setFetchedEmbModels([]);
+      setEmbFeedback(null);
+    }
+  }, [targetEmbEndpointFp]);
+
+  // Determine live credential readiness (including unsaved transient key edits) for auto-fetch dependency
+  const runtimeCfgForEmbReady = buildRuntimeConfigForProbe();
+  const runtimeChatForEmbReady = getActiveAiProfile(runtimeCfgForEmbReady);
+  const hasReuseChatCredential = Boolean(
+    suggestedEmb.baseUrl.trim() &&
+      (runtimeChatForEmbReady.apiKey?.trim() ||
+        runtimeChatForEmbReady.apiKeys?.some((k) => k.enabled && k.key.trim()) ||
+        allowsEmptyApiKey({
+          ...runtimeChatForEmbReady,
+          provider: suggestedEmb.provider,
+          baseUrl: suggestedEmb.baseUrl,
+        })),
+  );
+
   // Auto-fetch available embedding models ONCE per (profileId, baseUrl) when reuse_chat is enabled & ready
   useEffect(() => {
     if (!emb.enabled || emb.mode !== 'reuse_chat' || !reuseEmbCheck.supported) return;
+    if (!hasReuseChatCredential) return;
     if (fetchedEmbModels.length > 0 || fetchingEmbModels) return;
     const fp = `${activeChatProfile.id}::${activeChatProfile.baseUrl}::${suggestedEmb.baseUrl}`;
     if (autoFetchedEmbFpRef.current === fp) return;
-
-    const runtimeCfg = buildRuntimeConfigForProbe();
-    const runtimeChat = getActiveAiProfile(runtimeCfg);
-    const hasKey = Boolean(
-      runtimeChat.apiKey?.trim() ||
-        runtimeChat.apiKeys?.some((k) => k.enabled && k.key.trim()),
-    );
-    const probeTarget: AiProfile = {
-      ...runtimeChat,
-      provider: suggestedEmb.provider,
-      baseUrl: suggestedEmb.baseUrl,
-    };
-    if (!suggestedEmb.baseUrl.trim() || (!hasKey && !allowsEmptyApiKey(probeTarget))) {
-      return;
-    }
 
     autoFetchedEmbFpRef.current = fp;
     void handleFetchEmbeddingModels();
@@ -305,6 +321,7 @@ export function AiMediaEmbeddingSettingsTab({
     emb.enabled,
     emb.mode,
     reuseEmbCheck.supported,
+    hasReuseChatCredential,
     activeChatProfile.id,
     activeChatProfile.baseUrl,
     suggestedEmb.baseUrl,

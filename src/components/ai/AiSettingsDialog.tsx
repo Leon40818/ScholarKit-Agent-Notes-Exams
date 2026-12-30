@@ -1117,10 +1117,12 @@ export function AiSettingsDialog({
       let updatedDraftSnapshot: AiConfigState = draft;
       // On successful connection (local Ollama OR any cloud provider), auto-fill real contextWindow/maxOutputTokens ONCE
       // whenever the active model lacks a measured contextWindow (NEVER overwriting user's manual contextWindowOverride).
-      if (summary.passedCount > 0) {
+      if (summary.passedCount > 0 && !controller.signal.aborted) {
         const targetModelId = runtimeProfile.model.trim();
+        const normModel = (s: string) => s.trim().toLowerCase().replace(/^models\//, '');
+        const targetNorm = normModel(targetModelId);
         const existingModelEntry = (activeProfile.models ?? []).find(
-          (m) => m.id.trim() === targetModelId,
+          (m) => m.id.trim() === targetModelId || normModel(m.id) === targetNorm,
         );
         const alreadyMeasured = Boolean(
           existingModelEntry?.contextWindow && existingModelEntry.contextWindow > 0,
@@ -1133,17 +1135,24 @@ export function AiSettingsDialog({
             corsProxyUrl: proxyUrlValidation.ok ? proxyUrlValidation.url : DEFAULT_CORS_PROXY_URL,
             signal: controller.signal,
           });
-          if (probedMeta && (probedMeta.contextWindow || probedMeta.maxOutputTokens)) {
+          if (
+            !controller.signal.aborted &&
+            probedMeta &&
+            (probedMeta.contextWindow || probedMeta.maxOutputTokens)
+          ) {
             const applyMeta = (prev: AiConfigState): AiConfigState => ({
               ...prev,
               profiles: prev.profiles.map((p) => {
                 if (p.id !== activeProfile.id) return p;
                 const existing = p.models ?? [];
                 const targetId = p.model.trim();
-                const hasTarget = existing.some((m) => m.id.trim() === targetId);
+                const targetIdNorm = normModel(targetId);
+                const hasTarget = existing.some(
+                  (m) => m.id.trim() === targetId || normModel(m.id) === targetIdNorm,
+                );
                 const nextModels = hasTarget
                   ? existing.map((m) =>
-                      m.id.trim() === targetId
+                      m.id.trim() === targetId || normModel(m.id) === targetIdNorm
                         ? {
                             ...m,
                             ...(probedMeta.contextWindow ? { contextWindow: probedMeta.contextWindow } : {}),

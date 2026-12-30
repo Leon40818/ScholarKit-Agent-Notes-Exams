@@ -41,6 +41,7 @@ import {
   HIDE_LOW_IMPORTANCE_TIERS,
   IMPORTANCE_TIERS,
   IMPORTANCE_TIER_META,
+  formatImportanceEvidenceTooltip,
   getCourseConceptImportanceMap,
 } from '@/lib/concept-importance';
 import {
@@ -471,11 +472,16 @@ export function FlashcardSession() {
   }, [signalFilteredBaseCards, courseImportanceMap]);
 
   // Final unified filtered pool used across Due / All / Sprint / High-Frequency Cram
+  // Preserve unlinked personal custom cards when user only asked to "Hide Low Importance (S–B)" or selected all 5 tiers
   const unitScopedCards = useMemo(() => {
     if (selectedImportanceTiers.length === 0) return signalFilteredBaseCards;
     const tierSet = new Set(selectedImportanceTiers);
+    const keepUnlinkedCustom =
+      sameImportanceTiers(selectedImportanceTiers, HIDE_LOW_IMPORTANCE_TIERS) ||
+      selectedImportanceTiers.length === IMPORTANCE_TIERS.length;
     return signalFilteredBaseCards.filter((c) => {
-      const tier = c.conceptId ? courseImportanceMap.get(c.conceptId)?.tier : undefined;
+      if (!c.conceptId) return keepUnlinkedCustom;
+      const tier = courseImportanceMap.get(c.conceptId)?.tier;
       return Boolean(tier && tierSet.has(tier));
     });
   }, [signalFilteredBaseCards, selectedImportanceTiers, courseImportanceMap]);
@@ -568,7 +574,23 @@ export function FlashcardSession() {
   }, [localCramQueueIds, cardByIdMap, cramMatchedCards]);
 
   const queue = useMemo(() => {
-    if (scope === 'due') return dualTrack.queue;
+    if (scope === 'due') {
+      if (cramCriteria.dueWithinDays && cramCriteria.dueWithinDays > 0) {
+        const cutoff = clockTick + cramCriteria.dueWithinDays * 86_400_000;
+        const seenIds = new Set(dualTrack.queue.map((c) => c.id));
+        const upcomingWithinWindow = unitScopedCards
+          .filter(
+            (c) =>
+              !seenIds.has(c.id) &&
+              !isCardBuriedToday(c, todayYmd) &&
+              c.dueAt > clockTick &&
+              c.dueAt <= cutoff,
+          )
+          .sort((a, b) => a.dueAt - b.dueAt);
+        return [...dualTrack.queue, ...upcomingWithinWindow];
+      }
+      return dualTrack.queue;
+    }
     if (scope === 'cram') return activeCramQueue;
     if (scope === 'sprint') {
       return computeSprintCappedQueue(
@@ -585,11 +607,22 @@ export function FlashcardSession() {
       unitScopedCards.filter((c) => !isCardBuriedToday(c, todayYmd)),
       clockTick,
     );
-  }, [scope, dualTrack.queue, activeCramQueue, unitScopedCards, todayYmd, examDate, clockTick, getConceptStatus]);
+  }, [
+    scope,
+    dualTrack.queue,
+    activeCramQueue,
+    unitScopedCards,
+    todayYmd,
+    examDate,
+    clockTick,
+    getConceptStatus,
+    cramCriteria.dueWithinDays,
+  ]);
 
   const currentCard = queue[0] ?? null;
 
   useEffect(() => {
+    setFlipped(false);
     setShowMatureCues(false);
   }, [currentCard?.id]);
 
@@ -911,12 +944,13 @@ export function FlashcardSession() {
         },
       });
     }
-    if (cramCriteria.minLapses && cramCriteria.minLapses >= 2) {
+    if (cramCriteria.minLapses && cramCriteria.minLapses > 0) {
       chips.push({
         id: 'sig-lapses',
         label: isEn ? `Lapses ≥${cramCriteria.minLapses}` : `高遗忘 ≥${cramCriteria.minLapses}`,
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, minLapses: undefined }));
         },
       });
@@ -927,6 +961,7 @@ export function FlashcardSession() {
         label: isEn ? 'Retention <80%' : '保留率 <80%',
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, maxRetrievability: undefined }));
         },
       });
@@ -937,6 +972,7 @@ export function FlashcardSession() {
         label: isEn ? 'Concept Lv.1–2' : '关联知识点 1–2 分',
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, weakMasteryOnly: false }));
         },
       });
@@ -947,6 +983,7 @@ export function FlashcardSession() {
         label: isEn ? 'Wrong Items Linked' : '错题关联',
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, wrongItemsOnly: false }));
         },
       });
@@ -957,6 +994,7 @@ export function FlashcardSession() {
         label: isEn ? 'Starred Only' : '收藏星标',
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, starredOnly: false }));
         },
       });
@@ -967,6 +1005,7 @@ export function FlashcardSession() {
         label: isEn ? `Due ≤${cramCriteria.dueWithinDays}d` : `未来 ${cramCriteria.dueWithinDays} 天到期`,
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, dueWithinDays: undefined }));
         },
       });
@@ -980,6 +1019,7 @@ export function FlashcardSession() {
         label,
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, flagColors: undefined }));
         },
       });
@@ -990,6 +1030,7 @@ export function FlashcardSession() {
         label: `#${cramCriteria.deckTag}`,
         onRemove: () => {
           setLocalCramQueueIds(null);
+          setFlipped(false);
           setCramCriteria((p) => ({ ...p, deckTag: undefined }));
         },
       });
@@ -1209,7 +1250,7 @@ export function FlashcardSession() {
                     en: 'Mistake Focus',
                     apply: () => {
                       setLocalCramQueueIds(null);
-                      setCramCriteria({ wrongItemsOnly: true, minLapses: 1, rescheduleLongTerm: false });
+                      setCramCriteria({ wrongItemsOnly: true, rescheduleLongTerm: false });
                       setScope('cram');
                     },
                   },
@@ -1764,9 +1805,10 @@ export function FlashcardSession() {
                 <FilterCheckbox
                   size="xs"
                   data-testid="flashcard-signal-lapses"
-                  checked={Boolean(cramCriteria.minLapses && cramCriteria.minLapses >= 2)}
+                  checked={Boolean(cramCriteria.minLapses && cramCriteria.minLapses > 0)}
                   onChange={(checked) => {
                     setLocalCramQueueIds(null);
+                    setFlipped(false);
                     setCramCriteria((p) => ({ ...p, minLapses: checked ? 2 : undefined }));
                   }}
                   label={isEn ? 'High Lapses (≥2)' : '高遗忘次数 (≥2)'}
@@ -1777,6 +1819,7 @@ export function FlashcardSession() {
                   checked={Boolean(cramCriteria.maxRetrievability)}
                   onChange={(checked) => {
                     setLocalCramQueueIds(null);
+                    setFlipped(false);
                     setCramCriteria((p) => ({
                       ...p,
                       maxRetrievability: checked ? 0.8 : undefined,
@@ -1790,6 +1833,7 @@ export function FlashcardSession() {
                   checked={Boolean(cramCriteria.weakMasteryOnly)}
                   onChange={(checked) => {
                     setLocalCramQueueIds(null);
+                    setFlipped(false);
                     setCramCriteria((p) => ({ ...p, weakMasteryOnly: checked }));
                   }}
                   label={isEn ? 'Linked Concept Lv.1–2' : '关联知识点 1–2 分'}
@@ -1800,6 +1844,7 @@ export function FlashcardSession() {
                   checked={Boolean(cramCriteria.wrongItemsOnly)}
                   onChange={(checked) => {
                     setLocalCramQueueIds(null);
+                    setFlipped(false);
                     setCramCriteria((p) => ({ ...p, wrongItemsOnly: checked }));
                   }}
                   label={isEn ? 'Wrong Items Linked' : '错题关联'}
@@ -1810,6 +1855,7 @@ export function FlashcardSession() {
                   checked={Boolean(cramCriteria.starredOnly)}
                   onChange={(checked) => {
                     setLocalCramQueueIds(null);
+                    setFlipped(false);
                     setCramCriteria((p) => ({ ...p, starredOnly: checked }));
                   }}
                   label={isEn ? 'Starred Only' : '收藏星标'}
@@ -1820,6 +1866,7 @@ export function FlashcardSession() {
                   checked={Boolean(cramCriteria.dueWithinDays)}
                   onChange={(checked) => {
                     setLocalCramQueueIds(null);
+                    setFlipped(false);
                     setCramCriteria((p) => ({ ...p, dueWithinDays: checked ? 3 : undefined }));
                   }}
                   label={isEn ? 'Due Within 3 Days' : '未来 3 天到期'}
@@ -1840,6 +1887,7 @@ export function FlashcardSession() {
                       data-testid={`flashcard-signal-flag-${color}`}
                       onClick={() => {
                         setLocalCramQueueIds(null);
+                        setFlipped(false);
                         setCramCriteria((prev) => {
                           const list = prev.flagColors ?? [];
                           const next = list.includes(color)
@@ -1878,6 +1926,7 @@ export function FlashcardSession() {
                         data-testid={`fsrs-cram-tag-${tag}`}
                         onClick={() => {
                           setLocalCramQueueIds(null);
+                          setFlipped(false);
                           setCramCriteria((prev) => ({
                             ...prev,
                             deckTag: prev.deckTag === tag ? undefined : tag,
@@ -2121,13 +2170,17 @@ export function FlashcardSession() {
                   ? isEn
                     ? 'You finished this high-frequency pass. Adjust filters or reset the cram queue to drill again.'
                     : '本轮高频强化已完成！你可以调整筛选条件或点击「重刷本组」继续练习。'
-                  : sessionDoneCount > 0
+                  : scope === 'due' && unitScopedCards.length > 0 && activeFilterCount > 0
                     ? isEn
-                      ? `You completed ${sessionDoneCount} card(s) this session. All due cards in scope are scheduled on your memory curve.`
-                      : `本轮已完成 ${sessionDoneCount} 张卡片复习！当前范围到期卡片均已排入长期记忆曲线。`
-                    : isEn
-                      ? 'All due cards in the selected scope are scheduled. Switch queue mode in Filter to study ahead.'
-                      : '当前选定范围内的到期卡片均已排入后续计划。可在「筛选」中切换模式继续加练。'}
+                      ? `${unitScopedCards.length} card(s) match your active filters, with 0 due today. Switch to All Cards or High-Frequency Focus to practice ahead.`
+                      : `当前筛选共命中 ${unitScopedCards.length} 张卡片，但今日暂无到期。可切换到「全部卡片」或「高频薄弱加练」提前练习。`
+                    : sessionDoneCount > 0
+                      ? isEn
+                        ? `You completed ${sessionDoneCount} card(s) this session. All due cards in scope are scheduled on your memory curve.`
+                        : `本轮已完成 ${sessionDoneCount} 张卡片复习！当前范围到期卡片均已排入长期记忆曲线。`
+                      : isEn
+                        ? 'All due cards in the selected scope are scheduled. Switch queue mode in Filter to study ahead.'
+                        : '当前选定范围内的到期卡片均已排入后续计划。可在「筛选」中切换模式继续加练。'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {scope === 'cram' && cramMatchedCards.length > 0 && (
@@ -2136,9 +2189,14 @@ export function FlashcardSession() {
                   </Button>
                 )}
                 {scope === 'due' && unitScopedCards.length > 0 && (
-                  <Button variant="soft" onClick={() => setScope('cram')}>
-                    {isEn ? 'Switch to High-Frequency Focus' : '切换高频薄弱加练'}
-                  </Button>
+                  <>
+                    <Button variant="soft" onClick={() => setScope('cram')}>
+                      {isEn ? 'Switch to High-Frequency Focus' : '切换高频薄弱加练'}
+                    </Button>
+                    <Button variant="outline" onClick={() => setScope('all')}>
+                      {isEn ? `Study All Matched (${unitScopedCards.length})` : `练习全部命中卡 (${unitScopedCards.length})`}
+                    </Button>
+                  </>
                 )}
                 {scopedConceptSet ? (
                   <Button
@@ -2227,6 +2285,25 @@ export function FlashcardSession() {
               {currentCardModLabel && (
                 <Badge variant="neutral">{currentCardModLabel}</Badge>
               )}
+              {currentCard.conceptId && (() => {
+                const impRec = courseImportanceMap.get(currentCard.conceptId);
+                if (!impRec) return null;
+                const impMeta = IMPORTANCE_TIER_META[impRec.tier];
+                return (
+                  <span
+                    data-testid="flashcard-importance-badge"
+                    title={formatImportanceEvidenceTooltip(impRec, locale)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-tight tabular-nums whitespace-nowrap',
+                      impMeta.pillClass,
+                    )}
+                  >
+                    <span>{impRec.tier}</span>
+                    <span aria-hidden="true" className="opacity-60">·</span>
+                    <span>{impRec.score}</span>
+                  </span>
+                );
+              })()}
               {(currentCard.priorityBoost ?? 0) > 0 && (() => {
                 const reasonLabel =
                   currentCard.boostReasons?.[0] ||

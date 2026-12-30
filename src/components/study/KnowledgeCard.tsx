@@ -213,6 +213,7 @@ export function KnowledgeCard({
   const notePanelRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const flagWrapRef = useRef<HTMLDivElement | null>(null);
+  const importanceWrapRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
 
   const collectionPopover = useAnchoredPopover({
@@ -241,12 +242,12 @@ export function KnowledgeCard({
     setHighlightedNotePanel(false);
   }, [activeCourse.meta.id]);
 
-  // Close importance breakdown popover on outside click or Escape
+  // Close importance breakdown popover on outside click (scoped to THIS card's ref so other cards close cleanly) or Escape
   useEffect(() => {
     if (!importanceDetailOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-testid="concept-importance-popover"], [data-testid="concept-importance-badge"]')) {
+      const target = e.target as Node | null;
+      if (target && importanceWrapRef.current?.contains(target)) {
         return;
       }
       setImportanceDetailOpen(false);
@@ -599,7 +600,7 @@ export function KnowledgeCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
             {importanceRec && importanceMeta ? (
-              <div className="relative inline-flex shrink-0">
+              <div ref={importanceWrapRef} className="relative inline-flex shrink-0">
                 <button
                   type="button"
                   data-testid="concept-importance-badge"
@@ -621,7 +622,7 @@ export function KnowledgeCard({
                   <div
                     data-sk-popover="true"
                     data-testid="concept-importance-popover"
-                    className="absolute left-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-border-strong bg-surface p-3 text-xs shadow-lg space-y-2"
+                    className="absolute left-0 top-full z-30 mt-1.5 w-72 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border-strong bg-surface p-3 text-xs shadow-lg space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-border/75 pb-1.5">
                       <span className="font-semibold text-foreground">

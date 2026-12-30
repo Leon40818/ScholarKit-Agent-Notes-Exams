@@ -103,7 +103,15 @@ export function extractConceptRecallCues(
     }
   }
 
-  // Surface structural cues whenever >= 1 genuine structure exists (guards trivial 1-line notes)
+  // Guard trivial 1-line notes (bulletCount < 2 && formulaCount === 0 && !hasTable && !hasDiagram && !hasCodeBlock && subHeadings.length < 2)
+  const hasBodyStructure =
+    bulletCount >= 2 ||
+    subHeadings.length >= 2 ||
+    formulaCount >= 1 ||
+    hasTable ||
+    hasDiagram ||
+    hasCodeBlock;
+
   const structuralSignals: string[] = [];
   if (bulletCount >= 2) {
     const capped = Math.min(bulletCount, 12);
@@ -132,7 +140,7 @@ export function extractConceptRecallCues(
   if (hasCodeBlock) {
     structuralSignals.push(isEn ? 'Includes code implementation' : '含代码/伪代码实现');
   }
-  if (prereqCount >= 1) {
+  if (hasBodyStructure && prereqCount >= 1) {
     structuralSignals.push(
       isEn
         ? `Builds on ${prereqCount} ${prereqCount === 1 ? 'prerequisite' : 'prerequisites'}`
@@ -140,7 +148,7 @@ export function extractConceptRecallCues(
     );
   }
 
-  const structureHints = structuralSignals.length >= 1 ? structuralSignals.slice(0, 4) : [];
+  const structureHints = hasBodyStructure && structuralSignals.length >= 1 ? structuralSignals.slice(0, 4) : [];
 
   const prompts: string[] = [];
   prompts.push(
@@ -217,8 +225,14 @@ export function buildConceptCardFrontHtml(
   const cues = extractConceptRecallCues(concept, locale);
   const titleEn = escapeHtml(concept.titleEn || '');
   const titleZh = escapeHtml(concept.titleZh || '');
-  const primaryTitle = isEn ? titleEn || titleZh : titleEn || titleZh;
-  const secondaryTitle = titleZh && titleZh !== primaryTitle ? titleZh : '';
+  const primaryTitle = isEn ? titleEn || titleZh : titleZh || titleEn;
+  const secondaryTitle = isEn
+    ? titleZh && titleZh !== primaryTitle
+      ? titleZh
+      : ''
+    : titleEn && titleEn !== primaryTitle
+      ? titleEn
+      : '';
 
   const focusHtml = cues.examFocus
     ? `<p class="mt-2 rounded-lg border border-border/70 bg-surface-subtle/60 px-2.5 py-1.5 text-xs text-muted-foreground"><strong class="font-medium text-foreground">${isEn ? 'Exam Focus: ' : '考查重心：'}</strong>${escapeHtml(cues.examFocus)}</p>`

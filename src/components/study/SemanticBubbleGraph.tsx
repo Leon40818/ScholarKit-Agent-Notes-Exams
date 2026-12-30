@@ -100,6 +100,14 @@ export interface BubbleRankingFilterOptions {
   sortDir?: 'desc' | 'asc';
 }
 
+function sameTiers(a: readonly ImportanceTier[], b: readonly ImportanceTier[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Pure deterministic filter + multi-metric sorter backing the Bubble Graph Ranking Sidebar.
  */
@@ -144,8 +152,8 @@ export function filterAndSortBubbleRankingItems(
       case 'hub':
         return item.node.hubScore * 100 + item.node.downstreamCount * 6;
       case 'mastery':
-        // Unassessed (0) sorts after weakest assessed (1..5) in weakest-first asc mode
-        return item.masteryScore === 0 ? 5.5 : item.masteryScore;
+        // Unassessed (0) always sorts AFTER rated concepts (1..5) in both weakest-first (asc) and strongest-first (desc)
+        return item.masteryScore === 0 ? (dir === 'asc' ? 5.5 : -1) : item.masteryScore;
     }
   };
 
@@ -209,13 +217,15 @@ export function SemanticBubbleGraph({
     ReadonlyMap<string, Float32Array> | undefined
   >(undefined);
 
-  // Ranking Sidebar filters & sort state
+  // Ranking Sidebar filters & sort state (single source of truth: sidebarTiers covers both Hide Low S–B and custom tier toggles)
   const [sidebarSearch, setSidebarSearch] = useState('');
-  const [hideLowImportance, setHideLowImportance] = useState(false);
   const [sidebarTiers, setSidebarTiers] = useState<ImportanceTier[]>([]);
   const [sidebarGroupFilter, setSidebarGroupFilter] = useState<string>('all');
   const [rankingSortBy, setRankingSortBy] = useState<BubbleRankingSortKey>('importance');
   const [rankingSortDir, setRankingSortDir] = useState<'desc' | 'asc'>('desc');
+  const hoverOriginRef = useRef<'canvas' | 'sidebar' | null>(null);
+  const lockOriginRef = useRef<'canvas' | 'sidebar' | null>(null);
+  const sidebarRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Per-node manual drag overrides
   const [nodeOverrides, setNodeOverrides] = useState<Record<string, { x: number; y: number }>>({});
@@ -313,7 +323,6 @@ export function SemanticBubbleGraph({
     setLockedId(null);
     setHoveredId(null);
     setSidebarSearch('');
-    setHideLowImportance(false);
     setSidebarTiers([]);
     setSidebarGroupFilter('all');
   }, [activeCourse.meta.id]);
@@ -371,11 +380,12 @@ export function SemanticBubbleGraph({
     return { clusterId: null, moduleId: null };
   }, [sidebarGroupFilter]);
 
+  const isHideLowImportanceActive = sameTiers(sidebarTiers, HIDE_LOW_IMPORTANCE_TIERS);
+
   const effectiveSidebarTierSet = useMemo<ReadonlySet<ImportanceTier> | null>(() => {
     if (sidebarTiers.length > 0) return new Set(sidebarTiers);
-    if (hideLowImportance) return new Set(HIDE_LOW_IMPORTANCE_TIERS);
     return null;
-  }, [sidebarTiers, hideLowImportance]);
+  }, [sidebarTiers]);
 
   // Apply BOTH global filteredConceptIds AND synchronized sidebar filters (hide low importance / tiers / group)
   const visibleNodes = useMemo(() => {
@@ -412,7 +422,10 @@ export function SemanticBubbleGraph({
     [visibleNodes],
   );
 
-  // Build ranked items for the right-side interactive Ranking Sidebar (synced 100% with visibleNodes + sidebarSearch)
+  // Combine global graph searchQuery and Ranking Sidebar live search so canvas AND ranking rows stay 100% synced
+  const combinedSearchQuery = (sidebarSearch.trim() || searchQuery.trim());
+
+  // Build ranked items for the right-side interactive Ranking Sidebar (synced 100% with visibleNodes + combined search)
   const rankedItems = useMemo(() => {
     const baseItems: BubbleRankedNodeItem[] = visibleNodes.map((node) => {
       const masteryStatus = getConceptStatus(node.id);
@@ -425,7 +438,7 @@ export function SemanticBubbleGraph({
       };
     });
     return filterAndSortBubbleRankingItems(baseItems, {
-      query: sidebarSearch,
+      query: combinedSearchQuery,
       sortBy: rankingSortBy,
       sortDir: rankingSortDir,
     });
@@ -434,7 +447,7 @@ export function SemanticBubbleGraph({
     getConceptStatus,
     importanceMap,
     personalWeaknessMap,
-    sidebarSearch,
+    combinedSearchQuery,
     rankingSortBy,
     rankingSortDir,
   ]);
@@ -444,11 +457,47 @@ export function SemanticBubbleGraph({
     initialPageSize: 20,
   });
 
-  // Reset pagination when filter/sort changes
+  // Reset pagination when filter/sort/global concept filter changes
   useEffect(() => {
     rankingListView.resetPaging();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarSearch, hideLowImportance, sidebarTiers, sidebarGroupFilter, rankingSortBy, rankingSortDir]);
+  }, [
+    sidebarSearch,
+    searchQuery,
+    filteredConceptIds,
+    sidebarTiers,
+    sidebarGroupFilter,
+    rankingSortBy,
+    rankingSortDir,
+  ]);
+
+  // Bidirectional canvas -> sidebar scroll & pagination sync:
+  // - Clicking a bubble on canvas flips the sidebar to that node's page and smoothly scrolls it into view.
+  // - Hovering a bubble on canvas scrolls its row into view when present on the current page (never jumps during sidebar hover).
+  useEffect(() => {
+    if (!showRankingSidebar || !lockedId || lockOriginRef.current !== 'canvas') return;
+    const idx = rankedItems.findIndex((it) => it.node.id === lockedId);
+    if (idx < 0) return;
+    if (rankingListView.pageSize !== 'all') {
+      const targetPage = Math.floor(idx / rankingListView.pageSize) + 1;
+      if (targetPage !== rankingListView.page) {
+        rankingListView.setPage(targetPage);
+      }
+    }
+    const raf = window.requestAnimationFrame(() => {
+      sidebarRowRefs.current.get(lockedId)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockedId, showRankingSidebar]);
+
+  useEffect(() => {
+    if (!showRankingSidebar || !hoveredId || hoverOriginRef.current !== 'canvas') return;
+    const rowEl = sidebarRowRefs.current.get(hoveredId);
+    if (rowEl) {
+      rowEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [hoveredId, showRankingSidebar]);
 
   const visibleEdges = useMemo(() => {
     const inView = network.edges.filter(
@@ -601,7 +650,7 @@ export function SemanticBubbleGraph({
   }, [focusTarget?.id, focusTarget?.seq]);
 
   // Combine global graph searchQuery and Ranking Sidebar live search so BOTH highlight canvas bubbles
-  const effectiveSearchQuery = (sidebarSearch.trim() || searchQuery.trim()).toLowerCase();
+  const effectiveSearchQuery = combinedSearchQuery.toLowerCase();
   const searchMatchIdSet = useMemo(() => {
     if (!effectiveSearchQuery) return null;
     const set = new Set<string>();
@@ -803,23 +852,26 @@ export function SemanticBubbleGraph({
 
   const hasSidebarFilters =
     Boolean(sidebarSearch.trim()) ||
-    hideLowImportance ||
     sidebarTiers.length > 0 ||
     sidebarGroupFilter !== 'all';
 
   const resetSidebarFilters = () => {
     setSidebarSearch('');
-    setHideLowImportance(false);
     setSidebarTiers([]);
     setSidebarGroupFilter('all');
   };
 
   const toggleSidebarTier = (tier: ImportanceTier) => {
-    setHideLowImportance(false);
     setSidebarTiers((prev) => {
       const next = prev.includes(tier) ? prev.filter((t) => t !== tier) : [...prev, tier];
       return IMPORTANCE_TIERS.filter((t) => next.includes(t));
     });
+  };
+
+  const toggleHideLowImportance = () => {
+    setSidebarTiers((prev) =>
+      sameTiers(prev, HIDE_LOW_IMPORTANCE_TIERS) ? [] : [...HIDE_LOW_IMPORTANCE_TIERS],
+    );
   };
 
   const hoveredNode = hoveredId ? visibleNodeMap.get(hoveredId) ?? null : null;
@@ -832,7 +884,7 @@ export function SemanticBubbleGraph({
       aria-label={isEn ? 'Concept importance ranking sidebar' : '知识点重要度交互排行榜'}
       className={cn(
         'flex w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-xs lg:w-[340px] lg:shrink-0',
-        isFullscreen ? 'h-[360px] lg:h-full min-h-0' : 'h-[480px] lg:h-[580px]',
+        isFullscreen ? 'h-[280px] max-h-[38vh] lg:h-full lg:max-h-none min-h-0' : 'h-[440px] sm:h-[480px] lg:h-[580px]',
       )}
     >
       {/* Sidebar Header */}
@@ -891,14 +943,11 @@ export function SemanticBubbleGraph({
           <button
             type="button"
             data-testid="bubble-hide-low-importance-btn"
-            aria-pressed={hideLowImportance}
-            onClick={() => {
-              setSidebarTiers([]);
-              setHideLowImportance((v) => !v);
-            }}
+            aria-pressed={isHideLowImportanceActive}
+            onClick={toggleHideLowImportance}
             className={cn(
               'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
-              hideLowImportance
+              isHideLowImportanceActive
                 ? 'border-primary bg-primary-soft/65 text-primary'
                 : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
             )}
@@ -937,11 +986,7 @@ export function SemanticBubbleGraph({
         <div className="flex flex-wrap items-center gap-1">
           {IMPORTANCE_TIERS.map((tier) => {
             const meta = IMPORTANCE_TIER_META[tier];
-            const active =
-              sidebarTiers.includes(tier) ||
-              (sidebarTiers.length === 0 &&
-                hideLowImportance &&
-                HIDE_LOW_IMPORTANCE_TIERS.includes(tier));
+            const active = sidebarTiers.includes(tier);
             return (
               <button
                 key={tier}
@@ -1045,13 +1090,24 @@ export function SemanticBubbleGraph({
             return (
               <div
                 key={item.node.id}
+                ref={(el) => {
+                  if (el) sidebarRowRefs.current.set(item.node.id, el);
+                  else sidebarRowRefs.current.delete(item.node.id);
+                }}
                 data-testid={`bubble-ranking-row-${item.node.id}`}
                 data-highlighted={isHoveredRow || isLockedRow ? 'true' : 'false'}
-                onMouseEnter={() => setHoveredId(item.node.id)}
-                onMouseLeave={() =>
-                  setHoveredId((prev) => (prev === item.node.id ? null : prev))
-                }
-                onClick={() => focusNodeOnCanvas(item.node)}
+                onMouseEnter={() => {
+                  hoverOriginRef.current = 'sidebar';
+                  setHoveredId(item.node.id);
+                }}
+                onMouseLeave={() => {
+                  if (hoverOriginRef.current === 'sidebar') hoverOriginRef.current = null;
+                  setHoveredId((prev) => (prev === item.node.id ? null : prev));
+                }}
+                onClick={() => {
+                  lockOriginRef.current = 'sidebar';
+                  focusNodeOnCanvas(item.node);
+                }}
                 className={cn(
                   'group flex items-start gap-2 px-3 py-2 transition-colors cursor-pointer border-l-2',
                   isLockedRow
@@ -1345,7 +1401,7 @@ export function SemanticBubbleGraph({
         }}
         className={cn(
           'relative w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle/40 select-none touch-none',
-          isFullscreen ? 'flex-1 min-h-0' : 'h-[580px]',
+          isFullscreen ? 'flex-1 min-h-0' : 'h-[440px] sm:h-[580px]',
         )}
       >
         <svg
@@ -1448,8 +1504,14 @@ export function SemanticBubbleGraph({
                   data-testid={`bubble-node-${node.id}`}
                   transform={`translate(${node.x}, ${node.y})`}
                   style={{ opacity: isDimmed ? 0.15 : 1, transition: 'opacity 160ms ease' }}
-                  onPointerEnter={() => setHoveredId(node.id)}
-                  onPointerLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
+                  onPointerEnter={() => {
+                    hoverOriginRef.current = 'canvas';
+                    setHoveredId(node.id);
+                  }}
+                  onPointerLeave={() => {
+                    if (hoverOriginRef.current === 'canvas') hoverOriginRef.current = null;
+                    setHoveredId((prev) => (prev === node.id ? null : prev));
+                  }}
                   onPointerDown={(e) => handlePointerDownNode(e, node)}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1457,6 +1519,7 @@ export function SemanticBubbleGraph({
                       suppressNextClickRef.current = false;
                       return;
                     }
+                    lockOriginRef.current = 'canvas';
                     setLockedId((prev) => (prev === node.id ? null : node.id));
                   }}
                   onDoubleClick={(e) => {
