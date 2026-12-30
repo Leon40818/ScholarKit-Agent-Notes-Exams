@@ -1,7 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, HelpCircle, Scale, Sparkles } from 'lucide-react';
-import { useDrawerLayout, useStudy, type AiContextSeed } from '@/engine/study-context';
+import {
+  BookOpen,
+  Check,
+  HelpCircle,
+  Layers,
+  Scale,
+  Sparkles,
+  StickyNote,
+  X,
+} from 'lucide-react';
+import {
+  revealConceptAnnotation,
+  useDrawerLayout,
+  useStudy,
+  type AiContextSeed,
+} from '@/engine/study-context';
+import {
+  HIGHLIGHT_COLOR_STYLES,
+  addTextHighlight,
+  type TextHighlightColor,
+} from '@/lib/text-highlights';
 import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 
 interface FloatingSelectionState {
   text: string;
@@ -15,8 +35,8 @@ interface FloatingSelectionState {
   sourceLabel?: string;
 }
 
-const BAR_ESTIMATED_WIDTH = 348;
-const BAR_ESTIMATED_HEIGHT = 44;
+const BAR_ESTIMATED_WIDTH = 520;
+const BAR_ESTIMATED_HEIGHT = 46;
 const VIEWPORT_MARGIN = 10;
 const COARSE_BELOW_OFFSET = 22;
 const FINE_OFFSET = 10;
@@ -54,8 +74,12 @@ export function SelectionAskBar() {
   const isEn = locale === 'en';
   const {
     activeCourse,
+    route,
     drawerOpen,
     openAiTutor,
+    addConceptAnnotation,
+    addCustomFsrsCard,
+    showToast,
   } = useStudy();
   const {
     effectiveDrawerWidth,
@@ -63,7 +87,11 @@ export function SelectionAskBar() {
     viewportTier,
   } = useDrawerLayout();
   const [selectionState, setSelectionState] = useState<FloatingSelectionState | null>(null);
+  const [quickNoteOpen, setQuickNoteOpen] = useState(false);
+  const [quickNoteDraft, setQuickNoteDraft] = useState('');
+  const [savingOfflineAction, setSavingOfflineAction] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
+  const quickNoteInputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<number | null>(null);
   const touchEvalTimerRef = useRef<number | null>(null);
   const isPointerSelectingRef = useRef(false);
@@ -78,6 +106,8 @@ export function SelectionAskBar() {
       window.clearTimeout(touchEvalTimerRef.current);
       touchEvalTimerRef.current = null;
     }
+    setQuickNoteOpen(false);
+    setQuickNoteDraft('');
     setSelectionState(null);
   }, []);
 
@@ -368,11 +398,115 @@ export function SelectionAskBar() {
 
   if (!selectionState) return null;
 
-  const triggerAction = (
-    promptPreset?: string,
-    autoSubmit = false,
-    promptModeId?: string,
-  ) => {
+  const escapeHtmlInline = (raw: string): string =>
+    raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const resolveFallbackConceptId = (): string | undefined => {
+    if (selectionState.conceptId && activeCourse.concepts[selectionState.conceptId]) {
+      return selectionState.conceptId;
+    }
+    if (route.view === 'module') {
+      const mod = activeCourse.modules.find((m) => m.meta.id === route.moduleId);
+      const firstCid = mod?.conceptIds[0];
+      if (firstCid && activeCourse.concepts[firstCid]) return firstCid;
+    }
+    return Object.keys(activeCourse.concepts)[0];
+  };
+
+  const handleOfflineHighlight = (color: TextHighlightColor) => {
+    const saved = addTextHighlight({
+      courseId: activeCourse.meta.id,
+      moduleId: route.view === 'module' ? route.moduleId : undefined,
+      conceptId: selectionState.conceptId,
+      text: selectionState.text,
+      color,
+    });
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+    if (saved) {
+      showToast(
+        isEn
+          ? `Added ${HIGHLIGHT_COLOR_STYLES[color].labelEn.toLowerCase()} (Alt+Click mark to remove)`
+          : `已添加${HIGHLIGHT_COLOR_STYLES[color].labelZh}（双击或 Alt+点击可清除）`,
+      );
+    }
+  };
+
+  const handleSaveOfflineQuickNote = async () => {
+    const noteBody = quickNoteDraft.trim();
+    const targetCid = resolveFallbackConceptId();
+    if (!noteBody || !targetCid) {
+      showToast(isEn ? 'Enter a short note first' : '请先输入批注内容');
+      return;
+    }
+    setSavingOfflineAction(true);
+    try {
+      const created = await addConceptAnnotation(targetCid, {
+        quote: selectionState.text.slice(0, 400),
+        answerExcerpt: noteBody,
+      });
+      window.getSelection()?.removeAllRanges();
+      dismiss();
+      revealConceptAnnotation(targetCid, created.id);
+      const targetRec = activeCourse.concepts[targetCid];
+      const title = targetRec
+        ? pickText({ en: targetRec.concept.titleEn, zh: targetRec.concept.titleZh }, targetRec.concept.titleZh)
+        : targetCid;
+      showToast(
+        isEn ? `Saved quick note to "${title}"` : `已免 AI 速记批注至「${title}」`,
+      );
+    } finally {
+      setSavingOfflineAction(false);
+    }
+  };
+
+  const handleCreatePersonalClozeCard = async () => {
+    const excerpt = selectionState.text.trim();
+    if (!excerpt) return;
+    setSavingOfflineAction(true);
+    try {
+      const targetCid = resolveFallbackConceptId();
+      const targetRec = targetCid ? activeCourse.concepts[targetCid] : undefined;
+      const label =
+        selectionState.sourceLabel ||
+        (targetRec
+          ? pickText({ en: targetRec.concept.titleEn, zh: targetRec.concept.titleZh }, targetRec.concept.titleZh)
+          : pickText(activeCourse.meta.title));
+      const safeLabel = escapeHtmlInline(label);
+      const safeExcerpt = escapeHtmlInline(excerpt);
+      await addCustomFsrsCard({
+        conceptId: targetCid,
+        moduleId: route.view === 'module' ? route.moduleId : targetRec?.concept.moduleId,
+        title: `${isEn ? 'Personal Cloze' : '个人挖空'} · ${label}`.slice(0, 96),
+        frontHtml: `<p class="text-xs text-muted-foreground mb-1">${safeLabel}</p><p>${
+          isEn ? 'Recall the exact definition / mechanism of:' : '请回忆以下划选内容的核心定义/机制：'
+        }</p><p class="mt-1.5 rounded border border-dashed border-border-strong bg-surface-subtle/60 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">[ …… ${
+          excerpt.length > 18 ? `${escapeHtmlInline(excerpt.slice(0, 12))} …` : 'Cloze'
+        } …… ]</p>`,
+        backHtml: `<p class="font-medium text-foreground">${safeExcerpt}</p>`,
+      });
+      window.getSelection()?.removeAllRanges();
+      dismiss();
+      showToast(
+        isEn
+          ? `Added personal cloze card to FSRS deck ("${label}")`
+          : `已加入 FSRS 个人挖空闪卡（「${label}」）`,
+      );
+    } finally {
+      setSavingOfflineAction(false);
+    }
+  };
+
+  /**
+   * HARD INVARIANT (User Decision):
+   * ALL 4 AI actions in SelectionAskBar strictly pre-fill the composer with the quote tray
+   * and NEVER auto-submit (`autoSubmit: false`).
+   */
+  const triggerAiPrefillAction = (promptPreset?: string, promptModeId?: string) => {
     const seed: AiContextSeed = {
       selectedText: selectionState.text,
       conceptId: selectionState.conceptId,
@@ -381,7 +515,7 @@ export function SelectionAskBar() {
       sourceLabel: selectionState.sourceLabel || (isEn ? 'Selected excerpt' : '划词提问'),
       promptPreset,
       promptModeId,
-      autoSubmit,
+      autoSubmit: false,
     };
     window.getSelection()?.removeAllRanges();
     dismiss();
@@ -392,83 +526,220 @@ export function SelectionAskBar() {
     <div
       ref={barRef}
       role="toolbar"
-      aria-label={isEn ? 'Quick AI Tutor actions for selected text' : '划词快捷向 AI 助教提问'}
+      aria-label={
+        isEn
+          ? 'Offline annotation and AI pre-fill actions for selected text'
+          : '划词离线标注与 AI 预填工具栏'
+      }
       data-testid="selection-ask-bar"
       data-placement={selectionState.placement}
       data-coarse-pointer={selectionState.isCoarse ? 'true' : 'false'}
       style={{ left: selectionState.left, top: selectionState.top }}
       onMouseDown={(e) => {
-        // Prevent losing selection before click handler fires on desktop
-        e.preventDefault();
+        // Keep selection intact when clicking toolbar buttons; allow typing inside quick-note input
+        if ((e.target as HTMLElement)?.tagName !== 'INPUT') {
+          e.preventDefault();
+        }
       }}
       onPointerDown={(e) => {
         e.stopPropagation();
       }}
-      className="no-print fixed z-50 inline-flex max-w-[calc(100vw-20px)] flex-wrap items-center gap-1 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md touch-manipulation dark:bg-surface/98 dark:shadow-[0_10px_26px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
+      className="no-print fixed z-50 flex max-w-[calc(100vw-20px)] flex-col gap-1.5 rounded-xl border border-border-strong bg-surface/96 p-1 text-xs shadow-xl backdrop-blur-md touch-manipulation dark:bg-surface/98 dark:shadow-[0_10px_26px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
     >
-      <button
-        type="button"
-        data-testid="selection-ask-ai"
-        onClick={() => triggerAction(undefined, false, undefined)}
-        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:opacity-92 transition-opacity cursor-pointer whitespace-nowrap"
-      >
-        <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-        {t('study.askAi')}
-      </button>
+      <div className="inline-flex flex-wrap items-center gap-1">
+        {/* Left Group: Pure Offline Annotation Tools (Highlighter / Quick Note / Personal Cloze) */}
+        <div
+          data-testid="selection-offline-group"
+          className="inline-flex items-center gap-0.5 rounded-lg bg-surface-subtle/70 px-1 py-0.5"
+        >
+          {(['yellow', 'red', 'green'] as const).map((color) => (
+            <button
+              key={color}
+              type="button"
+              data-testid={`selection-highlight-${color}`}
+              onClick={() => handleOfflineHighlight(color)}
+              title={
+                isEn
+                  ? HIGHLIGHT_COLOR_STYLES[color].labelEn
+                  : HIGHLIGHT_COLOR_STYLES[color].labelZh
+              }
+              aria-label={
+                isEn
+                  ? HIGHLIGHT_COLOR_STYLES[color].labelEn
+                  : HIGHLIGHT_COLOR_STYLES[color].labelZh
+              }
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-surface transition-colors cursor-pointer"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-3.5 w-3.5 rounded-full border border-black/15 dark:border-white/20',
+                  HIGHLIGHT_COLOR_STYLES[color].dotClass,
+                )}
+              />
+            </button>
+          ))}
 
-      <button
-        type="button"
-        data-testid="selection-ask-explain"
-        onClick={() =>
-          triggerAction(
-            isEn
-              ? 'Using the course notes, explain the selected excerpt clearly and intuitively while preserving key terminology.'
-              : '请结合课程笔记，用通俗直观的语言解释我划选的这段内容，并保留核心英文术语。',
-            true,
-            'feynman_intuition',
-          )
-        }
-        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-      >
-        <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-        {t('ai.quickExplain')}
-      </button>
+          <button
+            type="button"
+            data-testid="selection-offline-note"
+            aria-expanded={quickNoteOpen}
+            onClick={() => {
+              setQuickNoteOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  window.requestAnimationFrame(() => quickNoteInputRef.current?.focus());
+                }
+                return next;
+              });
+            }}
+            title={isEn ? 'Save offline quick note (no AI required)' : '免 AI 速记批注'}
+            className={cn(
+              'inline-flex min-h-[30px] items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors cursor-pointer whitespace-nowrap',
+              quickNoteOpen
+                ? 'bg-surface text-foreground shadow-xs'
+                : 'text-foreground hover:bg-surface',
+            )}
+          >
+            <StickyNote className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span>{isEn ? 'Note' : '速记'}</span>
+          </button>
 
-      <button
-        type="button"
-        data-testid="selection-ask-compare"
-        onClick={() =>
-          triggerAction(
-            isEn
-              ? 'For the selected excerpt, summarize the most easily confused concept comparisons, applicable conditions, and common exam pitfalls.'
-              : '请针对我划选的内容，总结最容易混淆的概念对比、适用前提与考试易错点。',
-            true,
-            'exam_trap',
-          )
-        }
-        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-      >
-        <Scale className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-        {isEn ? 'Compare & Pitfalls' : '易错对比'}
-      </button>
+          <button
+            type="button"
+            data-testid="selection-offline-cloze"
+            disabled={savingOfflineAction}
+            onClick={() => void handleCreatePersonalClozeCard()}
+            title={
+              isEn
+                ? 'Add selected excerpt as a personal FSRS cloze flashcard'
+                : '将划选内容加入个人 FSRS 挖空闪卡'
+            }
+            className="inline-flex min-h-[30px] items-center gap-1 rounded-md px-2 py-1 font-medium text-foreground hover:bg-surface transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span>{isEn ? '+ Cloze' : '+ 挖空卡'}</span>
+          </button>
+        </div>
 
-      <button
-        type="button"
-        data-testid="selection-ask-quiz"
-        onClick={() =>
-          triggerAction(
-            isEn
-              ? 'Create 1 discriminating self-quiz question based on the selected concept (present the stem and options/hints first, with a concise explanation at the end).'
-              : '请基于我划选的这段知识点出 1 道有区分度的自测题（先给出题干与选项/提示，再在文末附上简明解析）。',
-            true,
-            'cram_quiz',
-          )
-        }
-        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-      >
-        <HelpCircle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-        {t('ai.quickQuiz')}
-      </button>
+        <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border-strong/70" />
+
+        {/* Right Group: AI Pre-Fill Actions (ALL strictly pre-fill without auto-sending) */}
+        <div
+          data-testid="selection-ai-prefill-group"
+          className="inline-flex flex-wrap items-center gap-0.5"
+        >
+          <button
+            type="button"
+            data-testid="selection-ask-ai"
+            onClick={() => triggerAiPrefillAction(undefined, undefined)}
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-92 transition-opacity cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            {t('study.askAi')}
+          </button>
+
+          <button
+            type="button"
+            data-testid="selection-ask-explain"
+            onClick={() =>
+              triggerAiPrefillAction(
+                isEn
+                  ? 'Using the course notes, explain the selected excerpt clearly and intuitively while preserving key terminology.'
+                  : '请结合课程笔记，用通俗直观的语言解释我划选的这段内容，并保留核心英文术语。',
+                'feynman_intuition',
+              )
+            }
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            {t('ai.quickExplain')}
+          </button>
+
+          <button
+            type="button"
+            data-testid="selection-ask-compare"
+            onClick={() =>
+              triggerAiPrefillAction(
+                isEn
+                  ? 'For the selected excerpt, summarize the most easily confused concept comparisons, applicable conditions, and common exam pitfalls.'
+                  : '请针对我划选的内容，总结最容易混淆的概念对比、适用前提与考试易错点。',
+                'exam_trap',
+              )
+            }
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Scale className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            {isEn ? 'Compare & Pitfalls' : '易错对比'}
+          </button>
+
+          <button
+            type="button"
+            data-testid="selection-ask-quiz"
+            onClick={() =>
+              triggerAiPrefillAction(
+                isEn
+                  ? 'Create 1 discriminating self-quiz question based on the selected concept (present the stem and options/hints first, with a concise explanation at the end).'
+                  : '请基于我划选的这段知识点出 1 道有区分度的自测题（先给出题干与选项/提示，再在文末附上简明解析）。',
+                'cram_quiz',
+              )
+            }
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <HelpCircle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            {t('ai.quickQuiz')}
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Offline Quick Note Input Popover (No AI Needed) */}
+      {quickNoteOpen && (
+        <form
+          data-testid="selection-offline-note-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSaveOfflineQuickNote();
+          }}
+          className="flex items-center gap-1.5 border-t border-border/80 pt-1.5 px-0.5"
+        >
+          <input
+            ref={quickNoteInputRef}
+            type="text"
+            data-testid="selection-offline-note-input"
+            value={quickNoteDraft}
+            onChange={(e) => setQuickNoteDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setQuickNoteOpen(false);
+              }
+            }}
+            placeholder={
+              isEn
+                ? 'Type an offline study note for this excerpt (Enter to save)...'
+                : '输入免 AI 速记批注（Enter 直接存入知识点批注）…'
+            }
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-surface-subtle/60 px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!quickNoteDraft.trim() || savingOfflineAction}
+            data-testid="selection-offline-note-save"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-surface px-2.5 text-[11px] font-medium text-foreground hover:bg-surface-subtle disabled:opacity-45 cursor-pointer whitespace-nowrap"
+          >
+            <Check className="h-3 w-3" strokeWidth={1.75} />
+            {isEn ? 'Save' : '保存'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickNoteOpen(false)}
+            aria-label={isEn ? 'Cancel note' : '取消速记'}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        </form>
+      )}
     </div>
   );
 }

@@ -28,14 +28,28 @@ import {
   AI_MEMORY_KIND_LABELS,
   buildMemoryDistillPrompt,
   parseDistilledMemoryDrafts,
+  runTrackBMemoryPipeline,
   type AiMemoryDraft,
 } from '@/engine/ai-memory';
 import {
   DEFAULT_PROMPT_MODE_ID,
   getPromptModeById,
   interpolatePromptTemplate,
+  loadAiStyleSliders,
+  parseLeadingSlashSkills,
+  saveAiStyleSliders,
   type AiPromptMode,
+  type AiSkillId,
+  type AiStyleSliders,
 } from '@/engine/ai-prompts';
+import {
+  applyDialLevelToProfile,
+  loadSavedModelThinkingLevel,
+  resolveThinkingCapability,
+  saveModelThinkingLevel,
+  type ThinkingCapabilityInfo,
+  type ThinkingDialLevel,
+} from '@/engine/ai-thinking';
 import { buildAiRagContext } from '@/engine/ai-rag';
 import {
   buildHistoryWindow,
@@ -254,8 +268,86 @@ export function useAiTutorController() {
     [activeCourse.concepts, pickText],
   );
 
-  // Top bar popovers & thread navigation / search
+  // Adaptive Cherry-Studio-style dual-layer sidebar collapse state machine
+  // (< 680px: 248px slide-over overlay; >= 680px: 216px docked left pane)
+  const panelContainerRef = useRef<HTMLDivElement>(null);
+  const [panelWidth, setPanelWidth] = useState<number>(480);
+  const isWideSidebarLayout = panelWidth >= 680;
+  const [sidebarPersistedOpen, setSidebarPersistedOpen] = useState<boolean>(() => {
+    try {
+      if (typeof window === 'undefined') return true;
+      const raw = window.localStorage.getItem('scholarkit:ai-sidebar-open:v1');
+      return raw === null ? true : raw === '1';
+    } catch {
+      return true;
+    }
+  });
   const [threadPopoverOpen, setThreadPopoverOpen] = useState(false);
+
+  useEffect(() => {
+    const el = panelContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setPanelWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.round(entry.contentRect.width);
+        if (w > 0) setPanelWidth(w);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    if (isWideSidebarLayout) {
+      setSidebarPersistedOpen((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem('scholarkit:ai-sidebar-open:v1', next ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    } else {
+      setThreadPopoverOpen((prev) => !prev);
+    }
+  }, [isWideSidebarLayout]);
+
+  const isSidebarVisible = isWideSidebarLayout ? sidebarPersistedOpen : threadPopoverOpen;
+
+  // Orthogonal Agent style sliders + mountable skills
+  const [styleSliders, setStyleSliders] = useState<AiStyleSliders>(() => loadAiStyleSliders());
+  const [mountedSkillIds, setMountedSkillIds] = useState<AiSkillId[]>([]);
+
+  const updateStyleSlider = useCallback((key: keyof AiStyleSliders, value: 1 | 2 | 3) => {
+    setStyleSliders((prev) => saveAiStyleSliders({ ...prev, [key]: value }));
+  }, []);
+
+  const toggleMountedSkill = useCallback((skillId: AiSkillId) => {
+    setMountedSkillIds((prev) =>
+      prev.includes(skillId) ? prev.filter((id) => id !== skillId) : [...prev, skillId],
+    );
+  }, []);
+
+  const clearMountedSkills = useCallback(() => {
+    setMountedSkillIds([]);
+  }, []);
+
+  // Deleted-thread 5s undo state
+  const [deletedThreadUndo, setDeletedThreadUndo] = useState<AiThreadRecord | null>(null);
+  const deletedThreadUndoTimerRef = useRef<number | null>(null);
+
+  // Track B session-boundary background distillation debounce map (threadId -> lastDistillMs)
+  const lastAutoDistillAtRef = useRef<Map<string, number>>(new Map());
+  const autoDistillRunningRef = useRef<boolean>(false);
+
+  // Top bar popovers & thread navigation / search
   const [threadSearch, setThreadSearch] = useState('');
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -541,7 +633,11 @@ export function useAiTutorController() {
               (m) =>
                 m.id.toLowerCase().includes(q) ||
                 profile.name.toLowerCase().includes(q) ||
-                PROVIDER_LABEL[profile.provider].toLowerCase().includes(q),
+                PROVIDER_LABEL[profile.provider].toLowerCase().includes(q) ||
+                (m.capabilities ?? []).some((cap) => cap.toLowerCase().includes(q)) ||
+                (q.includes('推理') && (m.capabilities ?? []).includes('reasoning')) ||
+                (q.includes('视觉') && (m.capabilities ?? []).includes('vision')) ||
+                (q.includes('免费') && (m.capabilities ?? []).includes('free')),
             )
           : entries;
         return { profile, models: filtered };
@@ -553,16 +649,25 @@ export function useAiTutorController() {
     (profileId: string, modelId: string) => {
       const target = config.profiles.find((p) => p.id === profileId);
       if (!target) return;
+      const modelEntry = (target.models ?? []).find((m) => m.id === modelId) ?? null;
+      const savedLevel = loadSavedModelThinkingLevel(profileId, modelId);
       const nextConfig: AiConfigState = {
         ...config,
         activeProfileId: profileId,
-        profiles: config.profiles.map((p) =>
-          p.id === profileId ? { ...p, model: modelId } : p,
-        ),
+        profiles: config.profiles.map((p) => {
+          if (p.id !== profileId) return p;
+          let updated: AiProfile = { ...p, model: modelId };
+          if (savedLevel) {
+            const cap = resolveThinkingCapability(updated, modelEntry);
+            if (!cap.disabled) {
+              updated = applyDialLevelToProfile(updated, savedLevel, cap);
+            }
+          }
+          return updated;
+        }),
       };
       const saved = saveAiConfig(nextConfig);
       setConfig(saved);
-      setModelSwitcherOpen(false);
       setModelSwitcherSearch('');
       showToast(
         isEn
@@ -571,6 +676,23 @@ export function useAiTutorController() {
       );
     },
     [config, isEn, showToast],
+  );
+
+  const handleSelectThinkingDialLevel = useCallback(
+    (level: ThinkingDialLevel, cap: ThinkingCapabilityInfo) => {
+      if (cap.disabled) return;
+      const updatedActive = applyDialLevelToProfile(activeProfile, level, cap);
+      saveModelThinkingLevel(activeProfile.id, activeProfile.model, level);
+      const nextConfig: AiConfigState = {
+        ...config,
+        profiles: config.profiles.map((p) =>
+          p.id === activeProfile.id ? updatedActive : p,
+        ),
+      };
+      const saved = saveAiConfig(nextConfig);
+      setConfig(saved);
+    },
+    [activeProfile, config],
   );
 
   // Idempotent single-write finalizer for active streaming session
@@ -724,6 +846,9 @@ export function useAiTutorController() {
     return () => {
       if (locateTimerRef.current !== null) {
         window.clearTimeout(locateTimerRef.current);
+      }
+      if (deletedThreadUndoTimerRef.current !== null) {
+        window.clearTimeout(deletedThreadUndoTimerRef.current);
       }
       compactionAbortRef.current?.abort();
       compactionAbortRef.current = null;
@@ -1407,10 +1532,160 @@ export function useAiTutorController() {
     [workspace],
   );
 
+  // Track B: Session-boundary background distillation through the unified hard pipeline
+  const triggerSessionBoundaryDistill = useCallback(
+    (leavingThread: AiThreadRecord | null | undefined) => {
+      if (!leavingThread || autoDistillRunningRef.current) return;
+      const currentConfig = loadAiConfig();
+      if (!currentConfig.enablePersonalMemory || !currentConfig.autoDistillEnabled) return;
+      const currentProfile = getActiveAiProfile(currentConfig);
+      if (!isProfileReady(currentProfile)) return;
+
+      const validMsgs = leavingThread.messages.filter(
+        (m) =>
+          m.kind !== 'context_divider' &&
+          m.kind !== 'compaction_anchor' &&
+          !m.error &&
+          m.content.trim().length > 0,
+      );
+      if (validMsgs.length < 4) return;
+
+      const nowMs = Date.now();
+      const lastRun = lastAutoDistillAtRef.current.get(leavingThread.id) ?? 0;
+      // Debounce >= 10 minutes per thread
+      if (nowMs - lastRun < 10 * 60 * 1000) return;
+
+      lastAutoDistillAtRef.current.set(leavingThread.id, nowMs);
+      autoDistillRunningRef.current = true;
+
+      const userUtterances = validMsgs
+        .filter((m) => m.role === 'user')
+        .map((m) => m.content);
+      const validConceptIds = new Set(Object.keys(activeCourse.concepts));
+      const secrets = collectSecretsForRedaction(currentProfile);
+      const snapshotMemories = workspace.memories;
+      const targetCourseId = courseId;
+
+      void (async () => {
+        try {
+          const { systemPrompt, userPrompt } = buildMemoryDistillPrompt(
+            leavingThread,
+            activeCourse,
+          );
+          const res = await streamAiChat({
+            profile: {
+              ...currentProfile,
+              temperatureEnabled: true,
+              temperature: 0.2,
+              thinkingMode: 'disabled',
+              thinkingBudget: null,
+            },
+            useCorsProxy: currentConfig.useCorsProxy,
+            corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+            systemPrompt,
+            messages: [{ role: 'user', content: userPrompt }],
+            timeoutMs: 35000,
+            onToken: () => {},
+          });
+
+          const rawDrafts = parseDistilledMemoryDrafts(res.content, targetCourseId, {
+            sourceThreadId: leavingThread.id,
+            validConceptIds,
+          });
+          if (rawDrafts.length === 0) return;
+
+          const pipeline = runTrackBMemoryPipeline(rawDrafts, {
+            userMessages: userUtterances,
+            existingMemories: snapshotMemories,
+            extraSecrets: secrets,
+            jaccardThreshold: 0.72,
+            requireQuoteVerification: true,
+          });
+          if (pipeline.accepted.length === 0) return;
+
+          if (currentConfig.autoDistillMemoryMode === 'auto_safe') {
+            for (const draft of pipeline.accepted) {
+              await workspace.saveMemory({
+                id: draft.replacesMemoryId,
+                courseId: draft.courseId,
+                kind: draft.kind,
+                title: draft.title,
+                content: draft.content,
+                conceptIds: draft.conceptIds,
+                tags: draft.tags,
+                sourceThreadId: draft.sourceThreadId,
+                origin: 'auto_distilled',
+                sourceQuote: draft.sourceQuote,
+                preferenceSlot: draft.preferenceSlot,
+                pinned: false,
+                enabled: true,
+              });
+            }
+            showToast(
+              isEn
+                ? `Auto-saved ${pipeline.accepted.length} verified ${
+                    pipeline.accepted.length === 1 ? 'memory' : 'memories'
+                  } (unpinned · auditable in Memory Bank)`
+                : `已安全自动提炼 ${pipeline.accepted.length} 条学习记忆（非置顶，可在记忆库审查或撤回）`,
+            );
+          } else {
+            setPendingDistillDrafts((prev) => {
+              const seenTitles = new Set(prev.map((d) => d.title.toLowerCase()));
+              const fresh = pipeline.accepted.filter(
+                (d) => !seenTitles.has(d.title.toLowerCase()),
+              );
+              return [...fresh, ...prev].slice(0, 8);
+            });
+          }
+        } catch {
+          // Silent background failure — never disturb the user's current chat
+        } finally {
+          autoDistillRunningRef.current = false;
+        }
+      })();
+    },
+    [activeCourse, courseId, workspace, isEn, showToast],
+  );
+
+  const handleDeleteThreadWithUndo = useCallback(
+    async (threadId: string) => {
+      if (activeStreamRef.current?.threadId === threadId) {
+        abortAndPersistActiveStream();
+      }
+      const removed = await workspace.deleteThread(threadId);
+      if (!removed) return;
+      if (deletedThreadUndoTimerRef.current !== null) {
+        window.clearTimeout(deletedThreadUndoTimerRef.current);
+      }
+      setDeletedThreadUndo(removed);
+      deletedThreadUndoTimerRef.current = window.setTimeout(() => {
+        deletedThreadUndoTimerRef.current = null;
+        setDeletedThreadUndo(null);
+      }, 5000);
+    },
+    [abortAndPersistActiveStream, workspace],
+  );
+
+  const handleUndoDeleteThread = useCallback(async () => {
+    const target = deletedThreadUndo;
+    if (!target) return;
+    if (deletedThreadUndoTimerRef.current !== null) {
+      window.clearTimeout(deletedThreadUndoTimerRef.current);
+      deletedThreadUndoTimerRef.current = null;
+    }
+    setDeletedThreadUndo(null);
+    await workspace.restoreThread(target);
+    showToast(
+      isEn ? `Restored chat "${target.title}"` : `已撤回删除并恢复「${target.title}」`,
+    );
+  }, [deletedThreadUndo, workspace, isEn, showToast]);
+
   const handleSwitchThread = useCallback(
     (threadId: string) => {
       if (threadId !== workspace.activeThreadId) {
+        const leaving = workspace.activeThread;
         abortAndPersistActiveStream();
+        triggerSessionBoundaryDistill(leaving);
         setInlineMemoryDraft(null);
         setInlineAnnotationDraft(null);
         setAnswerSelection(null);
@@ -1424,7 +1699,7 @@ export function useAiTutorController() {
       setThreadPopoverOpen(false);
       setRenamingThreadId(null);
     },
-    [workspace, abortAndPersistActiveStream],
+    [workspace, abortAndPersistActiveStream, triggerSessionBoundaryDistill],
   );
 
   // Listen for jump-to-source-thread events dispatched by KnowledgeCard PDF annotations
@@ -1474,7 +1749,9 @@ export function useAiTutorController() {
 
   const handleNewThread = useCallback(
     async (options?: { anchorConceptId?: string; pinnedConceptIds?: string[]; title?: string }) => {
+      const leaving = workspace.activeThread;
       abortAndPersistActiveStream();
+      triggerSessionBoundaryDistill(leaving);
       setInlineMemoryDraft(null);
       setInlineAnnotationDraft(null);
       setAnswerSelection(null);
@@ -2110,7 +2387,15 @@ export function useAiTutorController() {
         reuseLastUserTurn?: boolean;
       },
     ) => {
-      const trimmed = rawText.trim();
+      const parsedSlash = parseLeadingSlashSkills(rawText);
+      const effectiveTurnSkillIds: AiSkillId[] = Array.from(
+        new Set([...mountedSkillIds, ...parsedSlash.skillIds]),
+      );
+      const trimmed = (
+        parsedSlash.skillIds.length > 0 && parsedSlash.cleanedQuery
+          ? parsedSlash.cleanedQuery
+          : rawText
+      ).trim();
       if (!trimmed) return;
 
       const currentConfig = loadAiConfig();
@@ -2282,6 +2567,8 @@ export function useAiTutorController() {
         systemAddon: requestProfile.systemAddon,
         promptModeId: effectiveModeId,
         customPromptPresets: workspace.promptPresets,
+        styleSliders,
+        mountedSkillIds: effectiveTurnSkillIds,
         contextDepth: currentConfig.contextDepth,
         languageMode,
         enablePersonalMemory: currentConfig.enablePersonalMemory,
@@ -2525,6 +2812,8 @@ export function useAiTutorController() {
       languageMode,
       aiContextSeed,
       activePromptModeId,
+      styleSliders,
+      mountedSkillIds,
       workspace,
       getConceptNote,
       getConceptAnnotations,
@@ -2665,16 +2954,33 @@ export function useAiTutorController() {
       });
 
       const validConceptIds = new Set(Object.keys(activeCourse.concepts));
-      const drafts = parseDistilledMemoryDrafts(res.content, courseId, {
+      const rawDrafts = parseDistilledMemoryDrafts(res.content, courseId, {
         sourceThreadId: thread.id,
         validConceptIds,
       });
 
+      const userUtterances = thread.messages
+        .filter((m) => m.role === 'user' && m.content.trim().length > 0)
+        .map((m) => m.content);
+      const pipeline = runTrackBMemoryPipeline(rawDrafts, {
+        userMessages: userUtterances,
+        existingMemories: workspace.memories,
+        extraSecrets: collectSecretsForRedaction(currentProfile),
+        jaccardThreshold: 0.72,
+        // Manual distillation allows explicit user review in staging drawer even without verbatim quote
+        requireQuoteVerification: false,
+      });
+      const drafts = pipeline.accepted;
+
       if (drafts.length === 0) {
         showToast(
-          isEn
-            ? 'No long-term memories distilled from this chat. You can also click "Save as memory" under any reply.'
-            : '本段对话暂无可提炼的长期记忆，也可点击单条回复下的「存为记忆」手动保存',
+          pipeline.rejectedSecretOrPii > 0
+            ? isEn
+              ? 'Distilled items were blocked by the secret/PII privacy firewall'
+              : '候选内容包含敏感密钥或隐私信息，已被安全防火墙拦截'
+            : isEn
+              ? 'No new long-term memories distilled from this chat. You can also click "Save as memory" under any reply.'
+              : '本段对话暂无新增可提炼记忆，也可点击单条回复下的「存为记忆」手动保存',
         );
         return;
       }
@@ -3196,6 +3502,20 @@ export function useAiTutorController() {
     userScrolledUpRef,
     setShowScrollJumpPill,
     cardActionsRef,
+    panelContainerRef,
+    panelWidth,
+    isWideSidebarLayout,
+    isSidebarVisible,
+    toggleSidebar,
+    styleSliders,
+    updateStyleSlider,
+    mountedSkillIds,
+    toggleMountedSkill,
+    clearMountedSkills,
+    handleSelectThinkingDialLevel,
+    deletedThreadUndo,
+    handleDeleteThreadWithUndo,
+    handleUndoDeleteThread,
   };
 }
 

@@ -318,6 +318,8 @@ export type AiMemoryKind = 'preference' | 'misconception' | 'mnemonic' | 'exam_f
 
 export const GLOBAL_MEMORY_COURSE_ID = '__global__';
 
+export type AiMemoryOrigin = 'manual' | 'auto_distilled';
+
 export interface AiMemoryRecord {
   id: string;
   /** `'__global__'` is strictly restricted to `kind === 'preference'`. */
@@ -328,6 +330,12 @@ export interface AiMemoryRecord {
   conceptIds: string[];
   tags: string[];
   sourceThreadId?: string;
+  /** Provenance tag distinguishing user-authored memories from Track B auto-distilled entries. */
+  origin?: AiMemoryOrigin;
+  /** Verified verbatim excerpt from user messages backing an auto-distilled memory. */
+  sourceQuote?: string;
+  /** Canonical preference slot key (e.g. `language_ratio`, `explanation_style`) for conflict resolution. */
+  preferenceSlot?: string;
   pinned: boolean;
   enabled: boolean;
   useCount: number;
@@ -349,6 +357,8 @@ export type ProgressSectionKey =
   | 'flags_collections'
   | 'wrong_exams'
   | 'fsrs'
+  | 'ai_memories'
+  | 'prompt_presets'
   | 'ai_memories_presets'
   | 'analytics_logs'
   | 'ai_threads';
@@ -358,7 +368,8 @@ export const ALL_PROGRESS_SECTIONS: readonly ProgressSectionKey[] = [
   'flags_collections',
   'wrong_exams',
   'fsrs',
-  'ai_memories_presets',
+  'ai_memories',
+  'prompt_presets',
   'analytics_logs',
   'ai_threads',
 ] as const;
@@ -368,11 +379,15 @@ export const TIER1_PROGRESS_SECTIONS: readonly ProgressSectionKey[] = [
   'flags_collections',
   'wrong_exams',
   'fsrs',
-  'ai_memories_presets',
+  'ai_memories',
+  'prompt_presets',
   'analytics_logs',
 ] as const;
 
-const VALID_SECTION_SET = new Set<string>(ALL_PROGRESS_SECTIONS);
+const VALID_SECTION_SET = new Set<string>([
+  ...ALL_PROGRESS_SECTIONS,
+  'ai_memories_presets',
+]);
 
 export function isProgressSectionKey(raw: unknown): raw is ProgressSectionKey {
   return typeof raw === 'string' && VALID_SECTION_SET.has(raw);
@@ -1551,6 +1566,19 @@ export function normalizeAiMemoryRecord(
       ? Math.floor(obj.useCount)
       : 0;
 
+  const origin: AiMemoryOrigin | undefined =
+    obj.origin === 'auto_distilled' || obj.origin === 'manual'
+      ? obj.origin
+      : undefined;
+  const sourceQuote =
+    typeof obj.sourceQuote === 'string' && obj.sourceQuote.trim()
+      ? obj.sourceQuote.trim().slice(0, 240)
+      : undefined;
+  const preferenceSlot =
+    typeof obj.preferenceSlot === 'string' && obj.preferenceSlot.trim()
+      ? obj.preferenceSlot.trim().slice(0, 48)
+      : undefined;
+
   return {
     id,
     courseId,
@@ -1563,6 +1591,9 @@ export function normalizeAiMemoryRecord(
       typeof obj.sourceThreadId === 'string' && obj.sourceThreadId.trim()
         ? obj.sourceThreadId.trim()
         : undefined,
+    ...(origin ? { origin } : {}),
+    ...(sourceQuote ? { sourceQuote } : {}),
+    ...(preferenceSlot ? { preferenceSlot } : {}),
     pinned: Boolean(obj.pinned),
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
     useCount,
@@ -2077,6 +2108,16 @@ export async function upsertConceptProgress(record: ConceptProgressRecord): Prom
   }
 }
 
+export async function deleteFsrsCard(cardId: string): Promise<void> {
+  try {
+    await db.fsrsCards.delete(cardId);
+  } catch {
+    const snap = await loadAllProgress();
+    snap.fsrsCards = snap.fsrsCards.filter((c) => c.id !== cardId);
+    await persistFallbackSnapshot(snap);
+  }
+}
+
 export async function upsertFsrsCard(record: StoredFsrsCard): Promise<void> {
   try {
     await db.fsrsCards.put(record);
@@ -2548,8 +2589,11 @@ export function resolveImportSections(
   if (Array.isArray(snapshot.fsrsCards)) {
     inferred.add('fsrs');
   }
-  if (Array.isArray(snapshot.aiMemories) || Array.isArray(snapshot.userSettings)) {
-    inferred.add('ai_memories_presets');
+  if (Array.isArray(snapshot.aiMemories)) {
+    inferred.add('ai_memories');
+  }
+  if (Array.isArray(snapshot.userSettings)) {
+    inferred.add('prompt_presets');
   }
   if (
     Array.isArray(snapshot.fsrsReviewLogs) ||
@@ -2858,36 +2902,40 @@ export function mergeProgressSnapshots(
     );
   }
 
-  if (sectionSet.has('ai_memories_presets')) {
-    if (Array.isArray(incoming.aiMemories)) {
-      const incomingMemories = incoming.aiMemories
-        .map((m) => normalizeAiMemoryRecord(m))
-        .filter((m): m is AiMemoryRecord => m !== null);
-      if (scopedCourseId) {
-        const incomingById = new Map(incomingMemories.map((m) => [m.id, m]));
-        const kept = nextAiMemories.filter((m) => {
-          if (m.courseId === scopedCourseId) return false;
-          if (m.courseId === GLOBAL_MEMORY_COURSE_ID && incomingById.has(m.id)) return false;
-          return true;
-        });
-        nextAiMemories = [...kept, ...incomingMemories];
-      } else {
-        nextAiMemories = incomingMemories;
-      }
+  const hasAiMemories =
+    sectionSet.has('ai_memories') || sectionSet.has('ai_memories_presets');
+  const hasPromptPresets =
+    sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets');
+
+  if (hasAiMemories && Array.isArray(incoming.aiMemories)) {
+    const incomingMemories = incoming.aiMemories
+      .map((m) => normalizeAiMemoryRecord(m))
+      .filter((m): m is AiMemoryRecord => m !== null);
+    if (scopedCourseId) {
+      const incomingById = new Map(incomingMemories.map((m) => [m.id, m]));
+      const kept = nextAiMemories.filter((m) => {
+        if (m.courseId === scopedCourseId) return false;
+        if (m.courseId === GLOBAL_MEMORY_COURSE_ID && incomingById.has(m.id)) return false;
+        return true;
+      });
+      nextAiMemories = [...kept, ...incomingMemories];
+    } else {
+      nextAiMemories = incomingMemories;
     }
-    if (Array.isArray(incoming.userSettings)) {
-      const incomingSettings = incoming.userSettings
-        .map((s) => normalizeUserSettingRecord(s))
-        .filter((s): s is UserSettingRecord => s !== null);
-      if (scopedCourseId) {
-        const incomingKeys = new Set(incomingSettings.map((s) => s.key));
-        const kept = nextUserSettings.filter(
-          (s) => s.scope !== scopedCourseId && !incomingKeys.has(s.key),
-        );
-        nextUserSettings = [...kept, ...incomingSettings];
-      } else {
-        nextUserSettings = incomingSettings;
-      }
+  }
+
+  if (hasPromptPresets && Array.isArray(incoming.userSettings)) {
+    const incomingSettings = incoming.userSettings
+      .map((s) => normalizeUserSettingRecord(s))
+      .filter((s): s is UserSettingRecord => s !== null);
+    if (scopedCourseId) {
+      const incomingKeys = new Set(incomingSettings.map((s) => s.key));
+      const kept = nextUserSettings.filter(
+        (s) => s.scope !== scopedCourseId && !incomingKeys.has(s.key),
+      );
+      nextUserSettings = [...kept, ...incomingSettings];
+    } else {
+      nextUserSettings = incomingSettings;
     }
   }
 
@@ -3002,8 +3050,11 @@ export async function replaceAllProgress(
     if (sectionSet.has('fsrs')) {
       tablesToTouch.push(db.fsrsCards);
     }
-    if (sectionSet.has('ai_memories_presets')) {
-      tablesToTouch.push(db.aiMemories, db.userSettings);
+    if (sectionSet.has('ai_memories') || sectionSet.has('ai_memories_presets')) {
+      tablesToTouch.push(db.aiMemories);
+    }
+    if (sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets')) {
+      tablesToTouch.push(db.userSettings);
     }
     if (sectionSet.has('analytics_logs')) {
       if (Array.isArray(snapshot.fsrsReviewLogs)) tablesToTouch.push(db.fsrsReviewLogs);
@@ -3060,13 +3111,15 @@ export async function replaceAllProgress(
             await db.fsrsCards.bulkPut(merged.fsrsCards);
           }
         }
-        if (sectionSet.has('ai_memories_presets')) {
+        if (sectionSet.has('ai_memories') || sectionSet.has('ai_memories_presets')) {
           if (Array.isArray(snapshot.aiMemories)) {
             await db.aiMemories.clear();
             if ((merged.aiMemories ?? []).length) {
               await db.aiMemories.bulkPut(merged.aiMemories!);
             }
           }
+        }
+        if (sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets')) {
           if (Array.isArray(snapshot.userSettings)) {
             await db.userSettings.clear();
             if ((merged.userSettings ?? []).length) {

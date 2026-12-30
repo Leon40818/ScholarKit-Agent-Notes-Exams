@@ -70,6 +70,7 @@ import {
   appendFsrsReviewLog,
   deleteCollectionRecord,
   deleteExamDraft,
+  deleteFsrsCard,
   deleteStudyReport as deleteStudyReportRecord,
   deleteUserSetting,
   listUserSettings,
@@ -662,6 +663,18 @@ interface StudyContextValue {
   fsrsCards: StoredFsrsCard[];
   dueFsrsCards: StoredFsrsCard[];
   rateFsrsCard: (cardId: string, grade: ReviewGradeKey, durationMs?: number) => Promise<void>;
+  addCustomFsrsCard: (input: {
+    conceptId?: string;
+    moduleId?: string;
+    title: string;
+    frontHtml: string;
+    backHtml: string;
+  }) => Promise<StoredFsrsCard>;
+  updateCustomFsrsCard: (
+    cardId: string,
+    patch: { title?: string; frontHtml?: string; backHtml?: string; paused?: boolean },
+  ) => Promise<void>;
+  deleteCustomFsrsCard: (cardId: string) => Promise<void>;
 
   fsrsReviewLogs: FsrsReviewLogRecord[];
   dailyStudyStats: DailyStudyStatRecord[];
@@ -2838,6 +2851,90 @@ function StudyProviderInner({
     [activeCourse.meta.id, activeCourse.concepts],
   );
 
+  const addCustomFsrsCard = useCallback(
+    async (input: {
+      conceptId?: string;
+      moduleId?: string;
+      title: string;
+      frontHtml: string;
+      backHtml: string;
+    }): Promise<StoredFsrsCard> => {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const card = createInitialFsrsCard(now);
+      const conceptRec = input.conceptId ? activeCourse.concepts[input.conceptId] : undefined;
+      const resolvedModuleId = input.moduleId ?? conceptRec?.concept.moduleId;
+      const id = `${activeCourse.meta.id}:custom:${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const newCard: StoredFsrsCard = {
+        id,
+        courseId: activeCourse.meta.id,
+        cardType: 'cloze',
+        refId: id,
+        conceptId: input.conceptId || '',
+        ...(resolvedModuleId ? { moduleId: resolvedModuleId, moduleIds: [resolvedModuleId] } : {}),
+        title: input.title.trim().slice(0, 120) || '个人挖空闪卡',
+        frontHtml: input.frontHtml,
+        backHtml: input.backHtml,
+        dueAt: now.getTime(),
+        reps: 0,
+        lapses: 0,
+        cardJson: serializeCard(card),
+        updatedAt: nowIso,
+      };
+      const nextFsrs = [newCard, ...allFsrsCardsRef.current];
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(newCard);
+      }
+      void syncToBoundFile();
+      return newCard;
+    },
+    [activeCourse.meta.id, activeCourse.concepts],
+  );
+
+  const updateCustomFsrsCard = useCallback(
+    async (
+      cardId: string,
+      patch: { title?: string; frontHtml?: string; backHtml?: string; paused?: boolean },
+    ) => {
+      const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+      if (!target) return;
+      const updated: StoredFsrsCard = {
+        ...target,
+        ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 120) } : {}),
+        ...(patch.frontHtml !== undefined ? { frontHtml: patch.frontHtml } : {}),
+        ...(patch.backHtml !== undefined ? { backHtml: patch.backHtml } : {}),
+        ...(patch.paused !== undefined
+          ? {
+              dueAt: patch.paused
+                ? Date.now() + 365 * 10 * 24 * 60 * 60 * 1000
+                : Date.now(),
+            }
+          : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(updated);
+      }
+      void syncToBoundFile();
+    },
+    [],
+  );
+
+  const deleteCustomFsrsCard = useCallback(async (cardId: string) => {
+    const nextFsrs = allFsrsCardsRef.current.filter((c) => c.id !== cardId);
+    allFsrsCardsRef.current = nextFsrs;
+    setAllFsrsCards(nextFsrs);
+    if (!isLocalFileOnlyActive()) {
+      await deleteFsrsCard(cardId).catch(() => undefined);
+    }
+    void syncToBoundFile();
+  }, []);
+
   const toggleWrongResolved = useCallback(
     async (wrongId: string, resolved: boolean) => {
       // BUG-01 & BUG-11 FIX: Read & update latest ref synchronously + record resolvedAt timestamp
@@ -3363,6 +3460,9 @@ function StudyProviderInner({
       fsrsCards: courseFsrsCards,
       dueFsrsCards,
       rateFsrsCard,
+      addCustomFsrsCard,
+      updateCustomFsrsCard,
+      deleteCustomFsrsCard,
       fsrsReviewLogs: courseFsrsReviewLogs,
       dailyStudyStats: courseDailyStudyStats,
       studyReports: courseStudyReports,
@@ -3498,6 +3598,9 @@ function StudyProviderInner({
       courseFsrsCards,
       dueFsrsCards,
       rateFsrsCard,
+      addCustomFsrsCard,
+      updateCustomFsrsCard,
+      deleteCustomFsrsCard,
       courseFsrsReviewLogs,
       courseDailyStudyStats,
       courseStudyReports,

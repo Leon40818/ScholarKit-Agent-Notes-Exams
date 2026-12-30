@@ -30,6 +30,12 @@ import { WorkedExample } from './WorkedExample';
 import { ComparisonMatrix } from './ComparisonMatrix';
 import { Callout, DiagramBlock } from './CalloutAndDiagram';
 import { RichHtml } from './RichHtml';
+import {
+  TEXT_HIGHLIGHTS_CHANGE_EVENT,
+  applyTextHighlightsToContainer,
+  loadCourseTextHighlights,
+  removeTextHighlight,
+} from '@/lib/text-highlights';
 import { cn } from '@/lib/utils';
 
 const EN_MASTERY_COMPACT_LABELS: Record<MasteryStatus, string> = {
@@ -370,6 +376,60 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     () => visibleBlocks.filter((b) => b.type === 'concept').map((b) => b.id),
     [visibleBlocks],
   );
+
+  const contentStreamRef = useRef<HTMLDivElement>(null);
+
+  // Restore persisted offline text highlights inside this module and allow Alt+Click or double-click to clear
+  useEffect(() => {
+    const container = contentStreamRef.current;
+    if (!container) return;
+
+    const repaint = () => {
+      const records = loadCourseTextHighlights(activeCourse.meta.id, module.meta.id);
+      applyTextHighlightsToContainer(container, records, locale === 'en');
+    };
+
+    const rafId = window.requestAnimationFrame(repaint);
+
+    const onChange = () => repaint();
+    const onClick = (e: MouseEvent) => {
+      if (!e.altKey) return;
+      const mark = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        'mark[data-sk-highlight-id]',
+      );
+      if (!mark) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const id = mark.getAttribute('data-sk-highlight-id');
+      if (id) {
+        removeTextHighlight(id);
+        showToast(locale === 'en' ? 'Removed highlight' : '已移除文本高亮');
+      }
+    };
+    const onDblClick = (e: MouseEvent) => {
+      const mark = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        'mark[data-sk-highlight-id]',
+      );
+      if (!mark) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const id = mark.getAttribute('data-sk-highlight-id');
+      if (id) {
+        removeTextHighlight(id);
+        showToast(locale === 'en' ? 'Removed highlight' : '已移除文本高亮');
+      }
+    };
+
+    window.addEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onChange);
+    container.addEventListener('click', onClick);
+    container.addEventListener('dblclick', onDblClick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onChange);
+      container.removeEventListener('click', onClick);
+      container.removeEventListener('dblclick', onDblClick);
+    };
+  }, [activeCourse.meta.id, module.meta.id, visibleBlocks.length, languageMode, locale, showToast]);
 
   // Clear stale activeConceptId when switching modules or when filtered out
   useEffect(() => {
@@ -745,7 +805,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         </div>
       ) : (
         /* Content Stream */
-        <div className="mt-6 space-y-5">
+        <div ref={contentStreamRef} className="mt-6 space-y-5">
           {visibleBlocks.map((block) => {
             switch (block.type) {
               case 'heading':

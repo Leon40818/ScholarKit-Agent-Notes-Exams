@@ -92,6 +92,14 @@ export const BUILT_IN_MODE_EN: Record<string, { label: string; description: stri
     label: 'Wrong-Item Drill',
     description: 'Generates targeted variant practice problems and reviews from missed items.',
   },
+  code_architect: {
+    label: 'Code Architect',
+    description: 'Breaks down module boundaries, data flow, design tradeoffs, and regression risks.',
+  },
+  project_retro: {
+    label: 'Project Retro',
+    description: 'Organizes root-cause chains, ADR tradeoffs, and concrete recurrence guardrails.',
+  },
 };
 
 export const MEMORY_KIND_LABELS_EN: Record<AiMemoryKind, string> = {

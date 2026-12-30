@@ -10,18 +10,15 @@ import {
   ChevronUp,
   ChevronsDown,
   ChevronsUp,
-  History,
   Link2,
   ListOrdered,
+  PanelLeft,
   Plus,
   Search,
   Settings,
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { PROVIDER_LABEL, isProfileReady } from '@/engine/ai-config';
-import { renderCapabilityIcon } from './helpers';
-import { AiTopicSidebar } from './AiTopicSidebar';
 import type { AiTutorController } from './useAiTutorController';
 import { cn } from '@/lib/utils';
 
@@ -35,17 +32,8 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
     pinPopoverRef,
     inThreadSearchInputRef,
     config,
-    activeProfile,
-    profileReady,
-    activeParamPills,
-    quickModelGroups,
-    handleQuickSelectModel,
-    modelSwitcherOpen,
-    setModelSwitcherOpen,
-    modelSwitcherSearch,
-    setModelSwitcherSearch,
-    threadPopoverOpen,
-    setThreadPopoverOpen,
+    isSidebarVisible,
+    toggleSidebar,
     qaOutlineOpen,
     setQaOutlineOpen,
     qaOutlineFilter,
@@ -84,123 +72,58 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
     showToast,
   } = ctrl;
 
+  const activeThreadTitle =
+    workspace.activeThread?.title &&
+    workspace.activeThread.title !== '新对话' &&
+    workspace.activeThread.title !== 'New Chat'
+      ? workspace.activeThread.title
+      : isEn
+        ? 'New Chat'
+        : '新对话';
+
   return (
     <>
-      {/* Calm Neutral Top Status Bar + Quick Model Switcher + Uniform Utility Chrome */}
+      {/* Streamlined 38px Single-Row Header Bar */}
       <div
         ref={topBarRef}
-        className="relative shrink-0 border-b border-border bg-surface-subtle/45 px-3 py-2 space-y-1.5"
+        data-testid="ai-header-bar"
+        className="relative flex h-[38px] shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-subtle/45 px-2.5"
       >
-        {/* Row 1: Status Dot + Quick Model/Profile Switcher + Monochrome Parameter Chips */}
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              className={cn(
-                'h-2 w-2 shrink-0 rounded-full',
-                profileReady ? 'bg-sem-ok' : 'bg-sem-warn',
-              )}
-            />
-            <button
-              type="button"
-              data-testid="ai-quick-model-switcher"
-              aria-expanded={modelSwitcherOpen}
-              onClick={() => {
-                setThreadPopoverOpen(false);
-                setQaOutlineOpen(false);
-                setPinPopoverOpen(false);
-                setModelSwitcherOpen((v) => !v);
-              }}
-              title={
-                isEn
-                  ? `Switch profile & model: ${activeProfile.name} (${PROVIDER_LABEL[activeProfile.provider]} · ${activeProfile.model})`
-                  : `快速切换配置与模型：${activeProfile.name} (${PROVIDER_LABEL[activeProfile.provider]} · ${activeProfile.model})`
-              }
-              className={cn(
-                'inline-flex h-6 max-w-[14.5rem] items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
-                modelSwitcherOpen
-                  ? 'border-border-strong bg-surface text-foreground shadow-xs'
-                  : 'border-transparent text-foreground hover:border-border hover:bg-surface',
-              )}
-            >
-              <span
-                data-testid="ai-active-profile-badge"
-                className="truncate"
-              >
-                {PROVIDER_LABEL[activeProfile.provider]} ·{' '}
-                <span className="font-mono text-[10.5px] text-muted-foreground">
-                  {activeProfile.model}
-                </span>
-              </span>
-              <ChevronDown
-                className="h-3 w-3 shrink-0 text-muted-foreground"
-                strokeWidth={1.75}
-              />
-            </button>
-
-            {activeParamPills.length > 0 && (
-              <div
-                data-testid="ai-status-param-pills"
-                className="flex flex-wrap items-center gap-1"
-              >
-                {activeParamPills.map((pill) => (
-                  <span
-                    key={pill.key}
-                    data-testid={`ai-status-pill-${pill.key}`}
-                    className="inline-flex items-center rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-muted-foreground whitespace-nowrap"
-                  >
-                    {pill.label}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Row 2: Calm Uniform Neutral Utility Toolbar */}
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-          {/* History Thread Switcher */}
+        {/* Left: Sidebar Toggle + Thread Title + 1-Click New Chat */}
+        <div className="flex min-w-0 flex-1 items-center gap-1">
           <button
             type="button"
             data-testid="ai-thread-switcher-btn"
-            aria-expanded={threadPopoverOpen}
+            aria-expanded={isSidebarVisible}
             onClick={() => {
-              setPinPopoverOpen(false);
-              setModelSwitcherOpen(false);
               setQaOutlineOpen(false);
-              setThreadPopoverOpen((v) => !v);
+              setPinPopoverOpen(false);
+              toggleSidebar();
             }}
             title={
-              workspace.activeThread
-                ? isEn
-                  ? `Active chat: ${workspace.activeThread.title} (${workspace.threads.length} total)`
-                  : `当前对话：${workspace.activeThread.title}（共 ${workspace.threads.length} 条历史对话）`
-                : isEn
-                  ? 'Switch or manage chat history'
-                  : '切换或管理历史对话'
+              isEn
+                ? `Toggle chat sidebar (${workspace.threads.length} chats)`
+                : `展开/收起会话侧栏（共 ${workspace.threads.length} 条对话）`
             }
+            aria-label={isEn ? 'Toggle chat sidebar' : '展开或收起会话侧栏'}
             className={cn(
-              'inline-flex h-6 max-w-[10.5rem] items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-              threadPopoverOpen
-                ? 'border-border-strong bg-surface-subtle text-foreground'
-                : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
+              'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer',
+              isSidebarVisible
+                ? 'border-border-strong bg-surface text-foreground'
+                : 'border-transparent text-muted-foreground hover:border-border hover:bg-surface hover:text-foreground',
             )}
           >
-            <History className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span className="truncate">
-              {workspace.activeThread?.title &&
-              workspace.activeThread.title !== '新对话' &&
-              workspace.activeThread.title !== 'New Chat'
-                ? workspace.activeThread.title
-                : t('ai.history')}
-            </span>
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-              ({workspace.threads.length})
-            </span>
-            <ChevronDown className="h-2.5 w-2.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
 
-          {/* 1-Click New Thread (Calm Neutral Outline — Never Blue Primary Fill) */}
+          <span
+            data-testid="ai-active-thread-title"
+            className="min-w-0 truncate text-xs font-semibold text-foreground"
+            title={activeThreadTitle}
+          >
+            {activeThreadTitle}
+          </span>
+
           <button
             type="button"
             data-testid="ai-new-thread-btn"
@@ -213,40 +136,18 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
             title={
               isEn
                 ? 'Start a fresh independent chat (isolated history)'
-                : '一键开启全新独立对话（隔离历史上下文）'
+                : '一键开启全新独立对话'
             }
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
+            aria-label={t('ai.newChat')}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground hover:border-border hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
           >
-            <Plus className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>{t('ai.newChat')}</span>
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
+        </div>
 
-          {/* Personal Memory Bank */}
-          <button
-            type="button"
-            data-testid="ai-open-memory-drawer"
-            onClick={() => setMemoryDrawerOpen(true)}
-            title={
-              config.enablePersonalMemory
-                ? isEn
-                  ? `Open Memory Bank (${activeMemoriesCount} enabled)`
-                  : `打开个人记忆库（当前 ${activeMemoriesCount} 条启用）`
-                : isEn
-                  ? 'Auto memory injection is off (you can still manage memories)'
-                  : '个人记忆自动注入已关闭（仍可管理记忆库）'
-            }
-            className="relative inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Bookmark className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>
-              {t('ai.memoryBank')} ({workspace.memories.length})
-            </span>
-            {pendingDistillDrafts.length > 0 && (
-              <span className="h-1.5 w-1.5 rounded-full bg-sem-core" aria-hidden="true" />
-            )}
-          </button>
-
-          {/* Note RAG Toggle (Calm Neutral + 6px Semantic Status Dot) */}
+        {/* Right: Compact Single-Row Controls (RAG Dot / Memory / Search / Outline / Settings) */}
+        <div className="flex shrink-0 items-center gap-1">
+          {/* Note RAG Toggle (Semantic Status Dot) */}
           <button
             type="button"
             data-testid="ai-rag-toggle"
@@ -255,13 +156,13 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
             title={
               config.enableNoteRag
                 ? isEn
-                  ? 'Course Note RAG enabled: retrieves relevant concepts and glossary automatically'
-                  : '已开启课程笔记 RAG：自动检索最相关知识点与术语表喂给 AI'
+                  ? 'Course Note RAG enabled'
+                  : '已开启课程笔记 RAG 检索'
                 : isEn
-                  ? 'Course Note RAG disabled: sends only focused context and chat history'
-                  : '已关闭课程笔记 RAG：仅发送当前语境与对话历史'
+                  ? 'Course Note RAG disabled'
+                  : '已关闭课程笔记 RAG 检索'
             }
-            className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
           >
             <span
               aria-hidden="true"
@@ -271,10 +172,41 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
               )}
             />
             <BookOpen className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>{t('ai.noteRag')}</span>
+            <span className="hidden sm:inline">RAG</span>
           </button>
 
-          {/* In-Thread Search Toggle */}
+          {/* Personal Memory Bank */}
+          <button
+            type="button"
+            data-testid="ai-open-memory-drawer"
+            onClick={() => setMemoryDrawerOpen(true)}
+            title={
+              pendingDistillDrafts.length > 0
+                ? isEn
+                  ? `Memory Bank (${pendingDistillDrafts.length} pending review)`
+                  : `个人记忆库（有 ${pendingDistillDrafts.length} 条待审核候选记忆）`
+                : config.enablePersonalMemory
+                  ? isEn
+                    ? `Memory Bank (${activeMemoriesCount} enabled)`
+                    : `个人记忆库（当前 ${activeMemoriesCount} 条启用）`
+                  : isEn
+                    ? 'Memory Bank (auto-injection off)'
+                    : '个人记忆库（自动注入已关闭）'
+            }
+            className="relative inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Bookmark className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span className="font-mono text-[10px] tabular-nums">{workspace.memories.length}</span>
+            {pendingDistillDrafts.length > 0 && (
+              <span
+                data-testid="ai-memory-pending-dot"
+                className="h-1.5 w-1.5 rounded-full bg-sem-core"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+
+          {/* In-Thread Search */}
           <button
             type="button"
             data-testid="ai-inthread-search-toggle"
@@ -288,59 +220,58 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
             }}
             title={
               isEn
-                ? 'Search questions, answers, or reasoning in this chat (Ctrl+F)'
-                : '搜索当前对话中的提问、回答或思考链（面板内 Ctrl+F）'
+                ? 'Search in this chat (Ctrl+F)'
+                : '搜索当前对话（Ctrl+F）'
             }
+            aria-label={t('ai.searchChat')}
             className={cn(
-              'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+              'inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors cursor-pointer',
               inThreadSearchOpen
                 ? 'border-border-strong bg-surface-subtle text-foreground'
-                : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
+                : 'border-transparent text-muted-foreground hover:border-border hover:bg-surface hover:text-foreground',
             )}
           >
-            <Search className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>{t('ai.searchChat')}</span>
+            <Search className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
 
-          {/* Q&A Outline Quick-Jump Popover Toggle */}
+          {/* Q&A Outline */}
           <button
             type="button"
             data-testid="ai-qa-outline-toggle"
             aria-expanded={qaOutlineOpen}
             onClick={() => {
-              setThreadPopoverOpen(false);
-              setModelSwitcherOpen(false);
               setPinPopoverOpen(false);
               setQaOutlineOpen((v) => !v);
             }}
             title={
               isEn
-                ? `Open Q&A outline to jump quickly (${qaOutline.length} turns)`
-                : `展开问答目录快速跳转（共 ${qaOutline.length} 轮问答）`
+                ? `Q&A Outline (${qaOutline.length} turns)`
+                : `问答目录跳转（${qaOutline.length} 轮）`
             }
+            aria-label={t('ai.qaOutline')}
             className={cn(
-              'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+              'inline-flex h-6 items-center gap-0.5 rounded-md border px-1.5 text-[10.5px] font-medium transition-colors cursor-pointer',
               qaOutlineOpen
                 ? 'border-border-strong bg-surface-subtle text-foreground'
-                : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
+                : 'border-transparent text-muted-foreground hover:border-border hover:bg-surface hover:text-foreground',
             )}
           >
-            <ListOrdered className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>{t('ai.qaOutline')}</span>
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-              ({qaOutline.length})
-            </span>
+            <ListOrdered className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            {qaOutline.length > 0 && (
+              <span className="font-mono text-[9.5px] tabular-nums">{qaOutline.length}</span>
+            )}
           </button>
 
-          {/* API Settings */}
+          {/* API & AI Settings */}
           <button
             type="button"
             data-testid="ai-open-settings"
             onClick={() => setSettingsOpen(true)}
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
+            title={t('ai.apiSettings')}
+            aria-label={t('ai.apiSettings')}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-muted-foreground hover:border-border hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
           >
-            <Settings className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>{t('ai.apiSettings')}</span>
+            <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         </div>
 
@@ -520,118 +451,6 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
             </div>
           </div>
         )}
-
-        {/* Quick Model/Profile Switcher Popover */}
-        {modelSwitcherOpen && (
-          <div
-            data-testid="ai-quick-model-popover"
-            data-sk-popover="true"
-            className="absolute left-2.5 right-2.5 top-full z-30 mt-1.5 max-w-[22rem] rounded-xl border border-border-strong bg-surface p-2.5 shadow-xl space-y-2"
-          >
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
-                strokeWidth={1.75}
-              />
-              <input
-                type="text"
-                autoFocus
-                value={modelSwitcherSearch}
-                onChange={(e) => setModelSwitcherSearch(e.target.value)}
-                placeholder={
-                  isEn ? 'Search profiles or models...' : '搜索配置档或已发现的模型…'
-                }
-                className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 pl-7 pr-2 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-              />
-            </div>
-
-            <div className="max-h-60 overflow-y-auto sk-scroll-pane space-y-2">
-              {quickModelGroups.length === 0 ? (
-                <div className="py-4 text-center text-[11px] text-muted-foreground">
-                  {isEn ? 'No matching models found' : '未找到匹配的模型'}
-                </div>
-              ) : (
-                quickModelGroups.map(({ profile, models }) => {
-                  const ready = isProfileReady(profile);
-                  return (
-                    <div key={profile.id} className="space-y-0.5">
-                      <div className="flex items-center justify-between gap-1.5 px-1.5 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
-                        <span className="inline-flex min-w-0 items-center gap-1.5">
-                          <span
-                            className={cn(
-                              'h-1.5 w-1.5 shrink-0 rounded-full',
-                              ready ? 'bg-sem-ok' : 'bg-border-strong',
-                            )}
-                          />
-                          <span className="truncate text-foreground">{profile.name}</span>
-                        </span>
-                        <span className="shrink-0 font-mono text-[10px]">
-                          {PROVIDER_LABEL[profile.provider]}
-                        </span>
-                      </div>
-                      {models.map((entry) => {
-                        const isCurrent =
-                          profile.id === activeProfile.id &&
-                          entry.id === activeProfile.model.trim();
-                        return (
-                          <button
-                            key={`${profile.id}:${entry.id}`}
-                            type="button"
-                            onClick={() => handleQuickSelectModel(profile.id, entry.id)}
-                            className={cn(
-                              'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors cursor-pointer',
-                              isCurrent
-                                ? 'bg-surface-subtle font-semibold text-foreground'
-                                : 'text-foreground/85 hover:bg-surface-subtle/70',
-                            )}
-                          >
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              {isCurrent ? (
-                                <Check className="h-3 w-3 shrink-0 text-primary" strokeWidth={2} />
-                              ) : (
-                                <span className="h-3 w-3 shrink-0" />
-                              )}
-                              <span className="truncate font-mono text-[11px]">{entry.id}</span>
-                            </span>
-                            {entry.capabilities && entry.capabilities.length > 0 && (
-                              <span className="flex shrink-0 items-center gap-1">
-                                {entry.capabilities.map((cap) => (
-                                  <span key={cap} title={cap}>
-                                    {renderCapabilityIcon(cap)}
-                                  </span>
-                                ))}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="flex items-center justify-between border-t border-border/70 pt-1.5">
-              <span className="text-[10.5px] text-muted-foreground">
-                {isEn
-                  ? 'Fetch more models in API settings'
-                  : '可在 API 配置中拉取更多在线模型'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setModelSwitcherOpen(false);
-                  setSettingsOpen(true);
-                }}
-                className="text-[11px] font-medium text-foreground hover:underline cursor-pointer"
-              >
-                {isEn ? 'Manage Models & Keys' : '管理模型与密钥'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <AiTopicSidebar ctrl={ctrl} />
       </div>
 
       {/* Compact In-Thread Search Bar */}
@@ -812,8 +631,6 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
             data-testid="ai-pin-concept-btn"
             aria-expanded={pinPopoverOpen}
             onClick={() => {
-              setThreadPopoverOpen(false);
-              setModelSwitcherOpen(false);
               setQaOutlineOpen(false);
               setPinPopoverOpen((v) => !v);
             }}
@@ -926,7 +743,6 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
           </div>
         )}
       </div>
-
     </>
   );
 }

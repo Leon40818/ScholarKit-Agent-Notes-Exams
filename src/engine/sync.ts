@@ -47,7 +47,9 @@ export const PROGRESS_SECTION_LABELS: Record<ProgressSectionKey, string> = {
   flags_collections: '多色标旗与收藏夹',
   wrong_exams: '错题本与模考记录',
   fsrs: 'FSRS 记忆卡片',
-  ai_memories_presets: 'AI 记忆与预设',
+  ai_memories: 'AI 个人学习记忆（含隐私）',
+  prompt_presets: '提示词与筛选预设',
+  ai_memories_presets: 'AI 记忆与预设（旧版合并包）',
   analytics_logs: '学习分析与复盘日志',
   ai_threads: 'AI 对话历史',
 };
@@ -171,8 +173,11 @@ export async function buildModularSnapshotPayload(
     payloadObj.fsrsCards = snapshot.fsrsCards;
   }
 
-  if (sectionSet.has('ai_memories_presets')) {
+  if (sectionSet.has('ai_memories') || sectionSet.has('ai_memories_presets')) {
     payloadObj.aiMemories = snapshot.aiMemories ?? [];
+  }
+
+  if (sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets')) {
     payloadObj.userSettings = snapshot.userSettings ?? [];
   }
 
@@ -420,6 +425,13 @@ export async function importProgressFromFile(
       parts.push(
         `${snapshot.aiMemories?.length ?? 0} 条 AI 记忆 / ${snapshot.userSettings?.length ?? 0} 项预设`,
       );
+    } else {
+      if (appliedSections.includes('ai_memories')) {
+        parts.push(`${snapshot.aiMemories?.length ?? 0} 条 AI 记忆`);
+      }
+      if (appliedSections.includes('prompt_presets')) {
+        parts.push(`${snapshot.userSettings?.length ?? 0} 项提示词与筛选预设`);
+      }
     }
     if (appliedSections.includes('analytics_logs')) {
       parts.push(

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { Highlighter, Quote } from 'lucide-react';
+import { Highlighter, Quote, RotateCcw } from 'lucide-react';
 import { AiMemoryDrawer } from './AiMemoryDrawer';
 import { AiPromptManagerDialog } from './AiPromptManagerDialog';
 import { AiSettingsDialog } from './AiSettingsDialog';
@@ -7,6 +7,7 @@ import { AiComposer } from './tutor/AiComposer';
 import { AiContextMonitorPopover } from './tutor/AiContextMonitorPopover';
 import { AiHeaderBar } from './tutor/AiHeaderBar';
 import { AiMessageStream } from './tutor/AiMessageStream';
+import { AiTopicSidebar } from './tutor/AiTopicSidebar';
 import { useAiTutorController } from './tutor/useAiTutorController';
 
 export function AiTutorPanel() {
@@ -38,19 +39,53 @@ export function AiTutorPanel() {
     displayedMessages,
     openInlineAnnotationForm,
     showToast,
+    panelContainerRef,
+    isSidebarVisible,
+    deletedThreadUndo,
+    handleUndoDeleteThread,
   } = ctrl;
 
   return (
     <div
+      ref={panelContainerRef}
       data-testid="ai-tutor-panel"
       onKeyDown={handlePanelKeyDown}
-      className="flex h-full min-h-0 min-w-0 flex-col overflow-x-hidden bg-surface text-foreground"
+      className="relative flex h-full min-h-0 min-w-0 flex-row overflow-hidden bg-surface text-foreground"
     >
-      <AiHeaderBar ctrl={ctrl} />
+      {/* Adaptive Left Thread Sidebar (Docked >= 680px | Slide-over Overlay < 680px) */}
+      <AiTopicSidebar ctrl={ctrl} />
 
-      <AiMessageStream ctrl={ctrl} />
+      {/* Main Conversation Column */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
+        <AiHeaderBar ctrl={ctrl} />
 
-      <AiComposer ctrl={ctrl} />
+        {/* Floating Undo Toast when sidebar is collapsed after deleting a thread */}
+        {deletedThreadUndo && !isSidebarVisible && (
+          <div
+            data-testid="ai-thread-undo-bar"
+            className="mx-3 mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border-strong bg-surface-subtle/90 px-2.5 py-1.5 text-[11px]"
+          >
+            <span className="truncate text-muted-foreground">
+              {isEn
+                ? `Deleted chat "${deletedThreadUndo.title}"`
+                : `已删除对话「${deletedThreadUndo.title}」`}
+            </span>
+            <button
+              type="button"
+              data-testid="ai-thread-undo-btn"
+              onClick={() => void handleUndoDeleteThread()}
+              className="inline-flex shrink-0 items-center gap-1 font-semibold text-primary hover:underline cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+              <span>{isEn ? 'Undo' : '撤销删除'}</span>
+            </button>
+          </div>
+        )}
+
+        <AiMessageStream ctrl={ctrl} />
+
+        <AiComposer ctrl={ctrl} />
+      </div>
 
       <AiContextMonitorPopover ctrl={ctrl} />
 

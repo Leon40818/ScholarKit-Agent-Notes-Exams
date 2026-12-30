@@ -14,13 +14,15 @@ import {
   Quote,
   RotateCcw,
   Send,
-  SlidersHorizontal,
   Sparkles,
   Square,
   Wand2,
   X,
 } from 'lucide-react';
-import { BUILT_IN_PROMPT_MODES } from '@/engine/ai-prompts';
+import {
+  MOUNTABLE_AI_SKILLS,
+  getMountableSkillById,
+} from '@/engine/ai-prompts';
 import {
   formatCompactTokens,
   formatContextUsedPercent,
@@ -28,6 +30,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { AgentSkillPicker } from './AgentSkillPicker';
+import { ComposerModelSwitcher } from './ComposerModelSwitcher';
 import { COMPOSER_MAX_HEIGHT, COMPOSER_MIN_HEIGHT } from './helpers';
 import type { AiTutorController } from './useAiTutorController';
 import { cn } from '@/lib/utils';
@@ -53,14 +57,13 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
     handleComposerResizeReset,
     handleComposerResizeKeyDown,
     handleComposerKeyDown,
-    handleFillPresetTemplate,
     getModeLabel,
-    getModeDescription,
     getConceptDisplayTitle,
     activePromptMode,
     setActivePromptModeId,
     handleSelectPromptMode,
-    setPromptManagerOpen,
+    mountedSkillIds,
+    toggleMountedSkill,
     input,
     setInput,
     isStreaming,
@@ -87,7 +90,6 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
     stallKey,
     stallConceptTitle,
     isStallActiveForStrip,
-    workspace,
     composerRef,
     profileReady,
     persistedThreadMessages,
@@ -737,25 +739,111 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
             </div>
           )}
 
+          {/* Mounted Skills Active Pills Row */}
+          {mountedSkillIds.length > 0 && (
+            <div
+              data-testid="ai-mounted-skills-bar"
+              className="mb-1.5 flex flex-wrap items-center gap-1 px-0.5"
+            >
+              {mountedSkillIds.map((sid) => {
+                const skill = getMountableSkillById(sid);
+                if (!skill) return null;
+                return (
+                  <span
+                    key={sid}
+                    className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/45 pl-2 pr-1 py-0.5 text-[10px] font-medium text-foreground"
+                  >
+                    <span className="font-mono text-primary">{skill.slash}</span>
+                    <span>{isEn ? skill.shortEn : skill.shortZh}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleMountedSkill(sid)}
+                      aria-label={isEn ? `Remove skill ${skill.slash}` : `移除技能 ${skill.slash}`}
+                      className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Inline Slash-Skill Autocomplete Menu (triggered when input starts with `/`) */}
+          {(() => {
+            const slashMatch = input.match(/^\/([a-zA-Z0-9_-]*)$/);
+            if (!slashMatch) return null;
+            const query = slashMatch[1].toLowerCase();
+            const matches = MOUNTABLE_AI_SKILLS.filter(
+              (s) =>
+                s.id.startsWith(query) ||
+                s.labelEn.toLowerCase().includes(query) ||
+                s.labelZh.includes(query),
+            );
+            if (matches.length === 0) return null;
+            return (
+              <div
+                data-testid="ai-slash-skill-menu"
+                className="mb-1.5 rounded-lg border border-border-strong bg-surface p-1 shadow-lg space-y-0.5"
+              >
+                <div className="px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                  {isEn ? 'Slash Skills (click to insert)' : '快捷挂载技能（点击插入或继续输入）'}
+                </div>
+                {matches.map((skill) => (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    data-testid={`ai-slash-option-${skill.id}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setInput(`${skill.slash} `);
+                      composerRef.current?.focus();
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[11px] hover:bg-surface-subtle transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <span className="font-mono text-primary">{skill.slash}</span>
+                      <span>{isEn ? skill.labelEn : skill.labelZh}</span>
+                    </span>
+                    <span className="truncate text-[10px] text-muted-foreground">
+                      {isEn ? skill.descriptionEn : skill.descriptionZh}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
           <textarea
             ref={composerRef}
             data-testid="ai-composer-input"
             style={{ height: `${composerHeight}px` }}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleComposerKeyDown}
+            onKeyDown={(e) => {
+              if (e.key === 'Tab' && /^\/[a-zA-Z0-9_-]*$/.test(input.trim())) {
+                const q = input.trim().slice(1).toLowerCase();
+                const first = MOUNTABLE_AI_SKILLS.find((s) => s.id.startsWith(q));
+                if (first) {
+                  e.preventDefault();
+                  setInput(`${first.slash} `);
+                  return;
+                }
+              }
+              handleComposerKeyDown(e);
+            }}
             placeholder={
               !profileReady
                 ? isEn
-                  ? 'Click "API settings" above to add an API key or connect Ollama...'
-                  : '请先点击上方「API 配置」填入密钥或本地 Ollama…'
+                  ? 'Select a model below or click Settings to add an API key / Ollama...'
+                  : '请先在下方选择模型或点击右上角设置填入密钥 / 本地 Ollama…'
                 : pendingQuotes.length > 0
                   ? isEn
-                    ? `Ask a follow-up on the ${pendingQuotes.length} quoted excerpts above (Enter to send, Shift+Enter for newline)...`
-                    : `基于上方引用的 ${pendingQuotes.length} 段内容继续追问（Enter 发送，Shift+Enter 换行）...`
+                    ? `Ask a follow-up on the ${pendingQuotes.length} quoted excerpts (type / for skills)...`
+                    : `基于上方引用的 ${pendingQuotes.length} 段内容继续追问（输入 / 可挂载技能）...`
                   : isEn
-                    ? `Ask in "${getModeLabel(activePromptMode)}" mode (Enter to send, Shift+Enter for newline)...`
-                    : `以「${getModeLabel(activePromptMode)}」模式提问（Enter 发送，Shift+Enter 换行）…`
+                    ? `Ask in "${getModeLabel(activePromptMode)}" mode (type / for skills, Enter to send)...`
+                    : `以「${getModeLabel(activePromptMode)}」提问（输入 / 触发技能，Enter 发送）…`
             }
             className="sk-ai-input w-full resize-none overflow-y-auto sk-scroll-pane bg-transparent px-1 py-0.5 leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -763,61 +851,11 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
           {/* Compact Integrated Composer Footer */}
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-1">
-              {/* Prompt Mode Selector */}
-              <select
-                aria-label={isEn ? 'Select teaching mode' : '选择教学模式'}
-                data-testid="ai-prompt-mode-select"
-                value={activePromptMode.id}
-                onChange={(e) => handleSelectPromptMode(e.target.value)}
-                title={getModeDescription(activePromptMode)}
-                className="h-7 max-w-[8.5rem] rounded-md border border-border bg-surface px-1.5 text-[11px] font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
-              >
-                <optgroup label={isEn ? 'Built-in Teaching Modes' : '内置教学模式'}>
-                  {BUILT_IN_PROMPT_MODES.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {getModeLabel(m)}
-                    </option>
-                  ))}
-                </optgroup>
-                {workspace.promptPresets.length > 0 && (
-                  <optgroup label={isEn ? 'My Custom Presets' : '我的自定义预设'}>
-                    {workspace.promptPresets.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {isEn ? `[Custom] ${p.label}` : `[自定义] ${p.label}`}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
+              {/* Inline Provider-Grouped Model Switcher + 6-Level Thinking Effort Dial */}
+              <ComposerModelSwitcher ctrl={ctrl} />
 
-              <button
-                type="button"
-                data-testid="ai-open-prompt-manager"
-                onClick={() => setPromptManagerOpen(true)}
-                title={
-                  isEn
-                    ? 'Manage teaching modes & custom prompt presets'
-                    : '管理教学模式与自定义预设'
-                }
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <SlidersHorizontal className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                <span>{t('ai.presets')}</span>
-              </button>
-
-              {activePromptMode.starterPrompt && !input.trim() && (
-                <button
-                  type="button"
-                  data-testid="ai-fill-template-btn"
-                  onClick={handleFillPresetTemplate}
-                  title={
-                    isEn ? 'Fill default starter prompt for this mode' : '填入当前模式默认提问模板'
-                  }
-                  className="inline-flex h-7 items-center gap-0.5 rounded-md border border-border bg-surface px-1.5 text-[10.5px] text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  {t('ai.template')}
-                </button>
-              )}
+              {/* Unified Orthogonal Agent + Style Sliders + Mountable Skills Picker */}
+              <AgentSkillPicker ctrl={ctrl} />
 
               {/* Clear Context Divider Action */}
               <button
@@ -830,10 +868,10 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                     ? 'Insert a context divider (messages above remain readable but are omitted from future turns)'
                     : '插入清除上下文分割线（保留历史查阅，后续提问不携带上方上下文）'
                 }
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+                aria-label={t('ai.clearContext')}
               >
                 <Eraser className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span>{t('ai.clearContext')}</span>
               </button>
 
               {/* Explicit User-Triggered Memory Distillation */}
@@ -845,25 +883,21 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                 title={
                   canDistill
                     ? isEn
-                      ? 'Distill candidate learning memories from this conversation (review before saving)'
-                      : '从当前对话提炼候选学习记忆（需你审核勾选后保存）'
+                      ? 'Distill candidate learning memories from this conversation'
+                      : '从当前对话提炼候选学习记忆'
                     : isEn
                       ? 'Requires at least 1 completed turn (>=2 messages) to distill memories'
                       : '至少进行 1 轮完整对话（≥2 条消息）后可提炼记忆'
                 }
+                aria-label={t('ai.distillMemory')}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[11px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
               >
                 {isDistilling ? (
-                  <>
-                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" strokeWidth={1.75} />
-                    <span>{isEn ? 'Distilling...' : '提炼中…'}</span>
-                  </>
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" strokeWidth={1.75} />
                 ) : (
-                  <>
-                    <Wand2 className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                    <span>{t('ai.distillMemory')}</span>
-                  </>
+                  <Wand2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                 )}
+                <span className="hidden sm:inline">{t('ai.distillMemory')}</span>
               </button>
             </div>
 

@@ -55,6 +55,8 @@ export interface AiProfile {
   contextWindowOverride?: number | null;
 }
 
+export type AiAutoDistillMemoryMode = 'staging' | 'auto_safe';
+
 export interface AiConfigState {
   activeProfileId: string;
   profiles: AiProfile[];
@@ -66,6 +68,10 @@ export interface AiConfigState {
   enablePersonalMemory: boolean;
   autoCompactEnabled: boolean;
   autoAddWeaknessFromAi: boolean;
+  /** Session-boundary background Track B memory distillation toggle. */
+  autoDistillEnabled: boolean;
+  /** 'staging' -> 1-click inbox confirmation; 'auto_safe' -> direct unpinned auto-save after hard pipeline. */
+  autoDistillMemoryMode: AiAutoDistillMemoryMode;
 }
 
 export interface AiPresetTemplate {
@@ -557,6 +563,8 @@ export function createDefaultAiConfig(): AiConfigState {
     enablePersonalMemory: true,
     autoCompactEnabled: false,
     autoAddWeaknessFromAi: false,
+    autoDistillEnabled: true,
+    autoDistillMemoryMode: 'staging',
   };
 }
 
@@ -946,6 +954,10 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
       typeof obj.enablePersonalMemory === 'boolean' ? obj.enablePersonalMemory : true,
     autoCompactEnabled: Boolean(obj.autoCompactEnabled),
     autoAddWeaknessFromAi: Boolean(obj.autoAddWeaknessFromAi),
+    autoDistillEnabled:
+      typeof obj.autoDistillEnabled === 'boolean' ? obj.autoDistillEnabled : true,
+    autoDistillMemoryMode:
+      obj.autoDistillMemoryMode === 'auto_safe' ? 'auto_safe' : 'staging',
   };
 }
 

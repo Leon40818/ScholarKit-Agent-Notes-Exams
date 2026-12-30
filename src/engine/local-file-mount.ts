@@ -365,8 +365,14 @@ function summarizeImportedSnapshot(
   if (appliedSections.includes('fsrs')) {
     parts.push(`${incoming.fsrsCards?.length ?? 0} 张记忆卡`);
   }
-  if (appliedSections.includes('ai_memories_presets')) {
+  if (
+    appliedSections.includes('ai_memories') ||
+    appliedSections.includes('ai_memories_presets')
+  ) {
     parts.push(`${incoming.aiMemories?.length ?? 0} 条 AI 记忆`);
+  }
+  if (appliedSections.includes('prompt_presets')) {
+    parts.push(`${incoming.userSettings?.length ?? 0} 项预设`);
   }
   if (appliedSections.includes('analytics_logs')) {
     parts.push(

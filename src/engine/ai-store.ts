@@ -266,6 +266,9 @@ export interface CreateMemoryInput {
   conceptIds?: string[];
   tags?: string[];
   sourceThreadId?: string;
+  origin?: AiMemoryRecord['origin'];
+  sourceQuote?: string;
+  preferenceSlot?: string;
   pinned?: boolean;
   enabled?: boolean;
 }
@@ -298,7 +301,8 @@ export interface AiWorkspaceState {
   removePinnedConceptFromThread: (threadId: string, conceptId: string) => Promise<void>;
   renameThread: (threadId: string, title: string) => Promise<void>;
   togglePinThread: (threadId: string) => Promise<void>;
-  deleteThread: (threadId: string) => Promise<void>;
+  deleteThread: (threadId: string) => Promise<AiThreadRecord | null>;
+  restoreThread: (thread: AiThreadRecord) => Promise<void>;
   clearCourseThreads: () => Promise<void>;
 
   saveMemory: (input: CreateMemoryInput) => Promise<AiMemoryRecord>;
@@ -824,16 +828,48 @@ export function useAiWorkspace(
   );
 
   const deleteThreadAction = useCallback(
-    async (threadId: string) => {
-      const next = threadsRef.current.filter((t) => t.id !== threadId);
+    async (threadId: string): Promise<AiThreadRecord | null> => {
+      const currentList = threadsRef.current;
+      const idx = currentList.findIndex((t) => t.id === threadId);
+      const removed = idx >= 0 ? currentList[idx] : null;
+      const next = currentList.filter((t) => t.id !== threadId);
       threadsRef.current = next;
       setThreads(next);
-      setActiveThreadId((prev) => (prev === threadId ? next[0]?.id ?? null : prev));
+      // Select immediate neighbor (prefer next item at same index, fallback to previous)
+      const neighbor =
+        idx >= 0 ? (next[idx] ?? next[idx - 1] ?? null) : (next[0] ?? null);
+      setActiveThreadId((prev) => (prev === threadId ? neighbor?.id ?? null : prev));
 
       if (isLocalFileOnlyActive()) {
         PRIVACY_THREADS_BY_COURSE.set(courseId, next);
       } else if (isThreadPersistenceEnabled) {
         await deleteAiThread(threadId);
+      } else {
+        SESSION_MEMORY_THREADS.set(courseId, next);
+      }
+      void syncToBoundFile();
+      return removed;
+    },
+    [courseId, isThreadPersistenceEnabled],
+  );
+
+  const restoreThreadAction = useCallback(
+    async (thread: AiThreadRecord) => {
+      const next = [
+        thread,
+        ...threadsRef.current.filter((t) => t.id !== thread.id),
+      ].sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      });
+      threadsRef.current = next;
+      setThreads(next);
+      setActiveThreadId(thread.id);
+
+      if (isLocalFileOnlyActive()) {
+        PRIVACY_THREADS_BY_COURSE.set(courseId, next);
+      } else if (isThreadPersistenceEnabled) {
+        await upsertAiThread(compactAiThreadReasoning(thread));
       } else {
         SESSION_MEMORY_THREADS.set(courseId, next);
       }
@@ -874,6 +910,10 @@ export function useAiWorkspace(
       const safeTitle = redactSecrets(input.title.trim(), extraKeys);
       const safeContent = redactSecrets(input.content.trim(), extraKeys);
 
+      const resolvedOrigin = input.origin ?? existing?.origin;
+      const resolvedSourceQuote = input.sourceQuote ?? existing?.sourceQuote;
+      const resolvedPreferenceSlot = input.preferenceSlot ?? existing?.preferenceSlot;
+
       const record: AiMemoryRecord = {
         id:
           existing?.id ??
@@ -886,6 +926,9 @@ export function useAiWorkspace(
         conceptIds: input.conceptIds ?? existing?.conceptIds ?? [],
         tags: input.tags ?? existing?.tags ?? [],
         sourceThreadId: input.sourceThreadId ?? existing?.sourceThreadId,
+        ...(resolvedOrigin ? { origin: resolvedOrigin } : {}),
+        ...(resolvedSourceQuote ? { sourceQuote: resolvedSourceQuote } : {}),
+        ...(resolvedPreferenceSlot ? { preferenceSlot: resolvedPreferenceSlot } : {}),
         pinned: input.pinned ?? existing?.pinned ?? false,
         enabled: input.enabled ?? existing?.enabled ?? true,
         useCount: existing?.useCount ?? 0,
@@ -1063,6 +1106,7 @@ export function useAiWorkspace(
     renameThread,
     togglePinThread,
     deleteThread: deleteThreadAction,
+    restoreThread: restoreThreadAction,
     clearCourseThreads,
     saveMemory,
     toggleMemoryEnabled,
