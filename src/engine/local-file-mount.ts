@@ -39,7 +39,7 @@ export const LOCAL_MOUNT_CHANGE_EVENT = 'scholarkit:local-mount-changed';
 export const LOCAL_SNAPSHOT_HYDRATE_EVENT = 'scholarkit:local-snapshot-hydrate';
 
 const ACTIVE_HANDLE_KEY = 'active-progress-file';
-const WRITE_DEBOUNCE_MS = 400;
+const WRITE_DEBOUNCE_MS = 15_000;
 
 interface MountWritableLike {
   write(data: Blob | string): Promise<void>;
@@ -743,7 +743,7 @@ export async function mountNewLocalFile(initialSnapshot?: ProgressSnapshot): Pro
 
     const snapshot = initialSnapshot ?? (await getLiveCombinedSnapshot());
     const writable = await handle.createWritable();
-    await writable.write(JSON.stringify(snapshot, null, 2));
+    await writable.write(JSON.stringify(snapshot));
     await writable.close();
 
     const nowIso = new Date().toISOString();
@@ -881,7 +881,7 @@ async function performAtomicDiskWrite(snapshot: ProgressSnapshot): Promise<boole
       return false;
     }
     const writable = await handle.createWritable();
-    await writable.write(JSON.stringify(snapshot, null, 2));
+    await writable.write(JSON.stringify(snapshot));
     await writable.close();
 
     const nowIso = new Date().toISOString();

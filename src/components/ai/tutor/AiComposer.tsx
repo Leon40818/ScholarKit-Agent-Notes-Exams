@@ -587,8 +587,8 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                 <p className="leading-snug text-foreground">
                   {autoWeaknessApplied && autoWeaknessApplied.key === stallKey
                     ? isEn
-                      ? `Auto-added "${autoWeaknessApplied.titleZh}" to Weaknesses and boosted FSRS review priority (${repeatAskStall.count} consecutive follow-ups).`
-                      : `已自动将「${autoWeaknessApplied.titleZh}」加入薄弱知识点本并提升 FSRS 复习优先级（近期连续追问 ${repeatAskStall.count} 次）。`
+                      ? `Auto-added "${autoWeaknessApplied.titleZh}" to Weaknesses and boosted spaced-review priority (${repeatAskStall.count} consecutive follow-ups).`
+                      : `已自动将「${autoWeaknessApplied.titleZh}」加入薄弱知识点本并提升间隔复习优先级（近期连续追问 ${repeatAskStall.count} 次）。`
                     : isEn
                       ? `Detected ${repeatAskStall.count} repeated follow-ups on "${stallConceptTitle}". Try switching teaching mode or logging it as a weakness.`
                       : repeatAskStall.message}
@@ -687,7 +687,7 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                   checked={stallBoostFsrs}
                   disabled={!stallAddToWeakness}
                   onChange={setStallBoostFsrs}
-                  label={isEn ? 'Boost FSRS weight' : '提升 FSRS 复习权重'}
+                  label={isEn ? 'Boost review priority' : '提升复习优先级'}
                 />
                 <FilterCheckbox
                   size="xs"

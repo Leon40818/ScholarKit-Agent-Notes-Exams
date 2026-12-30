@@ -1,0 +1,1388 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type {
+  CompiledConceptBlock,
+  CompiledCourse,
+  CompiledQuestion,
+  MasteryStatus,
+} from '../packages/schema/index';
+import type { QuestionResponse, StoredFsrsCard } from '../src/engine/db';
+import { normalizeExamAttemptRecord } from '../src/engine/db';
+import { PROGRESS_SECTION_LABELS, parseAndValidateProgressSnapshot } from '../src/engine/sync';
+import {
+  SelfVsExamDumbbellChart,
+  getVisibleModuleRows,
+} from '../src/components/charts/OlapCharts';
+import {
+  createVaultKeySession,
+  decryptWithVaultKey,
+  encryptWithVaultKey,
+  isEncryptedSecret,
+} from '../src/lib/crypto-vault';
+import {
+  clearAllVaultSecretsOnly,
+  createDefaultAiConfig,
+  duplicateProfileSafely,
+  enableAiVaultEncryption,
+  extractSensitiveHeaderSecrets,
+  getSanitizedAiConfigForUi,
+  isAiVaultLocked,
+  loadAiConfig,
+  lockAiVaultInMemory,
+  redactCustomHeadersForUi,
+  saveAiConfigAsync,
+  saveAiConfigWithSecretPatches,
+  shouldPromptVaultOnboarding,
+  unlockAiVault,
+} from '../src/engine/ai-config';
+import { resolveWebSearchMediaFlags, testWebSearchConnection } from '../src/engine/ai-search';
+import { fetchProviderModels } from '../src/engine/ai-client';
+import { inferModelContextLimit } from '../src/lib/context-metrics';
+import { checkChatProfileSupportsEmbeddingReuse } from '../src/engine/vector-store';
+import {
+  buildConceptCardFrontHtml,
+  extractConceptRecallCues,
+  mergeSeededConceptCardPreservingProgress,
+} from '../src/lib/concept-cues';
+import { DEFAULT_FSRS_DECK_SETTINGS } from '../src/lib/fsrs-session';
+import {
+  computeAdaptiveSignalProfile,
+  deriveContestedOptionPair,
+  inferBehavioralCertainty,
+  normalizeQuestionTelemetry,
+} from '../src/lib/exam-telemetry';
+import {
+  aggregateDiagnostics,
+  compareAttempts,
+  computeConceptLongitudinalHistory,
+  computeTypeTimingDrilldown,
+  extractQuestionFacts,
+  filterQuestionFacts,
+  resolveAttemptQuestions,
+  type ModuleDiagnosticRow,
+} from '../src/lib/exam-diagnostics';
+
+function installMockStorage(protocol: 'https:' | 'file:' = 'https:') {
+  const local = new Map<string, string>();
+  const session = new Map<string, string>();
+  const makeStorage = (map: Map<string, string>): Storage => ({
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      map.set(k, String(v));
+    },
+  });
+  const localStorage = makeStorage(local);
+  const sessionStorage = makeStorage(session);
+  const win = {
+    localStorage,
+    sessionStorage,
+    location: { protocol, origin: protocol === 'https:' ? 'https://example.test' : 'null' },
+    isSecureContext: protocol === 'https:',
+    dispatchEvent: () => true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  (globalThis as Record<string, unknown>).window = win;
+  (globalThis as Record<string, unknown>).localStorage = localStorage;
+  (globalThis as Record<string, unknown>).sessionStorage = sessionStorage;
+  (globalThis as Record<string, unknown>).CustomEvent = class {
+    type: string;
+    detail: unknown;
+    constructor(type: string, init?: { detail?: unknown }) {
+      this.type = type;
+      this.detail = init?.detail;
+    }
+  };
+  return { local, session, win };
+}
+
+function makeCompiledConcept(
+  id: string,
+  moduleId: string,
+  titleEn: string,
+  titleZh: string,
+  prereqs: string[] = [],
+  enHtml?: string,
+): CompiledConceptBlock {
+  return {
+    type: 'concept',
+    id,
+    moduleId,
+    title: `${titleEn} · ${titleZh}`,
+    titleEn,
+    titleZh,
+    priority: 'core',
+    tags: [],
+    prereqs,
+    enHtml: enHtml ?? `<p>${titleEn} explanation</p>`,
+    zhHtml: `<p>${titleZh} 说明</p>`,
+    clozeItems: [],
+  };
+}
+
+function makeCourseFixture(): CompiledCourse {
+  const mkEntry = (id: string, moduleId: string, titleEn: string, titleZh: string, prereqs: string[] = []) => ({
+    concept: makeCompiledConcept(id, moduleId, titleEn, titleZh, prereqs),
+    moduleId,
+    moduleTitle: { en: `Module ${moduleId}`, zh: `单元 ${moduleId}` },
+    relatedComparisons: [],
+    relatedExamples: [],
+  });
+
+  const q1: CompiledQuestion = {
+    id: 'q1',
+    examId: 'exam-1',
+    courseId: 'c1',
+    type: 'single_choice',
+    marks: 2,
+    estimatedSec: 60,
+    cognitiveLevel: 'understanding',
+    difficultyScore: 3,
+    assessmentType: 'concept_definition',
+    conceptIds: ['c_root', 'c_mid1'],
+    stemHtml: '<p>Stem Q1</p>',
+    stemPlain: 'Stem Q1',
+    options: [
+      { key: 'A', html: 'A', plainText: 'A', rationaleHtml: '' },
+      { key: 'B', html: 'B', plainText: 'B', rationaleHtml: '' },
+    ],
+    answer: ['A'],
+    explanationHtml: '<p>Exp Q1</p>',
+    hints: [],
+  };
+  const q2: CompiledQuestion = {
+    id: 'q2',
+    examId: 'exam-1',
+    courseId: 'c1',
+    type: 'single_choice',
+    marks: 2,
+    estimatedSec: 60,
+    cognitiveLevel: 'application',
+    difficultyScore: 6,
+    assessmentType: 'boundary_discrimination',
+    conceptIds: ['c_mid1', 'c_mid2'],
+    stemHtml: '<p>Stem Q2</p>',
+    stemPlain: 'Stem Q2',
+    options: [
+      { key: 'A', html: 'A', plainText: 'A', rationaleHtml: '' },
+      { key: 'B', html: 'B', plainText: 'B', rationaleHtml: '' },
+    ],
+    answer: ['B'],
+    explanationHtml: '<p>Exp Q2</p>',
+    hints: [],
+  };
+  const q3: CompiledQuestion = {
+    id: 'q3',
+    examId: 'exam-1',
+    courseId: 'c1',
+    type: 'composite',
+    marks: 10,
+    estimatedSec: 120,
+    cognitiveLevel: 'analysis',
+    difficultyScore: 9,
+    assessmentType: 'diagnosis_and_fix',
+    conceptIds: ['c_leaf1', 'c_leaf2'],
+    stemHtml: '<p>Composite Q3</p>',
+    stemPlain: 'Composite Q3',
+    parts: [
+      {
+        id: 'p1',
+        label: '(a)',
+        marks: 4,
+        kind: 'calculation',
+        assessmentType: 'scenario_calculation',
+        promptHtml: '<p>Part a</p>',
+      },
+      {
+        id: 'p2',
+        label: '(b)',
+        marks: 6,
+        kind: 'short_answer',
+        // Intentionally unannotated: must inherit parent q3.assessmentType ('diagnosis_and_fix')
+        promptHtml: '<p>Part b</p>',
+      },
+    ],
+    explanationHtml: '<p>Exp Q3</p>',
+    hints: [],
+  };
+
+  return {
+    meta: {
+      id: 'c1',
+      code: 'CS101',
+      title: { en: 'Test Course', zh: '测试课程' },
+      description: { en: 'desc', zh: '说明' },
+      defaultLanguageMode: 'en_zh',
+      sources: [],
+      glossary: [],
+    },
+    modules: [
+      {
+        meta: {
+          id: 'm1',
+          order: 1,
+          week: 1,
+          estimatedMinutes: 30,
+          title: { en: 'Unit 1', zh: '第一单元' },
+          summary: { en: '', zh: '' },
+          objectives: [],
+          prerequisites: [],
+          sources: [],
+        },
+        courseId: 'c1',
+        blocks: [],
+        toc: [],
+        conceptIds: ['c_root', 'c_mid1', 'c_mid2'],
+      },
+      {
+        meta: {
+          id: 'm2',
+          order: 2,
+          week: 2,
+          estimatedMinutes: 30,
+          title: { en: 'Unit 2', zh: '第二单元' },
+          summary: { en: '', zh: '' },
+          objectives: [],
+          prerequisites: [],
+          sources: [],
+        },
+        courseId: 'c1',
+        blocks: [],
+        toc: [],
+        conceptIds: ['c_leaf1', 'c_leaf2'],
+      },
+    ],
+    concepts: {
+      // Intentional cycle between c_root <-> c_cycle to verify cycle-safe DAG BFS
+      c_root: mkEntry('c_root', 'm1', 'Root Concept', '前置根因', ['c_cycle']),
+      c_cycle: mkEntry('c_cycle', 'm1', 'Cycle Concept', '环依赖点', ['c_root']),
+      c_mid1: mkEntry('c_mid1', 'm1', 'Mid Concept 1', '中游点1', ['c_root']),
+      c_mid2: mkEntry('c_mid2', 'm1', 'Mid Concept 2', '中游点2', ['c_root']),
+      c_leaf1: mkEntry('c_leaf1', 'm2', 'Leaf Concept 1', '下游点1', ['c_mid1']),
+      c_leaf2: mkEntry('c_leaf2', 'm2', 'Leaf Concept 2', '下游点2', ['c_mid2']),
+    },
+    exams: [
+      {
+        id: 'exam-1',
+        courseId: 'c1',
+        title: 'Mock Exam 1',
+        modeDefault: 'exam',
+        timeLimitMinutes: 60,
+        passingPercent: 60,
+        questions: [q1, q2, q3],
+      },
+    ],
+    flashcards: [],
+    searchDocs: [],
+    glossary: [],
+  };
+}
+
+test('V22-1: sk_enc_v2 single-derivation vault, 6-slot Write-Only isolation, lock read-only gate & secret-only clear', async () => {
+  installMockStorage('https:');
+
+  // Single PBKDF2 key session encrypts/decrypts multiple slots cleanly
+  const session = await createVaultKeySession('s3cr3t-pass');
+  const ct1 = await encryptWithVaultKey('sk-primary-1234567890', session.key);
+  const ct2 = await encryptWithVaultKey('sk-search-abcdefghij', session.key);
+  assert.ok(isEncryptedSecret(ct1));
+  assert.ok(ct1.startsWith('sk_enc_v2:'));
+  assert.equal(await decryptWithVaultKey(ct1, session.key), 'sk-primary-1234567890');
+  assert.equal(await decryptWithVaultKey(ct2, session.key), 'sk-search-abcdefghij');
+
+  // Sensitive custom headers extraction & redaction
+  const headersRaw = JSON.stringify({
+    Authorization: 'Bearer super-secret-token-9999',
+    'X-Api-Key': 'key-secret-8888',
+    'X-Custom-Tenant': 'public-tenant',
+  });
+  const extracted = extractSensitiveHeaderSecrets(headersRaw);
+  assert.ok(extracted.includes('super-secret-token-9999'));
+  assert.ok(extracted.includes('key-secret-8888'));
+  const redacted = redactCustomHeadersForUi(headersRaw);
+  assert.equal(redacted.hasSensitive, true);
+  assert.equal(JSON.parse(redacted.nonSensitiveJson)['X-Custom-Tenant'], 'public-tenant');
+  const authEntry = redacted.entries.find((e) => e.key === 'Authorization');
+  assert.ok(authEntry?.sensitive);
+  assert.equal(authEntry?.value, undefined);
+  assert.ok(!JSON.stringify(redacted).includes('super-secret-token-9999'));
+
+  // Persist plaintext config -> verify sanitized UI DTO never leaks any of the 6 secret slots
+  const def = createDefaultAiConfig();
+  const baseCfg = {
+    ...def,
+    storageMode: 'local' as const,
+    profiles: [
+      {
+        ...def.profiles[0],
+        id: 'p1',
+        name: 'Primary Test Channel',
+        apiKey: 'sk-main-plain-secret-0001',
+        apiKeys: [
+          { id: 'k1', label: 'Primary', key: 'sk-main-plain-secret-0001', enabled: true },
+          { id: 'k2', label: 'Backup', key: 'sk-pool-secret-0002', enabled: true },
+        ],
+        customHeadersJson: headersRaw,
+      },
+    ],
+    activeProfileId: 'p1',
+    embedding: { ...def.embedding, apiKey: 'sk-emb-secret-0003' },
+    imageGen: { ...def.imageGen, apiKey: 'sk-img-secret-0004' },
+    webSearch: { ...def.webSearch, apiKey: 'sk-web-secret-0005' },
+  };
+  await saveAiConfigAsync(baseCfg);
+  const uiDto = getSanitizedAiConfigForUi();
+  const uiStr = JSON.stringify(uiDto);
+  assert.ok(!uiStr.includes('sk-main-plain-secret-0001'));
+  assert.ok(!uiStr.includes('sk-pool-secret-0002'));
+  assert.ok(!uiStr.includes('sk-emb-secret-0003'));
+  assert.ok(!uiStr.includes('sk-img-secret-0004'));
+  assert.ok(!uiStr.includes('sk-web-secret-0005'));
+  assert.ok(!uiStr.includes('super-secret-token-9999'));
+  assert.equal(uiDto.profiles['p1'].primaryKey.status, 'persisted_locked');
+  assert.equal(uiDto.profiles['p1'].customHeaders.hasSensitive, true);
+
+  // Onboarding prompt checks (local with secret -> true; session -> false)
+  const loaded = loadAiConfig();
+  assert.equal(shouldPromptVaultOnboarding(def, loaded, true), true);
+  assert.equal(
+    shouldPromptVaultOnboarding(
+      { ...loaded, storageMode: 'session' },
+      { ...loaded, storageMode: 'local' },
+      false,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldPromptVaultOnboarding(def, { ...loaded, storageMode: 'session' }, true),
+    false,
+  );
+
+  // Enable vault encryption & lock it -> hard read-only gate must reject mutations & duplicates
+  await enableAiVaultEncryption('my-vault-pass');
+  lockAiVaultInMemory();
+  assert.equal(isAiVaultLocked(), true);
+
+  const lockedSave = await saveAiConfigWithSecretPatches(getSanitizedAiConfigForUi().config, {
+    profiles: { p1: { primaryKey: { action: 'replace', value: 'sk-should-not-write' } } },
+  });
+  assert.equal(lockedSave.ok, false);
+  if (!lockedSave.ok) assert.equal(lockedSave.error, 'vault_locked');
+
+  const dupLocked = await duplicateProfileSafely('p1');
+  assert.equal(dupLocked.ok, false);
+
+  // Unlock with wrong password fails; right password restores all 6 slots cleanly
+  const badUnlock = await unlockAiVault('wrong-pass');
+  assert.equal(badUnlock.ok, false);
+  const goodUnlock = await unlockAiVault('my-vault-pass');
+  assert.equal(goodUnlock.ok, true);
+  assert.equal(isAiVaultLocked(), false);
+  const unlocked = loadAiConfig();
+  assert.equal(unlocked.profiles[0].apiKey, 'sk-main-plain-secret-0001');
+  assert.equal(unlocked.webSearch.apiKey, 'sk-web-secret-0005');
+
+  // Forgotten-password recovery clears ONLY the 6 secret slots, keeping profile names & public headers intact
+  lockAiVaultInMemory();
+  const cleared = clearAllVaultSecretsOnly();
+  assert.equal(cleared.vaultEncrypted, false);
+  assert.equal(cleared.profiles[0].apiKey, '');
+  assert.equal(cleared.profiles[0].apiKeys.length, 0);
+  assert.equal(cleared.embedding.apiKey, '');
+  assert.equal(cleared.imageGen.apiKey, '');
+  assert.equal(cleared.webSearch.apiKey, '');
+  assert.equal(cleared.profiles[0].name, 'Primary Test Channel');
+  // Encrypted customHeadersJson cannot be decrypted without forgotten passphrase, so it is safely cleared
+  assert.equal(cleared.profiles[0].customHeadersJson, '');
+});
+
+test('V22-2: On-demand web search routing & strict boolean payloads (zero redundant billing or HTTP 422)', async () => {
+  // Plain text and bare nouns must NOT trigger image/video search in 'auto' mode
+  assert.deepEqual(
+    resolveWebSearchMediaFlags({
+      rawUserPrompt: 'Explain ER diagram cardinality and YouTube recommendation architecture',
+      includeImages: 'auto',
+      includeVideos: 'auto',
+    }),
+    { wantImages: false, wantVideos: false },
+  );
+
+  // Explicit retrieval verb + media noun triggers only the requested channel
+  assert.deepEqual(
+    resolveWebSearchMediaFlags({
+      rawUserPrompt: '帮我找张 B+ 树分裂示意图',
+      includeImages: 'auto',
+      includeVideos: 'auto',
+    }),
+    { wantImages: true, wantVideos: false },
+  );
+  assert.deepEqual(
+    resolveWebSearchMediaFlags({
+      rawUserPrompt: 'Find a tutorial video explaining MVCC snapshot isolation',
+      includeImages: 'auto',
+      includeVideos: 'auto',
+    }),
+    { wantImages: false, wantVideos: true },
+  );
+
+  // Negation short-circuits even when media nouns are present
+  assert.deepEqual(
+    resolveWebSearchMediaFlags({
+      rawUserPrompt: '给我找一张 B+ 树结构图，不要图，纯文字就行',
+      includeImages: 'auto',
+      includeVideos: 'auto',
+    }),
+    { wantImages: false, wantVideos: false },
+  );
+
+  // Explicit 'always' and 'off' policies override auto detection
+  assert.deepEqual(
+    resolveWebSearchMediaFlags({
+      rawUserPrompt: 'hello world',
+      includeImages: 'always',
+      includeVideos: 'off',
+    }),
+    { wantImages: true, wantVideos: false },
+  );
+
+  // testWebSearchConnection makes strictly 1 request with boolean include_images=false (never string 'auto')
+  const prevFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  let capturedBody: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    fetchCalls++;
+    capturedBody = JSON.parse(String(init?.body ?? '{}'));
+    return new Response(
+      JSON.stringify({ results: [{ title: 'ok', url: 'https://example.com', content: 'ok' }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  try {
+    const def = createDefaultAiConfig();
+    const res = await testWebSearchConnection({
+      ...def,
+      webSearch: {
+        ...def.webSearch,
+        enabled: true,
+        provider: 'tavily',
+        apiKey: 'tvly-test-key',
+        includeImages: 'auto',
+        includeVideos: 'auto',
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(fetchCalls, 1);
+    assert.equal(typeof capturedBody?.include_images, 'boolean');
+    assert.equal(capturedBody?.include_images, false);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('V22-3: Real context window priority, SiliconFlow embedding 400 fallback & reuse warning', async () => {
+  // Priority: manual override > measured contextWindow > inferred
+  const m1 = inferModelContextLimit('unknown-custom-model', undefined, 262_144);
+  assert.equal(m1.source, 'measured');
+  assert.equal(m1.limitTokens, 262_144);
+
+  const m2 = inferModelContextLimit('gpt-4o', 64_000, 262_144);
+  assert.equal(m2.source, 'manual');
+  assert.equal(m2.limitTokens, 64_000);
+
+  const m3 = inferModelContextLimit('gpt-4o', undefined, undefined);
+  assert.equal(m3.source, 'inferred');
+  assert.ok(m3.limitTokens >= 100_000);
+
+  // SiliconFlow embedding query falls back from HTTP 400 on ?sub_type=embedding to /models regex filter
+  const prevFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+  globalThis.fetch = (async (url: unknown) => {
+    const u = String(url);
+    calledUrls.push(u);
+    if (u.includes('sub_type=embedding')) {
+      return new Response('Bad Request', { status: 400 });
+    }
+    return new Response(
+      JSON.stringify({
+        data: [
+          { id: 'BAAI/bge-m3', context_length: 8192 },
+          { id: 'deepseek-ai/DeepSeek-V3', context_length: 131072 },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  try {
+    const def = createDefaultAiConfig();
+    const res = await fetchProviderModels({
+      profile: {
+        ...def.profiles[0],
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.siliconflow.com/v1',
+        apiKey: 'sk-sf-test',
+      },
+      kind: 'embedding',
+    });
+    assert.equal(res.ok, true);
+    assert.equal(calledUrls.length, 2);
+    assert.equal(res.models.length, 1);
+    assert.equal(res.models[0].id, 'BAAI/bge-m3');
+    assert.equal(res.models[0].contextWindow, 8192);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // Unsupported chat provider embedding reuse check
+  const warnAnthropic = checkChatProfileSupportsEmbeddingReuse({
+    provider: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+  });
+  assert.equal(warnAnthropic.supported, false);
+  const okOpenAi = checkChatProfileSupportsEmbeddingReuse({
+    provider: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+  });
+  assert.equal(okOpenAi.supported, true);
+});
+
+test('V22-4: Concept card non-spoiler cues (pure string, KaTeX single-count, FSRS progress preservation)', () => {
+  const html = `
+    <p>ACID guarantees transactional integrity via secret definition answer.</p>
+    <ul><li>Atomicity</li><li>Consistency</li><li>Isolation</li><li>Durability</li></ul>
+    <span class="katex"><span class="katex-html"><span class="katex-mathml">x=1</span></span></span>
+  `;
+  const concept = makeCompiledConcept('acid', 'm1', 'ACID Properties', '事务特性', [], html);
+  const cues = extractConceptRecallCues(concept);
+  assert.equal(cues.bulletCount, 4);
+  assert.equal(cues.formulaCount, 1); // single-counts outer .katex, ignores .katex-html / .katex-mathml
+
+  const frontHtml = buildConceptCardFrontHtml(concept);
+  assert.ok(frontHtml.includes('data-sk-recall-cues'));
+  assert.ok(frontHtml.includes('4 条'));
+  assert.ok(!frontHtml.includes('secret definition answer'));
+
+  // Minimal body (<2 structures) must not fabricate misleading counts
+  const smallConcept = makeCompiledConcept(
+    'tiny',
+    'm1',
+    'Tiny Concept',
+    '短概念',
+    [],
+    '<p>One short paragraph.</p><ul><li>Only one</li></ul>',
+  );
+  const smallCues = extractConceptRecallCues(smallConcept);
+  assert.equal(smallCues.structureHints.length, 0);
+
+  // Hot refresh updates frontHtml while strictly preserving user's FSRS schedule
+  const existing: StoredFsrsCard = {
+    id: 'concept:acid',
+    courseId: 'c1',
+    conceptId: 'acid',
+    moduleId: 'm1',
+    cardType: 'concept',
+    title: 'ACID Properties',
+    frontHtml: '<div>Old stale front</div>',
+    backHtml: '<div>Old back</div>',
+    cardJson: '{"due":"2099-01-01","stability":42}',
+    dueAt: 999999999999,
+    lapses: 2,
+    reps: 7,
+    priorityBoost: 2,
+    boostReasons: ['Exam diagnostic'],
+    consecutivePassCount: 1,
+    updatedAt: 1000,
+  };
+  const merged = mergeSeededConceptCardPreservingProgress(existing, {
+    ...existing,
+    frontHtml,
+    backHtml: '<div>New back</div>',
+    reps: 0,
+    lapses: 0,
+    dueAt: 0,
+  });
+  assert.equal(merged.frontHtml, frontHtml);
+  assert.equal(merged.reps, 7);
+  assert.equal(merged.lapses, 2);
+  assert.equal(merged.cardJson, existing.cardJson);
+  assert.equal(merged.priorityBoost, 2);
+  assert.equal(merged.consecutivePassCount, 1);
+});
+
+test('V22-5: High-SNR telemetry bounds, correctness-blind MECE certainty & 3-persona adaptive profiles', () => {
+  const normalized = normalizeQuestionTelemetry({
+    activeTimeSec: 48.6,
+    idleTimeSec: 12,
+    visitCount: 2,
+    timeToFirstActionSec: 9,
+    eliminatedCount: 2,
+    eliminatedCorrectKey: true,
+    eliminationSequence: ['A', 'C', 'A', 'D', 'E', 'F', 'G', 'H'],
+    inputModality: 'mouse',
+    zoneDwellMs: {
+      stem: 12450,
+      'opt:B': 14620,
+      'opt:D': 12810,
+      __proto__: 9999,
+      'bad:key': 5000,
+    },
+    optionHoverAlternations: 5,
+    contestedPair: ['B', 'D'],
+  });
+  assert.ok(normalized);
+  assert.equal(normalized!.activeTimeSec, 49);
+  assert.equal(normalized!.eliminationSequence!.length, 6);
+  assert.equal(Object.prototype.hasOwnProperty.call(normalized!.zoneDwellMs!, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(normalized!.zoneDwellMs!, 'bad:key'), false);
+  assert.deepEqual(deriveContestedOptionPair(normalized!.zoneDwellMs, 5), ['B', 'D']);
+  // Typical question telemetry (4 signals, common fields) stays strictly compact <= 220B
+  const typicalTelemetry = normalizeQuestionTelemetry({
+    activeTimeSec: 42,
+    timeToFirstActionSec: 8,
+    eliminatedCount: 2,
+    inputModality: 'mouse',
+    zoneDwellMs: { stem: 12000, 'opt:A': 9000, 'opt:B': 11000 },
+    optionHoverAlternations: 3,
+    contestedPair: ['B', 'A'],
+  });
+  assert.ok(typicalTelemetry);
+  assert.ok(
+    JSON.stringify(typicalTelemetry).length <= 220,
+    `Expected <= 220B typical telemetry, got ${JSON.stringify(typicalTelemetry).length}B`,
+  );
+
+  // Correctness-blind MECE certainty checks
+  assert.equal(
+    inferBehavioralCertainty({
+      questionType: 'true_false',
+      isObjective: true,
+      answered: true,
+      activeTimeSec: 3,
+      budgetSec: 30,
+      inputModality: 'keyboard',
+    }),
+    'decisive',
+  );
+  assert.equal(
+    inferBehavioralCertainty({
+      questionType: 'single_choice',
+      isObjective: true,
+      answered: true,
+      activeTimeSec: 3,
+      budgetSec: 60,
+      inputModality: 'mouse',
+    }),
+    'rapid_guess',
+  );
+  assert.equal(
+    inferBehavioralCertainty({
+      questionType: 'short_answer',
+      isObjective: false,
+      answered: true,
+      answerTextLength: 24,
+      activeTimeSec: 4,
+      budgetSec: 90,
+    }),
+    'decisive',
+  );
+  assert.equal(
+    inferBehavioralCertainty({
+      questionType: 'single_choice',
+      isObjective: true,
+      answered: true,
+      activeTimeSec: 110,
+      budgetSec: 60,
+    }),
+    'stalled',
+  );
+  assert.equal(
+    inferBehavioralCertainty({
+      questionType: 'single_choice',
+      isObjective: true,
+      answered: true,
+      activeTimeSec: 50,
+      budgetSec: 60,
+      optionHoverAlternations: 4,
+    }),
+    'hesitant',
+  );
+
+  // 3-persona AdaptiveSignalProfile verification
+  const touchZeroTag = computeAdaptiveSignalProfile({
+    items: Array.from({ length: 10 }, () => ({
+      isObjective: true,
+      answered: true,
+      hasExplicitConfidence: false,
+      hasMouseDwell: false,
+      usedElimination: false,
+    })),
+    masteryRatedCount: 0,
+    masteryTotalCount: 6,
+  });
+  assert.equal(touchZeroTag.explicitConfidenceTier, 'degraded');
+  assert.equal(touchZeroTag.mouseDwellTier, 'degraded');
+  assert.equal(touchZeroTag.eliminationBlockEnabled, false);
+  assert.equal(touchZeroTag.masteryRatingTier, 'degraded');
+
+  const desktopFull = computeAdaptiveSignalProfile({
+    items: Array.from({ length: 10 }, () => ({
+      isObjective: true,
+      answered: true,
+      hasExplicitConfidence: true,
+      hasMouseDwell: true,
+      usedElimination: true,
+    })),
+    masteryRatedCount: 5,
+    masteryTotalCount: 6,
+  });
+  assert.equal(desktopFull.explicitConfidenceTier, 'full');
+  assert.equal(desktopFull.mouseDwellTier, 'full');
+  assert.equal(desktopFull.eliminationBlockEnabled, true);
+  assert.equal(desktopFull.masteryRatingTier, 'full');
+});
+
+test('V22-6: Single-source exam-diagnostics Kimball additivity, composite time conservation, anti-Fan-Trap & cycle-safe DAG root cause', () => {
+  const course = makeCourseFixture();
+  const questions = course.exams[0].questions;
+  const responses: Record<string, QuestionResponse> = {
+    q1: {
+      questionId: 'q1',
+      selectedKeys: ['B'],
+      earnedMarks: 0,
+      isCorrect: false,
+      submitted: true,
+      timeSpentSec: 50,
+      telemetry: { activeTimeSec: 40, eliminatedCount: 1, eliminatedCorrectKey: true, eliminationSequence: ['A'] },
+    },
+    q2: {
+      questionId: 'q2',
+      selectedKeys: ['A'],
+      earnedMarks: 0,
+      isCorrect: false,
+      submitted: true,
+      timeSpentSec: 70,
+      telemetry: { activeTimeSec: 60 },
+    },
+    q3: {
+      questionId: 'q3',
+      earnedMarks: 4,
+      isCorrect: false,
+      submitted: true,
+      timeSpentSec: 120,
+      partEarnedMarks: { p1: 4, p2: 0 },
+      telemetry: { activeTimeSec: 100 },
+    },
+  };
+  const getStatus = (_cid: string): MasteryStatus => 'unassessed';
+
+  const { facts, adaptiveProfile } = extractQuestionFacts({
+    attemptId: 'att-1',
+    examId: 'exam-1',
+    course,
+    questions,
+    responses,
+    getConceptStatus: getStatus,
+  });
+
+  // 1) Composite Q3 proportional active time conservation & unannotated sub-part inheritance
+  const q3Fact = facts.find((f) => f.questionId === 'q3')!;
+  assert.equal(q3Fact.assessmentTypeSlices.length, 2);
+  assert.equal(q3Fact.assessmentTypeSlices[0].type, 'scenario_calculation');
+  assert.equal(q3Fact.assessmentTypeSlices[0].activeTimeSec, 40);
+  assert.equal(q3Fact.assessmentTypeSlices[1].type, 'diagnosis_and_fix');
+  assert.equal(q3Fact.assessmentTypeSlices[1].activeTimeSec, 60);
+  const totalSliceSec = q3Fact.assessmentTypeSlices.reduce((s, sl) => s + sl.activeTimeSec, 0);
+  assert.equal(totalSliceSec, q3Fact.activeTimeSec);
+
+  const report = aggregateDiagnostics({
+    examId: 'exam-1',
+    currentAttemptId: 'att-1',
+    title: 'Mock Exam 1',
+    course,
+    facts,
+    adaptiveProfile,
+    elapsedSec: 240,
+    passingPercent: 60,
+    getConceptStatus: getStatus,
+    fsrsCards: [],
+  });
+
+  const sumTypeSec = report.assessmentTypes.reduce((s, t) => s + t.totalActiveSec, 0);
+  assert.equal(sumTypeSec, report.totalActiveSec);
+  assert.equal(sumTypeSec, 200);
+
+  // 2) Anti-Fan-Trap: m1 has 2 distinct questions (4 total marks), NOT 4 inflated hits
+  const m1Row = report.moduleRollup.find((m) => m.moduleId === 'm1')!;
+  assert.equal(m1Row.questionCount, 2);
+  assert.equal(m1Row.totalMarks, 4);
+
+  // 3) Empty cross-matrix cells are strictly null (NEVER 0%)
+  assert.equal(report.crossMatrices.unitByType.cells['m1']['diagnosis_and_fix'], null);
+  assert.notEqual(report.crossMatrices.unitByType.cells['m2']['diagnosis_and_fix'], null);
+
+  // 4) Cycle-safe DAG root-cause finds c_root unlocking >= 2 downstream missed concepts
+  assert.ok(report.rootCauseCandidates.some((rc) => rc.conceptId === 'c_root'));
+  assert.ok(report.rootCauseCandidates.find((rc) => rc.conceptId === 'c_root')!.downstreamMissedCount >= 2);
+
+  // 5) Kimball slice additivity
+  const slicedFacts = filterQuestionFacts(facts, { assessmentTypes: ['scenario_calculation'] });
+  assert.equal(slicedFacts.length, 1);
+  const slicedReport = aggregateDiagnostics({
+    examId: 'exam-1',
+    currentAttemptId: 'att-1',
+    title: 'Mock Exam 1',
+    course,
+    facts: slicedFacts,
+    adaptiveProfile,
+    elapsedSec: 240,
+    passingPercent: 60,
+    getConceptStatus: getStatus,
+    fsrsCards: [],
+  });
+  assert.equal(slicedReport.totalMarks, 10);
+  assert.equal(slicedReport.earnedMarks, 4);
+  assert.equal(slicedReport.scorePct, 40);
+
+  // 6) TypeTimingDrilldown N < 6 guard -> typicalRange must be null; N >= 6 computes quartiles
+  const smallDrill = computeTypeTimingDrilldown(facts, 'concept_definition');
+  assert.equal(smallDrill.typicalRange, null);
+  const sixFacts = Array.from({ length: 6 }, (_, i) => ({
+    ...facts[0],
+    questionId: `qx-${i}`,
+    index: i,
+    activeTimeSec: (i + 1) * 15,
+    assessmentTypeSlices: [
+      {
+        type: 'concept_definition' as const,
+        earnedMarks: 2,
+        totalMarks: 2,
+        activeTimeSec: (i + 1) * 15,
+        missed: false,
+      },
+    ],
+  }));
+  const largeDrill = computeTypeTimingDrilldown(sixFacts, 'concept_definition');
+  assert.ok(largeDrill.typicalRange !== null);
+  assert.ok(largeDrill.typicalRange!.q3Sec >= largeDrill.typicalRange!.q1Sec);
+
+  // 7) resolveAttemptQuestions, compareAttempts & computeConceptLongitudinalHistory
+  const attemptA = normalizeExamAttemptRecord({
+    id: 'att-a',
+    examId: 'custom-drill',
+    courseId: 'c1',
+    title: 'Custom Drill A',
+    isCustomDrill: true,
+    passingPercent: 60,
+    questionRefs: [
+      { examId: 'exam-1', questionId: 'q1' },
+      { examId: 'exam-1', questionId: 'q2' },
+    ],
+    mode: 'practice',
+    startedAt: '2026-01-01T10:00:00Z',
+    finishedAt: '2026-01-01T10:10:00Z',
+    elapsedSec: 120,
+    responses: {
+      q1: { questionId: 'q1', earnedMarks: 0, isCorrect: false, submitted: true, timeSpentSec: 60 },
+      q2: { questionId: 'q2', earnedMarks: 0, isCorrect: false, submitted: true, timeSpentSec: 60 },
+    },
+    earnedMarks: 0,
+    totalMarks: 4,
+  });
+  const attemptB = normalizeExamAttemptRecord({
+    ...attemptA,
+    id: 'att-b',
+    title: 'Custom Drill B',
+    startedAt: '2026-01-03T10:00:00Z',
+    finishedAt: '2026-01-03T10:08:00Z',
+    responses: {
+      q1: { questionId: 'q1', earnedMarks: 2, isCorrect: true, submitted: true, timeSpentSec: 40 },
+      q2: { questionId: 'q2', earnedMarks: 0, isCorrect: false, submitted: true, timeSpentSec: 50 },
+    },
+    earnedMarks: 2,
+    totalMarks: 4,
+  });
+
+  assert.equal(resolveAttemptQuestions(attemptA, course).length, 2);
+  const cmp = compareAttempts({
+    attemptA,
+    attemptB,
+    course,
+    getConceptStatus: getStatus,
+    fsrsCards: [],
+  });
+  assert.equal(cmp.scoreDeltaPct, 50);
+  assert.deepEqual(cmp.newlyMasteredQuestionIds, ['q1']);
+  assert.deepEqual(cmp.persistentMissedQuestionIds, ['q2']);
+
+  const history = computeConceptLongitudinalHistory('c_mid1', [attemptA, attemptB], course);
+  assert.equal(history.length, 2);
+  assert.equal(history[0].scorePct, 0);
+  assert.equal(history[1].scorePct, 50);
+});
+
+test('V22-7: Default alignment & architectural source guards (ExamReport deleted, zero pointermove)', () => {
+  const def = createDefaultAiConfig();
+  assert.equal(def.autoDistillEnabled, false);
+  assert.equal(def.webSearch.includeImages, 'auto');
+  assert.equal(def.webSearch.includeVideos, 'auto');
+  assert.equal(def.examTelemetryEnabled, true);
+  assert.equal(DEFAULT_FSRS_DECK_SETTINGS.buryRelatedClozeSiblings, true);
+
+  const rootDir = path.resolve(process.cwd());
+  assert.equal(
+    fs.existsSync(path.join(rootDir, 'src', 'components', 'exam', 'ExamReport.tsx')),
+    false,
+    'Legacy ExamReport.tsx must be physically deleted',
+  );
+
+  const qCardSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'exam', 'QuestionCard.tsx'),
+    'utf8',
+  );
+  const workbenchSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'exam', 'ExamWorkbench.tsx'),
+    'utf8',
+  );
+  const pointerMoveListenerRe = /addEventListener\s*\(\s*['"]pointermove['"]|onPointerMove\s*=/i;
+  assert.equal(pointerMoveListenerRe.test(qCardSrc), false, 'QuestionCard must have zero pointermove listeners');
+  assert.equal(pointerMoveListenerRe.test(workbenchSrc), false, 'ExamWorkbench must have zero pointermove listeners');
+  assert.ok(qCardSrc.includes('data-telemetry-zone'));
+});
+
+test('V22-8: Hardening regressions (composite unit×type sum, locked storageMode guard, Local-File-Only import sanitization, zero fire-and-forget & jargon guards)', async () => {
+  // 1. Unit x AssessmentType cross-matrix MUST accumulate ALL composite sub-parts sharing the same type
+  const course = makeCourseFixture();
+  const compositeSameTypeQ: CompiledQuestion = {
+    id: 'q_comp_same',
+    examId: 'exam-1',
+    order: 1,
+    type: 'composite',
+    marks: 10,
+    estimatedSec: 120,
+    cognitiveLevel: 'application',
+    assessmentType: 'scenario_calculation',
+    difficultyScore: 6,
+    stemHtml: '<p>Two-part calculation</p>',
+    stemPlain: 'Two-part calculation',
+    explanationHtml: '<p>Exp</p>',
+    conceptIds: ['c_mid1'],
+    parts: [
+      { id: 'p1', label: '(a)', kind: 'calculation', marks: 4, assessmentType: 'scenario_calculation', promptHtml: '<p>A</p>' },
+      { id: 'p2', label: '(b)', kind: 'calculation', marks: 6, assessmentType: 'scenario_calculation', promptHtml: '<p>B</p>' },
+    ],
+  };
+  const compResponses: Record<string, QuestionResponse> = {
+    q_comp_same: {
+      questionId: 'q_comp_same',
+      earnedMarks: 7,
+      isCorrect: false,
+      submitted: true,
+      timeSpentSec: 100,
+      partEarnedMarks: { p1: 4, p2: 3 },
+      telemetry: { activeTimeSec: 100 },
+    },
+  };
+  const { facts, adaptiveProfile } = extractQuestionFacts({
+    examId: 'exam-1',
+    course,
+    questions: [compositeSameTypeQ],
+    responses: compResponses,
+    getConceptStatus: () => 'unassessed',
+  });
+  const rep = aggregateDiagnostics({
+    examId: 'exam-1',
+    title: 'Composite Unit×Type Test',
+    course,
+    facts,
+    adaptiveProfile,
+    elapsedSec: 100,
+    passingPercent: 60,
+    getConceptStatus: () => 'unassessed',
+    fsrsCards: [],
+  });
+  const targetMid = course.concepts['c_mid1'].concept.moduleId;
+  const cell = rep.crossMatrices.unitByType.cells[targetMid]?.['scenario_calculation'];
+  assert.ok(cell, 'Unit×Type cell must exist');
+  assert.equal(cell!.questionCount, 1, 'Distinct question count remains 1');
+  assert.equal(cell!.totalMarks, 10, 'Both composite sub-parts total marks must sum to 10 (never drop part 2)');
+  assert.equal(cell!.earnedMarks, 7, 'Both composite sub-parts earned marks must sum to 7');
+  assert.equal(cell!.avgActiveSec, 100, 'Proportional active time across both sub-parts must sum to 100s');
+
+  // 2. Locked vault MUST block storageMode downgrade from local -> session
+  const storage = installMockStorage('https:');
+  const base = createDefaultAiConfig();
+  base.profiles[0].apiKey = 'sk-locked-guard-secret-5555';
+  base.profiles[0].apiKeys = [{ id: 'k1', key: 'sk-locked-guard-secret-5555', label: 'Primary', enabled: true }];
+  await enableAiVaultEncryption('guard-pass-2026', base);
+  lockAiVaultInMemory();
+  assert.equal(isAiVaultLocked(), true);
+  const lockedSnap = getSanitizedAiConfigForUi();
+  const attemptDowngrade = await saveAiConfigWithSecretPatches({
+    ...lockedSnap.config,
+    storageMode: 'session',
+  });
+  assert.equal(attemptDowngrade.ok, true);
+  assert.equal(
+    storage.local.has('scholarkit:ai-config:v1'),
+    true,
+    'Locked vault MUST stay in localStorage and never move to sessionStorage',
+  );
+  assert.equal(
+    storage.session.has('scholarkit:ai-config:v1'),
+    false,
+    'sessionStorage must remain empty when locked vault downgrade is blocked',
+  );
+  clearAllVaultSecretsOnly();
+
+  // 3. Progress JSON import boundary MUST sanitize malicious/oversized telemetry for Local-File-Only & Dexie
+  const maliciousPayload = JSON.stringify({
+    schemaVersion: 1,
+    exportedAt: '2026-01-01T00:00:00Z',
+    includedSections: ['wrong_exams'],
+    examAttempts: [
+      {
+        id: 'att-evil',
+        examId: 'exam-1',
+        courseId: 'c1',
+        mode: 'exam',
+        startedAt: '2026-01-01T00:00:00Z',
+        elapsedSec: 60,
+        earnedMarks: 1,
+        totalMarks: 2,
+        responses: {
+          q1: {
+            questionId: 'q1',
+            telemetry: {
+              activeTimeSec: -999,
+              visitCount: 50000,
+              eliminationSequence: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'],
+              zoneDwellMs: {
+                __proto__: 9999,
+                constructor: 9999,
+                evil_zone: 5000,
+                'opt:A': 4321,
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  const parsed = parseAndValidateProgressSnapshot(maliciousPayload);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const cleanTel = parsed.snapshot.examAttempts?.[0]?.responses?.q1?.telemetry;
+    assert.ok(cleanTel);
+    assert.equal(cleanTel!.activeTimeSec, 0);
+    assert.equal(cleanTel!.visitCount, 999);
+    assert.equal(cleanTel!.eliminationSequence?.length, 6);
+    assert.deepEqual(Object.keys(cleanTel!.zoneDwellMs ?? {}), ['opt:A']);
+    assert.equal(cleanTel!.zoneDwellMs?.['opt:A'], 4300);
+  }
+
+  // 4. Source regression guards: hover dwell preserved across snapshots, zero sync saveAiConfig in tutor/diagrams, no student Bloom/FSRS jargon in SvgCharts
+  const rootDir = path.resolve(process.cwd());
+  const workbenchSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'exam', 'ExamWorkbench.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    workbenchSrc.includes('flushActiveZoneDwell(true, !finalize)'),
+    'ExamWorkbench must keep active hover zone session alive during periodic draft snapshots',
+  );
+
+  const tutorCtrlSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'ai', 'tutor', 'useAiTutorController.ts'),
+    'utf8',
+  );
+  assert.equal(/\bsaveAiConfig\s*\(/.test(tutorCtrlSrc), false, 'useAiTutorController must not call fire-and-forget saveAiConfig()');
+  assert.ok(tutorCtrlSrc.includes('if (isAiVaultLocked())'), 'useAiTutorController must intercept locked vault before missing-key error');
+
+  const diagramSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'ai', 'AiDiagramBlocks.tsx'),
+    'utf8',
+  );
+  assert.equal(/\bsaveAiConfig\s*\(/.test(diagramSrc), false, 'AiDiagramBlocks must use saveAiConfigAsync()');
+
+  const svgChartsSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'charts', 'SvgCharts.tsx'),
+    'utf8',
+  );
+  assert.equal(svgChartsSrc.includes('Bloom 认知层级'), false, 'SvgCharts must not leak Bloom jargon to students');
+  assert.equal(svgChartsSrc.includes('FSRS 到期负荷'), false, 'SvgCharts must not leak FSRS jargon to students');
+  assert.equal(svgChartsSrc.includes('True Retention'), false, 'SvgCharts must not leak True Retention jargon to students');
+});
+
+test('V22-9: SelfVsExamDumbbellChart supports expanding >8 modules without silent truncation (C5)', () => {
+  const makeModules = (count: number): ModuleDiagnosticRow[] =>
+    Array.from({ length: count }, (_, idx) => ({
+      moduleId: `m${idx + 1}`,
+      week: idx + 1,
+      titleZh: `第${idx + 1}章模块`,
+      titleEn: `Module ${idx + 1}`,
+      questionCount: 4,
+      wrongCount: idx % 3,
+      earnedMarks: 6,
+      totalMarks: 10,
+      scorePct: 60 + (idx % 5) * 8,
+      gapScore: 40 - (idx % 5) * 8,
+      avgActiveSec: 45 + idx * 5,
+      masteryScore: 80,
+      masteryRatedCount: 3,
+      conceptCount: 4,
+      conceptIds: [`c${idx + 1}`],
+    }));
+
+  // 1. Pure row-slicing logic across boundary counts (0, 8, 9, 13)
+  const mods13 = makeModules(13);
+  const collapsed13 = getVisibleModuleRows(mods13, false, 8);
+  assert.equal(collapsed13.rows.length, 8);
+  assert.equal(collapsed13.hasHidden, true);
+  assert.equal(collapsed13.hiddenCount, 5);
+
+  const expanded13 = getVisibleModuleRows(mods13, true, 8);
+  assert.equal(expanded13.rows.length, 13);
+  assert.equal(expanded13.hasHidden, true);
+  assert.equal(expanded13.hiddenCount, 0);
+  assert.equal(expanded13.rows[12].moduleId, 'm13');
+
+  const mods9 = makeModules(9);
+  assert.equal(getVisibleModuleRows(mods9, false, 8).hasHidden, true);
+  assert.equal(getVisibleModuleRows(mods9, true, 8).rows.length, 9);
+
+  const mods8 = makeModules(8);
+  const collapsed8 = getVisibleModuleRows(mods8, false, 8);
+  assert.equal(collapsed8.rows.length, 8);
+  assert.equal(collapsed8.hasHidden, false);
+  assert.equal(collapsed8.hiddenCount, 0);
+
+  const empty = getVisibleModuleRows([], false, 8);
+  assert.equal(empty.rows.length, 0);
+  assert.equal(empty.hasHidden, false);
+
+  // 2. Real SSR rendering via React in ZH and EN locales
+  const profile = computeAdaptiveSignalProfile({
+    items: Array.from({ length: 10 }, () => ({
+      isObjective: true,
+      answered: true,
+      hasExplicitConfidence: true,
+      hasMouseDwell: true,
+      usedElimination: false,
+    })),
+    masteryRatedCount: 10,
+    masteryTotalCount: 13,
+  });
+
+  const storage = installMockStorage('https:');
+  storage.local.set('scholarkit:locale:v1', 'zh-CN');
+  const html13Zh = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: mods13,
+      adaptiveProfile: profile,
+      selectedModuleIds: [],
+      onSelectModule: () => {},
+    }),
+  );
+  assert.ok(html13Zh.includes('data-testid="self-vs-exam-toggle-all"'), 'Must render explicit expand toggle when modules > 8');
+  assert.ok(html13Zh.includes('aria-expanded="false"'), 'Toggle must start collapsed with aria-expanded=false');
+  assert.ok(html13Zh.includes('展开全部 (13)'), 'ZH toggle must display total module count (13)');
+
+  storage.local.set('scholarkit:locale:v1', 'en');
+  const html13En = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: mods13,
+      adaptiveProfile: profile,
+      selectedModuleIds: [],
+      onSelectModule: () => {},
+    }),
+  );
+  assert.ok(html13En.includes('Show all (13)'), 'EN toggle must display Show all (13)');
+
+  const html8 = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: mods8,
+      adaptiveProfile: profile,
+      selectedModuleIds: [],
+      onSelectModule: () => {},
+    }),
+  );
+  assert.equal(html8.includes('self-vs-exam-toggle-all'), false, 'Toggle must not render when modules <= 8');
+
+  const htmlEmpty = renderToStaticMarkup(
+    React.createElement(SelfVsExamDumbbellChart, {
+      modules: [],
+      adaptiveProfile: profile,
+      selectedModuleIds: [],
+      onSelectModule: () => {},
+    }),
+  );
+  assert.ok(htmlEmpty.includes('No module comparison data yet.'));
+
+  // 3. Source guard: SelfVsExamDumbbellChart must never silently slice without showAll toggle & Collapse branch
+  const rootDir = path.resolve(process.cwd());
+  const olapSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'charts', 'OlapCharts.tsx'),
+    'utf8',
+  );
+  const startIdx = olapSrc.indexOf('export function SelfVsExamDumbbellChart');
+  const endIdx = olapSrc.indexOf('export function PacingPulseChart');
+  assert.ok(startIdx > 0 && endIdx > startIdx);
+  const dumbbellBody = olapSrc.slice(startIdx, endIdx);
+  assert.equal(/const\s+rows\s*=\s*modules\.slice\(0,\s*8\)/.test(dumbbellBody), false);
+  assert.ok(dumbbellBody.includes('setShowAll'));
+  assert.ok(dumbbellBody.includes("'Collapse'") && dumbbellBody.includes("'收起'"));
+});
+
+test('V22-10: Static rendered-copy hygiene guard (C6 zero engineering/algorithm jargon leaks in student UI)', () => {
+  const rootDir = path.resolve(process.cwd());
+  const componentsDir = path.join(rootDir, 'src', 'components');
+
+  const walkTsFiles = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkTsFiles(full));
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+
+  /**
+   * Comment stripper preserving newlines & string literals (never strips `https://...`
+   * inside quotes and never lets JSX apostrophes like `don't` bleed across lines),
+   * while removing `// ...`, `/* ... *\/`, `{/* ... *\/}`, and `import` statements.
+   */
+  const stripCommentsAndImports = (src: string): string => {
+    const noBlockComments = src
+      .replace(/\{\/\*[\s\S]*?\*\/\}/g, (m) => m.replace(/[^\n]/g, ''))
+      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''));
+
+    const stripLineComment = (line: string): string => {
+      if (/^\s*\/\//.test(line)) return '';
+      let quote: "'" | '"' | '`' | null = null;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        const next = i + 1 < line.length ? line[i + 1] : '';
+        if (quote) {
+          if (ch === '\\') {
+            i++;
+            continue;
+          }
+          if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '/' && next === '/' && (i === 0 || /\s/.test(line[i - 1]))) {
+          return line.slice(0, i);
+        }
+        if (ch === "'" || ch === '"' || ch === '`') {
+          quote = ch;
+        }
+      }
+      return line;
+    };
+
+    return noBlockComments
+      .split(/\r?\n/)
+      .map((line) => {
+        if (/^\s*import\s/.test(line) || /^\s*from\s+['"]/.test(line)) return '';
+        return stripLineComment(line).replace(/\bdata-testid=["'][^"']*["']/g, '');
+      })
+      .join('\n');
+  };
+
+  // Self-check the stripper so it cannot silently mask leaks or break on JSX apostrophes
+  const probe = stripCommentsAndImports(
+    "import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';\n<p>Don't worry</p>\n// BYOK comment\n{/* IndexedDB comment */}\nconst s = 'https://example.com BYOK leak'; // FSRS trailing comment",
+  );
+  assert.equal(/\bwrite-only\b/i.test(probe), false, 'Import path should be ignored');
+  assert.equal(/\bIndexedDB\b/i.test(probe), false, 'JSX block comment should be ignored');
+  assert.equal(/\bFSRS\b/.test(probe), false, 'Trailing comment after string should be ignored');
+  assert.equal(/\bBYOK\b/.test(probe), true, 'BYOK inside string after https:// must still be caught');
+
+  const targetFiles = [
+    ...walkTsFiles(componentsDir),
+    path.join(rootDir, 'src', 'lib', 'i18n.ts'),
+  ];
+
+  // Ensure the guard genuinely scans all key student-facing UI files
+  const relSet = new Set(targetFiles.map((f) => path.relative(rootDir, f).replace(/\\/g, '/')));
+  const mustInclude = [
+    'src/components/retention/AnalyticsDashboard.tsx',
+    'src/components/shell/ExportCenterDialog.tsx',
+    'src/components/ui/write-only-secret-input.tsx',
+    'src/components/retention/FlashcardSession.tsx',
+    'src/components/retention/CollectionsView.tsx',
+    'src/components/retention/ErrorNotebook.tsx',
+    'src/components/retention/MasteryDashboard.tsx',
+    'src/components/exam/QuestionCard.tsx',
+    'src/components/ai/AiMemoryDrawer.tsx',
+    'src/components/ai/AiSettingsDialog.tsx',
+    'src/components/ai/SelectionAskBar.tsx',
+    'src/components/ai/tutor/AiComposer.tsx',
+    'src/components/ai/tutor/AiMessageCard.tsx',
+    'src/components/ai/tutor/useAiTutorController.ts',
+    'src/components/study/ConceptFilterBar.tsx',
+    'src/components/study/KnowledgeCard.tsx',
+    'src/lib/i18n.ts',
+  ];
+  for (const rel of mustInclude) {
+    assert.ok(relSet.has(rel), `Hygiene guard must cover ${rel}`);
+  }
+
+  const forbiddenPatterns: ReadonlyArray<{ label: string; re: RegExp }> = [
+    { label: 'BYOK', re: /\bBYOK\b/i },
+    { label: 'IndexedDB', re: /\bIndexedDB\b/i },
+    { label: 'File System Access API', re: /File System Access(?:\s+API)?/i },
+    { label: 'write-only', re: /\bwrite-only\b/i },
+    { label: 'GMAT', re: /\bGMAT\b/i },
+    { label: 'GRE', re: /\bGRE\b/ },
+    { label: 'OLAP', re: /\bOLAP\b/i },
+    { label: 'PBKDF2', re: /\bPBKDF2\b/i },
+    { label: 'sk_enc_v2', re: /\bsk_enc_v2\b/i },
+    { label: 'FSRS', re: /\bFSRS\b/ },
+    { label: 'ts-fsrs', re: /\bts-fsrs\b/i },
+  ];
+
+  const violations: string[] = [];
+
+  for (const filePath of targetFiles) {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
+    const cleaned = stripCommentsAndImports(raw);
+    const lines = cleaned.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      for (const { label, re } of forbiddenPatterns) {
+        if (re.test(line)) {
+          violations.push(`${rel}:${idx + 1} [${label}] ${line.trim().slice(0, 140)}`);
+        }
+      }
+    }
+  }
+
+  // Also verify sync progress section labels exported to UI toasts
+  for (const [key, label] of Object.entries(PROGRESS_SECTION_LABELS)) {
+    for (const { label: patLabel, re } of forbiddenPatterns) {
+      if (re.test(label)) {
+        violations.push(`src/engine/sync.ts#PROGRESS_SECTION_LABELS.${key} [${patLabel}] ${label}`);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found student-facing engineering/algorithm jargon leaks:\n${violations.join('\n')}`,
+  );
+});

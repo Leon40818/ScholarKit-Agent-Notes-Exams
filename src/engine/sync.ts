@@ -4,6 +4,7 @@ import {
   applyLoadFilters,
   isProgressSectionKey,
   loadAllProgress,
+  normalizeExamAttemptRecord,
   replaceAllProgress,
   resolveImportSections,
   sanitizeStoredFsrsCard,
@@ -11,6 +12,7 @@ import {
   type ProgressImportSnapshot,
   type ProgressSectionKey,
 } from './db';
+import { normalizeQuestionTelemetry } from '@/lib/exam-telemetry';
 import {
   getLiveCombinedSnapshot,
   getLocalMountStatus,
@@ -47,7 +49,7 @@ export const PROGRESS_SECTION_LABELS: Record<ProgressSectionKey, string> = {
   mastery_notes: '熟练度与批注',
   flags_collections: '多色标旗与收藏夹',
   wrong_exams: '错题本与模考记录',
-  fsrs: 'FSRS 记忆卡片',
+  fsrs: '间隔复习记忆卡',
   ai_memories: 'AI 个人学习记忆（含隐私）',
   prompt_presets: '提示词与筛选预设',
   ai_memories_presets: 'AI 记忆与预设（旧版合并包）',
@@ -387,13 +389,36 @@ export function parseAndValidateProgressSnapshot(
     return { ok: false, message: '文件缺少有效的 ScholarKit v1 数据模块，无法导入' };
   }
 
-  // Security hardening: sanitize all imported flashcard HTML at ingestion boundary
-  const sanitizedSnapshot: ProgressImportSnapshot = Array.isArray(obj.fsrsCards)
-    ? {
-        ...obj,
-        fsrsCards: obj.fsrsCards.map((card) => sanitizeStoredFsrsCard(card)),
-      }
-    : obj;
+  // Security & hygiene hardening: sanitize imported flashcard HTML & exam telemetry at ingestion boundary
+  // so both IndexedDB and Local-File-Only imports enforce strict bounds.
+  const sanitizedSnapshot: ProgressImportSnapshot = {
+    ...obj,
+    ...(Array.isArray(obj.fsrsCards)
+      ? { fsrsCards: obj.fsrsCards.map((card) => sanitizeStoredFsrsCard(card)) }
+      : {}),
+    ...(Array.isArray(obj.examAttempts)
+      ? { examAttempts: obj.examAttempts.map((att) => normalizeExamAttemptRecord(att)) }
+      : {}),
+    ...(Array.isArray(obj.examDrafts)
+      ? {
+          examDrafts: obj.examDrafts.map((draft) => {
+            const cleanResponses: typeof draft.responses = {};
+            for (const [qid, resp] of Object.entries(draft.responses ?? {})) {
+              if (!resp || typeof resp !== 'object') continue;
+              const cleanTel = normalizeQuestionTelemetry(resp.telemetry);
+              cleanResponses[qid] = cleanTel
+                ? { ...resp, telemetry: cleanTel }
+                : (() => {
+                    const copy = { ...resp };
+                    delete copy.telemetry;
+                    return copy;
+                  })();
+            }
+            return { ...draft, responses: cleanResponses };
+          }),
+        }
+      : {}),
+  };
 
   return { ok: true, snapshot: sanitizedSnapshot, sections };
 }

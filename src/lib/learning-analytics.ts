@@ -673,12 +673,14 @@ export function buildAnalyticsSnapshot(
     cursor--;
   }
 
-  // 5. Exam Trend & Bloom Cognitive Stats
+  // 5. Exam Trend & Cognitive Level Stats
   const examMap = new Map(course.exams.map((e) => [e.id, e]));
   const questionByExamAndId = new Map<string, CompiledQuestion>();
+  const questionById = new Map<string, CompiledQuestion>();
   for (const exam of course.exams) {
     for (const q of exam.questions) {
       questionByExamAndId.set(`${exam.id}:${q.id}`, q);
+      if (!questionById.has(q.id)) questionById.set(q.id, q);
     }
   }
 
@@ -692,7 +694,24 @@ export function buildAnalyticsSnapshot(
   const sortedAttempts = [...courseAttempts].sort((a, b) =>
     a.startedAt.localeCompare(b.startedAt),
   );
-  const examTrend: ExamTrendItem[] = sortedAttempts.map((att) => {
+  const officialAttempts = sortedAttempts.filter((a) => !a.isCustomDrill);
+  const trendSource = officialAttempts.length > 0 ? officialAttempts : sortedAttempts;
+
+  for (const att of sortedAttempts) {
+    const submittedResponses = Object.values(att.responses ?? {}).filter((r) => r.submitted);
+    for (const resp of submittedResponses) {
+      const q = questionByExamAndId.get(`${att.examId}:${resp.questionId}`) ?? questionById.get(resp.questionId);
+      const bloomKey = normalizeBloomLevel(q?.cognitiveLevel);
+      if (!bloomKey) continue;
+      bloomBuckets[bloomKey].answered++;
+      const isCorrect =
+        resp.isCorrect === true ||
+        (q && typeof resp.earnedMarks === 'number' && q.marks > 0 && resp.earnedMarks >= q.marks);
+      if (isCorrect) bloomBuckets[bloomKey].correct++;
+    }
+  }
+
+  const examTrend: ExamTrendItem[] = trendSource.map((att) => {
     const exam = examMap.get(att.examId);
     const scorePct =
       att.totalMarks > 0 ? round1(Math.min(100, Math.max(0, (att.earnedMarks / att.totalMarks) * 100))) : 0;
@@ -702,17 +721,6 @@ export function buildAnalyticsSnapshot(
     const guessRatioPct =
       submittedResponses.length > 0 ? round1((guessCount / submittedResponses.length) * 100) : 0;
 
-    for (const resp of submittedResponses) {
-      const q = questionByExamAndId.get(`${att.examId}:${resp.questionId}`);
-      const bloomKey = normalizeBloomLevel(q?.cognitiveLevel);
-      if (!bloomKey) continue;
-      bloomBuckets[bloomKey].answered++;
-      const isCorrect =
-        resp.isCorrect === true ||
-        (q && typeof resp.earnedMarks === 'number' && q.marks > 0 && resp.earnedMarks >= q.marks);
-      if (isCorrect) bloomBuckets[bloomKey].correct++;
-    }
-
     const ts = Date.parse(att.finishedAt ?? att.startedAt);
     const dateLabel = Number.isFinite(ts)
       ? `${pad2(new Date(ts).getMonth() + 1)}/${pad2(new Date(ts).getDate())}`
@@ -721,7 +729,7 @@ export function buildAnalyticsSnapshot(
     return {
       attemptId: att.id,
       examId: att.examId,
-      examTitle: exam?.title ?? att.examId,
+      examTitle: att.title ?? exam?.title ?? att.examId,
       dateLabel,
       scorePct,
       elapsedSec: Math.max(0, Math.round(att.elapsedSec || 0)),

@@ -153,10 +153,16 @@ export interface TestAiConnectionResult {
   message: string;
   preview?: string;
   category?: AiErrorCategory;
+  status?: number;
+  /** Measured context window (e.g. from Ollama `/api/show` or provider metadata) without mutating manual override. */
+  measuredContextWindow?: number;
+  measuredMaxOutputTokens?: number;
 }
 
 export interface FetchProviderModelsOptions {
   profile: AiProfile;
+  /** Filter kind: default `'chat'` preserves standard chat model lists; `'embedding'` fetches/filters embedding models. */
+  kind?: 'chat' | 'embedding' | 'all';
   useCorsProxy?: boolean;
   corsProxyUrl?: string;
   apiKeyOverride?: string;
@@ -2791,10 +2797,20 @@ export async function testAiConnection(options: {
       : reasoningReply
         ? ` · 思考流首包：${reasoningReply.slice(0, 36)}`
         : '';
+    let measuredContextWindow = options.profile.models?.find(
+      (m) => m.id.trim() === options.profile.model.trim(),
+    )?.contextWindow;
+    if (!measuredContextWindow && isLocalOllamaProfile(options.profile)) {
+      measuredContextWindow =
+        (await probeOllamaModelContextWindow(options.profile, options.profile.model, {
+          signal: options.signal,
+        })) ?? undefined;
+    }
     return {
       ok: true,
       latencyMs,
       preview: reply.slice(0, 60),
+      ...(measuredContextWindow ? { measuredContextWindow } : {}),
       message: `连接成功（${latencyMs} ms）${suffix}`,
     };
   } catch (err) {
@@ -2808,10 +2824,20 @@ export async function testAiConnection(options: {
         : reasoningReply
           ? ` · 思考流首包：${reasoningReply.slice(0, 36)}`
           : '';
+      let measuredContextWindow = options.profile.models?.find(
+        (m) => m.id.trim() === options.profile.model.trim(),
+      )?.contextWindow;
+      if (!measuredContextWindow && isLocalOllamaProfile(options.profile)) {
+        measuredContextWindow =
+          (await probeOllamaModelContextWindow(options.profile, options.profile.model, {
+            signal: options.signal,
+          })) ?? undefined;
+      }
       return {
         ok: true,
         latencyMs,
         preview: reply.slice(0, 60),
+        ...(measuredContextWindow ? { measuredContextWindow } : {}),
         message: `连接成功（${latencyMs} ms）${suffix}`,
       };
     }
@@ -2821,15 +2847,123 @@ export async function testAiConnection(options: {
     const classified = classifyAiError(err, {
       proxyActive: Boolean(options.useCorsProxy && isHttpOrigin()),
     });
+    const status = err instanceof AiClientError ? err.status : undefined;
     const msg = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
       latencyMs,
       message: msg,
       category: classified.category,
+      ...(status ? { status } : {}),
     };
   } finally {
     options.signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+const EMBEDDING_MODEL_ID_RE =
+  /embed|bge|(^|[/._-])e5([/._-]|$)|(^|[/._-])gte([/._-]|$)|m3e|bce-embedding|jina-embeddings|nomic-embed|mxbai-embed|snowflake-arctic-embed/i;
+
+function extractPositiveTokenLimit(val: unknown): number | undefined {
+  const num = typeof val === 'number' ? val : typeof val === 'string' ? Number(val) : NaN;
+  if (!Number.isFinite(num) || num < 1024 || num > 10_000_000) return undefined;
+  return Math.round(num);
+}
+
+function extractModelMetadata(item: Record<string, unknown>): {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+} {
+  const topProvider =
+    item.top_provider && typeof item.top_provider === 'object'
+      ? (item.top_provider as Record<string, unknown>)
+      : null;
+  const contextWindow =
+    extractPositiveTokenLimit(item.context_length) ??
+    extractPositiveTokenLimit(item.context_window) ??
+    extractPositiveTokenLimit(item.max_model_len) ??
+    extractPositiveTokenLimit(item.inputTokenLimit) ??
+    extractPositiveTokenLimit(item.input_token_limit) ??
+    extractPositiveTokenLimit(topProvider?.context_length);
+
+  const rawMaxOut =
+    item.max_completion_tokens ??
+    item.max_output_tokens ??
+    item.outputTokenLimit ??
+    topProvider?.max_completion_tokens;
+  const maxOutNum = typeof rawMaxOut === 'number' ? rawMaxOut : Number(rawMaxOut);
+  const maxOutputTokens =
+    Number.isFinite(maxOutNum) && maxOutNum >= 64 && maxOutNum <= 10_000_000
+      ? Math.round(maxOutNum)
+      : undefined;
+
+  return {
+    ...(contextWindow ? { contextWindow } : {}),
+    ...(maxOutputTokens ? { maxOutputTokens } : {}),
+  };
+}
+
+/**
+ * Probes a single local Ollama model's exact context window via ONE `POST /api/show` call.
+ * Strictly invoked ONLY on single-model selection or connection test (NEVER N+1 during list fetch).
+ */
+export async function probeOllamaModelContextWindow(
+  profile: Pick<AiProfile, 'provider' | 'baseUrl' | 'name' | 'id'>,
+  modelId: string,
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<number | null> {
+  if (!isLocalOllamaProfile(profile) || !modelId.trim()) return null;
+  const resolved = resolveProviderEndpointUrl({
+    provider: profile.provider,
+    baseUrl: profile.baseUrl,
+    operation: 'models',
+  });
+  if (!resolved.ok) return null;
+
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  options?.signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = globalThis.setTimeout(() => controller.abort(), options?.timeoutMs ?? 4000);
+  try {
+    const origin = new URL(resolved.url).origin;
+    const res = await fetch(`${origin}/api/show`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: modelId.trim() }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Record<string, unknown>;
+    if (typeof data.parameters === 'string') {
+      const m = data.parameters.match(/num_ctx\s+(\d+)/i);
+      if (m) {
+        const parsed = extractPositiveTokenLimit(Number(m[1]));
+        if (parsed) return parsed;
+      }
+    }
+    if (data.model_info && typeof data.model_info === 'object') {
+      for (const [k, v] of Object.entries(data.model_info as Record<string, unknown>)) {
+        if (/context_length$/i.test(k)) {
+          const parsed = extractPositiveTokenLimit(v);
+          if (parsed) return parsed;
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    globalThis.clearTimeout(timer);
+    options?.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+function isSiliconFlowHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return /(?:^|\.)siliconflow\.(?:cn|com)$/i.test(host);
+  } catch {
+    return false;
   }
 }
 
@@ -2837,56 +2971,129 @@ function normalizeFetchedModelEntries(
   provider: AiProfile['provider'],
   payload: unknown,
   isOllamaTags = false,
+  kind: 'chat' | 'embedding' | 'all' = 'chat',
+  serverAlreadyFilteredEmbedding = false,
 ): AiModelEntry[] {
   const byId = new Map<string, AiModelEntry>();
-  const addItem = (rawId: unknown, rawName?: unknown) => {
+  const addItem = (
+    rawId: unknown,
+    rawName?: unknown,
+    meta?: { contextWindow?: number; maxOutputTokens?: number; modelKind?: 'chat' | 'embedding' | 'image' },
+  ) => {
     if (typeof rawId !== 'string') return;
     const cleanedId =
       provider === 'gemini' ? rawId.trim().replace(/^models\//, '') : rawId.trim();
     if (!cleanedId || byId.has(cleanedId)) return;
     const nameStr = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : undefined;
-    byId.set(cleanedId, createModelEntry(cleanedId, nameStr));
+    const entry = createModelEntry(cleanedId, nameStr);
+    if (meta?.contextWindow) entry.contextWindow = meta.contextWindow;
+    if (meta?.maxOutputTokens) entry.maxOutputTokens = meta.maxOutputTokens;
+    if (meta?.modelKind) entry.modelKind = meta.modelKind;
+    byId.set(cleanedId, entry);
   };
 
   if (Array.isArray(payload)) {
     for (const item of payload) {
       if (typeof item === 'string') {
-        addItem(item);
+        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !EMBEDDING_MODEL_ID_RE.test(item)) {
+          continue;
+        }
+        addItem(item, undefined, kind === 'embedding' ? { modelKind: 'embedding' } : undefined);
       } else if (item && typeof item === 'object') {
         const obj = item as Record<string, unknown>;
-        addItem(obj.id ?? obj.name ?? obj.model, obj.display_name ?? obj.displayName ?? obj.name);
+        const rawId = obj.id ?? obj.name ?? obj.model;
+        const idStr = typeof rawId === 'string' ? rawId : '';
+        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !EMBEDDING_MODEL_ID_RE.test(idStr)) {
+          continue;
+        }
+        addItem(rawId, obj.display_name ?? obj.displayName ?? obj.name, {
+          ...extractModelMetadata(obj),
+          ...(kind === 'embedding' ? { modelKind: 'embedding' as const } : {}),
+        });
       }
     }
   } else if (payload && typeof payload === 'object') {
     const obj = payload as Record<string, unknown>;
     if (isOllamaTags && Array.isArray(obj.models)) {
       for (const item of obj.models as Array<Record<string, unknown>>) {
-        addItem(item?.name ?? item?.model, item?.name);
+        const rawId = item?.name ?? item?.model;
+        const idStr = typeof rawId === 'string' ? rawId : '';
+        if (kind === 'embedding' && !EMBEDDING_MODEL_ID_RE.test(idStr)) continue;
+        addItem(rawId, item?.name, {
+          ...extractModelMetadata(item),
+          ...(kind === 'embedding' ? { modelKind: 'embedding' as const } : {}),
+        });
       }
     } else if (provider === 'gemini' && Array.isArray(obj.models)) {
       const list = obj.models as Array<Record<string, unknown>>;
-      const hasGenerateFiltered = list.some(
-        (m) =>
-          Array.isArray(m?.supportedGenerationMethods) &&
-          (m.supportedGenerationMethods as unknown[]).includes('generateContent'),
-      );
-      for (const item of list) {
-        if (
-          hasGenerateFiltered &&
-          Array.isArray(item?.supportedGenerationMethods) &&
-          !(item.supportedGenerationMethods as unknown[]).includes('generateContent')
-        ) {
-          continue;
+      if (kind === 'embedding') {
+        for (const item of list) {
+          const methods = Array.isArray(item?.supportedGenerationMethods)
+            ? (item.supportedGenerationMethods as unknown[])
+            : [];
+          const rawName = typeof item?.name === 'string' ? item.name : '';
+          const supportsEmbed =
+            methods.includes('embedContent') ||
+            methods.includes('batchEmbedContents') ||
+            EMBEDDING_MODEL_ID_RE.test(rawName);
+          if (!supportsEmbed) continue;
+          addItem(item?.name, item?.displayName, {
+            ...extractModelMetadata(item),
+            modelKind: 'embedding',
+          });
         }
-        addItem(item?.name, item?.displayName);
+      } else {
+        const hasGenerateFiltered = list.some(
+          (m) =>
+            Array.isArray(m?.supportedGenerationMethods) &&
+            (m.supportedGenerationMethods as unknown[]).includes('generateContent'),
+        );
+        for (const item of list) {
+          const methods = Array.isArray(item?.supportedGenerationMethods)
+            ? (item.supportedGenerationMethods as unknown[])
+            : [];
+          const isEmbed =
+            methods.includes('embedContent') && !methods.includes('generateContent');
+          if (
+            kind === 'chat' &&
+            hasGenerateFiltered &&
+            Array.isArray(item?.supportedGenerationMethods) &&
+            !methods.includes('generateContent')
+          ) {
+            continue;
+          }
+          addItem(item?.name, item?.displayName, {
+            ...extractModelMetadata(item),
+            modelKind: isEmbed ? 'embedding' : 'chat',
+          });
+        }
       }
     } else if (Array.isArray(obj.data)) {
       for (const item of obj.data as Array<Record<string, unknown>>) {
-        addItem(item?.id ?? item?.name, item?.display_name ?? item?.name);
+        const rawId = item?.id ?? item?.name;
+        const idStr = typeof rawId === 'string' ? rawId : '';
+        const typeStr = `${String(item?.type ?? '')} ${String(item?.sub_type ?? '')}`.toLowerCase();
+        const isEmb = EMBEDDING_MODEL_ID_RE.test(idStr) || typeStr.includes('embed');
+        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !isEmb) {
+          continue;
+        }
+        addItem(rawId, item?.display_name ?? item?.name, {
+          ...extractModelMetadata(item),
+          ...(kind === 'embedding' || isEmb ? { modelKind: 'embedding' as const } : { modelKind: 'chat' as const }),
+        });
       }
     } else if (Array.isArray(obj.models)) {
       for (const item of obj.models as Array<Record<string, unknown>>) {
-        addItem(item?.id ?? item?.name ?? item?.model, item?.displayName ?? item?.display_name);
+        const rawId = item?.id ?? item?.name ?? item?.model;
+        const idStr = typeof rawId === 'string' ? rawId : '';
+        const isEmb = EMBEDDING_MODEL_ID_RE.test(idStr);
+        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !isEmb) {
+          continue;
+        }
+        addItem(rawId, item?.displayName ?? item?.display_name, {
+          ...extractModelMetadata(item),
+          ...(kind === 'embedding' || isEmb ? { modelKind: 'embedding' as const } : { modelKind: 'chat' as const }),
+        });
       }
     }
   }
@@ -2901,8 +3108,15 @@ function normalizeFetchedModelEntries(
 export async function fetchProviderModels(
   options: FetchProviderModelsOptions,
 ): Promise<FetchProviderModelsResult> {
-  const { profile, useCorsProxy = false, corsProxyUrl, apiKeyOverride, signal, timeoutMs = 15000 } =
-    options;
+  const {
+    profile,
+    kind = 'chat',
+    useCorsProxy = false,
+    corsProxyUrl,
+    apiKeyOverride,
+    signal,
+    timeoutMs = 15000,
+  } = options;
 
   const resolved = resolveProviderEndpointUrl({
     provider: profile.provider,
@@ -2987,27 +3201,52 @@ export async function fetchProviderModels(
       const res = await requestModelsUrl(tagsUrl);
       if (!res.ok) return null;
       const payload = await res.json();
-      const models = normalizeFetchedModelEntries(profile.provider, payload, true);
+      const models = normalizeFetchedModelEntries(profile.provider, payload, true, kind, false);
       return {
         ok: true,
         models,
         sourceUrl: tagsUrl,
-        message: `已从本地 Ollama 拉取 ${models.length} 个模型`,
+        message: `已从本地 Ollama 拉取 ${models.length} 个${kind === 'embedding' ? '向量' : ''}模型`,
       };
     } catch {
       return null;
     }
   };
 
+  // SiliconFlow domain-specific `?sub_type=embedding` with automatic fallback to plain `/models` on non-2xx
+  const preferSiliconFlowEmbeddingQuery =
+    kind === 'embedding' &&
+    profile.provider === 'openai-compatible' &&
+    isSiliconFlowHost(resolved.url) &&
+    !resolved.url.includes('sub_type=');
+
   try {
-    const res = await requestModelsUrl(resolved.url);
+    let targetUrl = resolved.url;
+    let usedServerEmbeddingFilter = false;
+    let res: Response;
+
+    if (preferSiliconFlowEmbeddingQuery) {
+      const sfUrl = `${resolved.url}${resolved.url.includes('?') ? '&' : '?'}sub_type=embedding`;
+      const sfRes = await requestModelsUrl(sfUrl);
+      if (sfRes.ok) {
+        res = sfRes;
+        targetUrl = sfUrl;
+        usedServerEmbeddingFilter = true;
+      } else {
+        // Automatic fallback to plain `/models` + client-side regex filtering
+        res = await requestModelsUrl(resolved.url);
+      }
+    } else {
+      res = await requestModelsUrl(resolved.url);
+    }
+
     if (!res.ok) {
       if (proxyActive && (res.status === 400 || res.status === 405)) {
         return {
           ok: false,
           models: [],
-          sourceUrl: resolved.url,
-          message: `当前同源代理不支持 GET 模型列表拉取 (HTTP ${res.status})，可尝试关闭代理直连或手动添加模型 ID`,
+          sourceUrl: targetUrl,
+          message: `当前同源代理不支持 GET 模型列表拉取 (HTTP ${res.status})，可尝试关闭代理直连或手动填写模型 ID`,
         };
       }
       const ollamaFallback = await tryOllamaTagsFallback();
@@ -3018,13 +3257,19 @@ export async function fetchProviderModels(
       return {
         ok: false,
         models: [],
-        sourceUrl: resolved.url,
+        sourceUrl: targetUrl,
         message: httpErr.message,
       };
     }
 
     const payload = await res.json();
-    const models = normalizeFetchedModelEntries(profile.provider, payload, false);
+    const models = normalizeFetchedModelEntries(
+      profile.provider,
+      payload,
+      false,
+      kind,
+      usedServerEmbeddingFilter,
+    );
     if (models.length === 0) {
       const ollamaFallback = await tryOllamaTagsFallback();
       if (ollamaFallback && ollamaFallback.models.length > 0) return ollamaFallback;
@@ -3032,8 +3277,11 @@ export async function fetchProviderModels(
     return {
       ok: true,
       models,
-      sourceUrl: resolved.url,
-      message: `已拉取 ${models.length} 个 ${PROVIDER_LABEL[profile.provider]} 模型`,
+      sourceUrl: targetUrl,
+      message:
+        kind === 'embedding'
+          ? `已拉取 ${models.length} 个向量模型`
+          : `已拉取 ${models.length} 个 ${PROVIDER_LABEL[profile.provider]} 模型`,
     };
   } catch (err) {
     if (err instanceof AiClientError && err.isAbort) {

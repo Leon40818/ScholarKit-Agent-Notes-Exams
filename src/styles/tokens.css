@@ -291,7 +291,7 @@ select:not([multiple]) {
 }
 
 .sk-safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: calc(var(--sk-pb, 0px) + env(safe-area-inset-bottom, 0px));
 }
 
 @media (min-width: 768px) {

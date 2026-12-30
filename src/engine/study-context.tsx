@@ -9,6 +9,10 @@ import type {
 } from '@schema/index';
 import { parseSvgDimensions } from '@/components/study/DiagramViewport';
 import {
+  buildConceptCardFrontHtml,
+  mergeSeededConceptCardPreservingProgress,
+} from '@/lib/concept-cues';
+import {
   BUILT_IN_FILTER_PRESETS,
   DEFAULT_CONCEPT_FILTER,
   cloneConceptFilter,
@@ -603,7 +607,7 @@ function buildSeedFsrsCards(course: CompiledCourse): StoredFsrsCard[] {
       moduleId: c.moduleId,
       moduleIds: [c.moduleId],
       title: `${c.titleEn} · ${c.titleZh}`,
-      frontHtml: `<p><strong>请回忆核心定义、必要条件与机制：</strong></p><p class="text-lg font-semibold">${c.titleEn}</p><p class="text-sm text-muted-foreground">${c.titleZh}${c.reason ? ` — ${c.reason}` : ''}</p>`,
+      frontHtml: buildConceptCardFrontHtml(c),
       backHtml: `${c.enHtml}<hr class="my-3 border-border" />${c.zhHtml}`,
       dueAt: initCard.due.getTime(),
       reps: 0,
@@ -778,7 +782,7 @@ interface StudyContextValue {
         | 'userMnemonic'
         | 'leechFlagged'
         | 'priorityBoost'
-        | 'boostReason'
+        | 'boostReasons'
         | 'learningDueAt'
       >
     >,
@@ -1505,8 +1509,14 @@ function StudyProviderInner({
       }
       for (const course of courses) {
         for (const seeded of buildSeedFsrsCards(course)) {
-          if (!existingCardMap.has(seeded.id)) {
+          const existingCard = existingCardMap.get(seeded.id);
+          if (!existingCard) {
             existingCardMap.set(seeded.id, seeded);
+          } else if (seeded.cardType === 'concept') {
+            existingCardMap.set(
+              seeded.id,
+              mergeSeededConceptCardPreservingProgress(existingCard, seeded),
+            );
           }
         }
       }
@@ -1746,8 +1756,14 @@ function StudyProviderInner({
     }
     for (const course of courses) {
       for (const seeded of buildSeedFsrsCards(course)) {
-        if (!existingCardMap.has(seeded.id)) {
+        const existingCard = existingCardMap.get(seeded.id);
+        if (!existingCard) {
           existingCardMap.set(seeded.id, seeded);
+        } else if (seeded.cardType === 'concept') {
+          existingCardMap.set(
+            seeded.id,
+            mergeSeededConceptCardPreservingProgress(existingCard, seeded),
+          );
         }
       }
     }
@@ -2887,14 +2903,14 @@ function StudyProviderInner({
         ...(shouldAutoCool
           ? {
               priorityBoost: 0 as const,
-              boostReason: undefined,
+              boostReasons: undefined,
               boostUpdatedAt: nowIso,
             }
           : {}),
         updatedAt: nowIso,
       };
       if (shouldAutoCool) {
-        delete updated.boostReason;
+        delete updated.boostReasons;
       }
 
       // Optional Anki-style sibling bury for same-concept cloze cards
@@ -3084,7 +3100,7 @@ function StudyProviderInner({
           | 'userMnemonic'
           | 'leechFlagged'
           | 'priorityBoost'
-          | 'boostReason'
+          | 'boostReasons'
           | 'learningDueAt'
         >
       >,
@@ -3242,13 +3258,20 @@ function StudyProviderInner({
         const touchedCards: StoredFsrsCard[] = [];
         const nextCards = allFsrsCardsRef.current.map((card) => {
           if (card.courseId !== courseId || card.conceptId !== conceptId) return card;
-          const nextBoost = Math.max(card.priorityBoost ?? 0, boostLevel) as 0 | 1 | 2 | 3;
+          const prevBoost = card.priorityBoost ?? 0;
+          const nextBoost = Math.max(prevBoost, boostLevel) as 0 | 1 | 2 | 3;
+          const mergedReasons = Array.from(
+            new Set([reasonClean, ...(card.boostReasons ?? [])].filter(Boolean)),
+          ).slice(0, 5);
+          // Cooldown protection: only reset consecutivePassCount when boost tier rises or a fresh wrong_item arrives
+          const shouldResetCooldown =
+            nextBoost > prevBoost || options.source === 'wrong_item';
           const updatedCard: StoredFsrsCard = {
             ...card,
             priorityBoost: nextBoost,
-            boostReason: reasonClean,
+            boostReasons: mergedReasons,
             boostUpdatedAt: nowIso,
-            consecutivePassCount: 0,
+            consecutivePassCount: shouldResetCooldown ? 0 : (card.consecutivePassCount ?? 0),
             updatedAt: nowIso,
           };
           touchedCards.push(updatedCard);
@@ -3293,14 +3316,19 @@ function StudyProviderInner({
       const touchedCards: StoredFsrsCard[] = [];
       const nextCards = allFsrsCardsRef.current.map((card) => {
         if (card.courseId !== courseId || card.conceptId !== conceptId) return card;
-        if (!(card.priorityBoost && card.priorityBoost > 0) && !card.boostReason) return card;
+        if (
+          !(card.priorityBoost && card.priorityBoost > 0) &&
+          !(card.boostReasons && card.boostReasons.length > 0)
+        ) {
+          return card;
+        }
         const updatedCard: StoredFsrsCard = {
           ...card,
           priorityBoost: 0,
           boostUpdatedAt: nowIso,
           updatedAt: nowIso,
         };
-        delete updatedCard.boostReason;
+        delete updatedCard.boostReasons;
         touchedCards.push(updatedCard);
         return updatedCard;
       });
@@ -3526,7 +3554,7 @@ function StudyProviderInner({
         lapses: 0,
         cardJson: serializeCard(card),
         priorityBoost: 2,
-        boostReason: 'custom_personal',
+        boostReasons: ['个人新建闪卡'],
         boostUpdatedAt: nowIso,
         updatedAt: nowIso,
       };

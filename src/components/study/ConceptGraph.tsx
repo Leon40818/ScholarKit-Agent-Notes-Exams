@@ -1,22 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUpRight,
   Bookmark,
-  BookOpen,
   ChevronDown,
   ChevronUp,
   Crosshair,
-  Eye,
   Filter,
   Flag,
-  Focus,
   Map as MapIcon,
-  Maximize2,
-  Minimize2,
-  Minus,
-  Move,
   Network,
-  Plus,
   Search,
   X,
 } from 'lucide-react';
@@ -26,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
 import { SemanticBubbleGraph } from '@/components/study/SemanticBubbleGraph';
+import { GraphLockedNodeBar, GraphViewportShell } from '@/components/study/GraphViewportShell';
 import { computeSubsetLayers } from '@/lib/concept-topology';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
@@ -119,6 +111,7 @@ export function ConceptGraph() {
     isConceptCollected,
     drawerOpen,
     openConceptDrawer,
+    openAiTutor,
     navigate,
   } = useStudy();
   const {
@@ -148,6 +141,7 @@ export function ConceptGraph() {
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [lockedId, setLockedId] = useState<string | null>(null);
+  const [bubbleFocusTarget, setBubbleFocusTarget] = useState<{ id: string; seq: number } | null>(null);
   const [graphViewMode, setGraphViewMode] = useState<'dag' | 'cluster'>(() => {
     try {
       const saved = window.localStorage.getItem('scholarkit:graph-view-mode:v1');
@@ -593,6 +587,33 @@ export function ConceptGraph() {
 
   const lockedNode = lockedId ? nodes.find((n) => n.id === lockedId) ?? null : null;
 
+  const handleAskAiExplainDagNode = () => {
+    if (!lockedNode) return;
+    const pinIds = Array.from(
+      new Set([lockedNode.id, ...Array.from(upstreamSet).slice(0, 3), ...Array.from(downstreamSet).slice(0, 3)]),
+    );
+    const names = pinIds
+      .map((cid) => {
+        const rec = activeCourse.concepts[cid];
+        return rec
+          ? pickText({ en: rec.concept.titleEn, zh: rec.concept.titleZh }, rec.concept.titleZh)
+          : cid;
+      })
+      .join(' / ');
+    openAiTutor({
+      conceptId: lockedNode.id,
+      conceptIds: pinIds,
+      sourceLabel: locale === 'en' ? `Path: ${lockedNode.titleEn}` : `先修脉络：${lockedNode.titleZh}`,
+      promptPreset:
+        locale === 'en'
+          ? `Explain "${lockedNode.titleEn}" in context of its prerequisite and downstream concepts (${names}): why does it depend on the upstream ideas, and what does it unlock next?`
+          : `请以「${lockedNode.titleZh}」为中心，串讲它与上下游先修/延伸知识点（${names}）的逻辑脉络：它依赖了前置知识的哪条核心结论？又为后续考点铺垫了什么？`,
+      promptModeId: 'exam_trap',
+      autoSubmit: false,
+      startNewThread: true,
+    });
+  };
+
   // Viewport rect in world coordinates (for minimap)
   const vpWorldX = -transform.tx / transform.scale;
   const vpWorldY = -transform.ty / transform.scale;
@@ -615,21 +636,21 @@ export function ConceptGraph() {
           <div className="flex items-center gap-2 text-primary text-xs font-medium">
             <Network className="h-4 w-4" strokeWidth={1.75} />
             {locale === 'en'
-              ? `${t('nav.graph')} · Interactive Prerequisite DAG (${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'} · ${edges.length} ${edges.length === 1 ? 'edge' : 'edges'})`
-              : `知识先修依赖图谱 · Interactive Prerequisite DAG (${nodes.length} 节点 · ${edges.length} 依赖边)`}
+              ? `${t('nav.graph')} · Learning Path & Concept Network (${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'} · ${edges.length} ${edges.length === 1 ? 'edge' : 'edges'})`
+              : `知识脉络与关联图谱（${nodes.length} 知识点 · ${edges.length} 关联）`}
           </div>
           <h1 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight">
             {pickText(activeCourse.meta.title)}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {locale === 'en'
-              ? 'Drag empty canvas to pan, scroll to zoom (Shift + scroll to pan horizontally); click a node to lock its dependency chain, double-click to open the concept card.'
-              : '拖拽空白处平移，滚轮缩放（Shift+滚轮横向滚动）；单击节点锁定上下游依赖链，双击打开右侧知识卡。'}
+              ? 'Drag empty canvas to pan, scroll to zoom; click a node to lock its connections and ask AI, double-click to preview the concept card.'
+              : '拖拽空白处平移，滚轮缩放；单击节点锁定关联链并可向 AI 关联提问，双击打开知识卡。'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {/* Dual-View Switcher: Prerequisite DAG <-> VOSviewer Semantic Bubble Cluster */}
+          {/* Dual-View Switcher: Prerequisite Path <-> Semantic Bubble Network */}
           <div
             role="tablist"
             aria-label={locale === 'en' ? 'Knowledge graph view mode' : '知识图谱视图模式'}
@@ -649,7 +670,7 @@ export function ConceptGraph() {
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {locale === 'en' ? 'Prerequisite DAG' : '依赖链图 (DAG)'}
+              {locale === 'en' ? 'Learning Path' : '学习先后路径'}
             </button>
             <button
               type="button"
@@ -664,37 +685,24 @@ export function ConceptGraph() {
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {locale === 'en' ? 'Semantic Bubble Network' : '语义气泡网络 (Cluster)'}
+              {locale === 'en' ? 'Semantic Bubble Network' : '语义关联气泡网'}
             </button>
           </div>
 
-          {graphViewMode === 'dag' && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {MASTERY_LEVELS.map((lv) => (
-                <Badge key={lv.status} variant={lv.badgeVariant}>
-                  {locale === 'en'
-                    ? `${lv.level}/5 · ${getMasteryShortLabel(lv.status, 'en')}`
-                    : `${lv.level}分 · ${lv.label}`}
-                </Badge>
-              ))}
-              <Badge variant="neutral">{getMasteryShortLabel('unassessed', locale)}</Badge>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {MASTERY_LEVELS.map((lv) => (
+              <Badge key={lv.status} variant={lv.badgeVariant}>
+                {locale === 'en'
+                  ? `${lv.level}/5 · ${getMasteryShortLabel(lv.status, 'en')}`
+                  : `${lv.level}分 · ${lv.label}`}
+              </Badge>
+            ))}
+            <Badge variant="neutral">{getMasteryShortLabel('unassessed', locale)}</Badge>
+          </div>
         </div>
       </div>
 
-      {graphViewMode === 'cluster' ? (
-        <SemanticBubbleGraph
-          filteredConceptIds={
-            isConceptFilterActive || moduleFilter !== 'all'
-              ? new Set(nodes.map((n) => n.id))
-              : null
-          }
-        />
-      ) : (
-      <>
-
-      {/* Faceted Toolbar: Search + Chapter Filter + Mastery Status Filter */}
+      {/* Unified Faceted Toolbar shared by BOTH DAG & Bubble Graph (Single Search + Chapter + Multi-Facet Filter) */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 sm:px-3.5">
         {/* Left: Node Search & Module Scope */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -705,6 +713,7 @@ export function ConceptGraph() {
             />
             <input
               type="text"
+              data-testid="graph-unified-search-input"
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -713,7 +722,15 @@ export function ConceptGraph() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  handleJumpSearchMatch();
+                  if (graphViewMode === 'cluster') {
+                    if (searchMatches.length > 0) {
+                      const target = searchMatches[searchCursor % searchMatches.length];
+                      setBubbleFocusTarget({ id: target.id, seq: Date.now() });
+                      setSearchCursor((c) => c + 1);
+                    }
+                  } else {
+                    handleJumpSearchMatch();
+                  }
                 }
               }}
               placeholder={
@@ -741,7 +758,17 @@ export function ConceptGraph() {
               size="xs"
               variant={searchMatches.length > 0 ? 'soft' : 'outline'}
               disabled={searchMatches.length === 0}
-              onClick={handleJumpSearchMatch}
+              onClick={() => {
+                if (graphViewMode === 'cluster') {
+                  if (searchMatches.length > 0) {
+                    const target = searchMatches[searchCursor % searchMatches.length];
+                    setBubbleFocusTarget({ id: target.id, seq: Date.now() });
+                    setSearchCursor((c) => c + 1);
+                  }
+                } else {
+                  handleJumpSearchMatch();
+                }
+              }}
               className="h-9 sm:h-8 shrink-0 tabular-nums"
             >
               <Crosshair className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -873,7 +900,11 @@ export function ConceptGraph() {
                 <button
                   type="button"
                   data-testid="graph-filter-reset"
-                  onClick={resetConceptFilter}
+                  onClick={() => {
+                    resetConceptFilter();
+                    setSearchQuery('');
+                    setModuleFilter('all');
+                  }}
                   title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
                   aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
                   className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
@@ -886,12 +917,45 @@ export function ConceptGraph() {
         </div>
       </div>
 
-      {/* Shared Dual-State Lightroom Filter Bar */}
+      {/* Shared Dual-State Filter Bar */}
       <ConceptFilterBar
         scope="course"
         conceptIds={graphConceptIds}
         className="mt-0"
       />
+
+      {graphViewMode === 'cluster' ? (
+        <SemanticBubbleGraph
+          filteredConceptIds={
+            isConceptFilterActive || moduleFilter !== 'all'
+              ? new Set(nodes.filter((n) => !isConceptFilterActive || matchesConceptFilter(n.id)).map((n) => n.id))
+              : null
+          }
+          searchQuery={searchQuery}
+          focusTarget={bubbleFocusTarget}
+        />
+      ) : (
+      <GraphViewportShell
+        testId="dag-graph-viewport-shell"
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+        onExitFullscreen={() => setIsFullscreen(false)}
+        scale={transform.scale}
+        onZoomIn={() => zoomAt(1.2)}
+        onZoomOut={() => zoomAt(1 / 1.2)}
+        onReset100={() => {
+          const el = canvasRef.current;
+          if (!el) return;
+          const scale = 1;
+          const ty = Math.min(24, (el.clientHeight - worldH * scale) / 2);
+          setTransform({ tx: 24, ty, scale });
+        }}
+        onFitView={fitToView}
+        wheelMode={wheelMode}
+        onToggleWheelMode={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
+        showMinimap={showMinimap}
+        onShowMinimap={() => setShowMinimap(true)}
+      >
 
       {/* Interactive Infinite-Style Pan/Zoom Canvas */}
       <div
@@ -1283,197 +1347,44 @@ export function ConceptGraph() {
           </div>
         )}
 
-        {/* Bottom-Center Floating Locked-Node Inspector Bar */}
+        {/* Bottom-Center Unified 4-Action Floating Locked-Node Inspector Bar (includes Ask AI) */}
         {lockedNode && (
-          <div
-            data-graph-hud="true"
-            className="absolute bottom-14 sm:bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] sm:max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3 py-2 sm:px-3.5 shadow-xl backdrop-blur-md text-xs"
-          >
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="font-semibold text-foreground">
-                {pickText(
-                  { en: lockedNode.titleEn, zh: lockedNode.titleZh },
-                  lockedNode.titleEn,
-                )}
-              </span>
-              <Badge
-                variant={MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].badgeVariant}
-                className="shrink-0 tabular-nums"
-              >
-                {getMasteryCompactBadge(getConceptStatus(lockedNode.id), locale)}
-              </Badge>
-              <span className="text-[11px] text-muted-foreground tabular-nums">
-                {locale === 'en'
-                  ? `${upstreamSet.size} ${upstreamSet.size === 1 ? 'prerequisite' : 'prerequisites'} · ${downstreamSet.size} ${downstreamSet.size === 1 ? 'dependent' : 'dependents'}`
-                  : `上游先修 ${upstreamSet.size} · 下游延伸 ${downstreamSet.size}`}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Button size="xs" variant="outline" onClick={() => openConceptDrawer(lockedNode.id)}>
-                <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {locale === 'en' ? 'Preview card' : '预览知识卡'}
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  navigate({
-                    view: 'module',
-                    moduleId: lockedNode.moduleId,
-                    anchor: `concept-${lockedNode.id}`,
-                  })
-                }
-              >
-                {locale === 'en' ? 'Go to module' : '前往本章'}
-                <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </Button>
-              <Button
-                size="xs"
-                variant={isolateNeighborhood ? 'secondary' : 'outline'}
-                className={cn(isolateNeighborhood && 'border-foreground/50 font-semibold')}
-                onClick={() => setIsolateNeighborhood((v) => !v)}
-              >
-                <Focus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {isolateNeighborhood
-                  ? locale === 'en'
-                    ? 'Show full graph'
-                    : '恢复全图'
-                  : locale === 'en'
-                    ? 'Neighborhood only'
-                    : '仅看上下游'}
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-7 w-7"
-                onClick={() => {
-                  setLockedId(null);
-                  setIsolateNeighborhood(false);
-                }}
-                aria-label={locale === 'en' ? 'Clear selection' : '取消锁定'}
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Bottom-Right Floating Zoom & View Controls HUD */}
-        <div
-          data-graph-hud="true"
-          className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-surface/94 p-1 shadow-lg backdrop-blur-sm"
-        >
-          {!showMinimap && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="hidden sm:inline-flex h-7 w-7"
-              onClick={() => setShowMinimap(true)}
-              title={locale === 'en' ? 'Show minimap' : '展开缩略图'}
-              aria-label={locale === 'en' ? 'Show minimap' : '展开缩略图'}
-            >
-              <MapIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant="ghost"
-            className="hidden md:inline-flex h-7 px-2 text-[11px]"
-            onClick={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
-            title={
-              locale === 'en'
-                ? 'Switch mouse wheel mode (Zoom vs Pan)'
-                : '切换鼠标滚轮行为（滚轮缩放 vs 滚轮平移）'
-            }
-          >
-            <Move className="h-3 w-3" strokeWidth={1.75} />
-            {wheelMode === 'zoom'
-              ? locale === 'en'
-                ? 'Wheel: Zoom'
-                : '滚轮缩放'
-              : locale === 'en'
-                ? 'Wheel: Pan'
-                : '滚轮平移'}
-          </Button>
-          <div className="h-4 w-px bg-border mx-0.5 hidden md:block" />
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-7 w-7"
-            onClick={() => zoomAt(1 / 1.2)}
-            title={locale === 'en' ? 'Zoom out (-)' : '缩小 (-)'}
-            aria-label={locale === 'en' ? 'Zoom out graph' : '缩小图谱'}
-          >
-            <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </Button>
-          <button
-            type="button"
-            onClick={() => {
-              const el = canvasRef.current;
-              if (!el) return;
-              const scale = 1;
-              const ty = Math.min(24, (el.clientHeight - worldH * scale) / 2);
-              setTransform({ tx: 24, ty, scale });
-            }}
-            title={locale === 'en' ? 'Reset to 100% scale' : '重置为 100% 清晰比例'}
-            aria-label={locale === 'en' ? 'Reset zoom to 100%' : '重置缩放为 100%'}
-            className="min-w-[46px] rounded px-1.5 py-1 font-mono text-[11px] font-medium text-foreground hover:bg-surface-subtle cursor-pointer tabular-nums"
-          >
-            {Math.round(transform.scale * 100)}%
-          </button>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-7 w-7"
-            onClick={() => zoomAt(1.2)}
-            title={locale === 'en' ? 'Zoom in (+)' : '放大 (+)'}
-            aria-label={locale === 'en' ? 'Zoom in graph' : '放大图谱'}
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            className="h-7 px-2 text-[11px]"
-            onClick={fitToView}
-            title={locale === 'en' ? 'Fit entire graph to view' : '缩放至整图全览'}
-          >
-            <Eye className="h-3 w-3" strokeWidth={1.75} />
-            {locale === 'en' ? 'Fit' : '全览'}
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-7 w-7"
-            onClick={() => setIsFullscreen((v) => !v)}
-            title={
-              isFullscreen
-                ? locale === 'en'
-                  ? 'Exit fullscreen (Esc)'
-                  : '退出全屏 (Esc)'
-                : locale === 'en'
-                  ? 'Fullscreen graph'
-                  : '全屏浏览图谱'
-            }
-            aria-label={
-              isFullscreen
-                ? locale === 'en'
-                  ? 'Exit fullscreen graph'
-                  : '退出全屏图谱'
-                : locale === 'en'
-                  ? 'Toggle fullscreen graph'
-                  : '切换全屏图谱'
-            }
-          >
-            {isFullscreen ? (
-              <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-            ) : (
-              <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <GraphLockedNodeBar
+            testId="dag-locked-action-bar"
+            title={pickText(
+              { en: lockedNode.titleEn, zh: lockedNode.titleZh },
+              lockedNode.titleEn,
             )}
-          </Button>
-        </div>
+            badgeText={getMasteryCompactBadge(getConceptStatus(lockedNode.id), locale)}
+            badgeVariant={MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].badgeVariant}
+            metaText={
+              locale === 'en'
+                ? `${upstreamSet.size} prereq · ${downstreamSet.size} next`
+                : `上游先修 ${upstreamSet.size} · 下游延伸 ${downstreamSet.size}`
+            }
+            onOpenCard={() => openConceptDrawer(lockedNode.id)}
+            onJumpModule={() =>
+              navigate({
+                view: 'module',
+                moduleId: lockedNode.moduleId,
+                anchor: `concept-${lockedNode.id}`,
+              })
+            }
+            isolateActive={isolateNeighborhood}
+            onToggleIsolate={() => setIsolateNeighborhood((v) => !v)}
+            isolateLabelZh="仅看上下游"
+            isolateLabelEn="Neighborhood only"
+            onAskAi={handleAskAiExplainDagNode}
+            askAiLabelZh="AI 关联提问"
+            askAiLabelEn="Ask AI"
+            onClear={() => {
+              setLockedId(null);
+              setIsolateNeighborhood(false);
+            }}
+          />
+        )}
       </div>
-      </>
+      </GraphViewportShell>
       )}
     </div>
   );

@@ -15,13 +15,20 @@ import {
 } from 'lucide-react';
 import type { CompiledExam, CompiledQuestion } from '@schema/index';
 import type { ExamAttemptRecord, ExamDraftRecord, QuestionResponse } from '@/engine/db';
+import { AI_CONFIG_CHANGE_EVENT, loadAiConfig } from '@/engine/ai-config';
 import { useStudy } from '@/engine/study-context';
+import {
+  deriveContestedOptionPair,
+  normalizeQuestionTelemetry,
+  type QuestionTelemetry,
+  type TelemetryInputModality,
+} from '@/lib/exam-telemetry';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
 import { QuestionCard } from './QuestionCard';
-import { ExamReport } from './ExamReport';
+import { ExamDiagnosticWorkspace } from './ExamDiagnosticWorkspace';
 import { evaluateQuestion, hasQuestionAnswer } from './grading';
 import { useI18n } from '@/lib/i18n';
 import {
@@ -44,6 +51,8 @@ export function ExamWorkbench({
 }) {
   const {
     navigate,
+    wrongItems,
+    toggleWrongResolved,
     recordQuestionOutcome,
     saveExamAttempt,
     getExamDraft,
@@ -169,24 +178,183 @@ export function ExamWorkbench({
     })(),
   );
 
+  // Release B1: High-SNR 4-signal local behavioral telemetry (pure Ref, zero re-render, zero pointermove)
+  type MutableTelemetryState = {
+    activeMs: number;
+    idleMs: number;
+    visitCount: number;
+    timeToFirstActionSec?: number;
+    eliminationHistory: string[];
+    zoneDwellMs: Record<string, number>;
+    optionHoverAlternations: number;
+    modalities: Set<'mouse' | 'touch' | 'keyboard'>;
+    lastOptZone?: string;
+    lastOptEnterAt?: number;
+  };
+  const telemetryEnabledRef = useRef<boolean>(loadAiConfig().examTelemetryEnabled !== false);
+  useEffect(() => {
+    const syncTelemetryFlag = () => {
+      telemetryEnabledRef.current = loadAiConfig().examTelemetryEnabled !== false;
+    };
+    window.addEventListener(AI_CONFIG_CHANGE_EVENT, syncTelemetryFlag);
+    return () => window.removeEventListener(AI_CONFIG_CHANGE_EVENT, syncTelemetryFlag);
+  }, []);
+
+  const telemetryMapRef = useRef<Record<string, MutableTelemetryState>>(
+    (() => {
+      const init: Record<string, MutableTelemetryState> = {};
+      for (const [qid, r] of Object.entries(initialDraft?.responses ?? {})) {
+        const tel = r.telemetry;
+        if (!tel) continue;
+        const modalities = new Set<'mouse' | 'touch' | 'keyboard'>();
+        if (tel.inputModality === 'mouse' || tel.inputModality === 'touch' || tel.inputModality === 'keyboard') {
+          modalities.add(tel.inputModality);
+        } else if (tel.inputModality === 'mixed') {
+          modalities.add('mouse');
+          modalities.add('keyboard');
+        }
+        init[qid] = {
+          activeMs: (tel.activeTimeSec ?? 0) * 1000,
+          idleMs: (tel.idleTimeSec ?? 0) * 1000,
+          visitCount: Math.max(1, tel.visitCount ?? 1),
+          timeToFirstActionSec: tel.timeToFirstActionSec,
+          eliminationHistory: [...(tel.eliminationSequence ?? [])],
+          zoneDwellMs: { ...(tel.zoneDwellMs ?? {}) },
+          optionHoverAlternations: tel.optionHoverAlternations ?? 0,
+          modalities,
+        };
+      }
+      const firstQ = questions[
+        initialQuestionId
+          ? Math.max(0, questions.findIndex((q) => q.id === initialQuestionId))
+          : initialDraft
+            ? Math.min(Math.max(0, initialDraft.currentIndex), Math.max(0, questions.length - 1))
+            : 0
+      ];
+      if (firstQ && !init[firstQ.id]) {
+        init[firstQ.id] = {
+          activeMs: 0,
+          idleMs: 0,
+          visitCount: 1,
+          eliminationHistory: [],
+          zoneDwellMs: {},
+          optionHoverAlternations: 0,
+          modalities: new Set(),
+        };
+      }
+      return init;
+    })(),
+  );
+
+  const getOrCreateTelemetry = useCallback((qid: string): MutableTelemetryState => {
+    let st = telemetryMapRef.current[qid];
+    if (!st) {
+      st = {
+        activeMs: 0,
+        idleMs: 0,
+        visitCount: 1,
+        eliminationHistory: [],
+        zoneDwellMs: {},
+        optionHoverAlternations: 0,
+        modalities: new Set(),
+      };
+      telemetryMapRef.current[qid] = st;
+    }
+    return st;
+  }, []);
+
+  const lastActivityAtRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const activeZoneSessionRef = useRef<{ qid: string; zone: string; startedAt: number } | null>(null);
+
+  const flushActiveZoneDwell = useCallback(
+    (recordDwell = true, keepSession = false) => {
+      const cur = activeZoneSessionRef.current;
+      if (!cur) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!keepSession) {
+        activeZoneSessionRef.current = null;
+      }
+      if (!recordDwell || !telemetryEnabledRef.current) return;
+      const deltaMs = Math.max(0, Math.min(60_000, now - cur.startedAt));
+      if (deltaMs >= 80) {
+        const st = getOrCreateTelemetry(cur.qid);
+        st.zoneDwellMs[cur.zone] = (st.zoneDwellMs[cur.zone] ?? 0) + deltaMs;
+        if (keepSession) {
+          cur.startedAt = now;
+        }
+      }
+    },
+    [getOrCreateTelemetry],
+  );
+
+  const buildQuestionTelemetry = useCallback(
+    (qid: string, question?: CompiledQuestion, resp?: QuestionResponse): QuestionTelemetry | undefined => {
+      if (!telemetryEnabledRef.current) return resp?.telemetry;
+      const st = telemetryMapRef.current[qid];
+      if (!st) return resp?.telemetry;
+      const activeTimeSec = Math.round(st.activeMs / 1000);
+      const idleTimeSec = Math.round(st.idleMs / 1000);
+      const mods = st.modalities;
+      let inputModality: TelemetryInputModality | undefined;
+      if (mods.size > 1) inputModality = 'mixed';
+      else if (mods.size === 1) inputModality = Array.from(mods)[0];
+
+      const elimSet = new Set<string>(st.eliminationHistory);
+      for (const k of resp?.eliminatedKeys ?? []) elimSet.add(k);
+      const elimSeq = Array.from(elimSet).slice(0, 6);
+      const answerKeys = question?.answer ?? [];
+      const eliminatedCorrectKey =
+        answerKeys.length > 0 && elimSeq.some((k) => answerKeys.includes(k)) ? true : undefined;
+
+      const contestedPair = deriveContestedOptionPair(st.zoneDwellMs, st.optionHoverAlternations);
+      return normalizeQuestionTelemetry({
+        activeTimeSec,
+        idleTimeSec: idleTimeSec > 0 ? idleTimeSec : undefined,
+        visitCount: st.visitCount,
+        timeToFirstActionSec: st.timeToFirstActionSec,
+        eliminatedCount: elimSet.size > 0 ? elimSet.size : undefined,
+        eliminatedCorrectKey,
+        eliminationSequence: elimSeq.length > 0 ? elimSeq : undefined,
+        inputModality,
+        zoneDwellMs: Object.keys(st.zoneDwellMs).length > 0 ? st.zoneDwellMs : undefined,
+        optionHoverAlternations: st.optionHoverAlternations > 0 ? st.optionHoverAlternations : undefined,
+        contestedPair,
+      });
+    },
+    [],
+  );
+
   const mergeResponsesWithTimeSpent = useCallback(
-    (source: Record<string, QuestionResponse>): Record<string, QuestionResponse> => {
+    (source: Record<string, QuestionResponse>, finalize = false): Record<string, QuestionResponse> => {
+      // Keep active hover session alive during periodic draft snapshots; end it only when finalizing/submitting.
+      flushActiveZoneDwell(true, !finalize);
       const merged: Record<string, QuestionResponse> = {};
       for (const [qid, resp] of Object.entries(source)) {
         const tracked = questionTimeSpentRef.current[qid];
-        merged[qid] =
-          tracked !== undefined && tracked > (resp.timeSpentSec ?? 0)
-            ? { ...resp, timeSpentSec: tracked }
-            : resp;
+        const qObj = questions.find((item) => item.id === qid);
+        const telemetry = buildQuestionTelemetry(qid, qObj, resp);
+        merged[qid] = {
+          ...resp,
+          ...(tracked !== undefined && tracked > (resp.timeSpentSec ?? 0)
+            ? { timeSpentSec: tracked }
+            : {}),
+          ...(telemetry ? { telemetry } : {}),
+        };
       }
       for (const [qid, sec] of Object.entries(questionTimeSpentRef.current)) {
         if (!merged[qid] && sec > 0) {
-          merged[qid] = { questionId: qid, timeSpentSec: sec };
+          const qObj = questions.find((item) => item.id === qid);
+          const telemetry = buildQuestionTelemetry(qid, qObj);
+          merged[qid] = {
+            questionId: qid,
+            timeSpentSec: sec,
+            ...(telemetry ? { telemetry } : {}),
+          };
         }
       }
       return merged;
     },
-    [],
+    [flushActiveZoneDwell, buildQuestionTelemetry, questions],
   );
 
   const hasMeaningfulProgress = useCallback(
@@ -274,6 +442,11 @@ export function ExamWorkbench({
     submittingRef.current = false;
     finishedAtRef.current = undefined;
     questionTimeSpentRef.current = {};
+    telemetryMapRef.current = {};
+    activeZoneSessionRef.current = null;
+    if (questions[0]) {
+      getOrCreateTelemetry(questions[0].id).visitCount = 1;
+    }
     await clearExamDraftState(draftExamId);
     setResponses({});
     setCurrentIndex(0);
@@ -311,6 +484,80 @@ export function ExamWorkbench({
     ? (responses[currentQuestion.id] ?? { questionId: currentQuestion.id })
     : { questionId: '' };
 
+  // Explicit-navigation handler (StrictMode-safe visitCount increment)
+  const navigateToQuestion = useCallback(
+    (nextIndex: number) => {
+      const clamped = Math.max(0, Math.min(questions.length - 1, nextIndex));
+      if (clamped === latestRef.current.currentIndex) return;
+      flushActiveZoneDwell(true);
+      const nextQ = questions[clamped];
+      if (nextQ && telemetryEnabledRef.current) {
+        const st = getOrCreateTelemetry(nextQ.id);
+        st.visitCount += 1;
+      }
+      setCurrentIndex(clamped);
+    },
+    [questions, flushActiveZoneDwell, getOrCreateTelemetry],
+  );
+
+  const handleTelemetryZoneChange = useCallback(
+    (zone: string | null, pointerType?: string) => {
+      if (!telemetryEnabledRef.current || latestRef.current.finished || !currentQuestionId) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      lastActivityAtRef.current = now;
+      const isFocused = document.visibilityState === 'visible' && document.hasFocus();
+      const prevSession = activeZoneSessionRef.current;
+      flushActiveZoneDwell(isFocused);
+      if (zone && pointerType === 'mouse') {
+        const st = getOrCreateTelemetry(currentQuestionId);
+        st.modalities.add('mouse');
+        if (zone.startsWith('opt:')) {
+          const prevOpt = st.lastOptZone;
+          const prevEnter = st.lastOptEnterAt ?? 0;
+          if (prevOpt && prevOpt !== zone && now - prevEnter >= 120) {
+            st.optionHoverAlternations += 1;
+          }
+          st.lastOptZone = zone;
+          st.lastOptEnterAt = now;
+        }
+        if (isFocused) {
+          activeZoneSessionRef.current = { qid: currentQuestionId, zone, startedAt: now };
+        }
+      } else if (prevSession) {
+        activeZoneSessionRef.current = null;
+      }
+    },
+    [currentQuestionId, flushActiveZoneDwell, getOrCreateTelemetry],
+  );
+
+  const handleTelemetryModality = useCallback(
+    (modality: 'mouse' | 'touch' | 'keyboard') => {
+      if (!telemetryEnabledRef.current || latestRef.current.finished || !currentQuestionId) return;
+      lastActivityAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      getOrCreateTelemetry(currentQuestionId).modalities.add(modality);
+    },
+    [currentQuestionId, getOrCreateTelemetry],
+  );
+
+  // Passive activity heartbeat (zero pointermove — only discrete user interactions)
+  useEffect(() => {
+    if (finished || showReport) return;
+    const markActivity = () => {
+      lastActivityAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    };
+    const onBlur = () => flushActiveZoneDwell(true);
+    window.addEventListener('pointerdown', markActivity, { passive: true });
+    window.addEventListener('keydown', markActivity, { passive: true });
+    window.addEventListener('wheel', markActivity, { passive: true });
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('pointerdown', markActivity);
+      window.removeEventListener('keydown', markActivity);
+      window.removeEventListener('wheel', markActivity);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [finished, showReport, flushActiveZoneDwell]);
+
   // Auto-clear split media inspector when switching questions, viewing report, or exiting ExamWorkbench
   const prevQuestionIdRef = useRef(currentQuestionId);
   useEffect(() => {
@@ -332,16 +579,33 @@ export function ExamWorkbench({
     };
   }, [closeMediaInspector]);
 
-  // Timer tick (tracks exam elapsedSec + ref-based per-question timeSpentSec without 1Hz draft thrashing)
+  // Timer tick (tracks exam elapsedSec + ref-based per-question timeSpentSec + L1 Active/Idle telemetry)
   useEffect(() => {
     if (finished || showReport || !currentQuestionId) return;
     const activeQid = currentQuestionId;
+    let lastTick = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const timer = window.setInterval(() => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const rawDelta = Math.max(0, now - lastTick);
+      lastTick = now;
+
       setElapsedSec((s) => s + 1);
       questionTimeSpentRef.current[activeQid] = (questionTimeSpentRef.current[activeQid] ?? 0) + 1;
+
+      if (telemetryEnabledRef.current) {
+        const st = getOrCreateTelemetry(activeQid);
+        const isFocused = document.visibilityState === 'visible' && document.hasFocus();
+        const isRecentlyActive = now - lastActivityAtRef.current <= 45_000;
+        if (isFocused && isRecentlyActive && rawDelta <= 5_000) {
+          st.activeMs += Math.min(rawDelta, 2_000);
+        } else {
+          st.idleMs += Math.min(rawDelta, 60_000);
+          flushActiveZoneDwell(false);
+        }
+      }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [finished, showReport, currentQuestionId]);
+  }, [finished, showReport, currentQuestionId, getOrCreateTelemetry, flushActiveZoneDwell]);
 
   const timeLimitSec = exam.timeLimitMinutes * 60;
   const remainingSec = Math.max(0, timeLimitSec - elapsedSec);
@@ -383,6 +647,34 @@ export function ExamWorkbench({
         }
       }
 
+      // Release B1: L2 Reading Latency (timeToFirstActionSec) & L3 Elimination Sequence Audit
+      if (telemetryEnabledRef.current && !latestRef.current.finished) {
+        lastActivityAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const st = getOrCreateTelemetry(currentQuestionId);
+        const isSubstantiveAction =
+          patch.selectedKeys !== undefined ||
+          patch.eliminatedKeys !== undefined ||
+          patch.fillText !== undefined ||
+          patch.draftText !== undefined ||
+          patch.blankValues !== undefined ||
+          patch.partDrafts !== undefined ||
+          patch.partFillValues !== undefined ||
+          patch.partBlankValues !== undefined ||
+          patch.checkedRubricIds !== undefined ||
+          patch.partCheckedRubricIds !== undefined;
+        if (isSubstantiveAction && st.timeToFirstActionSec === undefined) {
+          st.timeToFirstActionSec = Math.round(st.activeMs / 1000);
+        }
+        if (patch.eliminatedKeys) {
+          const prevElim = new Set(cur.eliminatedKeys ?? []);
+          for (const key of patch.eliminatedKeys) {
+            if (!prevElim.has(key) && !st.eliminationHistory.includes(key)) {
+              st.eliminationHistory.push(key);
+            }
+          }
+        }
+      }
+
       const updatedResp: QuestionResponse = {
         ...cur,
         ...patch,
@@ -394,9 +686,29 @@ export function ExamWorkbench({
       const nextMap = { ...prevMap, [currentQuestionId]: updatedResp };
       setResponses(nextMap);
 
-      // BUG-10 FIX: When self-grading subjective rubrics AFTER exam submission,
-      // persist updated scores & checkedRubricIds back to the saved ExamAttemptRecord so refresh never wipes them.
+      // Persist updated subjective rubric scores back to ExamAttemptRecord & sync wrongItems
       if (latestRef.current.finished) {
+        const currentQ = questions.find((item) => item.id === currentQuestionId);
+        const rubricTouched =
+          patch.earnedMarks !== undefined ||
+          patch.isCorrect !== undefined ||
+          patch.checkedRubricIds !== undefined ||
+          patch.partCheckedRubricIds !== undefined ||
+          patch.partEarnedMarks !== undefined;
+        if (currentQ && rubricTouched) {
+          const sourceExamId = currentQ.examId || exam.id;
+          const isWrong = updatedResp.isCorrect === false;
+          const isLowConf = updatedResp.confidence === 'guess';
+          if (isWrong || isLowConf) {
+            void recordQuestionOutcome(sourceExamId, currentQ, isWrong, isLowConf);
+          } else if (updatedResp.isCorrect === true) {
+            const wrongId = `${exam.courseId}:${sourceExamId}:${currentQ.id}`;
+            const existingWrong = wrongItems.find((w) => w.id === wrongId && !w.resolved);
+            if (existingWrong) {
+              void toggleWrongResolved(wrongId, true);
+            }
+          }
+        }
         const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
         const earnedMarks = questions.reduce(
           (s, q) => s + (nextMap[q.id]?.earnedMarks ?? 0),
@@ -406,6 +718,10 @@ export function ExamWorkbench({
           id: latestRef.current.attemptId,
           examId: exam.id,
           courseId: exam.courseId,
+          title: displayTitle,
+          isCustomDrill: Boolean(customQuestions),
+          passingPercent: exam.passingPercent,
+          questionRefs: questions.map((q) => ({ examId: q.examId || exam.id, questionId: q.id })),
           mode: latestRef.current.mode,
           startedAt: latestRef.current.startedAt,
           finishedAt: finishedAtRef.current ?? new Date().toISOString(),
@@ -417,16 +733,32 @@ export function ExamWorkbench({
         void saveExamAttempt(record);
       }
     },
-    [currentQuestionId, questions, exam.id, exam.courseId, mergeResponsesWithTimeSpent, saveExamAttempt],
+    [
+      currentQuestionId,
+      questions,
+      exam.id,
+      exam.courseId,
+      exam.passingPercent,
+      displayTitle,
+      customQuestions,
+      mergeResponsesWithTimeSpent,
+      saveExamAttempt,
+      recordQuestionOutcome,
+      wrongItems,
+      toggleWrongResolved,
+    ],
   );
 
   const handleCheckPractice = useCallback(() => {
     if (!currentQuestion) return;
+    flushActiveZoneDwell(true);
+    const telemetry = buildQuestionTelemetry(currentQuestion.id, currentQuestion, currentResp);
     const withTime: QuestionResponse = {
       ...currentResp,
       ...(questionTimeSpentRef.current[currentQuestion.id]
         ? { timeSpentSec: questionTimeSpentRef.current[currentQuestion.id] }
         : {}),
+      ...(telemetry ? { telemetry } : {}),
     };
     const evaluated = evaluateQuestion(currentQuestion, withTime);
     setResponses((prev) => ({
@@ -436,16 +768,23 @@ export function ExamWorkbench({
     const isWrong = evaluated.isCorrect === false;
     const isLowConf = evaluated.confidence === 'guess';
     if (isWrong || isLowConf) {
-      void recordQuestionOutcome(exam.id, currentQuestion, isWrong, isLowConf);
+      void recordQuestionOutcome(currentQuestion.examId || exam.id, currentQuestion, isWrong, isLowConf);
     }
-  }, [currentQuestion, currentResp, exam.id, recordQuestionOutcome]);
+  }, [
+    currentQuestion,
+    currentResp,
+    exam.id,
+    recordQuestionOutcome,
+    flushActiveZoneDwell,
+    buildQuestionTelemetry,
+  ]);
 
   const finalizeExam = useCallback(async () => {
     // BUG-10 FIX: Guard against duplicate submissions (e.g. clicking submit button twice or post-finish)
     if (submittingRef.current || latestRef.current.finished || questions.length === 0) return;
     submittingRef.current = true;
     try {
-      const mergedResponses = mergeResponsesWithTimeSpent(latestRef.current.responses);
+      const mergedResponses = mergeResponsesWithTimeSpent(latestRef.current.responses, true);
       const nextResponses: Record<string, QuestionResponse> = {};
       let earnedMarks = 0;
       const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
@@ -457,7 +796,7 @@ export function ExamWorkbench({
         const isWrong = evaluated.isCorrect === false;
         const isLowConf = evaluated.confidence === 'guess';
         if (isWrong || isLowConf) {
-          await recordQuestionOutcome(exam.id, q, isWrong, isLowConf);
+          await recordQuestionOutcome(q.examId || exam.id, q, isWrong, isLowConf);
         }
       }
 
@@ -472,6 +811,10 @@ export function ExamWorkbench({
         id: attemptId,
         examId: exam.id,
         courseId: exam.courseId,
+        title: displayTitle,
+        isCustomDrill: Boolean(customQuestions),
+        passingPercent: exam.passingPercent,
+        questionRefs: questions.map((q) => ({ examId: q.examId || exam.id, questionId: q.id })),
         mode,
         startedAt,
         finishedAt: finishedAtIso,
@@ -499,6 +842,9 @@ export function ExamWorkbench({
     exam.id,
     draftExamId,
     exam.courseId,
+    exam.passingPercent,
+    displayTitle,
+    customQuestions,
     attemptId,
     mode,
     startedAt,
@@ -552,13 +898,13 @@ export function ExamWorkbench({
         (noMods && e.key === 'ArrowRight')
       ) {
         e.preventDefault();
-        setCurrentIndex((i) => Math.min(questions.length - 1, i + 1));
+        navigateToQuestion(latestRef.current.currentIndex + 1);
       } else if (
         matchesShortcutEvent(e, shortcutBindings['exam-prev']) ||
         (noMods && e.key === 'ArrowLeft')
       ) {
         e.preventDefault();
-        setCurrentIndex((i) => Math.max(0, i - 1));
+        navigateToQuestion(latestRef.current.currentIndex - 1);
       } else if (matchesShortcutEvent(e, shortcutBindings['exam-flag'])) {
         e.preventDefault();
         updateCurrentResponse({ flagged: !currentResp.flagged });
@@ -588,6 +934,7 @@ export function ExamWorkbench({
           finished || (mode === 'practice' && Boolean(currentResp.submitted));
         if (targetOpt && !isLocked) {
           e.preventDefault();
+          handleTelemetryModality('keyboard');
           const curSel = currentResp.selectedKeys ?? [];
           if (currentQuestion.type === 'multi_choice') {
             const next = curSel.includes(targetOpt.key)
@@ -613,6 +960,8 @@ export function ExamWorkbench({
     currentResp,
     mode,
     finished,
+    navigateToQuestion,
+    handleTelemetryModality,
     updateCurrentResponse,
     handleCheckPractice,
   ]);
@@ -853,9 +1202,10 @@ export function ExamWorkbench({
         </div>
       </header>
 
-      {/* Main Stage or Post-Exam Report */}
+      {/* Main Stage or Post-Exam Diagnostic Workspace */}
       {showReport ? (
-        <ExamReport
+        <ExamDiagnosticWorkspace
+          examId={exam.id}
           currentAttemptId={attemptId}
           title={displayTitle}
           questions={questions}
@@ -863,6 +1213,11 @@ export function ExamWorkbench({
           elapsedSec={elapsedSec}
           passingPercent={exam.passingPercent}
           onReviewAll={() => setShowReport(false)}
+          onJumpToQuestion={(qid) => {
+            const idx = questions.findIndex((q) => q.id === qid);
+            if (idx >= 0) setCurrentIndex(idx);
+            setShowReport(false);
+          }}
           onRetryWrong={(wrongQs) => {
             navigate({
               view: 'exam',
@@ -949,6 +1304,8 @@ export function ExamWorkbench({
                 response={currentResp}
                 onUpdateResponse={updateCurrentResponse}
                 onCheckPractice={handleCheckPractice}
+                onTelemetryZoneChange={handleTelemetryZoneChange}
+                onTelemetryModality={handleTelemetryModality}
               />
 
               {/* Bottom Prev / Next Bar */}
@@ -957,7 +1314,7 @@ export function ExamWorkbench({
                   variant="outline"
                   size="sm"
                   disabled={currentIndex === 0}
-                  onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+                  onClick={() => navigateToQuestion(currentIndex - 1)}
                 >
                   <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
                   {locale === 'en'
@@ -980,7 +1337,7 @@ export function ExamWorkbench({
                         setConfirmSubmitOpen(true);
                       }
                     } else {
-                      setCurrentIndex((i) => Math.min(questions.length - 1, i + 1));
+                      navigateToQuestion(currentIndex + 1);
                     }
                   }}
                 >
@@ -1078,7 +1435,7 @@ export function ExamWorkbench({
                     <button
                       key={q.id}
                       type="button"
-                      onClick={() => setCurrentIndex(idx)}
+                      onClick={() => navigateToQuestion(idx)}
                       aria-label={locale === 'en' ? `Question ${idx + 1}` : `第 ${idx + 1} 题`}
                       className={cn(
                         'relative flex h-9 items-center justify-center rounded-lg border font-mono text-xs tabular-nums transition-all cursor-pointer',

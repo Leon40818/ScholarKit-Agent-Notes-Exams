@@ -1628,7 +1628,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <main
               className={cn(
                 'min-w-0 flex-1 px-4 sm:px-8 sk-safe-bottom',
-                isAppShellSplit ? 'py-6' : 'py-7',
+                isAppShellSplit
+                  ? 'pt-6 [--sk-pb:1.5rem]'
+                  : 'pt-7 [--sk-pb:1.75rem]',
               )}
             >
               {/* Slim Non-Intrusive Local File Mount Reconnect Banner */}

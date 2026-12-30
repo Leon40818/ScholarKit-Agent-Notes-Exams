@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Database,
@@ -15,6 +15,7 @@ import {
   DEFAULT_CORS_PROXY_URL,
   DEFAULT_PLANTUML_ENDPOINT,
   getActiveAiProfile,
+  loadAiConfig,
   resolveEmbeddingKeyPortal,
   resolveImageKeyPortal,
   resolveWebSearchKeyPortal,
@@ -23,11 +24,18 @@ import {
   type AiImageAspectRatio,
   type AiImageGenConfig,
   type AiImageProtocol,
+  type AiModelEntry,
+  type AiProfile,
   type AiWebSearchConfig,
+  type AiWebSearchMediaPolicy,
   type AiWebSearchProvider,
   type AiWebSearchRoutingMode,
+  type SecretSlotIntent,
+  type SecretSlotSummary,
 } from '@/engine/ai-config';
+import { fetchProviderModels } from '@/engine/ai-client';
 import {
+  checkChatProfileSupportsEmbeddingReuse,
   clearVectorCache,
   getVectorCacheStats,
   requestEmbeddings,
@@ -46,18 +54,37 @@ import { supportsImageGenReuseFromChat } from '@/engine/ai-capabilities';
 import { testWebSearchConnection } from '@/engine/ai-search';
 import { useStudy } from '@/engine/study-context';
 import { Button } from '@/components/ui/button';
+import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 const KROKI_PLANTUML_ENDPOINT = 'https://kroki.io/plantuml/svg';
 
+export interface MediaTabSecretProps {
+  embeddingSummary: SecretSlotSummary;
+  imageGenSummary: SecretSlotSummary;
+  webSearchSummary: SecretSlotSummary;
+  embeddingIntent: SecretSlotIntent;
+  imageGenIntent: SecretSlotIntent;
+  webSearchIntent: SecretSlotIntent;
+  onEmbeddingIntentChange: (next: SecretSlotIntent) => void;
+  onImageGenIntentChange: (next: SecretSlotIntent) => void;
+  onWebSearchIntentChange: (next: SecretSlotIntent) => void;
+  onRequestUnlock?: () => void;
+  /** Builds a transient runtime config (using live closure + unsaved intents) strictly for Test/Fetch calls. */
+  resolveTransientRuntimeConfig?: () => AiConfigState;
+}
+
 export function AiMediaEmbeddingSettingsTab({
   draft,
   setDraft,
+  secrets,
 }: {
   draft: AiConfigState;
   setDraft: React.Dispatch<React.SetStateAction<AiConfigState>>;
+  secrets: MediaTabSecretProps;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -65,6 +92,10 @@ export function AiMediaEmbeddingSettingsTab({
   const activeChatProfile = getActiveAiProfile(draft);
   const suggestedEmb = suggestEmbeddingModelForProfile(activeChatProfile);
   const suggestedImg = suggestImageConfigForProfile(activeChatProfile);
+  const reuseEmbCheck = useMemo(
+    () => checkChatProfileSupportsEmbeddingReuse(activeChatProfile),
+    [activeChatProfile],
+  );
 
   const emb: AiEmbeddingConfig = draft.embedding ?? {
     enabled: false,
@@ -92,8 +123,8 @@ export function AiMediaEmbeddingSettingsTab({
     provider: 'tavily',
     apiKey: '',
     searxngBaseUrl: '',
-    includeImages: true,
-    includeVideos: true,
+    includeImages: 'auto',
+    includeVideos: 'auto',
     maxWebResults: 6,
     maxMediaResults: 6,
   };
@@ -115,6 +146,8 @@ export function AiMediaEmbeddingSettingsTab({
     maxAttachments: number;
   } | null>(null);
   const [testingEmb, setTestingEmb] = useState(false);
+  const [fetchingEmbModels, setFetchingEmbModels] = useState(false);
+  const [fetchedEmbModels, setFetchedEmbModels] = useState<AiModelEntry[]>([]);
   const [indexingVec, setIndexingVec] = useState(false);
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
   const [embFeedback, setEmbFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -151,11 +184,102 @@ export function AiMediaEmbeddingSettingsTab({
     }));
   };
 
+  const updatePlantUml = (patch: Partial<typeof plantuml>) => {
+    setDraft((prev) => ({
+      ...prev,
+      plantuml: { ...(prev.plantuml ?? plantuml), ...patch },
+    }));
+  };
+
+  const buildRuntimeConfigForProbe = (): AiConfigState => {
+    if (secrets.resolveTransientRuntimeConfig) {
+      return secrets.resolveTransientRuntimeConfig();
+    }
+    return loadAiConfig();
+  };
+
+  const handleFetchEmbeddingModels = async () => {
+    if (emb.mode === 'reuse_chat' && !reuseEmbCheck.supported) {
+      setEmbFeedback({
+        ok: false,
+        msg: isEn
+          ? reuseEmbCheck.reasonEn ?? 'Active chat provider does not support embeddings.'
+          : reuseEmbCheck.reasonZh ?? '当前聊天服务商暂不支持向量接口。',
+      });
+      return;
+    }
+
+    const runtimeCfg = buildRuntimeConfigForProbe();
+    const runtimeChat = getActiveAiProfile(runtimeCfg);
+    const probeProfile: AiProfile =
+      emb.mode === 'reuse_chat'
+        ? {
+            ...runtimeChat,
+            provider: suggestedEmb.provider,
+            baseUrl: suggestedEmb.baseUrl,
+          }
+        : {
+            ...runtimeChat,
+            id: 'embedding-probe',
+            name: 'Embedding API',
+            provider: emb.provider,
+            baseUrl: emb.baseUrl,
+            apiKey: runtimeCfg.embedding?.apiKey ?? '',
+            apiKeys: runtimeCfg.embedding?.apiKey
+              ? [{ id: 'emb-key', key: runtimeCfg.embedding.apiKey, label: 'Embed', enabled: true }]
+              : [],
+            model: emb.model || 'BAAI/bge-m3',
+          };
+
+    setFetchingEmbModels(true);
+    setEmbFeedback(null);
+    try {
+      const res = await fetchProviderModels({
+        profile: probeProfile,
+        kind: 'embedding',
+        useCorsProxy: draft.useCorsProxy,
+        corsProxyUrl: draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+      });
+      if (!res.ok) {
+        setEmbFeedback({
+          ok: false,
+          msg: isEn
+            ? `Could not fetch embedding models (${res.message}). You can still type the model ID manually.`
+            : `自动拉取向量模型失败（${res.message}），仍可直接在下方手动填写模型 ID。`,
+        });
+        return;
+      }
+      setFetchedEmbModels(res.models);
+      if (res.models.length > 0 && !emb.model.trim()) {
+        updateEmb({ model: res.models[0].id });
+      }
+      setEmbFeedback({
+        ok: true,
+        msg:
+          res.models.length > 0
+            ? isEn
+              ? `Fetched ${res.models.length} embedding models`
+              : `已自动拉取 ${res.models.length} 个可用向量模型，点击即可选用`
+            : isEn
+              ? 'Connected, but no embedding models were advertised. Please enter the model ID manually.'
+              : '接口已连通，但未返回带向量标识的模型，请手动输入模型 ID。',
+      });
+    } catch (err) {
+      setEmbFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setFetchingEmbModels(false);
+    }
+  };
+
   const handleTestWebSearch = async () => {
     setTestingSearch(true);
     setSearchFeedback(null);
     try {
-      const res = await testWebSearchConnection({ ...draft, webSearch });
+      const runtimeCfg = buildRuntimeConfigForProbe();
+      const res = await testWebSearchConnection(runtimeCfg);
       setSearchFeedback({ ok: res.ok, msg: res.message });
     } catch (err) {
       setSearchFeedback({
@@ -167,24 +291,18 @@ export function AiMediaEmbeddingSettingsTab({
     }
   };
 
-  const updatePlantUml = (patch: Partial<typeof plantuml>) => {
-    setDraft((prev) => ({
-      ...prev,
-      plantuml: { ...(prev.plantuml ?? plantuml), ...patch },
-    }));
-  };
-
   const handleTestEmbedding = async () => {
+    const runtimeCfg = buildRuntimeConfigForProbe();
     const resolved = resolveEffectiveEmbeddingConfig({
-      ...draft,
-      embedding: { ...emb, enabled: true },
+      ...runtimeCfg,
+      embedding: { ...(runtimeCfg.embedding ?? emb), enabled: true },
     });
     if (!resolved) {
       setEmbFeedback({
         ok: false,
         msg: isEn
           ? 'Please configure a valid Embedding Base URL, API key (or local Ollama), and model.'
-          : '请先填写有效的 Embedding Base URL、密钥（或本地 Ollama）与模型 ID。',
+          : '请先填写有效的向量接口地址、密钥（或本地 Ollama）与模型 ID。',
       });
       return;
     }
@@ -213,16 +331,17 @@ export function AiMediaEmbeddingSettingsTab({
   };
 
   const handleBuildCourseVectors = async () => {
+    const runtimeCfg = buildRuntimeConfigForProbe();
     const resolved = resolveEffectiveEmbeddingConfig({
-      ...draft,
-      embedding: { ...emb, enabled: true },
+      ...runtimeCfg,
+      embedding: { ...(runtimeCfg.embedding ?? emb), enabled: true },
     });
     if (!resolved) {
       setEmbFeedback({
         ok: false,
         msg: isEn
           ? 'Configure Embedding API before indexing course chunks.'
-          : '请先配置可用的 Embedding API 再构建本课向量索引。',
+          : '请先配置可用的向量接口再同步本课语义索引。',
       });
       return;
     }
@@ -264,7 +383,7 @@ export function AiMediaEmbeddingSettingsTab({
 
   return (
     <div data-testid="ai-settings-media-embedding-tab" className="space-y-4">
-      {/* Section 1: Tier 2 Semantic Embedding RAG (3A + 3B Unified) */}
+      {/* Section 1: Semantic Vector Search Enhancement */}
       <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
@@ -272,8 +391,8 @@ export function AiMediaEmbeddingSettingsTab({
               <Database className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
               <span className="truncate">
                 {isEn
-                  ? 'Tier-2 Semantic Vector RAG (Optional Enhancement)'
-                  : 'Tier 2 语义向量 RAG（可选增强，默认 Tier 0 离线混合已启用）'}
+                  ? 'Deep Semantic Search (Optional Vector Enhancement)'
+                  : '深度语义搜索（可选向量增强，默认离线检索已开启）'}
               </span>
             </div>
             <LinearSwitch
@@ -281,19 +400,18 @@ export function AiMediaEmbeddingSettingsTab({
               data-testid="ai-setting-embedding-enabled"
               checked={emb.enabled}
               onCheckedChange={(checked) => updateEmb({ enabled: checked })}
-              aria-label={isEn ? 'Enable Tier-2 semantic embedding RAG' : '开启 Tier 2 语义向量检索'}
+              aria-label={isEn ? 'Enable semantic vector search' : '开启深度语义向量搜索'}
             />
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             {isEn
-              ? 'Reuse your active chat provider with 1 click (e.g. SiliconFlow BAAI/bge-m3) or mix with an independent Embedding API. Vectors stay isolated in local browser cache and NEVER enter .scholarkit.json.'
-              : '支持一键复用当前聊天厂商（如硅基流动 BAAI/bge-m3、OpenAI、Ollama），也支持完全独立的 Embedding API 混搭。向量仅存于独立本地缓存，绝不写入 .scholarkit.json。'}
+              ? 'Reuse your active chat provider or connect a dedicated embedding API so AI finds conceptually similar notes even with different wording.'
+              : '开启后可按语义理解查找跨章节相关笔记。向量缓存仅保存在本机浏览器，不写入进度导出文件。'}
           </p>
         </div>
 
         {emb.enabled && (
           <div className="space-y-3 border-t border-border/75 pt-3">
-            {/* 1-Click Reuse vs Independent Custom */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-foreground">
                 {isEn ? 'Credential Source' : '向量接口来源'}
@@ -302,7 +420,7 @@ export function AiMediaEmbeddingSettingsTab({
                 {(
                   [
                     ['reuse_chat', isEn ? 'Reuse Active Chat Provider' : '一键复用当前聊天 API'],
-                    ['custom', isEn ? 'Independent Custom API' : '独立自定义 Embedding API'],
+                    ['custom', isEn ? 'Independent Custom API' : '独立向量接口'],
                   ] as const
                 ).map(([mode, label]) => (
                   <button
@@ -310,6 +428,7 @@ export function AiMediaEmbeddingSettingsTab({
                     type="button"
                     data-testid={`ai-embedding-mode-${mode}`}
                     onClick={() => {
+                      setFetchedEmbModels([]);
                       if (mode === 'reuse_chat') {
                         updateEmb({
                           mode: 'reuse_chat',
@@ -339,12 +458,37 @@ export function AiMediaEmbeddingSettingsTab({
                 <div className="text-[11px] text-muted-foreground">
                   {isEn
                     ? `Reusing "${activeChatProfile.name}" (${suggestedEmb.baseUrl})`
-                    : `将自动复用「${activeChatProfile.name}」的密钥与端点（${suggestedEmb.baseUrl}）`}
+                    : `将自动复用「${activeChatProfile.name}」的密钥与地址（${suggestedEmb.baseUrl}）`}
                 </div>
-                <div className="space-y-1">
+                {!reuseEmbCheck.supported && (
+                  <div
+                    data-testid="ai-embedding-reuse-unsupported-warning"
+                    className="rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11px] text-foreground"
+                  >
+                    {isEn ? reuseEmbCheck.reasonEn : reuseEmbCheck.reasonZh}
+                  </div>
+                )}
+                <div className="space-y-1.5">
                   <FormFieldHeader
-                    label={isEn ? 'Embedding Model ID' : '向量模型 ID（已自动预填推荐模型）'}
+                    label={isEn ? 'Embedding Model ID' : '向量模型 ID'}
                     htmlFor="ai-emb-reuse-model"
+                    action={
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        data-testid="ai-embedding-fetch-models-btn"
+                        disabled={fetchingEmbModels || !reuseEmbCheck.supported}
+                        onClick={() => void handleFetchEmbeddingModels()}
+                      >
+                        {fetchingEmbModels ? (
+                          <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                        )}
+                        {isEn ? 'Fetch Models' : '拉取向量模型'}
+                      </Button>
+                    }
                   />
                   <input
                     id="ai-emb-reuse-model"
@@ -363,11 +507,12 @@ export function AiMediaEmbeddingSettingsTab({
                   <select
                     id="ai-emb-proto"
                     value={emb.provider}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setFetchedEmbModels([]);
                       updateEmb({
                         provider: e.target.value === 'gemini' ? 'gemini' : 'openai-compatible',
-                      })
-                    }
+                      });
+                    }}
                     className={inputCls}
                   >
                     <option value="openai-compatible">OpenAI / SiliconFlow / Ollama (/embeddings)</option>
@@ -375,7 +520,27 @@ export function AiMediaEmbeddingSettingsTab({
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <FormFieldHeader label={isEn ? 'Embedding Model' : '向量模型 ID'} htmlFor="ai-emb-model" />
+                  <FormFieldHeader
+                    label={isEn ? 'Embedding Model' : '向量模型 ID'}
+                    htmlFor="ai-emb-model"
+                    action={
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        data-testid="ai-embedding-fetch-models-btn"
+                        disabled={fetchingEmbModels}
+                        onClick={() => void handleFetchEmbeddingModels()}
+                      >
+                        {fetchingEmbModels ? (
+                          <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                        )}
+                        {isEn ? 'Fetch Models' : '拉取模型'}
+                      </Button>
+                    }
+                  />
                   <input
                     id="ai-emb-model"
                     type="text"
@@ -386,7 +551,7 @@ export function AiMediaEmbeddingSettingsTab({
                   />
                 </div>
                 <div className="space-y-1 sm:col-span-2">
-                  <FormFieldHeader label="Base URL" htmlFor="ai-emb-url" />
+                  <FormFieldHeader label={isEn ? 'Server Address' : '接口地址 (Base URL)'} htmlFor="ai-emb-url" />
                   <input
                     id="ai-emb-url"
                     type="text"
@@ -396,13 +561,12 @@ export function AiMediaEmbeddingSettingsTab({
                     className={cn(inputCls, 'font-mono')}
                   />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1 sm:col-span-2">
                   {(() => {
                     const embPortal = resolveEmbeddingKeyPortal(emb);
                     return (
                       <FormFieldHeader
-                        label={isEn ? 'Embedding API Key' : '独立 API Key（本地 Ollama 可留空）'}
-                        htmlFor="ai-emb-key"
+                        label={isEn ? 'Embedding API Key' : '独立向量 API Key（本地 Ollama 可留空）'}
                         action={
                           <a
                             href={embPortal.url}
@@ -418,13 +582,14 @@ export function AiMediaEmbeddingSettingsTab({
                       />
                     );
                   })()}
-                  <input
-                    id="ai-emb-key"
-                    type="password"
-                    value={emb.apiKey}
-                    onChange={(e) => updateEmb({ apiKey: e.target.value })}
+                  <WriteOnlySecretInput
+                    testId="ai-setting-embedding-apikey"
+                    summary={secrets.embeddingSummary}
+                    intent={secrets.embeddingIntent}
+                    onIntentChange={secrets.onEmbeddingIntentChange}
+                    onRequestUnlock={secrets.onRequestUnlock}
+                    compact
                     placeholder="sk-..."
-                    className={cn(inputCls, 'font-mono')}
                   />
                 </div>
                 <div className="space-y-1">
@@ -446,6 +611,39 @@ export function AiMediaEmbeddingSettingsTab({
                     placeholder="1024"
                     className={cn(inputCls, 'font-mono')}
                   />
+                </div>
+              </div>
+            )}
+
+            {fetchedEmbModels.length > 0 && (
+              <div
+                data-testid="ai-embedding-fetched-models"
+                className="rounded-lg border border-border/80 bg-surface-subtle/40 p-2 space-y-1.5"
+              >
+                <div className="text-[10.5px] font-medium text-muted-foreground">
+                  {isEn
+                    ? `Available embedding models (${fetchedEmbModels.length}):`
+                    : `已拉取的可用向量模型（${fetchedEmbModels.length} 个，点击选用）：`}
+                </div>
+                <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto sk-scroll-pane">
+                  {fetchedEmbModels.map((m) => {
+                    const active = emb.model.trim() === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => updateEmb({ model: m.id })}
+                        className={cn(
+                          'rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
+                          active
+                            ? 'border-primary bg-primary-soft/65 font-semibold text-foreground'
+                            : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {m.id}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -535,30 +733,26 @@ export function AiMediaEmbeddingSettingsTab({
         )}
       </section>
 
-      {/* Section 2: Independent Image Generation API (Two-Stage Chat -> Image) */}
+      {/* Section 2: AI Image Generation (Minimal-Disclosure / Law of Demeter) */}
       <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
             <div className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-snug text-foreground">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-              <span className="truncate">
-                {isEn
-                  ? 'Independent Image Generation API (/draw & Visual Analogies)'
-                  : '独立绘图 API（两阶段文本编排 → 高清插图回显）'}
-              </span>
+              <span className="truncate">{isEn ? 'AI Image Generation' : 'AI 生图'}</span>
             </div>
             <LinearSwitch
               size="sm"
               data-testid="ai-setting-imagegen-enabled"
               checked={img.enabled}
               onCheckedChange={(checked) => updateImg({ enabled: checked })}
-              aria-label={isEn ? 'Enable independent image generation API' : '启用独立绘图 API'}
+              aria-label={isEn ? 'Enable AI Image Generation' : '开启 AI 生图'}
             />
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             {isEn
-              ? 'Adapts SiliconFlow FLUX (image_size), OpenAI gpt-image-1/dall-e-3 (size), and Gemini Image (responseModalities). Generated WebP blobs stay in isolated local cache (LRU <= 50).'
-              : '原生适配硅基流动 FLUX（image_size）、OpenAI（size）与 Gemini Image（responseModalities）。图片自动转存本地 WebP 缓存（LRU ≤ 50 张），绝不撑大导出 JSON。'}
+              ? 'When enabled, AI can call an image model to generate concept illustrations and visual aids for you.'
+              : '开启后，AI 可调用生图模型为您生成概念插画与配图。'}
           </p>
         </div>
 
@@ -566,13 +760,13 @@ export function AiMediaEmbeddingSettingsTab({
           <div className="space-y-3 border-t border-border/75 pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-foreground">
-                {isEn ? 'Credential Source' : '绘图密钥来源'}
+                {isEn ? 'Credential Source' : '生图密钥来源'}
               </span>
               <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
                 {(
                   [
                     ['reuse_chat', isEn ? 'Reuse Active Chat Key' : '复用当前聊天密钥'],
-                    ['custom', isEn ? 'Independent Image API' : '独立绘图 API 配置'],
+                    ['custom', isEn ? 'Independent Image API' : '独立生图接口'],
                   ] as const
                 ).map(([mode, label]) => (
                   <button
@@ -610,25 +804,25 @@ export function AiMediaEmbeddingSettingsTab({
                   className="sm:col-span-2 rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11px] text-foreground"
                 >
                   {isEn
-                    ? `Active chat provider "${activeChatProfile.name}" is text-only and does not expose an image generation endpoint. Switch to "Independent Image API" (e.g. SiliconFlow FLUX / OpenAI Images / Gemini Image).`
-                    : `当前聊天厂商「${activeChatProfile.name}」为纯文本接口，不支持复用绘图端点；请切换为「独立绘图 API 配置」（如硅基流动 FLUX / OpenAI Images / Gemini Image）。`}
+                    ? `Active chat provider "${activeChatProfile.name}" is text-only. Switch to "Independent Image API" (e.g. SiliconFlow FLUX / OpenAI Images / Gemini Image).`
+                    : `当前聊天服务商「${activeChatProfile.name}」为纯文本接口，不支持生图；请切换为「独立生图接口」。`}
                 </div>
               )}
               <div className="space-y-1">
-                <FormFieldHeader label={isEn ? 'Image Protocol' : '绘图接口协议'} htmlFor="ai-img-proto" />
+                <FormFieldHeader label={isEn ? 'Image Protocol' : '接口协议'} htmlFor="ai-img-proto" />
                 <select
                   id="ai-img-proto"
                   value={img.protocol}
                   onChange={(e) => updateImg({ protocol: e.target.value as AiImageProtocol })}
                   className={inputCls}
                 >
-                  <option value="siliconflow-images">SiliconFlow Images (image_size · FLUX/Kolors)</option>
-                  <option value="openai-images">OpenAI Images (size · gpt-image-1 / dall-e-3)</option>
-                  <option value="gemini-image">Google Gemini Image (responseModalities)</option>
+                  <option value="siliconflow-images">SiliconFlow Images (FLUX / Kolors)</option>
+                  <option value="openai-images">OpenAI Images (gpt-image-1 / dall-e-3)</option>
+                  <option value="gemini-image">Google Gemini Image</option>
                 </select>
               </div>
               <div className="space-y-1">
-                <FormFieldHeader label={isEn ? 'Image Model ID' : '绘图模型 ID'} htmlFor="ai-img-model" />
+                <FormFieldHeader label={isEn ? 'Image Model ID' : '生图模型 ID'} htmlFor="ai-img-model" />
                 <input
                   id="ai-img-model"
                   type="text"
@@ -642,7 +836,7 @@ export function AiMediaEmbeddingSettingsTab({
               {img.mode === 'custom' && (
                 <>
                   <div className="space-y-1 sm:col-span-2">
-                    <FormFieldHeader label="Base URL" htmlFor="ai-img-url" />
+                    <FormFieldHeader label={isEn ? 'Server Address' : '接口地址 (Base URL)'} htmlFor="ai-img-url" />
                     <input
                       id="ai-img-url"
                       type="text"
@@ -657,8 +851,7 @@ export function AiMediaEmbeddingSettingsTab({
                       const imgPortal = resolveImageKeyPortal(img);
                       return (
                         <FormFieldHeader
-                          label={isEn ? 'Image API Key' : '独立绘图 API Key'}
-                          htmlFor="ai-img-key"
+                          label={isEn ? 'Image API Key' : '独立生图 API Key'}
                           action={
                             <a
                               href={imgPortal.url}
@@ -674,13 +867,14 @@ export function AiMediaEmbeddingSettingsTab({
                         />
                       );
                     })()}
-                    <input
-                      id="ai-img-key"
-                      type="password"
-                      value={img.apiKey}
-                      onChange={(e) => updateImg({ apiKey: e.target.value })}
+                    <WriteOnlySecretInput
+                      testId="ai-setting-imagegen-apikey"
+                      summary={secrets.imageGenSummary}
+                      intent={secrets.imageGenIntent}
+                      onIntentChange={secrets.onImageGenIntentChange}
+                      onRequestUnlock={secrets.onRequestUnlock}
+                      compact
                       placeholder="sk-..."
-                      className={cn(inputCls, 'font-mono')}
                     />
                   </div>
                 </>
@@ -701,11 +895,6 @@ export function AiMediaEmbeddingSettingsTab({
                   <option value="4:3">4:3 (Slide / Diagram)</option>
                   <option value="3:4">3:4 (Portrait)</option>
                 </select>
-                <p className="text-[10.5px] leading-relaxed text-muted-foreground">
-                  {isEn
-                    ? 'When enabled, explicit /draw runs immediately; implicit natural-language visuals use a 2.2s cancellable grace window. You can also mute auto-images per thread from the chat header.'
-                    : '全局开启并配置就绪后，/draw 或明确要求生图立即启动，自然语言隐式配图会提供 2.2 秒可取消倒计时；单个会话也可在对话顶栏随时静音。'}
-                </p>
               </div>
             </div>
 
@@ -742,16 +931,14 @@ export function AiMediaEmbeddingSettingsTab({
         )}
       </section>
 
-      {/* Section 2.5: Web Search & Rich Media Retrieval (Tier A Native + Tier B Independent) */}
+      {/* Section 3: On-Demand Web Search (Auto-collapses when disabled) */}
       <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
             <div className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-snug text-foreground">
               <Globe className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
               <span className="truncate">
-                {isEn
-                  ? 'Web Search & Rich Media Retrieval (/search)'
-                  : '联网搜索与富媒体检索（/search · Tier A 原生 + Tier B 独立引擎）'}
+                {isEn ? 'Web Search (/search)' : '联网搜索（/search）'}
               </span>
             </div>
             <LinearSwitch
@@ -759,272 +946,310 @@ export function AiMediaEmbeddingSettingsTab({
               data-testid="ai-setting-websearch-enabled"
               checked={webSearch.enabled}
               onCheckedChange={(checked) => updateWebSearch({ enabled: checked })}
-              aria-label={isEn ? 'Enable web search by default' : '默认开启联网搜索'}
+              aria-label={isEn ? 'Enable web search' : '开启联网搜索'}
             />
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             {isEn
-              ? 'Default off per turn (use /search or composer toggle for one-shot search). API keys stay strictly in Web Storage and never enter exported JSON.'
-              : '默认关闭（可随时用 /search 或输入框「+」菜单单轮开启）。搜索密钥仅存浏览器 Web Storage，绝不进导出 JSON。'}
+              ? 'Default off. Image & video endpoints are called strictly on demand so normal text queries spend only 1 search credit.'
+              : '默认关闭（随时可用 /search 单轮触发）。纯文字提问仅发 1 次网页请求，绝不额外扣图片/视频额度。'}
           </p>
         </div>
 
-        <div className="space-y-3 border-t border-border/75 pt-3">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div className="space-y-1">
-              <FormFieldHeader
-                label={isEn ? 'Search Routing Mode' : '搜索路由策略'}
-                htmlFor="ai-ws-routing"
-              />
-              <select
-                id="ai-ws-routing"
-                data-testid="ai-setting-websearch-routing"
-                value={webSearch.routingMode}
-                onChange={(e) =>
-                  updateWebSearch({ routingMode: e.target.value as AiWebSearchRoutingMode })
-                }
-                className={inputCls}
-              >
-                <option value="auto">
-                  {isEn ? 'Auto (Tier B provider -> Tier A native)' : '自动仲裁（独立引擎优先 → 模型原生兜底）'}
-                </option>
-                <option value="provider_only">
-                  {isEn ? 'Independent Provider Only (Tier B)' : '仅使用独立搜索引擎（全模型享富媒体画廊）'}
-                </option>
-                <option value="native_only">
-                  {isEn ? 'Provider Native Only (Tier A)' : '仅使用模型官方原生联网（Gemini / OpenAI / Anthropic）'}
-                </option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <FormFieldHeader
-                label={isEn ? 'Independent Search Provider' : '独立搜索引擎'}
-                htmlFor="ai-ws-provider"
-              />
-              <select
-                id="ai-ws-provider"
-                data-testid="ai-setting-websearch-provider"
-                value={webSearch.provider}
-                onChange={(e) =>
-                  updateWebSearch({ provider: e.target.value as AiWebSearchProvider })
-                }
-                className={inputCls}
-              >
-                <option value="tavily">Tavily (Web + Images)</option>
-                <option value="serper">Serper Google (Web + Images + Videos)</option>
-                <option value="brave">Brave Search (Web + Images + Videos)</option>
-                <option value="exa">Exa Neural Search</option>
-                <option value="searxng">SearXNG (Self-Hosted Direct Only)</option>
-              </select>
+        {webSearch.enabled && (
+          <div className="space-y-3 border-t border-border/75 pt-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <FormFieldHeader
+                  label={isEn ? 'Search Routing Mode' : '搜索方式'}
+                  htmlFor="ai-ws-routing"
+                />
+                <select
+                  id="ai-ws-routing"
+                  data-testid="ai-setting-websearch-routing"
+                  value={webSearch.routingMode}
+                  onChange={(e) =>
+                    updateWebSearch({ routingMode: e.target.value as AiWebSearchRoutingMode })
+                  }
+                  className={inputCls}
+                >
+                  <option value="auto">
+                    {isEn ? 'Auto (Independent provider -> Native search)' : '自动选择（优先独立搜索引擎 → 模型原生兜底）'}
+                  </option>
+                  <option value="provider_only">
+                    {isEn ? 'Independent Provider Only' : '仅用独立搜索引擎'}
+                  </option>
+                  <option value="native_only">
+                    {isEn ? 'Model Native Search Only' : '仅用模型官方原生联网'}
+                  </option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <FormFieldHeader
+                  label={isEn ? 'Independent Search Provider' : '独立搜索引擎'}
+                  htmlFor="ai-ws-provider"
+                />
+                <select
+                  id="ai-ws-provider"
+                  data-testid="ai-setting-websearch-provider"
+                  value={webSearch.provider}
+                  onChange={(e) =>
+                    updateWebSearch({ provider: e.target.value as AiWebSearchProvider })
+                  }
+                  className={inputCls}
+                >
+                  <option value="tavily">Tavily (Web + Images)</option>
+                  <option value="serper">Serper Google (Web + Images + Videos)</option>
+                  <option value="brave">Brave Search (Web + Images + Videos)</option>
+                  <option value="exa">Exa Neural Search</option>
+                  <option value="searxng">SearXNG (Self-Hosted Direct Only)</option>
+                </select>
+              </div>
+
+              {webSearch.provider === 'searxng' ? (
+                <div className="space-y-1 sm:col-span-2">
+                  {(() => {
+                    const wsPortal = resolveWebSearchKeyPortal('searxng');
+                    return (
+                      <FormFieldHeader
+                        label={isEn ? 'SearXNG Base URL (Direct fetch only)' : '自建 SearXNG 地址（仅浏览器直连）'}
+                        htmlFor="ai-ws-searxng"
+                        action={
+                          <a
+                            href={wsPortal.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid="ai-websearch-key-portal"
+                            className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                          >
+                            <span>{isEn ? wsPortal.labelEn : wsPortal.labelZh}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                          </a>
+                        }
+                      />
+                    );
+                  })()}
+                  <input
+                    id="ai-ws-searxng"
+                    type="text"
+                    value={webSearch.searxngBaseUrl}
+                    onChange={(e) => updateWebSearch({ searxngBaseUrl: e.target.value })}
+                    placeholder="https://search.example.com"
+                    className={cn(inputCls, 'font-mono')}
+                  />
+                </div>
+              ) : (
+                <div className="space-y-1 sm:col-span-2">
+                  {(() => {
+                    const wsPortal = resolveWebSearchKeyPortal(webSearch.provider);
+                    return (
+                      <FormFieldHeader
+                        label={isEn ? 'Search Provider API Key' : '搜索引擎 API Key'}
+                        action={
+                          <a
+                            href={wsPortal.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid="ai-websearch-key-portal"
+                            className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                          >
+                            <span>{isEn ? wsPortal.labelEn : wsPortal.labelZh}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                          </a>
+                        }
+                      />
+                    );
+                  })()}
+                  <WriteOnlySecretInput
+                    testId="ai-setting-websearch-apikey"
+                    summary={secrets.webSearchSummary}
+                    intent={secrets.webSearchIntent}
+                    onIntentChange={secrets.onWebSearchIntentChange}
+                    onRequestUnlock={secrets.onRequestUnlock}
+                    compact
+                    placeholder={webSearch.provider === 'tavily' ? 'tvly-...' : 'API Key...'}
+                  />
+                </div>
+              )}
+
+              {/* 3-State On-Demand Image & Video Policies */}
+              <div className="space-y-1">
+                <FormFieldHeader
+                  label={isEn ? 'Web Image Retrieval' : '图片检索策略'}
+                  htmlFor="ai-ws-img-policy"
+                />
+                <select
+                  id="ai-ws-img-policy"
+                  data-testid="ai-setting-websearch-images-policy"
+                  value={webSearch.includeImages}
+                  onChange={(e) =>
+                    updateWebSearch({ includeImages: e.target.value as AiWebSearchMediaPolicy })
+                  }
+                  className={inputCls}
+                >
+                  <option value="auto">
+                    {isEn ? 'On-demand (Recommended · saves credits)' : '按需自动（仅明确要求找图时触发，推荐）'}
+                  </option>
+                  <option value="off">
+                    {isEn ? 'Always Off (Text only)' : '始终关闭（纯文字检索）'}
+                  </option>
+                  <option value="always">
+                    {isEn ? 'Always Include (+1 request/turn)' : '始终附带（每次多 1 次搜图请求）'}
+                  </option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <FormFieldHeader
+                  label={isEn ? 'Video Retrieval' : '视频检索策略'}
+                  htmlFor="ai-ws-vid-policy"
+                />
+                <select
+                  id="ai-ws-vid-policy"
+                  data-testid="ai-setting-websearch-videos-policy"
+                  value={webSearch.includeVideos}
+                  onChange={(e) =>
+                    updateWebSearch({ includeVideos: e.target.value as AiWebSearchMediaPolicy })
+                  }
+                  className={inputCls}
+                >
+                  <option value="auto">
+                    {isEn ? 'On-demand (Recommended · saves credits)' : '按需自动（仅明确要求找视频时触发，推荐）'}
+                  </option>
+                  <option value="off">
+                    {isEn ? 'Always Off (Text only)' : '始终关闭'}
+                  </option>
+                  <option value="always">
+                    {isEn ? 'Always Include (+1 request/turn)' : '始终附带（每次多 1 次搜视频请求）'}
+                  </option>
+                </select>
+              </div>
             </div>
 
-            {webSearch.provider === 'searxng' ? (
-              <div className="space-y-1 sm:col-span-2">
-                {(() => {
-                  const wsPortal = resolveWebSearchKeyPortal('searxng');
-                  return (
-                    <FormFieldHeader
-                      label={isEn ? 'SearXNG Base URL (Direct fetch only)' : '自建 SearXNG 地址（仅浏览器直连，不进公共代理）'}
-                      htmlFor="ai-ws-searxng"
-                      action={
-                        <a
-                          href={wsPortal.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid="ai-websearch-key-portal"
-                          className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
-                        >
-                          <span>{isEn ? wsPortal.labelEn : wsPortal.labelZh}</span>
-                          <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                        </a>
-                      }
-                    />
-                  );
-                })()}
-                <input
-                  id="ai-ws-searxng"
-                  type="text"
-                  value={webSearch.searxngBaseUrl}
-                  onChange={(e) => updateWebSearch({ searxngBaseUrl: e.target.value })}
-                  placeholder="https://search.example.com"
-                  className={cn(inputCls, 'font-mono')}
-                />
-              </div>
-            ) : (
-              <div className="space-y-1 sm:col-span-2">
-                {(() => {
-                  const wsPortal = resolveWebSearchKeyPortal(webSearch.provider);
-                  return (
-                    <FormFieldHeader
-                      label={isEn ? 'Search Provider API Key' : '搜索引擎 API Key'}
-                      htmlFor="ai-ws-apikey"
-                      action={
-                        <a
-                          href={wsPortal.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid="ai-websearch-key-portal"
-                          className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
-                        >
-                          <span>{isEn ? wsPortal.labelEn : wsPortal.labelZh}</span>
-                          <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                        </a>
-                      }
-                    />
-                  );
-                })()}
-                <input
-                  id="ai-ws-apikey"
-                  data-testid="ai-setting-websearch-apikey"
-                  type="password"
-                  value={webSearch.apiKey}
-                  onChange={(e) => updateWebSearch({ apiKey: e.target.value })}
-                  placeholder={webSearch.provider === 'tavily' ? 'tvly-...' : 'API Key...'}
-                  className={cn(inputCls, 'font-mono')}
-                />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="ai-setting-websearch-test-btn"
+                disabled={testingSearch}
+                onClick={() => void handleTestWebSearch()}
+              >
+                {testingSearch ? (
+                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                )}
+                {isEn ? 'Test Web Search (1x text)' : '测试联网搜索（仅 1 次网页请求）'}
+              </Button>
+              <span className="text-[10.5px] text-muted-foreground">
+                {isEn
+                  ? `Limits: up to ${webSearch.maxWebResults} web results · ${webSearch.maxMediaResults} media items`
+                  : `单轮上限：${webSearch.maxWebResults} 条网页 · ${webSearch.maxMediaResults} 项媒体`}
+              </span>
+            </div>
+
+            {searchFeedback && (
+              <div
+                data-testid="ai-setting-websearch-feedback"
+                className={cn(
+                  'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                  searchFeedback.ok
+                    ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
+                    : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
+                )}
+              >
+                {searchFeedback.msg}
               </div>
             )}
-
-            <div className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
-              <span className="text-[11px] leading-snug text-foreground">
-                {isEn ? 'Include verified web images' : '同步检索相关图片画廊'}
-              </span>
-              <LinearSwitch
-                size="sm"
-                checked={webSearch.includeImages}
-                onCheckedChange={(checked) => updateWebSearch({ includeImages: checked })}
-                aria-label={isEn ? 'Include web images' : '检索图片'}
-              />
-            </div>
-            <div className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
-              <span className="text-[11px] leading-snug text-foreground">
-                {isEn ? 'Include educational videos' : '同步检索教学视频（YouTube / B站）'}
-              </span>
-              <LinearSwitch
-                size="sm"
-                checked={webSearch.includeVideos}
-                onCheckedChange={(checked) => updateWebSearch({ includeVideos: checked })}
-                aria-label={isEn ? 'Include videos' : '检索视频'}
-              />
-            </div>
           </div>
+        )}
+      </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="ai-setting-websearch-test-btn"
-              disabled={testingSearch}
-              onClick={() => void handleTestWebSearch()}
-            >
-              {testingSearch ? (
-                <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
-              ) : (
-                <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
-              )}
-              {isEn ? 'Test Web Search' : '测试联网搜索'}
-            </Button>
-            <span className="text-[10.5px] text-muted-foreground">
-              {isEn
-                ? `Limits: up to ${webSearch.maxWebResults} web results · ${webSearch.maxMediaResults} media items`
-                : `单轮上限：${webSearch.maxWebResults} 条网页 · ${webSearch.maxMediaResults} 项媒体`}
+      {/* Section 4: PlantUML Remote Endpoint (Wrapped in CollapsibleAdvancedSection) */}
+      <CollapsibleAdvancedSection
+        testId="ai-setting-plantuml-advanced"
+        title={isEn ? 'PlantUML Remote Diagram Endpoint' : 'PlantUML 远程渲染配置'}
+        description={
+          isEn
+            ? 'Optional remote PlantUML / Kroki endpoint (Mermaid always renders 100% locally).'
+            : 'Mermaid 全程 100% 纯本地渲染；仅需渲染 PlantUML 代码块时展开调整端点。'
+        }
+      >
+        <div className="space-y-2.5">
+          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <ShieldAlert className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
+            <span>
+              {isEn ? 'Remote SVG Endpoint (Opt-In)' : '远程 SVG 渲染地址（默认不自动外发）'}
             </span>
           </div>
-
-          {searchFeedback && (
-            <div
-              data-testid="ai-setting-websearch-feedback"
-              className={cn(
-                'rounded-lg border px-2.5 py-1.5 text-[11px]',
-                searchFeedback.ok
-                  ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
-                  : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
-              )}
-            >
-              {searchFeedback.msg}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <FormFieldHeader
+                label={isEn ? 'PlantUML / Kroki SVG Endpoint' : 'PlantUML / Kroki 渲染地址'}
+                htmlFor="ai-plantuml-endpoint"
+              />
+              <div className="inline-flex items-center gap-1 text-[10.5px]">
+                <button
+                  type="button"
+                  data-testid="ai-plantuml-preset-official"
+                  onClick={() => updatePlantUml({ endpoint: DEFAULT_PLANTUML_ENDPOINT })}
+                  className={cn(
+                    'rounded border px-1.5 py-0.5 cursor-pointer',
+                    plantuml.endpoint === DEFAULT_PLANTUML_ENDPOINT
+                      ? 'border-primary bg-primary-soft/50 font-medium text-foreground'
+                      : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  plantuml.com
+                </button>
+                <button
+                  type="button"
+                  data-testid="ai-plantuml-preset-kroki"
+                  onClick={() => updatePlantUml({ endpoint: KROKI_PLANTUML_ENDPOINT })}
+                  className={cn(
+                    'rounded border px-1.5 py-0.5 cursor-pointer',
+                    plantuml.endpoint === KROKI_PLANTUML_ENDPOINT
+                      ? 'border-primary bg-primary-soft/50 font-medium text-foreground'
+                      : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  kroki.io (zlib)
+                </button>
+              </div>
             </div>
-          )}
-        </div>
-      </section>
-
-      {/* Section 3: PlantUML Opt-In Remote Renderer Privacy Settings */}
-      <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
-        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-          <ShieldAlert className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
-          <span>
-            {isEn
-              ? 'PlantUML Remote Render Privacy Gate (Mermaid is 100% Local)'
-              : 'PlantUML 远程渲染隐私配置（Mermaid 全程 100% 纯本地渲染）'}
-          </span>
-        </div>
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <FormFieldHeader
-              label={isEn ? 'PlantUML / Kroki SVG Endpoint' : 'PlantUML / Kroki SVG 渲染端点'}
-              htmlFor="ai-plantuml-endpoint"
+            <input
+              id="ai-plantuml-endpoint"
+              type="text"
+              value={plantuml.endpoint}
+              onChange={(e) => updatePlantUml({ endpoint: e.target.value })}
+              placeholder={DEFAULT_PLANTUML_ENDPOINT}
+              className={cn(inputCls, 'font-mono')}
             />
-            <div className="inline-flex items-center gap-1 text-[10.5px]">
-              <button
-                type="button"
-                data-testid="ai-plantuml-preset-official"
-                onClick={() => updatePlantUml({ endpoint: DEFAULT_PLANTUML_ENDPOINT })}
-                className={cn(
-                  'rounded border px-1.5 py-0.5 cursor-pointer',
-                  plantuml.endpoint === DEFAULT_PLANTUML_ENDPOINT
-                    ? 'border-primary bg-primary-soft/50 font-medium text-foreground'
-                    : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
-                )}
-              >
-                plantuml.com
-              </button>
-              <button
-                type="button"
-                data-testid="ai-plantuml-preset-kroki"
-                onClick={() => updatePlantUml({ endpoint: KROKI_PLANTUML_ENDPOINT })}
-                className={cn(
-                  'rounded border px-1.5 py-0.5 cursor-pointer',
-                  plantuml.endpoint === KROKI_PLANTUML_ENDPOINT
-                    ? 'border-primary bg-primary-soft/50 font-medium text-foreground'
-                    : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
-                )}
-              >
-                kroki.io (zlib)
-              </button>
-            </div>
           </div>
-          <input
-            id="ai-plantuml-endpoint"
-            type="text"
-            value={plantuml.endpoint}
-            onChange={(e) => updatePlantUml({ endpoint: e.target.value })}
-            placeholder={DEFAULT_PLANTUML_ENDPOINT}
-            className={cn(inputCls, 'font-mono')}
-          />
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <span className="text-[11px] text-muted-foreground">
+              {isEn
+                ? 'Remember permission to render PlantUML blocks automatically via this endpoint (off by default).'
+                : '记住允许通过上述地址自动渲染 PlantUML 图表（默认关闭，每次需手动确认）。'}
+            </span>
+            <LinearSwitch
+              size="sm"
+              data-testid="ai-setting-plantuml-allow"
+              checked={Boolean(plantuml.rememberAllowRemote)}
+              onCheckedChange={(checked) => updatePlantUml({ rememberAllowRemote: checked })}
+              aria-label={isEn ? 'Remember PlantUML remote render permission' : '记住允许远程渲染 PlantUML'}
+            />
+          </div>
+          <div className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">
+            <Sparkles className="h-3 w-3 text-primary" strokeWidth={1.75} />
+            <span>
+              {isEn
+                ? 'Tip: Every PlantUML block also offers a 1-click "Convert to Local Mermaid" button with zero outbound traffic.'
+                : '提示：每个 PlantUML 代码块旁均内置「一键让 AI 转为本地 Mermaid 图」按钮，无需任何外连。'}
+            </span>
+          </div>
         </div>
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <span className="text-[11px] text-muted-foreground">
-            {isEn
-              ? 'Remember permission to render PlantUML blocks automatically via this endpoint (off by default).'
-              : '记住允许通过上述端点自动渲染 PlantUML 图表（默认关闭，每次需手动确认）。'}
-          </span>
-          <LinearSwitch
-            size="sm"
-            data-testid="ai-setting-plantuml-allow"
-            checked={Boolean(plantuml.rememberAllowRemote)}
-            onCheckedChange={(checked) => updatePlantUml({ rememberAllowRemote: checked })}
-            aria-label={isEn ? 'Remember PlantUML remote render permission' : '记住允许远程渲染 PlantUML'}
-          />
-        </div>
-        <div className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">
-          <Sparkles className="h-3 w-3 text-primary" strokeWidth={1.75} />
-          <span>
-            {isEn
-              ? 'Tip: Every PlantUML block also offers a 1-click "Convert to Local Mermaid" button with zero outbound traffic.'
-              : '提示：每个 PlantUML 代码块旁均内置「一键让 AI 转为本地 Mermaid 图」按钮，无需任何外连。'}
-          </span>
-        </div>
-      </section>
+      </CollapsibleAdvancedSection>
     </div>
   );
 }

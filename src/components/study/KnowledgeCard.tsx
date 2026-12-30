@@ -1367,8 +1367,8 @@ export function KnowledgeCard({
                 });
                 showToast(
                   locale === 'en'
-                    ? 'Added to weak concepts & boosted FSRS review priority'
-                    : '已加入薄弱知识点本并提升 FSRS 复习优先级',
+                    ? 'Added to weak concepts & boosted spaced-review priority'
+                    : '已加入薄弱知识点本并提升间隔复习优先级',
                 );
               }
             }}
@@ -1378,8 +1378,8 @@ export function KnowledgeCard({
                   ? 'Mark as resolved (clear weakness flag)'
                   : '标为已攻克（解除薄弱待强化标记）'
                 : locale === 'en'
-                  ? 'Mark as weak concept & boost FSRS review priority'
-                  : '标为薄弱知识点并提升 FSRS 复习优先级'
+                  ? 'Mark as weak concept & boost spaced-review priority'
+                  : '标为薄弱知识点并提升间隔复习优先级'
             }
             aria-label={
               hasActiveWeakness

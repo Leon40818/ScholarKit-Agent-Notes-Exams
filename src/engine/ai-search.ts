@@ -567,8 +567,78 @@ function pushVideoMedia(
   });
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Intent-Driven On-Demand Media Policy Resolver (Zero Unwanted 3x Billing)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const IMAGE_NEGATION_RE =
+  /(?:不要|别|不用|无需|不需要|勿|禁止)\s*(?:找|搜|搜索|配|附|带|来|查)?\s*(?:图|图片|配图|插图|示意图|照片|截图)|(?:纯文字|只要文字|只看文字|文字即可)|\b(?:no\s+images?|without\s+images?|text\s+only|don'?t\s+(?:search|fetch|include)\s+images?)\b/i;
+
+const VIDEO_NEGATION_RE =
+  /(?:不要|别|不用|无需|不需要|勿|禁止)\s*(?:找|搜|搜索|推|推荐|附|带|来|查)?\s*(?:视频|教程视频|录像|录像课|b站|油管)|(?:纯文字|只要文字|只看文字|文字即可)|\b(?:no\s+videos?|without\s+videos?|text\s+only|don'?t\s+(?:search|fetch|include)\s+videos?)\b/i;
+
+const ZH_IMAGE_INTENT_RE =
+  /(?:找|搜|搜索|查|来|给|配|贴|推荐|看看|有没有|附带|附上)\s*(?:我|大家|几张|一张|张|幅|点|些|个|相关|高清|清晰)?[^，。！？,.!?\n]{0,20}(?:图|图片|配图|示意图|架构图|流程图|截图|照片|插图|图示)/i;
+
+const EN_IMAGE_INTENT_RE =
+  /\b(?:find|search|fetch|show|get|give\s+me|include|attach|recommend)\b(?:\s+[\w+-]+){0,5}\s+\b(?:image|images|picture|pictures|photo|photos|screenshot|screenshots|illustration|illustrations|diagram|diagrams|visual|visuals)\b/i;
+
+const ZH_VIDEO_INTENT_RE =
+  /(?:找|搜|搜索|查|来|给|推荐|看看|有没有|附带|附上)\s*(?:我|大家|几个|一个|段|点|些|相关|优质)?[^，。！？,.!?\n]{0,20}(?:视频|教程视频|讲解视频|演示视频|录像|b站|哔哩哔哩|油管|网课)/i;
+
+const EN_VIDEO_INTENT_RE =
+  /\b(?:find|search|fetch|show|get|give\s+me|recommend|watch|include)\b(?:\s+[\w+-]+){0,5}\s+\b(?:video|videos|youtube|bilibili|clip|clips|lecture\s+video|tutorial\s+video)\b/i;
+
+/**
+ * Resolves strict boolean media search flags from the three-state policy (`auto | off | always`).
+ * CRITICAL: In `auto` mode, inspects ONLY the uncleaned raw user prompt (never rewritten query,
+ * quoted excerpts, or history), requires explicit retrieval verb + media noun, and applies
+ * negation short-circuiting so plain conceptual queries ("explain ER diagram") stay strictly 1x text.
+ */
+export function resolveWebSearchMediaFlags(params: {
+  rawUserPrompt?: string;
+  includeImages: AiWebSearchConfig['includeImages'];
+  includeVideos: AiWebSearchConfig['includeVideos'];
+  forceTextOnly?: boolean;
+}): { wantImages: boolean; wantVideos: boolean } {
+  if (params.forceTextOnly) {
+    return { wantImages: false, wantVideos: false };
+  }
+  const raw = (params.rawUserPrompt ?? '').trim();
+
+  const resolveSingle = (
+    policy: AiWebSearchConfig['includeImages'],
+    negRe: RegExp,
+    zhIntentRe: RegExp,
+    enIntentRe: RegExp,
+  ): boolean => {
+    if (policy === 'off') return false;
+    if (policy === 'always') return true;
+    if (!raw) return false;
+    if (negRe.test(raw)) return false;
+    return zhIntentRe.test(raw) || enIntentRe.test(raw);
+  };
+
+  return {
+    wantImages: resolveSingle(
+      params.includeImages,
+      IMAGE_NEGATION_RE,
+      ZH_IMAGE_INTENT_RE,
+      EN_IMAGE_INTENT_RE,
+    ),
+    wantVideos: resolveSingle(
+      params.includeVideos,
+      VIDEO_NEGATION_RE,
+      ZH_VIDEO_INTENT_RE,
+      EN_VIDEO_INTENT_RE,
+    ),
+  };
+}
+
 export async function runTierBWebSearch(params: {
   query: string;
+  rawUserPrompt?: string;
+  forceTextOnly?: boolean;
   aiConfig: AiConfigState;
   signal?: AbortSignal;
 }): Promise<WebSearchExecutionResult> {
@@ -577,10 +647,16 @@ export async function runTierBWebSearch(params: {
     throw new Error('联网搜索服务商未配置');
   }
   const query = params.query.trim();
+  const { wantImages, wantVideos } = resolveWebSearchMediaFlags({
+    rawUserPrompt: params.rawUserPrompt,
+    includeImages: ws.includeImages,
+    includeVideos: ws.includeVideos,
+    forceTextOnly: params.forceTextOnly,
+  });
   const maxWeb = Math.min(10, Math.max(3, ws.maxWebResults || 6));
   const maxMedia = Math.min(8, Math.max(2, ws.maxMediaResults || 6));
-  const maxVideos = ws.includeVideos ? Math.min(4, maxMedia) : 0;
-  const maxImages = ws.includeImages ? maxMedia : 0;
+  const maxVideos = wantVideos ? Math.min(4, maxMedia) : 0;
+  const maxImages = wantImages ? maxMedia : 0;
 
   const citations: AiWebCitationRef[] = [];
   const mediaCatalog: AiWebMediaItem[] = [];
@@ -607,8 +683,8 @@ export async function runTierBWebSearch(params: {
           query,
           search_depth: 'basic',
           max_results: maxWeb,
-          include_images: ws.includeImages,
-          include_image_descriptions: ws.includeImages,
+          include_images: wantImages,
+          include_image_descriptions: wantImages,
         },
       },
       commonOpts,
@@ -627,14 +703,14 @@ export async function runTierBWebSearch(params: {
         publishedAt: r.published_date,
         provider: 'tavily',
       });
-      if (ws.includeVideos) {
+      if (wantVideos) {
         pushVideoMedia(mediaCatalog, seenMediaKeys, maxVideos, {
           title: r.title,
           url: r.url,
         });
       }
     }
-    if (ws.includeImages && Array.isArray(res.json.images)) {
+    if (wantImages && Array.isArray(res.json.images)) {
       for (const img of res.json.images) {
         if (typeof img === 'string') {
           pushImageMedia(mediaCatalog, seenMediaKeys, maxImages, {
@@ -667,7 +743,7 @@ export async function runTierBWebSearch(params: {
         commonOpts,
       ).then((res) => ({ kind: 'web' as const, res })),
     ];
-    if (ws.includeImages) {
+    if (wantImages) {
       tasks.push(
         fetchJsonWithTimeout(
           {
@@ -680,7 +756,7 @@ export async function runTierBWebSearch(params: {
         ).then((res) => ({ kind: 'images' as const, res })),
       );
     }
-    if (ws.includeVideos) {
+    if (wantVideos) {
       tasks.push(
         fetchJsonWithTimeout(
           {
@@ -762,7 +838,7 @@ export async function runTierBWebSearch(params: {
         commonOpts,
       ).then((res) => ({ kind: 'web' as const, res })),
     ];
-    if (ws.includeImages) {
+    if (wantImages) {
       tasks.push(
         fetchJsonWithTimeout(
           {
@@ -774,7 +850,7 @@ export async function runTierBWebSearch(params: {
         ).then((res) => ({ kind: 'images' as const, res })),
       );
     }
-    if (ws.includeVideos) {
+    if (wantVideos) {
       tasks.push(
         fetchJsonWithTimeout(
           {
@@ -874,14 +950,14 @@ export async function runTierBWebSearch(params: {
         publishedAt: r.publishedDate,
         provider: 'exa',
       });
-      if (ws.includeImages && typeof r.image === 'string') {
+      if (wantImages && typeof r.image === 'string') {
         pushImageMedia(mediaCatalog, seenMediaKeys, maxImages, {
           title: r.title,
           mediaUrl: r.image,
           sourceUrl: r.url,
         });
       }
-      if (ws.includeVideos) {
+      if (wantVideos) {
         pushVideoMedia(mediaCatalog, seenMediaKeys, maxVideos, {
           title: r.title,
           url: r.url,
@@ -909,7 +985,7 @@ export async function runTierBWebSearch(params: {
     for (const r of results as Array<Record<string, unknown>>) {
       const cat = typeof r.category === 'string' ? r.category.toLowerCase() : '';
       if (cat === 'images' || r.img_src) {
-        if (ws.includeImages) {
+        if (wantImages) {
           pushImageMedia(mediaCatalog, seenMediaKeys, maxImages, {
             title: r.title,
             mediaUrl: r.img_src ?? r.url,
@@ -918,7 +994,7 @@ export async function runTierBWebSearch(params: {
           });
         }
       } else if (cat === 'videos') {
-        if (ws.includeVideos) {
+        if (wantVideos) {
           pushVideoMedia(mediaCatalog, seenMediaKeys, maxVideos, {
             title: r.title,
             url: r.url,
@@ -934,7 +1010,7 @@ export async function runTierBWebSearch(params: {
           publishedAt: r.publishedDate,
           provider: 'searxng',
         });
-        if (ws.includeVideos) {
+        if (wantVideos) {
           pushVideoMedia(mediaCatalog, seenMediaKeys, maxVideos, {
             title: r.title,
             url: r.url,
@@ -1008,6 +1084,7 @@ export async function testWebSearchConnection(aiConfig: AiConfigState): Promise<
   try {
     const res = await runTierBWebSearch({
       query: 'B+ tree database indexing',
+      forceTextOnly: true,
       aiConfig,
     });
     const latencyMs = Math.max(1, Math.round(performance.now() - started));

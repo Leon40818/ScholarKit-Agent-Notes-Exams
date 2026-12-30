@@ -20,9 +20,13 @@ import {
   replaceAllPersonalCards,
   type PersonalSupplementCard,
 } from '@/lib/exam-sprint';
+import {
+  normalizeQuestionTelemetry,
+  type QuestionTelemetry,
+} from '@/lib/exam-telemetry';
 
 export { FLAG_COLORS, normalizeFlagColor, type FlagColor };
-export type { TextHighlightRecord, PersonalSupplementCard };
+export type { TextHighlightRecord, PersonalSupplementCard, QuestionTelemetry };
 
 export type ConfidenceLevel = 'sure' | 'unsure' | 'guess';
 
@@ -93,7 +97,8 @@ export interface StoredFsrsCard {
   lapses: number;
   cardJson: string; // serialized ts-fsrs Card
   priorityBoost?: 0 | 1 | 2 | 3;
-  boostReason?: string;
+  /** Up to 5 deduplicated plain-language boost reasons (e.g. recent mock miss, AI misconception). */
+  boostReasons?: string[];
   boostUpdatedAt?: string;
   consecutivePassCount?: number;
   /** True when user explicitly suspended/paused this card from active FSRS queues (legacy alias). */
@@ -129,10 +134,23 @@ export function sanitizeStoredFsrsCard(card: StoredFsrsCard): StoredFsrsCard {
         ),
       ).slice(0, 12)
     : undefined;
+  const boostReasons = Array.isArray(card.boostReasons)
+    ? Array.from(
+        new Set(
+          card.boostReasons
+            .filter((r): r is string => typeof r === 'string')
+            .map((r) => r.trim().slice(0, 120))
+            .filter(Boolean),
+        ),
+      ).slice(0, 5)
+    : undefined;
   return {
     ...card,
     frontHtml: sanitizeStudyHtml(card.frontHtml ?? ''),
     backHtml: sanitizeStudyHtml(card.backHtml ?? ''),
+    ...(boostReasons && boostReasons.length > 0
+      ? { boostReasons }
+      : { boostReasons: undefined }),
     paused: suspended || undefined,
     suspended: suspended || undefined,
     flagColor:
@@ -225,14 +243,29 @@ export interface QuestionResponse {
   isCorrect?: boolean;
   earnedMarks?: number;
   timeSpentSec?: number;
-  /** Lightweight local answer-change audit trail (GMAT Focus Review Audit). */
+  /** Lightweight local answer-change audit trail. */
   answerChanges?: Array<{ atMs: number; from: string[]; to: string[] }>;
+  /** High-SNR local behavioral process telemetry (<= 220B/question, zero pointermove). */
+  telemetry?: QuestionTelemetry;
+}
+
+export interface ExamAttemptQuestionRef {
+  examId: string;
+  questionId: string;
 }
 
 export interface ExamAttemptRecord {
   id: string;
   examId: string;
   courseId: string;
+  /** Human-readable attempt title (essential for custom drills & historical archive). */
+  title?: string;
+  /** True when launched as a cross-exam drill / weakness practice rather than a full official exam. */
+  isCustomDrill?: boolean;
+  /** Passing threshold percent snapshot at attempt time. */
+  passingPercent?: number;
+  /** Exact ordered question references for deterministic historical re-opening. */
+  questionRefs?: ExamAttemptQuestionRef[];
   mode: 'practice' | 'exam';
   startedAt: string;
   finishedAt?: string;
@@ -240,6 +273,48 @@ export interface ExamAttemptRecord {
   responses: Record<string, QuestionResponse>;
   earnedMarks: number;
   totalMarks: number;
+}
+
+export function normalizeExamAttemptRecord(attempt: ExamAttemptRecord): ExamAttemptRecord {
+  const normalizedResponses: Record<string, QuestionResponse> = {};
+  for (const [qid, resp] of Object.entries(attempt.responses ?? {})) {
+    if (!resp || typeof resp !== 'object') continue;
+    const cleanTelemetry = normalizeQuestionTelemetry(resp.telemetry);
+    normalizedResponses[qid] = cleanTelemetry
+      ? { ...resp, telemetry: cleanTelemetry }
+      : (() => {
+          const copy = { ...resp };
+          delete copy.telemetry;
+          return copy;
+        })();
+  }
+  const cleanRefs = Array.isArray(attempt.questionRefs)
+    ? attempt.questionRefs
+        .filter(
+          (r): r is ExamAttemptQuestionRef =>
+            Boolean(
+              r &&
+                typeof r === 'object' &&
+                typeof r.examId === 'string' &&
+                r.examId.trim() &&
+                typeof r.questionId === 'string' &&
+                r.questionId.trim(),
+            ),
+        )
+        .map((r) => ({ examId: r.examId.trim(), questionId: r.questionId.trim() }))
+    : undefined;
+  return {
+    ...attempt,
+    ...(typeof attempt.title === 'string' && attempt.title.trim()
+      ? { title: attempt.title.trim().slice(0, 160) }
+      : {}),
+    ...(attempt.isCustomDrill ? { isCustomDrill: true } : {}),
+    ...(typeof attempt.passingPercent === 'number' && Number.isFinite(attempt.passingPercent)
+      ? { passingPercent: Math.max(0, Math.min(100, attempt.passingPercent)) }
+      : {}),
+    ...(cleanRefs && cleanRefs.length > 0 ? { questionRefs: cleanRefs } : {}),
+    responses: normalizedResponses,
+  };
 }
 
 export interface WrongItemRecord {
@@ -2592,13 +2667,14 @@ export async function upsertFsrsCard(record: StoredFsrsCard): Promise<void> {
 }
 
 export async function upsertExamAttempt(record: ExamAttemptRecord): Promise<void> {
+  const normalized = normalizeExamAttemptRecord(record);
   try {
-    await db.examAttempts.put(record);
+    await db.examAttempts.put(normalized);
   } catch {
     const snap = await loadAllProgress();
-    const idx = snap.examAttempts.findIndex((r) => r.id === record.id);
-    if (idx >= 0) snap.examAttempts[idx] = record;
-    else snap.examAttempts.push(record);
+    const idx = snap.examAttempts.findIndex((r) => r.id === normalized.id);
+    if (idx >= 0) snap.examAttempts[idx] = normalized;
+    else snap.examAttempts.push(normalized);
     await persistFallbackSnapshot(snap);
   }
 }
@@ -3380,9 +3456,10 @@ export function mergeProgressSnapshots(
 
   if (sectionSet.has('wrong_exams')) {
     if (Array.isArray(incoming.examAttempts)) {
+      const sanitizedAttempts = incoming.examAttempts.map((a) => normalizeExamAttemptRecord(a));
       nextExamAttempts = replaceScoped(
         nextExamAttempts,
-        incoming.examAttempts,
+        sanitizedAttempts,
         scopedCourseId,
         (a) => a.courseId,
       );

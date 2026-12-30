@@ -123,7 +123,7 @@ const EN_SHORTCUT_COPY: Record<ShortcutActionId, { label: string; description: s
   },
   'flashcard-flip': {
     label: 'Flip Flashcard',
-    description: 'Reveal the answer side during an FSRS spaced repetition session',
+    description: 'Reveal the answer side during a spaced-review flashcard session',
   },
   'exam-next': {
     label: 'Next Exam Question',
@@ -443,7 +443,7 @@ export function ShortcutHelpDialog() {
         </div>
 
         {/* Scrollable Groups */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane px-5 py-4 space-y-5 sk-safe-bottom">
+        <div className="flex-1 overflow-y-auto sk-scroll-pane px-5 pt-4 space-y-5 sk-safe-bottom [--sk-pb:1.25rem]">
           {filteredGroups.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface-subtle/30 px-4 py-8 text-center text-xs text-muted-foreground">
               {t('shortcuts.noMatches')}

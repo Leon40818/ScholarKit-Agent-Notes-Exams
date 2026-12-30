@@ -438,7 +438,7 @@ test('W1-4: Track B unified pipeline enforces PII firewall, quote verification, 
 
 test('W1-5: Split privacy slices (ai_memories vs prompt_presets) & AiConfig autoDistill defaults', () => {
   const cfg = createDefaultAiConfig();
-  assert.equal(cfg.autoDistillEnabled, true);
+  assert.equal(cfg.autoDistillEnabled, false);
   assert.equal(cfg.autoDistillMemoryMode, 'staging');
   const autoSafeCfg = normalizeAiConfig({
     ...cfg,

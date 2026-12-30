@@ -20,7 +20,7 @@ import {
   DEFAULT_PLANTUML_ENDPOINT,
   isHttpOrigin,
   loadAiConfig,
-  saveAiConfig,
+  saveAiConfigAsync,
   type AiImageAspectRatio,
 } from '@/engine/ai-config';
 import {
@@ -287,7 +287,7 @@ export function AiPlantUmlBlock({
         const cfg = loadAiConfig();
         const endpoint = cfg.plantuml?.endpoint || DEFAULT_PLANTUML_ENDPOINT;
         if (persistRemember) {
-          saveAiConfig({
+          await saveAiConfigAsync({
             ...cfg,
             plantuml: {
               endpoint,
@@ -436,7 +436,7 @@ export function AiPlantUmlBlock({
                   const next = e.target.checked;
                   setRememberChoice(next);
                   const cfg = loadAiConfig();
-                  saveAiConfig({
+                  void saveAiConfigAsync({
                     ...cfg,
                     plantuml: {
                       endpoint: cfg.plantuml?.endpoint || DEFAULT_PLANTUML_ENDPOINT,

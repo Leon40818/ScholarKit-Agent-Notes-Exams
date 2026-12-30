@@ -32,6 +32,8 @@ import { useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { useListView } from '@/hooks/useListView';
 import { RichHtml } from '@/components/study/RichHtml';
 import {
   DateFilterSortBar,
@@ -451,6 +453,15 @@ export function ErrorNotebook() {
     });
   };
 
+  const activeErrorListView = useListView({
+    items: filteredActiveItems,
+    initialPageSize: 10,
+  });
+  const weakConceptListView = useListView({
+    items: filteredWeakEntries,
+    initialPageSize: 10,
+  });
+
   const launchFocusedWeakFlashcards = () => {
     const targetIds = (
       filteredWeakEntries.length > 0 ? filteredWeakEntries : weakAggregation.entries
@@ -668,16 +679,20 @@ export function ErrorNotebook() {
                       </button>
                     );
                   })}
-                  {(selectedDiffBands.length > 0 || selectedAssessTypes.length > 0) && (
+                  {(selectedDiffBands.length > 0 ||
+                    selectedAssessTypes.length > 0 ||
+                    isDateRangeActive(errorDateFilter)) && (
                     <button
                       type="button"
+                      data-testid="errors-reset-all-filters-btn"
                       onClick={() => {
                         setSelectedDiffBands([]);
                         setSelectedAssessTypes([]);
+                        setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
                       }}
                       className="ml-auto text-[11px] font-medium text-primary hover:underline cursor-pointer"
                     >
-                      {locale === 'en' ? 'Reset' : '清空筛选'}
+                      {locale === 'en' ? 'Reset all filters' : '清空全部筛选'}
                     </button>
                   )}
                 </div>
@@ -715,26 +730,39 @@ export function ErrorNotebook() {
               </div>
             )}
 
-            {filteredActiveItems.length === 0 && isDateRangeActive(errorDateFilter) ? (
-              <div className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle/35 p-8 text-center space-y-2.5">
+            {filteredActiveItems.length === 0 &&
+            (isDateRangeActive(errorDateFilter) ||
+              selectedDiffBands.length > 0 ||
+              selectedAssessTypes.length > 0) ? (
+              <div
+                data-testid="errors-filtered-empty-state"
+                className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle/35 p-8 text-center space-y-2.5"
+              >
                 <p className="text-sm font-medium text-foreground">
                   {locale === 'en'
-                    ? 'No wrong items recorded in the selected date range'
-                    : '所选日期范围内没有未攻克的错题记录'}
+                    ? 'No unresolved wrong items match the active filters'
+                    : '当前筛选条件下没有未攻克的错题记录'}
                 </p>
                 <Button
                   size="xs"
                   variant="outline"
-                  onClick={() => setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER })}
+                  data-testid="errors-empty-reset-btn"
+                  onClick={() => {
+                    setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+                    setSelectedDiffBands([]);
+                    setSelectedAssessTypes([]);
+                  }}
                 >
-                  {locale === 'en' ? 'Show all dates' : '查看全部时间'}
+                  {locale === 'en' ? 'Reset all filters' : '重置全部筛选'}
                 </Button>
               </div>
             ) : (
               (() => {
                 const showDateHeaders = errorSort === 'recent' || errorSort === 'oldest';
                 let lastGroupKey = '';
-                return filteredActiveItems.map((item) => {
+                return (
+                  <>
+                    {activeErrorListView.pageItems.map((item) => {
                   const entry = questionLookup.get(`${item.examId}:${item.questionId}`);
                   if (!entry) return null;
                   const tsForDisplay =
@@ -855,7 +883,20 @@ export function ErrorNotebook() {
                       </article>
                     </div>
                   );
-                });
+                })}
+                    <ListPaginationBar
+                      testId="errors-active-pagination"
+                      totalItems={activeErrorListView.filteredCount}
+                      page={activeErrorListView.page}
+                      totalPages={activeErrorListView.totalPages}
+                      pageSize={activeErrorListView.pageSize}
+                      startIndex={activeErrorListView.startIndex}
+                      endIndex={activeErrorListView.endIndex}
+                      onPageChange={activeErrorListView.setPage}
+                      onPageSizeChange={activeErrorListView.setPageSize}
+                    />
+                  </>
+                );
               })()
             )}
 
@@ -965,8 +1006,8 @@ export function ErrorNotebook() {
               </h2>
               <p className="text-sm text-muted-foreground">
                 {locale === 'en'
-                  ? 'As you rate mastery in lectures, miss exam questions, or log misconceptions and repeat questions in AI Tutor, weak concepts will aggregate here and boost FSRS reviews.'
-                  : '随着你在讲义中评估熟练度、在模考中产生错题、或在 AI 助教中提炼易错盲区与高频追问，薄弱知识点会自动汇总到这里并联动 FSRS 加权复习。'}
+                  ? 'As you rate mastery in lectures, miss exam questions, or log misconceptions and repeat questions in AI Tutor, weak concepts will aggregate here and prioritize flashcard reviews.'
+                  : '随着你在讲义中评估熟练度、在模考中产生错题、或在 AI 助教中提炼易错盲区与高频追问，薄弱知识点会自动汇总到这里并优先安排闪卡强化复习。'}
               </p>
             </div>
           ) : filteredWeakEntries.length === 0 ? (
@@ -994,7 +1035,7 @@ export function ErrorNotebook() {
               {(() => {
                 const showDateHeaders = weakSort === 'recent' || weakSort === 'oldest';
                 let lastGroupKey = '';
-                return filteredWeakEntries.map((entry) => {
+                return weakConceptListView.pageItems.map((entry) => {
                   const handleMasteryClick = (target: AssessedMasteryStatus) => {
                     const next: MasteryStatus =
                       entry.masteryStatus === target ? 'unassessed' : target;
@@ -1145,8 +1186,8 @@ export function ErrorNotebook() {
                             <span className="inline-flex items-center gap-1 rounded-md border border-sem-warn/35 bg-sem-warn-soft/50 px-2 py-0.5 text-[11px] text-sem-warn tabular-nums">
                               <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                               {locale === 'en'
-                                ? `FSRS Priority Boost +${entry.maxPriorityBoost}`
-                                : `FSRS 优先强化 +${entry.maxPriorityBoost}`}
+                                ? `Review Priority Boost +${entry.maxPriorityBoost}`
+                                : `复习优先强化 +${entry.maxPriorityBoost}`}
                             </span>
                           )}
                         </div>
@@ -1218,6 +1259,17 @@ export function ErrorNotebook() {
                   );
                 });
               })()}
+              <ListPaginationBar
+                testId="weak-concepts-pagination"
+                totalItems={weakConceptListView.filteredCount}
+                page={weakConceptListView.page}
+                totalPages={weakConceptListView.totalPages}
+                pageSize={weakConceptListView.pageSize}
+                startIndex={weakConceptListView.startIndex}
+                endIndex={weakConceptListView.endIndex}
+                onPageChange={weakConceptListView.setPage}
+                onPageSizeChange={weakConceptListView.setPageSize}
+              />
             </div>
           )}
         </div>

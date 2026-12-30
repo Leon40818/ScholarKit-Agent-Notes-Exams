@@ -1,15 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpRight,
-  BookOpen,
   Map as MapIcon,
-  Maximize2,
-  Minimize2,
-  Minus,
-  Plus,
-  RotateCcw,
-  Sparkles,
   X,
 } from 'lucide-react';
 import type { MasteryStatus } from '@schema/index';
@@ -26,8 +18,12 @@ import {
   type SemanticNetworkEdge,
   type SemanticNetworkNode,
 } from '@/lib/concept-network';
-import { masteryToScore } from '@/lib/mastery';
-import { Button } from '@/components/ui/button';
+import { MASTERY_STATUS_META, masteryToScore } from '@/lib/mastery';
+import {
+  GraphLockedNodeBar,
+  GraphViewportShell,
+  useNonPassiveWheel,
+} from '@/components/study/GraphViewportShell';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -62,8 +58,12 @@ const MASTERY_HEAT_COLORS: Record<MasteryStatus, { light: string; dark: string }
 
 export function SemanticBubbleGraph({
   filteredConceptIds,
+  searchQuery = '',
+  focusTarget,
 }: {
   filteredConceptIds?: ReadonlySet<string> | null;
+  searchQuery?: string;
+  focusTarget?: { id: string; seq: number } | null;
 }) {
   const {
     activeCourse,
@@ -85,6 +85,8 @@ export function SemanticBubbleGraph({
   const [edgeThreshold, setEdgeThreshold] = useState<number>(0.28);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [lockedId, setLockedId] = useState<string | null>(null);
+  const [isolateNeighborhood, setIsolateNeighborhood] = useState(false);
+  const [wheelMode, setWheelMode] = useState<'zoom' | 'pan'>('zoom');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMinimap, setShowMinimap] = useState(true);
   const [viewportSize, setViewportSize] = useState({ w: 960, h: 580 });
@@ -297,28 +299,75 @@ export function SemanticBubbleGraph({
     return isDark ? pal.dark : pal.light;
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
+  const handleNonPassiveWheel = useCallback(
+    (e: WheelEvent) => {
+      e.preventDefault();
+      const el = containerRef.current;
+      if (!el) return;
+      if (wheelMode === 'pan' && !e.ctrlKey && !e.metaKey) {
+        setTransform((prev) => ({
+          ...prev,
+          tx: prev.tx - (e.shiftKey ? e.deltaY : e.deltaX),
+          ty: prev.ty - (e.shiftKey ? 0 : e.deltaY),
+        }));
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      setTransform((prev) => {
+        const nextScale = Math.min(2.4, Math.max(0.28, prev.scale * factor));
+        const ratio = nextScale / prev.scale;
+        return {
+          scale: nextScale,
+          tx: mx - (mx - prev.tx) * ratio,
+          ty: my - (my - prev.ty) * ratio,
+        };
+      });
+    },
+    [wheelMode],
+  );
+
+  useNonPassiveWheel(containerRef, handleNonPassiveWheel);
+
+  // Sync external search Locate jumps cleanly into the bubble canvas
+  useEffect(() => {
+    if (!focusTarget?.id) return;
+    const node = visibleNodeMap.get(focusTarget.id);
+    if (!node) return;
+    setLockedId(node.id);
     const el = containerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setTransform((prev) => {
-      const nextScale = Math.min(2.4, Math.max(0.28, prev.scale * factor));
-      const ratio = nextScale / prev.scale;
-      return {
-        scale: nextScale,
-        tx: mx - (mx - prev.tx) * ratio,
-        ty: my - (my - prev.ty) * ratio,
-      };
+    const w = el?.clientWidth || viewportSize.w;
+    const h = el?.clientHeight || viewportSize.h;
+    const nextScale = Math.max(transform.scale, 1.05);
+    setTransform({
+      scale: nextScale,
+      tx: Math.round(w / 2 - node.x * nextScale),
+      ty: Math.round(h / 2 - node.y * nextScale),
     });
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusTarget?.id, focusTarget?.seq]);
+
+  const searchMatchIdSet = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return null;
+    const set = new Set<string>();
+    for (const n of visibleNodes) {
+      if (
+        n.titleEn.toLowerCase().includes(q) ||
+        n.titleZh.toLowerCase().includes(q) ||
+        n.id.toLowerCase().includes(q)
+      ) {
+        set.add(n.id);
+      }
+    }
+    return set;
+  }, [searchQuery, visibleNodes]);
 
   const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('[data-bubble-hud="true"]')) return;
+    if ((e.target as HTMLElement).closest('[data-bubble-hud="true"], [data-graph-hud="true"]')) return;
     dragRef.current = {
       mode: 'pan',
       startX: e.clientX,
@@ -494,15 +543,35 @@ export function SemanticBubbleGraph({
   };
 
   return (
-    <div
-      data-testid="semantic-bubble-graph"
-      className={cn(
-        'space-y-3',
-        isFullscreen &&
-          'fixed inset-0 z-40 flex flex-col bg-background p-4 sm:p-5',
-      )}
-    >
-      {/* 3 Academic Visual Encoding Controls + Edge Threshold Slider */}
+    <GraphViewportShell
+      testId="semantic-bubble-graph"
+      isFullscreen={isFullscreen}
+      onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+      onExitFullscreen={() => setIsFullscreen(false)}
+      scale={transform.scale}
+      onZoomIn={() => setTransform((p) => ({ ...p, scale: Math.min(2.4, p.scale * 1.2) }))}
+      onZoomOut={() => setTransform((p) => ({ ...p, scale: Math.max(0.28, p.scale * 0.82) }))}
+      onReset100={() => {
+        const el = containerRef.current;
+        const w = el?.clientWidth || viewportSize.w;
+        const h = el?.clientHeight || viewportSize.h;
+        setTransform({
+          scale: 1,
+          tx: Math.round((w - network.worldWidth) / 2),
+          ty: Math.round((h - network.worldHeight) / 2),
+        });
+      }}
+      onFitView={fitViewport}
+      onResetLayout={() => {
+        setNodeOverrides({});
+        setIsolateNeighborhood(false);
+        fitViewport();
+      }}
+      wheelMode={wheelMode}
+      onToggleWheelMode={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
+      showMinimap={showMinimap}
+      onShowMinimap={() => setShowMinimap(true)}
+      toolbar={
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <label className="inline-flex items-center gap-1.5">
@@ -515,10 +584,10 @@ export function SemanticBubbleGraph({
               onChange={(e) => setSizeMetric(e.target.value as BubbleSizeMetric)}
               className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
             >
-              <option value="hub">{isEn ? 'Hub Centrality (Default)' : '综合枢纽度（默认）'}</option>
+              <option value="hub">{isEn ? 'Hub Importance (Default)' : '综合核心度（默认）'}</option>
               <option value="heat">{isEn ? 'Weakness & Exam Heat' : '薄弱与考频热度'}</option>
               <option value="gap">{isEn ? 'Mastery Gap' : '掌握度缺口'}</option>
-              <option value="downstream">{isEn ? 'Downstream Impact' : '下游解锁影响力'}</option>
+              <option value="downstream">{isEn ? 'Downstream Impact' : '后续影响范围'}</option>
             </select>
           </label>
 
@@ -532,9 +601,9 @@ export function SemanticBubbleGraph({
               onChange={(e) => setColorMetric(e.target.value as BubbleColorMetric)}
               className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
             >
-              <option value="cluster">{isEn ? 'Auto Topic Clusters (VOS)' : '自动主题聚类（VOSviewer）'}</option>
-              <option value="module">{isEn ? 'Course Module' : '所属章节'}</option>
-              <option value="mastery">{isEn ? '1–5 Mastery Heatmap' : '1–5 掌握度热力'}</option>
+              <option value="cluster">{isEn ? 'Auto Topic Clusters' : '自动主题分组'}</option>
+              <option value="module">{isEn ? 'Course Chapter' : '所属章节'}</option>
+              <option value="mastery">{isEn ? '1–5 Mastery Scale' : '1–5 掌握度热力'}</option>
             </select>
           </label>
 
@@ -564,54 +633,32 @@ export function SemanticBubbleGraph({
               data-testid="bubble-cycle-badge"
               title={
                 isEn
-                  ? `Tarjan SCC detected ${network.cycles.length} directed cycle(s): ${network.cycles.map((c) => c.join(' -> ')).join('; ')}`
-                  : `Tarjan 强连通检测发现 ${network.cycles.length} 处有向环路：${network.cycles.map((c) => c.join(' -> ')).join('；')}`
+                  ? `Detected ${network.cycles.length} circular prerequisite loop(s): ${network.cycles.map((c) => c.join(' -> ')).join('; ')}`
+                  : `检测到 ${network.cycles.length} 处知识点循环依赖：${network.cycles.map((c) => c.join(' -> ')).join('；')}`
               }
               className="inline-flex items-center gap-1 rounded-md border border-sem-warn/45 bg-sem-warn-soft/50 px-1.5 py-0.5 text-[10.5px] font-medium text-sem-warn"
             >
               <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
               <span>
                 {isEn
-                  ? `${network.cycles.length} cycle${network.cycles.length > 1 ? 's' : ''}`
-                  : `${network.cycles.length} 处环路`}
+                  ? `${network.cycles.length} loop${network.cycles.length > 1 ? 's' : ''}`
+                  : `${network.cycles.length} 处循环依赖`}
               </span>
             </span>
           )}
           <span>
             {isEn
-              ? `${visibleNodes.length} bubbles · ${visibleEdges.length} links · ${network.clusters.length} clusters`
-              : `${visibleNodes.length} 气泡 · ${visibleEdges.length} 关联 · ${network.clusters.length} 星团`}
+              ? `${visibleNodes.length} bubbles · ${visibleEdges.length} links · ${network.clusters.length} groups`
+              : `${visibleNodes.length} 气泡 · ${visibleEdges.length} 关联 · ${network.clusters.length} 主题组`}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              setNodeOverrides({});
-              fitViewport();
-            }}
-            title={isEn ? 'Reset layout & zoom' : '重置布局与视角'}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-surface-subtle text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsFullscreen((v) => !v)}
-            title={isFullscreen ? (isEn ? 'Exit fullscreen' : '退出全屏') : isEn ? 'Fullscreen' : '全屏'}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-surface-subtle text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-            ) : (
-              <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-            )}
-          </button>
         </div>
       </div>
+      }
+    >
 
-      {/* Interactive VOSviewer SVG Canvas */}
+      {/* Interactive Semantic Bubble SVG Canvas (Non-passive wheel bound via useNonPassiveWheel) */}
       <div
         ref={containerRef}
-        onWheel={handleWheel}
         onPointerDown={handlePointerDownCanvas}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -622,6 +669,7 @@ export function SemanticBubbleGraph({
             return;
           }
           setLockedId(null);
+          setIsolateNeighborhood(false);
         }}
         className={cn(
           'relative w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle/40 select-none touch-none',
@@ -711,8 +759,14 @@ export function SemanticBubbleGraph({
               const fill = getBubbleColor(node);
               const isFocused = node.id === activeFocusId;
               const isNeighbor = focusedNeighborhood?.neighborIds.has(node.id) ?? false;
-              const isDimmed = focusedNeighborhood !== null && !isNeighbor;
-              const showLabel = visibleLabelIds.has(node.id);
+              const isSearchHit = searchMatchIdSet?.has(node.id) ?? false;
+              if (isolateNeighborhood && lockedId && focusedNeighborhood && !isNeighbor) {
+                return null;
+              }
+              const isDimmed =
+                (focusedNeighborhood !== null && !isNeighbor) ||
+                (searchMatchIdSet !== null && !isSearchHit);
+              const showLabel = visibleLabelIds.has(node.id) || isSearchHit;
               const labelText = isEn ? node.titleEn : node.titleZh;
               const shortLabel = labelText.length > 14 ? `${labelText.slice(0, 13)}…` : labelText;
 
@@ -776,46 +830,12 @@ export function SemanticBubbleGraph({
           </g>
         </svg>
 
-        {/* Zoom Controls HUD */}
-        <div
-          data-bubble-hud="true"
-          className="absolute right-3 top-3 flex flex-col gap-1 rounded-lg border border-border bg-surface/92 p-1 shadow-md backdrop-blur-sm"
-        >
-          <button
-            type="button"
-            onClick={() => setTransform((p) => ({ ...p, scale: Math.min(2.4, p.scale * 1.2) }))}
-            aria-label={isEn ? 'Zoom in' : '放大'}
-            className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-surface-subtle cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setTransform((p) => ({ ...p, scale: Math.max(0.28, p.scale * 0.82) }))}
-            aria-label={isEn ? 'Zoom out' : '缩小'}
-            className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-surface-subtle cursor-pointer"
-          >
-            <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
-          {!showMinimap && (
-            <button
-              type="button"
-              onClick={() => setShowMinimap(true)}
-              title={isEn ? 'Show minimap' : '展开缩略图'}
-              aria-label={isEn ? 'Show minimap' : '展开缩略图'}
-              className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-surface-subtle cursor-pointer"
-            >
-              <MapIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </button>
-          )}
-        </div>
-
         {/* Interactive Overview Minimap (Click / Drag to Pan) */}
         {showMinimap && !lockedNode && visibleNodes.length > 0 && (
           <div
             data-testid="bubble-minimap"
             data-bubble-hud="true"
-            className="hidden sm:block absolute bottom-3 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md"
+            className="hidden sm:block absolute bottom-14 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/75 px-2 py-1 text-[10px] text-muted-foreground">
               <span className="inline-flex items-center gap-1">
@@ -921,85 +941,42 @@ export function SemanticBubbleGraph({
           </div>
         )}
 
-        {/* Locked Cluster Bottom Action Bar (with "Ask AI to Explain Cluster") */}
+        {/* Unified Bottom 4-Action Floating Inspector Bar */}
         {lockedNode && (
-          <div
-            data-testid="bubble-locked-action-bar"
-            data-bubble-hud="true"
-            className="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface/96 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md"
-          >
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-semibold text-foreground">
-                  {isEn ? lockedNode.titleEn : lockedNode.titleZh}
-                </span>
-                <span className="text-[10.5px] text-muted-foreground">
-                  {isEn
-                    ? `(${lockedTopNeighbors.length} top peers locked)`
-                    : `（已锁定 ${lockedTopNeighbors.length} 个最强关联近邻）`}
-                </span>
-              </div>
-              {lockedTopNeighbors.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground">
-                  {lockedTopNeighbors.map(({ node, edge }) => (
-                    <span
-                      key={node.id}
-                      className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 text-foreground/85"
-                    >
-                      {isEn ? node.titleEn : node.titleZh} · {edge.weight.toFixed(2)}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => openConceptDrawer(lockedNode.id)}
-              >
-                <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {isEn ? 'Open Card' : '查看知识卡'}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  navigate({
-                    view: 'module',
-                    moduleId: lockedNode.moduleId,
-                    anchor: `concept-${lockedNode.id}`,
-                  })
-                }
-              >
-                <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {isEn ? 'Go to Module' : '跳转章节'}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="default"
-                data-testid="bubble-ask-ai-cluster-btn"
-                onClick={handleAskAiExplainCluster}
-              >
-                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {isEn ? 'Ask AI to Explain Cluster' : '让 AI 串讲该关联星团'}
-              </Button>
-              <button
-                type="button"
-                onClick={() => setLockedId(null)}
-                aria-label={isEn ? 'Clear selection' : '取消锁定'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-            </div>
-          </div>
+          <GraphLockedNodeBar
+            testId="bubble-locked-action-bar"
+            title={isEn ? lockedNode.titleEn : lockedNode.titleZh}
+            badgeVariant={MASTERY_STATUS_META[getConceptStatus(lockedNode.id)].badgeVariant}
+            metaText={
+              isEn
+                ? `${lockedTopNeighbors.length} top related peers`
+                : `最强关联 ${lockedTopNeighbors.length} 项`
+            }
+            subChips={lockedTopNeighbors.map(
+              ({ node, edge }) => `${isEn ? node.titleEn : node.titleZh} · ${edge.weight.toFixed(2)}`,
+            )}
+            onOpenCard={() => openConceptDrawer(lockedNode.id)}
+            onJumpModule={() =>
+              navigate({
+                view: 'module',
+                moduleId: lockedNode.moduleId,
+                anchor: `concept-${lockedNode.id}`,
+              })
+            }
+            isolateActive={isolateNeighborhood}
+            onToggleIsolate={() => setIsolateNeighborhood((v) => !v)}
+            isolateLabelZh="仅看近邻"
+            isolateLabelEn="Neighbors only"
+            onAskAi={handleAskAiExplainCluster}
+            askAiLabelZh="AI 关联提问"
+            askAiLabelEn="Ask AI"
+            onClear={() => {
+              setLockedId(null);
+              setIsolateNeighborhood(false);
+            }}
+          />
         )}
       </div>
-    </div>
+    </GraphViewportShell>
   );
 }

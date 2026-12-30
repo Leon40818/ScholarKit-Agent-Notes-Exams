@@ -236,6 +236,8 @@ export function QuestionCard({
   response,
   onUpdateResponse,
   onCheckPractice,
+  onTelemetryZoneChange,
+  onTelemetryModality,
 }: {
   examId?: string;
   question: CompiledQuestion;
@@ -246,6 +248,8 @@ export function QuestionCard({
   response: QuestionResponse;
   onUpdateResponse: (patch: Partial<QuestionResponse>) => void;
   onCheckPractice: () => void;
+  onTelemetryZoneChange?: (zone: string | null, pointerType?: string) => void;
+  onTelemetryModality?: (modality: 'mouse' | 'touch' | 'keyboard') => void;
 }) {
   const {
     activeCourse,
@@ -258,11 +262,51 @@ export function QuestionCard({
   const { locale, t, pickText } = useI18n();
   const [showHint, setShowHint] = React.useState(false);
   const [showPracticeMetaEarly, setShowPracticeMetaEarly] = React.useState(false);
+  const activeZoneRef = React.useRef<string | null>(null);
   const resolvedExamId = examId || question.examId;
 
   React.useEffect(() => {
     setShowHint(false);
-  }, [question.id]);
+    activeZoneRef.current = null;
+    onTelemetryZoneChange?.(null);
+    return () => {
+      if (activeZoneRef.current !== null) {
+        activeZoneRef.current = null;
+        onTelemetryZoneChange?.(null);
+      }
+    };
+  }, [question.id, onTelemetryZoneChange]);
+
+  const handleContainerPointerOver = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType !== 'mouse' || !onTelemetryZoneChange) return;
+      const target = e.target as HTMLElement | null;
+      const zoneEl = target?.closest?.('[data-telemetry-zone]') as HTMLElement | null;
+      const nextZone = zoneEl?.dataset?.telemetryZone ?? null;
+      if (nextZone === activeZoneRef.current) return;
+      activeZoneRef.current = nextZone;
+      onTelemetryZoneChange(nextZone, e.pointerType);
+    },
+    [onTelemetryZoneChange],
+  );
+
+  const handleContainerPointerLeave = React.useCallback(() => {
+    if (activeZoneRef.current === null) return;
+    activeZoneRef.current = null;
+    onTelemetryZoneChange?.(null, 'mouse');
+  }, [onTelemetryZoneChange]);
+
+  const handleContainerPointerDown = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!onTelemetryModality) return;
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+        onTelemetryModality('touch');
+      } else if (e.pointerType === 'mouse') {
+        onTelemetryModality('mouse');
+      }
+    },
+    [onTelemetryModality],
+  );
 
   const revealFeedback =
     (mode === 'practice' && Boolean(response.submitted)) || examFinished;
@@ -436,7 +480,10 @@ export function QuestionCard({
       )}
 
       {/* Stem */}
-      <div className="rounded-xl border border-border bg-surface p-5">
+      <div
+        data-telemetry-zone="stem"
+        className="rounded-xl border border-border bg-surface p-5"
+      >
         <RichHtml html={question.stemHtml} />
 
         {/* Roman Statements Block */}
@@ -515,6 +562,7 @@ export function QuestionCard({
             return (
               <div
                 key={opt.key}
+                data-telemetry-zone={`opt:${opt.key}`}
                 onContextMenu={(e) => toggleEliminate(e, opt.key)}
                 className={cn(
                   'rounded-xl border transition-all',
@@ -600,7 +648,10 @@ export function QuestionCard({
 
       {/* Multi-Blank Fill-in-the-Blank (with Partial Credit) */}
       {isMultiBlank && question.blanks && (
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-3.5">
+        <div
+          data-telemetry-zone="input"
+          className="rounded-xl border border-border bg-surface p-4 space-y-3.5"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
               {locale === 'en'
@@ -728,7 +779,10 @@ export function QuestionCard({
 
       {/* Legacy Single-Blank Fill Input */}
       {question.type === 'fill_blank' && !isMultiBlank && !hasParts && (
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
+        <div
+          data-telemetry-zone="input"
+          className="rounded-xl border border-border bg-surface p-4 space-y-2"
+        >
           <label className="block text-xs font-medium text-muted-foreground">
             {locale === 'en'
               ? 'Enter your final answer (extra whitespace ignored)'
@@ -802,7 +856,7 @@ export function QuestionCard({
 
                 {/* Sub-part Type A: Auto-graded Fill Blank (single or multi-blank) */}
                 {isPartFill && part.blanks && part.blanks.length > 0 && (
-                  <div className="space-y-2.5">
+                  <div data-telemetry-zone="input" className="space-y-2.5">
                     {part.blanks.map((blank) => {
                       const val = response.partBlankValues?.[part.id]?.[blank.id] ?? '';
                       const ok = response.partBlankResults?.[part.id]?.[blank.id];
@@ -856,7 +910,7 @@ export function QuestionCard({
                 )}
 
                 {isPartFill && (!part.blanks || part.blanks.length === 0) && (
-                  <div className="space-y-2">
+                  <div data-telemetry-zone="input" className="space-y-2">
                     <input
                       type="text"
                       disabled={revealFeedback}
@@ -891,7 +945,7 @@ export function QuestionCard({
 
                 {/* Sub-part Type B: Subjective Draft + Bilingual Reference + Rubric */}
                 {!isPartFill && (
-                  <div className="space-y-3">
+                  <div data-telemetry-zone="input" className="space-y-3">
                     <textarea
                       rows={3}
                       value={response.partDrafts?.[part.id] ?? ''}
@@ -929,7 +983,10 @@ export function QuestionCard({
                         )}
 
                         {part.rubric && part.rubric.length > 0 && (
-                          <div className="rounded-lg border border-primary/25 bg-primary-soft/25 p-3.5 space-y-2">
+                          <div
+                            data-telemetry-zone="rubric"
+                            className="rounded-lg border border-primary/25 bg-primary-soft/25 p-3.5 space-y-2"
+                          >
                             <div className="flex items-center justify-between">
                               <span className="text-xs font-semibold text-foreground">
                                 {locale === 'en'
@@ -996,7 +1053,10 @@ export function QuestionCard({
 
       {/* Flat Subjective Draft + Rubric Grader */}
       {isFlatSubjective && (
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div
+          data-telemetry-zone="input"
+          className="rounded-xl border border-border bg-surface p-4 space-y-3"
+        >
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-foreground">
               {locale === 'en'
@@ -1042,7 +1102,10 @@ export function QuestionCard({
               )}
 
               {question.rubric && question.rubric.length > 0 && (
-                <div className="rounded-lg border border-primary/25 bg-primary-soft/25 p-4 space-y-2.5">
+                <div
+                  data-telemetry-zone="rubric"
+                  className="rounded-lg border border-primary/25 bg-primary-soft/25 p-4 space-y-2.5"
+                >
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold text-foreground">
                       {locale === 'en'
@@ -1158,11 +1221,11 @@ export function QuestionCard({
                       : '请对照上方参考答案与 Rubric 完成自评勾选'
                     : isMultiBlank && (response.earnedMarks ?? 0) > 0
                       ? locale === 'en'
-                        ? 'Partially correct — missed blanks added to Error Notebook & FSRS queue'
-                        : '部分空位正确 — 失分项已自动收入错题与 FSRS 复习队列'
+                        ? 'Partially correct — missed blanks added to Error Notebook & review queue'
+                        : '部分空位正确 — 失分项已自动收入错题与间隔复习队列'
                       : locale === 'en'
-                        ? 'Incorrect — added to Error Notebook & FSRS review queue'
-                        : '回答有误 — 已自动收入错题与 FSRS 复习队列'}
+                        ? 'Incorrect — added to Error Notebook & spaced-review queue'
+                        : '回答有误 — 已自动收入错题与间隔复习队列'}
               </span>
             </div>
             <Badge
@@ -1244,6 +1307,9 @@ export function QuestionCard({
       data-question-id={question.id}
       data-exam-id={resolvedExamId}
       data-question-label={`Q${index + 1}`}
+      onPointerOver={handleContainerPointerOver}
+      onPointerLeave={handleContainerPointerLeave}
+      onPointerDown={handleContainerPointerDown}
       className="space-y-5"
     >
       {/* Question Meta Header */}

@@ -181,7 +181,7 @@ export function ExamShareStudioDialog({
           </DialogDescription>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto px-5 pt-5 sk-safe-bottom [--sk-pb:1.25rem] lg:grid-cols-[280px_minmax(0,1fr)]">
           {/* Controls Column */}
           <div className="space-y-4">
             <div className="space-y-2">

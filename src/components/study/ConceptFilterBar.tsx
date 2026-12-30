@@ -52,7 +52,7 @@ const PRIORITY_OPTIONS: Array<{
 const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: { zh: string; en: string } }> = [
   { key: 'has_note', label: { zh: '有批注', en: 'Has Note' } },
   { key: 'has_wrong', label: { zh: '有错题', en: 'Has Mistake' } },
-  { key: 'fsrs_due', label: { zh: '待复习 FSRS', en: 'FSRS Due' } },
+  { key: 'fsrs_due', label: { zh: '待复习记忆卡', en: 'Review Due' } },
 ];
 
 const EN_FLAG_LABELS: Record<FlagColor, { label: string; shortLabel: string }> = {
@@ -805,17 +805,17 @@ export function ConceptFilterBar({
             title={
               matchedFsrsCount === 0
                 ? isEn
-                  ? 'No FSRS cards available for matched concepts'
-                  : '当前命中知识点暂无可抽背的 FSRS 卡片'
+                  ? 'No flashcards available for matched concepts'
+                  : '当前命中知识点暂无可抽背的记忆卡片'
                 : isEn
-                  ? `Start FSRS drill with matched concepts (${matchedFsrsCount} cards)`
-                  : `使用命中知识点启动 FSRS 抽背（${matchedFsrsCount} 张卡）`
+                  ? `Start flashcard drill with matched concepts (${matchedFsrsCount} cards)`
+                  : `使用命中知识点启动记忆卡抽背（${matchedFsrsCount} 张卡）`
             }
             onClick={handleLaunchFsrs}
             className="h-6 px-2 text-[11px]"
           >
             <Sparkles className="h-3 w-3" strokeWidth={1.75} />
-            {isEn ? 'FSRS Drill' : 'FSRS 抽背'}
+            {isEn ? 'Flashcard Drill' : '记忆卡抽背'}
           </Button>
           <Button
             size="xs"
@@ -1135,17 +1135,17 @@ export function ConceptFilterBar({
             title={
               matchedFsrsCount === 0
                 ? isEn
-                  ? 'No FSRS cards available for matched concepts'
-                  : '当前命中知识点暂无可抽背的 FSRS 卡片'
+                  ? 'No flashcards available for matched concepts'
+                  : '当前命中知识点暂无可抽背的记忆卡片'
                 : isEn
-                  ? `Start FSRS drill with matched concepts (${matchedFsrsCount} cards)`
-                  : `使用命中知识点启动 FSRS 抽背（${matchedFsrsCount} 张卡）`
+                  ? `Start flashcard drill with matched concepts (${matchedFsrsCount} cards)`
+                  : `使用命中知识点启动记忆卡抽背（${matchedFsrsCount} 张卡）`
             }
             onClick={handleLaunchFsrs}
             className="h-6 px-2 text-[11px]"
           >
             <Sparkles className="h-3 w-3" strokeWidth={1.75} />
-            {isEn ? `FSRS Drill (${matchedFsrsCount})` : `FSRS 抽背 (${matchedFsrsCount})`}
+            {isEn ? `Flashcard Drill (${matchedFsrsCount})` : `记忆卡抽背 (${matchedFsrsCount})`}
           </Button>
           <Button
             size="xs"

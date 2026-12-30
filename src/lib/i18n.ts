@@ -37,7 +37,7 @@ export const BASE_ZH_CN_MESSAGES = {
   // Navigation
   'nav.dashboard': '学习总览',
   'nav.collections': '收藏夹',
-  'nav.flashcards': 'FSRS 闪卡',
+  'nav.flashcards': '记忆闪卡',
   'nav.errorsWeakness': '错题与薄弱点',
   'nav.analytics': '学习分析',
   'nav.graph': '知识图谱',
@@ -206,7 +206,7 @@ export const BASE_ZH_CN_MESSAGES = {
 
   // Dashboard
   'dashboard.title': '学习总览',
-  'dashboard.subtitle': '追踪章节进度、FSRS 待复习队列与薄弱考点',
+  'dashboard.subtitle': '追踪章节进度、待复习记忆卡与薄弱考点',
   'dashboard.continueStudy': '继续学习',
   'dashboard.dueFlashcards': '待复习闪卡',
   'dashboard.unresolvedErrors': '待攻克错题',
@@ -241,7 +241,7 @@ export const BASE_ZH_CN_MESSAGES = {
   'errors.lowConfidence': '低信心标记',
 
   // Flashcards
-  'flashcards.title': 'FSRS 间隔复习',
+  'flashcards.title': '间隔记忆复习',
   'flashcards.subtitle': '基于记忆曲线安排概念与挖空主动回忆',
   'flashcards.dueCount': '待复习 {{count}} 张',
   'flashcards.showAnswer': '显示答案',
@@ -309,7 +309,7 @@ export const BASE_EN_MESSAGES: Record<UiMessageKey, string> = {
   // Navigation
   'nav.dashboard': 'Dashboard',
   'nav.collections': 'Collections',
-  'nav.flashcards': 'FSRS Flashcards',
+  'nav.flashcards': 'Flashcards',
   'nav.errorsWeakness': 'Errors & Weaknesses',
   'nav.analytics': 'Analytics',
   'nav.graph': 'Knowledge Graph',
@@ -478,7 +478,7 @@ export const BASE_EN_MESSAGES: Record<UiMessageKey, string> = {
 
   // Dashboard
   'dashboard.title': 'Dashboard',
-  'dashboard.subtitle': 'Track module progress, due FSRS reviews, and weak areas',
+  'dashboard.subtitle': 'Track module progress, due spaced reviews, and weak areas',
   'dashboard.continueStudy': 'Continue studying',
   'dashboard.dueFlashcards': 'Due flashcards',
   'dashboard.unresolvedErrors': 'Unresolved errors',
@@ -513,7 +513,7 @@ export const BASE_EN_MESSAGES: Record<UiMessageKey, string> = {
   'errors.lowConfidence': 'Low confidence',
 
   // Flashcards
-  'flashcards.title': 'FSRS Spaced Repetition',
+  'flashcards.title': 'Spaced Review',
   'flashcards.subtitle': 'Active recall for core concepts and cloze cards scheduled by memory curve',
   'flashcards.dueCount': '{{count}} due',
   'flashcards.showAnswer': 'Show answer',

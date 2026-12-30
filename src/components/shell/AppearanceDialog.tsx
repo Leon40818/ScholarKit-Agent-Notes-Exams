@@ -334,7 +334,7 @@ export function AppearanceDialog({
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 py-4 space-y-5">
+        <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 pt-4 space-y-5 sk-safe-bottom [--sk-pb:1.25rem]">
           {/* TAB 1: COLOR THEME */}
           {activeTab === 'theme' && (
             <div role="tabpanel" aria-label={t('appearance.tabTheme')} className="space-y-5">
@@ -966,8 +966,8 @@ export function AppearanceDialog({
                   </h3>
                   <p className="text-[11px] text-muted-foreground">
                     {locale === 'en'
-                      ? 'Switch between everyday plain language (default) and technical engineering terms (FSRS, RAG, Embedding, Token).'
-                      : '默认标准模式将底层工程术语转为直观大白话；高级模式完整展示 FSRS、RAG、Embedding、Token 等专业名词。'}
+                      ? 'Switch between everyday plain language (default) and technical terms (spaced-review metrics, RAG, Embedding, Token).'
+                      : '默认标准模式使用直观大白话；高级模式完整展示间隔复习参数、RAG、Embedding、Token 等专业名词。'}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -984,8 +984,8 @@ export function AppearanceDialog({
                         id: 'advanced' as const,
                         titleZh: '专业高级模式',
                         titleEn: 'Advanced Engineering Mode',
-                        descZh: '完整显示 FSRS、Retrievability、RAG、Embedding、Top-K 与 Token 遥测术语。',
-                        descEn: 'Shows FSRS, Retrievability, RAG, Embedding, Top-K, and Token telemetry labels.',
+                        descZh: '完整显示间隔复习算法参数、Retrievability、RAG、Embedding、Top-K 与 Token 遥测术语。',
+                        descEn: 'Shows spaced-review algorithm metrics, Retrievability, RAG, Embedding, Top-K, and Token telemetry labels.',
                       },
                     ] as const
                   ).map((item) => {

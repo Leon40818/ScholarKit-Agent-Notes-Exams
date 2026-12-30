@@ -30,9 +30,17 @@ export function App() {
       const exam =
         activeCourse.exams.find((e) => e.id === route.examId) ?? activeCourse.exams[0];
       if (exam) {
+        const customSig = route.customQuestions
+          ? route.customQuestions.map((q) => q.id).join(',')
+          : 'full';
+        let sigHash = 0x811c9dc5;
+        for (let i = 0; i < customSig.length; i++) {
+          sigHash ^= customSig.charCodeAt(i);
+          sigHash = Math.imul(sigHash, 0x01000193);
+        }
         return (
           <ExamWorkbench
-            key={`${exam.id}:${route.customTitle ?? 'default'}:${route.questionId ?? ''}`}
+            key={`${exam.id}:${route.customTitle ?? 'default'}:${(sigHash >>> 0).toString(16)}:${route.questionId ?? ''}`}
             exam={exam}
             initialQuestionId={route.questionId}
             customTitle={route.customTitle}

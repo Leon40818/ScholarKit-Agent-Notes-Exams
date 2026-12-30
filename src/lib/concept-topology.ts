@@ -102,11 +102,11 @@ export function computeCourseTopology(course: CompiledCourse): CourseTopology {
   if (cached) return cached;
 
   const moduleOrder = new Map<string, number>();
-  for (const mod of course.modules) {
+  for (const mod of course.modules ?? []) {
     moduleOrder.set(mod.meta.id, mod.meta.order);
   }
 
-  const allConceptIds = new Set<string>(Object.keys(course.concepts));
+  const allConceptIds = new Set<string>(Object.keys(course.concepts ?? {}));
   const layers = computeSubsetLayers(course, allConceptIds);
 
   const directParents = new Map<string, string[]>();
@@ -153,7 +153,7 @@ export function computeCourseTopology(course: CompiledCourse): CourseTopology {
 
     const parents = Array.from(
       new Set(
-        rec.concept.prereqs.filter((p) => p !== cid && allConceptIds.has(p)),
+        (rec?.concept?.prereqs ?? []).filter((p) => p !== cid && allConceptIds.has(p)),
       ),
     );
     directParents.set(cid, parents);
@@ -172,8 +172,8 @@ export function computeCourseTopology(course: CompiledCourse): CourseTopology {
     }
   }
 
-  for (const mod of course.modules) {
-    for (const block of mod.blocks) {
+  for (const mod of course.modules ?? []) {
+    for (const block of mod.blocks ?? []) {
       if (block.type === 'compare') {
         registerCompareGroup(block.conceptIds);
       }

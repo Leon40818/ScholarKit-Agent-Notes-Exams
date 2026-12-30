@@ -36,6 +36,7 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
     setAnswerSelection,
     evaluateAnswerBubbleSelection,
     setSettingsOpen,
+    openSettingsAtTab,
     setActivePromptModeId,
     sendQuestion,
     streamingView,
@@ -126,6 +127,39 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
           }}
           className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-3 py-3 space-y-3"
         >
+        {/* Lazy Unlock Banner: always visible when vault is locked, even if historical messages exist */}
+        {vaultLocked && (
+          <div
+            data-testid="ai-vault-locked-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-warn/45 bg-sem-warn-soft/35 px-3 py-2.5 text-[11px] text-foreground"
+          >
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                <span>
+                  {isEn
+                    ? 'Your AI key vault is locked for this tab.'
+                    : 'AI 密钥保护锁已开启，输入访问密码后即可继续对话。'}
+                </span>
+              </span>
+              <p className="text-[10.5px] text-muted-foreground">
+                {isEn
+                  ? 'This password only protects your AI keys. If forgotten, you can clear & re-enter keys in Settings — your notes, mistakes, and review progress are completely unaffected.'
+                  : '此密码仅保护您的 AI 密钥；忘记密码可在设置中点「清空密钥并重填」，笔记、错题和复习进度完全不受影响。'}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="ai-vault-banner-unlock-btn"
+              onClick={() => openSettingsAtTab('transport')}
+            >
+              {isEn ? 'Unlock' : '输入密码解锁'}
+            </Button>
+          </div>
+        )}
+
         {showOnboardingPrimary && (
           <div
             data-testid="ai-onboarding-card"
@@ -177,34 +211,10 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
               ))}
             </div>
 
-            {vaultLocked && (
-              <div
-                data-testid="ai-vault-locked-banner"
-                className="flex items-center justify-between gap-2 rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-2 text-[11px] text-foreground"
-              >
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <Lock className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
-                  <span>
-                    {isEn
-                      ? 'Your local API Key vault is locked for this tab.'
-                      : '本地加密保险箱已上锁，解锁后即可恢复全部密钥。'}
-                  </span>
-                </span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  {isEn ? 'Unlock' : '前往解锁'}
-                </Button>
-              </div>
-            )}
-
             {/* 2-Step Quick Onboarding Guide with Direct Official Key Portals */}
             <div className="rounded-lg border border-border bg-surface p-2.5 space-y-2 text-[11px]">
               <div className="font-semibold text-foreground">
-                {isEn ? '2-Step Quick Start (BYOK)' : '两步极速启用 AI 助教'}
+                {isEn ? '2-Step Quick Start' : '两步极速启用 AI 助教'}
               </div>
               <ol className="list-decimal space-y-1.5 pl-4 text-muted-foreground">
                 <li>
@@ -245,8 +255,8 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sem-ok" strokeWidth={1.75} />
               <span>
                 {isEn
-                  ? 'Privacy guarantee: API keys stay strictly in browser storage, never enter IndexedDB, and are stripped from exported JSON backups.'
-                  : '隐私隔离保证：API Key 仅保存在本机浏览器存储中，绝不写入 IndexedDB，也不会随学习进度 JSON 导出。'}
+                  ? 'Privacy guarantee: API keys stay strictly in browser private storage, separate from study records, and are stripped from exported JSON backups.'
+                  : '隐私隔离保证：API Key 仅保存在本机浏览器隐私区，与学习记录完全分离，也不会随进度 JSON 导出。'}
               </span>
             </div>
 

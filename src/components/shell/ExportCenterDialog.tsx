@@ -116,10 +116,10 @@ const JSON_SLICE_ITEMS: readonly JsonSliceDescriptor[] = [
   },
   {
     key: 'fsrs',
-    label: { zh: 'FSRS 间隔复习卡', en: 'FSRS Spaced Repetition Cards' },
+    label: { zh: '间隔复习记忆卡', en: 'Spaced-Review Flashcards' },
     desc: {
-      zh: 'ts-fsrs 记忆曲线调度状态与复习计数',
-      en: 'ts-fsrs memory scheduling state and review counters',
+      zh: '记忆曲线复习排程状态与复习计数',
+      en: 'Memory-curve review schedule state and review counters',
     },
   },
   {
@@ -142,8 +142,8 @@ const JSON_SLICE_ITEMS: readonly JsonSliceDescriptor[] = [
     key: 'analytics_logs',
     label: { zh: PROGRESS_SECTION_LABELS.analytics_logs, en: 'Analytics Logs & Reports' },
     desc: {
-      zh: 'FSRS 复习流水、每日学习统计聚合与已保存的 AI 诊断报告',
-      en: 'FSRS review logs, daily study aggregates, and saved diagnostic reports',
+      zh: '记忆卡复习流水、每日学习统计聚合与已保存的 AI 诊断报告',
+      en: 'Flashcard review logs, daily study aggregates, and saved diagnostic reports',
     },
   },
   {
@@ -249,7 +249,7 @@ const PRIORITY_OPTIONS: Array<{
 const SIGNAL_OPTIONS: Array<{ key: StudySignalFilter; label: { zh: string; en: string } }> = [
   { key: 'has_note', label: { zh: '有批注', en: 'Has Note' } },
   { key: 'has_wrong', label: { zh: '有错题', en: 'Has Mistake' } },
-  { key: 'fsrs_due', label: { zh: '待复习 FSRS', en: 'FSRS Due' } },
+  { key: 'fsrs_due', label: { zh: '待复习记忆卡', en: 'Review Due' } },
 ];
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -349,8 +349,8 @@ function summarizeGranularFilter(
 
   if (filter.signals.length > 0) {
     const sMap: Record<StudySignalFilter, string> = isEn
-      ? { has_note: 'Has Note', has_wrong: 'Has Mistake', fsrs_due: 'FSRS Due' }
-      : { has_note: '有批注', has_wrong: '有错题', fsrs_due: '待复习FSRS' };
+      ? { has_note: 'Has Note', has_wrong: 'Has Mistake', fsrs_due: 'Review Due' }
+      : { has_note: '有批注', has_wrong: '有错题', fsrs_due: '待复习记忆卡' };
     parts.push(filter.signals.map((s) => sMap[s]).join(' + '));
   }
 
@@ -1109,7 +1109,7 @@ export function ExportCenterDialog({
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 py-4 space-y-4 sk-safe-bottom">
+        <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 pt-4 space-y-4 sk-safe-bottom [--sk-pb:1.25rem]">
           {activeTab === 'json' ? (
             <div role="tabpanel" aria-label={t('export.tabJson')} className="space-y-4">
               {/* Privacy & Partial Merge Guarantee Banner */}
@@ -1750,7 +1750,7 @@ export function ExportCenterDialog({
                           strokeWidth={1.75}
                         />
                         <span className="text-xs font-semibold text-foreground leading-snug">
-                          {isEn ? 'Browser Storage (IndexedDB)' : '本机浏览器存储 (IndexedDB)'}
+                          {isEn ? 'Browser Local Storage' : '浏览器本地存储'}
                         </span>
                       </div>
                       {isBrowserStorageActive ? (
@@ -1769,8 +1769,8 @@ export function ExportCenterDialog({
                     </div>
                     <p className="text-[11.5px] leading-relaxed text-muted-foreground">
                       {isEn
-                        ? 'Zero setup out of the box. Mastery ratings, flags, notes, mistakes, and FSRS queues save automatically inside this browser.'
-                        : '零配置开箱即用，熟练度、标旗、批注、错题与 FSRS 复习进度自动保存在当前浏览器中，无需手动选文件。'}
+                        ? 'Zero setup out of the box. Mastery ratings, flags, notes, mistakes, and flashcard review progress save automatically inside this browser.'
+                        : '零配置开箱即用，熟练度、标旗、批注、错题与记忆卡片复习进度自动保存在当前浏览器中，无需手动选文件。'}
                     </p>
                   </div>
                   <div className="border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
@@ -1866,8 +1866,8 @@ export function ExportCenterDialog({
                     </div>
                     <p className="text-[11.5px] text-muted-foreground">
                       {isEn
-                        ? 'The File System Access API is currently supported on desktop Chrome / Edge. Browser auto-save remains fully active, and you can import/export JSON backups anytime.'
-                        : 'File System Access API 目前仅受 Chrome / Edge 桌面端完整支持。您仍可放心使用本设备浏览器自动保存，或在「程序备份 (JSON)」页签随时一键导入导出。'}
+                        ? 'Local File Mount is currently supported on desktop Chrome / Edge. Browser auto-save remains fully active, and you can import/export JSON backups anytime.'
+                        : '本地文件直连目前仅受 Chrome / Edge 桌面端完整支持。您仍可放心使用本设备浏览器自动保存，或在「程序备份 (JSON)」页签随时一键导入导出。'}
                     </p>
                   </div>
                 </div>
@@ -1906,7 +1906,7 @@ export function ExportCenterDialog({
                     {fsaSupported && (
                       <Badge variant="neutral" className="text-[10px]">
                         <ShieldCheck className="h-3 w-3 text-sem-ok" strokeWidth={1.75} />
-                        {isEn ? 'File System Access Ready' : 'File System Access API 可用'}
+                        {isEn ? 'Local File Mount Ready' : '本地文件直连可用'}
                       </Badge>
                     )}
                     <Badge variant={mountPermissionBadge.variant}>
@@ -2005,13 +2005,13 @@ export function ExportCenterDialog({
                   <span className="min-w-0 flex-1 space-y-1">
                     <span className="block text-xs font-semibold text-foreground">
                       {isEn
-                        ? 'Local-file-only privacy mode (clear browser IndexedDB mirror, keep handle only)'
-                        : '仅本地文件模式（清空浏览器数据库副本，仅留文件句柄）'}
+                        ? 'Local-file-only privacy mode (clear browser local storage mirror, keep file link only)'
+                        : '仅本地文件模式（清空浏览器本地存储副本，仅留文件句柄）'}
                     </span>
                     <span className="block text-[11.5px] leading-relaxed text-muted-foreground">
                       {isEn
                         ? 'Safely flushes and verifies your progress to disk before clearing the local browser copy. Ideal for shared computers or strict privacy.'
-                        : '开启前会先将全部进度安全写盘校验，随后清空浏览器 IndexedDB 里的学习内容副本。适合公用电脑或高隐私要求场景。'}
+                        : '开启前会先将全部进度安全写盘校验，随后清空浏览器本地存储里的学习内容副本。适合公用电脑或高隐私要求场景。'}
                     </span>
                   </span>
                 </label>
@@ -2052,6 +2052,31 @@ export function ExportCenterDialog({
               </div>
             </div>
           )}
+        </div>
+
+        {/* Sticky Dialog Footer */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-surface-subtle/60 px-4 sm:px-5 pt-3 sk-safe-bottom [--sk-pb:1rem]">
+          <span className="text-[11px] text-muted-foreground">
+            {activeTab === 'local_mount'
+              ? isMountedGranted
+                ? isEn
+                  ? `Connected: ${localMountStatus.fileName ?? 'local file'}`
+                  : `已挂载：${localMountStatus.fileName ?? '本地文件'}`
+                : isEn
+                  ? 'All progress stays strictly on your device'
+                  : '学习进度完全保存在本机'
+              : isEn
+                ? 'API keys are never exported into backups'
+                : '导出文件永远不包含任何 API 密钥'}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-center-close-btn"
+            onClick={() => closeExportCenter()}
+          >
+            {isEn ? 'Done' : '完成'}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
