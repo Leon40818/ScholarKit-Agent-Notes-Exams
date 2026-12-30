@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CornerUpLeft,
   Database,
   Download,
   Eye,
@@ -172,6 +173,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     closeRightPanel,
     inspectedMedia,
     inspectorDock,
+    jumpOriginStack,
+    returnToJumpOrigin,
+    clearJumpOriginStack,
     setCommandOpen,
     openExportCenter,
     reloadStorage,
@@ -231,6 +235,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const consumeExportForcedTab = useCallback(() => {
     setExportForcedTab(null);
   }, []);
+
+  // Global Alt+ArrowLeft returns to the previous citation jump origin
+  useEffect(() => {
+    if (jumpOriginStack.length === 0) return;
+    const onAltLeft = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') {
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        returnToJumpOrigin();
+      }
+    };
+    window.addEventListener('keydown', onAltLeft);
+    return () => window.removeEventListener('keydown', onAltLeft);
+  }, [jumpOriginStack.length, returnToJumpOrigin]);
 
   const unresolvedWrongCount = wrongItems.filter((w) => !w.resolved).length;
   const activeModule =
@@ -1628,6 +1646,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
 
               {children}
+
+              {/* Floating Cooperative [S#] Citation Return Pill (Alt+Left) */}
+              {jumpOriginStack.length > 0 && (
+                <div
+                  data-testid="citation-return-pill"
+                  className="no-print sticky bottom-4 z-30 mt-6 flex justify-center pointer-events-none"
+                >
+                  <div className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface/95 pl-3 pr-1.5 py-1 text-xs shadow-xl backdrop-blur-md">
+                    <button
+                      type="button"
+                      data-testid="citation-return-btn"
+                      onClick={returnToJumpOrigin}
+                      title={
+                        locale === 'en'
+                          ? 'Return to previous reading position (Alt+Left)'
+                          : '返回原阅读位置（快捷键 Alt+←）'
+                      }
+                      className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary transition-colors cursor-pointer"
+                    >
+                      <CornerUpLeft className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                      <span>
+                        {locale === 'en'
+                          ? `Return to ${jumpOriginStack[0].label}`
+                          : `返回原阅读位置 · ${jumpOriginStack[0].label}`}
+                      </span>
+                      <kbd className="rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-muted-foreground">
+                        Alt+←
+                      </kbd>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearJumpOriginStack}
+                      aria-label={locale === 'en' ? 'Dismiss return pill' : '关闭回跳提示'}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3 w-3" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                </div>
+              )}
             </main>
           </MediaSplitLayout>
 

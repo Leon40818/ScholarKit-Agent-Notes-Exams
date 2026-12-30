@@ -154,6 +154,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     saveModuleReadingPosition,
     inspectedMedia,
     inspectorDock,
+    ephemeralRevealBlockId,
     openAiTutor,
     showToast,
     navigate,
@@ -326,6 +327,9 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     const isCram = readingMode === 'cram';
 
     const kept = module.blocks.filter((b) => {
+      if (ephemeralRevealBlockId && b.id === ephemeralRevealBlockId) {
+        return true;
+      }
       if (b.type === 'concept') {
         return matchesConceptFilter(b.id);
       }
@@ -370,7 +374,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     });
 
     return { visibleBlocks: pruned };
-  }, [module.blocks, readingMode, isConceptFilterActive, matchesConceptFilter]);
+  }, [module.blocks, readingMode, isConceptFilterActive, matchesConceptFilter, ephemeralRevealBlockId]);
 
   const visibleConceptIds = useMemo(
     () => visibleBlocks.filter((b) => b.type === 'concept').map((b) => b.id),
@@ -831,7 +835,15 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
               case 'prose':
                 return (
-                  <div key={block.id}>
+                  <div
+                    key={block.id}
+                    id={`block-${block.id}`}
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-xl border border-dashed border-primary/55 bg-primary-soft/20 p-3 transition-all',
+                    )}
+                  >
                     <RichHtml
                       html={block.html}
                       masked={clozeEnabled}
@@ -843,37 +855,62 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
               case 'concept':
                 return (
-                  <KnowledgeCard
+                  <div
                     key={block.id}
-                    concept={block}
-                    compact={readingMode === 'cram'}
-                    revealAllSignal={clozeRevealSignal}
-                    hideAllSignal={clozeHideSignal}
-                  />
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-2xl ring-1 ring-dashed ring-primary/55 transition-all',
+                    )}
+                  >
+                    <KnowledgeCard
+                      concept={block}
+                      compact={readingMode === 'cram'}
+                      revealAllSignal={clozeRevealSignal}
+                      hideAllSignal={clozeHideSignal}
+                    />
+                  </div>
                 );
 
               case 'example':
-                return <WorkedExample key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <WorkedExample block={block} />
+                  </div>
+                );
 
               case 'compare':
-                return <ComparisonMatrix key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <ComparisonMatrix block={block} />
+                  </div>
+                );
 
               case 'callout':
-                return <Callout key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <Callout block={block} />
+                  </div>
+                );
 
               case 'diagram':
-                return <DiagramBlock key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <DiagramBlock block={block} />
+                  </div>
+                );
 
               case 'bilingual':
                 return (
-                  <BilingualBridgeBlock
-                    key={block.id}
-                    block={block}
-                    globalLang={languageMode}
-                    masked={clozeEnabled}
-                    revealSignal={clozeRevealSignal}
-                    hideSignal={clozeHideSignal}
-                  />
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <BilingualBridgeBlock
+                      block={block}
+                      globalLang={languageMode}
+                      masked={clozeEnabled}
+                      revealSignal={clozeRevealSignal}
+                      hideSignal={clozeHideSignal}
+                    />
+                  </div>
                 );
             }
           })}

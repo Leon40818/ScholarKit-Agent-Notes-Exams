@@ -17,6 +17,7 @@ import type {
   AiMemoryRecord,
   AiMessageRecord,
   AiMessageTelemetry,
+  AiSourceCitationRef,
   AiThreadRecord,
 } from '@/engine/db';
 import type { AiRagResult, CitedConcept } from '@/engine/ai-rag';
@@ -217,6 +218,7 @@ export interface ActiveStreamSession {
   providerLabel: string;
   telemetry?: AiMessageTelemetry;
   citedConcepts: CitedConcept[];
+  sourceCitations: AiSourceCitationRef[];
   injectedMemoryIds: string[];
   promptModeId: string;
   diagnosticsSummary: string;

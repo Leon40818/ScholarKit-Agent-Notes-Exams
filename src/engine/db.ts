@@ -273,6 +273,16 @@ export interface AiQuotedExcerpt {
   excerpt: string;
 }
 
+export interface AiSourceCitationRef {
+  num: number;
+  label: string;
+  kind: string;
+  moduleId: string;
+  blockId?: string;
+  conceptId?: string;
+  excerpt: string;
+}
+
 export interface AiMessageRecord {
   id: string;
   role: 'user' | 'assistant';
@@ -285,6 +295,8 @@ export interface AiMessageRecord {
   errorInfo?: AiMessageErrorInfo;
   reasoning?: string;
   citedConcepts?: AiMessageCitedConcept[];
+  /** Ordered `[S1]..[Sn]` source citations for inline pills & left-pane back-jump. */
+  sourceCitations?: AiSourceCitationRef[];
   injectedMemoryIds?: string[];
   contextLabel?: string;
   promptModeId?: string;
@@ -1281,6 +1293,38 @@ export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
     }
     if (normalizedQuotes.length > 0) {
       msg.quotedExcerpts = normalizedQuotes;
+    }
+  }
+  if (Array.isArray(obj.sourceCitations)) {
+    const normalizedSources: AiSourceCitationRef[] = [];
+    const seenNums = new Set<number>();
+    for (const rawSrc of obj.sourceCitations) {
+      if (!rawSrc || typeof rawSrc !== 'object') continue;
+      const item = rawSrc as Record<string, unknown>;
+      const num = typeof item.num === 'number' && Number.isInteger(item.num) && item.num > 0
+        ? item.num
+        : 0;
+      const label = typeof item.label === 'string' ? item.label.trim().slice(0, 120) : '';
+      const moduleId = typeof item.moduleId === 'string' ? item.moduleId.trim() : '';
+      if (!num || !label || !moduleId || seenNums.has(num)) continue;
+      seenNums.add(num);
+      normalizedSources.push({
+        num,
+        label,
+        kind: typeof item.kind === 'string' ? item.kind.trim().slice(0, 24) : 'concept',
+        moduleId,
+        ...(typeof item.blockId === 'string' && item.blockId.trim()
+          ? { blockId: item.blockId.trim() }
+          : {}),
+        ...(typeof item.conceptId === 'string' && item.conceptId.trim()
+          ? { conceptId: item.conceptId.trim() }
+          : {}),
+        excerpt: typeof item.excerpt === 'string' ? item.excerpt.trim().slice(0, 260) : '',
+      });
+      if (normalizedSources.length >= 16) break;
+    }
+    if (normalizedSources.length > 0) {
+      msg.sourceCitations = normalizedSources;
     }
   }
   if (typeof obj.anchorConceptId === 'string' && obj.anchorConceptId.trim()) {

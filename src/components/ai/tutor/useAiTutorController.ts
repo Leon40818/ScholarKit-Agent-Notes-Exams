@@ -51,6 +51,11 @@ import {
   type ThinkingDialLevel,
 } from '@/engine/ai-thinking';
 import { buildAiRagContext } from '@/engine/ai-rag';
+import { getCoursePassageIndex } from '@/engine/rag-chunks';
+import {
+  querySemanticScoresWithCoverageGate,
+  resolveEffectiveEmbeddingConfig,
+} from '@/engine/vector-store';
 import {
   buildHistoryWindow,
   useAiWorkspace,
@@ -141,6 +146,7 @@ export function useAiTutorController() {
     aiContextSeed,
     clearAiContextSeed,
     openConceptDrawer,
+    jumpToCitationSource,
     drawerConceptId,
     drawerOpen,
     rightPanelTab,
@@ -739,6 +745,9 @@ export function useAiTutorController() {
         ...(session.telemetry ? { telemetry: session.telemetry } : {}),
         ...(finalReasoning ? { reasoning: finalReasoning } : {}),
         citedConcepts: session.citedConcepts,
+        ...(session.sourceCitations.length > 0
+          ? { sourceCitations: session.sourceCitations }
+          : {}),
         injectedMemoryIds: session.injectedMemoryIds,
         promptModeId: session.promptModeId,
         diagnosticsSummary: session.diagnosticsSummary,
@@ -2553,6 +2562,39 @@ export function useAiTutorController() {
         ? workspace.memories
         : [];
 
+      // Optional Tier 2 semantic vector scores (strictly coverage-gated >= 95%, fails gracefully to Tier 0)
+      let semanticChunkScores: Map<string, number> | undefined;
+      if (currentConfig.enableNoteRag) {
+        const embCfg = resolveEffectiveEmbeddingConfig(currentConfig);
+        if (embCfg) {
+          try {
+            const embController = new AbortController();
+            const embTimer = window.setTimeout(() => embController.abort(), 2200);
+            try {
+              const passageIndex = getCoursePassageIndex(activeCourse);
+              const vecRes = await querySemanticScoresWithCoverageGate(
+                activeCourse.meta.id,
+                passageIndex.chunks,
+                trimmed,
+                embCfg,
+                {
+                  useCorsProxy: currentConfig.useCorsProxy,
+                  corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+                  signal: embController.signal,
+                },
+              );
+              if (vecRes.passedGate && vecRes.scores.size > 0) {
+                semanticChunkScores = vecRes.scores;
+              }
+            } finally {
+              window.clearTimeout(embTimer);
+            }
+          } catch {
+            // Silent fallback to Tier 0 offline hybrid BM25+ RAG
+          }
+        }
+      }
+
       const rag = buildAiRagContext({
         course: activeCourse,
         searchEngine,
@@ -2569,6 +2611,7 @@ export function useAiTutorController() {
         customPromptPresets: workspace.promptPresets,
         styleSliders,
         mountedSkillIds: effectiveTurnSkillIds,
+        semanticChunkScores,
         contextDepth: currentConfig.contextDepth,
         languageMode,
         enablePersonalMemory: currentConfig.enablePersonalMemory,
@@ -2688,6 +2731,7 @@ export function useAiTutorController() {
         modelName: requestProfile.model.trim(),
         providerLabel: PROVIDER_LABEL[requestProfile.provider],
         citedConcepts: rag.citedConcepts,
+        sourceCitations: rag.sourceCitations,
         injectedMemoryIds: rag.injectedMemoryIds,
         promptModeId: effectiveModeId,
         diagnosticsSummary,
@@ -2709,6 +2753,7 @@ export function useAiTutorController() {
           modelName: session.modelName,
           providerLabel: session.providerLabel,
           citedConcepts: rag.citedConcepts,
+          ...(rag.sourceCitations.length > 0 ? { sourceCitations: rag.sourceCitations } : {}),
           injectedMemoryIds: rag.injectedMemoryIds,
           promptModeId: effectiveModeId,
           diagnosticsSummary,
@@ -3219,6 +3264,28 @@ export function useAiTutorController() {
     [],
   );
 
+  const handleAskAiFixDiagram = useCallback(
+    (code: string, errorMsg: string) => {
+      const prompt = isEn
+        ? `Please fix the syntax error in this Mermaid diagram and return ONLY a valid \`\`\`mermaid code block:\nError: ${errorMsg}\n\`\`\`mermaid\n${code}\n\`\`\``
+        : `请修复下面 Mermaid 图表的语法错误，只返回修正后可直接渲染的 \`\`\`mermaid 代码块：\n报错：${errorMsg}\n\`\`\`mermaid\n${code}\n\`\`\``;
+      setInput(prompt);
+      composerRef.current?.focus();
+    },
+    [isEn],
+  );
+
+  const handleAskAiConvertPlantUml = useCallback(
+    (code: string) => {
+      const prompt = isEn
+        ? `Please convert this PlantUML diagram into an equivalent local \`\`\`mermaid diagram with clean labels:\n\`\`\`plantuml\n${code}\n\`\`\``
+        : `请将下面的 PlantUML 代码等价转换为可在本地离线渲染的标准 \`\`\`mermaid 图表：\n\`\`\`plantuml\n${code}\n\`\`\``;
+      setInput(prompt);
+      composerRef.current?.focus();
+    },
+    [isEn],
+  );
+
   // Stable action dispatch bag for React.memo(AiMessageCard) so typing or streaming
   // NEVER invalidates props on prior completed message cards.
   const cardActionsRef = useRef({
@@ -3230,6 +3297,9 @@ export function useAiTutorController() {
     setEditingUserTurnId,
     setEditingUserTurnText,
     openConceptDrawer,
+    jumpToCitationSource,
+    handleAskAiFixDiagram,
+    handleAskAiConvertPlantUml,
     locateMessageById,
     setForcedReasoningOpenIds,
     handleCopyMessage,
@@ -3266,6 +3336,9 @@ export function useAiTutorController() {
     setEditingUserTurnId,
     setEditingUserTurnText,
     openConceptDrawer,
+    jumpToCitationSource,
+    handleAskAiFixDiagram,
+    handleAskAiConvertPlantUml,
     locateMessageById,
     setForcedReasoningOpenIds,
     handleCopyMessage,

@@ -79,17 +79,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { AiMediaEmbeddingSettingsTab } from './AiMediaEmbeddingSettingsTab';
 import { formatCompactTokens, inferModelContextLimit } from '@/lib/context-metrics';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
-type SettingsTabId = 'connection' | 'models' | 'thinking' | 'transport';
+type SettingsTabId = 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport';
 type PresetCategoryFilter = 'all' | AiPresetCategory;
 
 const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; labelZh: string; labelEn: string }> = [
   { id: 'connection', labelZh: '连接与密钥', labelEn: 'Connection & Keys' },
   { id: 'models', labelZh: '模型与参数', labelEn: 'Models & Params' },
   { id: 'thinking', labelZh: '思考与扩展', labelEn: 'Thinking & Extras' },
+  { id: 'media_rag', labelZh: '向量与绘图', labelEn: 'Embedding & Image' },
   { id: 'transport', labelZh: '传输与隐私', labelEn: 'Transport & Privacy' },
 ];
 
@@ -889,6 +891,7 @@ export function AiSettingsDialog({
     connection: !baseUrlValidation.ok && activeProfile.baseUrl.trim().length > 0,
     models: false,
     thinking: !extraBodyValidation.ok || !customHeadersValidation.ok,
+    media_rag: false,
     transport: httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok,
   };
 
@@ -3129,6 +3132,10 @@ export function AiSettingsDialog({
                       </p>
                     </section>
                   </>
+                )}
+
+                {activeTab === 'media_rag' && (
+                  <AiMediaEmbeddingSettingsTab draft={draft} setDraft={setDraft} />
                 )}
 
                 {/* Multi-Key Connectivity Health Check Result Box */}

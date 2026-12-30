@@ -562,6 +562,12 @@ function buildSeedFsrsCards(course: CompiledCourse): StoredFsrsCard[] {
   return cards;
 }
 
+export interface JumpOriginEntry {
+  route: AppRoute;
+  scrollY: number;
+  label: string;
+}
+
 interface StudyContextValue {
   isPortable: boolean;
   courses: CompiledCourse[];
@@ -749,6 +755,18 @@ interface StudyContextValue {
   setInspectorDock: (mode: InspectorDockMode) => void;
   returnToDockedInspector: () => void;
 
+  /** Cooperative [S#] citation back-jump stack & temporary reveal of filtered blocks. */
+  jumpOriginStack: JumpOriginEntry[];
+  ephemeralRevealBlockId: string | null;
+  jumpToCitationSource: (citation: {
+    moduleId: string;
+    blockId?: string;
+    conceptId?: string;
+    label: string;
+  }) => void;
+  returnToJumpOrigin: () => void;
+  clearJumpOriginStack: () => void;
+
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
   exportCenterOpen: boolean;
@@ -906,6 +924,9 @@ function StudyProviderInner({
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiContextSeed, setAiContextSeed] = useState<AiContextSeed | null>(null);
   const [inspectedMedia, setInspectedMedia] = useState<MediaInspectorItem | null>(null);
+  const [jumpOriginStack, setJumpOriginStack] = useState<JumpOriginEntry[]>([]);
+  const [ephemeralRevealBlockId, setEphemeralRevealBlockId] = useState<string | null>(null);
+  const ephemeralFlashTimerRef = useRef<number | null>(null);
   const [inspectorDock, setInspectorDockState] = useState<InspectorDockMode>('top');
   const [lastDockedMode, setLastDockedMode] = useState<'top' | 'left'>('top');
   const [inspectorSessionId, setInspectorSessionId] = useState(0);
@@ -1612,6 +1633,81 @@ function StudyProviderInner({
     },
     [activeCourse.meta.id],
   );
+
+  const jumpToCitationSource = useCallback(
+    (citation: {
+      moduleId: string;
+      blockId?: string;
+      conceptId?: string;
+      label: string;
+    }) => {
+      if (!citation.moduleId) return;
+      const currentScrollY = typeof window !== 'undefined' ? Math.round(window.scrollY) : 0;
+      const currentMod =
+        route.view === 'module'
+          ? activeCourse.modules.find((m) => m.meta.id === route.moduleId)
+          : undefined;
+      const originLabel =
+        currentMod?.meta.title.zh ??
+        (route.view === 'exam' ? '模拟考场' : route.view === 'dashboard' ? '学习总览' : '原阅读位置');
+      setJumpOriginStack((prev) =>
+        [{ route, scrollY: currentScrollY, label: originLabel }, ...prev].slice(0, 12),
+      );
+
+      const targetBlockId = citation.blockId || citation.conceptId || null;
+      setEphemeralRevealBlockId(targetBlockId);
+
+      const anchor = citation.conceptId
+        ? `concept-${citation.conceptId}`
+        : citation.blockId
+          ? `block-${citation.blockId}`
+          : undefined;
+
+      navigate({ view: 'module', moduleId: citation.moduleId, anchor });
+
+      if (typeof window !== 'undefined') {
+        if (ephemeralFlashTimerRef.current !== null) {
+          window.clearTimeout(ephemeralFlashTimerRef.current);
+        }
+        window.setTimeout(() => {
+          const el =
+            (citation.conceptId ? document.getElementById(`concept-${citation.conceptId}`) : null) ??
+            (citation.blockId ? document.getElementById(`block-${citation.blockId}`) : null) ??
+            (citation.blockId
+              ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(citation.blockId)}"]`)
+              : null);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.classList.add('ring-2', 'ring-primary', 'ring-offset-2');
+            ephemeralFlashTimerRef.current = window.setTimeout(() => {
+              el.classList.remove('ring-2', 'ring-primary', 'ring-offset-2');
+            }, 2600);
+          }
+        }, 120);
+      }
+    },
+    [route, activeCourse.modules, navigate],
+  );
+
+  const returnToJumpOrigin = useCallback(() => {
+    setJumpOriginStack((prev) => {
+      if (prev.length === 0) return prev;
+      const [top, ...rest] = prev;
+      setEphemeralRevealBlockId(null);
+      navigate(top.route);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => {
+          window.scrollTo({ top: top.scrollY, behavior: 'instant' as ScrollBehavior });
+        }, 80);
+      }
+      return rest;
+    });
+  }, [navigate]);
+
+  const clearJumpOriginStack = useCallback(() => {
+    setJumpOriginStack([]);
+    setEphemeralRevealBlockId(null);
+  }, []);
 
   const courseConceptProgress = useMemo(() => {
     const out: Record<string, ConceptProgressRecord> = {};
@@ -3509,6 +3605,11 @@ function StudyProviderInner({
       closeMediaInspector,
       setInspectorDock,
       returnToDockedInspector,
+      jumpOriginStack,
+      ephemeralRevealBlockId,
+      jumpToCitationSource,
+      returnToJumpOrigin,
+      clearJumpOriginStack,
       commandOpen,
       setCommandOpen,
       exportCenterOpen,
@@ -3644,6 +3745,11 @@ function StudyProviderInner({
       closeMediaInspector,
       setInspectorDock,
       returnToDockedInspector,
+      jumpOriginStack,
+      ephemeralRevealBlockId,
+      jumpToCitationSource,
+      returnToJumpOrigin,
+      clearJumpOriginStack,
       commandOpen,
       exportCenterOpen,
       exportCenterInitialTab,

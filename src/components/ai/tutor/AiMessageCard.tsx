@@ -874,6 +874,15 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                   <AiMarkdown
                     content={turn.content}
                     className="sk-ai-prose text-[length:var(--sk-ai-font-size,14px)]"
+                    sourceCitations={turn.sourceCitations}
+                    streaming={turn.streaming}
+                    onCitationClick={(cit) => actionsRef.current.jumpToCitationSource(cit)}
+                    onAskAiFixDiagram={(code, err) =>
+                      actionsRef.current.handleAskAiFixDiagram(code, err)
+                    }
+                    onAskAiConvertPlantUml={(code) =>
+                      actionsRef.current.handleAskAiConvertPlantUml(code)
+                    }
                   />
                 </div>
               ) : turn.streaming ? (
