@@ -392,10 +392,14 @@ export function sanitizeInlineStyle(rawStyle: string): string {
 function sanitizeSvgStyleBlock(cssText: string): string {
   if (!cssText) return '';
   return cssText
+    .replace(/<!\[CDATA\[|\]\]>/gi, '')
+    .replace(/<\/?style\b[^>]*>[\s\S]*$/gi, '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/[<>]/g, '')
     .replace(/@import\b[^;]*;?/gi, '')
-    .replace(/url\s*\(\s*["']?\s*(?:https?:|javascript:|data:)[^)]*\)/gi, 'none')
+    .replace(/url\s*\(\s*["']?\s*(?:https?:|javascript:|vbscript:|data:)[^)]*\)/gi, 'none')
     .replace(/expression\s*\([^)]*\)/gi, '')
-    .replace(/javascript\s*:/gi, '');
+    .replace(/(?:javascript|vbscript)\s*:/gi, '');
 }
 
 function escapeAttrValue(val: string): string {
@@ -433,7 +437,8 @@ function sanitizeHtmlWithDomParser(rawHtml: string): string {
       }
 
       if (tag === 'svg') {
-        const cleanedSvg = sanitizeRenderedSvg(el.outerHTML);
+        // Strictly forbid <style> tags inside embedded study-HTML SVGs to block host CSS injection
+        const cleanedSvg = sanitizeRenderedSvg(el.outerHTML, { allowStyleTag: false });
         if (!cleanedSvg) {
           el.parentNode?.removeChild(el);
         } else {
@@ -500,19 +505,60 @@ function sanitizeHtmlWithDomParser(rawHtml: string): string {
   return doc.body.innerHTML;
 }
 
-function sanitizeSvgWithDomParser(rawSvg: string): string {
+export interface SanitizeSvgOptions {
+  /** Allow sanitized `<style>` blocks (true for local Mermaid SVGs, false for untrusted HTML-embedded SVGs). */
+  allowStyleTag?: boolean;
+}
+
+function sanitizeSvgElementAttrs(el: Element): void {
+  for (const attr of Array.from(el.attributes)) {
+    const name = attr.name.toLowerCase();
+    if (
+      name.startsWith('on') ||
+      name === 'href' ||
+      name === 'xlink:href' ||
+      !ALLOWED_SVG_ATTRS.has(name)
+    ) {
+      el.removeAttribute(attr.name);
+      continue;
+    }
+    const decodedVal = decodeEntitiesForInspection(attr.value);
+    if (
+      /(?:javascript:|vbscript:|data:text\/html|data:image\/svg|expression\s*\()/i.test(decodedVal) ||
+      /url\s*\(\s*["']?\s*(?:https?:|javascript:|vbscript:|data:)/i.test(decodedVal)
+    ) {
+      el.removeAttribute(attr.name);
+      continue;
+    }
+    if (name === 'style') {
+      const cleaned = sanitizeSvgStyleBlock(decodedVal);
+      if (cleaned.trim()) el.setAttribute('style', cleaned);
+      else el.removeAttribute(attr.name);
+    }
+  }
+}
+
+function sanitizeSvgWithDomParser(rawSvg: string, options?: SanitizeSvgOptions): string {
+  const allowStyleTag = options?.allowStyleTag ?? true;
   const parser = new DOMParser();
-  const doc = parser.parseFromString(rawSvg, 'image/svg+xml');
+  let doc: Document = parser.parseFromString(rawSvg, 'image/svg+xml');
   const parseError = doc.querySelector('parsererror');
-  if (parseError || !doc.documentElement || doc.documentElement.tagName.toLowerCase() !== 'svg') {
-    // Fallback to strict non-DOM sanitizer on malformed XML fragments
-    return sanitizeSvgFallback(rawSvg);
+  let root: Element | null =
+    !parseError && doc.documentElement && doc.documentElement.tagName.toLowerCase() === 'svg'
+      ? doc.documentElement
+      : null;
+
+  // Never downgrade malformed XML to regex parsing inside a browser: parse safely via HTML5 DOMParser
+  if (!root) {
+    doc = parser.parseFromString(`<body>${rawSvg}</body>`, 'text/html');
+    root = doc.body.querySelector('svg');
+    if (!root) return '';
   }
 
   const cleanSvgNode = (node: Node): void => {
     const children = Array.from(node.childNodes);
     for (const child of children) {
-      if (child.nodeType === 8 /* COMMENT_NODE */) {
+      if (child.nodeType === 8 /* COMMENT_NODE */ || child.nodeType === 4 /* CDATA_SECTION_NODE */) {
         child.parentNode?.removeChild(child);
         continue;
       }
@@ -520,53 +566,32 @@ function sanitizeSvgWithDomParser(rawSvg: string): string {
       const el = child as Element;
       const tag = el.tagName.toLowerCase();
 
-      if (DROP_WITH_CONTENT_SVG_TAGS.has(tag) || !ALLOWED_SVG_TAGS.has(tag)) {
+      if (
+        DROP_WITH_CONTENT_SVG_TAGS.has(tag) ||
+        !ALLOWED_SVG_TAGS.has(tag) ||
+        (tag === 'style' && !allowStyleTag)
+      ) {
         el.parentNode?.removeChild(el);
         continue;
       }
 
       if (tag === 'style') {
-        el.textContent = sanitizeSvgStyleBlock(el.textContent ?? '');
-      }
-
-      for (const attr of Array.from(el.attributes)) {
-        const name = attr.name.toLowerCase();
-        if (
-          name.startsWith('on') ||
-          name === 'href' ||
-          name === 'xlink:href' ||
-          !ALLOWED_SVG_ATTRS.has(name)
-        ) {
-          el.removeAttribute(attr.name);
+        const cleanedCss = sanitizeSvgStyleBlock(el.textContent ?? '');
+        // Replace all child nodes (including CDATASection) with a single plain text node to prevent mXSS
+        while (el.firstChild) el.removeChild(el.firstChild);
+        if (!cleanedCss.trim()) {
+          el.parentNode?.removeChild(el);
           continue;
         }
-        const decodedVal = decodeEntitiesForInspection(attr.value);
-        if (
-          /(?:javascript:|vbscript:|data:text\/html|expression\s*\()/i.test(decodedVal) ||
-          /url\s*\(\s*["']?\s*(?:https?:|javascript:|data:)/i.test(decodedVal)
-        ) {
-          el.removeAttribute(attr.name);
-          continue;
-        }
-        if (name === 'style') {
-          const cleaned = sanitizeSvgStyleBlock(attr.value);
-          if (cleaned) el.setAttribute('style', cleaned);
-          else el.removeAttribute(attr.name);
-        }
+        el.appendChild(doc.createTextNode(cleanedCss));
       }
 
+      sanitizeSvgElementAttrs(el);
       cleanSvgNode(el);
     }
   };
 
-  // Also sanitize attributes on root <svg>
-  const root = doc.documentElement;
-  for (const attr of Array.from(root.attributes)) {
-    const name = attr.name.toLowerCase();
-    if (name.startsWith('on') || name === 'href' || name === 'xlink:href' || !ALLOWED_SVG_ATTRS.has(name)) {
-      root.removeAttribute(attr.name);
-    }
-  }
+  sanitizeSvgElementAttrs(root);
   cleanSvgNode(root);
   return new XMLSerializer().serializeToString(root);
 }
@@ -609,8 +634,10 @@ function parseTagAttributes(attrString: string): Array<{ name: string; value: st
 }
 
 function sanitizeHtmlFallback(rawHtml: string): string {
-  // Handle nested <svg> blocks explicitly via sanitizeSvgFallback
-  let out = rawHtml.replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, (svgBlock) => sanitizeSvgFallback(svgBlock));
+  // Handle nested <svg> blocks explicitly via sanitizeSvgFallback (strictly disallow <style> inside study HTML)
+  let out = rawHtml.replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, (svgBlock) =>
+    sanitizeSvgFallback(svgBlock, { allowStyleTag: false }),
+  );
   out = stripDropBlocks(out, DROP_WITH_CONTENT_HTML_TAGS);
 
   return out.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g, (_match, slash: string, rawTag: string, rawAttrs: string) => {
@@ -662,18 +689,24 @@ function sanitizeHtmlFallback(rawHtml: string): string {
   });
 }
 
-function sanitizeSvgFallback(rawSvg: string): string {
+function sanitizeSvgFallback(rawSvg: string, options?: SanitizeSvgOptions): string {
   if (!rawSvg) return '';
-  let out = stripDropBlocks(rawSvg, DROP_WITH_CONTENT_SVG_TAGS);
-  // Sanitize inline <style> blocks inside SVG
-  out = out.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi, (_m, _a, css: string) => {
-    const cleaned = sanitizeSvgStyleBlock(css);
-    return `<style>${cleaned}</style>`;
-  });
+  const allowStyleTag = options?.allowStyleTag ?? true;
+  const dropSet = allowStyleTag
+    ? DROP_WITH_CONTENT_SVG_TAGS
+    : new Set([...DROP_WITH_CONTENT_SVG_TAGS, 'style']);
+  let out = stripDropBlocks(rawSvg, dropSet);
+  if (allowStyleTag) {
+    // Sanitize inline <style> blocks inside SVG
+    out = out.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi, (_m, _a, css: string) => {
+      const cleaned = sanitizeSvgStyleBlock(css);
+      return cleaned.trim() ? `<style>${cleaned}</style>` : '';
+    });
+  }
 
   out = out.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)([^>]*)>/g, (_match, slash: string, rawTag: string, rawAttrs: string) => {
     const tag = rawTag.toLowerCase();
-    if (!ALLOWED_SVG_TAGS.has(tag)) return '';
+    if (!ALLOWED_SVG_TAGS.has(tag) || (tag === 'style' && !allowStyleTag)) return '';
     if (slash === '/') return `</${tag}>`;
 
     const selfClosing = /\/\s*$/.test(rawAttrs);
@@ -687,14 +720,14 @@ function sanitizeSvgFallback(rawSvg: string): string {
       if (!ALLOWED_SVG_ATTRS.has(lower)) continue;
       const decoded = decodeEntitiesForInspection(value);
       if (
-        /(?:javascript:|vbscript:|data:text\/html|expression\s*\()/i.test(decoded) ||
-        /url\s*\(\s*["']?\s*(?:https?:|javascript:|data:)/i.test(decoded)
+        /(?:javascript:|vbscript:|data:text\/html|data:image\/svg|expression\s*\()/i.test(decoded) ||
+        /url\s*\(\s*["']?\s*(?:https?:|javascript:|vbscript:|data:)/i.test(decoded)
       ) {
         continue;
       }
       if (lower === 'style') {
-        const cleaned = sanitizeSvgStyleBlock(value);
-        if (cleaned) outAttrs.push(`style="${escapeAttrValue(cleaned)}"`);
+        const cleaned = sanitizeSvgStyleBlock(decoded);
+        if (cleaned.trim()) outAttrs.push(`style="${escapeAttrValue(cleaned)}"`);
       } else {
         outAttrs.push(`${name}="${escapeAttrValue(value)}"`);
       }
@@ -723,14 +756,14 @@ export function sanitizeStudyHtml(rawHtml: string): string {
   return sanitizeHtmlFallback(rawHtml);
 }
 
-export function sanitizeRenderedSvg(rawSvg: string): string {
+export function sanitizeRenderedSvg(rawSvg: string, options?: SanitizeSvgOptions): string {
   if (!rawSvg || typeof rawSvg !== 'string') return '';
   if (typeof DOMParser !== 'undefined' && typeof XMLSerializer !== 'undefined') {
     try {
-      return sanitizeSvgWithDomParser(rawSvg);
+      return sanitizeSvgWithDomParser(rawSvg, options);
     } catch {
-      return sanitizeSvgFallback(rawSvg);
+      return sanitizeSvgFallback(rawSvg, options);
     }
   }
-  return sanitizeSvgFallback(rawSvg);
+  return sanitizeSvgFallback(rawSvg, options);
 }

@@ -213,6 +213,7 @@ function keysEqualAsSet(a: string[] | undefined, b: string[] | undefined): boole
 
 export function computeExamDiagnostics(input: {
   examId: string;
+  currentAttemptId?: string;
   title: string;
   course: CompiledCourse;
   questions: CompiledQuestion[];
@@ -226,6 +227,7 @@ export function computeExamDiagnostics(input: {
 }): ExamDiagnosticsReport {
   const {
     examId,
+    currentAttemptId,
     title,
     course,
     questions,
@@ -238,6 +240,27 @@ export function computeExamDiagnostics(input: {
   } = input;
   const nowMs = input.nowMs ?? Date.now();
 
+  const isResponseAnswered = (resp: QuestionResponse | undefined): boolean => {
+    if (!resp) return false;
+    if (resp.selectedKeys && resp.selectedKeys.length > 0) return true;
+    if (resp.fillText && resp.fillText.trim().length > 0) return true;
+    if (resp.draftText && resp.draftText.trim().length > 0) return true;
+    if (resp.blankValues && Object.values(resp.blankValues).some((v) => v.trim().length > 0)) return true;
+    if (resp.partDrafts && Object.values(resp.partDrafts).some((v) => v.trim().length > 0)) return true;
+    if (resp.partFillValues && Object.values(resp.partFillValues).some((v) => v.trim().length > 0)) return true;
+    if (
+      resp.partBlankValues &&
+      Object.values(resp.partBlankValues).some((m) => Object.values(m).some((v) => v.trim().length > 0))
+    ) {
+      return true;
+    }
+    if (resp.checkedRubricIds && resp.checkedRubricIds.length > 0) return true;
+    if (resp.partCheckedRubricIds && Object.values(resp.partCheckedRubricIds).some((a) => a.length > 0)) return true;
+    return false;
+  };
+  const answeredCount = questions.filter((q) => isResponseAnswered(responses[q.id])).length;
+  const unansweredCount = questions.length - answeredCount;
+
   const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
   const earnedMarks = questions.reduce((s, q) => s + (responses[q.id]?.earnedMarks ?? 0), 0);
   const scorePct = totalMarks > 0 ? Math.round((earnedMarks / totalMarks) * 100) : 0;
@@ -247,9 +270,14 @@ export function computeExamDiagnostics(input: {
   const deltaFromPassing = scorePct - passingPercent;
   const avgSecPerQuestion = questions.length > 0 ? Math.round(elapsedSec / questions.length) : 0;
 
-  // Historical comparison (same exam first, else recent 3 attempts in same course)
+  // Historical comparison: strictly exclude the current attempt so first-time exams never compare against themselves
   const completedPrev = previousAttempts
-    .filter((a) => a.courseId === course.meta.id && a.totalMarks > 0)
+    .filter(
+      (a) =>
+        a.courseId === course.meta.id &&
+        a.totalMarks > 0 &&
+        (!currentAttemptId || a.id !== currentAttemptId),
+    )
     .sort((a, b) => Date.parse(b.finishedAt ?? b.startedAt) - Date.parse(a.finishedAt ?? a.startedAt));
   const sameExamPrev = completedPrev.filter((a) => a.examId === examId);
   let deltaFromHistoryPct: number | null = null;
@@ -374,20 +402,21 @@ export function computeExamDiagnostics(input: {
     bEntry.timeSec += actualSec;
     if (q.difficultyScore !== undefined) bEntry.explicitCount++;
 
-    // Assessment type (including sub-part level aggregation for composite questions if top-level absent)
-    const typesForQ: Array<{ type: AssessmentType; earned: number; total: number }> = [];
-    if (q.assessmentType) {
-      typesForQ.push({ type: q.assessmentType, earned, total: q.marks });
-    } else if (q.parts && q.parts.length > 0) {
-      for (const part of q.parts) {
-        if (part.assessmentType) {
-          typesForQ.push({
-            type: part.assessmentType,
-            earned: resp?.partEarnedMarks?.[part.id] ?? 0,
-            total: part.marks,
-          });
-        }
+    // Assessment type: prefer granular sub-part annotations when present on composite questions
+    const typesForQ: Array<{ type: AssessmentType; earned: number; total: number; missed: boolean }> = [];
+    const annotatedParts = (q.parts ?? []).filter((p) => Boolean(p.assessmentType));
+    if (annotatedParts.length > 0) {
+      for (const part of annotatedParts) {
+        const partEarned = resp?.partEarnedMarks?.[part.id] ?? 0;
+        typesForQ.push({
+          type: part.assessmentType!,
+          earned: partEarned,
+          total: part.marks,
+          missed: partEarned < part.marks,
+        });
       }
+    } else if (q.assessmentType) {
+      typesForQ.push({ type: q.assessmentType, earned, total: q.marks, missed: !isCorrect });
     }
     for (const item of typesForQ) {
       const cur = typeAcc.get(item.type) ?? {
@@ -397,7 +426,7 @@ export function computeExamDiagnostics(input: {
         total: 0,
       };
       if (!cur.questionIds.includes(q.id)) cur.questionIds.push(q.id);
-      if (!isCorrect && !cur.wrongQuestionIds.includes(q.id)) cur.wrongQuestionIds.push(q.id);
+      if (item.missed && !cur.wrongQuestionIds.includes(q.id)) cur.wrongQuestionIds.push(q.id);
       cur.earned += item.earned;
       cur.total += item.total;
       typeAcc.set(item.type, cur);
@@ -658,8 +687,10 @@ export function computeExamDiagnostics(input: {
       tone: 'ok',
     });
   }
-  const hardBand = difficultyBands.find((b) => b.band === 'hard' || b.band === 'upper_medium');
-  if (hardBand && hardBand.questionCount >= 2 && hardBand.accuracyPct >= 75) {
+  const hardExact = difficultyBands.find((b) => b.band === 'hard' && b.questionCount >= 2);
+  const upperExact = difficultyBands.find((b) => b.band === 'upper_medium' && b.questionCount >= 2);
+  const hardBand = hardExact ?? upperExact;
+  if (hardBand && hardBand.accuracyPct >= 75) {
     badges.push({
       id: 'hard_slayer',
       labelZh: '高难克星',
@@ -669,7 +700,16 @@ export function computeExamDiagnostics(input: {
       tone: 'primary',
     });
   }
-  if (timeSinks.length === 0 && !endCollapseDetected && pacingPoints.length >= 3) {
+  const avgActualSecVal =
+    pacingPoints.length > 0 ? Math.round(sumActualSec / pacingPoints.length) : 0;
+  if (
+    timeSinks.length === 0 &&
+    !endCollapseDetected &&
+    pacingPoints.length >= 3 &&
+    answeredCount >= Math.max(3, Math.ceil(questions.length * 0.6)) &&
+    (passed || accuracyPct >= 60) &&
+    avgActualSecVal >= 3
+  ) {
     badges.push({
       id: 'pacing_master',
       labelZh: '节奏大师',
@@ -703,7 +743,10 @@ export function computeExamDiagnostics(input: {
   // Strategy one-liner
   let strategyOneLinerZh = '整体表现扎实，继续按 FSRS 节奏保持即可。';
   let strategyOneLinerEn = 'Solid overall execution; keep steady FSRS cadence.';
-  if (highRiskBlindspots.length > 0) {
+  if (unansweredCount > 0 && unansweredCount >= Math.ceil(questions.length * 0.35)) {
+    strategyOneLinerZh = `本场有 ${unansweredCount}/${questions.length} 题未作答，建议先按完整时间预算做完再结合 8 维诊断定向提分。`;
+    strategyOneLinerEn = `${unansweredCount}/${questions.length} item(s) were left unanswered; complete a full timed pass first for sharper pacing insights.`;
+  } else if (highRiskBlindspots.length > 0) {
     strategyOneLinerZh = `优先清除 ${highRiskBlindspots.length} 道「确定却错」高危盲区，再补齐 Top 薄弱知识点，提分效率最高。`;
     strategyOneLinerEn = `Clear ${highRiskBlindspots.length} high-risk blindspot(s) first, then reinforce the top weak concepts for fastest score gain.`;
   } else if (timeSinks.length > 0) {
@@ -722,7 +765,9 @@ export function computeExamDiagnostics(input: {
     (c) => c.remediationPriority > 0 || c.scorePct < 75,
   );
   const step1ConceptIds = priorityConcepts.slice(0, 6).map((c) => c.conceptId);
-  const step1CardCount = fsrsCards.filter((c) => step1ConceptIds.includes(c.conceptId)).length;
+  const step1CardCount = fsrsCards.filter(
+    (c) => !(c.suspended ?? c.paused) && step1ConceptIds.includes(c.conceptId),
+  ).length;
   const step1EstimatedMin = Math.max(2, Math.ceil(step1CardCount * 0.5));
   const step2TopConcepts = priorityConcepts.slice(0, 3);
 
@@ -730,7 +775,11 @@ export function computeExamDiagnostics(input: {
   if (weakestAssessmentType) {
     for (const ex of course.exams) {
       for (const q of ex.questions) {
-        if (q.assessmentType === weakestAssessmentType.type) {
+        const matchesTop = q.assessmentType === weakestAssessmentType.type;
+        const matchesPart = Boolean(
+          q.parts?.some((p) => p.assessmentType === weakestAssessmentType.type),
+        );
+        if (matchesTop || matchesPart) {
           step3WeakTypeCrossExamIds.push(`${ex.id}:${q.id}`);
         }
       }

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import YAML from 'yaml';
 import {
   ExamYamlSchema,
@@ -137,8 +138,9 @@ export async function auditExamYamlFile(
   }
 
   // Forward exam-scoped compiler diagnostics (e.g. KaTeX errors inside stem/options/explanation)
+  const resolvedExamPath = path.resolve(filePath).toLowerCase();
   for (const diag of compileDiagnostics) {
-    if (diag.filePath !== filePath) continue;
+    if (!diag.filePath || path.resolve(diag.filePath).toLowerCase() !== resolvedExamPath) continue;
     if (diag.severity === 'error') {
       hardErrors.push({
         layer: 1,

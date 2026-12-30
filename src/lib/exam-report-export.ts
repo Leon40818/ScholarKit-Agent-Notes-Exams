@@ -73,13 +73,51 @@ export const REPORT_SKINS: Record<Exclude<ReportSkinId, 'host'>, ReportSkinPalet
   },
 };
 
+function normalizeColorToHex(raw: string, fallback: string): string {
+  const val = raw.trim();
+  if (!val) return fallback;
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(val)) return val;
+  if (typeof document === 'undefined') return fallback;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return fallback;
+    ctx.fillStyle = fallback;
+    ctx.fillStyle = val;
+    ctx.fillRect(0, 0, 1, 1);
+    const data = ctx.getImageData(0, 0, 1, 1).data;
+    const hex = (n: number) => n.toString(16).padStart(2, '0');
+    return `#${hex(data[0])}${hex(data[1])}${hex(data[2])}`;
+  } catch {
+    return fallback;
+  }
+}
+
+function truncateVisualWidth(raw: string, maxUnits: number): string {
+  let units = 0;
+  let out = '';
+  for (const ch of raw) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const w = cp > 0x2e80 ? 2 : 1;
+    if (units + w > maxUnits) {
+      return `${out.trimEnd()}…`;
+    }
+    units += w;
+    out += ch;
+  }
+  return out;
+}
+
 export function resolveHostPalette(): ReportSkinPalette {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { ...REPORT_SKINS.onyx, id: 'host', labelZh: '跟随当前主题', labelEn: 'Follow Theme' };
   }
   const styles = window.getComputedStyle(document.documentElement);
   const isDark = document.documentElement.classList.contains('dark');
-  const getVar = (name: string, fb: string) => styles.getPropertyValue(name).trim() || fb;
+  const getVar = (name: string, fb: string) =>
+    normalizeColorToHex(styles.getPropertyValue(name).trim() || fb, fb);
   return {
     id: 'host',
     labelZh: '跟随当前主题',
@@ -326,7 +364,11 @@ export function buildExamReportMarkdown(
 
 /**
  * Generates an ACV-grade standalone crisp SVG poster (for live preview & 2x Canvas PNG rasterization).
- * Supports 4:5 vertical share card (900x1125) and 16:9 landscape card (1280x720).
+ * Supports:
+ * - `card_4_5`: 4:5 vertical share card (900x1125)
+ * - `card_16_9`: 16:9 landscape card (1280x720)
+ * - `scroll`: Full-detail vertical diagnostic scroll (900x1640) with Assessment Types, Quadrants,
+ *   Metacognition/Review Audit, and optional Concept Remediation summary.
  */
 export function buildShareCardSvg(
   report: ExamDiagnosticsReport,
@@ -335,14 +377,18 @@ export function buildShareCardSvg(
   const skin = getReportSkinPalette(options.skin);
   const isEn = options.locale === 'en';
   const isLandscape = options.layout === 'card_16_9';
+  const isScroll = options.layout === 'scroll';
   const width = isLandscape ? 1280 : 900;
-  const height = isLandscape ? 720 : 1125;
+  const topConceptsForScroll =
+    isScroll && !options.redactSensitive ? report.conceptMatrix.slice(0, 5) : [];
+  const scrollExtraConceptH = topConceptsForScroll.length > 0 ? 74 + topConceptsForScroll.length * 34 : 0;
+  const height = isLandscape ? 720 : isScroll ? 1480 + scrollExtraConceptH : 1125;
 
   const displayTitle = options.redactSensitive
     ? isEn
       ? 'ScholarKit Diagnostic Card'
       : 'ScholarKit 考情战报卡'
-    : report.title.slice(0, 44);
+    : truncateVisualWidth(report.title, isLandscape ? 46 : 32);
   const subtitle = options.redactSensitive
     ? isEn
       ? 'Redacted Share View · Local-First Analytics'
@@ -455,8 +501,111 @@ export function buildShareCardSvg(
     })
     .join(' ');
 
+  // Extra full-detail sections exclusively rendered in `scroll` (沉浸长卷) layout
+  let scrollSectionsSvg = '';
+  if (isScroll) {
+    const innerW = width - pad * 2;
+    const halfW = (innerW - 20) / 2;
+    const row3Y = 955;
+
+    // Panel A: Speed x Accuracy 4 Quadrants
+    const qItems = [
+      { label: isEn ? 'Fast & Right' : '快而准', val: report.quadrants.counts.fast_right, color: skin.ok },
+      { label: isEn ? 'Slow & Right' : '慢而准', val: report.quadrants.counts.slow_right, color: skin.accent2 },
+      { label: isEn ? 'Fast & Wrong' : '快而错', val: report.quadrants.counts.fast_wrong, color: skin.warn },
+      { label: isEn ? 'Slow & Wrong' : '慢而错', val: report.quadrants.counts.slow_wrong, color: skin.bad },
+    ];
+    const quadCells = qItems
+      .map((q, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cx = 18 + col * ((halfW - 48) / 2 + 12);
+        const cy = 54 + row * 82;
+        const cw = (halfW - 48) / 2;
+        return `<g transform="translate(${cx}, ${cy})">
+          <rect width="${cw}" height="70" rx="12" fill="${skin.bg}" stroke="${skin.cardBorder}" stroke-width="1"/>
+          <text x="14" y="24" fill="${skin.muted}" font-size="11.5" font-weight="600">${escapeXml(q.label)}</text>
+          <text x="14" y="54" fill="${q.color}" font-size="24" font-weight="800">${q.val}</text>
+        </g>`;
+      })
+      .join('');
+
+    // Panel B: Assessment Types / Cognitive Breakdown
+    const typeRows = report.assessmentTypes.slice(0, 4);
+    const typeBarsSvg =
+      typeRows.length > 0
+        ? typeRows
+            .map((t, i) => {
+              const ty = 58 + i * 40;
+              const bwMax = halfW - 175;
+              const bw = Math.max(4, Math.round((t.accuracyPct / 100) * bwMax));
+              const fill = t.accuracyPct >= 75 ? skin.ok : t.accuracyPct >= 50 ? skin.warn : skin.bad;
+              return `<g transform="translate(18, ${ty})">
+                <text x="0" y="14" fill="${skin.fg}" font-size="12" font-weight="600">${escapeXml(truncateVisualWidth(isEn ? t.shortEn : t.shortZh, 14))}</text>
+                <rect x="116" y="4" width="${bwMax}" height="12" rx="6" fill="${skin.cardBorder}" opacity="0.45"/>
+                <rect x="116" y="4" width="${bw}" height="12" rx="6" fill="${fill}"/>
+                <text x="${halfW - 36}" y="14" text-anchor="end" fill="${skin.muted}" font-size="11.5" font-weight="600">${t.accuracyPct}%</text>
+              </g>`;
+            })
+            .join('')
+        : `<text x="18" y="88" fill="${skin.muted}" font-size="12">${escapeXml(isEn ? 'Legacy exam without assessmentType tags (Bloom & Difficulty active).' : '传统题库未标注考察类型（已启用难度阶梯与 Bloom 诊断）。')}</text>`;
+
+    // Panel C: Metacognition + Answer-Change Audit
+    const row4Y = row3Y + 245;
+    const metaSvg = `
+      <g transform="translate(${pad}, ${row4Y})">
+        <rect width="${innerW}" height="148" rx="18" fill="${skin.card}" stroke="${skin.cardBorder}" stroke-width="1.25"/>
+        <text x="20" y="34" fill="${skin.fg}" font-size="15" font-weight="700">${escapeXml(isEn ? 'Metacognitive Calibration & Answer-Change Audit' : '元认知置信度校准与换答案审计')}</text>
+        <text x="20" y="64" fill="${skin.muted}" font-size="12.5">${escapeXml(truncateVisualWidth(isEn ? report.answerChangeAudit.verdictEn : report.answerChangeAudit.verdictZh, 86))}</text>
+        <text x="20" y="92" fill="${skin.muted}" font-size="12.5">${escapeXml(truncateVisualWidth(isEn ? report.confidenceCalibration.calibrationNoteEn : report.confidenceCalibration.calibrationNoteZh, 86))}</text>
+        <text x="20" y="124" fill="${skin.accent2}" font-size="12" font-weight="600">${escapeXml(
+          isEn
+            ? `Sure: ${report.confidenceCalibration.matrix.sure.right} right / ${report.confidenceCalibration.matrix.sure.wrong} wrong  ·  Unsure: ${report.confidenceCalibration.matrix.unsure.right} right / ${report.confidenceCalibration.matrix.unsure.wrong} wrong  ·  Guess: ${report.confidenceCalibration.matrix.guess.right} right / ${report.confidenceCalibration.matrix.guess.wrong} wrong`
+            : `确定: ${report.confidenceCalibration.matrix.sure.right}对/${report.confidenceCalibration.matrix.sure.wrong}错  ·  犹豫: ${report.confidenceCalibration.matrix.unsure.right}对/${report.confidenceCalibration.matrix.unsure.wrong}错  ·  蒙的: ${report.confidenceCalibration.matrix.guess.right}对/${report.confidenceCalibration.matrix.guess.wrong}错`,
+        )}</text>
+      </g>`;
+
+    // Panel D: Priority Concepts (omitted when Privacy Redaction is ON)
+    let conceptsSvg = '';
+    if (topConceptsForScroll.length > 0) {
+      const row5Y = row4Y + 168;
+      const cPanelH = 62 + topConceptsForScroll.length * 34;
+      const cRows = topConceptsForScroll
+        .map((c, i) => {
+          const cy = 54 + i * 34;
+          return `<g transform="translate(20, ${cy})">
+            <text x="0" y="14" fill="${skin.fg}" font-size="12.5" font-weight="600">${escapeXml(truncateVisualWidth(isEn ? c.titleEn : c.titleZh, 46))}</text>
+            <text x="${innerW - 190}" y="14" text-anchor="end" fill="${skin.muted}" font-size="12">${c.scorePct}%</text>
+            <text x="${innerW - 110}" y="14" text-anchor="end" fill="${skin.muted}" font-size="12">Lv.${c.masteryScore}/5</text>
+            <text x="${innerW - 40}" y="14" text-anchor="end" fill="${c.remediationPriority > 0 ? skin.warn : skin.ok}" font-size="12" font-weight="700">P=${c.remediationPriority}</text>
+          </g>`;
+        })
+        .join('');
+      conceptsSvg = `
+        <g transform="translate(${pad}, ${row5Y})">
+          <rect width="${innerW}" height="${cPanelH}" rx="18" fill="${skin.card}" stroke="${skin.cardBorder}" stroke-width="1.25"/>
+          <text x="20" y="34" fill="${skin.fg}" font-size="15" font-weight="700">${escapeXml(isEn ? 'Top Priority Remediation Concepts' : '高优先级补救知识点清单')}</text>
+          ${cRows}
+        </g>`;
+    }
+
+    scrollSectionsSvg = `
+      <g transform="translate(${pad}, ${row3Y})">
+        <rect width="${halfW}" height="225" rx="18" fill="${skin.card}" stroke="${skin.cardBorder}" stroke-width="1.25"/>
+        <text x="18" y="34" fill="${skin.fg}" font-size="15" font-weight="700">${escapeXml(isEn ? 'Speed × Accuracy Quadrants' : '速度 × 准确度四象限')}</text>
+        ${quadCells}
+      </g>
+      <g transform="translate(${pad + halfW + 20}, ${row3Y})">
+        <rect width="${halfW}" height="225" rx="18" fill="${skin.card}" stroke="${skin.cardBorder}" stroke-width="1.25"/>
+        <text x="18" y="34" fill="${skin.fg}" font-size="15" font-weight="700">${escapeXml(isEn ? 'Assessment Types Breakdown' : '考察类型得分分布')}</text>
+        ${typeBarsSvg}
+      </g>
+      ${metaSvg}
+      ${conceptsSvg}`;
+  }
+
   // Honor badges row
-  const badgeY = isLandscape ? 618 : 968;
+  const badgeY = isLandscape ? 618 : isScroll ? height - 108 : 968;
   const badgesSvg = report.badges
     .slice(0, 4)
     .map((b, i) => {
@@ -483,7 +632,7 @@ export function buildShareCardSvg(
   <rect x="${pad}" y="36" width="${width - pad * 2}" height="${isLandscape ? 136 : 164}" rx="22" fill="url(#sk-hero-grad)"/>
 
   <text x="${pad + 28}" y="76" fill="${skin.accent}" font-size="12" font-weight="700" letter-spacing="0.08em">${escapeXml(report.passed ? (isEn ? 'TARGET MASTERY REACHED' : '达标通关 · TARGET REACHED') : isEn ? 'DIAGNOSTIC FOCUS REPORT' : '考情诊断 · DIAGNOSTIC REPORT')}</text>
-  <text x="${pad + 28}" y="114" fill="${skin.fg}" font-size="26" font-weight="800">${escapeXml(displayTitle)}</text>
+  <text x="${pad + 28}" y="114" fill="${skin.fg}" font-size="25" font-weight="800">${escapeXml(displayTitle)}</text>
   <text x="${pad + 28}" y="144" fill="${skin.muted}" font-size="13">${escapeXml(subtitle)}</text>
 
   <text x="${width - pad - 28}" y="114" text-anchor="end" fill="${skin.accent}" font-size="52" font-weight="800">${report.scorePct}%</text>
@@ -506,9 +655,11 @@ export function buildShareCardSvg(
     <text x="20" y="${pacePanelH - 22}" fill="${skin.muted}" font-size="12">${escapeXml(isEn ? `Early ${report.pacing.earlyAccuracyPct}% · Mid ${report.pacing.midAccuracyPct}% · Late ${report.pacing.lateAccuracyPct}%` : `前段 ${report.pacing.earlyAccuracyPct}% · 中段 ${report.pacing.midAccuracyPct}% · 尾段 ${report.pacing.lateAccuracyPct}%`)}</text>
   </g>
 
+  ${scrollSectionsSvg}
+
   ${badgesSvg}
 
-  <text x="${pad}" y="${footerY}" fill="${skin.muted}" font-size="12">${escapeXml(isEn ? report.strategyOneLinerEn.slice(0, 92) : report.strategyOneLinerZh.slice(0, 56))}</text>
+  <text x="${pad}" y="${footerY}" fill="${skin.muted}" font-size="12">${escapeXml(truncateVisualWidth(isEn ? report.strategyOneLinerEn : report.strategyOneLinerZh, isLandscape ? 110 : 78))}</text>
   <text x="${width - pad}" y="${footerY}" text-anchor="end" fill="${skin.muted}" font-size="11" font-weight="600">ScholarKit v4.2</text>
 </svg>`;
 
@@ -524,7 +675,7 @@ export function buildStandaloneExamReportHtml(
 ): string {
   const skin = getReportSkinPalette(options.skin);
   const isEn = options.locale === 'en';
-  const { svg } = buildShareCardSvg(report, { ...options, layout: 'card_16_9' });
+  const { svg } = buildShareCardSvg(report, options);
   const title = options.redactSensitive
     ? isEn
       ? 'ScholarKit Diagnostic Report'

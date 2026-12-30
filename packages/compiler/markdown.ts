@@ -1672,7 +1672,8 @@ export async function compileModuleMarkdown(
           defaultTitles[variant],
           label,
         );
-        const collapsible = variant === 'proof' || attrs.collapsible === 'true';
+        const collapsible =
+          variant === 'proof' || attrs.collapsible === 'true' || attrs.collapsed === 'true';
         const status =
           typeof attrs.status === 'string' && attrs.status.trim()
             ? attrs.status.trim()

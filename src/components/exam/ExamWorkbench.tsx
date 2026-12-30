@@ -856,6 +856,7 @@ export function ExamWorkbench({
       {/* Main Stage or Post-Exam Report */}
       {showReport ? (
         <ExamReport
+          currentAttemptId={attemptId}
           title={displayTitle}
           questions={questions}
           responses={responses}

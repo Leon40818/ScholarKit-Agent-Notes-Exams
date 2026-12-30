@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -61,6 +61,7 @@ function getCognitiveLabel(level: CognitiveLevel, locale: UiLocale): string {
 }
 
 export function ExamReport({
+  currentAttemptId,
   title,
   questions,
   responses,
@@ -69,6 +70,7 @@ export function ExamReport({
   onReviewAll,
   onRetryWrong,
 }: {
+  currentAttemptId?: string;
   title: string;
   questions: CompiledQuestion[];
   responses: Record<string, QuestionResponse>;
@@ -99,6 +101,7 @@ export function ExamReport({
     () =>
       computeExamDiagnostics({
         examId: currentExamId,
+        currentAttemptId,
         title,
         course: activeCourse,
         questions,
@@ -111,6 +114,7 @@ export function ExamReport({
       }),
     [
       currentExamId,
+      currentAttemptId,
       title,
       activeCourse,
       questions,
@@ -131,6 +135,13 @@ export function ExamReport({
   const [step1Applied, setStep1Applied] = useState(false);
   const [reviewedConceptIds, setReviewedConceptIds] = useState<Record<string, boolean>>({});
   const [copiedCoachPrompt, setCopiedCoachPrompt] = useState(false);
+
+  const step1Signature = diagnostics.prescription.step1ConceptIds.join('|');
+  useEffect(() => {
+    setSelectedStep1Ids(diagnostics.prescription.step1ConceptIds);
+    setStep1Applied(false);
+    setReviewedConceptIds({});
+  }, [currentExamId, currentAttemptId, step1Signature]);
 
   const aiProfileReady = useMemo(() => {
     const cfg = loadAiConfig();
@@ -182,7 +193,9 @@ export function ExamReport({
     const matched: CompiledQuestion[] = [];
     for (const ex of activeCourse.exams) {
       for (const q of ex.questions) {
-        if (q.assessmentType === weakType.type) matched.push(q);
+        const matchesTop = q.assessmentType === weakType.type;
+        const matchesPart = Boolean(q.parts?.some((p) => p.assessmentType === weakType.type));
+        if (matchesTop || matchesPart) matched.push(q);
       }
     }
     if (matched.length === 0) return;

@@ -14,6 +14,7 @@ import {
   computeCardMaturityBreakdown,
   computeShortTermLearningDueAt,
   filterCardsForCramDeck,
+  previewDualTrackGrades,
 } from '../src/lib/fsrs-session';
 import {
   AI_PRESET_TEMPLATES,
@@ -29,6 +30,7 @@ import {
   resolveEmbeddingKeyPortal,
   resolveImageKeyPortal,
   resolveWebSearchKeyPortal,
+  saveAiConfig,
   unlockAiVault,
 } from '../src/engine/ai-config';
 import {
@@ -907,4 +909,266 @@ test('V21-9: exam_coach registered without breaking 6-agent core invariant, 22 j
     assert.ok(ps1.includes("frame-ancestors 'none'"), 'Cloudflare _headers must include frame-ancestors none');
     assert.ok(ps1.includes("form-action 'self'"), 'Cloudflare _headers must include form-action self');
   }
+});
+
+test('V21-10: regression fixes for SVG/CSS sanitizer, locked vault preservation, audit schema exit-2, diagnostics & scroll export', async () => {
+  // 1. SVG root style & embedded HTML <svg><style> & CDATA </style> mXSS
+  const rootStyleOut = sanitizeRenderedSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" style="background:url(javascript:alert(1));" onload="alert(1)"><rect width="10" height="10"/></svg>',
+  );
+  assert.ok(!/javascript:/i.test(rootStyleOut), 'Root SVG style must strip javascript: URLs');
+  assert.ok(!/onload=/i.test(rootStyleOut), 'Root SVG must strip onload');
+
+  const htmlSvgCssLeak = sanitizeStudyHtml(
+    '<p>Card</p><svg xmlns="http://www.w3.org/2000/svg"><style>body{display:none!important}</style><rect width="10" height="10"/></svg>',
+  );
+  assert.ok(!/<style/i.test(htmlSvgCssLeak), 'Embedded SVG inside study HTML must strip <style> tags');
+  assert.ok(!/display:none/i.test(htmlSvgCssLeak), 'Embedded SVG CSS rules must be stripped');
+
+  const cdataMxss = sanitizeRenderedSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg"><style><![CDATA[</style><img src=x onerror=alert(1)>]]></style></svg>',
+  );
+  assert.ok(!/<!\[CDATA\[/i.test(cdataMxss), 'CDATA inside SVG <style> must be removed');
+  assert.ok(!/onerror=/i.test(cdataMxss) && !/<img/i.test(cdataMxss), 'mXSS breakout payload must be neutralized');
+
+  // 2. Locked WebCrypto vault must preserve encrypted secrets on non-secret saveAiConfig() AND reject wrong passphrases even when keys are empty
+  await withMockBrowserStorage(async () => {
+    const cfg = createDefaultAiConfig();
+    cfg.profiles[0].apiKey = 'sk-secret-preserve-me-999';
+    cfg.profiles[0].apiKeys = [{ id: 'k1', key: 'sk-secret-preserve-me-999', enabled: true }];
+    cfg.webSearch = { ...(cfg.webSearch ?? { enabled: false, provider: 'tavily', baseUrl: '', apiKey: '', maxResults: 5 }), apiKey: 'tvly-secret-123' };
+    await enableAiVaultEncryption('StrongPass#2026', cfg);
+
+    lockAiVaultInMemory();
+    assert.equal(isAiVaultLocked(), true);
+
+    // Simulate non-secret save while locked (e.g., toggling Note RAG or PlantUML consent)
+    const redacted = loadAiConfig();
+    assert.equal(redacted.profiles[0].apiKey, '');
+    saveAiConfig({ ...redacted, enableNoteRag: !redacted.enableNoteRag });
+    assert.equal(isAiVaultLocked(), true, 'Locked vault must stay locked after non-secret save');
+
+    const unlocked = await unlockAiVault('StrongPass#2026');
+    assert.equal(unlocked.ok, true);
+    if (unlocked.ok) {
+      assert.equal(unlocked.config.profiles[0].apiKey, 'sk-secret-preserve-me-999');
+      assert.equal(unlocked.config.webSearch?.apiKey, 'tvly-secret-123');
+      assert.equal(unlocked.config.enableNoteRag, !redacted.enableNoteRag);
+    }
+
+    // Empty-key vault must STILL reject wrong passphrase via vaultVerifier
+    clearAllAiConfigStorage();
+    const emptyCfg = createDefaultAiConfig();
+    await enableAiVaultEncryption('EmptyVaultPass!1', emptyCfg);
+    lockAiVaultInMemory();
+    const badAttempt = await unlockAiVault('TotallyWrongPass');
+    assert.equal(badAttempt.ok, false, 'Empty-key vault must reject wrong passphrase');
+    const goodAttempt = await unlockAiVault('EmptyVaultPass!1');
+    assert.equal(goodAttempt.ok, true);
+  });
+
+  // 3. Compiler & Audit: collapsed="true" support, option KaTeX diagnostics, and invalid exam YAML returns structured Layer 1 JSON (exitCode 2) instead of crashing
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sk-v21-reg-'));
+  try {
+    await fs.mkdir(path.join(tmpDir, 'modules'), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, 'exams'), { recursive: true });
+    await fs.writeFile(
+      path.join(tmpDir, 'course.yaml'),
+      'id: reg-course\ncode: REG101\ntitle:\n  en: Regression Course\n  zh: 回归课\nsemester: "2026"\ndescription:\n  en: Regression test course\n  zh: 回归测试课程\n',
+    );
+    const modMd = `---
+id: mod-01
+order: 1
+title:
+  en: Unit 1
+  zh: 第一单元
+summary:
+  en: Unit 1 summary
+  zh: 第一单元摘要
+---
+
+::::concept{id="c1" priority="core" title="Concept One · 概念一"}
+:::en
+Core mechanism ==two-phase locking== ensures serializability.
+:::
+:::zh
+核心机制 ==两阶段锁== 保证可串行化。
+:::
+::::
+
+::::note{collapsed="true" title="Errata · 勘误"}
+:::en
+Slide typo note.
+:::
+:::zh
+课件笔误说明。
+:::
+::::
+`;
+    await fs.writeFile(path.join(tmpDir, 'modules', '01-unit.md'), modMd);
+
+    // Confirm collapsed="true" produces collapsible: true
+    const compiledMod = await compileModuleMarkdown(modMd, 'reg-course', path.join(tmpDir, 'modules', '01-unit.md'), tmpDir);
+    const noteBlock = compiledMod.blocks.find((b) => b.type === 'callout' && b.variant === 'note');
+    assert.ok(noteBlock && noteBlock.type === 'callout' && noteBlock.collapsible === true, 'collapsed="true" must set collapsible=true');
+
+    // Invalid exam YAML (true_false with 3 options) -> auditCourseDir must NOT crash; must return structured exitCode=2 with EXAM_SCHEMA_INVALID
+    await fs.writeFile(
+      path.join(tmpDir, 'exams', 'bad-schema.yaml'),
+      `id: bad-schema
+courseId: reg-course
+title: Bad Schema Exam
+timeLimitMinutes: 30
+questions:
+  - id: q1
+    type: true_false
+    marks: 1
+    estimatedSec: 40
+    cognitiveLevel: recall
+    conceptIds: [c1]
+    stem: Invalid three-option true_false item.
+    options:
+      - { key: A, text: "True", rationaleZh: "对" }
+      - { key: B, text: "False", rationaleZh: "错" }
+      - { key: C, text: "Maybe", rationaleZh: "非法第三项" }
+    answer: [A]
+    explanationZh: 测试
+`,
+    );
+    const auditBad = await auditCourseDir(tmpDir, { scope: 'all' });
+    assert.equal(auditBad.exitCode, 2);
+    assert.ok(
+      auditBad.exams?.some((e) => e.hardErrors.some((h) => h.code === 'EXAM_SCHEMA_INVALID')),
+      'auditCourseDir must catch invalid Exam YAML into structured EXAM_SCHEMA_INVALID Layer 1 finding',
+    );
+
+    // Valid schema exam with broken KaTeX inside option text -> must be captured by compileExamFile fragOpts & surfaced by audit
+    await fs.unlink(path.join(tmpDir, 'exams', 'bad-schema.yaml'));
+    await fs.writeFile(
+      path.join(tmpDir, 'exams', 'bad-opt-katex.yaml'),
+      `id: bad-opt-katex
+courseId: reg-course
+title: Option KaTeX Exam
+timeLimitMinutes: 10
+questions:
+  - id: q1
+    type: single_choice
+    marks: 1
+    estimatedSec: 60
+    cognitiveLevel: application
+    difficultyScore: 5
+    assessmentType: calculation_trace
+    conceptIds: [c1]
+    stem: Evaluate the expression below.
+    options:
+      - { key: A, text: "$\\\\frac{1{$", rationaleZh: "坏公式" }
+      - { key: B, text: "$2$", rationaleZh: "正常" }
+    answer: [B]
+    explanationZh: 解析
+`,
+    );
+    const auditOptKatex = await auditCourseDir(tmpDir, { scope: 'exams' });
+    assert.equal(auditOptKatex.exitCode, 2);
+    assert.ok(
+      auditOptKatex.exams?.[0]?.hardErrors.some((h) => h.code === 'KATEX_SYNTAX_ERROR'),
+      'Broken KaTeX inside option text must emit KATEX_SYNTAX_ERROR in exam audit',
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. Exam diagnostics: currentAttemptId excludes self, 0-score blank exam never gets pacing_master, composite parts assessmentType counted, scroll SVG renders full detail
+  const mockCourse = {
+    meta: { id: 'reg-course', code: 'REG101', titleEn: 'Reg', titleZh: '回归' },
+    modules: [],
+    concepts: {
+      c1: {
+        concept: { id: 'c1', titleEn: 'Concept 1', titleZh: '概念1', moduleId: 'm1', plainTextEn: 'Desc' },
+        moduleTitle: 'M1',
+        relatedComparisons: [],
+        relatedQuestionIds: ['q1', 'q2', 'q3'],
+      },
+    },
+    exams: [],
+    glossary: {},
+    searchDocs: [],
+  } as unknown as CompiledCourse;
+
+  const qs: CompiledQuestion[] = [
+    { id: 'q1', examId: 'ex1', courseId: 'reg-course', type: 'single_choice', marks: 1, estimatedSec: 60, cognitiveLevel: 'application', difficultyScore: 5, assessmentType: 'logical_inference', conceptIds: ['c1'], stemHtml: '', stemPlain: '', explanationHtml: '', answer: ['A'] },
+    { id: 'q2', examId: 'ex1', courseId: 'reg-course', type: 'single_choice', marks: 1, estimatedSec: 60, cognitiveLevel: 'application', difficultyScore: 6, assessmentType: 'logical_inference', conceptIds: ['c1'], stemHtml: '', stemPlain: '', explanationHtml: '', answer: ['A'] },
+    {
+      id: 'q3',
+      examId: 'ex1',
+      courseId: 'reg-course',
+      type: 'composite',
+      marks: 4,
+      estimatedSec: 120,
+      cognitiveLevel: 'analysis',
+      difficultyScore: 9,
+      conceptIds: ['c1'],
+      stemHtml: '',
+      stemPlain: '',
+      explanationHtml: '',
+      parts: [
+        { id: 'p1', label: '(a)', marks: 2, kind: 'calculation', assessmentType: 'scenario_calculation', promptHtml: '' },
+        { id: 'p2', label: '(b)', marks: 2, kind: 'short_answer', assessmentType: 'diagnosis_and_fix', promptHtml: '' },
+      ],
+    },
+  ];
+  mockCourse.exams = [{ id: 'ex1', courseId: 'reg-course', title: 'Ex1', modeDefault: 'exam', timeLimitMinutes: 30, passingPercent: 70, totalMarks: 6, questions: qs }];
+
+  const selfAttempt = {
+    id: 'att-current',
+    examId: 'ex1',
+    courseId: 'reg-course',
+    mode: 'exam' as const,
+    startedAt: '2026-12-30T10:00:00Z',
+    finishedAt: '2026-12-30T10:00:03Z',
+    elapsedSec: 3,
+    responses: {},
+    earnedMarks: 0,
+    totalMarks: 6,
+  };
+
+  const blankDiag = computeExamDiagnostics({
+    examId: 'ex1',
+    currentAttemptId: 'att-current',
+    title: '这是一份非常长的中文测试标题用于验证截断逻辑不会覆盖右上角分数显示',
+    course: mockCourse,
+    questions: qs,
+    responses: {
+      q1: { questionId: 'q1', isCorrect: false, earnedMarks: 0, timeSpentSec: 0 },
+      q2: { questionId: 'q2', isCorrect: false, earnedMarks: 0, timeSpentSec: 0 },
+      q3: { questionId: 'q3', isCorrect: false, earnedMarks: 0, timeSpentSec: 0, partEarnedMarks: { p1: 2, p2: 0 } },
+    },
+    elapsedSec: 3,
+    passingPercent: 70,
+    previousAttempts: [selfAttempt],
+    getConceptStatus: () => 'unassessed',
+    fsrsCards: [],
+  });
+
+  assert.equal(blankDiag.deltaFromHistoryPct, null, 'First exam attempt must NOT compare against itself');
+  assert.ok(!blankDiag.badges.some((b) => b.id === 'pacing_master'), '0-score blank exam must NOT receive pacing_master badge');
+  assert.ok(blankDiag.assessmentTypes.some((t) => t.type === 'diagnosis_and_fix' && t.lostMarks === 2), 'Sub-part assessmentType must be aggregated');
+  assert.ok(blankDiag.prescription.step3WeakTypeCrossExamIds.includes('ex1:q3') || blankDiag.prescription.step3WeakTypeCrossExamIds.includes('ex1:q1'));
+
+  const scrollSvg = buildShareCardSvg(blankDiag, { skin: 'onyx', layout: 'scroll', redactSensitive: false, locale: 'zh-CN', courseCode: 'REG101' });
+  assert.equal(scrollSvg.width, 900);
+  assert.ok(scrollSvg.height >= 1480, 'Scroll layout must render a full vertical scroll taller than 4:5 card');
+  assert.ok(scrollSvg.svg.includes('速度 × 准确度四象限'), 'Scroll SVG must include quadrant panel');
+  assert.ok(scrollSvg.svg.includes('元认知置信度校准与换答案审计'), 'Scroll SVG must include metacognition audit');
+
+  // 5. previewDualTrackGrades aligns with custom learningStepsMinutes
+  const freshJson = serializeCard(createInitialFsrsCard(new Date('2026-12-30T00:00:00Z')));
+  const previews = previewDualTrackGrades(freshJson, new Date('2026-12-30T00:00:00Z'), {
+    learningStepsMinutes: [2, 15],
+  });
+  const againPreview = previews.find((p) => p.key === 'again');
+  assert.ok(againPreview, 'again preview must exist');
+  assert.ok(
+    againPreview!.dueAt - Date.parse('2026-12-30T00:00:00Z') <= 2 * 60_000,
+    'again grade preview must align with custom step1 (<= 2m)',
+  );
 });

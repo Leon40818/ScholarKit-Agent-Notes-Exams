@@ -132,6 +132,8 @@ export interface AiConfigState {
   webSearch?: AiWebSearchConfig;
   /** Optional local WebCrypto PBKDF2 + AES-256-GCM passphrase vault flag. */
   vaultEncrypted?: boolean;
+  /** Encrypted verifier sentinel so unlock validates passphrase even when all keys are empty. */
+  vaultVerifier?: string;
 }
 
 export interface AiPresetTemplate {
@@ -1056,6 +1058,9 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
     plantuml: normalizePlantUmlConfig(obj.plantuml, defaults.plantuml!),
     webSearch: normalizeWebSearchConfig(obj.webSearch, defaults.webSearch!),
     vaultEncrypted: Boolean(obj.vaultEncrypted),
+    ...(typeof obj.vaultVerifier === 'string' && obj.vaultVerifier.trim()
+      ? { vaultVerifier: obj.vaultVerifier.trim() }
+      : {}),
   };
 }
 
@@ -1412,11 +1417,14 @@ export function resolveEmbeddingKeyPortal(
 // Optional WebCrypto Passphrase Vault (In-Memory Closure Only, Zero Plaintext On Disk)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const VAULT_VERIFIER_PLAINTEXT = 'scholarkit-vault-verifier:v1';
 let vaultPassphraseInMemory: string | null = null;
 let unlockedConfigCache: AiConfigState | null = null;
+let vaultPersistSeq = 0;
 
 function hasAnyEncryptedSecrets(cfg: AiConfigState): boolean {
   if (cfg.vaultEncrypted) return true;
+  if (isEncryptedSecret(cfg.vaultVerifier)) return true;
   for (const p of cfg.profiles) {
     if (isEncryptedSecret(p.apiKey)) return true;
     if (p.apiKeys?.some((k) => isEncryptedSecret(k.key))) return true;
@@ -1425,6 +1433,53 @@ function hasAnyEncryptedSecrets(cfg: AiConfigState): boolean {
   if (isEncryptedSecret(cfg.imageGen?.apiKey)) return true;
   if (isEncryptedSecret(cfg.webSearch?.apiKey)) return true;
   return false;
+}
+
+/**
+ * Merges non-secret updates onto an existing locked vault payload without ever
+ * wiping or downgrading encrypted API keys stored on disk.
+ */
+function preserveLockedEncryptedSecrets(
+  next: AiConfigState,
+  storedLocked: AiConfigState,
+): AiConfigState {
+  const storedById = new Map<string, AiProfile>(storedLocked.profiles.map((p) => [p.id, p]));
+  const mergedProfiles = next.profiles.map((p) => {
+    const prev = storedById.get(p.id);
+    if (!prev) return p;
+    return {
+      ...p,
+      apiKey: p.apiKey || prev.apiKey,
+      apiKeys:
+        (p.apiKeys ?? []).some((k) => Boolean(k.key))
+          ? p.apiKeys
+          : prev.apiKeys,
+    };
+  });
+  return {
+    ...next,
+    vaultEncrypted: true,
+    vaultVerifier: storedLocked.vaultVerifier,
+    profiles: mergedProfiles,
+    embedding: next.embedding
+      ? {
+          ...next.embedding,
+          apiKey: next.embedding.apiKey || storedLocked.embedding?.apiKey || '',
+        }
+      : storedLocked.embedding,
+    imageGen: next.imageGen
+      ? {
+          ...next.imageGen,
+          apiKey: next.imageGen.apiKey || storedLocked.imageGen?.apiKey || '',
+        }
+      : storedLocked.imageGen,
+    webSearch: next.webSearch
+      ? {
+          ...next.webSearch,
+          apiKey: next.webSearch.apiKey || storedLocked.webSearch?.apiKey || '',
+        }
+      : storedLocked.webSearch,
+  };
 }
 
 function readRawStoredAiConfig(): AiConfigState | null {
@@ -1515,9 +1570,11 @@ async function encryptConfigSecrets(
       apiKeys: encPool,
     });
   }
+  const vaultVerifier = await encryptSecretWithPassphrase(VAULT_VERIFIER_PLAINTEXT, passphrase);
   return {
     ...cfg,
     vaultEncrypted: true,
+    vaultVerifier,
     profiles,
     embedding: cfg.embedding
       ? {
@@ -1550,6 +1607,12 @@ async function decryptConfigSecrets(
   cfg: AiConfigState,
   passphrase: string,
 ): Promise<AiConfigState> {
+  if (cfg.vaultVerifier) {
+    const verified = await decryptSecretWithPassphrase(cfg.vaultVerifier, passphrase);
+    if (verified !== VAULT_VERIFIER_PLAINTEXT) {
+      throw new Error('Incorrect passphrase or corrupted vault verifier.');
+    }
+  }
   const profiles: AiProfile[] = [];
   for (const p of cfg.profiles) {
     const decApiKey = p.apiKey ? await decryptSecretWithPassphrase(p.apiKey, passphrase) : '';
@@ -1566,9 +1629,11 @@ async function decryptConfigSecrets(
       apiKeys: decPool,
     });
   }
+  const vaultVerifier = await encryptSecretWithPassphrase(VAULT_VERIFIER_PLAINTEXT, passphrase);
   return {
     ...cfg,
     vaultEncrypted: true,
+    vaultVerifier,
     profiles,
     embedding: cfg.embedding
       ? {
@@ -1608,6 +1673,7 @@ export function isAiVaultUnlocked(): boolean {
 }
 
 export function lockAiVaultInMemory(): void {
+  vaultPersistSeq++;
   vaultPassphraseInMemory = null;
   unlockedConfigCache = null;
   if (typeof window !== 'undefined') {
@@ -1623,10 +1689,15 @@ export async function enableAiVaultEncryption(
   passphrase: string,
   configOverride?: AiConfigState,
 ): Promise<AiConfigState> {
-  const base = normalizeAiConfig(configOverride ?? loadAiConfig(), (configOverride ?? loadAiConfig()).storageMode);
+  const seq = ++vaultPersistSeq;
+  const source = configOverride ?? loadAiConfig();
+  const base = normalizeAiConfig(source, source.storageMode);
   const encrypted = await encryptConfigSecrets(base, passphrase);
+  if (seq !== vaultPersistSeq) {
+    return unlockedConfigCache ?? loadAiConfig();
+  }
   vaultPassphraseInMemory = passphrase;
-  unlockedConfigCache = { ...base, vaultEncrypted: true };
+  unlockedConfigCache = { ...base, vaultEncrypted: true, vaultVerifier: encrypted.vaultVerifier };
   writeRawStoredAiConfig(encrypted);
   if (typeof window !== 'undefined') {
     try {
@@ -1648,6 +1719,7 @@ export async function unlockAiVault(
   }
   try {
     const decrypted = await decryptConfigSecrets(raw, passphrase);
+    vaultPersistSeq++;
     vaultPassphraseInMemory = passphrase;
     unlockedConfigCache = decrypted;
     if (typeof window !== 'undefined') {
@@ -1667,8 +1739,10 @@ export async function unlockAiVault(
 }
 
 export async function disableAiVaultEncryption(): Promise<AiConfigState> {
+  vaultPersistSeq++;
   const current = unlockedConfigCache ?? loadAiConfig();
   const plain: AiConfigState = { ...current, vaultEncrypted: false };
+  delete plain.vaultVerifier;
   vaultPassphraseInMemory = null;
   unlockedConfigCache = null;
   writeRawStoredAiConfig(plain);
@@ -1684,18 +1758,23 @@ export async function disableAiVaultEncryption(): Promise<AiConfigState> {
 
 export async function saveAiConfigAsync(next: AiConfigState): Promise<AiConfigState> {
   const normalized = normalizeAiConfig(next, next.storageMode);
+  if (typeof window === 'undefined') return normalized;
+
   if (normalized.vaultEncrypted && vaultPassphraseInMemory) {
-    const encrypted = await encryptConfigSecrets(normalized, vaultPassphraseInMemory);
+    const seq = ++vaultPersistSeq;
+    const pass = vaultPassphraseInMemory;
     unlockedConfigCache = { ...normalized, vaultEncrypted: true };
-    writeRawStoredAiConfig(encrypted);
-    if (typeof window !== 'undefined') {
+    const encrypted = await encryptConfigSecrets(normalized, pass);
+    if (seq === vaultPersistSeq && vaultPassphraseInMemory === pass) {
+      unlockedConfigCache = { ...normalized, vaultEncrypted: true, vaultVerifier: encrypted.vaultVerifier };
+      writeRawStoredAiConfig(encrypted);
       try {
         window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
       } catch {
         // ignore
       }
     }
-    return unlockedConfigCache;
+    return unlockedConfigCache ?? loadAiConfig();
   }
   return saveAiConfig(normalized);
 }
@@ -1727,16 +1806,38 @@ export function saveAiConfig(next: AiConfigState): AiConfigState {
   if (typeof window === 'undefined') return normalized;
 
   if (normalized.vaultEncrypted && vaultPassphraseInMemory) {
+    const seq = ++vaultPersistSeq;
+    const pass = vaultPassphraseInMemory;
     unlockedConfigCache = { ...normalized, vaultEncrypted: true };
-    void encryptConfigSecrets(normalized, vaultPassphraseInMemory)
+    void encryptConfigSecrets(normalized, pass)
       .then((encrypted) => {
+        if (seq !== vaultPersistSeq || vaultPassphraseInMemory !== pass) return;
+        if (unlockedConfigCache) {
+          unlockedConfigCache = { ...unlockedConfigCache, vaultVerifier: encrypted.vaultVerifier };
+        }
         writeRawStoredAiConfig(encrypted);
       })
       .catch(() => undefined);
   } else {
+    const existingRaw = readRawStoredAiConfig();
+    if (existingRaw && hasAnyEncryptedSecrets(existingRaw) && !vaultPassphraseInMemory) {
+      // Vault is locked: preserve all encrypted secrets on disk while saving non-secret fields safely
+      vaultPersistSeq++;
+      const preserved = preserveLockedEncryptedSecrets(normalized, existingRaw);
+      writeRawStoredAiConfig(preserved);
+      try {
+        window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+      } catch {
+        // ignore
+      }
+      return redactLockedSecretsForSyncRead(preserved);
+    }
+    vaultPersistSeq++;
     vaultPassphraseInMemory = null;
     unlockedConfigCache = null;
-    writeRawStoredAiConfig({ ...normalized, vaultEncrypted: false });
+    const plain = { ...normalized, vaultEncrypted: false };
+    delete plain.vaultVerifier;
+    writeRawStoredAiConfig(plain);
   }
 
   try {
@@ -1748,6 +1849,7 @@ export function saveAiConfig(next: AiConfigState): AiConfigState {
 }
 
 export function clearAllAiConfigStorage(): void {
+  vaultPersistSeq++;
   vaultPassphraseInMemory = null;
   unlockedConfigCache = null;
   if (typeof window === 'undefined') return;

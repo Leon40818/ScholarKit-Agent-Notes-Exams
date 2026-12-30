@@ -2810,8 +2810,15 @@ function StudyProviderInner({
 
   const dueFsrsCards = useMemo(() => {
     const now = Date.now();
+    const todayYmd = getLocalYmd(now);
     return sortFsrsQueueByUrgency(
-      courseFsrsCards.filter((c) => !c.paused && c.dueAt <= now),
+      courseFsrsCards.filter((c) => {
+        if (c.suspended ?? c.paused) return false;
+        if (c.buriedUntilDate && c.buriedUntilDate >= todayYmd) return false;
+        const shortTermDue =
+          typeof c.learningDueAt === 'number' && Number.isFinite(c.learningDueAt) && c.learningDueAt <= now;
+        return c.dueAt <= now || shortTermDue;
+      }),
       now,
     );
   }, [courseFsrsCards]);

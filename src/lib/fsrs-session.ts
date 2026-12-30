@@ -5,8 +5,11 @@ import {
   deserializeCard,
   estimateCardRetrievability,
   getCardQueueState,
+  previewCardGrades,
+  type GradePreview,
   type ReviewGradeKey,
 } from '@/engine/fsrs';
+import { formatRelativeDue } from '@/lib/utils';
 import type { FlagColor } from '@/lib/flags';
 import { isWeakMastery } from '@/lib/mastery';
 
@@ -437,6 +440,32 @@ export function pushUndoEntry(
   entry: FsrsUndoEntry,
 ): FsrsUndoEntry[] {
   return [entry, ...stack].slice(0, MAX_FSRS_UNDO_STACK);
+}
+
+export function previewDualTrackGrades(
+  cardJson: string,
+  now = new Date(),
+  settings?: Partial<FsrsDeckSettings>,
+): GradePreview[] {
+  const norm = normalizeFsrsDeckSettings(settings);
+  const prevState = getCardQueueState(cardJson);
+  const nowMs = now.getTime();
+  const basePreviews = previewCardGrades(deserializeCard(cardJson), now, norm.requestRetention);
+  return basePreviews.map((g) => {
+    const shortDue = computeShortTermLearningDueAt(
+      g.key,
+      prevState,
+      g.dueAt,
+      nowMs,
+      norm.learningStepsMinutes,
+    );
+    const effectiveDue = shortDue ?? g.dueAt;
+    return {
+      ...g,
+      dueAt: effectiveDue,
+      nextDueLabel: formatRelativeDue(effectiveDue, nowMs),
+    };
+  });
 }
 
 export function computeCardMaturityBreakdown(

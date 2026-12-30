@@ -20,6 +20,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Tag,
   Trash2,
   Undo2,
   X,
@@ -28,7 +29,7 @@ import {
 import type { MasteryStatus } from '@schema/index';
 import type { StoredFsrsCard } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
-import { deserializeCard, previewCardGrades, type ReviewGradeKey } from '@/engine/fsrs';
+import { type ReviewGradeKey } from '@/engine/fsrs';
 import {
   EXAM_DATE_CHANGE_EVENT,
   computeSprintCappedQueue,
@@ -45,6 +46,7 @@ import {
   isCardSuspended,
   loadDailyNewStudiedCount,
   loadFsrsDeckSettings,
+  previewDualTrackGrades,
   pushUndoEntry,
   saveFsrsDeckSettings,
   updateDailyNewStudiedCount,
@@ -237,9 +239,11 @@ export function FlashcardSession() {
   }));
   const [localCramQueueIds, setLocalCramQueueIds] = useState<string[] | null>(null);
 
-  // Card-level mnemonic editing & flag picker popover
+  // Card-level mnemonic / custom deck tags editing & flag picker popover
   const [editingMnemonicCardId, setEditingMnemonicCardId] = useState<string | null>(null);
   const [mnemonicDraft, setMnemonicDraft] = useState('');
+  const [editingTagsCardId, setEditingTagsCardId] = useState<string | null>(null);
+  const [tagsDraft, setTagsDraft] = useState('');
   const [flagMenuOpen, setFlagMenuOpen] = useState(false);
 
   // Personal custom card create/edit modal
@@ -428,6 +432,19 @@ export function FlashcardSession() {
     ).length;
   }, [unitScopedCards, clockTick, todayYmd]);
 
+  const availableDeckTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of fsrsCards) {
+      if (isCardSuspended(c)) continue;
+      for (const tag of c.deckTags ?? []) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [fsrsCards]);
+
   // Filtered Cram Deck cards
   const cramMatchedCards = useMemo(() => {
     const criteriaWithScope: FilteredCramCriteria = scopedConceptIds
@@ -481,20 +498,17 @@ export function FlashcardSession() {
     cardShownAtRef.current = Date.now();
     setFlagMenuOpen(false);
     setEditingMnemonicCardId(null);
+    setEditingTagsCardId(null);
   }, [currentCard?.id]);
 
   const { gradePreviews, previewNowMs } = useMemo(() => {
     if (!currentCard) return { gradePreviews: [], previewNowMs: Date.now() };
     const now = new Date();
     return {
-      gradePreviews: previewCardGrades(
-        deserializeCard(currentCard.cardJson),
-        now,
-        deckSettings.requestRetention,
-      ),
+      gradePreviews: previewDualTrackGrades(currentCard.cardJson, now, deckSettings),
       previewNowMs: now.getTime(),
     };
-  }, [currentCard, deckSettings.requestRetention]);
+  }, [currentCard, deckSettings]);
 
   const updateDeckSettingsPatch = (patch: Partial<FsrsDeckSettings>) => {
     const saved = saveFsrsDeckSettings(activeCourse.meta.id, { ...deckSettings, ...patch });
@@ -1154,6 +1168,40 @@ export function FlashcardSession() {
                 </button>
               );
             })}
+            {availableDeckTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 basis-full pt-1 border-t border-border/60">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                  <Tag className="h-3 w-3" strokeWidth={1.75} />
+                  {isEn ? 'Deck Tags:' : '自定义分组：'}
+                </span>
+                {availableDeckTags.map(({ tag, count }) => {
+                  const active = cramCriteria.deckTag === tag;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      data-testid={`fsrs-cram-tag-${tag}`}
+                      onClick={() => {
+                        setLocalCramQueueIds(null);
+                        setCramCriteria((prev) => ({
+                          ...prev,
+                          deckTag: prev.deckTag === tag ? undefined : tag,
+                        }));
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
+                        active
+                          ? 'border-primary bg-primary-soft text-primary font-medium'
+                          : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <span>{tag}</span>
+                      <span className="opacity-75">({count})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {localCramQueueIds !== null && (
               <Button
                 type="button"
@@ -1791,6 +1839,28 @@ export function FlashcardSession() {
                 )}
               </div>
 
+              {/* Card-level Custom Deck Tags Toggle */}
+              <button
+                type="button"
+                data-testid="fsrs-card-tags-btn"
+                title={isEn ? 'Edit custom deck tags' : '编辑自定义分组标签'}
+                onClick={() => {
+                  setTagsDraft((currentCard.deckTags ?? []).join(', '));
+                  setEditingTagsCardId((prev) =>
+                    prev === currentCard.id ? null : currentCard.id,
+                  );
+                  setEditingMnemonicCardId(null);
+                }}
+                className={cn(
+                  'inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface transition-colors cursor-pointer',
+                  (currentCard.deckTags?.length ?? 0) > 0
+                    ? 'text-primary border-primary/40 bg-primary-soft/30'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Tag className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </button>
+
               {/* Card-level Mnemonic Toggle */}
               <button
                 type="button"
@@ -1895,6 +1965,48 @@ export function FlashcardSession() {
             </div>
           </div>
 
+          {/* Card-level Custom Deck Tags Editor */}
+          {editingTagsCardId === currentCard.id && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft/20 px-5 py-2.5 text-xs">
+              <Tag className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <input
+                type="text"
+                data-testid="fsrs-card-tags-input"
+                value={tagsDraft}
+                onChange={(e) => setTagsDraft(e.target.value)}
+                placeholder={
+                  isEn
+                    ? 'Comma-separated tags (e.g. exam-must, formula)...'
+                    : '输入自定义分组标签，用逗号分隔（如：考前必背, 高频公式）…'
+                }
+                className="h-7 flex-1 min-w-[200px] rounded border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="fsrs-card-tags-save-btn"
+                onClick={() => {
+                  const nextTags = Array.from(
+                    new Set(
+                      tagsDraft
+                        .split(/[,，\n]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    ),
+                  ).slice(0, 12);
+                  void updateFsrsCardMeta(currentCard.id, {
+                    deckTags: nextTags.length > 0 ? nextTags : undefined,
+                  });
+                  setEditingTagsCardId(null);
+                  showToast(isEn ? 'Updated deck tags' : '已更新自定义分组标签');
+                }}
+              >
+                {isEn ? 'Save' : '保存'}
+              </Button>
+            </div>
+          )}
+
           {/* Card-level Mnemonic Editor */}
           {editingMnemonicCardId === currentCard.id && (
             <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft/20 px-5 py-2.5 text-xs">
@@ -1933,6 +2045,19 @@ export function FlashcardSession() {
               {isEn ? 'Front · Prompt' : '正面提问 · Prompt'}
             </p>
             <RichHtml html={currentCard.frontHtml} sanitize />
+            {(currentCard.deckTags?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {currentCard.deckTags!.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-0.5 text-[11px] text-muted-foreground"
+                  >
+                    <Tag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    <span>{tag}</span>
+                  </span>
+                ))}
+              </div>
+            )}
             {(currentCard.userMnemonic || linkedConcept?.memoryAnchor) && (
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-primary/25 bg-primary-soft/25 px-3 py-1.5 text-xs text-foreground">
                 <Lightbulb className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />

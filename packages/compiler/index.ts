@@ -159,7 +159,7 @@ async function compileExamFile(
           });
         } else if (m.type === 'code' && m.code) {
           const fenced = `\`\`\`${m.lang || 'text'}\n${m.code.trim()}\n\`\`\``;
-          const codeRes = await renderMarkdownFragment(fenced, `${exam.id}-${mid}`, courseDir);
+          const codeRes = await renderMarkdownFragment(fenced, `${exam.id}-${mid}`, courseDir, fragOpts(q.id));
           media.push({
             id: mid,
             type: 'code',
@@ -180,6 +180,7 @@ async function compileExamFile(
           q.statements[i],
           `${exam.id}-${q.id}-st${i}`,
           courseDir,
+          fragOpts(q.id),
         );
         statementsHtml.push(sRes.html);
       }
@@ -193,11 +194,13 @@ async function compileExamFile(
           opt.text,
           `${exam.id}-${q.id}-opt-${opt.key}`,
           courseDir,
+          fragOpts(q.id),
         );
         const rRes = await renderMarkdownFragment(
           opt.rationaleZh,
           `${exam.id}-${q.id}-rat-${opt.key}`,
           courseDir,
+          fragOpts(q.id),
         );
         options.push({
           key: opt.key,
@@ -212,12 +215,12 @@ async function compileExamFile(
     if (q.parts && q.parts.length > 0) {
       parts = [];
       for (const p of q.parts) {
-        const pStem = await renderMarkdownFragment(p.prompt, `${exam.id}-${q.id}-p-${p.id}`, courseDir);
+        const pStem = await renderMarkdownFragment(p.prompt, `${exam.id}-${q.id}-p-${p.id}`, courseDir, fragOpts(q.id));
         const pRefEn = p.referenceAnswerEn
-          ? (await renderMarkdownFragment(p.referenceAnswerEn, `${exam.id}-${q.id}-p-${p.id}-en`, courseDir)).html
+          ? (await renderMarkdownFragment(p.referenceAnswerEn, `${exam.id}-${q.id}-p-${p.id}-en`, courseDir, fragOpts(q.id))).html
           : undefined;
         const pRefZh = p.referenceAnswerZh
-          ? (await renderMarkdownFragment(p.referenceAnswerZh, `${exam.id}-${q.id}-p-${p.id}-zh`, courseDir)).html
+          ? (await renderMarkdownFragment(p.referenceAnswerZh, `${exam.id}-${q.id}-p-${p.id}-zh`, courseDir, fragOpts(q.id))).html
           : undefined;
         parts.push({
           id: p.id,
@@ -237,10 +240,10 @@ async function compileExamFile(
     }
 
     const referenceAnswerEnHtml = q.referenceAnswerEn
-      ? (await renderMarkdownFragment(q.referenceAnswerEn, `${exam.id}-${q.id}-refen`, courseDir)).html
+      ? (await renderMarkdownFragment(q.referenceAnswerEn, `${exam.id}-${q.id}-refen`, courseDir, fragOpts(q.id))).html
       : undefined;
     const referenceAnswerZhHtml = q.referenceAnswerZh
-      ? (await renderMarkdownFragment(q.referenceAnswerZh, `${exam.id}-${q.id}-refzh`, courseDir)).html
+      ? (await renderMarkdownFragment(q.referenceAnswerZh, `${exam.id}-${q.id}-refzh`, courseDir, fragOpts(q.id))).html
       : undefined;
 
     // Strip authoring-only Layer 3 fields (`scenarioRole`, `distractorBasis`, `waivers`) completely
@@ -328,7 +331,10 @@ export function detectPrereqCycles(
   return cycles;
 }
 
-export async function compileCourseDir(courseDir: string): Promise<{
+export async function compileCourseDir(
+  courseDir: string,
+  options?: { skipExams?: boolean; tolerateExamErrors?: boolean },
+): Promise<{
   course: CompiledCourse;
   warnings: string[];
   diagnostics: CompileDiagnostic[];
@@ -358,14 +364,21 @@ export async function compileCourseDir(courseDir: string): Promise<{
   // Compile exams
   const examsDir = path.join(courseDir, 'exams');
   const exams: CompiledExam[] = [];
-  if (await exists(examsDir)) {
+  if (!options?.skipExams && (await exists(examsDir))) {
     const files = (await fs.readdir(examsDir))
       .filter((f) => f.endsWith('.yaml') || f.endsWith('.yml'))
       .sort();
     for (const file of files) {
       const fullPath = path.join(examsDir, file);
-      const compiledExam = await compileExamFile(fullPath, meta.id, courseDir, diagnostics);
-      exams.push(compiledExam);
+      try {
+        const compiledExam = await compileExamFile(fullPath, meta.id, courseDir, diagnostics);
+        exams.push(compiledExam);
+      } catch (err) {
+        if (!options?.tolerateExamErrors) throw err;
+        warnings.push(
+          `Deferred exam validation error in ${file}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
   }
 

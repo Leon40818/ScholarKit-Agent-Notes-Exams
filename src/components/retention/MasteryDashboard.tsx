@@ -36,6 +36,7 @@ import {
   saveCourseExamDate,
 } from '@/lib/exam-sprint';
 import { useI18n } from '@/lib/i18n';
+import { formatUxTerm, useInterfaceMode } from '@/lib/ux-mode';
 import {
   getKbUiCopy,
   isAcademicCourseKb,
@@ -72,6 +73,7 @@ export function MasteryDashboard() {
   } = useStudy();
   const { setConceptFilter, setFilterEnabled, resetConceptFilter } = useConceptFilter();
   const { locale, t, pickText } = useI18n();
+  const { mode: interfaceMode } = useInterfaceMode();
   const [glossaryQuery, setGlossaryQuery] = useState('');
   const [examDate, setExamDate] = useState<string>(() =>
     loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate),
@@ -411,7 +413,13 @@ export function MasteryDashboard() {
             <Button variant="outline" className="max-w-full min-w-0" onClick={startInterleavedMix}>
               <Shuffle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
               <span className="truncate">
-                {locale === 'en' ? 'Interleaved Mix' : '跨章穿插抽题 (Interleaving)'}
+                {interfaceMode === 'standard'
+                  ? locale === 'en'
+                    ? 'Cross-Topic Mix'
+                    : '跨章混合自测'
+                  : locale === 'en'
+                    ? 'Interleaved Mix'
+                    : '跨章穿插抽题 (Interleaving)'}
               </span>
             </Button>
           )}
@@ -422,9 +430,7 @@ export function MasteryDashboard() {
           >
             <Sparkles className="h-4 w-4 shrink-0" strokeWidth={1.75} />
             <span className="truncate">
-              {locale === 'en'
-                ? `${t('nav.flashcards')} (${dueFsrsCards.length})`
-                : `FSRS 间隔复习 (${dueFsrsCards.length})`}
+              {`${formatUxTerm('fsrs', interfaceMode, locale)} (${dueFsrsCards.length})`}
             </span>
           </Button>
           <Button

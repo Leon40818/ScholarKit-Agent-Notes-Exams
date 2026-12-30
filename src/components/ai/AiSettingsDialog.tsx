@@ -50,6 +50,7 @@ import {
   isAiVaultUnlocked,
   isHttpOrigin,
   isProfileReady,
+  loadAiConfig,
   lockAiVaultInMemory,
   maskApiKey,
   parseCustomHeadersJson,
@@ -58,6 +59,7 @@ import {
   previewProviderEndpointUrl,
   probeSameOriginProxy,
   resolveChatKeyPortal,
+  saveAiConfigAsync,
   unlockAiVault,
   validateAiBaseUrl,
   validateCorsProxyUrl,
@@ -269,11 +271,13 @@ export function AiSettingsDialog({
   const testAbortRef = useRef<AbortController | null>(null);
   const fetchModelsAbortRef = useRef<AbortController | null>(null);
   const lastPositiveMaxTokensRef = useRef<number>(2048);
+  const wasOpenRef = useRef<boolean>(false);
   const httpOrigin = isHttpOrigin();
 
-  // Sync draft when dialog opens / closes
+  // Sync draft & reset active tab ONLY on closed -> open transition (never kick user off Transport tab on vault events)
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false;
       testAbortRef.current?.abort();
       testAbortRef.current = null;
       fetchModelsAbortRef.current?.abort();
@@ -282,6 +286,8 @@ export function AiSettingsDialog({
       setFetchingModels(false);
       return;
     }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     const nextActive =
       config.profiles.find((p) => p.id === config.activeProfileId) ?? config.profiles[0];
     setDraft(config);
@@ -875,7 +881,7 @@ export function AiSettingsDialog({
     }
   };
 
-  const handleSaveSubmit = (e: React.FormEvent) => {
+  const handleSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!baseUrlValidation.ok) {
       setActiveTab('connection');
@@ -896,6 +902,16 @@ export function AiSettingsDialog({
     if (httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok) {
       setActiveTab('transport');
       setTestErrorBanner(proxyUrlValidation.error);
+      return;
+    }
+    if (draft.vaultEncrypted && isAiVaultUnlocked()) {
+      setVaultBusy(true);
+      try {
+        await saveAiConfigAsync(draft);
+      } finally {
+        setVaultBusy(false);
+      }
+      onOpenChange(false);
       return;
     }
     onSave(draft);
@@ -3190,7 +3206,6 @@ export function AiSettingsDialog({
                               setVaultBusy(false);
                               if (res.ok) {
                                 setDraft(res.config);
-                                onSave(res.config);
                                 setVaultPassphrase('');
                                 setVaultTick((n) => n + 1);
                                 setVaultFeedback({
@@ -3215,8 +3230,11 @@ export function AiSettingsDialog({
                             type="button"
                             size="xs"
                             variant="outline"
+                            data-testid="ai-vault-lock-btn"
                             onClick={() => {
                               lockAiVaultInMemory();
+                              setDraft(loadAiConfig());
+                              setShowKey(false);
                               setVaultTick((n) => n + 1);
                               setVaultFeedback({
                                 ok: true,
@@ -3236,7 +3254,6 @@ export function AiSettingsDialog({
                               setVaultBusy(true);
                               const plain = await disableAiVaultEncryption();
                               setDraft(plain);
-                              onSave(plain);
                               setVaultBusy(false);
                               setVaultTick((n) => n + 1);
                               setVaultFeedback({

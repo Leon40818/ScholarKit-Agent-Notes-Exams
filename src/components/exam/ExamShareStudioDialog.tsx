@@ -42,7 +42,7 @@ const SKIN_OPTIONS: ReadonlyArray<{ id: ReportSkinId; zh: string; en: string; sw
 const LAYOUT_OPTIONS: ReadonlyArray<{ id: ReportLayoutMode; zh: string; en: string }> = [
   { id: 'card_4_5', zh: '4:5 竖版打卡战报', en: '4:5 Vertical Card' },
   { id: 'card_16_9', zh: '16:9 横版复盘卡', en: '16:9 Landscape Card' },
-  { id: 'scroll', zh: '沉浸长卷（HTML）', en: 'Full Scroll (HTML)' },
+  { id: 'scroll', zh: '沉浸长卷（完整细则）', en: 'Full Detail Scroll' },
 ];
 
 function triggerDownloadBlob(blob: Blob, filename: string): void {
@@ -78,7 +78,7 @@ export function ExamShareStudioDialog({
   const exportOpts = useMemo(
     () => ({
       skin,
-      layout: layout === 'scroll' ? ('card_16_9' as const) : layout,
+      layout,
       redactSensitive,
       locale,
       courseCode: course.meta.code,

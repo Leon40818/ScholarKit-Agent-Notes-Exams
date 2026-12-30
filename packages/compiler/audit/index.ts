@@ -29,7 +29,10 @@ export async function auditCourseDir(
   options?: AuditCourseOptions,
 ): Promise<UnifiedAuditReport> {
   const scope = options?.scope ?? 'all';
-  const { course, diagnostics } = await compileCourseDir(courseDir);
+  const { course, diagnostics } = await compileCourseDir(courseDir, {
+    skipExams: scope === 'notes',
+    tolerateExamErrors: true,
+  });
 
   const notesResult =
     scope === 'all' || scope === 'notes'
