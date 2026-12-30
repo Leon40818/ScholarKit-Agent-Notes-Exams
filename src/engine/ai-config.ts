@@ -59,7 +59,8 @@ export type AiAutoDistillMemoryMode = 'staging' | 'auto_safe';
 export type AiEmbeddingMode = 'reuse_chat' | 'custom';
 export type AiImageProtocol = 'siliconflow-images' | 'openai-images' | 'gemini-image';
 export type AiImageAspectRatio = '1:1' | '16:9' | '4:3' | '3:4';
-export type AiImageAutoTriggerPolicy = 'slash_draw_only' | 'confirm_card' | 'auto_execute';
+export type AiWebSearchProvider = 'tavily' | 'serper' | 'brave' | 'exa' | 'searxng';
+export type AiWebSearchRoutingMode = 'auto' | 'provider_only' | 'native_only';
 
 export interface AiEmbeddingConfig {
   enabled: boolean;
@@ -79,7 +80,18 @@ export interface AiImageGenConfig {
   apiKey: string;
   model: string;
   defaultAspectRatio: AiImageAspectRatio;
-  autoTriggerPolicy: AiImageAutoTriggerPolicy;
+}
+
+export interface AiWebSearchConfig {
+  enabled: boolean;
+  routingMode: AiWebSearchRoutingMode;
+  provider: AiWebSearchProvider;
+  apiKey: string;
+  searxngBaseUrl: string;
+  includeImages: boolean;
+  includeVideos: boolean;
+  maxWebResults: number;
+  maxMediaResults: number;
 }
 
 export interface AiPlantUmlConfig {
@@ -110,6 +122,8 @@ export interface AiConfigState {
   imageGen?: AiImageGenConfig;
   /** Opt-in remote PlantUML rendering endpoint & privacy consent flag. */
   plantuml?: AiPlantUmlConfig;
+  /** Web search & rich media retrieval config (keys strictly isolated in Web Storage). */
+  webSearch?: AiWebSearchConfig;
 }
 
 export interface AiPresetTemplate {
@@ -359,7 +373,7 @@ export function deriveModelGroupName(modelId: string, fallback = '其他'): stri
 const REASONING_MODEL_PATTERN =
   /deepseek-r1|deepseek-reasoner|1214|v3\.2|v4\.1|qwq|thinking|claude-3[.-]7|claude-4|claude-(?:sonnet|opus|haiku)-4|gemini-2\.5|gemini-3|gpt-5|(^|[/:-])o[134]($|[-._:])/i;
 const VISION_MODEL_PATTERN =
-  /gpt-4o|gpt-4\.1|gpt-5|claude-3|claude-4|claude-(?:sonnet|opus|haiku)-4|gemini|vision|(^|[/._-])vl($|[/._-])/i;
+  /gpt-4o|gpt-4\.1|gpt-5|(^|[/:-])o[34]($|[-._:])|claude-3|claude-4|claude-(?:sonnet|opus|haiku)-4|gemini|vision|(^|[/._-])vl($|[/._-])|glm-4v|pixtral|llava|internvl|minicpm-v|grok-2-vision|grok-4|llama-4/i;
 const FUNCTION_CALL_CANDIDATE_PATTERN =
   /gpt-4|gpt-5|(^|[/:-])o[34]($|[-._:])|claude-3|claude-4|claude-(?:sonnet|opus|haiku)-4|gemini|deepseek|qwen|glm-4|kimi|moonshot|grok|llama-3|mistral/i;
 const NON_CHAT_MODEL_PATTERN = /r1-distill|embed|rerank|whisper|tts|dall-e|moderation/i;
@@ -620,11 +634,21 @@ export function createDefaultAiConfig(): AiConfigState {
       apiKey: '',
       model: 'black-forest-labs/FLUX.1-schnell',
       defaultAspectRatio: '16:9',
-      autoTriggerPolicy: 'confirm_card',
     },
     plantuml: {
       endpoint: DEFAULT_PLANTUML_ENDPOINT,
       rememberAllowRemote: false,
+    },
+    webSearch: {
+      enabled: false,
+      routingMode: 'auto',
+      provider: 'tavily',
+      apiKey: '',
+      searxngBaseUrl: '',
+      includeImages: true,
+      includeVideos: true,
+      maxWebResults: 6,
+      maxMediaResults: 6,
     },
   };
 }
@@ -1022,6 +1046,7 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
     embedding: normalizeEmbeddingConfig(obj.embedding, defaults.embedding!),
     imageGen: normalizeImageGenConfig(obj.imageGen, defaults.imageGen!),
     plantuml: normalizePlantUmlConfig(obj.plantuml, defaults.plantuml!),
+    webSearch: normalizeWebSearchConfig(obj.webSearch, defaults.webSearch!),
   };
 }
 
@@ -1067,12 +1092,7 @@ function normalizeImageGenConfig(
     obj.defaultAspectRatio === '3:4'
       ? obj.defaultAspectRatio
       : fallback.defaultAspectRatio;
-  const autoTriggerPolicy: AiImageAutoTriggerPolicy =
-    obj.autoTriggerPolicy === 'slash_draw_only' ||
-    obj.autoTriggerPolicy === 'confirm_card' ||
-    obj.autoTriggerPolicy === 'auto_execute'
-      ? obj.autoTriggerPolicy
-      : fallback.autoTriggerPolicy;
+  // Legacy `autoTriggerPolicy` is intentionally ignored on read for zero-breakage upgrades.
   return {
     enabled: Boolean(obj.enabled),
     mode: obj.mode === 'custom' ? 'custom' : 'reuse_chat',
@@ -1081,8 +1101,74 @@ function normalizeImageGenConfig(
     apiKey: typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '',
     model: typeof obj.model === 'string' ? obj.model.trim() : fallback.model,
     defaultAspectRatio,
-    autoTriggerPolicy,
   };
+}
+
+function normalizeWebSearchConfig(
+  raw: unknown,
+  fallback: AiWebSearchConfig,
+): AiWebSearchConfig {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const obj = raw as Record<string, unknown>;
+  const provider: AiWebSearchProvider =
+    obj.provider === 'tavily' ||
+    obj.provider === 'serper' ||
+    obj.provider === 'brave' ||
+    obj.provider === 'exa' ||
+    obj.provider === 'searxng'
+      ? obj.provider
+      : fallback.provider;
+  const routingMode: AiWebSearchRoutingMode =
+    obj.routingMode === 'auto' ||
+    obj.routingMode === 'provider_only' ||
+    obj.routingMode === 'native_only'
+      ? obj.routingMode
+      : fallback.routingMode;
+  const rawSearx = typeof obj.searxngBaseUrl === 'string' ? obj.searxngBaseUrl.trim() : '';
+  const searxngBaseUrl = /^https?:\/\//i.test(rawSearx) ? rawSearx.replace(/\/+$/, '') : '';
+  const maxWebResults = Math.round(clampNumber(obj.maxWebResults, 3, 10, fallback.maxWebResults));
+  const maxMediaResults = Math.round(
+    clampNumber(obj.maxMediaResults, 2, 8, fallback.maxMediaResults),
+  );
+  return {
+    enabled: Boolean(obj.enabled),
+    routingMode,
+    provider,
+    apiKey: typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '',
+    searxngBaseUrl,
+    includeImages: typeof obj.includeImages === 'boolean' ? obj.includeImages : fallback.includeImages,
+    includeVideos: typeof obj.includeVideos === 'boolean' ? obj.includeVideos : fallback.includeVideos,
+    maxWebResults,
+    maxMediaResults,
+  };
+}
+
+/**
+ * Collects all configured API keys across chat profiles, embedding, imageGen, and webSearch
+ * so error messages and logs can be deterministically scrubbed before display/storage.
+ */
+export function collectSecretsForRedaction(
+  config?: Partial<AiConfigState> | null,
+  extra?: readonly (string | null | undefined)[],
+): string[] {
+  const set = new Set<string>();
+  const add = (val: unknown) => {
+    if (typeof val === 'string') {
+      const t = val.trim();
+      if (t.length >= 6) set.add(t);
+    }
+  };
+  if (config) {
+    for (const p of config.profiles ?? []) {
+      add(p.apiKey);
+      for (const entry of p.apiKeys ?? []) add(entry?.key);
+    }
+    add(config.embedding?.apiKey);
+    add(config.imageGen?.apiKey);
+    add(config.webSearch?.apiKey);
+  }
+  for (const item of extra ?? []) add(item);
+  return Array.from(set);
 }
 
 function normalizePlantUmlConfig(

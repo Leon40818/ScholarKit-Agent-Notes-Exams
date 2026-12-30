@@ -19,6 +19,8 @@ export interface BuildCompactionParams {
   memories?: readonly AiMemoryRecord[];
   wrongItems?: readonly WrongItemRecord[];
   maxRehydrateChars?: number;
+  /** Optional focus topic passed via `/compact [focus]` to preserve priority takeaways. */
+  focus?: string;
 }
 
 export interface RunAiCompactionParams extends BuildCompactionParams {
@@ -389,9 +391,10 @@ function assembleRehydratedPrompt(params: {
 export function buildDegradedCompactionPayload(
   params: BuildCompactionParams,
 ): AiCompactionPayload {
-  const { messages, course, getConceptStatus, memories, wrongItems } = params;
+  const { messages, course, getConceptStatus, memories, wrongItems, focus } = params;
   const maxRehydrateChars = Math.max(400, params.maxRehydrateChars ?? DEFAULT_MAX_REHYDRATE_CHARS);
   const { priorAnchor, afterBoundary, activeMessages, initialGoal } = getBoundaryContext(messages);
+  const cleanFocus = typeof focus === 'string' ? focus.trim().slice(0, 120) : '';
 
   const rawChars = activeMessages.reduce((sum, m) => sum + m.content.length, 0);
   const userMessages = activeMessages.filter((m) => m.role === 'user');
@@ -404,6 +407,10 @@ export function buildDegradedCompactionPayload(
   // Extract concise resolved takeaways from assistant turns
   const resolvedTakeaways: string[] = [];
   const seenTakeaways = new Set<string>();
+  if (cleanFocus) {
+    resolvedTakeaways.push(`压缩聚焦重点：${cleanFocus}`);
+    seenTakeaways.add(`压缩聚焦重点：${cleanFocus}`);
+  }
   for (const m of assistantMessages) {
     const lead = extractLeadConclusion(m.content, 120);
     if (!lead || seenTakeaways.has(lead)) continue;
@@ -551,9 +558,11 @@ export function buildLlmCompactionPrompt(params: BuildCompactionParams): {
     'Never fabricate conceptIds; only use IDs from the provided list.',
   ].join('\n');
 
+  const cleanFocus = typeof params.focus === 'string' ? params.focus.trim().slice(0, 120) : '';
   const userPrompt = [
     `课程：${course.meta.title.zh} (${course.meta.code ?? course.meta.id})`,
     `初始学习目标：${initialGoal}`,
+    cleanFocus ? `本次压缩重点聚焦（务必优先保留此主题细节与结论）：${cleanFocus}` : '',
     priorAnchor?.phaseAnchors?.length
       ? `历史阶段锚点：${priorAnchor.phaseAnchors.map((a) => `${a.cpId}:${a.summary}`).join(' | ')}`
       : '',

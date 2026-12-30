@@ -1,14 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Brain,
   Check,
+  ChevronDown,
+  Code2,
+  FileText,
+  Globe,
   HelpCircle,
+  Image as ImageIcon,
   Layers,
+  Lightbulb,
+  ListChecks,
   Scale,
+  Search,
+  Settings,
   Sparkles,
   StickyNote,
+  Wand2,
   X,
+  type LucideIcon,
 } from 'lucide-react';
+import {
+  renderSelectionActionPrompt,
+  type SelectionActionIconId,
+  type SelectionActionRecord,
+} from '@/engine/selection-actions';
 import {
   revealConceptAnnotation,
   useDrawerLayout,
@@ -69,6 +86,21 @@ function isIgnoredSelectionTarget(el: HTMLElement | null): boolean {
   return false;
 }
 
+const SELECTION_ACTION_ICON_MAP: Record<SelectionActionIconId, LucideIcon> = {
+  'book-open': BookOpen,
+  scale: Scale,
+  'help-circle': HelpCircle,
+  sparkles: Sparkles,
+  brain: Brain,
+  'wand-2': Wand2,
+  search: Search,
+  image: ImageIcon,
+  'code-2': Code2,
+  'file-text': FileText,
+  'list-checks': ListChecks,
+  lightbulb: Lightbulb,
+};
+
 export function SelectionAskBar() {
   const { locale, t, pickText } = useI18n();
   const isEn = locale === 'en';
@@ -79,6 +111,8 @@ export function SelectionAskBar() {
     openAiTutor,
     addConceptAnnotation,
     addCustomFsrsCard,
+    selectionActions,
+    openPromptManager,
     showToast,
   } = useStudy();
   const {
@@ -90,7 +124,15 @@ export function SelectionAskBar() {
   const [quickNoteOpen, setQuickNoteOpen] = useState(false);
   const [quickNoteDraft, setQuickNoteDraft] = useState('');
   const [savingOfflineAction, setSavingOfflineAction] = useState(false);
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
+
+  const enabledCustomActions = useMemo(
+    () => selectionActions.filter((a) => a.enabled).sort((a, b) => a.order - b.order),
+    [selectionActions],
+  );
+  const primaryInlineActions = enabledCustomActions.slice(0, 4);
+  const overflowActions = enabledCustomActions.slice(4);
   const quickNoteInputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<number | null>(null);
   const touchEvalTimerRef = useRef<number | null>(null);
@@ -503,10 +545,15 @@ export function SelectionAskBar() {
 
   /**
    * HARD INVARIANT (User Decision):
-   * ALL 4 AI actions in SelectionAskBar strictly pre-fill the composer with the quote tray
-   * and NEVER auto-submit (`autoSubmit: false`).
+   * Built-in AI actions in SelectionAskBar default to pre-fill (`autoSubmit: false`) so users
+   * inspect or edit before sending; only user-customized actions explicitly configured with
+   * `behavior: 'auto_send'` may submit directly.
    */
-  const triggerAiPrefillAction = (promptPreset?: string, promptModeId?: string) => {
+  const triggerAiPrefillAction = (
+    promptPreset?: string,
+    promptModeId?: string,
+    extra?: { enableSearch?: boolean; enableDraw?: boolean; autoSubmit?: boolean },
+  ) => {
     const seed: AiContextSeed = {
       selectedText: selectionState.text,
       conceptId: selectionState.conceptId,
@@ -515,11 +562,34 @@ export function SelectionAskBar() {
       sourceLabel: selectionState.sourceLabel || (isEn ? 'Selected excerpt' : '划词提问'),
       promptPreset,
       promptModeId,
-      autoSubmit: false,
+      ...(extra?.enableSearch ? { enableSearch: true } : {}),
+      ...(extra?.enableDraw ? { enableDraw: true } : {}),
+      autoSubmit: extra?.autoSubmit === true ? true : false,
     };
     window.getSelection()?.removeAllRanges();
+    setMoreActionsOpen(false);
     dismiss();
     openAiTutor(seed);
+  };
+
+  const triggerCustomSelectionAction = (action: SelectionActionRecord) => {
+    const conceptTitle = selectionState.conceptId
+      ? activeCourse.concepts[selectionState.conceptId]?.concept.titleZh ?? ''
+      : '';
+    const moduleTitle =
+      route.view === 'module'
+        ? activeCourse.modules.find((m) => m.meta.id === route.moduleId)?.meta.title.zh ?? ''
+        : '';
+    const prompt = renderSelectionActionPrompt(action, {
+      selection: selectionState.text,
+      concept: conceptTitle,
+      module: moduleTitle,
+    });
+    triggerAiPrefillAction(prompt, action.linkedModeId, {
+      enableSearch: action.enableSearch,
+      enableDraw: action.enableDraw,
+      autoSubmit: action.behavior === 'auto_send',
+    });
   };
 
   return (
@@ -624,10 +694,10 @@ export function SelectionAskBar() {
 
         <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border-strong/70" />
 
-        {/* Right Group: AI Pre-Fill Actions (ALL strictly pre-fill without auto-sending) */}
+        {/* Right Group: Customizable AI Actions (defaults strictly prefill; >5 collapse into More + gear entry) */}
         <div
           data-testid="selection-ai-prefill-group"
-          className="inline-flex flex-wrap items-center gap-0.5"
+          className="relative inline-flex flex-wrap items-center gap-0.5"
         >
           <button
             type="button"
@@ -639,55 +709,107 @@ export function SelectionAskBar() {
             {t('study.askAi')}
           </button>
 
-          <button
-            type="button"
-            data-testid="selection-ask-explain"
-            onClick={() =>
-              triggerAiPrefillAction(
-                isEn
-                  ? 'Using the course notes, explain the selected excerpt clearly and intuitively while preserving key terminology.'
-                  : '请结合课程笔记，用通俗直观的语言解释我划选的这段内容，并保留核心英文术语。',
-                'feynman_intuition',
-              )
-            }
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-            {t('ai.quickExplain')}
-          </button>
+          {primaryInlineActions.map((action) => {
+            const IconComp = SELECTION_ACTION_ICON_MAP[action.icon] ?? Sparkles;
+            const displayLabel = isEn && action.labelEn ? action.labelEn : action.label;
+            const testId =
+              action.id === 'default_explain'
+                ? 'selection-ask-explain'
+                : action.id === 'default_compare'
+                  ? 'selection-ask-compare'
+                  : action.id === 'default_quiz'
+                    ? 'selection-ask-quiz'
+                    : `selection-ask-custom-${action.id}`;
+            return (
+              <button
+                key={action.id}
+                type="button"
+                data-testid={testId}
+                onClick={() => triggerCustomSelectionAction(action)}
+                title={
+                  action.behavior === 'auto_send'
+                    ? isEn
+                      ? `${displayLabel} (Auto-send)`
+                      : `${displayLabel}（自动发送）`
+                    : displayLabel
+                }
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <IconComp className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                <span>{displayLabel}</span>
+                {action.behavior === 'auto_send' && (action.enableSearch || action.enableDraw) && (
+                  <span
+                    className="inline-flex items-center gap-0.5 rounded bg-primary-soft/60 px-1 py-0.2 font-mono text-[9px] text-primary"
+                    title={isEn ? 'Auto-sends with web/image tool' : '含联网/生图且自动发送'}
+                  >
+                    {action.enableSearch && <Globe className="h-2.5 w-2.5" strokeWidth={1.75} />}
+                    {action.enableDraw && <ImageIcon className="h-2.5 w-2.5" strokeWidth={1.75} />}
+                  </span>
+                )}
+              </button>
+            );
+          })}
 
-          <button
-            type="button"
-            data-testid="selection-ask-compare"
-            onClick={() =>
-              triggerAiPrefillAction(
-                isEn
-                  ? 'For the selected excerpt, summarize the most easily confused concept comparisons, applicable conditions, and common exam pitfalls.'
-                  : '请针对我划选的内容，总结最容易混淆的概念对比、适用前提与考试易错点。',
-                'exam_trap',
-              )
-            }
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Scale className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-            {isEn ? 'Compare & Pitfalls' : '易错对比'}
-          </button>
+          {overflowActions.length > 0 && (
+            <div className="relative inline-flex">
+              <button
+                type="button"
+                data-testid="selection-more-actions-btn"
+                aria-expanded={moreActionsOpen}
+                onClick={() => setMoreActionsOpen((v) => !v)}
+                className="inline-flex min-h-[32px] items-center gap-0.5 rounded-lg px-2 py-1 font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer whitespace-nowrap"
+              >
+                <span>
+                  {isEn ? `More (${overflowActions.length})` : `更多 (${overflowActions.length})`}
+                </span>
+                <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+              </button>
+              {moreActionsOpen && (
+                <div
+                  data-testid="selection-more-actions-menu"
+                  className="absolute right-0 top-full z-50 mt-1 min-w-[168px] rounded-lg border border-border-strong bg-surface p-1 shadow-xl space-y-0.5"
+                >
+                  {overflowActions.map((action) => {
+                    const IconComp = SELECTION_ACTION_ICON_MAP[action.icon] ?? Sparkles;
+                    const displayLabel = isEn && action.labelEn ? action.labelEn : action.label;
+                    return (
+                      <button
+                        key={action.id}
+                        type="button"
+                        onClick={() => triggerCustomSelectionAction(action)}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] font-medium text-foreground hover:bg-surface-subtle cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          <IconComp className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
+                          <span className="truncate">{displayLabel}</span>
+                        </span>
+                        {action.behavior === 'auto_send' && (
+                          <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
+                            AUTO
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
+          {/* Direct Gear Entry -> Root-Hosted 3-Tab Workbench (Tab 3), works even when AI drawer is closed (P0-10) */}
           <button
             type="button"
-            data-testid="selection-ask-quiz"
-            onClick={() =>
-              triggerAiPrefillAction(
-                isEn
-                  ? 'Create 1 discriminating self-quiz question based on the selected concept (present the stem and options/hints first, with a concise explanation at the end).'
-                  : '请基于我划选的这段知识点出 1 道有区分度的自测题（先给出题干与选项/提示，再在文末附上简明解析）。',
-                'cram_quiz',
-              )
-            }
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 font-medium text-foreground hover:bg-surface-subtle dark:hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+            data-testid="selection-customize-btn"
+            onClick={() => {
+              setMoreActionsOpen(false);
+              dismiss();
+              openPromptManager('selection');
+            }}
+            title={isEn ? 'Customize selection toolbar buttons' : '自定义划词工具栏按钮'}
+            aria-label={isEn ? 'Customize selection toolbar' : '自定义划词工具栏'}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
           >
-            <HelpCircle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-            {t('ai.quickQuiz')}
+            <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         </div>
       </div>

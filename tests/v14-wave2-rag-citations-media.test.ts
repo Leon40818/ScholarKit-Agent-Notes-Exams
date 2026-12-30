@@ -326,7 +326,6 @@ test('W2-4: Image generation 3-protocol adaptation, directive parser & zero key/
       apiKey: 'sk-sf',
       model: 'black-forest-labs/FLUX.1-schnell',
       defaultAspectRatio: '16:9',
-      autoTriggerPolicy: 'confirm_card',
     },
     directives[0],
   );
@@ -341,7 +340,6 @@ test('W2-4: Image generation 3-protocol adaptation, directive parser & zero key/
       apiKey: 'sk-oai',
       model: 'gpt-image-1',
       defaultAspectRatio: '16:9',
-      autoTriggerPolicy: 'confirm_card',
     },
     directives[0],
   );
@@ -355,7 +353,6 @@ test('W2-4: Image generation 3-protocol adaptation, directive parser & zero key/
       apiKey: 'AIza-test',
       model: 'gemini-2.5-flash-image',
       defaultAspectRatio: '16:9',
-      autoTriggerPolicy: 'confirm_card',
     },
     directives[0],
   );
@@ -392,9 +389,9 @@ test('W2-4: Image generation 3-protocol adaptation, directive parser & zero key/
   });
   assert.equal((merged.userSettings ?? []).length, 0);
 
-  // Verify CMT321 proxy script allowlist if present on this machine
-  const proxyScript = 'F:\\大学课程\\大三上\\321数据库\\artifacts\\swarm-prep\\deploy-cloudflare.ps1';
-  if (fs.existsSync(proxyScript)) {
+  // Verify external Cloudflare Worker proxy script allowlist when provided via env
+  const proxyScript = process.env.SCHOLARKIT_WORKER_DEPLOY_SCRIPT;
+  if (proxyScript && fs.existsSync(proxyScript)) {
     const content = fs.readFileSync(proxyScript, 'utf8');
     assert.ok(content.includes('\\/embeddings'));
     assert.ok(content.includes('\\/images\\/generations'));

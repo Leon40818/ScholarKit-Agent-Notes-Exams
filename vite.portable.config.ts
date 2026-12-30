@@ -64,6 +64,10 @@ export default defineConfig({
             },
           ]
         : []),
+      {
+        find: '@/engine/pdf-extractor',
+        replacement: path.resolve(__dirname, './src/engine/pdf-extractor.portable.ts'),
+      },
       { find: '@', replacement: path.resolve(__dirname, './src') },
       { find: '@schema', replacement: path.resolve(__dirname, './packages/schema') },
     ],

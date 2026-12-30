@@ -303,6 +303,71 @@ export interface AiSourceCitationRef {
   excerpt: string;
 }
 
+export type AiAttachmentKind = 'image' | 'text' | 'pdf';
+
+export interface AiMessageAttachmentRef {
+  id: string;
+  kind: AiAttachmentKind;
+  name: string;
+  mimeType: string;
+  byteSize: number;
+  /** References `ScholarKitMediaCacheDB.attachments` key (NEVER Base64 in JSON). */
+  mediaCacheId?: string;
+  width?: number;
+  height?: number;
+  /** References native PDF binary in `ScholarKitMediaCacheDB.attachments` for pass-through protocols. */
+  nativePdfCacheId?: string;
+  /** Bounded text extract (cap 30_000 chars/file, 60_000/message). */
+  extractedText?: string;
+  pageCount?: number;
+  truncated?: boolean;
+}
+
+export type AiWebCitationProvider =
+  | 'native_gemini'
+  | 'native_openai'
+  | 'native_anthropic'
+  | 'tavily'
+  | 'serper'
+  | 'brave'
+  | 'exa'
+  | 'searxng';
+
+export interface AiWebCitationRef {
+  num: number;
+  title: string;
+  url: string;
+  domain: string;
+  snippet: string;
+  publishedAt?: string;
+  provider: AiWebCitationProvider;
+}
+
+export type AiVideoSourceType = 'youtube' | 'bilibili' | 'mp4';
+
+export interface AiWebMediaItem {
+  id: string;
+  kind: 'image' | 'video';
+  title: string;
+  sourceUrl: string;
+  mediaUrl: string;
+  thumbnailUrl?: string;
+  videoSourceType?: AiVideoSourceType;
+  /** Validated pure YouTube 11-char ID or Bilibili BV ID (embed URL always built locally). */
+  videoId?: string;
+  domain?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}
+
+export interface AiSearchTurnMeta {
+  provider: string;
+  query: string;
+  degraded?: boolean;
+  errorReason?: string;
+}
+
 export interface AiMessageRecord {
   id: string;
   role: 'user' | 'assistant';
@@ -324,6 +389,10 @@ export interface AiMessageRecord {
   selectedQuote?: string;
   quotedExcerpts?: AiQuotedExcerpt[];
   anchorConceptId?: string;
+  attachments?: AiMessageAttachmentRef[];
+  webCitations?: AiWebCitationRef[];
+  webMediaCatalog?: AiWebMediaItem[];
+  searchMeta?: AiSearchTurnMeta;
   error?: string;
   createdAt: number;
 }
@@ -340,6 +409,8 @@ export interface AiThreadRecord {
   pinnedConceptIds?: string[];
   promptModeId?: string;
   pinned?: boolean;
+  /** Per-thread mute toggle disabling automatic AI image generation (default false). */
+  disableImageGen?: boolean;
   messages: AiMessageRecord[];
   messageCount: number;
   createdAt: number;
@@ -1206,6 +1277,55 @@ export function normalizeStudyReportRecord(raw: unknown): StudyReportRecord | nu
   };
 }
 
+export function sanitizePublicHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001F\u007F\\]/.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (!host || host.startsWith('[') || host.includes(':')) return null;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa') ||
+    host === 'metadata.goog' ||
+    host === 'instance-data' ||
+    !host.includes('.')
+  ) {
+    return null;
+  }
+  const parts = host.split('.');
+  if (parts.every((p) => /^(?:0x[0-9a-f]+|\d+)$/i.test(p))) {
+    if (parts.length !== 4 || !parts.every((p) => /^(?:0|[1-9]\d{0,2})$/.test(p))) return null;
+    const octets = parts.map(Number);
+    if (octets.some((n) => n < 0 || n > 255)) return null;
+    const [a, b] = octets;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    ) {
+      return null;
+    }
+  }
+  return parsed.toString();
+}
+
 export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -1351,6 +1471,200 @@ export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   }
   if (typeof obj.anchorConceptId === 'string' && obj.anchorConceptId.trim()) {
     msg.anchorConceptId = obj.anchorConceptId.trim();
+  }
+  if (Array.isArray(obj.attachments)) {
+    const normalizedAttachments: AiMessageAttachmentRef[] = [];
+    let totalExtractedChars = 0;
+    for (const rawAtt of obj.attachments) {
+      if (normalizedAttachments.length >= 8) break;
+      if (!rawAtt || typeof rawAtt !== 'object') continue;
+      const a = rawAtt as Record<string, unknown>;
+      const kind: AiAttachmentKind | null =
+        a.kind === 'image' || a.kind === 'text' || a.kind === 'pdf' ? a.kind : null;
+      const attId = typeof a.id === 'string' ? a.id.trim().slice(0, 80) : '';
+      const name = typeof a.name === 'string' ? a.name.replace(/[\r\n\u0000]/g, '').trim().slice(0, 120) : '';
+      const mimeType = typeof a.mimeType === 'string' ? a.mimeType.trim().slice(0, 80) : '';
+      const byteSize =
+        typeof a.byteSize === 'number' && Number.isFinite(a.byteSize) && a.byteSize >= 0
+          ? Math.floor(a.byteSize)
+          : 0;
+      if (!kind || !attId || !name || !mimeType) continue;
+      // Reject Base64 data URIs sneaking into attachment metadata
+      const mediaCacheId =
+        typeof a.mediaCacheId === 'string' &&
+        a.mediaCacheId.trim() &&
+        !/^data:/i.test(a.mediaCacheId.trim())
+          ? a.mediaCacheId.trim().slice(0, 80)
+          : undefined;
+      const nativePdfCacheId =
+        typeof a.nativePdfCacheId === 'string' &&
+        a.nativePdfCacheId.trim() &&
+        !/^data:/i.test(a.nativePdfCacheId.trim())
+          ? a.nativePdfCacheId.trim().slice(0, 80)
+          : undefined;
+      let extractedText: string | undefined;
+      let truncated = Boolean(a.truncated);
+      if (typeof a.extractedText === 'string' && a.extractedText.length > 0) {
+        const remaining = Math.max(0, 60_000 - totalExtractedChars);
+        const cap = Math.min(30_000, remaining);
+        if (cap > 0) {
+          if (a.extractedText.length > cap) {
+            extractedText = a.extractedText.slice(0, cap);
+            truncated = true;
+          } else {
+            extractedText = a.extractedText;
+          }
+          totalExtractedChars += extractedText.length;
+        }
+      }
+      normalizedAttachments.push({
+        id: attId,
+        kind,
+        name,
+        mimeType,
+        byteSize,
+        ...(mediaCacheId ? { mediaCacheId } : {}),
+        ...(typeof a.width === 'number' && Number.isFinite(a.width) && a.width > 0
+          ? { width: Math.round(a.width) }
+          : {}),
+        ...(typeof a.height === 'number' && Number.isFinite(a.height) && a.height > 0
+          ? { height: Math.round(a.height) }
+          : {}),
+        ...(nativePdfCacheId ? { nativePdfCacheId } : {}),
+        ...(extractedText ? { extractedText } : {}),
+        ...(typeof a.pageCount === 'number' && Number.isFinite(a.pageCount) && a.pageCount > 0
+          ? { pageCount: Math.floor(a.pageCount) }
+          : {}),
+        ...(truncated ? { truncated: true } : {}),
+      });
+    }
+    if (normalizedAttachments.length > 0) {
+      msg.attachments = normalizedAttachments;
+    }
+  }
+  if (Array.isArray(obj.webCitations)) {
+    const validProviders = new Set<AiWebCitationProvider>([
+      'native_gemini',
+      'native_openai',
+      'native_anthropic',
+      'tavily',
+      'serper',
+      'brave',
+      'exa',
+      'searxng',
+    ]);
+    const normalizedWebCits: AiWebCitationRef[] = [];
+    const seenNums = new Set<number>();
+    for (const rawCit of obj.webCitations) {
+      if (normalizedWebCits.length >= 16) break;
+      if (!rawCit || typeof rawCit !== 'object') continue;
+      const c = rawCit as Record<string, unknown>;
+      const num =
+        typeof c.num === 'number' && Number.isInteger(c.num) && c.num >= 1 && c.num <= 16
+          ? c.num
+          : 0;
+      const safeUrl = sanitizePublicHttpUrl(c.url);
+      if (!num || !safeUrl || seenNums.has(num)) continue;
+      seenNums.add(num);
+      const title =
+        typeof c.title === 'string' && c.title.trim() ? c.title.trim().slice(0, 160) : safeUrl;
+      const domain =
+        typeof c.domain === 'string' && c.domain.trim()
+          ? c.domain.trim().slice(0, 80)
+          : new URL(safeUrl).hostname.slice(0, 80);
+      const snippet = typeof c.snippet === 'string' ? c.snippet.trim().slice(0, 320) : '';
+      const provider: AiWebCitationProvider =
+        typeof c.provider === 'string' && validProviders.has(c.provider as AiWebCitationProvider)
+          ? (c.provider as AiWebCitationProvider)
+          : 'tavily';
+      normalizedWebCits.push({
+        num,
+        title,
+        url: safeUrl,
+        domain,
+        snippet,
+        ...(typeof c.publishedAt === 'string' && c.publishedAt.trim()
+          ? { publishedAt: c.publishedAt.trim().slice(0, 40) }
+          : {}),
+        provider,
+      });
+    }
+    if (normalizedWebCits.length > 0) {
+      msg.webCitations = normalizedWebCits;
+    }
+  }
+  if (Array.isArray(obj.webMediaCatalog)) {
+    const normalizedMedia: AiWebMediaItem[] = [];
+    const seenIds = new Set<string>();
+    for (const rawMed of obj.webMediaCatalog) {
+      if (normalizedMedia.length >= 18) break;
+      if (!rawMed || typeof rawMed !== 'object') continue;
+      const m = rawMed as Record<string, unknown>;
+      const medId = typeof m.id === 'string' ? m.id.trim().toUpperCase() : '';
+      const kind = m.kind === 'image' || m.kind === 'video' ? m.kind : null;
+      if (!kind || !/^(?:M(?:[1-9]|1[0-2])|V[1-6])$/.test(medId) || seenIds.has(medId)) continue;
+      const sourceUrl = sanitizePublicHttpUrl(m.sourceUrl);
+      const mediaUrl = sanitizePublicHttpUrl(m.mediaUrl);
+      if (!sourceUrl || !mediaUrl) continue;
+      const thumbnailUrl = sanitizePublicHttpUrl(m.thumbnailUrl) ?? undefined;
+      const videoSourceType: AiVideoSourceType | undefined =
+        m.videoSourceType === 'youtube' ||
+        m.videoSourceType === 'bilibili' ||
+        m.videoSourceType === 'mp4'
+          ? m.videoSourceType
+          : undefined;
+      let videoId: string | undefined;
+      if (typeof m.videoId === 'string') {
+        const trimmedVid = m.videoId.trim();
+        if (videoSourceType === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(trimmedVid)) {
+          videoId = trimmedVid;
+        } else if (videoSourceType === 'bilibili' && /^BV[0-9A-Za-z]{10}$/.test(trimmedVid)) {
+          videoId = trimmedVid;
+        }
+      }
+      seenIds.add(medId);
+      normalizedMedia.push({
+        id: medId,
+        kind,
+        title:
+          typeof m.title === 'string' && m.title.trim() ? m.title.trim().slice(0, 160) : medId,
+        sourceUrl,
+        mediaUrl,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
+        ...(videoSourceType ? { videoSourceType } : {}),
+        ...(videoId ? { videoId } : {}),
+        ...(typeof m.domain === 'string' && m.domain.trim()
+          ? { domain: m.domain.trim().slice(0, 80) }
+          : {}),
+        ...(typeof m.width === 'number' && Number.isFinite(m.width) && m.width > 0
+          ? { width: Math.round(m.width) }
+          : {}),
+        ...(typeof m.height === 'number' && Number.isFinite(m.height) && m.height > 0
+          ? { height: Math.round(m.height) }
+          : {}),
+        ...(typeof m.durationSec === 'number' && Number.isFinite(m.durationSec) && m.durationSec > 0
+          ? { durationSec: Math.round(m.durationSec) }
+          : {}),
+      });
+    }
+    if (normalizedMedia.length > 0) {
+      msg.webMediaCatalog = normalizedMedia;
+    }
+  }
+  if (obj.searchMeta && typeof obj.searchMeta === 'object' && !Array.isArray(obj.searchMeta)) {
+    const sm = obj.searchMeta as Record<string, unknown>;
+    const provider = typeof sm.provider === 'string' ? sm.provider.trim().slice(0, 40) : '';
+    const query = typeof sm.query === 'string' ? sm.query.trim().slice(0, 240) : '';
+    if (provider || query) {
+      msg.searchMeta = {
+        provider: provider || 'unknown',
+        query,
+        ...(sm.degraded ? { degraded: true } : {}),
+        ...(typeof sm.errorReason === 'string' && sm.errorReason.trim()
+          ? { errorReason: sm.errorReason.trim().slice(0, 240) }
+          : {}),
+      };
+    }
   }
   if (typeof obj.error === 'string' && obj.error.trim()) {
     msg.error = obj.error.trim();
@@ -1571,6 +1885,7 @@ export function normalizeAiThreadRecord(raw: unknown): AiThreadRecord | null {
         ? obj.promptModeId.trim()
         : undefined,
     pinned: Boolean(obj.pinned),
+    ...(obj.disableImageGen ? { disableImageGen: true } : {}),
     messages,
     messageCount: messages.length,
     createdAt,

@@ -1,13 +1,31 @@
 import React, { useMemo, useState } from 'react';
 import katex from 'katex';
-import { Check, Copy } from 'lucide-react';
-import type { AiSourceCitationRef } from '@/engine/db';
+import { Check, Copy, ExternalLink } from 'lucide-react';
+import type {
+  AiSourceCitationRef,
+  AiWebCitationRef,
+  AiWebMediaItem,
+} from '@/engine/db';
 import { parseSingleImageGenDirective, type ImageGenDirective } from '@/engine/ai-image';
-import { AiImageGenBlock, AiMermaidBlock, AiPlantUmlBlock } from './AiDiagramBlocks';
+import {
+  extractReferencedSkMediaIds,
+  parseMalformedImageDirectiveMarker,
+  type MalformedImageGenPayload,
+} from '@/engine/ai-task-protocol';
+import { aiImageTaskManager } from '@/engine/ai-image-task-manager';
+import {
+  AiImageGenBlock,
+  AiMalformedImageGenBlock,
+  AiMermaidBlock,
+  AiPlantUmlBlock,
+} from './AiDiagramBlocks';
+import { AiMediaGallery } from './AiMediaGallery';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 const CITATION_TOKEN_RE = /\[S(\d{1,3})\]/g;
+const WEB_CITATION_TOKEN_RE = /\[W(\d{1,2})\]/g;
+const COMBINED_CITATION_RE = /\[(S|W)(\d{1,3})\]/g;
 
 /**
  * Strips hallucinated `[S#]` citation tokens whose numbers are outside the
@@ -24,9 +42,33 @@ export function stripHallucinatedCitations(
   });
 }
 
+/**
+ * Strips hallucinated `[W#]` web citation tokens outside the authoritative per-turn catalog.
+ */
+export function stripHallucinatedWebCitations(
+  text: string,
+  validWebNums: ReadonlySet<number>,
+): string {
+  if (!text.includes('[W')) return text;
+  // Preserve inline code spans (`...`) verbatim while stripping hallucinated [W#] prose tokens
+  return text
+    .split(/(`[^`]*`)/g)
+    .map((seg, idx) =>
+      idx % 2 === 1
+        ? seg
+        : seg.replace(WEB_CITATION_TOKEN_RE, (full, numStr: string) => {
+            const n = Number(numStr);
+            return validWebNums.has(n) ? full : '';
+          }),
+    )
+    .join('');
+}
+
 interface InlineCitationOptions {
   citationsByNum?: ReadonlyMap<number, AiSourceCitationRef>;
   onCitationClick?: (citation: AiSourceCitationRef) => void;
+  webCitationsByNum?: ReadonlyMap<number, AiWebCitationRef>;
+  webMediaById?: ReadonlyMap<string, AiWebMediaItem>;
 }
 
 /**
@@ -171,53 +213,96 @@ function renderPlainSegmentWithCitations(
   keyPrefix: string,
   citeOpts?: InlineCitationOptions,
 ): React.ReactNode[] {
-  if (!segment.includes('[S')) return [segment];
+  if (!segment.includes('[S') && !segment.includes('[W')) return [segment];
   const out: React.ReactNode[] = [];
   let lastIndex = 0;
   let pillIdx = 0;
-  CITATION_TOKEN_RE.lastIndex = 0;
+  COMBINED_CITATION_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = CITATION_TOKEN_RE.exec(segment)) !== null) {
+  while ((match = COMBINED_CITATION_RE.exec(segment)) !== null) {
     if (match.index > lastIndex) {
       out.push(segment.slice(lastIndex, match.index));
     }
-    const num = Number(match[1]);
-    const ref = citeOpts?.citationsByNum?.get(num);
-    if (ref) {
-      const preview = ref.excerpt ? `${ref.label}\n${ref.excerpt}` : ref.label;
-      out.push(
-        <span
-          key={`${keyPrefix}-cit-${pillIdx++}`}
-          className="group/cit relative mx-0.5 inline-flex align-baseline"
-        >
-          <button
-            type="button"
-            data-testid={`ai-citation-pill-S${num}`}
-            title={preview}
-            onClick={() => citeOpts?.onCitationClick?.(ref)}
-            className="inline-flex -translate-y-0.5 items-center rounded border border-primary/35 bg-primary-soft/65 px-1 py-0.2 font-mono text-[10px] font-semibold leading-tight text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer"
-          >
-            S{num}
-          </button>
+    const kind = match[1];
+    const num = Number(match[2]);
+    if (kind === 'S') {
+      const ref = citeOpts?.citationsByNum?.get(num);
+      if (ref) {
+        const preview = ref.excerpt ? `${ref.label}\n${ref.excerpt}` : ref.label;
+        out.push(
           <span
-            role="tooltip"
-            data-testid={`ai-citation-preview-S${num}`}
-            className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-1.5 w-64 -translate-x-1/2 rounded-lg border border-border-strong bg-surface p-2 text-left text-[11px] leading-snug text-foreground opacity-0 shadow-xl transition-opacity duration-120 group-hover/cit:visible group-hover/cit:opacity-100 group-focus-within/cit:visible group-focus-within/cit:opacity-100"
+            key={`${keyPrefix}-cit-${pillIdx++}`}
+            className="group/cit relative mx-0.5 inline-flex align-baseline"
           >
-            <span className="block truncate font-semibold text-primary">
-              [S{num}] {ref.label}
-            </span>
-            {ref.excerpt && (
-              <span className="mt-1 line-clamp-3 block text-[10.5px] text-muted-foreground">
-                {ref.excerpt}
+            <button
+              type="button"
+              data-testid={`ai-citation-pill-S${num}`}
+              title={preview}
+              onClick={() => citeOpts?.onCitationClick?.(ref)}
+              className="inline-flex -translate-y-0.5 items-center rounded border border-primary/35 bg-primary-soft/65 px-1 py-0.2 font-mono text-[10px] font-semibold leading-tight text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer"
+            >
+              S{num}
+            </button>
+            <span
+              role="tooltip"
+              data-testid={`ai-citation-preview-S${num}`}
+              className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-1.5 w-64 -translate-x-1/2 rounded-lg border border-border-strong bg-surface p-2 text-left text-[11px] leading-snug text-foreground opacity-0 shadow-xl transition-opacity duration-120 group-hover/cit:visible group-hover/cit:opacity-100 group-focus-within/cit:visible group-focus-within/cit:opacity-100"
+            >
+              <span className="block truncate font-semibold text-primary">
+                [S{num}] {ref.label}
               </span>
-            )}
-          </span>
-        </span>,
-      );
+              {ref.excerpt && (
+                <span className="mt-1 line-clamp-3 block text-[10.5px] text-muted-foreground">
+                  {ref.excerpt}
+                </span>
+              )}
+            </span>
+          </span>,
+        );
+      }
+    } else if (kind === 'W') {
+      const webRef = citeOpts?.webCitationsByNum?.get(num);
+      if (webRef) {
+        const preview = webRef.snippet
+          ? `${webRef.title} (${webRef.domain})\n${webRef.snippet}`
+          : `${webRef.title} (${webRef.domain})`;
+        out.push(
+          <span
+            key={`${keyPrefix}-wcit-${pillIdx++}`}
+            className="group/wcit relative mx-0.5 inline-flex align-baseline"
+          >
+            <a
+              href={webRef.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid={`ai-web-citation-pill-W${num}`}
+              title={preview}
+              className="inline-flex -translate-y-0.5 items-center rounded border border-sem-ok/40 bg-sem-ok-soft/50 px-1 py-0.2 font-mono text-[10px] font-semibold leading-tight text-sem-ok hover:bg-sem-ok hover:text-white transition-colors"
+            >
+              W{num}
+            </a>
+            <span
+              role="tooltip"
+              className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-1.5 w-64 -translate-x-1/2 rounded-lg border border-border-strong bg-surface p-2 text-left text-[11px] leading-snug text-foreground opacity-0 shadow-xl transition-opacity duration-120 group-hover/wcit:visible group-hover/wcit:opacity-100 group-focus-within/wcit:visible group-focus-within/wcit:opacity-100"
+            >
+              <span className="block truncate font-semibold text-foreground">
+                [W{num}] {webRef.title}
+              </span>
+              <span className="mt-0.5 block truncate font-mono text-[10px] text-primary">
+                {webRef.domain}
+              </span>
+              {webRef.snippet && (
+                <span className="mt-1 line-clamp-3 block text-[10.5px] text-muted-foreground">
+                  {webRef.snippet}
+                </span>
+              )}
+            </span>
+          </span>,
+        );
+      }
     }
-    // Hallucinated out-of-range `[S#]` numbers are intentionally stripped here!
+    // Hallucinated out-of-range `[S#]` / `[W#]` numbers are intentionally stripped here!
     lastIndex = match.index + match[0].length;
   }
 
@@ -249,7 +334,7 @@ function renderInlineNodes(
 
   const flushBuf = () => {
     if (buf) {
-      if (buf.includes('[S')) {
+      if (buf.includes('[S') || buf.includes('[W')) {
         nodes.push(...renderPlainSegmentWithCitations(buf, `${keyPrefix}-t${tokenIdx++}`, citeOpts));
       } else {
         nodes.push(buf);
@@ -434,6 +519,62 @@ function renderInlineNodes(
       }
     }
 
+    // Anti-hallucination Markdown image syntax `![alt](url)`:
+    // NEVER render unverified wild external URLs as `<img>` (blocks broken links & tracking pixels).
+    // - `sk-media:M1` references are resolved by the aggregated `<AiMediaGallery />` and rendered inline as a clean chip.
+    // - Wild external URLs degrade cleanly to safe text links.
+    if (ch === '!' && text[i + 1] === '[') {
+      const closeBracket = text.indexOf(']', i + 2);
+      if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
+        const closeParen = findClosingParenBalanced(text, closeBracket + 2);
+        if (closeParen !== -1) {
+          const alt = text.slice(i + 2, closeBracket).trim();
+          const rawHref = text.slice(closeBracket + 2, closeParen).trim();
+          const skMediaMatch = rawHref.match(/^sk-media:([A-Za-z0-9_-]+)$/i);
+          if (skMediaMatch) {
+            const refId = skMediaMatch[1].toUpperCase();
+            const item = citeOpts?.webMediaById?.get(refId);
+            flushBuf();
+            if (item) {
+              nodes.push(
+                <span
+                  key={`${keyPrefix}-skm-${tokenIdx++}`}
+                  data-testid={`ai-sk-media-chip-${refId}`}
+                  className="mx-0.5 inline-flex items-center gap-1 rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-foreground"
+                >
+                  <span className="font-mono text-[10px] text-primary">{refId}</span>
+                  <span>{alt || item.title}</span>
+                </span>,
+              );
+            }
+            i = closeParen + 1;
+            continue;
+          }
+          const checked = isSafeLinkUrl(rawHref);
+          flushBuf();
+          if (checked.safe) {
+            nodes.push(
+              <a
+                key={`${keyPrefix}-wildimg-${tokenIdx++}`}
+                href={checked.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="ai-degraded-external-image-link"
+                className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2 hover:opacity-85"
+              >
+                <span>{alt || checked.href}</span>
+                <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              </a>,
+            );
+          } else if (alt) {
+            nodes.push(alt);
+          }
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+
     // Safe Markdown link [label](url) — strictly https:, http:, mailto: only
     if (ch === '[') {
       const closeBracket = text.indexOf(']', i + 1);
@@ -474,6 +615,8 @@ function renderInlineNodes(
 type BlockNode =
   | { type: 'code'; language: string; code: string }
   | { type: 'image_gen'; directive: ImageGenDirective }
+  | { type: 'image_gen_malformed'; payload: MalformedImageGenPayload }
+  | { type: 'media_gallery'; ids: string[] }
   | { type: 'math'; tex: string }
   | { type: 'heading'; level: number; text: string }
   | { type: 'hr' }
@@ -547,15 +690,45 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       continue;
     }
 
-    // 0. Controlled two-stage image generation directive <!--sk-image-gen:{...}--> (single-line or multi-line)
-    if (trimmed.startsWith('<!--') && trimmed.includes('sk-image-gen:')) {
+    // 0a-malformed. Retryable malformed image generation card `<!--sk-image-gen-malformed:{...}-->`
+    if (trimmed.startsWith('<!--') && trimmed.includes('sk-image-gen-malformed:')) {
       let combined = line;
       let endIdx = i;
-      while (!combined.includes('-->') && endIdx + 1 < lines.length && endIdx - i < 24) {
+      while (!combined.includes('-->') && endIdx + 1 < lines.length && endIdx - i < 12) {
         endIdx++;
         combined += `\n${lines[endIdx]}`;
       }
-      const directive = parseSingleImageGenDirective(combined);
+      const malformed = parseMalformedImageDirectiveMarker(combined);
+      if (malformed) {
+        blocks.push({ type: 'image_gen_malformed', payload: malformed });
+        i = endIdx + 1;
+        continue;
+      }
+    }
+
+    // 0a. Controlled two-stage image generation directive `<!--sk-image-gen:{...}-->`
+    // or v4.1 `<<<SK_TASK:image_gen>>>{...}<<<END_SK_TASK>>>`
+    if (
+      (trimmed.startsWith('<!--') && trimmed.includes('sk-image-gen:')) ||
+      /^<<<\s*SK_TASK\s*:\s*image_gen\s*>>>/i.test(trimmed)
+    ) {
+      const isNewProtocol = /^<<<\s*SK_TASK\s*:\s*image_gen\s*>>>/i.test(trimmed);
+      let combined = line;
+      let endIdx = i;
+      const closeCheck = isNewProtocol
+        ? (s: string) => /<<<\s*(?:END_SK_TASK|SK_TASK_END|\/SK_TASK)\s*>>>?/i.test(s)
+        : (s: string) => s.includes('-->');
+      while (!closeCheck(combined) && endIdx + 1 < lines.length && endIdx - i < 24) {
+        endIdx++;
+        combined += `\n${lines[endIdx]}`;
+      }
+      const normalizedComment = isNewProtocol
+        ? `<!--sk-image-gen:${combined
+            .replace(/^[\s\S]*?<<<\s*SK_TASK\s*:\s*image_gen\s*>>>/i, '')
+            .replace(/<<<\s*(?:END_SK_TASK|SK_TASK_END|\/SK_TASK)\s*>>>?[\s\S]*$/i, '')
+            .trim()}-->`
+        : combined;
+      const directive = parseSingleImageGenDirective(normalizedComment);
       if (directive) {
         blocks.push({ type: 'image_gen', directive });
         i = endIdx + 1;
@@ -563,18 +736,35 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       }
     }
 
-    // 1. Fenced code block ```lang (supports >=3 backticks & info string metadata)
-    const fenceMatch = trimmed.match(/^(`{3,})([^\s`]*).*$/);
+    // 0b. Verified media gallery block `<<<SK_MEDIA:M1,V1>>>`
+    const mediaBlockMatch = trimmed.match(/^<<<\s*SK_MEDIA\s*:\s*([^>]+?)\s*>>>$/i);
+    if (mediaBlockMatch) {
+      const ids = extractReferencedSkMediaIds(trimmed);
+      if (ids.length > 0) {
+        blocks.push({ type: 'media_gallery', ids });
+      }
+      i++;
+      continue;
+    }
+
+    // 1. Fenced code block ```lang or ~~~lang (supports >=3 backticks or tildes per CommonMark)
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})([^\s`]*).*$/);
     if (fenceMatch) {
       const fenceMarker = fenceMatch[1];
+      const fenceChar = fenceMarker[0];
+      const fenceLen = fenceMarker.length;
       const language = fenceMatch[2] || '';
+      const closeFenceRe =
+        fenceChar === '`'
+          ? new RegExp(`^\`{${fenceLen},}\\s*$`)
+          : new RegExp(`^~{${fenceLen},}\\s*$`);
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !lines[i].trim().startsWith(fenceMarker)) {
+      while (i < lines.length && !closeFenceRe.test(lines[i].trim())) {
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length && lines[i].trim().startsWith(fenceMarker)) {
+      if (i < lines.length && closeFenceRe.test(lines[i].trim())) {
         i++;
       }
       blocks.push({ type: 'code', language, code: codeLines.join('\n') });
@@ -710,8 +900,11 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       const curTrim = cur.trim();
       if (!curTrim) break;
       if (
-        (curTrim.startsWith('<!--') && curTrim.includes('sk-image-gen:')) ||
-        /^`{3,}/.test(curTrim) ||
+        (curTrim.startsWith('<!--') &&
+          (curTrim.includes('sk-image-gen:') || curTrim.includes('sk-image-gen-malformed:'))) ||
+        /^<<<\s*SK_TASK\s*:\s*image_gen\s*>>>/i.test(curTrim) ||
+        /^<<<\s*SK_MEDIA\s*:/i.test(curTrim) ||
+        /^(?:`{3,}|~{3,})/.test(curTrim) ||
         isStandaloneMathBlockStart(curTrim, '$$', '$$') ||
         isStandaloneMathBlockStart(curTrim, '\\[', '\\]') ||
         /^#{1,6}\s+/.test(curTrim) ||
@@ -741,29 +934,76 @@ export function AiMarkdown({
   className,
   sourceCitations,
   onCitationClick,
+  webCitations,
+  webMediaCatalog,
   streaming,
+  threadId,
+  messageId,
   onAskAiFixDiagram,
   onAskAiConvertPlantUml,
+  onAskImageToMermaid,
+  onMuteThreadImageGen,
 }: {
   content: string;
   className?: string;
   sourceCitations?: readonly AiSourceCitationRef[];
   onCitationClick?: (citation: AiSourceCitationRef) => void;
+  webCitations?: readonly AiWebCitationRef[];
+  webMediaCatalog?: readonly AiWebMediaItem[];
   streaming?: boolean;
+  threadId?: string;
+  messageId?: string;
   onAskAiFixDiagram?: (code: string, errorMsg: string) => void;
   onAskAiConvertPlantUml?: (code: string) => void;
+  onAskImageToMermaid?: (prompt: string) => void;
+  onMuteThreadImageGen?: () => void;
 }) {
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+  const webMediaById = useMemo(() => {
+    const map = new Map<string, AiWebMediaItem>();
+    for (const item of webMediaCatalog ?? []) {
+      map.set(item.id.toUpperCase(), item);
+    }
+    return map;
+  }, [webMediaCatalog]);
+
   const citeOpts = useMemo<InlineCitationOptions | undefined>(() => {
-    if (!sourceCitations || sourceCitations.length === 0) return undefined;
+    const hasSources = Boolean(sourceCitations && sourceCitations.length > 0);
+    const hasWeb = Boolean(webCitations && webCitations.length > 0);
+    const hasMedia = webMediaById.size > 0;
+    if (!hasSources && !hasWeb && !hasMedia) return undefined;
     const map = new Map<number, AiSourceCitationRef>();
-    for (const item of sourceCitations) {
+    for (const item of sourceCitations ?? []) {
       map.set(item.num, item);
     }
-    return { citationsByNum: map, onCitationClick };
-  }, [sourceCitations, onCitationClick]);
+    const webMap = new Map<number, AiWebCitationRef>();
+    for (const item of webCitations ?? []) {
+      webMap.set(item.num, item);
+    }
+    return {
+      citationsByNum: hasSources ? map : undefined,
+      onCitationClick,
+      webCitationsByNum: hasWeb ? webMap : undefined,
+      webMediaById: hasMedia ? webMediaById : undefined,
+    };
+  }, [sourceCitations, onCitationClick, webCitations, webMediaById]);
 
   const imageSlotCounts = new Map<string, number>();
+  let totalImageSlotIndex = 0;
+  const renderedMediaIds = new Set<string>();
+
+  const hasExplicitGalleryBlocks = blocks.some((b) => b.type === 'media_gallery');
+  const remainingUnrenderedCatalog = useMemo(() => {
+    if (!webMediaCatalog || webMediaCatalog.length === 0) return [];
+    if (!hasExplicitGalleryBlocks) return [...webMediaCatalog];
+    const explicitSet = new Set<string>();
+    for (const b of blocks) {
+      if (b.type === 'media_gallery') {
+        for (const id of b.ids) explicitSet.add(id.toUpperCase());
+      }
+    }
+    return webMediaCatalog.filter((item) => !explicitSet.has(item.id.toUpperCase()));
+  }, [webMediaCatalog, hasExplicitGalleryBlocks, blocks]);
 
   return (
     <div className={cn('sk-prose text-[13.5px] leading-relaxed break-words space-y-2', className)}>
@@ -774,12 +1014,55 @@ export function AiMarkdown({
             const sig = `${block.directive.aspectRatio}::${block.directive.prompt.replace(/\s+/g, ' ').trim().toLowerCase()}`;
             const occ = imageSlotCounts.get(sig) ?? 0;
             imageSlotCounts.set(sig, occ + 1);
+            const slotIdx = totalImageSlotIndex++;
+            const stableKey = aiImageTaskManager.computeDirectiveKey(
+              block.directive,
+              occ > 0 ? `occ-${occ}` : undefined,
+            );
             return (
               <AiImageGenBlock
-                key={key}
+                key={`img-${stableKey}`}
                 directive={block.directive}
                 streaming={streaming}
                 slotSuffix={occ > 0 ? `occ-${occ}` : undefined}
+                threadId={threadId}
+                messageId={messageId}
+                slotIndex={slotIdx}
+                onAskConvertToMermaid={onAskImageToMermaid}
+                onMuteThreadImageGen={onMuteThreadImageGen}
+              />
+            );
+          }
+
+          case 'image_gen_malformed': {
+            const slotIdx = block.payload.slotIndex ?? totalImageSlotIndex++;
+            return (
+              <AiMalformedImageGenBlock
+                key={`malformed-${messageId ?? 'live'}-${slotIdx}-${idx}`}
+                rawPayload={block.payload.rawPayload}
+                errorReason={block.payload.errorReason}
+                threadId={threadId}
+                messageId={messageId}
+                slotIndex={slotIdx}
+                onAskConvertToMermaid={onAskImageToMermaid}
+              />
+            );
+          }
+
+          case 'media_gallery': {
+            const resolvedItems = block.ids
+              .map((id) => webMediaById.get(id.toUpperCase()))
+              .filter((item): item is AiWebMediaItem => {
+                if (!item || renderedMediaIds.has(item.id)) return false;
+                renderedMediaIds.add(item.id);
+                return true;
+              });
+            if (resolvedItems.length === 0) return null;
+            return (
+              <AiMediaGallery
+                key={key}
+                items={resolvedItems}
+                scopeId={`${messageId ?? 'msg'}-blk-${idx}`}
               />
             );
           }
@@ -801,6 +1084,7 @@ export function AiMarkdown({
                 <AiPlantUmlBlock
                   key={key}
                   code={block.code}
+                  streaming={streaming}
                   onAskConvertToMermaid={onAskAiConvertPlantUml}
                 />
               );
@@ -913,6 +1197,13 @@ export function AiMarkdown({
           }
         }
       })}
+      {!streaming && remainingUnrenderedCatalog.length > 0 && (
+        <AiMediaGallery
+          items={remainingUnrenderedCatalog}
+          scopeId={`${messageId ?? 'msg'}-tail`}
+          defaultOpen={!hasExplicitGalleryBlocks}
+        />
+      )}
     </div>
   );
 }

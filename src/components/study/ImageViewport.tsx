@@ -56,6 +56,8 @@ function resolveImageDimensions(
 
 export interface ImageViewportProps {
   src: string;
+  fallbackSrc?: string;
+  referrerPolicy?: React.HTMLAttributeReferrerPolicy;
   alt?: string;
   mode: 'inline' | 'dock' | 'modal';
   initialZoom?: number | null;
@@ -68,6 +70,8 @@ export interface ImageViewportProps {
 
 export function ImageViewport({
   src,
+  fallbackSrc,
+  referrerPolicy,
   alt,
   mode,
   initialZoom,
@@ -93,6 +97,7 @@ export function ImageViewport({
   } | null>(null);
 
   const isPaneMode = mode === 'dock' || mode === 'modal';
+  const [activeSrc, setActiveSrc] = useState<string>(src);
   const [dims, setDims] = useState<{ width: number; height: number } | null>(() =>
     parseSvgDataUriDimensions(src),
   );
@@ -106,6 +111,7 @@ export function ImageViewport({
 
   // Reset state & scroll position on src/mode change; handle SVG data URIs & already-decoded cached images
   useEffect(() => {
+    setActiveSrc(src);
     setLoadError(false);
     setInitialized(false);
     setWheelMode(isPaneMode ? 'zoom' : 'pan');
@@ -121,7 +127,7 @@ export function ImageViewport({
     }
 
     const img = imgRef.current;
-    if (img && img.complete) {
+    if (img && img.complete && img.naturalWidth > 0) {
       setDims(resolveImageDimensions(src, img));
     } else {
       setDims(null);
@@ -130,7 +136,7 @@ export function ImageViewport({
 
   const handleImageLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
-      const nextDims = resolveImageDimensions(src, e.currentTarget);
+      const nextDims = resolveImageDimensions(activeSrc, e.currentTarget);
       setLoadError(false);
       setDims((prev) =>
         prev && prev.width === nextDims.width && prev.height === nextDims.height
@@ -138,12 +144,16 @@ export function ImageViewport({
           : nextDims,
       );
     },
-    [src],
+    [activeSrc],
   );
 
   const handleImageError = useCallback(() => {
+    if (fallbackSrc && activeSrc !== fallbackSrc) {
+      setActiveSrc(fallbackSrc);
+      return;
+    }
     setLoadError(true);
-  }, []);
+  }, [fallbackSrc, activeSrc]);
 
   const computeFitScale = useCallback(() => {
     const el = viewportRef.current;
@@ -506,8 +516,9 @@ export function ImageViewport({
             >
               <img
                 ref={imgRef}
-                src={src}
+                src={activeSrc}
                 alt={resolvedAlt}
+                referrerPolicy={referrerPolicy}
                 draggable={false}
                 onLoad={handleImageLoad}
                 onError={handleImageError}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Database,
+  Globe,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
@@ -16,9 +17,11 @@ import {
   type AiConfigState,
   type AiEmbeddingConfig,
   type AiImageAspectRatio,
-  type AiImageAutoTriggerPolicy,
   type AiImageGenConfig,
   type AiImageProtocol,
+  type AiWebSearchConfig,
+  type AiWebSearchProvider,
+  type AiWebSearchRoutingMode,
 } from '@/engine/ai-config';
 import {
   clearVectorCache,
@@ -29,13 +32,21 @@ import {
   syncCourseVectorIndex,
 } from '@/engine/vector-store';
 import { buildUserNotePassageChunks, getCoursePassageIndex } from '@/engine/rag-chunks';
-import { clearMediaCache, getMediaCacheStats } from '@/engine/media-cache';
+import {
+  clearAttachmentCache,
+  clearMediaCache,
+  getMediaCacheStats,
+} from '@/engine/media-cache';
 import { suggestImageConfigForProfile } from '@/engine/ai-image';
+import { supportsImageGenReuseFromChat } from '@/engine/ai-capabilities';
+import { testWebSearchConnection } from '@/engine/ai-search';
 import { useStudy } from '@/engine/study-context';
 import { Button } from '@/components/ui/button';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+
+const KROKI_PLANTUML_ENDPOINT = 'https://kroki.io/plantuml/svg';
 
 export function AiMediaEmbeddingSettingsTab({
   draft,
@@ -69,7 +80,18 @@ export function AiMediaEmbeddingSettingsTab({
     apiKey: '',
     model: suggestedImg.model,
     defaultAspectRatio: '16:9',
-    autoTriggerPolicy: 'confirm_card',
+  };
+
+  const webSearch: AiWebSearchConfig = draft.webSearch ?? {
+    enabled: false,
+    routingMode: 'auto',
+    provider: 'tavily',
+    apiKey: '',
+    searxngBaseUrl: '',
+    includeImages: true,
+    includeVideos: true,
+    maxWebResults: 6,
+    maxMediaResults: 6,
   };
 
   const plantuml = draft.plantuml ?? {
@@ -84,11 +106,16 @@ export function AiMediaEmbeddingSettingsTab({
     count: number;
     totalBytes: number;
     maxItems: number;
+    attachmentCount: number;
+    attachmentBytes: number;
+    maxAttachments: number;
   } | null>(null);
   const [testingEmb, setTestingEmb] = useState(false);
   const [indexingVec, setIndexingVec] = useState(false);
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
   const [embFeedback, setEmbFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testingSearch, setTestingSearch] = useState(false);
+  const [searchFeedback, setSearchFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const refreshStats = () => {
     void getVectorCacheStats(activeCourse.meta.id).then(setVecStats).catch(() => undefined);
@@ -111,6 +138,29 @@ export function AiMediaEmbeddingSettingsTab({
       ...prev,
       imageGen: { ...(prev.imageGen ?? img), ...patch },
     }));
+  };
+
+  const updateWebSearch = (patch: Partial<AiWebSearchConfig>) => {
+    setDraft((prev) => ({
+      ...prev,
+      webSearch: { ...(prev.webSearch ?? webSearch), ...patch },
+    }));
+  };
+
+  const handleTestWebSearch = async () => {
+    setTestingSearch(true);
+    setSearchFeedback(null);
+    try {
+      const res = await testWebSearchConnection({ ...draft, webSearch });
+      setSearchFeedback({ ok: res.ok, msg: res.message });
+    } catch (err) {
+      setSearchFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingSearch(false);
+    }
   };
 
   const updatePlantUml = (patch: Partial<typeof plantuml>) => {
@@ -533,6 +583,16 @@ export function AiMediaEmbeddingSettingsTab({
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {img.mode === 'reuse_chat' && !supportsImageGenReuseFromChat(activeChatProfile) && (
+                <div
+                  data-testid="ai-imagegen-reuse-unsupported-warning"
+                  className="sm:col-span-2 rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11px] text-foreground"
+                >
+                  {isEn
+                    ? `Active chat provider "${activeChatProfile.name}" is text-only and does not expose an image generation endpoint. Switch to "Independent Image API" (e.g. SiliconFlow FLUX / OpenAI Images / Gemini Image).`
+                    : `当前聊天厂商「${activeChatProfile.name}」为纯文本接口，不支持复用绘图端点；请切换为「独立绘图 API 配置」（如硅基流动 FLUX / OpenAI Images / Gemini Image）。`}
+                </div>
+              )}
               <div className="space-y-1">
                 <FormFieldHeader label={isEn ? 'Image Protocol' : '绘图接口协议'} htmlFor="ai-img-proto" />
                 <select
@@ -585,7 +645,7 @@ export function AiMediaEmbeddingSettingsTab({
                 </>
               )}
 
-              <div className="space-y-1">
+              <div className="space-y-1 sm:col-span-2">
                 <FormFieldHeader label={isEn ? 'Default Aspect Ratio' : '默认画幅'} htmlFor="ai-img-ar" />
                 <select
                   id="ai-img-ar"
@@ -600,50 +660,217 @@ export function AiMediaEmbeddingSettingsTab({
                   <option value="4:3">4:3 (Slide / Diagram)</option>
                   <option value="3:4">3:4 (Portrait)</option>
                 </select>
-              </div>
-              <div className="space-y-1">
-                <FormFieldHeader label={isEn ? 'Trigger Policy' : '生图触发策略'} htmlFor="ai-img-policy" />
-                <select
-                  id="ai-img-policy"
-                  value={img.autoTriggerPolicy}
-                  onChange={(e) =>
-                    updateImg({ autoTriggerPolicy: e.target.value as AiImageAutoTriggerPolicy })
-                  }
-                  className={inputCls}
-                >
-                  <option value="confirm_card">
-                    {isEn ? 'Show prompt card & click to generate' : '生成提示词卡片后点击再生图（推荐）'}
-                  </option>
-                  <option value="auto_execute">
-                    {isEn ? 'Auto-generate on image spec' : '识别绘图工单后自动调用生图'}
-                  </option>
-                  <option value="slash_draw_only">
-                    {isEn ? 'Only when /draw skill is mounted' : '仅显式使用 /draw 技能时启用'}
-                  </option>
-                </select>
+                <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+                  {isEn
+                    ? 'When enabled, explicit /draw runs immediately; implicit natural-language visuals use a 2.2s cancellable grace window. You can also mute auto-images per thread from the chat header.'
+                    : '全局开启并配置就绪后，/draw 或明确要求生图立即启动，自然语言隐式配图会提供 2.2 秒可取消倒计时；单个会话也可在对话顶栏随时静音。'}
+                </p>
               </div>
             </div>
 
             {mediaStats && (
-              <div className="flex items-center justify-between border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
                 <span className="font-mono tabular-nums">
                   {isEn
-                    ? `Local WebP Cache: ${mediaStats.count}/${mediaStats.maxItems} images (${Math.round(mediaStats.totalBytes / 1024)} KB)`
-                    : `本地 WebP 缓存：${mediaStats.count}/${mediaStats.maxItems} 张（约 ${Math.round(mediaStats.totalBytes / 1024)} KB）`}
+                    ? `Illustrations: ${mediaStats.count}/${mediaStats.maxItems} (${Math.round(mediaStats.totalBytes / 1024)} KB) · Attachments: ${mediaStats.attachmentCount}/${mediaStats.maxAttachments} (${Math.round(mediaStats.attachmentBytes / 1024)} KB)`
+                    : `插图缓存：${mediaStats.count}/${mediaStats.maxItems}（${Math.round(mediaStats.totalBytes / 1024)} KB）· 附件缓存：${mediaStats.attachmentCount}/${mediaStats.maxAttachments}（${Math.round(mediaStats.attachmentBytes / 1024)} KB）`}
                 </span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => void clearMediaCache().then(refreshStats)}
-                >
-                  <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                  {isEn ? 'Clear Images' : '清空图片缓存'}
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => void clearMediaCache().then(refreshStats)}
+                  >
+                    <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                    {isEn ? 'Clear Images' : '清空插图'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => void clearAttachmentCache().then(refreshStats)}
+                  >
+                    <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                    {isEn ? 'Clear Attachments' : '清空附件'}
+                  </Button>
+                </div>
               </div>
             )}
           </div>
         )}
+      </section>
+
+      {/* Section 2.5: Web Search & Rich Media Retrieval (Tier A Native + Tier B Independent) */}
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <Globe className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+              <span>
+                {isEn
+                  ? 'Web Search & Rich Media Retrieval (/search)'
+                  : '联网搜索与富媒体检索（/search · Tier A 原生 + Tier B 独立引擎）'}
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {isEn
+                ? 'Default off per turn (use /search or composer toggle for one-shot search). API keys stay strictly in Web Storage and never enter exported JSON.'
+                : '默认关闭（可随时用 /search 或输入框「+」菜单单轮开启）。搜索密钥仅存浏览器 Web Storage，绝不进导出 JSON。'}
+            </p>
+          </div>
+          <LinearSwitch
+            size="sm"
+            data-testid="ai-setting-websearch-enabled"
+            checked={webSearch.enabled}
+            onCheckedChange={(checked) => updateWebSearch({ enabled: checked })}
+            aria-label={isEn ? 'Enable web search by default' : '默认开启联网搜索'}
+          />
+        </div>
+
+        <div className="space-y-3 border-t border-border/75 pt-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="space-y-1">
+              <FormFieldHeader
+                label={isEn ? 'Search Routing Mode' : '搜索路由策略'}
+                htmlFor="ai-ws-routing"
+              />
+              <select
+                id="ai-ws-routing"
+                data-testid="ai-setting-websearch-routing"
+                value={webSearch.routingMode}
+                onChange={(e) =>
+                  updateWebSearch({ routingMode: e.target.value as AiWebSearchRoutingMode })
+                }
+                className={inputCls}
+              >
+                <option value="auto">
+                  {isEn ? 'Auto (Tier B provider -> Tier A native)' : '自动仲裁（独立引擎优先 → 模型原生兜底）'}
+                </option>
+                <option value="provider_only">
+                  {isEn ? 'Independent Provider Only (Tier B)' : '仅使用独立搜索引擎（全模型享富媒体画廊）'}
+                </option>
+                <option value="native_only">
+                  {isEn ? 'Provider Native Only (Tier A)' : '仅使用模型官方原生联网（Gemini / OpenAI / Anthropic）'}
+                </option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <FormFieldHeader
+                label={isEn ? 'Independent Search Provider' : '独立搜索引擎'}
+                htmlFor="ai-ws-provider"
+              />
+              <select
+                id="ai-ws-provider"
+                data-testid="ai-setting-websearch-provider"
+                value={webSearch.provider}
+                onChange={(e) =>
+                  updateWebSearch({ provider: e.target.value as AiWebSearchProvider })
+                }
+                className={inputCls}
+              >
+                <option value="tavily">Tavily (Web + Images)</option>
+                <option value="serper">Serper Google (Web + Images + Videos)</option>
+                <option value="brave">Brave Search (Web + Images + Videos)</option>
+                <option value="exa">Exa Neural Search</option>
+                <option value="searxng">SearXNG (Self-Hosted Direct Only)</option>
+              </select>
+            </div>
+
+            {webSearch.provider === 'searxng' ? (
+              <div className="space-y-1 sm:col-span-2">
+                <FormFieldHeader
+                  label={isEn ? 'SearXNG Base URL (Direct fetch only)' : '自建 SearXNG 地址（仅浏览器直连，不进公共代理）'}
+                  htmlFor="ai-ws-searxng"
+                />
+                <input
+                  id="ai-ws-searxng"
+                  type="text"
+                  value={webSearch.searxngBaseUrl}
+                  onChange={(e) => updateWebSearch({ searxngBaseUrl: e.target.value })}
+                  placeholder="https://search.example.com"
+                  className={cn(inputCls, 'font-mono')}
+                />
+              </div>
+            ) : (
+              <div className="space-y-1 sm:col-span-2">
+                <FormFieldHeader
+                  label={isEn ? 'Search Provider API Key' : '搜索引擎 API Key'}
+                  htmlFor="ai-ws-apikey"
+                />
+                <input
+                  id="ai-ws-apikey"
+                  data-testid="ai-setting-websearch-apikey"
+                  type="password"
+                  value={webSearch.apiKey}
+                  onChange={(e) => updateWebSearch({ apiKey: e.target.value })}
+                  placeholder={webSearch.provider === 'tavily' ? 'tvly-...' : 'API Key...'}
+                  className={cn(inputCls, 'font-mono')}
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
+              <span className="text-[11px] text-foreground">
+                {isEn ? 'Include verified web images' : '同步检索相关图片画廊'}
+              </span>
+              <LinearSwitch
+                size="sm"
+                checked={webSearch.includeImages}
+                onCheckedChange={(checked) => updateWebSearch({ includeImages: checked })}
+                aria-label={isEn ? 'Include web images' : '检索图片'}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-2.5 py-1.5">
+              <span className="text-[11px] text-foreground">
+                {isEn ? 'Include educational videos' : '同步检索教学视频（YouTube / B站）'}
+              </span>
+              <LinearSwitch
+                size="sm"
+                checked={webSearch.includeVideos}
+                onCheckedChange={(checked) => updateWebSearch({ includeVideos: checked })}
+                aria-label={isEn ? 'Include videos' : '检索视频'}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="ai-setting-websearch-test-btn"
+              disabled={testingSearch}
+              onClick={() => void handleTestWebSearch()}
+            >
+              {testingSearch ? (
+                <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+              )}
+              {isEn ? 'Test Web Search' : '测试联网搜索'}
+            </Button>
+            <span className="text-[10.5px] text-muted-foreground">
+              {isEn
+                ? `Limits: up to ${webSearch.maxWebResults} web results · ${webSearch.maxMediaResults} media items`
+                : `单轮上限：${webSearch.maxWebResults} 条网页 · ${webSearch.maxMediaResults} 项媒体`}
+            </span>
+          </div>
+
+          {searchFeedback && (
+            <div
+              data-testid="ai-setting-websearch-feedback"
+              className={cn(
+                'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                searchFeedback.ok
+                  ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
+                  : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
+              )}
+            >
+              {searchFeedback.msg}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Section 3: PlantUML Opt-In Remote Renderer Privacy Settings */}
@@ -656,11 +883,41 @@ export function AiMediaEmbeddingSettingsTab({
               : 'PlantUML 远程渲染隐私配置（Mermaid 全程 100% 纯本地渲染）'}
           </span>
         </div>
-        <div className="space-y-1">
-          <FormFieldHeader
-            label={isEn ? 'PlantUML / Kroki SVG Endpoint' : 'PlantUML / 自建 Kroki SVG 渲染端点'}
-            htmlFor="ai-plantuml-endpoint"
-          />
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <FormFieldHeader
+              label={isEn ? 'PlantUML / Kroki SVG Endpoint' : 'PlantUML / Kroki SVG 渲染端点'}
+              htmlFor="ai-plantuml-endpoint"
+            />
+            <div className="inline-flex items-center gap-1 text-[10.5px]">
+              <button
+                type="button"
+                data-testid="ai-plantuml-preset-official"
+                onClick={() => updatePlantUml({ endpoint: DEFAULT_PLANTUML_ENDPOINT })}
+                className={cn(
+                  'rounded border px-1.5 py-0.5 cursor-pointer',
+                  plantuml.endpoint === DEFAULT_PLANTUML_ENDPOINT
+                    ? 'border-primary bg-primary-soft/50 font-medium text-foreground'
+                    : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
+                )}
+              >
+                plantuml.com
+              </button>
+              <button
+                type="button"
+                data-testid="ai-plantuml-preset-kroki"
+                onClick={() => updatePlantUml({ endpoint: KROKI_PLANTUML_ENDPOINT })}
+                className={cn(
+                  'rounded border px-1.5 py-0.5 cursor-pointer',
+                  plantuml.endpoint === KROKI_PLANTUML_ENDPOINT
+                    ? 'border-primary bg-primary-soft/50 font-medium text-foreground'
+                    : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
+                )}
+              >
+                kroki.io (zlib)
+              </button>
+            </div>
+          </div>
           <input
             id="ai-plantuml-endpoint"
             type="text"
