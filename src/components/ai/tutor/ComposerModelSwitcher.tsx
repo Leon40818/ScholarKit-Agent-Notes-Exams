@@ -99,7 +99,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
   }, [thinkingCap, currentDialLevel, isEn]);
 
   return (
-    <div ref={containerRef} className="relative inline-flex items-center">
+    <div ref={containerRef} className="inline-flex items-center">
       <button
         type="button"
         data-testid="ai-quick-model-switcher"
@@ -142,7 +142,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
         <div
           data-testid="ai-quick-model-popover"
           data-sk-popover="true"
-          className="absolute bottom-full left-0 z-40 mb-2 w-[min(360px,calc(100vw-2rem))] rounded-xl border border-border-strong bg-surface p-2.5 shadow-2xl space-y-2.5"
+          className="absolute bottom-full left-0 z-40 mb-2 w-[min(360px,100%)] rounded-xl border border-border-strong bg-surface p-2.5 shadow-2xl space-y-2.5"
         >
           {/* Search Bar */}
           <div className="relative">

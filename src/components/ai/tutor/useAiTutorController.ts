@@ -902,13 +902,18 @@ export function useAiTutorController() {
     setOpenTelemetryId(null);
   }, [workspace.activeThreadId]);
 
-  // Close top bar popovers (thread / model switcher / Q&A outline) on outside click or Escape
+  // Close top bar popovers (Q&A outline & narrow thread overlay) on outside click or Escape.
+  // Note: ComposerModelSwitcher manages its own outside-click & Escape lifecycle via containerRef.
   useEffect(() => {
-    if (!threadPopoverOpen && !modelSwitcherOpen && !qaOutlineOpen) return;
+    if (!threadPopoverOpen && !qaOutlineOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (topBarRef.current?.contains(e.target as Node)) return;
+      const target = e.target as HTMLElement | null;
+      if (topBarRef.current?.contains(target)) return;
+      if (target?.closest('[data-testid="ai-topic-sidebar"]')) {
+        setQaOutlineOpen(false);
+        return;
+      }
       setThreadPopoverOpen(false);
-      setModelSwitcherOpen(false);
       setQaOutlineOpen(false);
       setRenamingThreadId(null);
     };
@@ -916,7 +921,6 @@ export function useAiTutorController() {
       if (e.key === 'Escape') {
         e.stopPropagation();
         setThreadPopoverOpen(false);
-        setModelSwitcherOpen(false);
         setQaOutlineOpen(false);
         setRenamingThreadId(null);
       }
@@ -927,7 +931,7 @@ export function useAiTutorController() {
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [threadPopoverOpen, modelSwitcherOpen, qaOutlineOpen]);
+  }, [threadPopoverOpen, qaOutlineOpen]);
 
   // Close cross-chapter pin concept popover on outside click or Escape
   useEffect(() => {

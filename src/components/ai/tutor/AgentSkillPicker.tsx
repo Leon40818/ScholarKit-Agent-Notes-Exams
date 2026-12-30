@@ -107,7 +107,7 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
     styleSliders.analogy !== 2;
 
   return (
-    <div ref={containerRef} className="relative inline-flex items-center">
+    <div ref={containerRef} className="inline-flex items-center">
       <button
         type="button"
         data-testid="ai-agent-skill-picker-btn"
@@ -138,7 +138,7 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
         <div
           data-testid="ai-agent-skill-popover"
           data-sk-popover="true"
-          className="absolute bottom-full left-0 z-40 mb-2 w-[min(368px,calc(100vw-2rem))] rounded-xl border border-border-strong bg-surface p-2.5 shadow-2xl space-y-2.5"
+          className="absolute bottom-full left-0 z-40 mb-2 w-[min(368px,100%)] max-h-[70vh] overflow-y-auto sk-scroll-pane rounded-xl border border-border-strong bg-surface p-2.5 shadow-2xl space-y-2.5"
         >
           {/* Section 1: 6 Core Expert Agents */}
           <div className="space-y-1">

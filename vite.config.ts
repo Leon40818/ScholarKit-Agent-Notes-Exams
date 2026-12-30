@@ -47,8 +47,32 @@ function scholarkitCourseHmrPlugin(): Plugin {
   };
 }
 
+/**
+ * Strips remote Google Fonts `@import` templates from `beautiful-mermaid` during bundling
+ * so Studio and Portable builds preserve strict zero silent outbound network requests.
+ */
+function stripMermaidRemoteFonts(): Plugin {
+  return {
+    name: 'strip-mermaid-remote-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.replace(/\\/g, '/').includes('/beautiful-mermaid/')) {
+        return null;
+      }
+      if (!code.includes('fonts.googleapis.com')) {
+        return null;
+      }
+      const cleaned = code.replace(
+        /`@import url\('https:\/\/fonts\.googleapis\.com\/[^`]*`/g,
+        '""',
+      );
+      return { code: cleaned, map: null };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), scholarkitCourseHmrPlugin()],
+  plugins: [stripMermaidRemoteFonts(), react(), tailwindcss(), scholarkitCourseHmrPlugin()],
   resolve: {
     alias: [
       ...(process.env.SCHOLARKIT_STUDIO_BUNDLE

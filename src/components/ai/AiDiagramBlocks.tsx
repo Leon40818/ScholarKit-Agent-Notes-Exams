@@ -60,11 +60,13 @@ export function AiMermaidBlock({
       void import('beautiful-mermaid')
         .then((mod) => {
           if (cancelled) return;
-          const rendered = mod.renderMermaidSVG(trimmed, {
-            bg: 'var(--background)',
-            fg: 'var(--foreground)',
-            transparent: true,
-          });
+          const rendered = mod
+            .renderMermaidSVG(trimmed, {
+              bg: 'var(--background)',
+              fg: 'var(--foreground)',
+              transparent: true,
+            })
+            .replace(/@import\s+url\([^)]*https?:\/\/[^)]*\);?/gi, '');
           setSvg(rendered);
           setErrorMsg(null);
         })

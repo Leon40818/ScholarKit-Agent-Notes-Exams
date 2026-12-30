@@ -849,7 +849,7 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
           />
 
           {/* Compact Integrated Composer Footer */}
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="relative mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-1">
               {/* Inline Provider-Grouped Model Switcher + 6-Level Thinking Effort Dial */}
               <ComposerModelSwitcher ctrl={ctrl} />
