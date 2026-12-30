@@ -1,5 +1,6 @@
 import {
   DEFAULT_CORS_PROXY_URL,
+  collectSecretsForRedaction,
   getActiveAiProfile,
   getEnabledApiKeys,
   isHttpOrigin,
@@ -7,9 +8,10 @@ import {
   validateCorsProxyUrl,
   type AiConfigState,
   type AiImageAspectRatio,
-  type AiImageGenConfig,
   type AiImageProtocol,
 } from './ai-config';
+import { supportsImageGenReuseFromChat } from './ai-capabilities';
+import { redactSecrets } from './ai-client';
 import { computeImagePromptKey, putCachedImageBlob } from './media-cache';
 
 export interface ImageGenDirective {
@@ -34,7 +36,6 @@ export interface ResolvedImageGenConfig {
   apiKey: string;
   model: string;
   defaultAspectRatio: AiImageAspectRatio;
-  autoTriggerPolicy: AiImageGenConfig['autoTriggerPolicy'];
 }
 
 const VALID_ASPECT_RATIOS = new Set<AiImageAspectRatio>(['1:1', '16:9', '4:3', '3:4']);
@@ -143,6 +144,7 @@ export function resolveEffectiveImageGenConfig(
 
   if (img.mode === 'reuse_chat') {
     const activeProfile = getActiveAiProfile(aiConfig);
+    if (!supportsImageGenReuseFromChat(activeProfile)) return null;
     const suggested = suggestImageConfigForProfile(activeProfile);
     const apiKey = getEnabledApiKeys(activeProfile)[0]?.key ?? '';
     if (!suggested.baseUrl || !apiKey) return null;
@@ -153,7 +155,6 @@ export function resolveEffectiveImageGenConfig(
       apiKey,
       model: img.model.trim() || suggested.model,
       defaultAspectRatio: normalizeAspectRatio(img.defaultAspectRatio, '16:9'),
-      autoTriggerPolicy: img.autoTriggerPolicy,
     };
   }
 
@@ -169,7 +170,6 @@ export function resolveEffectiveImageGenConfig(
     apiKey,
     model,
     defaultAspectRatio: normalizeAspectRatio(img.defaultAspectRatio, '16:9'),
-    autoTriggerPolicy: img.autoTriggerPolicy,
   };
 }
 
@@ -303,7 +303,8 @@ export async function generateAiImage(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`绘图 API 返回 HTTP ${res.status}: ${errText.slice(0, 200)}`);
+    const safeErr = redactSecrets(errText, collectSecretsForRedaction(aiConfig));
+    throw new Error(`绘图 API 返回 HTTP ${res.status}: ${safeErr.slice(0, 200)}`);
   }
 
   const json = (await res.json()) as Record<string, unknown>;

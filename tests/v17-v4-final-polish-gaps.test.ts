@@ -213,20 +213,20 @@ test('Bug A: rapid same-millisecond putCachedImageBlob uses monotonic ordering s
   await clearMediaCache();
 });
 
-test('Bug A: AiDiagramBlocks gates auto_execute on cacheHydrated, blocks typing triggers, and disambiguates duplicate slots', async () => {
-  const [src, mdSrc] = await Promise.all([
+test('Bug A: AiDiagramBlocks delegates image execution to decoupled AiImageTaskManager, blocks typing triggers, and disambiguates duplicate slots', async () => {
+  const [src, mgrSrc, mdSrc] = await Promise.all([
     fs.readFile(path.join(process.cwd(), 'src/components/ai/AiDiagramBlocks.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/engine/ai-image-task-manager.ts'), 'utf8'),
     fs.readFile(path.join(process.cwd(), 'src/components/ai/AiMarkdown.tsx'), 'utf8'),
   ]);
-  assert.ok(src.includes('const cacheHydrated = !streaming && hydratedKey === directiveKey;'));
-  assert.ok(src.includes('!cacheHydrated'));
+  assert.ok(src.includes('useSyncExternalStore'));
+  assert.ok(src.includes('aiImageTaskManager.subscribe'));
+  assert.ok(src.includes('aiImageTaskManager.ensureHydratedTask'));
   assert.ok(src.includes('editingPrompt'));
-  assert.ok(src.includes('autoEvaluatedKeyRef.current === directiveKey'));
-  assert.ok(src.includes('mountedRef.current'));
-  assert.ok(src.includes('requestSeqRef.current !== seq'));
-  assert.ok(src.includes('{ promptKey: directiveKey }'));
-  assert.ok(src.includes('setPromptDraft(cached.prompt)'));
-  assert.ok(src.includes('normalizeAspectRatio(cached.aspectRatio'));
+  assert.ok(src.includes('aiImageTaskManager.cancelTask'));
+  assert.ok(mgrSrc.includes('getLatestCachedImageByPromptKey(directiveKey)'));
+  assert.ok(mgrSrc.includes('promptKey: snap.directiveKey'));
+  assert.ok(mgrSrc.includes('normalizeAspectRatio'));
   assert.ok(mdSrc.includes('slotSuffix={occ > 0 ? `occ-${occ}` : undefined}'));
 });
 

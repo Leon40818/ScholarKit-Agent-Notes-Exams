@@ -268,42 +268,81 @@ function createEmptyProgressSnapshot(): ProgressSnapshot {
  * In `localFileOnlyMode`, reads strictly from live in-memory React state providers
  * so empty browser IndexedDB tables never overwrite disk data.
  */
+export const ROOT_OWNED_SETTING_KINDS = new Set([
+  'filter_preset',
+  'selection_action',
+  'custom_macro',
+  'prompt_preset',
+]);
+
+/**
+ * Pure merge helper for Local-File-Only Privacy Mode `userSettings`.
+ * Root-hosted StudyProvider is the single authoritative owner of `filter_preset`,
+ * `selection_action`, `custom_macro`, and `prompt_preset` (P0-10).
+ * When `studySettings` is provided (StudyProvider mounted), deleted items NEVER resurrect
+ * from stale `baseSettings` or unmounted `aiSettings` caches.
+ */
+export function mergeLocalFileOnlyUserSettings(
+  baseSettings: NonNullable<ProgressSnapshot['userSettings']> | undefined,
+  aiSettings: NonNullable<ProgressSnapshot['userSettings']> | undefined,
+  studySettings: NonNullable<ProgressSnapshot['userSettings']> | null | undefined,
+): NonNullable<ProgressSnapshot['userSettings']> {
+  const combinedByKey = new Map<string, NonNullable<ProgressSnapshot['userSettings']>[number]>();
+  if (studySettings !== null && studySettings !== undefined) {
+    for (const s of baseSettings ?? []) {
+      if (!ROOT_OWNED_SETTING_KINDS.has(s.kind)) combinedByKey.set(s.key, s);
+    }
+    for (const s of aiSettings ?? []) {
+      if (!ROOT_OWNED_SETTING_KINDS.has(s.kind)) combinedByKey.set(s.key, s);
+    }
+    for (const s of studySettings) {
+      combinedByKey.set(s.key, s);
+    }
+  } else {
+    for (const s of baseSettings ?? []) {
+      combinedByKey.set(s.key, s);
+    }
+    for (const s of aiSettings ?? []) {
+      combinedByKey.set(s.key, s);
+    }
+  }
+  return Array.from(combinedByKey.values());
+}
+
+/**
+ * Collects a live combined snapshot from all mounted in-memory providers.
+ * In Local-File-Only Privacy Mode, returns in-memory state (zero IDB reads).
+ * In Normal Mode, reads from Dexie + any in-memory session threads.
+ */
 export async function getLiveCombinedSnapshot(): Promise<ProgressSnapshot> {
   if (isLocalFileOnlyActive()) {
     const base = lastHydratedSnapshot
       ? { ...lastHydratedSnapshot }
       : createEmptyProgressSnapshot();
-    const studyPart = studySnapshotProvider?.() ?? {};
+    const studyPart = studySnapshotProvider?.() ?? null;
     const aiPart = aiSnapshotProvider?.() ?? null;
-    // BUG-02 FIX: When AiTutorPanel is unmounted (drawer closed), `aiSnapshotProvider` is null.
-    // Preserve AI-owned `userSettings` (e.g. `prompt_preset`) from `base.userSettings` so closing
-    // the drawer never wipes custom AI prompt presets on subsequent disk writes.
-    const studySettings = studyPart.userSettings ?? [];
-    const aiSettings =
-      aiPart?.userSettings ??
-      (base.userSettings ?? []).filter(
-        (s) => s.kind === 'prompt_preset' || !studySettings.some((st) => st.key === s.key),
-      );
-    const combinedUserSettings = [...studySettings, ...aiSettings].filter(
-      (s, idx, arr) => arr.findIndex((item) => item.key === s.key) === idx,
+    const combinedUserSettings = mergeLocalFileOnlyUserSettings(
+      base.userSettings,
+      aiPart?.userSettings,
+      studyPart !== null ? (studyPart.userSettings ?? []) : null,
     );
     const combined: ProgressSnapshot = {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
-      conceptProgress: studyPart.conceptProgress ?? base.conceptProgress ?? [],
-      fsrsCards: studyPart.fsrsCards ?? base.fsrsCards ?? [],
-      examAttempts: studyPart.examAttempts ?? base.examAttempts ?? [],
-      wrongItems: studyPart.wrongItems ?? base.wrongItems ?? [],
-      examDrafts: studyPart.examDrafts ?? base.examDrafts ?? [],
-      readingPositions: studyPart.readingPositions ?? base.readingPositions ?? [],
-      textHighlights: studyPart.textHighlights ?? loadAllTextHighlights(),
-      personalCards: studyPart.personalCards ?? loadAllPersonalCards(),
-      collections: studyPart.collections ?? base.collections ?? [],
+      conceptProgress: studyPart?.conceptProgress ?? base.conceptProgress ?? [],
+      fsrsCards: studyPart?.fsrsCards ?? base.fsrsCards ?? [],
+      examAttempts: studyPart?.examAttempts ?? base.examAttempts ?? [],
+      wrongItems: studyPart?.wrongItems ?? base.wrongItems ?? [],
+      examDrafts: studyPart?.examDrafts ?? base.examDrafts ?? [],
+      readingPositions: studyPart?.readingPositions ?? base.readingPositions ?? [],
+      textHighlights: studyPart?.textHighlights ?? loadAllTextHighlights(),
+      personalCards: studyPart?.personalCards ?? loadAllPersonalCards(),
+      collections: studyPart?.collections ?? base.collections ?? [],
       userSettings: combinedUserSettings,
       aiMemories: aiPart?.aiMemories ?? base.aiMemories ?? [],
-      fsrsReviewLogs: studyPart.fsrsReviewLogs ?? base.fsrsReviewLogs ?? [],
-      dailyStudyStats: studyPart.dailyStudyStats ?? base.dailyStudyStats ?? [],
-      studyReports: studyPart.studyReports ?? base.studyReports ?? [],
+      fsrsReviewLogs: studyPart?.fsrsReviewLogs ?? base.fsrsReviewLogs ?? [],
+      dailyStudyStats: studyPart?.dailyStudyStats ?? base.dailyStudyStats ?? [],
+      studyReports: studyPart?.studyReports ?? base.studyReports ?? [],
       aiThreads: aiPart?.aiThreads ?? base.aiThreads ?? [],
     };
     lastHydratedSnapshot = combined;

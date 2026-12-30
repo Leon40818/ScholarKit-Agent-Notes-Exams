@@ -119,7 +119,26 @@ import {
   type StudyReportRecord,
   type UserSettingRecord,
   type WrongItemRecord,
+  type AiVideoSourceType,
 } from './db';
+import {
+  CUSTOM_MACRO_KEY_PREFIX,
+  CUSTOM_MACRO_SETTING_KIND,
+  normalizeCustomMacro,
+  type AiCustomMacroRecord,
+} from './ai-macros';
+import {
+  DEFAULT_SELECTION_ACTIONS,
+  SELECTION_ACTION_KEY_PREFIX,
+  SELECTION_ACTION_SETTING_KIND,
+  mergeSelectionActionsWithDefaults,
+  normalizeSelectionAction,
+  type SelectionActionRecord,
+} from './selection-actions';
+import {
+  normalizeCustomPromptPreset,
+  type AiPromptMode,
+} from './ai-prompts';
 import {
   LOCAL_MOUNT_CHANGE_EVENT,
   LOCAL_SNAPSHOT_HYDRATE_EVENT,
@@ -209,6 +228,7 @@ export type AppRoute =
 
 export type RightPanelTab = 'context' | 'ai';
 export type ExportCenterTab = 'json' | 'ai_pack';
+export type PromptManagerTab = 'agents' | 'macros' | 'selection';
 
 export interface AiContextSeed {
   selectedText?: string;
@@ -222,6 +242,8 @@ export interface AiContextSeed {
   autoSubmit?: boolean;
   startNewThread?: boolean;
   appendToCurrentThread?: boolean;
+  enableSearch?: boolean;
+  enableDraw?: boolean;
   sourceLabel?: string;
   nonce?: number;
 }
@@ -293,6 +315,8 @@ export type MediaInspectorItem =
       id?: string;
       kind: 'image';
       src: string;
+      fallbackSrc?: string;
+      sourceUrl?: string;
       alt?: string;
       title?: string;
       aspectRatio?: number;
@@ -304,7 +328,25 @@ export type MediaInspectorItem =
       svgDark?: string;
       title?: string;
       aspectRatio?: number;
+    }
+  | {
+      id?: string;
+      kind: 'video';
+      videoSourceType: AiVideoSourceType;
+      videoId?: string;
+      mediaUrl: string;
+      sourceUrl: string;
+      thumbnailUrl?: string;
+      title?: string;
+      domain?: string;
+      durationSec?: number;
+      aspectRatio?: number;
     };
+
+export interface OpenMediaInspectorOptions {
+  gallery?: MediaInspectorItem[];
+  initialIndex?: number;
+}
 
 function resolveSmartInspectorDock(item: MediaInspectorItem): 'top' | 'left' {
   if (typeof window !== 'undefined' && window.innerWidth < 1280) {
@@ -773,16 +815,35 @@ interface StudyContextValue {
   closeRightPanel: () => void;
 
   inspectedMedia: MediaInspectorItem | null;
+  inspectedGallery: MediaInspectorItem[];
+  inspectedGalleryIndex: number;
+  setInspectedGalleryIndex: (index: number) => void;
   inspectorDock: InspectorDockMode;
   lastDockedMode: 'top' | 'left';
   inspectorSessionId: number;
   inspectorZoomRef: React.MutableRefObject<number | null>;
   preSplitScrollYRef: React.MutableRefObject<number>;
   preserveScrollOnCloseRef: React.MutableRefObject<boolean>;
-  openMediaInspector: (item: MediaInspectorItem) => void;
+  openMediaInspector: (item: MediaInspectorItem, options?: OpenMediaInspectorOptions) => void;
   closeMediaInspector: (options?: { preserveScroll?: boolean }) => void;
   setInspectorDock: (mode: InspectorDockMode) => void;
   returnToDockedInspector: () => void;
+
+  /** Root-hosted customizable selection actions, `/` macros, AI role presets, and 3-tab workbench modal (P0-10). */
+  selectionActions: SelectionActionRecord[];
+  saveSelectionAction: (action: SelectionActionRecord) => Promise<SelectionActionRecord>;
+  deleteSelectionAction: (actionId: string) => Promise<void>;
+  resetSelectionActions: () => Promise<void>;
+  customMacros: AiCustomMacroRecord[];
+  saveCustomMacro: (macro: AiCustomMacroRecord) => Promise<AiCustomMacroRecord>;
+  deleteCustomMacro: (macroId: string) => Promise<void>;
+  aiCustomPresets: AiPromptMode[];
+  saveAiCustomPreset: (preset: AiPromptMode) => Promise<AiPromptMode>;
+  deleteAiCustomPreset: (presetId: string) => Promise<void>;
+  promptManagerOpen: boolean;
+  promptManagerInitialTab: PromptManagerTab;
+  openPromptManager: (initialTab?: PromptManagerTab) => void;
+  closePromptManager: () => void;
 
   /** Cooperative [S#] citation back-jump stack & temporary reveal of filtered blocks. */
   jumpOriginStack: JumpOriginEntry[];
@@ -892,6 +953,14 @@ function StudyProviderInner({
   const [filterEnabled, setFilterEnabled] = useState(true);
   const [filterBarOpen, setFilterBarOpen] = useState(false);
   const [customFilterPresets, setCustomFilterPresets] = useState<FilterPresetRecord[]>([]);
+  const [selectionActions, setSelectionActions] = useState<SelectionActionRecord[]>(() =>
+    mergeSelectionActionsWithDefaults([]),
+  );
+  const [customMacros, setCustomMacros] = useState<AiCustomMacroRecord[]>([]);
+  const [aiCustomPresets, setAiCustomPresets] = useState<AiPromptMode[]>([]);
+  const [promptManagerOpen, setPromptManagerOpen] = useState(false);
+  const [promptManagerInitialTab, setPromptManagerInitialTab] =
+    useState<PromptManagerTab>('agents');
   const [lastUsedFlagColor, setLastUsedFlagColor] = useState<FlagColor>(() =>
     loadInitialLastFlagColor(),
   );
@@ -940,6 +1009,12 @@ function StudyProviderInner({
   const lastActivityAtRef = useRef<number>(Date.now());
   const customFilterPresetsRef = useRef<FilterPresetRecord[]>(customFilterPresets);
   customFilterPresetsRef.current = customFilterPresets;
+  const selectionActionsRef = useRef<SelectionActionRecord[]>(selectionActions);
+  selectionActionsRef.current = selectionActions;
+  const customMacrosRef = useRef<AiCustomMacroRecord[]>(customMacros);
+  customMacrosRef.current = customMacros;
+  const aiCustomPresetsRef = useRef<AiPromptMode[]>(aiCustomPresets);
+  aiCustomPresetsRef.current = aiCustomPresets;
   const [durableStorageGranted, setDurableStorageGranted] = useState<boolean | null>(null);
   const [activeConceptId, setActiveConceptId] = useState<string | null>(null);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState<boolean>(false);
@@ -953,6 +1028,8 @@ function StudyProviderInner({
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiContextSeed, setAiContextSeed] = useState<AiContextSeed | null>(null);
   const [inspectedMedia, setInspectedMedia] = useState<MediaInspectorItem | null>(null);
+  const [inspectedGallery, setInspectedGallery] = useState<MediaInspectorItem[]>([]);
+  const [inspectedGalleryIndex, setInspectedGalleryIndexState] = useState<number>(0);
   const [jumpOriginStack, setJumpOriginStack] = useState<JumpOriginEntry[]>([]);
   const jumpOriginStackRef = useRef<JumpOriginEntry[]>([]);
   const [ephemeralRevealBlockId, setEphemeralRevealBlockId] = useState<string | null>(null);
@@ -1029,25 +1106,59 @@ function StudyProviderInner({
 
   isDockedActiveRef.current = Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
 
-  const openMediaInspector = useCallback((item: MediaInspectorItem) => {
-    if (!isDockedActiveRef.current && typeof window !== 'undefined') {
-      preSplitScrollYRef.current = window.scrollY;
-    }
-    inspectorZoomRef.current = null;
-    setInspectorSessionId((n) => n + 1);
-    const targetDock: 'top' | 'left' = userToggledDockRef.current
-      ? lastDockedModeRef.current
-      : resolveSmartInspectorDock(item);
-    lastDockedModeRef.current = targetDock;
-    setLastDockedMode(targetDock);
-    setInspectorDockState(targetDock);
-    setInspectedMedia(item);
+  const openMediaInspector = useCallback(
+    (item: MediaInspectorItem, options?: OpenMediaInspectorOptions) => {
+      if (!isDockedActiveRef.current && typeof window !== 'undefined') {
+        preSplitScrollYRef.current = window.scrollY;
+      }
+      inspectorZoomRef.current = null;
+      setInspectorSessionId((n) => n + 1);
+      const galleryList =
+        options?.gallery && options.gallery.length > 0 ? options.gallery : [item];
+      const clampedIdx = Math.max(
+        0,
+        Math.min(galleryList.length - 1, options?.initialIndex ?? 0),
+      );
+      const activeItem = galleryList[clampedIdx] ?? item;
+      const targetDock: 'top' | 'left' = userToggledDockRef.current
+        ? lastDockedModeRef.current
+        : resolveSmartInspectorDock(activeItem);
+      lastDockedModeRef.current = targetDock;
+      setLastDockedMode(targetDock);
+      setInspectorDockState(targetDock);
+      setInspectedGallery(galleryList);
+      setInspectedGalleryIndexState(clampedIdx);
+      setInspectedMedia(activeItem);
+    },
+    [],
+  );
+
+  const setInspectedGalleryIndex = useCallback((nextIndex: number) => {
+    setInspectedGallery((curr) => {
+      if (curr.length === 0) return curr;
+      const clamped = ((nextIndex % curr.length) + curr.length) % curr.length;
+      setInspectedGalleryIndexState(clamped);
+      setInspectedMedia(curr[clamped]);
+      inspectorZoomRef.current = null;
+      return curr;
+    });
   }, []);
 
   const closeMediaInspector = useCallback((options?: { preserveScroll?: boolean }) => {
     preserveScrollOnCloseRef.current = options?.preserveScroll ?? true;
     inspectorZoomRef.current = null;
     setInspectedMedia(null);
+    setInspectedGallery([]);
+    setInspectedGalleryIndexState(0);
+  }, []);
+
+  const openPromptManager = useCallback((initialTab: PromptManagerTab = 'agents') => {
+    setPromptManagerInitialTab(initialTab);
+    setPromptManagerOpen(true);
+  }, []);
+
+  const closePromptManager = useCallback(() => {
+    setPromptManagerOpen(false);
   }, []);
 
   const setInspectorDock = useCallback((mode: InspectorDockMode) => {
@@ -1395,17 +1506,53 @@ function StudyProviderInner({
       setAllStudyReports(reports);
 
       const parsedPresets: FilterPresetRecord[] = [];
+      const parsedSelActions: SelectionActionRecord[] = [];
+      const parsedMacros: AiCustomMacroRecord[] = [];
+      const parsedAiPresets: AiPromptMode[] = [];
       for (const setting of snap.userSettings ?? []) {
-        if (setting.kind !== FILTER_PRESET_SETTING_KIND) continue;
-        try {
-          const item = normalizeFilterPreset(JSON.parse(setting.valueJson));
-          if (item && !item.isBuiltIn) parsedPresets.push(item);
-        } catch {
-          // ignore malformed preset
+        if (setting.kind === FILTER_PRESET_SETTING_KIND) {
+          try {
+            const item = normalizeFilterPreset(JSON.parse(setting.valueJson));
+            if (item && !item.isBuiltIn) parsedPresets.push(item);
+          } catch {
+            // ignore malformed preset
+          }
+        } else if (setting.kind === SELECTION_ACTION_SETTING_KIND) {
+          try {
+            const item = normalizeSelectionAction(JSON.parse(setting.valueJson));
+            if (item) parsedSelActions.push(item);
+          } catch {
+            // ignore malformed selection action
+          }
+        } else if (setting.kind === CUSTOM_MACRO_SETTING_KIND) {
+          try {
+            const item = normalizeCustomMacro(JSON.parse(setting.valueJson));
+            if (item) parsedMacros.push(item);
+          } catch {
+            // ignore malformed custom macro
+          }
+        } else if (setting.kind === 'prompt_preset') {
+          try {
+            const item = normalizeCustomPromptPreset(JSON.parse(setting.valueJson));
+            if (item) parsedAiPresets.push(item);
+          } catch {
+            // ignore malformed prompt preset
+          }
         }
       }
       customFilterPresetsRef.current = parsedPresets;
       setCustomFilterPresets(parsedPresets);
+
+      const mergedSelActions = mergeSelectionActionsWithDefaults(parsedSelActions);
+      selectionActionsRef.current = mergedSelActions;
+      setSelectionActions(mergedSelActions);
+
+      parsedMacros.sort((a, b) => a.order - b.order || b.updatedAt - a.updatedAt);
+      customMacrosRef.current = parsedMacros;
+      setCustomMacros(parsedMacros);
+
+      aiCustomPresetsRef.current = parsedAiPresets;
+      setAiCustomPresets(parsedAiPresets);
 
       const persistToStorage = !isLocalFileOnlyActive();
       if (Array.isArray(snap.textHighlights)) {
@@ -1427,15 +1574,39 @@ function StudyProviderInner({
   // Register live study snapshot provider for local-file-mount (especially Local-File-Only Privacy Mode)
   useEffect(() => {
     registerStudySnapshotProvider(() => {
+      const nowIso = new Date().toISOString();
       const filterPresetSettings: UserSettingRecord[] = customFilterPresetsRef.current.map(
         (preset) => ({
           key: `${FILTER_PRESET_KEY_PREFIX}${preset.id}`,
           scope: preset.filter.collectionIds.length > 0 ? activeCourse.meta.id : 'global',
           kind: FILTER_PRESET_SETTING_KIND,
-          updatedAt: preset.updatedAt ?? new Date().toISOString(),
+          updatedAt: preset.updatedAt ?? nowIso,
           valueJson: JSON.stringify(preset),
         }),
       );
+      const selectionActionSettings: UserSettingRecord[] = selectionActionsRef.current.map(
+        (act) => ({
+          key: `${SELECTION_ACTION_KEY_PREFIX}${act.id}`,
+          scope: 'global',
+          kind: SELECTION_ACTION_SETTING_KIND,
+          updatedAt: nowIso,
+          valueJson: JSON.stringify(act),
+        }),
+      );
+      const customMacroSettings: UserSettingRecord[] = customMacrosRef.current.map((macro) => ({
+        key: `${CUSTOM_MACRO_KEY_PREFIX}${macro.id}`,
+        scope: 'global',
+        kind: CUSTOM_MACRO_SETTING_KIND,
+        updatedAt: new Date(macro.updatedAt || Date.now()).toISOString(),
+        valueJson: JSON.stringify(macro),
+      }));
+      const aiPresetSettings: UserSettingRecord[] = aiCustomPresetsRef.current.map((preset) => ({
+        key: `prompt_preset:${preset.id}`,
+        scope: 'global',
+        kind: 'prompt_preset',
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(preset),
+      }));
       return {
         conceptProgress: Object.values(conceptProgressRef.current),
         // BUG-07 FIX: Omit untouched static seed concept/cloze FSRS cards to prevent snapshot bloat
@@ -1447,7 +1618,12 @@ function StudyProviderInner({
         textHighlights: loadAllTextHighlights(),
         personalCards: loadAllPersonalCards(),
         collections: collectionsRef.current,
-        userSettings: filterPresetSettings,
+        userSettings: [
+          ...filterPresetSettings,
+          ...selectionActionSettings,
+          ...customMacroSettings,
+          ...aiPresetSettings,
+        ],
         fsrsReviewLogs: allFsrsReviewLogsRef.current,
         dailyStudyStats: allDailyStudyStatsRef.current,
         studyReports: allStudyReportsRef.current,
@@ -1563,7 +1739,12 @@ function StudyProviderInner({
     setAllStudyReports(nextReports);
 
     try {
-      const presetSettings = await listUserSettings({ kind: FILTER_PRESET_SETTING_KIND });
+      const [presetSettings, selSettings, macroSettings, aiPresetSettings] = await Promise.all([
+        listUserSettings({ kind: FILTER_PRESET_SETTING_KIND }),
+        listUserSettings({ kind: SELECTION_ACTION_SETTING_KIND }),
+        listUserSettings({ kind: CUSTOM_MACRO_SETTING_KIND }),
+        listUserSettings({ kind: 'prompt_preset' }),
+      ]);
       const parsed: FilterPresetRecord[] = [];
       for (const setting of presetSettings) {
         try {
@@ -1575,7 +1756,46 @@ function StudyProviderInner({
           // ignore malformed filter preset
         }
       }
+      customFilterPresetsRef.current = parsed;
       setCustomFilterPresets(parsed);
+
+      const parsedSel: SelectionActionRecord[] = [];
+      for (const setting of selSettings) {
+        try {
+          const item = normalizeSelectionAction(JSON.parse(setting.valueJson));
+          if (item) parsedSel.push(item);
+        } catch {
+          // ignore
+        }
+      }
+      const mergedSel = mergeSelectionActionsWithDefaults(parsedSel);
+      selectionActionsRef.current = mergedSel;
+      setSelectionActions(mergedSel);
+
+      const parsedMacros: AiCustomMacroRecord[] = [];
+      for (const setting of macroSettings) {
+        try {
+          const item = normalizeCustomMacro(JSON.parse(setting.valueJson));
+          if (item) parsedMacros.push(item);
+        } catch {
+          // ignore
+        }
+      }
+      parsedMacros.sort((a, b) => a.order - b.order || b.updatedAt - a.updatedAt);
+      customMacrosRef.current = parsedMacros;
+      setCustomMacros(parsedMacros);
+
+      const parsedAiPresets: AiPromptMode[] = [];
+      for (const setting of aiPresetSettings) {
+        try {
+          const item = normalizeCustomPromptPreset(JSON.parse(setting.valueJson));
+          if (item) parsedAiPresets.push(item);
+        } catch {
+          // ignore
+        }
+      }
+      aiCustomPresetsRef.current = parsedAiPresets;
+      setAiCustomPresets(parsedAiPresets);
     } catch {
       // ignore
     }
@@ -3431,6 +3651,164 @@ function StudyProviderInner({
     [showToast],
   );
 
+  // Root-hosted SelectionActionRecord, AiCustomMacroRecord, and AiPromptMode persistence (P0-10)
+  const saveSelectionAction = useCallback(
+    async (rawAction: SelectionActionRecord): Promise<SelectionActionRecord> => {
+      const normalized = normalizeSelectionAction(rawAction);
+      if (!normalized) throw new Error('Invalid selection action');
+      if (!isLocalFileOnlyActive()) {
+        await upsertUserSetting({
+          key: `${SELECTION_ACTION_KEY_PREFIX}${normalized.id}`,
+          scope: 'global',
+          kind: SELECTION_ACTION_SETTING_KIND,
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify(normalized),
+        });
+      }
+      setSelectionActions((prev) => {
+        const next = [...prev.filter((a) => a.id !== normalized.id), normalized].sort(
+          (a, b) => a.order - b.order,
+        );
+        selectionActionsRef.current = next;
+        return next;
+      });
+      void syncToBoundFile();
+      return normalized;
+    },
+    [],
+  );
+
+  const deleteSelectionAction = useCallback(async (actionId: string) => {
+    const isDefault = DEFAULT_SELECTION_ACTIONS.some((d) => d.id === actionId);
+    if (isDefault) {
+      // Soft-disable built-in defaults rather than hard-deleting so reset works cleanly
+      const target = selectionActionsRef.current.find((a) => a.id === actionId);
+      if (target) {
+        const disabled: SelectionActionRecord = { ...target, enabled: false };
+        if (!isLocalFileOnlyActive()) {
+          await upsertUserSetting({
+            key: `${SELECTION_ACTION_KEY_PREFIX}${disabled.id}`,
+            scope: 'global',
+            kind: SELECTION_ACTION_SETTING_KIND,
+            updatedAt: new Date().toISOString(),
+            valueJson: JSON.stringify(disabled),
+          });
+        }
+        setSelectionActions((prev) => {
+          const next = prev.map((a) => (a.id === disabled.id ? disabled : a));
+          selectionActionsRef.current = next;
+          return next;
+        });
+        void syncToBoundFile();
+      }
+      return;
+    }
+    setSelectionActions((prev) => {
+      const next = prev.filter((a) => a.id !== actionId);
+      selectionActionsRef.current = next;
+      return next;
+    });
+    if (!isLocalFileOnlyActive()) {
+      await deleteUserSetting(`${SELECTION_ACTION_KEY_PREFIX}${actionId}`);
+    }
+    void syncToBoundFile();
+  }, []);
+
+  const resetSelectionActions = useCallback(async () => {
+    const existing = selectionActionsRef.current;
+    const defaults = mergeSelectionActionsWithDefaults([]);
+    selectionActionsRef.current = defaults;
+    setSelectionActions(defaults);
+    if (!isLocalFileOnlyActive()) {
+      await Promise.all(
+        existing.map((item) =>
+          deleteUserSetting(`${SELECTION_ACTION_KEY_PREFIX}${item.id}`).catch(() => undefined),
+        ),
+      );
+    }
+    void syncToBoundFile();
+  }, []);
+
+  const saveCustomMacro = useCallback(
+    async (rawMacro: AiCustomMacroRecord): Promise<AiCustomMacroRecord> => {
+      const normalized = normalizeCustomMacro({
+        ...rawMacro,
+        updatedAt: Date.now(),
+      });
+      if (!normalized) throw new Error('Invalid custom macro');
+      if (!isLocalFileOnlyActive()) {
+        await upsertUserSetting({
+          key: `${CUSTOM_MACRO_KEY_PREFIX}${normalized.id}`,
+          scope: 'global',
+          kind: CUSTOM_MACRO_SETTING_KIND,
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify(normalized),
+        });
+      }
+      setCustomMacros((prev) => {
+        const next = [...prev.filter((m) => m.id !== normalized.id), normalized].sort(
+          (a, b) => a.order - b.order || b.updatedAt - a.updatedAt,
+        );
+        customMacrosRef.current = next;
+        return next;
+      });
+      void syncToBoundFile();
+      return normalized;
+    },
+    [],
+  );
+
+  const deleteCustomMacro = useCallback(async (macroId: string) => {
+    setCustomMacros((prev) => {
+      const next = prev.filter((m) => m.id !== macroId);
+      customMacrosRef.current = next;
+      return next;
+    });
+    if (!isLocalFileOnlyActive()) {
+      await deleteUserSetting(`${CUSTOM_MACRO_KEY_PREFIX}${macroId}`);
+    }
+    void syncToBoundFile();
+  }, []);
+
+  const saveAiCustomPreset = useCallback(async (rawPreset: AiPromptMode): Promise<AiPromptMode> => {
+    const normalized = normalizeCustomPromptPreset({ ...rawPreset, isBuiltIn: false });
+    if (!normalized) throw new Error('Invalid custom prompt preset');
+    if (!isLocalFileOnlyActive()) {
+      await upsertUserSetting({
+        key: `prompt_preset:${normalized.id}`,
+        scope: 'global',
+        kind: 'prompt_preset',
+        updatedAt: new Date().toISOString(),
+        valueJson: JSON.stringify(normalized),
+      });
+    }
+    setAiCustomPresets((prev) => {
+      const next = [normalized, ...prev.filter((p) => p.id !== normalized.id)];
+      aiCustomPresetsRef.current = next;
+      return next;
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AI_WORKSPACE_RELOAD_EVENT));
+    }
+    void syncToBoundFile();
+    return normalized;
+  }, []);
+
+  const deleteAiCustomPreset = useCallback(async (presetId: string) => {
+    setAiCustomPresets((prev) => {
+      const next = prev.filter((p) => p.id !== presetId);
+      aiCustomPresetsRef.current = next;
+      return next;
+    });
+    if (!isLocalFileOnlyActive()) {
+      await deleteUserSetting(`prompt_preset:${presetId}`);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AI_WORKSPACE_RELOAD_EVENT));
+    }
+    void syncToBoundFile();
+  }, []);
+
   const applyFilterPreset = useCallback(
     (presetId: string) => {
       const found = filterPresets.find((p) => p.id === presetId);
@@ -3720,6 +4098,9 @@ function StudyProviderInner({
       clearAiContextSeed,
       closeRightPanel,
       inspectedMedia,
+      inspectedGallery,
+      inspectedGalleryIndex,
+      setInspectedGalleryIndex,
       inspectorDock,
       lastDockedMode,
       inspectorSessionId,
@@ -3730,6 +4111,20 @@ function StudyProviderInner({
       closeMediaInspector,
       setInspectorDock,
       returnToDockedInspector,
+      selectionActions,
+      saveSelectionAction,
+      deleteSelectionAction,
+      resetSelectionActions,
+      customMacros,
+      saveCustomMacro,
+      deleteCustomMacro,
+      aiCustomPresets,
+      saveAiCustomPreset,
+      deleteAiCustomPreset,
+      promptManagerOpen,
+      promptManagerInitialTab,
+      openPromptManager,
+      closePromptManager,
       jumpOriginStack,
       ephemeralRevealBlockId,
       jumpToCitationSource,
@@ -3863,6 +4258,9 @@ function StudyProviderInner({
       clearAiContextSeed,
       closeRightPanel,
       inspectedMedia,
+      inspectedGallery,
+      inspectedGalleryIndex,
+      setInspectedGalleryIndex,
       inspectorDock,
       lastDockedMode,
       inspectorSessionId,
@@ -3870,6 +4268,20 @@ function StudyProviderInner({
       closeMediaInspector,
       setInspectorDock,
       returnToDockedInspector,
+      selectionActions,
+      saveSelectionAction,
+      deleteSelectionAction,
+      resetSelectionActions,
+      customMacros,
+      saveCustomMacro,
+      deleteCustomMacro,
+      aiCustomPresets,
+      saveAiCustomPreset,
+      deleteAiCustomPreset,
+      promptManagerOpen,
+      promptManagerInitialTab,
+      openPromptManager,
+      closePromptManager,
       jumpOriginStack,
       ephemeralRevealBlockId,
       jumpToCitationSource,

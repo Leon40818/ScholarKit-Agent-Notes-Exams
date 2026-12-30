@@ -4,6 +4,7 @@ import { AppShell } from '@/components/shell/AppShell';
 import { ContextDrawer } from '@/components/shell/ContextDrawer';
 import { CommandPalette } from '@/components/shell/CommandPalette';
 import { SelectionAskBar } from '@/components/ai/SelectionAskBar';
+import { AiPromptManagerDialog } from '@/components/ai/AiPromptManagerDialog';
 import { MediaInspectorFullscreenDialog } from '@/components/study/MediaInspector';
 import { ModuleView } from '@/components/study/ModuleView';
 import { ConceptGraph } from '@/components/study/ConceptGraph';
@@ -59,6 +60,7 @@ export function App() {
       <AppShell>{renderMain()}</AppShell>
       <ContextDrawer />
       <SelectionAskBar />
+      <AiPromptManagerDialog />
       <CommandPalette />
       <MediaInspectorFullscreenDialog />
     </>

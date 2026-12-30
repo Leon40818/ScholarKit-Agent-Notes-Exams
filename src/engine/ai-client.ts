@@ -19,10 +19,35 @@ import {
   type AiProfile,
 } from './ai-config';
 import { estimateTextTokens } from '@/lib/context-metrics';
+import {
+  sanitizePublicHttpUrl,
+  type AiMessageAttachmentRef,
+  type AiWebCitationProvider,
+  type AiWebCitationRef,
+} from './db';
+import { getCachedAttachmentRecord } from './media-cache';
+import { sanitizeUntrustedContextBlock } from './ai-visual-standards';
+
+export interface AiChatHydratedAttachment {
+  id: string;
+  kind: 'image' | 'text' | 'pdf';
+  name: string;
+  mimeType: string;
+  byteSize: number;
+  base64Data?: string;
+  extractedText?: string;
+  isNativePdf?: boolean;
+}
 
 export interface AiChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Hydrated multimodal payloads ready for wire-format serialization. */
+  attachments?: AiChatHydratedAttachment[];
+  /** Unhydrated attachment metadata references carried from `buildHistoryWindow`. */
+  attachmentRefs?: AiMessageAttachmentRef[];
+  /** Marks whether this message's binary image/PDF payloads should be hydrated (recent 2 turns). */
+  includeBinaryAttachments?: boolean;
 }
 
 export type AiErrorCategory =
@@ -108,6 +133,10 @@ export interface StreamAiChatOptions {
   fallbackProfile?: AiProfile | null;
   onTransportEvent?: (event: AiTransportEvent) => void;
   apiKeyOverride?: string;
+  /** Enables Tier A provider-native web search tools (Gemini/OpenAI Responses/Anthropic). */
+  enableNativeSearch?: boolean;
+  /** Additional secrets (e.g. webSearch.apiKey) to redact from error messages. */
+  extraSecrets?: readonly string[];
   retryDelayMs?: number | ((attempt: number, retryAfterMs?: number | null) => number);
 }
 
@@ -115,6 +144,7 @@ export interface StreamAiChatResult {
   content: string;
   reasoning: string;
   telemetry?: AiStreamTelemetry;
+  webCitations?: AiWebCitationRef[];
 }
 
 export interface TestAiConnectionResult {
@@ -145,6 +175,8 @@ export interface BuildProviderRequestOptions {
   apiKeyOverride?: string;
   stripThinking?: boolean;
   omitStreamOptions?: boolean;
+  enableNativeSearch?: boolean;
+  stripNativeSearch?: boolean;
 }
 
 const STREAM_OPTIONS_UNSUPPORTED_ENDPOINTS = new Set<string>();
@@ -218,19 +250,201 @@ export function redactSecrets(text: string, extraSecrets?: string | string[]): s
   out = out
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
     .replace(
-      /\b(x-api-key|x-goog-api-key|api[-_]?key)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{8,}["']?/gi,
+      /\b(x-api-key|x-goog-api-key|x-subscription-token|api[-_]?key)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{8,}["']?/gi,
       '$1: [REDACTED]',
     )
     .replace(
       /\bsk-(?:proj-|ant-[A-Za-z0-9_-]+-|or-v1-|svcacct-)?[A-Za-z0-9_-]{12,}/g,
       '[REDACTED]',
     )
+    .replace(/\btvly-[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
+    .replace(/\bBSA[A-Za-z0-9_-]{12,}/g, '[REDACTED]')
     .replace(/\bAIza[0-9A-Za-z_-]{16,}/g, '[REDACTED]')
     .replace(/\bgsk_[A-Za-z0-9_-]{16,}/g, '[REDACTED]')
     .replace(/\bxai-[A-Za-z0-9_-]{16,}/g, '[REDACTED]')
     .replace(/\bhf_[A-Za-z0-9_-]{16,}/g, '[REDACTED]')
     .replace(/([?&](?:api_)?key=)[^&\s"'<>]+/gi, '$1[REDACTED]');
   return out;
+}
+
+/**
+ * Serializes HTTP proxy header metadata as pure ISO-8859-1 ASCII JSON (`\uXXXX` escapes)
+ * so non-ASCII custom header values (e.g. `X-Title: "ScholarKit 课程笔记"`) never cause
+ * Fetch `Headers` construction to throw a ByteString `TypeError`.
+ */
+export function serializeAsciiSafeJsonHeader(obj: Record<string, string>): string {
+  return JSON.stringify(obj).replace(/[^\x20-\x7E]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+const DEFAULT_MULTIMODAL_PAYLOAD_BUDGET_BYTES = 2_800_000; // 2.8 MiB serialized budget
+const MAX_NATIVE_PDF_BYTES = 3_000_000; // 3.0 MiB raw PDF pass-through cap
+const PROXY_STREAMING_THRESHOLD_BYTES = 262_144; // 256 KiB -> switch to O(1) header streaming passthrough
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const arr = new Uint8Array(await blob.arrayBuffer());
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(arr).toString('base64');
+  }
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < arr.length; i += chunkSize) {
+    binary += String.fromCharCode(...arr.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Asynchronously hydrates attachment references (`attachmentRefs`) from `ScholarKitMediaCacheDB`
+ * into Base64 binary payloads while enforcing a strict 2.8 MiB serialized total byte budget
+ * (prioritizing the current turn, trimming older-turn images first, then falling back native PDFs
+ * to extracted text when budget or provider capability requires).
+ */
+export async function hydrateMultimodalMessages(
+  messages: readonly AiChatMessage[],
+  options?: {
+    supportsNativePdf?: boolean;
+    maxTotalPayloadBytes?: number;
+  },
+): Promise<{
+  messages: AiChatMessage[];
+  totalBinaryBytes: number;
+  trimmedBinaryCount: number;
+}> {
+  const budget = Math.max(
+    256_000,
+    options?.maxTotalPayloadBytes ?? DEFAULT_MULTIMODAL_PAYLOAD_BUDGET_BYTES,
+  );
+  const supportsNativePdf = Boolean(options?.supportsNativePdf);
+  const result: AiChatMessage[] = messages.map((m) => ({
+    ...m,
+    ...(m.attachments ? { attachments: [...m.attachments] } : {}),
+  }));
+
+  let usedBytes = 0;
+  let trimmedBinaryCount = 0;
+
+  // Iterate backward so the latest turn always gets first claim on the 2.8 MiB binary budget
+  for (let i = result.length - 1; i >= 0; i--) {
+    const msg = result[i];
+    const refs = msg.attachmentRefs;
+    if (!refs || refs.length === 0) continue;
+
+    const hydratedList: AiChatHydratedAttachment[] = [...(msg.attachments ?? [])];
+    const allowBinary = msg.includeBinaryAttachments !== false;
+
+    for (const ref of refs) {
+      if (hydratedList.some((h) => h.id === ref.id)) continue;
+
+      if (ref.kind === 'image') {
+        if (allowBinary && ref.mediaCacheId) {
+          const cached = await getCachedAttachmentRecord(ref.mediaCacheId).catch(() => null);
+          if (cached?.blob) {
+            const estB64Bytes = Math.ceil((cached.blob.size * 4) / 3);
+            if (usedBytes + estB64Bytes <= budget) {
+              const base64Data = await blobToBase64(cached.blob);
+              usedBytes += base64Data.length;
+              hydratedList.push({
+                id: ref.id,
+                kind: 'image',
+                name: ref.name,
+                mimeType: cached.mimeType || ref.mimeType || 'image/jpeg',
+                byteSize: cached.byteSize || ref.byteSize,
+                base64Data,
+              });
+              continue;
+            }
+            trimmedBinaryCount++;
+          }
+        } else if (ref.mediaCacheId) {
+          trimmedBinaryCount++;
+        }
+        // Lightweight text note when older image was omitted from binary window
+        hydratedList.push({
+          id: ref.id,
+          kind: 'text',
+          name: ref.name,
+          mimeType: 'text/plain',
+          byteSize: 0,
+          extractedText: `[Previously attached image "${ref.name}" omitted from binary history window]`,
+        });
+        continue;
+      }
+
+      if (ref.kind === 'pdf') {
+        if (
+          allowBinary &&
+          supportsNativePdf &&
+          ref.nativePdfCacheId &&
+          ref.byteSize <= MAX_NATIVE_PDF_BYTES
+        ) {
+          const cached = await getCachedAttachmentRecord(ref.nativePdfCacheId).catch(() => null);
+          if (cached?.blob) {
+            const estB64Bytes = Math.ceil((cached.blob.size * 4) / 3);
+            if (usedBytes + estB64Bytes <= budget) {
+              const base64Data = await blobToBase64(cached.blob);
+              usedBytes += base64Data.length;
+              hydratedList.push({
+                id: ref.id,
+                kind: 'pdf',
+                name: ref.name,
+                mimeType: 'application/pdf',
+                byteSize: cached.byteSize || ref.byteSize,
+                base64Data,
+                isNativePdf: true,
+              });
+              continue;
+            }
+            trimmedBinaryCount++;
+          }
+        }
+        if (ref.extractedText) {
+          hydratedList.push({
+            id: ref.id,
+            kind: 'pdf',
+            name: ref.name,
+            mimeType: 'text/plain',
+            byteSize: ref.byteSize,
+            extractedText: ref.extractedText,
+          });
+        }
+        continue;
+      }
+
+      // Text / code / markdown attachment
+      if (ref.extractedText) {
+        hydratedList.push({
+          id: ref.id,
+          kind: 'text',
+          name: ref.name,
+          mimeType: ref.mimeType || 'text/plain',
+          byteSize: ref.byteSize,
+          extractedText: ref.extractedText,
+        });
+      }
+    }
+
+    if (hydratedList.length > 0) {
+      msg.attachments = hydratedList;
+    }
+  }
+
+  return { messages: result, totalBinaryBytes: usedBytes, trimmedBinaryCount };
+}
+
+function buildTextWithAttachedFiles(msg: AiChatMessage): string {
+  const base = (msg.content ?? '').trim();
+  const textAttachments = (msg.attachments ?? []).filter(
+    (a) => !a.base64Data && a.extractedText && a.extractedText.trim().length > 0,
+  );
+  if (textAttachments.length === 0) return base;
+  const blocks = textAttachments.map((att) => {
+    const safeName = sanitizeUntrustedContextBlock(att.name).replace(/"/g, "'");
+    const safeBody = sanitizeUntrustedContextBlock(att.extractedText ?? '');
+    return `<attached_file name="${safeName}" untrusted="true">\n${safeBody}\n</attached_file>`;
+  });
+  return base ? `${blocks.join('\n\n')}\n\n${base}` : blocks.join('\n\n');
 }
 
 function collectProfileSecrets(
@@ -263,13 +477,38 @@ export function sanitizeMessageHistory(messages: AiChatMessage[]): AiChatMessage
   for (const msg of messages) {
     if (!msg || (msg.role !== 'user' && msg.role !== 'assistant')) continue;
     const content = typeof msg.content === 'string' ? msg.content.trim() : '';
-    if (!content) continue;
+    const hasAttachments = Boolean(
+      (msg.attachments && msg.attachments.length > 0) ||
+        (msg.attachmentRefs && msg.attachmentRefs.length > 0),
+    );
+    if (!content && !hasAttachments) continue;
     if (cleaned.length === 0 && msg.role === 'assistant') continue;
     const prev = cleaned[cleaned.length - 1];
     if (prev && prev.role === msg.role) {
-      prev.content = `${prev.content}\n\n${content}`;
+      prev.content = [prev.content, content].filter(Boolean).join('\n\n');
+      if (msg.attachments && msg.attachments.length > 0) {
+        prev.attachments = [...(prev.attachments ?? []), ...msg.attachments];
+      }
+      if (msg.attachmentRefs && msg.attachmentRefs.length > 0) {
+        prev.attachmentRefs = [...(prev.attachmentRefs ?? []), ...msg.attachmentRefs];
+      }
+      if (msg.includeBinaryAttachments) {
+        prev.includeBinaryAttachments = true;
+      }
     } else {
-      cleaned.push({ role: msg.role, content });
+      cleaned.push({
+        role: msg.role,
+        content,
+        ...(msg.attachments && msg.attachments.length > 0
+          ? { attachments: [...msg.attachments] }
+          : {}),
+        ...(msg.attachmentRefs && msg.attachmentRefs.length > 0
+          ? { attachmentRefs: [...msg.attachmentRefs] }
+          : {}),
+        ...(msg.includeBinaryAttachments !== undefined
+          ? { includeBinaryAttachments: msg.includeBinaryAttachments }
+          : {}),
+      });
     }
   }
   return cleaned;
@@ -412,14 +651,33 @@ export function buildProviderRequest(
       }
     }
 
+    const enableNativeSearch = Boolean(options?.enableNativeSearch && !options?.stripNativeSearch);
     const body: Record<string, unknown> = {
       systemInstruction: {
         parts: [{ text: systemPrompt }],
       },
-      contents: effectiveMessages.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      })),
+      contents: effectiveMessages.map((m) => {
+        const parts: Array<Record<string, unknown>> = [];
+        for (const att of m.attachments ?? []) {
+          if (att.base64Data && (att.kind === 'image' || att.isNativePdf)) {
+            parts.push({
+              inlineData: {
+                mimeType: att.mimeType || (att.isNativePdf ? 'application/pdf' : 'image/jpeg'),
+                data: att.base64Data,
+              },
+            });
+          }
+        }
+        const combinedText = buildTextWithAttachedFiles(m);
+        if (combinedText || parts.length === 0) {
+          parts.push({ text: combinedText || ' ' });
+        }
+        return {
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts,
+        };
+      }),
+      ...(enableNativeSearch ? { tools: [{ google_search: {} }] } : {}),
       ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
     };
     return { url, headers, body: mergeExtraBody(body, extraBody) };
@@ -447,14 +705,49 @@ export function buildProviderRequest(
             },
           ]
         : systemPrompt;
+    const enableNativeSearch = Boolean(options?.enableNativeSearch && !options?.stripNativeSearch);
     const body: Record<string, unknown> = {
       model: modelId,
       max_tokens: effectiveMaxTokens,
       system: systemField,
-      messages: effectiveMessages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
+      messages: effectiveMessages.map((m) => {
+        const binaryAtts = (m.attachments ?? []).filter(
+          (a) => a.base64Data && (a.kind === 'image' || a.isNativePdf),
+        );
+        const combinedText = buildTextWithAttachedFiles(m);
+        if (binaryAtts.length === 0) {
+          return { role: m.role, content: combinedText };
+        }
+        const blocks: Array<Record<string, unknown>> = [];
+        for (const att of binaryAtts) {
+          if (att.isNativePdf) {
+            blocks.push({
+              type: 'document',
+              source: {
+                type: 'base64',
+                media_type: 'application/pdf',
+                data: att.base64Data,
+              },
+            });
+          } else {
+            blocks.push({
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: att.mimeType || 'image/jpeg',
+                data: att.base64Data,
+              },
+            });
+          }
+        }
+        if (combinedText) {
+          blocks.push({ type: 'text', text: combinedText });
+        }
+        return { role: m.role, content: blocks };
+      }),
+      ...(enableNativeSearch
+        ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }] }
+        : {}),
       stream: streamEnabled,
     };
 
@@ -494,13 +787,40 @@ export function buildProviderRequest(
     const suppressSampling =
       isReasoningModel && (reasoningActive || OPENAI_STRICT_NO_TEMP_REGEX.test(modelId));
 
+    const enableNativeSearch = Boolean(options?.enableNativeSearch && !options?.stripNativeSearch);
     const body: Record<string, unknown> = {
       model: modelId,
       ...(systemPrompt ? { instructions: systemPrompt } : {}),
-      input: effectiveMessages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
+      input: effectiveMessages.map((m) => {
+        const binaryAtts = (m.attachments ?? []).filter(
+          (a) => a.base64Data && (a.kind === 'image' || a.isNativePdf),
+        );
+        const combinedText = buildTextWithAttachedFiles(m);
+        if (binaryAtts.length === 0) {
+          return { role: m.role, content: combinedText };
+        }
+        const parts: Array<Record<string, unknown>> = [];
+        if (combinedText) {
+          parts.push({ type: 'input_text', text: combinedText });
+        }
+        for (const att of binaryAtts) {
+          if (att.isNativePdf) {
+            parts.push({
+              type: 'input_file',
+              filename: att.name,
+              file_data: `data:application/pdf;base64,${att.base64Data}`,
+            });
+          } else {
+            // OpenAI Responses API requires flat string `image_url` on `input_image`
+            parts.push({
+              type: 'input_image',
+              image_url: `data:${att.mimeType || 'image/jpeg'};base64,${att.base64Data}`,
+            });
+          }
+        }
+        return { role: m.role, content: parts };
+      }),
+      ...(enableNativeSearch ? { tools: [{ type: 'web_search_preview' }] } : {}),
       stream: streamEnabled,
     };
 
@@ -544,7 +864,28 @@ export function buildProviderRequest(
     model: modelId,
     messages: [
       { role: 'system', content: systemPrompt },
-      ...effectiveMessages.map((m) => ({ role: m.role, content: m.content })),
+      ...effectiveMessages.map((m) => {
+        const imageAtts = (m.attachments ?? []).filter(
+          (a) => a.base64Data && a.kind === 'image',
+        );
+        const combinedText = buildTextWithAttachedFiles(m);
+        if (imageAtts.length === 0) {
+          return { role: m.role, content: combinedText };
+        }
+        const parts: Array<Record<string, unknown>> = [];
+        if (combinedText) {
+          parts.push({ type: 'text', text: combinedText });
+        }
+        for (const att of imageAtts) {
+          parts.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${att.mimeType || 'image/jpeg'};base64,${att.base64Data}`,
+            },
+          });
+        }
+        return { role: m.role, content: parts };
+      }),
     ],
     stream: streamEnabled,
     ...(streamEnabled && !options?.omitStreamOptions
@@ -648,6 +989,8 @@ const TIMEOUT_OR_NET_REGEX =
 const STREAM_OPTIONS_400_REGEX = /stream_options|include_usage/i;
 const THINKING_PARAM_400_REGEX =
   /reasoning_effort|thinking_budget|enable_thinking|thinking/i;
+const NATIVE_SEARCH_400_REGEX =
+  /google_search|web_search|grounding|tools?\s+(?:not\s+supported|is\s+not\s+supported|unsupported|invalid)/i;
 
 export function classifyAiError(
   err: unknown,
@@ -1013,12 +1356,55 @@ export interface ExtractedPayloadChunk {
   text: string;
   reasoning: string;
   streamError?: string;
+  webCitations?: AiWebCitationRef[];
   usage?: {
     promptTokens?: number;
     completionTokens?: number;
     cachedInputTokens?: number;
     cacheWriteTokens?: number;
   };
+}
+
+function normalizeNativeCitationEntry(
+  rawUrl: unknown,
+  rawTitle: unknown,
+  rawSnippet: unknown,
+  provider: AiWebCitationProvider,
+): AiWebCitationRef | null {
+  const safeUrl = sanitizePublicHttpUrl(rawUrl);
+  if (!safeUrl) return null;
+  let domain = '';
+  try {
+    domain = new URL(safeUrl).hostname.replace(/^www\./i, '').slice(0, 80);
+  } catch {
+    domain = '';
+  }
+  const title =
+    typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim().slice(0, 160) : domain || safeUrl;
+  const snippet =
+    typeof rawSnippet === 'string' ? rawSnippet.replace(/\s+/g, ' ').trim().slice(0, 320) : '';
+  return {
+    num: 1,
+    title,
+    url: safeUrl,
+    domain,
+    snippet,
+    provider,
+  };
+}
+
+function mergeWebCitations(
+  target: AiWebCitationRef[],
+  seenUrls: Set<string>,
+  incoming?: readonly AiWebCitationRef[],
+): void {
+  if (!incoming || incoming.length === 0) return;
+  for (const c of incoming) {
+    if (target.length >= 16) break;
+    if (seenUrls.has(c.url)) continue;
+    seenUrls.add(c.url);
+    target.push({ ...c, num: target.length + 1 });
+  }
 }
 
 function asNonNegTokenNumber(raw: unknown): number | undefined {
@@ -1038,16 +1424,32 @@ export function extractFromJsonPayload(
     let text = '';
     let reasoning = '';
     let usage: ExtractedPayloadChunk['usage'];
+    const webCitations: AiWebCitationRef[] = [];
+    const seenUrls = new Set<string>();
     for (const item of payload) {
       const part = extractFromJsonPayload(provider, item);
       text += part.text;
       reasoning += part.reasoning;
+      mergeWebCitations(webCitations, seenUrls, part.webCitations);
       if (part.usage) {
         usage = { ...usage, ...part.usage };
       }
-      if (part.streamError) return { text, reasoning, streamError: part.streamError, usage };
+      if (part.streamError) {
+        return {
+          text,
+          reasoning,
+          streamError: part.streamError,
+          usage,
+          ...(webCitations.length > 0 ? { webCitations } : {}),
+        };
+      }
     }
-    return { text, reasoning, ...(usage ? { usage } : {}) };
+    return {
+      text,
+      reasoning,
+      ...(usage ? { usage } : {}),
+      ...(webCitations.length > 0 ? { webCitations } : {}),
+    };
   }
 
   const obj = payload as Record<string, unknown>;
@@ -1081,9 +1483,20 @@ export function extractFromJsonPayload(
         reasoning: typeof obj.delta === 'string' ? obj.delta : '',
       };
     }
+    if (obj.type === 'response.output_text.annotation.added') {
+      const ann = obj.annotation as
+        | { type?: string; url?: string; title?: string }
+        | undefined;
+      if (ann?.type === 'url_citation') {
+        const cit = normalizeNativeCitationEntry(ann.url, ann.title, '', 'native_openai');
+        if (cit) return { text: '', reasoning: '', webCitations: [cit] };
+      }
+      return { text: '', reasoning: '' };
+    }
     if (obj.type === 'response.completed') {
       const resp = obj.response as
         | {
+            output?: Array<Record<string, unknown>>;
             usage?: {
               input_tokens?: number;
               output_tokens?: number;
@@ -1091,6 +1504,22 @@ export function extractFromJsonPayload(
             };
           }
         | undefined;
+      const webCitations: AiWebCitationRef[] = [];
+      const seenUrls = new Set<string>();
+      for (const item of resp?.output ?? []) {
+        if (item?.type === 'message' && Array.isArray(item.content)) {
+          for (const part of item.content as Array<{
+            annotations?: Array<{ type?: string; url?: string; title?: string }>;
+          }>) {
+            for (const ann of part.annotations ?? []) {
+              if (ann?.type === 'url_citation') {
+                const cit = normalizeNativeCitationEntry(ann.url, ann.title, '', 'native_openai');
+                if (cit) mergeWebCitations(webCitations, seenUrls, [cit]);
+              }
+            }
+          }
+        }
+      }
       const u = resp?.usage;
       const inputTokens = asNonNegTokenNumber(u?.input_tokens);
       const outputTokens = asNonNegTokenNumber(u?.output_tokens);
@@ -1103,23 +1532,40 @@ export function extractFromJsonPayload(
               ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
             }
           : undefined;
-      return { text: '', reasoning: '', ...(usage ? { usage } : {}) };
+      return {
+        text: '',
+        reasoning: '',
+        ...(usage ? { usage } : {}),
+        ...(webCitations.length > 0 ? { webCitations } : {}),
+      };
     }
 
     // Non-streaming Responses API JSON payload
     let text = typeof obj.output_text === 'string' ? obj.output_text : '';
     let reasoning = '';
+    const webCitations: AiWebCitationRef[] = [];
+    const seenUrls = new Set<string>();
     if (Array.isArray(obj.output)) {
       let collectedText = '';
       for (const item of obj.output as Array<Record<string, unknown>>) {
         if (!item || typeof item !== 'object') continue;
         if (item.type === 'message' && Array.isArray(item.content)) {
-          for (const part of item.content as Array<{ type?: string; text?: string }>) {
+          for (const part of item.content as Array<{
+            type?: string;
+            text?: string;
+            annotations?: Array<{ type?: string; url?: string; title?: string }>;
+          }>) {
             if (
               (part.type === 'output_text' || part.type === 'text') &&
               typeof part.text === 'string'
             ) {
               collectedText += part.text;
+            }
+            for (const ann of part.annotations ?? []) {
+              if (ann?.type === 'url_citation') {
+                const cit = normalizeNativeCitationEntry(ann.url, ann.title, '', 'native_openai');
+                if (cit) mergeWebCitations(webCitations, seenUrls, [cit]);
+              }
             }
           }
         } else if (item.type === 'reasoning') {
@@ -1159,20 +1605,44 @@ export function extractFromJsonPayload(
             ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
           }
         : undefined;
-    return { text, reasoning, ...(usage ? { usage } : {}) };
+    return {
+      text,
+      reasoning,
+      ...(usage ? { usage } : {}),
+      ...(webCitations.length > 0 ? { webCitations } : {}),
+    };
   }
 
   if (provider === 'gemini') {
     const candidates = obj.candidates as
-      | Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>
+      | Array<{
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          groundingMetadata?: {
+            groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+          };
+        }>
       | undefined;
-    const parts = candidates?.[0]?.content?.parts ?? [];
+    const firstCand = candidates?.[0];
+    const parts = firstCand?.content?.parts ?? [];
     let text = '';
     let reasoning = '';
     for (const part of parts) {
       if (typeof part.text !== 'string') continue;
       if (part.thought) reasoning += part.text;
       else text += part.text;
+    }
+    const webCitations: AiWebCitationRef[] = [];
+    const seenUrls = new Set<string>();
+    for (const gChunk of firstCand?.groundingMetadata?.groundingChunks ?? []) {
+      if (gChunk?.web?.uri) {
+        const cit = normalizeNativeCitationEntry(
+          gChunk.web.uri,
+          gChunk.web.title,
+          '',
+          'native_gemini',
+        );
+        if (cit) mergeWebCitations(webCitations, seenUrls, [cit]);
+      }
     }
     const meta = obj.usageMetadata as
       | {
@@ -1194,7 +1664,12 @@ export function extractFromJsonPayload(
             ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
           }
         : undefined;
-    return { text, reasoning, ...(usage ? { usage } : {}) };
+    return {
+      text,
+      reasoning,
+      ...(usage ? { usage } : {}),
+      ...(webCitations.length > 0 ? { webCitations } : {}),
+    };
   }
 
   if (provider === 'anthropic') {
@@ -1262,12 +1737,52 @@ export function extractFromJsonPayload(
     }
     // Streaming delta event
     if (obj.type === 'content_block_delta' && obj.delta && typeof obj.delta === 'object') {
-      const delta = obj.delta as { type?: string; text?: string; thinking?: string };
+      const delta = obj.delta as {
+        type?: string;
+        text?: string;
+        thinking?: string;
+        citation?: { type?: string; url?: string; title?: string; cited_text?: string };
+      };
       if (delta.type === 'text_delta' && typeof delta.text === 'string') {
         return { text: delta.text, reasoning: '' };
       }
       if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
         return { text: '', reasoning: delta.thinking };
+      }
+      if (
+        delta.type === 'citations_delta' &&
+        delta.citation?.type === 'web_search_result_location'
+      ) {
+        const cit = normalizeNativeCitationEntry(
+          delta.citation.url,
+          delta.citation.title,
+          delta.citation.cited_text,
+          'native_anthropic',
+        );
+        if (cit) return { text: '', reasoning: '', webCitations: [cit] };
+      }
+      return { text: '', reasoning: '' };
+    }
+    if (obj.type === 'content_block_start' && obj.content_block && typeof obj.content_block === 'object') {
+      const blk = obj.content_block as {
+        type?: string;
+        content?: Array<{ type?: string; url?: string; title?: string }>;
+      };
+      if (blk.type === 'web_search_tool_result' && Array.isArray(blk.content)) {
+        const webCitations: AiWebCitationRef[] = [];
+        const seenUrls = new Set<string>();
+        for (const item of blk.content) {
+          if (item?.type === 'web_search_result' && item.url) {
+            const cit = normalizeNativeCitationEntry(
+              item.url,
+              item.title,
+              '',
+              'native_anthropic',
+            );
+            if (cit) mergeWebCitations(webCitations, seenUrls, [cit]);
+          }
+        }
+        if (webCitations.length > 0) return { text: '', reasoning: '', webCitations };
       }
       return { text: '', reasoning: '' };
     }
@@ -1275,9 +1790,41 @@ export function extractFromJsonPayload(
     if (Array.isArray(obj.content)) {
       let text = '';
       let reasoning = '';
-      for (const blk of obj.content as Array<{ type?: string; text?: string; thinking?: string }>) {
+      const webCitations: AiWebCitationRef[] = [];
+      const seenUrls = new Set<string>();
+      for (const blk of obj.content as Array<{
+        type?: string;
+        text?: string;
+        thinking?: string;
+        citations?: Array<{ type?: string; url?: string; title?: string; cited_text?: string }>;
+        content?: Array<{ type?: string; url?: string; title?: string }>;
+      }>) {
         if (blk.type === 'text' && typeof blk.text === 'string') text += blk.text;
         if (blk.type === 'thinking' && typeof blk.thinking === 'string') reasoning += blk.thinking;
+        for (const c of blk.citations ?? []) {
+          if (c?.type === 'web_search_result_location' && c.url) {
+            const cit = normalizeNativeCitationEntry(
+              c.url,
+              c.title,
+              c.cited_text,
+              'native_anthropic',
+            );
+            if (cit) mergeWebCitations(webCitations, seenUrls, [cit]);
+          }
+        }
+        if (blk.type === 'web_search_tool_result' && Array.isArray(blk.content)) {
+          for (const item of blk.content) {
+            if (item?.type === 'web_search_result' && item.url) {
+              const cit = normalizeNativeCitationEntry(
+                item.url,
+                item.title,
+                '',
+                'native_anthropic',
+              );
+              if (cit) mergeWebCitations(webCitations, seenUrls, [cit]);
+            }
+          }
+        }
       }
       const u = obj.usage as
         | {
@@ -1288,7 +1835,12 @@ export function extractFromJsonPayload(
           }
         | undefined;
       const usage = parseAnthropicUsage(u);
-      return { text, reasoning, ...(usage ? { usage } : {}) };
+      return {
+        text,
+        reasoning,
+        ...(usage ? { usage } : {}),
+        ...(webCitations.length > 0 ? { webCitations } : {}),
+      };
     }
     return { text: '', reasoning: '' };
   }
@@ -1454,6 +2006,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     fallbackProfile,
     onTransportEvent,
     apiKeyOverride,
+    enableNativeSearch,
+    extraSecrets,
     retryDelayMs,
   } = options;
 
@@ -1477,6 +2031,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     keyLabel?: string;
     stripThinking: boolean;
     omitStreamOptions: boolean;
+    stripNativeSearch: boolean;
     timeoutMs: number;
     usedFallback: boolean;
   }): Promise<StreamAiChatResult> => {
@@ -1486,15 +2041,19 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       keyLabel,
       stripThinking,
       omitStreamOptions,
+      stripNativeSearch,
       timeoutMs,
       usedFallback,
     } = params;
     const customHeadersCheck = parseCustomHeadersJson(targetProfile.customHeadersJson ?? '');
-    const secrets = collectProfileSecrets(
-      targetProfile,
-      apiKey,
-      customHeadersCheck.ok ? customHeadersCheck.value : null,
-    );
+    const secrets = [
+      ...collectProfileSecrets(
+        targetProfile,
+        apiKey,
+        customHeadersCheck.ok ? customHeadersCheck.value : null,
+      ),
+      ...(extraSecrets ?? []),
+    ];
 
     const previewEndpoint = resolveProviderEndpointUrl({
       provider: targetProfile.provider,
@@ -1512,19 +2071,34 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       apiKeyOverride: apiKey,
       stripThinking,
       omitStreamOptions: effectiveOmitStreamOptions,
+      enableNativeSearch: Boolean(enableNativeSearch),
+      stripNativeSearch,
     });
+
+    const serializedBody = JSON.stringify(built.body);
+    const useStreamingProxyEnvelope =
+      proxyActive && serializedBody.length > PROXY_STREAMING_THRESHOLD_BYTES;
 
     const fetchUrl = proxyActive ? validatedProxyUrl : built.url;
     const fetchHeaders: Record<string, string> = proxyActive
-      ? { 'Content-Type': 'application/json' }
+      ? useStreamingProxyEnvelope
+        ? {
+            'Content-Type': 'application/json',
+            'X-SK-Proxy-Target': built.url,
+            'X-SK-Proxy-Method': 'POST',
+            'X-SK-Proxy-Headers': serializeAsciiSafeJsonHeader(built.headers),
+          }
+        : { 'Content-Type': 'application/json' }
       : built.headers;
     const fetchBody = proxyActive
-      ? JSON.stringify({
-          url: built.url,
-          headers: built.headers,
-          body: built.body,
-        })
-      : JSON.stringify(built.body);
+      ? useStreamingProxyEnvelope
+        ? serializedBody
+        : JSON.stringify({
+            url: built.url,
+            headers: built.headers,
+            body: serializedBody,
+          })
+      : serializedBody;
 
     const controller = new AbortController();
     let timedOut = false;
@@ -1598,6 +2172,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
 
     let fullText = '';
     let fullReasoning = '';
+    const collectedWebCitations: AiWebCitationRef[] = [];
+    const seenWebCitationUrls = new Set<string>();
     let firstTokenAt: number | null = null;
     let thinkingStartAt: number | null = null;
     let thinkingEndAt: number | null = null;
@@ -1632,6 +2208,9 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     };
 
     const emitChunk = (chunk: ExtractedPayloadChunk) => {
+      if (chunk.webCitations && chunk.webCitations.length > 0) {
+        mergeWebCitations(collectedWebCitations, seenWebCitationUrls, chunk.webCitations);
+      }
       if (chunk.usage) {
         if (chunk.usage.promptTokens !== undefined) promptTokens = chunk.usage.promptTokens;
         if (chunk.usage.completionTokens !== undefined) {
@@ -1738,7 +2317,12 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           if (tail.reasoning) emitReasoning(tail.reasoning);
           if (tail.text) emitContent(tail.text);
         }
-        return { content: fullText, reasoning: fullReasoning, telemetry: buildTelemetry() };
+        return {
+          content: fullText,
+          reasoning: fullReasoning,
+          telemetry: buildTelemetry(),
+          ...(collectedWebCitations.length > 0 ? { webCitations: collectedWebCitations } : {}),
+        };
       }
 
       const reader = response.body.getReader();
@@ -1867,7 +2451,12 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         if (flushed.text) emitContent(flushed.text);
       }
 
-      return { content: fullText, reasoning: fullReasoning, telemetry: buildTelemetry() };
+      return {
+        content: fullText,
+        reasoning: fullReasoning,
+        telemetry: buildTelemetry(),
+        ...(collectedWebCitations.length > 0 ? { webCitations: collectedWebCitations } : {}),
+      };
     } catch (err) {
       if (userAborted) {
         if (!sawNativeReasoning) {
@@ -1875,7 +2464,12 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           if (flushed.reasoning) emitReasoning(flushed.reasoning);
           if (flushed.text) emitContent(flushed.text);
         }
-        return { content: fullText, reasoning: fullReasoning, telemetry: buildTelemetry() };
+        return {
+          content: fullText,
+          reasoning: fullReasoning,
+          telemetry: buildTelemetry(),
+          ...(collectedWebCitations.length > 0 ? { webCitations: collectedWebCitations } : {}),
+        };
       }
       if (err instanceof AiClientError) throw err;
       throw new AiClientError(
@@ -1916,6 +2510,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     let stripThinking = false;
     let didStreamOptionsRepair = false;
     let omitStreamOptions = false;
+    let didNativeSearchRepair = false;
+    let stripNativeSearch = false;
     let retryAttempt = 0;
 
     while (true) {
@@ -1926,6 +2522,7 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           keyLabel: currentKeyEntry?.label,
           stripThinking,
           omitStreamOptions,
+          stripNativeSearch,
           timeoutMs: effectiveTimeoutMs,
           usedFallback,
         });
@@ -1985,6 +2582,27 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
             attempt: 1,
             maxAttempts: 1,
             message: '上游接口不支持思考参数，已自动移除思考参数并重试一次',
+            targetModel: targetProfile.model,
+            targetProfileName: targetProfile.name,
+          });
+          continue;
+        }
+
+        // Layer 1c: HTTP 400/422 one-shot auto-repair when provider-native web search tool is rejected
+        if (
+          enableNativeSearch &&
+          !didNativeSearchRepair &&
+          (status === 400 || status === 422) &&
+          NATIVE_SEARCH_400_REGEX.test(detailText)
+        ) {
+          didNativeSearchRepair = true;
+          stripNativeSearch = true;
+          retryAttempts++;
+          onTransportEvent?.({
+            kind: 'param_repair',
+            attempt: 1,
+            maxAttempts: 1,
+            message: '上游模型不支持原生联网搜索工具，已自动降级为常规对话并重试一次',
             targetModel: targetProfile.model,
             targetProfileName: targetProfile.name,
           });

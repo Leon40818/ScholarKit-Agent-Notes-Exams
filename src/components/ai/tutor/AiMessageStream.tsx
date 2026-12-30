@@ -32,6 +32,7 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
     setSettingsOpen,
     setActivePromptModeId,
     sendQuestion,
+    streamingView,
     isStreaming,
     isCompacting,
     activeHistoryWindow,
@@ -226,6 +227,10 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
               key={turn.id}
               turn={turn}
               idx={idx}
+              activeThreadId={workspace.activeThreadId ?? undefined}
+              streamingPhase={turn.streaming ? streamingView?.phase : undefined}
+              streamingSearchQuery={turn.streaming ? streamingView?.searchQuery : undefined}
+              streamingSearchProvider={turn.streaming ? streamingView?.searchProvider : undefined}
               isStreaming={isStreaming}
               isCompacting={isCompacting}
               profileReady={profileReady}

@@ -17,9 +17,17 @@ import type {
   AiMemoryRecord,
   AiMessageRecord,
   AiMessageTelemetry,
+  AiSearchTurnMeta,
   AiSourceCitationRef,
   AiThreadRecord,
+  AiWebCitationRef,
+  AiWebMediaItem,
 } from '@/engine/db';
+import {
+  stripTaskProtocols,
+  type IncrementalProtocolIsolator,
+} from '@/engine/ai-task-protocol';
+import type { VisualIntentDecision } from '@/engine/ai-capabilities';
 import type { AiRagResult, CitedConcept } from '@/engine/ai-rag';
 import {
   splitHighlightSegments,
@@ -212,13 +220,21 @@ export interface ActiveStreamSession {
   assistantMessageId: string;
   controller: AbortController;
   apiKeysToRedact: string[];
+  phase: 'searching' | 'streaming';
   content: string;
   reasoning: string;
+  isolator: IncrementalProtocolIsolator;
+  visualDecision: VisualIntentDecision;
+  threadDisableImageGen: boolean;
+  streamSlotSigCounts: Map<string, number>;
   modelName: string;
   providerLabel: string;
   telemetry?: AiMessageTelemetry;
   citedConcepts: CitedConcept[];
   sourceCitations: AiSourceCitationRef[];
+  webCitations: AiWebCitationRef[];
+  webMediaCatalog: AiWebMediaItem[];
+  searchMeta?: AiSearchTurnMeta;
   injectedMemoryIds: string[];
   promptModeId: string;
   diagnosticsSummary: string;
@@ -229,6 +245,9 @@ export interface ActiveStreamSession {
 
 export interface StreamingViewState {
   threadId: string;
+  phase?: 'searching' | 'streaming';
+  searchQuery?: string;
+  searchProvider?: string;
   message: AiMessageRecord;
 }
 
@@ -499,7 +518,7 @@ export function extractTakeawayForMemory(
   prevUserContent?: string,
   fallbackConceptTitle?: string,
 ): { title: string; content: string } {
-  const plainLines = assistantContent
+  const plainLines = stripTaskProtocols(assistantContent, 'preview')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/^#+\s*/gm, '')
     .replace(/\*\*(.*?)\*\*/g, '$1')
@@ -531,7 +550,7 @@ export function defaultMemoryKindForPromptMode(promptModeId?: string): AiMemoryK
 }
 
 export function formatReplyForConceptNote(content: string): string {
-  const trimmed = content.trim();
+  const trimmed = stripTaskProtocols(content, 'copy').trim();
   if (trimmed.length <= 1200) return trimmed;
   return `${trimmed.slice(0, 1180).trimEnd()}\n…（完整内容见 AI 历史对话）`;
 }

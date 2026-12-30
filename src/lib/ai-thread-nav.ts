@@ -1,4 +1,5 @@
 import type { AiMessageRecord, AiQuotedExcerpt } from '@/engine/db';
+import { stripTaskProtocols } from '@/engine/ai-task-protocol';
 
 export const MAX_PENDING_QUOTES = 6;
 const MAX_PENDING_QUOTE_CHARS = 1800;
@@ -83,7 +84,7 @@ function tokenizeQuery(query: string): string[] {
  */
 export function stripMarkdownForPreview(text: string, maxLen = 84): string {
   if (!text) return '';
-  let cleaned = text
+  let cleaned = stripTaskProtocols(text, 'preview')
     // Replace fenced code blocks with compact inline text
     .replace(/```[^\n]*\n?([\s\S]*?)```/g, (_m, inner: string) => {
       const compact = inner.replace(/\s+/g, ' ').trim();

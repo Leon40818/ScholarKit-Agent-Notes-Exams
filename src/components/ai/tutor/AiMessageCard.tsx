@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -14,11 +14,16 @@ import {
   ChevronUp,
   Copy,
   Edit3,
+  FileText,
   GitBranch,
+  Globe,
+  Image as ImageIcon,
   Info,
   KeyRound,
   Layers,
+  Loader2,
   Minimize2,
+  Paperclip,
   Quote,
   RefreshCw,
   RotateCcw,
@@ -60,6 +65,10 @@ import { cn } from '@/lib/utils';
 export interface AiMessageCardProps {
   turn: AiMessageRecord & { streaming?: boolean };
   idx: number;
+  activeThreadId?: string;
+  streamingPhase?: 'searching' | 'streaming';
+  streamingSearchQuery?: string;
+  streamingSearchProvider?: string;
   isStreaming: boolean;
   isCompacting: 'llm' | 'local' | null;
   profileReady: boolean;
@@ -107,6 +116,10 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
   const {
     turn,
     idx,
+    activeThreadId,
+    streamingPhase,
+    streamingSearchQuery,
+    streamingSearchProvider,
     isStreaming,
     isCompacting,
     profileReady,
@@ -149,6 +162,11 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
     t,
     actionsRef,
   } = props;
+
+  const [editingSearchQuery, setEditingSearchQuery] = useState(false);
+  const [searchQueryDraft, setSearchQueryDraft] = useState(
+    () => turn.searchMeta?.query || streamingSearchQuery || '',
+  );
 
           // Clear Context Divider rendering
           if (turn.kind === 'context_divider') {
@@ -492,11 +510,40 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                           ))}
                         </div>
                       )}
-                      <p className="whitespace-pre-wrap break-words">
-                        {userMatch && inThreadSearchQuery.trim()
-                          ? renderHighlightedText(turn.content, inThreadSearchQuery)
-                          : turn.content}
-                      </p>
+                      {turn.attachments && turn.attachments.length > 0 && (
+                        <div
+                          data-testid="ai-user-attachments"
+                          className="mb-1.5 flex flex-wrap gap-1.5"
+                        >
+                          {turn.attachments.map((att) => (
+                            <span
+                              key={att.id}
+                              className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-foreground"
+                            >
+                              {att.kind === 'image' ? (
+                                <ImageIcon className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
+                              ) : att.kind === 'pdf' ? (
+                                <FileText className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                              ) : (
+                                <Paperclip className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                              )}
+                              <span className="max-w-[150px] truncate">{att.name}</span>
+                              {att.pageCount ? (
+                                <span className="text-[10px] text-muted-foreground">
+                                  ({att.pageCount}p)
+                                </span>
+                              ) : null}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {turn.content && (
+                        <p className="whitespace-pre-wrap break-words">
+                          {userMatch && inThreadSearchQuery.trim()
+                            ? renderHighlightedText(turn.content, inThreadSearchQuery)
+                            : turn.content}
+                        </p>
+                      )}
                     </div>
                     {!isStreaming && (
                       <div className="flex items-center gap-1 pr-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
@@ -869,6 +916,97 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                 </details>
               )}
 
+              {/* Web Search Status / Editable Re-Search Pill */}
+              {(streamingPhase === 'searching' || turn.searchMeta) && (
+                <div
+                  data-testid="ai-search-meta-pill"
+                  className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/80 bg-surface px-2.5 py-1.5 text-[11px]"
+                >
+                  {streamingPhase === 'searching' ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" strokeWidth={1.75} />
+                  ) : (
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                  )}
+                  <span className="font-medium text-foreground">
+                    {streamingPhase === 'searching'
+                      ? isEn
+                        ? 'Searching web'
+                        : '正在联网检索'
+                      : turn.searchMeta?.degraded
+                        ? isEn
+                          ? 'Search degraded'
+                          : '联网检索已降级'
+                        : isEn
+                          ? 'Web Search'
+                          : '已联网检索'}
+                  </span>
+                  {(streamingSearchProvider || turn.searchMeta?.provider) && (
+                    <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {streamingSearchProvider || turn.searchMeta?.provider}
+                    </span>
+                  )}
+                  {!editingSearchQuery ? (
+                    <>
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        “{streamingSearchQuery || turn.searchMeta?.query || ''}”
+                      </span>
+                      {(turn.webCitations?.length ?? 0) > 0 && (
+                        <span className="rounded bg-sem-ok-soft/50 px-1.5 py-0.5 font-mono text-[10px] text-sem-ok">
+                          {turn.webCitations!.length} {isEn ? 'sources' : '条来源'}
+                        </span>
+                      )}
+                      {!turn.streaming && !isStreaming && (
+                        <button
+                          type="button"
+                          data-testid="ai-search-edit-query-btn"
+                          onClick={() => {
+                            setSearchQueryDraft(turn.searchMeta?.query || '');
+                            setEditingSearchQuery(true);
+                          }}
+                          className="inline-flex items-center gap-0.5 rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          <Search className="h-2.5 w-2.5" strokeWidth={1.75} />
+                          <span>{isEn ? 'Refine' : '改词重搜'}</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <form
+                      className="flex min-w-0 flex-1 items-center gap-1"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const q = searchQueryDraft.trim();
+                        if (!q) return;
+                        setEditingSearchQuery(false);
+                        void actionsRef.current.handleRerunSearchTurn(idx, q);
+                      }}
+                    >
+                      <input
+                        type="text"
+                        data-testid="ai-search-edit-query-input"
+                        value={searchQueryDraft}
+                        onChange={(e) => setSearchQueryDraft(e.target.value)}
+                        className="h-6 min-w-0 flex-1 rounded border border-border bg-surface-subtle px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        data-testid="ai-search-rerun-submit-btn"
+                        className="h-6 rounded bg-primary px-2 text-[10.5px] font-medium text-primary-foreground cursor-pointer"
+                      >
+                        {isEn ? 'Search' : '重搜'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingSearchQuery(false)}
+                        className="h-6 rounded border border-border px-1.5 text-[10.5px] text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.75} />
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+
               {/* Streamed Answer Markdown + KaTeX (Dedicated AI Typography Domain) */}
               {turn.content ? (
                 <div data-ai-answer-bubble={turn.id} className="sk-ai-prose select-text">
@@ -876,7 +1014,11 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                     content={turn.content}
                     className="sk-ai-prose text-[length:var(--sk-ai-font-size,14px)]"
                     sourceCitations={turn.sourceCitations}
+                    webCitations={turn.webCitations}
+                    webMediaCatalog={turn.webMediaCatalog}
                     streaming={turn.streaming}
+                    threadId={activeThreadId}
+                    messageId={turn.id}
                     onCitationClick={(cit) => actionsRef.current.jumpToCitationSource(cit)}
                     onAskAiFixDiagram={(code, err) =>
                       actionsRef.current.handleAskAiFixDiagram(code, err)
@@ -884,15 +1026,25 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                     onAskAiConvertPlantUml={(code) =>
                       actionsRef.current.handleAskAiConvertPlantUml(code)
                     }
+                    onAskImageToMermaid={(prompt) =>
+                      actionsRef.current.handleAskImageToMermaid(prompt)
+                    }
+                    onMuteThreadImageGen={() =>
+                      void actionsRef.current.handleMuteActiveThreadImageGen()
+                    }
                   />
                 </div>
               ) : turn.streaming ? (
                 <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
                   <Sparkles className="h-3.5 w-3.5 animate-pulse text-muted-foreground" strokeWidth={1.75} />
                   <span>
-                    {isEn
-                      ? 'Searching course notes and drafting answer...'
-                      : 'AI 助教正在检索课程笔记并组织回答…'}
+                    {streamingPhase === 'searching'
+                      ? isEn
+                        ? 'Retrieving web sources & rich media...'
+                        : '正在联网检索网页与多媒体资料…'
+                      : isEn
+                        ? 'Searching course notes and drafting answer...'
+                        : 'AI 助教正在检索课程笔记并组织回答…'}
                   </span>
                 </div>
               ) : null}

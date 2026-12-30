@@ -5,15 +5,12 @@ import {
   FileText,
   SlidersHorizontal,
   Sparkles,
-  Wand2,
 } from 'lucide-react';
 import {
   ALL_BUILT_IN_AGENTS,
   CORE_EXPERT_AGENT_IDS,
-  MOUNTABLE_AI_SKILLS,
   WORKFLOW_PROMPT_MODE_IDS,
   type AiPromptMode,
-  type AiSkillId,
   type AiStyleSliders,
 } from '@/engine/ai-prompts';
 import type { AiTutorController } from './useAiTutorController';
@@ -57,13 +54,10 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
     getModeDescription,
     handleSelectPromptMode,
     handleFillPresetTemplate,
-    setPromptManagerOpen,
+    openPromptManager,
     workspace,
     styleSliders,
     updateStyleSlider,
-    mountedSkillIds,
-    toggleMountedSkill,
-    clearMountedSkills,
   } = ctrl;
 
   const [open, setOpen] = useState(false);
@@ -121,15 +115,17 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
             : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
         )}
       >
-        <Sparkles className="hidden @[370px]:inline-block h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        <Sparkles
+          className="hidden @[370px]:inline-block h-3 w-3 shrink-0 text-muted-foreground"
+          strokeWidth={1.75}
+        />
         <span className="min-w-0 flex-1 truncate">{getModeLabel(activePromptMode)}</span>
-        {(mountedSkillIds.length > 0 || hasNonDefaultStyle) && (
+        {hasNonDefaultStyle && (
           <span
-            data-testid="ai-mounted-skills-count"
-            className="shrink-0 rounded bg-surface-subtle border border-border px-1 font-mono text-[9.5px] text-primary"
-          >
-            +{mountedSkillIds.length + (hasNonDefaultStyle ? 1 : 0)}
-          </span>
+            data-testid="ai-style-tuned-dot"
+            aria-hidden="true"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
+          />
         )}
         <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
       </button>
@@ -191,7 +187,7 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
             </div>
           </div>
 
-          {/* Workflow & Custom Presets Row */}
+          {/* Workflow & Custom Presets Row + Direct Link to 3-Tab Custom Workbench */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <span className="text-[10.5px] font-semibold text-muted-foreground">
@@ -202,12 +198,12 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
                 data-testid="ai-open-prompt-manager"
                 onClick={() => {
                   setOpen(false);
-                  setPromptManagerOpen(true);
+                  openPromptManager('agents');
                 }}
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
               >
                 <SlidersHorizontal className="h-2.5 w-2.5" strokeWidth={1.75} />
-                <span>{isEn ? 'Manage Presets' : '管理预设'}</span>
+                <span>{isEn ? 'Customize Workbench' : '角色 / 宏 / 划词管理'}</span>
               </button>
             </div>
             <div className="flex flex-wrap gap-1">
@@ -247,7 +243,10 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
                 const val = styleSliders[spec.key];
                 const stops = isEn ? spec.stopsEn : spec.stopsZh;
                 return (
-                  <div key={spec.key} className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <div
+                    key={spec.key}
+                    className="flex items-center justify-between gap-2 text-[10.5px]"
+                  >
                     <span className="shrink-0 text-muted-foreground">
                       {isEn ? spec.labelEn : spec.labelZh}
                     </span>
@@ -270,54 +269,6 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
                       ))}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Section 3: 6 Mountable Orthogonal Skills (also triggerable via /slash) */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-muted-foreground">
-                <Wand2 className="h-3 w-3" strokeWidth={1.75} />
-                <span>
-                  {isEn ? 'Mountable Skills (or type / in chat)' : '可叠加技能（也支持输入框 / 触发）'}
-                </span>
-              </span>
-              {mountedSkillIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearMountedSkills}
-                  className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  {isEn ? 'Clear' : '清空'}
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {MOUNTABLE_AI_SKILLS.map((skill) => {
-                const active = mountedSkillIds.includes(skill.id);
-                const title = isEn ? `${skill.slash} ${skill.labelEn}` : `${skill.slash} ${skill.labelZh}`;
-                const desc = isEn ? skill.descriptionEn : skill.descriptionZh;
-                return (
-                  <button
-                    key={skill.id}
-                    type="button"
-                    data-testid={`ai-skill-toggle-${skill.id}`}
-                    aria-pressed={active}
-                    onMouseEnter={() => setHoveredInfo({ title, desc })}
-                    onFocus={() => setHoveredInfo({ title, desc })}
-                    onClick={() => toggleMountedSkill(skill.id as AiSkillId)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer',
-                      active
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-border bg-surface text-foreground/85 hover:bg-surface-subtle',
-                    )}
-                  >
-                    <span className="font-mono text-[10px] opacity-85">{skill.slash}</span>
-                    <span>{isEn ? skill.shortEn : skill.shortZh}</span>
-                  </button>
                 );
               })}
             </div>

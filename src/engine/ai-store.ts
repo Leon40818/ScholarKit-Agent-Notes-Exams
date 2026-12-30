@@ -33,6 +33,13 @@ import {
 } from './local-file-mount';
 import { syncToBoundFile } from './sync';
 import { formatUserMessageForModel } from '@/lib/ai-thread-nav';
+import { stripTaskProtocols } from './ai-task-protocol';
+import {
+  CUSTOM_MACRO_KEY_PREFIX,
+  CUSTOM_MACRO_SETTING_KIND,
+  normalizeCustomMacro,
+  type AiCustomMacroRecord,
+} from './ai-macros';
 
 export const AI_MEMORY_CHANGE_EVENT = 'scholarkit:ai-memory-changed';
 export const AI_WORKSPACE_RELOAD_EVENT = 'scholarkit:ai-workspace-reload';
@@ -56,6 +63,8 @@ export interface HistoryWindowResult {
   compactionChars: number;
   historyTurnsKept: number;
   historyTurnsTotalSinceBoundary: number;
+  /** Estimated tokens contributed by active binary image attachments in history window (~1000 tok/img). */
+  estimatedAttachmentTokens: number;
 }
 
 const COMPACTION_REHYDRATION_ACK =
@@ -97,7 +106,7 @@ export function buildHistoryWindow(
       m.kind !== 'compaction_anchor' &&
       !m.error &&
       !m.errorInfo &&
-      m.content.trim().length > 0,
+      (m.content.trim().length > 0 || (m.attachments && m.attachments.length > 0)),
   );
 
   const historyTurnsTotalSinceBoundary = valid.filter((m) => m.role === 'user').length;
@@ -131,6 +140,7 @@ export function buildHistoryWindow(
       compactionChars,
       historyTurnsKept: 0,
       historyTurnsTotalSinceBoundary: 0,
+      estimatedAttachmentTokens: 0,
     };
   }
 
@@ -145,7 +155,7 @@ export function buildHistoryWindow(
     const formattedContent =
       msg.role === 'user'
         ? formatUserMessageForModel(msg.content.trim(), msg.quotedExcerpts)
-        : msg.content.trim();
+        : stripTaskProtocols(msg.content.trim(), 'history');
     const len = formattedContent.length;
     if (pickedReverse.length >= 2 && charSum + len > verbatimBudget) {
       break;
@@ -166,15 +176,44 @@ export function buildHistoryWindow(
   }
   const activeWindowRecords = windowRecords.slice(firstUserIdx);
 
+  // Sliding binary window: only the most recent 2 user turns with images/native PDFs keep binary payloads
+  const binaryEligibleIndices = new Set<number>();
+  let binaryTurnsFound = 0;
+  for (let i = activeWindowRecords.length - 1; i >= 0; i--) {
+    const rec = activeWindowRecords[i];
+    if (
+      rec.role === 'user' &&
+      rec.attachments?.some((a) => a.kind === 'image' || Boolean(a.nativePdfCacheId))
+    ) {
+      binaryEligibleIndices.add(i);
+      binaryTurnsFound++;
+      if (binaryTurnsFound >= 2) break;
+    }
+  }
+
+  let estimatedAttachmentTokens = 0;
   const rawChat: AiChatMessage[] = [
     ...compactionPrefix,
-    ...activeWindowRecords.map((m) => ({
-      role: m.role,
-      content:
-        m.role === 'user'
-          ? formatUserMessageForModel(m.content.trim(), m.quotedExcerpts)
-          : m.content.trim(),
-    })),
+    ...activeWindowRecords.map((m, idx) => {
+      const includeBinary = binaryEligibleIndices.has(idx);
+      if (includeBinary && m.attachments) {
+        const imgCount = m.attachments.filter((a) => a.kind === 'image').length;
+        estimatedAttachmentTokens += imgCount * 1000;
+      }
+      return {
+        role: m.role,
+        content:
+          m.role === 'user'
+            ? formatUserMessageForModel(m.content.trim(), m.quotedExcerpts)
+            : stripTaskProtocols(m.content.trim(), 'history'),
+        ...(m.attachments && m.attachments.length > 0
+          ? {
+              attachmentRefs: m.attachments,
+              includeBinaryAttachments: includeBinary,
+            }
+          : {}),
+      };
+    }),
   ];
   const historyMessages = sanitizeMessageHistory(rawChat);
 
@@ -198,6 +237,7 @@ export function buildHistoryWindow(
     compactionChars,
     historyTurnsKept,
     historyTurnsTotalSinceBoundary,
+    estimatedAttachmentTokens,
   };
 }
 
@@ -207,6 +247,7 @@ const SESSION_MEMORY_THREADS = new Map<string, AiThreadRecord[]>();
 const PRIVACY_THREADS_BY_COURSE = new Map<string, AiThreadRecord[]>();
 let privacyMemoriesCache: AiMemoryRecord[] = [];
 let privacyPromptPresetsCache: AiPromptMode[] = [];
+let privacyCustomMacrosCache: AiCustomMacroRecord[] = [];
 
 function loadSessionPersistFlag(): boolean {
   if (typeof window === 'undefined') return false;
@@ -301,6 +342,7 @@ export interface AiWorkspaceState {
   removePinnedConceptFromThread: (threadId: string, conceptId: string) => Promise<void>;
   renameThread: (threadId: string, title: string) => Promise<void>;
   togglePinThread: (threadId: string) => Promise<void>;
+  setThreadDisableImageGen: (threadId: string, disabled: boolean) => Promise<void>;
   deleteThread: (threadId: string) => Promise<AiThreadRecord | null>;
   restoreThread: (thread: AiThreadRecord) => Promise<void>;
   clearCourseThreads: () => Promise<void>;
@@ -377,17 +419,27 @@ export function useAiWorkspace(
     setMemories(courseMemories);
 
     const parsedPresets: AiPromptMode[] = [];
+    const parsedMacros: AiCustomMacroRecord[] = [];
     for (const setting of snapshot.userSettings ?? []) {
-      if (setting.kind !== AI_PROMPT_SETTING_KIND) continue;
       if (setting.scope !== 'global' && setting.scope !== targetCourseId) continue;
-      try {
-        const parsed = normalizeCustomPromptPreset(JSON.parse(setting.valueJson));
-        if (parsed) parsedPresets.push(parsed);
-      } catch {
-        // ignore malformed setting
+      if (setting.kind === AI_PROMPT_SETTING_KIND) {
+        try {
+          const parsed = normalizeCustomPromptPreset(JSON.parse(setting.valueJson));
+          if (parsed) parsedPresets.push(parsed);
+        } catch {
+          // ignore malformed setting
+        }
+      } else if (setting.kind === CUSTOM_MACRO_SETTING_KIND) {
+        try {
+          const parsed = normalizeCustomMacro(JSON.parse(setting.valueJson));
+          if (parsed) parsedMacros.push(parsed);
+        } catch {
+          // ignore malformed macro
+        }
       }
     }
     privacyPromptPresetsCache = parsedPresets;
+    privacyCustomMacrosCache = parsedMacros;
     promptPresetsRef.current = parsedPresets;
     setPromptPresets(parsedPresets);
   }, []);
@@ -432,11 +484,18 @@ export function useAiWorkspace(
         updatedAt: nowIso,
         valueJson: JSON.stringify(preset),
       }));
+      const macroSettings: UserSettingRecord[] = privacyCustomMacrosCache.map((macro) => ({
+        key: `${CUSTOM_MACRO_KEY_PREFIX}${macro.id}`,
+        scope: 'global',
+        kind: CUSTOM_MACRO_SETTING_KIND,
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(macro),
+      }));
 
       return {
         aiThreads: Array.from(mergedThreadsById.values()),
         aiMemories: Array.from(mergedMemoriesById.values()),
-        userSettings: presetSettings,
+        userSettings: [...presetSettings, ...macroSettings],
       };
     });
     return () => {
@@ -674,6 +733,7 @@ export function useAiWorkspace(
         ...(mergedPinned.length > 0 ? { pinnedConceptIds: mergedPinned } : {}),
         promptModeId: options?.promptModeId ?? source.promptModeId ?? DEFAULT_PROMPT_MODE_ID,
         pinned: Boolean(options?.pinned),
+        ...(source.disableImageGen ? { disableImageGen: true } : {}),
         messages: copiedMessages,
         messageCount: copiedMessages.length,
         createdAt: now,
@@ -821,6 +881,17 @@ export function useAiWorkspace(
       await updateThread(threadId, (prev) => ({
         ...prev,
         pinned: !prev.pinned,
+        updatedAt: Date.now(),
+      }));
+    },
+    [updateThread],
+  );
+
+  const setThreadDisableImageGen = useCallback(
+    async (threadId: string, disabled: boolean) => {
+      await updateThread(threadId, (prev) => ({
+        ...prev,
+        disableImageGen: disabled ? true : undefined,
         updatedAt: Date.now(),
       }));
     },
@@ -1105,6 +1176,7 @@ export function useAiWorkspace(
     removePinnedConceptFromThread,
     renameThread,
     togglePinThread,
+    setThreadDisableImageGen,
     deleteThread: deleteThreadAction,
     restoreThread: restoreThreadAction,
     clearCourseThreads,

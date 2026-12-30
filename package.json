@@ -3,36 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "license": "MIT",
-  "author": "Leon40818",
-  "description": "Scholarkit: Agent使用的基于网页实现的笔记与习题制作模板与技能 — Reusable React + Vite + Tailwind v4 course notes, active recall, FSRS & mock exam platform with bundled AI agent skills.",
-  "homepage": "https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams#readme",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams.git"
-  },
-  "bugs": {
-    "url": "https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/issues"
-  },
-  "keywords": [
-    "scholarkit",
-    "lecture-notes",
-    "course-notes",
-    "mock-exam",
-    "active-recall",
-    "spaced-repetition",
-    "fsrs",
-    "react",
-    "vite",
-    "katex",
-    "mermaid",
-    "ai-agent",
-    "agent-skills"
-  ],
+  "description": "Reusable personal React + Vite + Tailwind v4 + shadcn/ui course notes & mock exam component system with dual studio/portable single-file builds.",
   "scripts": {
     "compile": "tsx packages/compiler/index.ts build",
     "check": "tsx packages/compiler/index.ts check",
     "workspace": "tsx packages/compiler/workspace-cli.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "dev": "tsx packages/compiler/index.ts build && vite",
     "build:studio": "tsx packages/compiler/index.ts build && vite build",
@@ -62,6 +38,7 @@
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.3",
     "ts-fsrs": "^6.0.1",
+    "unpdf": "^3.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

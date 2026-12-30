@@ -10,6 +10,8 @@ import {
   ChevronUp,
   ChevronsDown,
   ChevronsUp,
+  Image as ImageIcon,
+  ImageOff,
   Link2,
   ListOrdered,
   PanelLeft,
@@ -62,6 +64,7 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
     pendingDistillDrafts,
     savedAnnotationsByMsg,
     toggleNoteRag,
+    handleToggleThreadDisableImageGen,
     clearAiContextSeed,
     scrollToMessageElement,
     setMemoryDrawerOpen,
@@ -174,6 +177,39 @@ export function AiHeaderBar({ ctrl }: { ctrl: AiTutorController }) {
             <BookOpen className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             <span className="hidden sm:inline">RAG</span>
           </button>
+
+          {/* Per-Thread Image Generation Mute Toggle (visible only when global imageGen is enabled — P0-12) */}
+          {config.imageGen?.enabled && workspace.activeThread && (
+            <button
+              type="button"
+              data-testid="ai-thread-imagegen-toggle"
+              aria-pressed={!workspace.activeThread.disableImageGen}
+              onClick={() => void handleToggleThreadDisableImageGen()}
+              title={
+                workspace.activeThread.disableImageGen
+                  ? isEn
+                    ? 'Auto image generation muted in this thread (click to re-enable)'
+                    : '本会话已静音自动生图（点击恢复）'
+                  : isEn
+                    ? 'Auto image generation enabled in this thread (click to mute)'
+                    : '本会话允许自动生图（点击可单独静音）'
+              }
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  workspace.activeThread.disableImageGen ? 'bg-muted-foreground/40' : 'bg-sem-ok',
+                )}
+              />
+              {workspace.activeThread.disableImageGen ? (
+                <ImageOff className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              ) : (
+                <ImageIcon className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
 
           {/* Personal Memory Bank */}
           <button

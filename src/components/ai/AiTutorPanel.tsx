@@ -1,7 +1,6 @@
 import { createPortal } from 'react-dom';
 import { Highlighter, Quote, RotateCcw } from 'lucide-react';
 import { AiMemoryDrawer } from './AiMemoryDrawer';
-import { AiPromptManagerDialog } from './AiPromptManagerDialog';
 import { AiSettingsDialog } from './AiSettingsDialog';
 import { AiComposer } from './tutor/AiComposer';
 import { AiContextMonitorPopover } from './tutor/AiContextMonitorPopover';
@@ -20,17 +19,13 @@ export function AiTutorPanel() {
     setSettingsOpen,
     memoryDrawerOpen,
     setMemoryDrawerOpen,
-    promptManagerOpen,
-    setPromptManagerOpen,
     workspace,
     getConceptStatus,
     unresolvedWrongConceptIds,
     markConceptWeakness,
     pendingDistillDrafts,
     setPendingDistillDrafts,
-    activePromptMode,
     handleSaveConfig,
-    handleSelectPromptMode,
     handlePanelKeyDown,
     answerSelection,
     setAnswerSelection,
@@ -158,18 +153,6 @@ export function AiTutorPanel() {
         onMarkConceptWeakness={markConceptWeakness}
         pendingDrafts={pendingDistillDrafts}
         onClearPendingDrafts={() => setPendingDistillDrafts([])}
-        onShowToast={showToast}
-      />
-
-      {/* Pedagogical Prompt Modes & Custom Presets Manager */}
-      <AiPromptManagerDialog
-        open={promptManagerOpen}
-        onOpenChange={setPromptManagerOpen}
-        customPresets={workspace.promptPresets}
-        activeModeId={activePromptMode.id}
-        onSelectMode={handleSelectPromptMode}
-        onSavePreset={workspace.savePromptPreset}
-        onDeletePreset={workspace.deletePromptPreset}
         onShowToast={showToast}
       />
     </div>
