@@ -115,14 +115,14 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
         onClick={() => setOpen((v) => !v)}
         title={getModeDescription(activePromptMode)}
         className={cn(
-          'inline-flex h-7 min-w-0 max-w-[7.5rem] items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
+          'inline-flex h-7 min-w-0 max-w-[7.5rem] overflow-hidden items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
           open
             ? 'border-border-strong bg-surface-subtle text-foreground shadow-xs'
             : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
         )}
       >
-        <Sparkles className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-        <span className="truncate">{getModeLabel(activePromptMode)}</span>
+        <Sparkles className="hidden @[370px]:inline-block h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        <span className="min-w-0 flex-1 truncate">{getModeLabel(activePromptMode)}</span>
         {(mountedSkillIds.length > 0 || hasNonDefaultStyle) && (
           <span
             data-testid="ai-mounted-skills-count"

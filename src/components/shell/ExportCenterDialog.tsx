@@ -92,10 +92,10 @@ interface JsonSliceDescriptor {
 const JSON_SLICE_ITEMS: readonly JsonSliceDescriptor[] = [
   {
     key: 'mastery_notes',
-    label: { zh: '熟练度与个人批注', en: 'Mastery & Personal Notes' },
+    label: { zh: '熟练度、高亮与个人补充', en: 'Mastery, Highlights & Personal Cards' },
     desc: {
-      zh: '1–5 分掌握度评分、卡片个人批注与章节阅读进度',
-      en: '1–5 mastery ratings, card annotations, and module reading progress',
+      zh: '1–5 分掌握度评分、卡片个人批注、离线文本高亮、个人补充卡与章节阅读进度',
+      en: '1–5 mastery ratings, card annotations, offline text highlights, personal supplement cards, and reading progress',
     },
   },
   {

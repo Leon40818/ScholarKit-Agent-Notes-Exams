@@ -111,7 +111,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
             : `切换模型与思考强度：${activeProfile.name}（${activeProfile.model}）`
         }
         className={cn(
-          'inline-flex h-7 min-w-0 max-w-[10.5rem] items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
+          'inline-flex h-7 min-w-0 max-w-[10.5rem] overflow-hidden items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
           modelSwitcherOpen
             ? 'border-border-strong bg-surface-subtle text-foreground shadow-xs'
             : 'border-border bg-surface text-foreground hover:bg-surface-subtle',
@@ -124,13 +124,13 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
             profileReady ? 'bg-sem-ok' : 'bg-sem-warn',
           )}
         />
-        <span data-testid="ai-active-profile-badge" className="truncate font-mono text-[10.5px]">
+        <span data-testid="ai-active-profile-badge" className="min-w-0 flex-1 truncate font-mono text-[10.5px]">
           {compactModelDisplayName(activeProfile.model)}
         </span>
         {effortBadgeLabel && (
           <span
             data-testid="ai-composer-effort-badge"
-            className="shrink-0 rounded border border-border bg-surface-subtle px-1 py-0.2 text-[9.5px] font-medium text-muted-foreground"
+            className="hidden @[370px]:inline-block shrink-0 rounded border border-border bg-surface-subtle px-1 py-0.2 text-[9.5px] font-medium text-muted-foreground"
           >
             {effortBadgeLabel}
           </span>

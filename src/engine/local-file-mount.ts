@@ -7,6 +7,7 @@ import {
 import {
   loadAllPersonalCards,
   replaceAllPersonalCards,
+  setExamDatesMemoryOnly,
   setPersonalCardsMemoryOnly,
 } from '@/lib/exam-sprint';
 import {
@@ -182,7 +183,7 @@ async function readStoredHandleRecord(): Promise<StoredMountHandleRecord | null>
       memoryStoredRecord = rec;
       return rec;
     }
-    return null;
+    return memoryStoredRecord;
   } catch {
     return memoryStoredRecord;
   }
@@ -329,6 +330,7 @@ export async function importSnapshotInLocalFileOnlyMode(
   const { merged, appliedSections } = mergeProgressSnapshots(current, incoming);
   setTextHighlightsMemoryOnly(true);
   setPersonalCardsMemoryOnly(true);
+  setExamDatesMemoryOnly(true);
   if (appliedSections.includes('mastery_notes')) {
     replaceAllTextHighlights(merged.textHighlights ?? [], {
       persistToStorage: false,
@@ -380,7 +382,14 @@ function summarizeImportedSnapshot(
 ): string {
   const parts: string[] = [];
   if (appliedSections.includes('mastery_notes')) {
-    parts.push(`${incoming.conceptProgress?.length ?? 0} 条熟练度/批注`);
+    const hlCount = incoming.textHighlights?.length ?? 0;
+    const pcCount = incoming.personalCards?.length ?? 0;
+    const extras: string[] = [];
+    if (hlCount > 0) extras.push(`${hlCount} 条高亮`);
+    if (pcCount > 0) extras.push(`${pcCount} 张补充卡`);
+    parts.push(
+      `${incoming.conceptProgress?.length ?? 0} 条熟练度/批注${extras.length > 0 ? `（含 ${extras.join('、')}）` : ''}`,
+    );
   }
   if (appliedSections.includes('flags_collections')) {
     parts.push(`${incoming.collections?.length ?? 0} 个收藏夹`);
@@ -436,6 +445,7 @@ async function readAndApplyFromHandle(
       );
       setTextHighlightsMemoryOnly(true);
       setPersonalCardsMemoryOnly(true);
+      setExamDatesMemoryOnly(true);
       replaceAllTextHighlights(merged.textHighlights ?? [], {
         persistToStorage: false,
         source: 'hydrate',
@@ -507,6 +517,12 @@ export async function inspectStoredMountHandle(): Promise<LocalMountStatus> {
   if (perm === 'granted') {
     activeHandle = stored.handle;
     const isPrivacy = Boolean(stored.localFileOnlyMode);
+    if (isPrivacy) {
+      // Lock memory-only storage immediately before disk hydration so errors never leak into localStorage
+      setTextHighlightsMemoryOnly(true);
+      setPersonalCardsMemoryOnly(true);
+      setExamDatesMemoryOnly(true);
+    }
     // Silently hydrate from disk when already granted (critical for page refresh in localFileOnlyMode)
     if (isPrivacy || lastHydratedSnapshot === null) {
       const loaded = await readAndApplyFromHandle(stored.handle, isPrivacy);
@@ -946,6 +962,7 @@ export async function setLocalFileOnlyMode(
     try {
       setTextHighlightsMemoryOnly(true);
       setPersonalCardsMemoryOnly(true);
+      setExamDatesMemoryOnly(true);
       replaceAllTextHighlights(fullSnapshot.textHighlights ?? [], {
         persistToStorage: false,
         source: 'hydrate',
@@ -978,6 +995,7 @@ export async function setLocalFileOnlyMode(
   const liveSnapshot = await getLiveCombinedSnapshot();
   setTextHighlightsMemoryOnly(false);
   setPersonalCardsMemoryOnly(false);
+  setExamDatesMemoryOnly(false);
   if (stored) {
     await writeStoredHandleRecord({
       ...stored,
@@ -1019,6 +1037,7 @@ export async function unmountLocalFile(): Promise<void> {
   const liveSnapshot = wasPrivacyMode ? await getLiveCombinedSnapshot() : null;
   setTextHighlightsMemoryOnly(false);
   setPersonalCardsMemoryOnly(false);
+  setExamDatesMemoryOnly(false);
 
   activeHandle = null;
   await deleteStoredHandleRecord();

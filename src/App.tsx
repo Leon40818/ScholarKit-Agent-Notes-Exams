@@ -1,4 +1,5 @@
 import { useStudy } from '@/engine/study-context';
+import { shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import { AppShell } from '@/components/shell/AppShell';
 import { ContextDrawer } from '@/components/shell/ContextDrawer';
 import { CommandPalette } from '@/components/shell/CommandPalette';
@@ -42,7 +43,12 @@ export function App() {
 
     if (route.view === 'flashcards') return <FlashcardSession />;
     if (route.view === 'collections') return <CollectionsView />;
-    if (route.view === 'errors') return <ErrorNotebook />;
+    if (
+      route.view === 'errors' &&
+      shouldShowAcademicExamChrome(activeCourse.meta, activeCourse.exams.length)
+    ) {
+      return <ErrorNotebook />;
+    }
     if (route.view === 'analytics') return <AnalyticsDashboard />;
     if (route.view === 'graph') return <ConceptGraph />;
     return <MasteryDashboard />;

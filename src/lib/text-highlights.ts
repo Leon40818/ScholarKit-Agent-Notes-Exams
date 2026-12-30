@@ -72,12 +72,36 @@ export function setTextHighlightsMemoryOnly(enabled: boolean): void {
   textHighlightsMemoryOnly = enabled;
 }
 
+export function hasStoredTextHighlightsMirror(): boolean {
+  if (textHighlightsMemoryOnly) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(TEXT_HIGHLIGHTS_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function clearTextHighlightsLocalStorage(): void {
+  if (!textHighlightsMemoryOnly) {
+    memoryTextHighlights = [];
+  }
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(TEXT_HIGHLIGHTS_STORAGE_KEY);
   } catch {
     // ignore storage errors
+  }
+  if (!textHighlightsMemoryOnly) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(TEXT_HIGHLIGHTS_CHANGE_EVENT, {
+          detail: { source: 'hydrate' },
+        }),
+      );
+    } catch {
+      // ignore non-DOM environments
+    }
   }
 }
 
