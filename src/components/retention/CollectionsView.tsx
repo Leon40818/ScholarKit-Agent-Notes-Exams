@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Eye,
   EyeOff,
   FileCheck2,
@@ -27,16 +28,45 @@ import { Button } from '@/components/ui/button';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
 import {
+  DateFilterSortBar,
+  type DateSortOption,
+} from '@/components/retention/DateFilterSortBar';
+import {
   DEFAULT_CONCEPT_FILTER,
   cloneConceptFilter,
   evaluateConceptFilter,
 } from '@/lib/concept-filter';
+import {
+  DEFAULT_DATE_RANGE_FILTER,
+  compareOptionalTimestamps,
+  formatShortRelativeDate,
+  getDateGroupBucket,
+  matchesDateRange,
+  type DateRangeFilterState,
+} from '@/lib/date-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { masteryToScore } from '@/lib/mastery';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 export const ALL_COLLECTED_VIEW_ID = '__all_collected__';
 export const ALL_FLAGGED_VIEW_ID = '__all_flagged__';
+
+type CollectionSortMode = 'chapter' | 'recent' | 'oldest' | 'lowest_mastery';
+
+const COLLECTION_SORT_OPTIONS_COLLECTED: readonly DateSortOption<CollectionSortMode>[] = [
+  { value: 'chapter', labelZh: '按章节顺序', labelEn: 'Chapter order' },
+  { value: 'recent', labelZh: '最近收藏优先', labelEn: 'Recently saved first' },
+  { value: 'oldest', labelZh: '最早收藏优先', labelEn: 'Earliest saved first' },
+  { value: 'lowest_mastery', labelZh: '掌握度最低优先', labelEn: 'Lowest mastery' },
+];
+
+const COLLECTION_SORT_OPTIONS_FLAGGED: readonly DateSortOption<CollectionSortMode>[] = [
+  { value: 'chapter', labelZh: '按章节顺序', labelEn: 'Chapter order' },
+  { value: 'recent', labelZh: '最近标旗优先', labelEn: 'Recently flagged first' },
+  { value: 'oldest', labelZh: '最早标旗优先', labelEn: 'Earliest flagged first' },
+  { value: 'lowest_mastery', labelZh: '掌握度最低优先', labelEn: 'Lowest mastery' },
+];
 
 const ACCENT_OPTIONS: Array<{
   key: CollectionAccent;
@@ -119,6 +149,8 @@ export function CollectionsView() {
     route,
     navigate,
     collections,
+    conceptProgress,
+    getConceptStatus,
     collectedConceptIds,
     flaggedConceptIds,
     flaggedCountByColor,
@@ -176,6 +208,10 @@ export function CollectionsView() {
   const [editName, setEditName] = useState('');
   const [editAccent, setEditAccent] = useState<CollectionAccent>('primary');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [dateFilter, setDateFilter] = useState<DateRangeFilterState>(() => ({
+    ...DEFAULT_DATE_RANGE_FILTER,
+  }));
+  const [sortMode, setSortMode] = useState<CollectionSortMode>('chapter');
 
   // Keep selectedId in sync when route.collectionId updates externally (e.g. from Dashboard pills)
   useEffect(() => {
@@ -193,6 +229,7 @@ export function CollectionsView() {
     setCreateName('');
     setEditingId(null);
     setConfirmDeleteId(null);
+    setDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
   }, [activeCourse.meta.id]);
 
   // Reset if selected custom collection was removed or course switched
@@ -304,13 +341,87 @@ export function CollectionsView() {
     return counts;
   }, [activeIds, getConceptFlag]);
 
-  const visibleIds = useMemo(
-    () =>
-      !filterEnabled
-        ? activeIds
-        : activeIds.filter((cid) => evaluateConceptFilter(cid, scopedFilter, courseFilterEnv)),
-    [activeIds, filterEnabled, scopedFilter, courseFilterEnv],
-  );
+  // Resolve timestamp for each concept in current scope (custom collection / all collected / all flagged)
+  const itemTimestampMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cid of activeIds) {
+      const progress = conceptProgress[cid];
+      if (isVirtualFlagged) {
+        const ts = progress?.flaggedAt ?? progress?.updatedAt;
+        if (ts) map.set(cid, ts);
+      } else if (activeCollection) {
+        const ts =
+          activeCollection.addedAtByConcept?.[cid] ??
+          activeCollection.updatedAt ??
+          progress?.updatedAt;
+        if (ts) map.set(cid, ts);
+      } else {
+        // Virtual "All Collected": pick latest added timestamp across containing collections
+        let latestTs: string | undefined;
+        for (const col of collections) {
+          if (!col.conceptIds.includes(cid)) continue;
+          const candidate = col.addedAtByConcept?.[cid] ?? col.updatedAt;
+          if (candidate && (!latestTs || candidate > latestTs)) {
+            latestTs = candidate;
+          }
+        }
+        const fallback = latestTs ?? progress?.updatedAt;
+        if (fallback) map.set(cid, fallback);
+      }
+    }
+    return map;
+  }, [activeIds, conceptProgress, isVirtualFlagged, activeCollection, collections]);
+
+  const visibleIds = useMemo(() => {
+    const filtered = activeIds.filter((cid) => {
+      if (filterEnabled && !evaluateConceptFilter(cid, scopedFilter, courseFilterEnv)) {
+        return false;
+      }
+      if (!matchesDateRange(itemTimestampMap.get(cid), dateFilter)) {
+        return false;
+      }
+      return true;
+    });
+
+    if (sortMode === 'chapter') {
+      return filtered;
+    }
+
+    return [...filtered].sort((a, b) => {
+      if (sortMode === 'recent') {
+        const diff = compareOptionalTimestamps(
+          itemTimestampMap.get(a),
+          itemTimestampMap.get(b),
+          'desc',
+        );
+        return diff !== 0 ? diff : (conceptOrderMap.get(a) ?? 9999) - (conceptOrderMap.get(b) ?? 9999);
+      }
+      if (sortMode === 'oldest') {
+        const diff = compareOptionalTimestamps(
+          itemTimestampMap.get(a),
+          itemTimestampMap.get(b),
+          'asc',
+        );
+        return diff !== 0 ? diff : (conceptOrderMap.get(a) ?? 9999) - (conceptOrderMap.get(b) ?? 9999);
+      }
+      const sa = masteryToScore(getConceptStatus(a));
+      const sb = masteryToScore(getConceptStatus(b));
+      const rankA = sa === 0 ? 6 : sa;
+      const rankB = sb === 0 ? 6 : sb;
+      if (rankA !== rankB) return rankA - rankB;
+      return (conceptOrderMap.get(a) ?? 9999) - (conceptOrderMap.get(b) ?? 9999);
+    });
+  }, [
+    activeIds,
+    filterEnabled,
+    scopedFilter,
+    courseFilterEnv,
+    itemTimestampMap,
+    dateFilter,
+    sortMode,
+    conceptOrderMap,
+    getConceptStatus,
+  ]);
 
   const visibleIdSet = useMemo(() => new Set(visibleIds), [visibleIds]);
 
@@ -1030,6 +1141,24 @@ export function CollectionsView() {
         className="mt-0"
       />
 
+      {/* Date Range Filter & Multi-Sort Bar */}
+      {activeIds.length > 0 && (
+        <DateFilterSortBar
+          dateFilter={dateFilter}
+          onDateFilterChange={setDateFilter}
+          sortValue={sortMode}
+          sortOptions={
+            isVirtualFlagged
+              ? COLLECTION_SORT_OPTIONS_FLAGGED
+              : COLLECTION_SORT_OPTIONS_COLLECTED
+          }
+          onSortChange={setSortMode}
+          matchedCount={visibleIds.length}
+          totalCount={activeIds.length}
+          testIdPrefix="collections-date-bar"
+        />
+      )}
+
       {/* Concept Cards Stream or Empty States */}
       {activeIds.length === 0 ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
@@ -1081,7 +1210,14 @@ export function CollectionsView() {
               ? `This group has ${activeIds.length} concepts. Clear filters to view the full list.`
               : `本分组共有 ${activeIds.length} 个知识点，清空筛选条件即可恢复查看完整列表。`}
           </p>
-          <Button size="sm" variant="soft" onClick={resetConceptFilter}>
+          <Button
+            size="sm"
+            variant="soft"
+            onClick={() => {
+              resetConceptFilter();
+              setDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+            }}
+          >
             {locale === 'en'
               ? `Clear Filters & Show All (${activeIds.length})`
               : `清空筛选并显示本组全部 (${activeIds.length})`}
@@ -1089,113 +1225,138 @@ export function CollectionsView() {
         </div>
       ) : (
         <div className="space-y-5">
-          {visibleIds.map((cid) => {
-            const rec = activeCourse.concepts[cid];
-            if (!rec) return null;
-            const modMeta = moduleMetaMap.get(rec.concept.moduleId);
-            const memberColIds = getConceptCollectionIds(cid);
-            const itemFlagColor = getConceptFlag(cid);
-            const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
-            const activeColDisplayName = activeCollection
-              ? getCollectionDisplayName(activeCollection, locale)
-              : '';
-            return (
-              <div key={cid} className="space-y-1.5">
-                <div className="no-print flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                    <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
-                      {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
-                    </span>
-                    <span>{pickText(rec.moduleTitle)}</span>
-                    {itemFlagColor && itemFlagMeta && (
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
-                          itemFlagMeta.badgeClass,
-                        )}
-                      >
-                        <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                        {getFlagLabel(itemFlagColor, locale)}
+          {(() => {
+            const showDateHeaders = sortMode === 'recent' || sortMode === 'oldest';
+            let lastGroupKey = '';
+            return visibleIds.map((cid) => {
+              const rec = activeCourse.concepts[cid];
+              if (!rec) return null;
+              const modMeta = moduleMetaMap.get(rec.concept.moduleId);
+              const memberColIds = getConceptCollectionIds(cid);
+              const itemFlagColor = getConceptFlag(cid);
+              const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
+              const activeColDisplayName = activeCollection
+                ? getCollectionDisplayName(activeCollection, locale)
+                : '';
+              const itemTs = itemTimestampMap.get(cid);
+              const relDate = formatShortRelativeDate(itemTs, locale);
+              const group = showDateHeaders ? getDateGroupBucket(itemTs, locale) : null;
+              const emitHeader = Boolean(group && group.key !== lastGroupKey);
+              if (group) lastGroupKey = group.key;
+
+              return (
+                <div key={cid} className="space-y-1.5">
+                  {emitHeader && group && (
+                    <div className="flex items-center gap-2 pt-1 text-[11px] font-medium text-muted-foreground">
+                      <span>{group.label}</span>
+                      <span className="h-px flex-1 bg-border/60" />
+                    </div>
+                  )}
+                  <div className="no-print flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                      <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
+                        {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
                       </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate({
-                          view: 'module',
-                          moduleId: rec.concept.moduleId,
-                          anchor: `concept-${cid}`,
-                        })
-                      }
-                      className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline cursor-pointer"
-                    >
-                      {locale === 'en' ? 'Jump to Module' : '前往本章定位'}
-                      <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {isVirtualCollected &&
-                      memberColIds.map((colId) => {
-                        const col = collectionLookup.get(colId);
-                        if (!col) return null;
-                        return (
-                          <button
-                            key={colId}
-                            type="button"
-                            onClick={() => handleSelectGroup(colId)}
-                            className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10.5px] text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                'h-1.5 w-1.5 rounded-full',
-                                ACCENT_DOT_MAP[col.accent ?? 'primary'],
-                              )}
-                            />
-                            {getCollectionDisplayName(col, locale)}
-                          </button>
-                        );
-                      })}
-
-                    {activeCollection && (
+                      <span>{pickText(rec.moduleTitle)}</span>
+                      {relDate && (
+                        <span
+                          title={relDate.full}
+                          className="inline-flex items-center gap-1 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                        >
+                          <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                          {relDate.short}
+                        </span>
+                      )}
+                      {itemFlagColor && itemFlagMeta && (
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
+                            itemFlagMeta.badgeClass,
+                          )}
+                        >
+                          <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                          {getFlagLabel(itemFlagColor, locale)}
+                        </span>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void toggleConceptInCollection(cid, activeCollection.id)}
-                        className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
-                        title={
-                          locale === 'en'
-                            ? `Remove from "${activeColDisplayName}"`
-                            : `从「${activeColDisplayName}」移出此知识点`
+                        onClick={() =>
+                          navigate({
+                            view: 'module',
+                            moduleId: rec.concept.moduleId,
+                            anchor: `concept-${cid}`,
+                          })
                         }
+                        className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline cursor-pointer"
                       >
-                        <X className="h-3 w-3" strokeWidth={1.75} />
-                        {locale === 'en' ? 'Remove' : '移出本组'}
+                        {locale === 'en' ? 'Jump to Module' : '前往本章定位'}
+                        <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
                       </button>
-                    )}
+                    </div>
 
-                    {isVirtualFlagged && (
-                      <button
-                        type="button"
-                        onClick={() => void setConceptFlag(cid, null)}
-                        className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
-                      >
-                        <FlagOff className="h-3 w-3" strokeWidth={1.75} />
-                        {locale === 'en' ? 'Clear Flag' : '取消标旗'}
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isVirtualCollected &&
+                        memberColIds.map((colId) => {
+                          const col = collectionLookup.get(colId);
+                          if (!col) return null;
+                          return (
+                            <button
+                              key={colId}
+                              type="button"
+                              onClick={() => handleSelectGroup(colId)}
+                              className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10.5px] text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'h-1.5 w-1.5 rounded-full',
+                                  ACCENT_DOT_MAP[col.accent ?? 'primary'],
+                                )}
+                              />
+                              {getCollectionDisplayName(col, locale)}
+                            </button>
+                          );
+                        })}
+
+                      {activeCollection && (
+                        <button
+                          type="button"
+                          onClick={() => void toggleConceptInCollection(cid, activeCollection.id)}
+                          className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
+                          title={
+                            locale === 'en'
+                              ? `Remove from "${activeColDisplayName}"`
+                              : `从「${activeColDisplayName}」移出此知识点`
+                          }
+                        >
+                          <X className="h-3 w-3" strokeWidth={1.75} />
+                          {locale === 'en' ? 'Remove' : '移出本组'}
+                        </button>
+                      )}
+
+                      {isVirtualFlagged && (
+                        <button
+                          type="button"
+                          onClick={() => void setConceptFlag(cid, null)}
+                          className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
+                        >
+                          <FlagOff className="h-3 w-3" strokeWidth={1.75} />
+                          {locale === 'en' ? 'Clear Flag' : '取消标旗'}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <KnowledgeCard
-                  concept={rec.concept}
-                  inDrawer={false}
-                  revealAllSignal={clozeRevealSignal}
-                  hideAllSignal={clozeHideSignal}
-                />
-              </div>
-            );
-          })}
+                  <KnowledgeCard
+                    concept={rec.concept}
+                    inDrawer={false}
+                    revealAllSignal={clozeRevealSignal}
+                    hideAllSignal={clozeHideSignal}
+                  />
+                </div>
+              );
+            });
+          })()}
         </div>
       )}
     </div>

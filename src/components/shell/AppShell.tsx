@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CornerUpLeft,
   Database,
   Download,
   Eye,
@@ -41,7 +42,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LanguageMode, MasteryStatus, ReadingMode } from '@schema/index';
-import { useConceptFilter, useStudy } from '@/engine/study-context';
+import { useConceptFilter, useDrawerLayout, useStudy, useToast } from '@/engine/study-context';
 import { hasQuestionAnswer } from '@/components/exam/grading';
 import { importProgressFromFile } from '@/engine/sync';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
@@ -148,8 +149,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     toggleFocusMode,
     leftSidebarCollapsed,
     rightTocCollapsed,
-    viewportTier,
-    shouldPushMainForDrawer,
     toggleLeftSidebar,
     toggleRightToc,
     setLeftSidebarCollapsed,
@@ -174,12 +173,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     closeRightPanel,
     inspectedMedia,
     inspectorDock,
+    jumpOriginStack,
+    returnToJumpOrigin,
+    clearJumpOriginStack,
     setCommandOpen,
     openExportCenter,
     reloadStorage,
-    toastMessage,
     showToast,
   } = useStudy();
+  const { viewportTier } = useDrawerLayout();
   const {
     conceptFilter,
     setConceptFilter,
@@ -234,16 +236,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setExportForcedTab(null);
   }, []);
 
-  // Sync html[data-drawer-push] strictly with shouldPushMainForDrawer for responsive CSS gating
+  // Global Alt+ArrowLeft returns to the previous citation jump origin
   useEffect(() => {
-    document.documentElement.setAttribute(
-      'data-drawer-push',
-      shouldPushMainForDrawer ? 'true' : 'false',
-    );
-    return () => {
-      document.documentElement.removeAttribute('data-drawer-push');
+    if (jumpOriginStack.length === 0) return;
+    const onAltLeft = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') {
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        returnToJumpOrigin();
+      }
     };
-  }, [shouldPushMainForDrawer]);
+    window.addEventListener('keydown', onAltLeft);
+    return () => window.removeEventListener('keydown', onAltLeft);
+  }, [jumpOriginStack.length, returnToJumpOrigin]);
 
   const unresolvedWrongCount = wrongItems.filter((w) => !w.resolved).length;
   const activeModule =
@@ -370,8 +375,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Toggle ShortcutHelpDialog
+      // Toggle ShortcutHelpDialog (BUG-17 FIX: yield `?` to ExamWorkbench's dedicated shortcuts modal on exam view)
       if (matchesShortcutEvent(e, shortcutBindings['toggle-shortcut-help'])) {
+        if (route.view === 'exam') return;
         if (shortcutHelpOpen) {
           if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
           const otherModal = document.querySelector(
@@ -1341,113 +1347,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               )}
 
-              {/* Segmented Dual Control on Collections & Graph views too */}
-              {(route.view === 'collections' || route.view === 'graph') && (
-                <div className="inline-flex h-8 sm:h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-                  <button
-                    type="button"
-                    data-testid="topbar-filter-toggle"
-                    aria-expanded={filterBarOpen}
-                    onClick={toggleFilterBar}
-                    title={
-                      shortcutBindings['toggle-filter-bar']
-                        ? `${t('topbar.filter')} (${filterBarKeyLabel})`
-                        : t('topbar.filter')
-                    }
-                    className={cn(
-                      'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
-                      filterBarOpen
-                        ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
-                        : isConceptFilterActive
-                          ? 'bg-surface font-medium text-foreground shadow-xs'
-                          : 'text-foreground/85 hover:bg-surface hover:text-foreground',
-                    )}
-                  >
-                    <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    <span>{locale === 'en' ? t('topbar.filter') : '筛选'}</span>
-                    {activeFilterFacetCount > 0 && (
-                      <span
-                        className={cn(
-                          'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
-                          filterEnabled
-                            ? 'bg-foreground text-background'
-                            : 'bg-muted text-muted-foreground',
-                        )}
-                      >
-                        {activeFilterFacetCount}
-                      </span>
-                    )}
-                    {filterBarOpen ? (
-                      <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                    ) : (
-                      <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                    )}
-                  </button>
-                  {hasConfiguredFilters && (
-                    <>
-                      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-                      <button
-                        type="button"
-                        data-testid="topbar-filter-enable-toggle"
-                        aria-pressed={filterEnabled}
-                        aria-label={
-                          filterEnabled
-                            ? locale === 'en'
-                              ? 'Pause filters (keep active rules)'
-                              : '暂停筛选（保留已选条件）'
-                            : locale === 'en'
-                              ? 'Resume filters'
-                              : '启用筛选'
-                        }
-                        title={
-                          filterEnabled
-                            ? locale === 'en'
-                              ? 'Filters active — click to pause while keeping rules'
-                              : '当前筛选已启用，点击暂停（保留已选条件）'
-                            : locale === 'en'
-                              ? 'Filters paused — click to resume'
-                              : '当前筛选已暂停，点击重新启用'
-                        }
-                        onClick={toggleFilterEnabled}
-                        className={cn(
-                          'inline-flex h-full items-center gap-1 rounded-md px-1.5 whitespace-nowrap transition-colors cursor-pointer',
-                          filterEnabled
-                            ? 'text-foreground hover:bg-surface font-medium'
-                            : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-                        )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
-                          )}
-                        />
-                        <span className="text-[11px]">
-                          {filterEnabled
-                            ? locale === 'en'
-                              ? 'Active'
-                              : '已启用'
-                            : locale === 'en'
-                              ? 'Paused'
-                              : '已暂停'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="topbar-filter-reset"
-                        onClick={resetConceptFilter}
-                        title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                        aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                        className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
-                      >
-                        <X className="h-3 w-3" strokeWidth={1.75} />
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-
               {/* Right Utilities (Container-Aware) */}
               <div className="flex items-center gap-1 shrink-0">
                 <Button
@@ -1747,6 +1646,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
 
               {children}
+
+              {/* Floating Cooperative [S#] Citation Return Pill (Alt+Left) */}
+              {jumpOriginStack.length > 0 && (
+                <div
+                  data-testid="citation-return-pill"
+                  className="no-print sticky bottom-4 z-30 mt-6 flex justify-center pointer-events-none"
+                >
+                  <div className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface/95 pl-3 pr-1.5 py-1 text-xs shadow-xl backdrop-blur-md">
+                    <button
+                      type="button"
+                      data-testid="citation-return-btn"
+                      onClick={returnToJumpOrigin}
+                      title={
+                        locale === 'en'
+                          ? 'Return to previous reading position (Alt+Left)'
+                          : '返回原阅读位置（快捷键 Alt+←）'
+                      }
+                      className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary transition-colors cursor-pointer"
+                    >
+                      <CornerUpLeft className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                      <span>
+                        {locale === 'en'
+                          ? `Return to ${jumpOriginStack[0].label}`
+                          : `返回原阅读位置 · ${jumpOriginStack[0].label}`}
+                      </span>
+                      <kbd className="rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-muted-foreground">
+                        Alt+←
+                      </kbd>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearJumpOriginStack}
+                      aria-label={locale === 'en' ? 'Dismiss return pill' : '关闭回跳提示'}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3 w-3" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                </div>
+              )}
             </main>
           </MediaSplitLayout>
 
@@ -2024,16 +1963,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Keyboard Shortcuts Reference Dialog ('?') */}
       <ShortcutHelpDialog />
 
-      {/* Non-intrusive Toast */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="no-print pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-border-strong bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-lg dark:border-primary/40 dark:bg-surface-subtle dark:text-foreground"
-        >
-          {toastMessage}
-        </div>
-      )}
+      {/* Non-intrusive Toast (isolated ToastContext consumer so toasts never re-render AppShell) */}
+      <ToastViewport />
+    </div>
+  );
+}
+
+function ToastViewport() {
+  const { toastMessage } = useToast();
+  if (!toastMessage) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="no-print pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-border-strong bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-lg dark:border-primary/40 dark:bg-surface-subtle dark:text-foreground"
+    >
+      {toastMessage}
     </div>
   );
 }

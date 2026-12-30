@@ -408,6 +408,7 @@ export function AiMemoryDrawer({
             ? GLOBAL_MEMORY_COURSE_ID
             : courseId;
         await onSaveMemory({
+          id: draft.replacesMemoryId,
           courseId: resolvedCourseId,
           kind: draft.kind,
           title: draft.title.trim().slice(0, MAX_TITLE_LEN),
@@ -415,6 +416,9 @@ export function AiMemoryDrawer({
           conceptIds: draft.conceptIds,
           tags: draft.tags,
           sourceThreadId: draft.sourceThreadId,
+          origin: draft.origin ?? 'auto_distilled',
+          sourceQuote: draft.sourceQuote,
+          preferenceSlot: draft.preferenceSlot,
           pinned: draft.pinned,
           enabled: true,
         });
@@ -1263,6 +1267,12 @@ export function AiMemoryDrawer({
                               {isEn ? 'Pinned' : '置顶常驻'}
                             </Badge>
                           )}
+                          {m.origin === 'auto_distilled' && (
+                            <Badge variant="neutral" data-testid={`ai-memory-auto-badge-${m.id}`}>
+                              <Sparkles className="h-2.5 w-2.5" strokeWidth={1.75} />
+                              {isEn ? 'Auto-distilled' : '自动提炼'}
+                            </Badge>
+                          )}
                           {!m.enabled && (
                             <Badge variant="neutral">{isEn ? 'Paused' : '已暂停'}</Badge>
                           )}
@@ -1270,6 +1280,14 @@ export function AiMemoryDrawer({
                         <h4 className="text-xs font-semibold text-foreground break-words">
                           {m.title}
                         </h4>
+                        {m.sourceQuote && (
+                          <p
+                            data-testid={`ai-memory-quote-${m.id}`}
+                            className="rounded border-l-2 border-border-strong bg-surface-subtle/55 px-2 py-0.5 text-[10.5px] italic text-muted-foreground line-clamp-2"
+                          >
+                            {isEn ? `Evidence: "${m.sourceQuote}"` : `依据原话：“${m.sourceQuote}”`}
+                          </p>
+                        )}
                       </div>
 
                       {/* Card Quick Actions */}
@@ -1419,9 +1437,28 @@ export function AiMemoryDrawer({
                           </span>
                         ))}
                       </div>
-                      <span className="text-[10.5px] text-muted-foreground tabular-nums">
-                        {isEn ? `Used ${m.useCount}x` : `已注入 ${m.useCount} 次`}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {m.sourceThreadId && (
+                          <button
+                            type="button"
+                            data-testid={`ai-memory-jump-thread-${m.id}`}
+                            onClick={() => {
+                              window.dispatchEvent(
+                                new CustomEvent('scholarkit:open-ai-thread', {
+                                  detail: { threadId: m.sourceThreadId },
+                                }),
+                              );
+                              onOpenChange(false);
+                            }}
+                            className="text-[10.5px] font-medium text-primary hover:underline cursor-pointer"
+                          >
+                            {isEn ? 'Source chat' : '查看原对话'}
+                          </button>
+                        )}
+                        <span className="text-[10.5px] text-muted-foreground tabular-nums">
+                          {isEn ? `Used ${m.useCount}x` : `已注入 ${m.useCount} 次`}
+                        </span>
+                      </div>
                     </div>
                   </article>
                 );

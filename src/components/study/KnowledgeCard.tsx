@@ -38,7 +38,8 @@ import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { stripMarkdownForPreview } from '@/lib/ai-thread-nav';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
-import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
+import { MASTERY_LEVELS, MASTERY_STATUS_META, type AssessedMasteryStatus } from '@/lib/mastery';
+import { getConceptTopologyNeighborhood } from '@/lib/concept-topology';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { FlagPickerPopover } from './FlagPickerPopover';
 import { BilingualContent } from './BilingualContent';
@@ -616,40 +617,159 @@ export function KnowledgeCard({
                 <span>{locale === 'en' ? 'Needs reinforcement' : '薄弱待强化'}</span>
               </span>
             )}
-            {concept.sourceRef && (
-              <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-muted-foreground font-mono break-words">
-                <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
-                <span>{concept.sourceRef}</span>
+            {concept.supersededBy && concept.supersededBy.length > 0 && (
+              <span
+                data-testid="concept-superseded-badge"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sem-core/40 bg-sem-core-soft/50 px-2 py-0.5 text-[11px] font-medium text-sem-core whitespace-nowrap"
+              >
+                <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                <span>
+                  {locale === 'en'
+                    ? `Superseded by ${concept.supersededBy.join(', ')}`
+                    : `已被更新方案取代（${concept.supersededBy.join(', ')}）`}
+                </span>
               </span>
             )}
-            {concept.prereqs.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                  {t('study.prerequisites')}:
+            {concept.sourceRef && (() => {
+              const rawRef = concept.sourceRef.trim();
+              const isExternalUrl = /^https?:\/\//i.test(rawRef);
+              const isVsCodeUrl = /^vscode:\/\/file\//i.test(rawRef);
+              const isCodePathLine = /^[\w./\\-]+(?:\.[a-z0-9]+):\d+(?::\d+)?$/i.test(rawRef);
+              if (isExternalUrl || isVsCodeUrl) {
+                return (
+                  <a
+                    href={rawRef}
+                    target={isExternalUrl ? '_blank' : undefined}
+                    rel={isExternalUrl ? 'noopener noreferrer' : undefined}
+                    data-testid="concept-source-link"
+                    className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-primary hover:underline font-mono break-words"
+                  >
+                    <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
+                    <span>{rawRef}</span>
+                  </a>
+                );
+              }
+              if (isCodePathLine) {
+                return (
+                  <button
+                    type="button"
+                    data-testid="concept-source-copy"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(rawRef).catch(() => undefined);
+                      showToast(
+                        locale === 'en'
+                          ? `Copied source anchor: ${rawRef}`
+                          : `已复制源码定位：${rawRef}`,
+                      );
+                    }}
+                    title={locale === 'en' ? 'Click to copy file:line reference' : '点击复制源码 file:line 路径'}
+                    className="inline-flex min-w-0 max-w-full items-start gap-1 rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] leading-snug text-primary hover:bg-primary-soft font-mono break-words cursor-pointer"
+                  >
+                    <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
+                    <span>{rawRef}</span>
+                  </button>
+                );
+              }
+              return (
+                <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-muted-foreground font-mono break-words">
+                  <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span>{rawRef}</span>
                 </span>
-                {concept.prereqs.map((pid) => {
-                  const pRec = activeCourse.concepts[pid];
-                  return (
-                    <button
-                      key={pid}
-                      type="button"
-                      onClick={() => openConceptDrawer(pid, { fromDrawer: inDrawer })}
-                      className="inline-flex items-center gap-0.5 rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary-soft cursor-pointer"
-                    >
-                      <Link2 className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                      <span>
-                        {pRec
-                          ? pickText(
-                              { en: pRec.concept.titleEn, zh: pRec.concept.titleZh },
-                              pRec.concept.titleEn,
-                            )
-                          : pid}
+              );
+            })()}
+            {/* Bidirectional Graph Intelligence: Mastery-Colored Prereqs + Unlocks (Backlinks) + Confusable Peers */}
+            {(() => {
+              const topo = getConceptTopologyNeighborhood(activeCourse, concept.id, {
+                maxAncestorHops: 1,
+                maxDescendantHops: 1,
+                maxSharedParentSiblings: 3,
+                maxSameLayerPeers: 2,
+              });
+              const unlocks = topo?.directChildren ?? [];
+              const confusablePeers = Array.from(
+                new Set([
+                  ...(topo?.sharedParentSiblings ?? []),
+                  ...(topo?.sameLayerPeers ?? []),
+                ]),
+              ).slice(0, 3);
+              if (
+                concept.prereqs.length === 0 &&
+                unlocks.length === 0 &&
+                confusablePeers.length === 0
+              ) {
+                return null;
+              }
+              const renderConceptChip = (cid: string, tone: 'prereq' | 'unlock' | 'peer') => {
+                const cRec = activeCourse.concepts[cid];
+                const st = getConceptStatus(cid);
+                const meta = MASTERY_STATUS_META[st];
+                const label = cRec
+                  ? pickText(
+                      { en: cRec.concept.titleEn, zh: cRec.concept.titleZh },
+                      cRec.concept.titleEn,
+                    )
+                  : cid;
+                return (
+                  <button
+                    key={`${tone}-${cid}`}
+                    type="button"
+                    data-testid={`concept-${tone}-chip-${cid}`}
+                    onClick={() => openConceptDrawer(cid, { fromDrawer: inDrawer })}
+                    title={`${label} · ${meta.compactBadgeLabel}`}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors cursor-pointer',
+                      tone === 'prereq'
+                        ? 'bg-surface-subtle text-primary hover:bg-primary-soft'
+                        : tone === 'unlock'
+                          ? 'border border-border bg-surface text-foreground/85 hover:border-primary/45 hover:text-primary'
+                          : 'border border-dashed border-sem-warn/45 bg-sem-warn-soft/25 text-foreground/85 hover:bg-sem-warn-soft/50',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: meta.ringCssVar }}
+                    />
+                    <Link2 className="h-2.5 w-2.5 shrink-0 opacity-75" strokeWidth={1.75} />
+                    <span className="max-w-[10.5rem] truncate">{label}</span>
+                  </button>
+                );
+              };
+
+              return (
+                <div
+                  data-testid="concept-bidirectional-links"
+                  className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5"
+                >
+                  {concept.prereqs.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        {t('study.prerequisites')}:
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                      {concept.prereqs.map((pid) => renderConceptChip(pid, 'prereq'))}
+                    </div>
+                  )}
+                  {unlocks.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        {locale === 'en'
+                          ? `Unlocks (${unlocks.length}):`
+                          : `解锁后续 (${unlocks.length})：`}
+                      </span>
+                      {unlocks.slice(0, 4).map((uid) => renderConceptChip(uid, 'unlock'))}
+                    </div>
+                  )}
+                  {!compact && confusablePeers.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        {locale === 'en' ? 'Confusable peers:' : '易混近邻：'}
+                      </span>
+                      {confusablePeers.map((sid) => renderConceptChip(sid, 'peer'))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
           <h3 className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[1.06rem] font-semibold tracking-tight text-foreground leading-snug">
             <span>{primaryTitle}</span>

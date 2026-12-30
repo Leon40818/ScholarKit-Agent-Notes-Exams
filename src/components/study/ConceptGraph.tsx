@@ -25,6 +25,7 @@ import { useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
+import { SemanticBubbleGraph } from '@/components/study/SemanticBubbleGraph';
 import { computeSubsetLayers } from '@/lib/concept-topology';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
@@ -147,6 +148,22 @@ export function ConceptGraph() {
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [lockedId, setLockedId] = useState<string | null>(null);
+  const [graphViewMode, setGraphViewMode] = useState<'dag' | 'cluster'>(() => {
+    try {
+      const saved = window.localStorage.getItem('scholarkit:graph-view-mode:v1');
+      return saved === 'cluster' ? 'cluster' : 'dag';
+    } catch {
+      return 'dag';
+    }
+  });
+  const handleSelectGraphViewMode = (mode: 'dag' | 'cluster') => {
+    setGraphViewMode(mode);
+    try {
+      window.localStorage.setItem('scholarkit:graph-view-mode:v1', mode);
+    } catch {
+      // ignore
+    }
+  };
 
   // Viewport transform state: world (wx, wy) -> screen (wx * scale + tx, wy * scale + ty)
   const [transform, setTransform] = useState({ tx: 24, ty: 24, scale: 1 });
@@ -611,17 +628,71 @@ export function ConceptGraph() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          {MASTERY_LEVELS.map((lv) => (
-            <Badge key={lv.status} variant={lv.badgeVariant}>
-              {locale === 'en'
-                ? `${lv.level}/5 · ${getMasteryShortLabel(lv.status, 'en')}`
-                : `${lv.level}分 · ${lv.label}`}
-            </Badge>
-          ))}
-          <Badge variant="neutral">{getMasteryShortLabel('unassessed', locale)}</Badge>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Dual-View Switcher: Prerequisite DAG <-> VOSviewer Semantic Bubble Cluster */}
+          <div
+            role="tablist"
+            aria-label={locale === 'en' ? 'Knowledge graph view mode' : '知识图谱视图模式'}
+            data-testid="graph-view-switcher"
+            className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={graphViewMode === 'dag'}
+              data-testid="graph-mode-dag"
+              onClick={() => handleSelectGraphViewMode('dag')}
+              className={cn(
+                'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                graphViewMode === 'dag'
+                  ? 'bg-surface font-semibold text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {locale === 'en' ? 'Prerequisite DAG' : '依赖链图 (DAG)'}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={graphViewMode === 'cluster'}
+              data-testid="graph-mode-cluster"
+              onClick={() => handleSelectGraphViewMode('cluster')}
+              className={cn(
+                'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                graphViewMode === 'cluster'
+                  ? 'bg-surface font-semibold text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {locale === 'en' ? 'Semantic Bubble Network' : '语义气泡网络 (Cluster)'}
+            </button>
+          </div>
+
+          {graphViewMode === 'dag' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {MASTERY_LEVELS.map((lv) => (
+                <Badge key={lv.status} variant={lv.badgeVariant}>
+                  {locale === 'en'
+                    ? `${lv.level}/5 · ${getMasteryShortLabel(lv.status, 'en')}`
+                    : `${lv.level}分 · ${lv.label}`}
+                </Badge>
+              ))}
+              <Badge variant="neutral">{getMasteryShortLabel('unassessed', locale)}</Badge>
+            </div>
+          )}
         </div>
       </div>
+
+      {graphViewMode === 'cluster' ? (
+        <SemanticBubbleGraph
+          filteredConceptIds={
+            isConceptFilterActive || moduleFilter !== 'all'
+              ? new Set(nodes.map((n) => n.id))
+              : null
+          }
+        />
+      ) : (
+      <>
 
       {/* Faceted Toolbar: Search + Chapter Filter + Mastery Status Filter */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 sm:px-3.5">
@@ -1402,6 +1473,8 @@ export function ConceptGraph() {
           </Button>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

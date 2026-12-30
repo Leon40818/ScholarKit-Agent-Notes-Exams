@@ -156,6 +156,13 @@ flowchart LR
   - **可扩展界面国际化（`zh-CN` / `en`）**：内置零依赖强类型多语言字典（`src/lib/i18n.ts`）与顶栏一键语言切换按钮（`ui-locale-toggle`），全面覆盖侧栏导航、弹窗、AI 助教、模拟考场、FSRS 闪卡与学习分析界面，并与笔记内容语言透镜完全解耦。
   - **Antigravity 启发 13 套多主题与自定义色种工坊（`AppearanceDialog`）**：通过外观按钮（`open-appearance-btn`）提供 **5 套精选浅色主题**（Paper Light、Catppuccin Latte、Everforest Light、Gruvbox Light、Solarized Light）与 **8 套精选深色主题**（Nord、Tokyo Night、Catppuccin Mocha、One Dark Pro、Dracula、Everforest Dark、Gruvbox Dark、Vesper），并支持亮/暗分模式自定义**背景 / 前景 / 主色**十六进制色种实时派生与零 FOUC 持久化。
   - **三域精细字体排版 + 双档独立字号**：分别独立配置**正文讲义**（5 套精选字体栈）、**AI 助教对话**（4 套字体栈，支持跟随正文）与**代码等宽**（5 套编程字体栈），并支持**讲义正文**与 **AI 对话** 各自独立的 4 档字号调节（紧凑 / 标准 / 舒适 / 大号）。
+- **v4.0 现代 AI 工作台 × 三级混合 RAG × 行内 `[S#]` 引文回跳 × 图解/生图 × VOSviewer 语义气泡图谱 × 通用知识库**：
+  - **现代 AI 工作台与思考强度能力守卫**：将 `AiTutorPanel` 模块化解耦至 `tutor/` 子模块（含 `React.memo` 消息卡），新增自适应左侧对话栏（`<680px` 覆盖抽屉 / `>=680px` 常驻分栏 + 5 秒删除撤销）、38px 单行顶栏、按供应商分组且带能力守卫的**内联模型快切器与 6 档思考深度滑块**、**6 核心专家模式 × 3 组风格滑块 × 6 个可挂载 `/` 技能**，以及**双轨自动记忆**（KV 缓存友好的 Track A `<learner_profile>` + 经凭据清洗与原话核验的 Track B，支持 `staging` 待审核箱 / `auto_safe` 自动安全入库切换及 `ai_memories` / `prompt_presets` 独立导出切片）。
+  - **双区划词工具条（离线标注区 | AI 预填区）**：左侧离线标注区无需 AI 即可使用 3 色持久化正文荧光笔、快捷笔记与 `+ 个人完形卡片`；右侧 AI 预填区（`问 AI` / `解释` / `对比` / `出题`）全部严格仅预填输入框与引文托盘，绝不自动发出网络请求。
+  - **三级混合 RAG 与行内 `[S#]` 精确引文回跳**：Tier 0 全块离线混合检索（中文二元切词 + 英文词干 + 代码驼峰/下划线拆分 BM25+、Top-3 多跳图谱扩散、MMR 去重与低置信度拒答守卫）+ Tier 1 `.skemb` Int8 预计算向量 + Tier 2 自带向量 API（支持一键复用当前对话供应商如硅基流动 `BAAI/bge-m3` 或独立配置自定义 Embedding API）；AI 回复中的 `[S#]` 引用胶囊支持 3 行悬停预览、点击跳至左侧源码块（含折叠块临时揭示）以及浮动 `返回原阅读位置`（`Alt+←`）回跳栈。
+  - **AI 内联 Mermaid、隐私门控 PlantUML 与两阶段概念配图**：AI 回复中的 Mermaid 代码块按需懒加载本地 `beautiful-mermaid` 渲染（构建期自动剥离远程 Google Fonts 保持零静默外联），支持分屏放大、下载 SVG 与「让 AI 修复」；PlantUML 默认严格离线隐私门控并支持一键转为本地 Mermaid；独立生图 API 面板支持两阶段提示词确认与 `IndexedDB` LRU WebP 缓存。
+  - **双视图知识图谱（先修依赖 DAG ⇄ VOSviewer 语义气泡网络）**：一键在拓扑依赖链（DAG）与确定性 Louvain 聚类 + ForceAtlas2/VOS 双向语义气泡网络之间切换，内置气泡大小 / 气泡着色 / 连线阈值 3 项学术可视化编码控件、悬停共现证据浮窗与点击「让 AI 讲解该簇」。
+  - **非课程通用知识库（`kbType`）与全人群学习闭环**：支持 `course` / `technical` / `project_log` / `adr` / `research` 知识库类型、6 类有向语义关系（`prereq` / `extends` / `contrasts` / `supersedes` / `implements` / `relates`）与自动 `supersededBy` 过时决策警示、`:::adr` 与 `:::postmortem` 容器、Shiki 代码行号/高亮/Diff 样式、错题本与收藏夹日期记录/区间筛选/多维排序、零漂移右侧抽屉锚定、考前倒计时只读冲刺模式、个人自定义闪卡与补充卡片，以及跨知识库 `Cmd+K` 全局检索。
 - **中性优先层级 × 100% 线性图标 × 独立侧栏折叠 × 三档响应式**：全站贯彻克制的中性优先视觉体系、**单主操作（Single Primary CTA）层级**与 **100% Lucide 线性图标规范（零 Emoji 图标）**；左右侧栏支持独立折叠（`[` / `]`），覆盖全流程键盘快捷键（`j`/`k`、`1–5`、`f`、`b`、`n`、`a`、`?`），并完整适配 **Desktop / Tablet / Mobile 三档响应式布局**。
 - **三标签导出与备份中心 × 精细筛选导出 × 本地文件挂载（`ExportCenterDialog`）**：支持按数据类别精细勾选导出/恢复**模块化 JSON 备份**（严格剔除 API Key）、按**组合筛选条件精细过滤**并生成经凭据脱敏与 Token 估算的 **AI Markdown 学习数据包**（三大内置模板），并新增 Tab 3 **File System Access API 本地文件挂载**，支持写回自动同步与**「仅本地文件」隐私模式**（将数据仅保留在挂载的本地磁盘文件中）。
 
@@ -267,6 +274,7 @@ flowchart LR
 | **工业级 AI 工作台、容灾与遥测（v2.2）** | **Master–Detail `AiSettingsDialog`** 完整覆盖 **4 协议**（**OpenAI Chat** / **OpenAI Responses** / **Gemini** / **Anthropic**），支持 `#` 原样覆写与实时端点预览、**多 Key 轮询池**与分 Key 健康检查、在线 `/models` 发现（家族分组 + 能力标签）、显式采样开关与 **4 层首包前容灾故障转移**；右侧零模糊双标签侧栏（`原知识溯源 \| AI 助教`）支持 IndexedDB v5 多会话、**清除上下文分割线**、**`TTFT`/`tokens/s` 遥测**、**PDF 式划词批注**、自动降温**个人记忆库**、**KV 缓存友好拓扑 RAG**、7 种内置教学模式、Key 严格隔离与可选 `/api/ai-proxy` |
 | **v3.0 上下文压缩、薄弱闭环与 SVG 学习分析** | **上下文窗口监控**与 **ACV 启发式结构化压缩/复水**（围栏/公式安全闭合 + 防停滞保护）；**SiliconFlow/DeepSeek `stream_options.include_usage`**（HTTP 400 自动兼容修复）与 **4 协议缓存命中遥测**；**AI-to-FSRS 非破坏性优先闭环**（保持 `cardJson` 不可变）与**双标签薄弱本**；**Dexie v5 分析日志**、**7 张零依赖 SVG 图表**、诊断包一键复制与 **BYOK AI 诊断报告** |
 | **v3.2 全组件双语堆叠、界面国际化、13 主题工坊与三域排版** | `::::compare`、`::::example` 与全类提醒块（`::::pitfall`/`::::condition`/`::::intuition`/`::::proof`/`::::note`）原生双语堆叠对照；**统一 AI 作曲框**配可关闭引文托盘、`14px` 舒适编辑与可持久化拖拽调高；**可扩展界面国际化（`zh-CN` / `en`）**与笔记语言解耦；**Antigravity 启发 `AppearanceDialog`**：**13 套精选浅/深主题 + 自定义色种派生**及**正文/AI/代码三域排版 + 双档 4 级字号** |
+| **v4.0 现代 AI 工作台、三级 RAG、图解/生图与 VOSviewer 气泡图谱** | 自适应侧栏 + 按供应商分组**内联模型快切与 6 档能力守卫思考滑块**、**6 专家 × 3 风格 × 6 `/` 技能**、**双轨安全自动记忆**、**离线标注 \| AI 预填双区划词条**；**三级混合 RAG**（离线全块 BM25+多跳+MMR、`.skemb` Int8 与一键复用/独立 Embedding API）配 `[S#]` 引文回跳与 `Alt+←` 返回栈；本地懒加载 **Mermaid**、隐私门控 **PlantUML** 与两阶段**独立生图 API**；**DAG ⇄ VOSviewer 语义气泡网络**；通用 **`kbType` / ADR / 6 类关系**、日期区间筛选排序、零漂移抽屉锚定、自定义闪卡与跨库 `Cmd+K` |
 | **阅读体验、设计系统与全键盘流** | **中性优先表面色板**、**单主操作 CTA 层级**、**100% Lucide 线性图标（零 Emoji 图标）**、顶栏随滚动自动收纳 + 连续阅读进度条与图钉固定、**左右侧栏独立折叠（`[` / `]`）**、**可交互自定义全键盘流**（`j`/`k`、`1–5`、`f`、`b`、`n`、`a`、`?`，实时录制、作用域冲突检测与单项/全局恢复默认）、**Desktop / Tablet / Mobile 三档响应式**、**专注阅读模式**、**13 套精选浅/深零 FOUC 主题与自定义色种**、**正文/AI/代码三域字体与双档字号**、印刷友好样式表 |
 | **理工富媒体与看图** | 构建期 `katex@0.19` 数学公式、`shiki` 双主题代码高亮与一键复制、`beautiful-mermaid` 双主题矢量图、本地插图自动 Base64 离线内联、`25%–400%` 游标缩放拖拽、**非阻塞可调分屏「对照放大」**（上下 / 左右 / 全屏） |
 | **模拟考场工作台** | 标准试卷单列全宽流（默认 `layout: above`，兼容旧稿 `side`）、**8 类完整题型**（含多空部分给分与分小问 `composite` 综合大题）、随堂练习 / 全真限时模考、未完成草稿自动保存与一键续答、右键划除干扰项、三档置信度、双语 Rubric 勾选算分、全键盘流（`1–4`/`A–D`、`J/K`、`F`、`?`）、考后多维诊断 |
@@ -406,7 +414,7 @@ ScholarKit-Agent-Notes-Exams/
 │   ├── lib/                      # 5 级熟练度色阶、5 色标旗、组合筛选、概念拓扑、上下文指标、薄弱引擎、学习分析、快捷键、appearance（13 套主题与色种）与 i18n（zh-CN/en）
 │   ├── entries/                  # Studio 与 Portable 双模构建入口
 │   └── styles/                   # Tailwind v4 13 套主题与 5 色标旗令牌、三域字体变量与打印样式
-├── tests/                        # 核心单元测试套件（`v2`–`v10`：4 协议 AI、容灾、压缩复水、缓存遥测、薄弱闭环、学习分析、快捷键、双语块与 i18n/外观工坊）
+├── tests/                        # 核心单元测试套件（`v2`–`v15`：4 协议 AI、容灾、压缩复水、缓存遥测、薄弱闭环、学习分析、快捷键、双语块、i18n/外观工坊与 v4.0 工作台/RAG/图解/气泡图谱）
 ├── NOTICE.md                     # MIT 开源许可声明、Cherry Studio 架构/交互设计灵感致谢与第三方开源清单
 └── skills/
     ├── lecture-notes-making/     # 双语课程讲义 AI 技能、course_tools.py、prepare_lecture.py 与测试

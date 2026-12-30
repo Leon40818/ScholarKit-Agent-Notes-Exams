@@ -55,6 +55,40 @@ export interface AiProfile {
   contextWindowOverride?: number | null;
 }
 
+export type AiAutoDistillMemoryMode = 'staging' | 'auto_safe';
+export type AiEmbeddingMode = 'reuse_chat' | 'custom';
+export type AiImageProtocol = 'siliconflow-images' | 'openai-images' | 'gemini-image';
+export type AiImageAspectRatio = '1:1' | '16:9' | '4:3' | '3:4';
+export type AiImageAutoTriggerPolicy = 'slash_draw_only' | 'confirm_card' | 'auto_execute';
+
+export interface AiEmbeddingConfig {
+  enabled: boolean;
+  mode: AiEmbeddingMode;
+  provider: 'openai-compatible' | 'gemini';
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  dimensions?: number | null;
+}
+
+export interface AiImageGenConfig {
+  enabled: boolean;
+  mode: AiEmbeddingMode;
+  protocol: AiImageProtocol;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  defaultAspectRatio: AiImageAspectRatio;
+  autoTriggerPolicy: AiImageAutoTriggerPolicy;
+}
+
+export interface AiPlantUmlConfig {
+  endpoint: string;
+  rememberAllowRemote: boolean;
+}
+
+export const DEFAULT_PLANTUML_ENDPOINT = 'https://www.plantuml.com/plantuml/svg/';
+
 export interface AiConfigState {
   activeProfileId: string;
   profiles: AiProfile[];
@@ -66,6 +100,16 @@ export interface AiConfigState {
   enablePersonalMemory: boolean;
   autoCompactEnabled: boolean;
   autoAddWeaknessFromAi: boolean;
+  /** Session-boundary background Track B memory distillation toggle. */
+  autoDistillEnabled: boolean;
+  /** 'staging' -> 1-click inbox confirmation; 'auto_safe' -> direct unpinned auto-save after hard pipeline. */
+  autoDistillMemoryMode: AiAutoDistillMemoryMode;
+  /** Tier-2 BYOK semantic embedding config (keys strictly isolated in Web Storage). */
+  embedding?: AiEmbeddingConfig;
+  /** Independent image generation API config (keys strictly isolated in Web Storage). */
+  imageGen?: AiImageGenConfig;
+  /** Opt-in remote PlantUML rendering endpoint & privacy consent flag. */
+  plantuml?: AiPlantUmlConfig;
 }
 
 export interface AiPresetTemplate {
@@ -557,6 +601,31 @@ export function createDefaultAiConfig(): AiConfigState {
     enablePersonalMemory: true,
     autoCompactEnabled: false,
     autoAddWeaknessFromAi: false,
+    autoDistillEnabled: true,
+    autoDistillMemoryMode: 'staging',
+    embedding: {
+      enabled: false,
+      mode: 'reuse_chat',
+      provider: 'openai-compatible',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      apiKey: '',
+      model: 'BAAI/bge-m3',
+      dimensions: null,
+    },
+    imageGen: {
+      enabled: false,
+      mode: 'reuse_chat',
+      protocol: 'siliconflow-images',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      apiKey: '',
+      model: 'black-forest-labs/FLUX.1-schnell',
+      defaultAspectRatio: '16:9',
+      autoTriggerPolicy: 'confirm_card',
+    },
+    plantuml: {
+      endpoint: DEFAULT_PLANTUML_ENDPOINT,
+      rememberAllowRemote: false,
+    },
   };
 }
 
@@ -946,6 +1015,87 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
       typeof obj.enablePersonalMemory === 'boolean' ? obj.enablePersonalMemory : true,
     autoCompactEnabled: Boolean(obj.autoCompactEnabled),
     autoAddWeaknessFromAi: Boolean(obj.autoAddWeaknessFromAi),
+    autoDistillEnabled:
+      typeof obj.autoDistillEnabled === 'boolean' ? obj.autoDistillEnabled : true,
+    autoDistillMemoryMode:
+      obj.autoDistillMemoryMode === 'auto_safe' ? 'auto_safe' : 'staging',
+    embedding: normalizeEmbeddingConfig(obj.embedding, defaults.embedding!),
+    imageGen: normalizeImageGenConfig(obj.imageGen, defaults.imageGen!),
+    plantuml: normalizePlantUmlConfig(obj.plantuml, defaults.plantuml!),
+  };
+}
+
+function normalizeEmbeddingConfig(
+  raw: unknown,
+  fallback: AiEmbeddingConfig,
+): AiEmbeddingConfig {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const obj = raw as Record<string, unknown>;
+  const rawDim = obj.dimensions;
+  const dimNum = typeof rawDim === 'number' ? rawDim : Number(rawDim);
+  const dimensions =
+    rawDim !== null && rawDim !== undefined && rawDim !== '' && Number.isFinite(dimNum) && dimNum >= 64
+      ? Math.round(Math.min(4096, dimNum))
+      : null;
+  return {
+    enabled: Boolean(obj.enabled),
+    mode: obj.mode === 'custom' ? 'custom' : 'reuse_chat',
+    provider: obj.provider === 'gemini' ? 'gemini' : 'openai-compatible',
+    baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim() : fallback.baseUrl,
+    apiKey: typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '',
+    model: typeof obj.model === 'string' ? obj.model.trim() : fallback.model,
+    dimensions,
+  };
+}
+
+function normalizeImageGenConfig(
+  raw: unknown,
+  fallback: AiImageGenConfig,
+): AiImageGenConfig {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const obj = raw as Record<string, unknown>;
+  const protocol: AiImageProtocol =
+    obj.protocol === 'openai-images' ||
+    obj.protocol === 'gemini-image' ||
+    obj.protocol === 'siliconflow-images'
+      ? obj.protocol
+      : fallback.protocol;
+  const defaultAspectRatio: AiImageAspectRatio =
+    obj.defaultAspectRatio === '1:1' ||
+    obj.defaultAspectRatio === '16:9' ||
+    obj.defaultAspectRatio === '4:3' ||
+    obj.defaultAspectRatio === '3:4'
+      ? obj.defaultAspectRatio
+      : fallback.defaultAspectRatio;
+  const autoTriggerPolicy: AiImageAutoTriggerPolicy =
+    obj.autoTriggerPolicy === 'slash_draw_only' ||
+    obj.autoTriggerPolicy === 'confirm_card' ||
+    obj.autoTriggerPolicy === 'auto_execute'
+      ? obj.autoTriggerPolicy
+      : fallback.autoTriggerPolicy;
+  return {
+    enabled: Boolean(obj.enabled),
+    mode: obj.mode === 'custom' ? 'custom' : 'reuse_chat',
+    protocol,
+    baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim() : fallback.baseUrl,
+    apiKey: typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '',
+    model: typeof obj.model === 'string' ? obj.model.trim() : fallback.model,
+    defaultAspectRatio,
+    autoTriggerPolicy,
+  };
+}
+
+function normalizePlantUmlConfig(
+  raw: unknown,
+  fallback: AiPlantUmlConfig,
+): AiPlantUmlConfig {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const obj = raw as Record<string, unknown>;
+  const rawEndpoint = typeof obj.endpoint === 'string' ? obj.endpoint.trim() : '';
+  const validEndpoint = /^https?:\/\//i.test(rawEndpoint) ? rawEndpoint : fallback.endpoint;
+  return {
+    endpoint: validEndpoint,
+    rememberAllowRemote: Boolean(obj.rememberAllowRemote),
   };
 }
 

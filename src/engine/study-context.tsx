@@ -15,7 +15,6 @@ import {
   computeFacetCounts,
   countActiveFacets,
   evaluateConceptFilter,
-  legacyMasteryFilterToState,
   normalizeConceptFilter,
   normalizeFilterPreset,
   type ConceptFilterEnv,
@@ -31,8 +30,6 @@ import {
   type FlagColor,
 } from '@/lib/flags';
 import {
-  matchesMasteryFilterStatus,
-  normalizeMasteryFilter,
   normalizeMasteryStatus,
   type MasteryFilter,
 } from '@/lib/mastery';
@@ -73,6 +70,7 @@ import {
   appendFsrsReviewLog,
   deleteCollectionRecord,
   deleteExamDraft,
+  deleteFsrsCard,
   deleteStudyReport as deleteStudyReportRecord,
   deleteUserSetting,
   listUserSettings,
@@ -130,8 +128,51 @@ import {
   type ReviewGradeKey,
 } from './fsrs';
 import { AI_WORKSPACE_RELOAD_EVENT } from './ai-store';
+import {
+  DESKTOP_MIN_VP,
+  DRAWER_DEFAULT_WIDTH,
+  DRAWER_DESKTOP_MIN_VP,
+  DRAWER_MAX_WIDTH,
+  DRAWER_MIN_WIDTH,
+  DRAWER_TABLET_SPLIT_MAX_WIDTH,
+  DRAWER_TABLET_SPLIT_MIN_WIDTH,
+  TABLET_MIN_VP,
+  DrawerLayoutProvider,
+  computeDrawerPushOffset,
+  getMaxDrawerWidth,
+  getViewportTier,
+  useDrawerLayout,
+  type DrawerLayoutContextValue,
+  type DrawerLayoutMetrics,
+  type TabletDrawerMode,
+  type ViewportTier,
+} from './drawer-layout-context';
+import { ToastProvider, useToast, type ToastContextValue } from './toast-context';
 import { BilingualSearchEngine } from './search';
 import { syncToBoundFile } from './sync';
+
+export {
+  DESKTOP_MIN_VP,
+  DRAWER_DEFAULT_WIDTH,
+  DRAWER_DESKTOP_MIN_VP,
+  DRAWER_MAX_WIDTH,
+  DRAWER_MIN_WIDTH,
+  DRAWER_TABLET_SPLIT_MAX_WIDTH,
+  DRAWER_TABLET_SPLIT_MIN_WIDTH,
+  TABLET_MIN_VP,
+  DrawerLayoutProvider,
+  ToastProvider,
+  computeDrawerPushOffset,
+  getMaxDrawerWidth,
+  getViewportTier,
+  useDrawerLayout,
+  useToast,
+  type DrawerLayoutContextValue,
+  type DrawerLayoutMetrics,
+  type TabletDrawerMode,
+  type ToastContextValue,
+  type ViewportTier,
+};
 
 export type AppRoute =
   | { view: 'dashboard' }
@@ -204,9 +245,6 @@ export function revealConceptAnnotation(conceptId: string, annotationId?: string
     }),
   );
 }
-
-export type TabletDrawerMode = 'overlay' | 'split';
-export type ViewportTier = 'mobile' | 'tablet' | 'desktop';
 
 export type {
   AppearanceConfig,
@@ -282,15 +320,9 @@ interface StudyPrefs {
 
 const PREFS_KEY = 'scholarkit:prefs:v1';
 const SESSION_KEY = 'scholarkit:session:v1';
-const DRAWER_WIDTH_KEY = 'scholarkit:drawer-width:v1';
 const LAST_FLAG_COLOR_KEY = 'scholarkit:last-flag-color:v1';
 const FILTER_PRESET_SETTING_KIND = 'filter_preset';
 const FILTER_PRESET_KEY_PREFIX = 'filter_preset:';
-export const DRAWER_MIN_WIDTH = 360;
-export const DRAWER_TABLET_SPLIT_MIN_WIDTH = 300;
-export const DRAWER_TABLET_SPLIT_MAX_WIDTH = 400;
-export const DESKTOP_MIN_VP = 1280;
-export const TABLET_MIN_VP = 768;
 
 function loadInitialLastFlagColor(): FlagColor {
   try {
@@ -301,105 +333,17 @@ function loadInitialLastFlagColor(): FlagColor {
   }
   return 'yellow';
 }
-export const DRAWER_MAX_WIDTH = 1080;
-export const DRAWER_DEFAULT_WIDTH = 480;
-export const DRAWER_DESKTOP_MIN_VP = DESKTOP_MIN_VP;
 
-export function getViewportTier(viewportWidth: number): ViewportTier {
-  if (!Number.isFinite(viewportWidth) || viewportWidth >= DESKTOP_MIN_VP) return 'desktop';
-  if (viewportWidth >= TABLET_MIN_VP) return 'tablet';
-  return 'mobile';
-}
-
-export function getMaxDrawerWidth(
-  viewportWidth: number,
-  tabletDrawerMode: TabletDrawerMode = 'overlay',
-): number {
-  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
-    return DRAWER_MAX_WIDTH;
-  }
-  const tier = getViewportTier(viewportWidth);
-  if (tier === 'desktop') {
-    return Math.max(
-      460,
-      Math.min(
-        DRAWER_MAX_WIDTH,
-        Math.floor(viewportWidth * 0.68),
-        viewportWidth - 520,
-      ),
-    );
-  }
-  if (tier === 'tablet') {
-    if (tabletDrawerMode === 'split') {
-      return Math.min(DRAWER_TABLET_SPLIT_MAX_WIDTH, Math.floor(viewportWidth * 0.44));
-    }
-    return Math.min(540, Math.floor(viewportWidth * 0.85));
-  }
-  return Math.max(280, Math.floor(viewportWidth));
-}
-
-export interface DrawerLayoutMetrics {
-  tier: ViewportTier;
-  maxWidth: number;
-  effectiveWidth: number;
-  pushOffsetPx: number;
-  mainContentWidthPx: number;
-  shouldPushMain: boolean;
-}
-
-export function computeDrawerPushOffset(params: {
-  drawerOpen: boolean;
-  viewportWidth: number;
-  requestedWidth: number;
-  tabletDrawerMode?: TabletDrawerMode;
-}): DrawerLayoutMetrics {
-  const { drawerOpen, viewportWidth, requestedWidth } = params;
-  const tabletMode: TabletDrawerMode = params.tabletDrawerMode === 'split' ? 'split' : 'overlay';
-  const safeVp = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1440;
-  const tier = getViewportTier(safeVp);
-  const maxWidth = getMaxDrawerWidth(safeVp, tabletMode);
-  const minWidth =
-    tier === 'tablet' && tabletMode === 'split'
-      ? Math.min(DRAWER_TABLET_SPLIT_MIN_WIDTH, maxWidth)
-      : tier === 'mobile'
-        ? Math.min(280, maxWidth)
-        : Math.min(DRAWER_MIN_WIDTH, maxWidth);
-
-  const clampedRequested = Number.isFinite(requestedWidth)
-    ? Math.round(requestedWidth)
-    : DRAWER_DEFAULT_WIDTH;
-  const effectiveWidth = Math.min(maxWidth, Math.max(minWidth, clampedRequested));
-  const shouldPushMain =
-    drawerOpen && (tier === 'desktop' || (tier === 'tablet' && tabletMode === 'split'));
-  const pushOffsetPx = shouldPushMain ? effectiveWidth : 0;
-  const mainContentWidthPx = Math.max(0, Math.round(safeVp - pushOffsetPx));
-
-  return {
-    tier,
-    maxWidth,
-    effectiveWidth,
-    pushOffsetPx,
-    mainContentWidthPx,
-    shouldPushMain,
-  };
-}
-
-function clampDrawerWidth(requested: number, maxAllowed: number = DRAWER_MAX_WIDTH): number {
-  const safeMax = Math.max(DRAWER_TABLET_SPLIT_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, maxAllowed));
-  const safeMin = Math.min(DRAWER_MIN_WIDTH, safeMax);
-  if (!Number.isFinite(requested)) return Math.min(DRAWER_DEFAULT_WIDTH, safeMax);
-  return Math.min(safeMax, Math.max(safeMin, Math.round(requested)));
-}
-
-function loadInitialDrawerWidth(): number {
-  try {
-    const raw = localStorage.getItem(DRAWER_WIDTH_KEY);
-    if (!raw) return DRAWER_DEFAULT_WIDTH;
-    const parsed = Number(raw);
-    return clampDrawerWidth(parsed, DRAWER_MAX_WIDTH);
-  } catch {
-    return DRAWER_DEFAULT_WIDTH;
-  }
+// BUG-07 FIX: Filter out untouched seed concept/cloze FSRS cards when serializing to local file,
+// because buildSeedFsrsCards() deterministically recreates untouched seeds on load without bloating disk snapshots.
+function isPersistableFsrsCard(card: StoredFsrsCard): boolean {
+  return (
+    card.reps > 0 ||
+    card.lapses > 0 ||
+    (card.priorityBoost ?? 0) > 0 ||
+    (card.consecutivePassCount ?? 0) > 0 ||
+    card.cardType === 'question'
+  );
 }
 
 interface PersistedSessionState {
@@ -591,9 +535,11 @@ function buildSeedFsrsCards(course: CompiledCourse): StoredFsrsCard[] {
       updatedAt: now.toISOString(),
     });
 
-    // Also seed concise English cloze cards (max 2 per concept to keep queue focused)
-    const enClozes = c.clozeItems.filter((item) => item.lang === 'en').slice(0, 2);
-    for (const item of enClozes) {
+    // Seed ALL cloze cards for this concept (removed legacy 2-card English truncation limit;
+    // falls back to Chinese clozes on zh-only courses with zero English clozes)
+    const enClozes = c.clozeItems.filter((item) => item.lang === 'en');
+    const selectedClozes = enClozes.length > 0 ? enClozes : c.clozeItems;
+    for (const item of selectedClozes) {
       const clozeCard = createInitialFsrsCard(now);
       cards.push({
         id: `${course.meta.id}:cloze:${item.id}`,
@@ -616,6 +562,12 @@ function buildSeedFsrsCards(course: CompiledCourse): StoredFsrsCard[] {
   }
 
   return cards;
+}
+
+export interface JumpOriginEntry {
+  route: AppRoute;
+  scrollY: number;
+  label: string;
 }
 
 interface StudyContextValue {
@@ -657,19 +609,12 @@ interface StudyContextValue {
   leftSidebarCollapsed: boolean;
   rightTocCollapsed: boolean;
   tabletDrawerMode: TabletDrawerMode;
-  viewportTier: ViewportTier;
-  shouldPushMainForDrawer: boolean;
   toggleLeftSidebar: () => void;
   toggleRightToc: () => void;
   setLeftSidebarCollapsed: (collapsed: boolean) => void;
   setRightTocCollapsed: (collapsed: boolean) => void;
   setTabletDrawerMode: (mode: TabletDrawerMode) => void;
 
-  cramPriorityFilter: CramPriorityFilter;
-  setCramPriorityFilter: (filter: CramPriorityFilter) => void;
-  masteryFilter: MasteryFilter;
-  setMasteryFilter: (filter: MasteryFilter) => void;
-  matchesMasteryFilter: (conceptId: string, filter?: MasteryFilter) => boolean;
   lastVisitedModuleId: string | null;
 
   conceptProgress: Record<string, ConceptProgressRecord>;
@@ -726,6 +671,18 @@ interface StudyContextValue {
   fsrsCards: StoredFsrsCard[];
   dueFsrsCards: StoredFsrsCard[];
   rateFsrsCard: (cardId: string, grade: ReviewGradeKey, durationMs?: number) => Promise<void>;
+  addCustomFsrsCard: (input: {
+    conceptId?: string;
+    moduleId?: string;
+    title: string;
+    frontHtml: string;
+    backHtml: string;
+  }) => Promise<StoredFsrsCard>;
+  updateCustomFsrsCard: (
+    cardId: string,
+    patch: { title?: string; frontHtml?: string; backHtml?: string; paused?: boolean },
+  ) => Promise<void>;
+  deleteCustomFsrsCard: (cardId: string) => Promise<void>;
 
   fsrsReviewLogs: FsrsReviewLogRecord[];
   dailyStudyStats: DailyStudyStatRecord[];
@@ -776,10 +733,6 @@ interface StudyContextValue {
   drawerConceptId: string | null;
   drawerOpen: boolean;
   drawerHistory: string[];
-  drawerWidth: number;
-  effectiveDrawerWidth: number;
-  maxDrawerWidth: number;
-  setDrawerWidth: (w: number) => void;
   openConceptDrawer: (conceptId: string, options?: { fromDrawer?: boolean }) => void;
   goBackConceptDrawer: () => void;
   closeConceptDrawer: () => void;
@@ -804,6 +757,18 @@ interface StudyContextValue {
   setInspectorDock: (mode: InspectorDockMode) => void;
   returnToDockedInspector: () => void;
 
+  /** Cooperative [S#] citation back-jump stack & temporary reveal of filtered blocks. */
+  jumpOriginStack: JumpOriginEntry[];
+  ephemeralRevealBlockId: string | null;
+  jumpToCitationSource: (citation: {
+    moduleId: string;
+    blockId?: string;
+    conceptId?: string;
+    label: string;
+  }) => void;
+  returnToJumpOrigin: () => void;
+  clearJumpOriginStack: () => void;
+
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
   exportCenterOpen: boolean;
@@ -812,7 +777,6 @@ interface StudyContextValue {
   closeExportCenter: () => void;
   searchEngine: BilingualSearchEngine;
   reloadStorage: () => Promise<void>;
-  toastMessage: string | null;
   showToast: (msg: string) => void;
 }
 
@@ -829,6 +793,8 @@ export interface ConceptFilterContextValue {
   filterBarOpen: boolean;
   setFilterBarOpen: React.Dispatch<React.SetStateAction<boolean>>;
   toggleFilterBar: () => void;
+  cramPriorityFilter: CramPriorityFilter;
+  setCramPriorityFilter: (filter: CramPriorityFilter) => void;
   filterPresets: FilterPresetRecord[];
   saveFilterPreset: (name: string, filter?: ConceptFilterState) => Promise<FilterPresetRecord>;
   deleteFilterPreset: (presetId: string) => Promise<void>;
@@ -841,7 +807,20 @@ export interface ConceptFilterContextValue {
 const StudyContext = createContext<StudyContextValue | null>(null);
 const ConceptFilterContext = createContext<ConceptFilterContextValue | null>(null);
 
-export function StudyProvider({
+export function StudyProvider(props: {
+  courses: CompiledCourse[];
+  initialRoute: AppRoute;
+  isPortable?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <ToastProvider>
+      <StudyProviderInner {...props} />
+    </ToastProvider>
+  );
+}
+
+function StudyProviderInner({
   courses,
   initialRoute,
   isPortable = false,
@@ -852,6 +831,7 @@ export function StudyProvider({
   isPortable?: boolean;
   children: React.ReactNode;
 }) {
+  const { showToast } = useToast();
   const initialSession = useMemo(
     () => resolveInitialSession(courses, initialRoute, isPortable),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -945,11 +925,10 @@ export function StudyProvider({
   const [rightPanelTab, setRightPanelTabState] = useState<RightPanelTab>('context');
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiContextSeed, setAiContextSeed] = useState<AiContextSeed | null>(null);
-  const [drawerWidth, setDrawerWidthState] = useState<number>(() => loadInitialDrawerWidth());
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1440,
-  );
   const [inspectedMedia, setInspectedMedia] = useState<MediaInspectorItem | null>(null);
+  const [jumpOriginStack, setJumpOriginStack] = useState<JumpOriginEntry[]>([]);
+  const [ephemeralRevealBlockId, setEphemeralRevealBlockId] = useState<string | null>(null);
+  const ephemeralFlashTimerRef = useRef<number | null>(null);
   const [inspectorDock, setInspectorDockState] = useState<InspectorDockMode>('top');
   const [lastDockedMode, setLastDockedMode] = useState<'top' | 'left'>('top');
   const [inspectorSessionId, setInspectorSessionId] = useState(0);
@@ -960,69 +939,9 @@ export function StudyProvider({
   const preSplitScrollYRef = useRef(0);
   const preserveScrollOnCloseRef = useRef(true);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const drawerOpen = Boolean(
     aiPanelOpen || (drawerConceptId && activeCourse.concepts[drawerConceptId]),
-  );
-  const drawerLayout = useMemo(
-    () =>
-      computeDrawerPushOffset({
-        drawerOpen,
-        viewportWidth,
-        requestedWidth: drawerWidth,
-        tabletDrawerMode: prefs.tabletDrawerMode,
-      }),
-    [drawerOpen, viewportWidth, drawerWidth, prefs.tabletDrawerMode],
-  );
-  const viewportTier = drawerLayout.tier;
-  const maxDrawerWidth = drawerLayout.maxWidth;
-  const effectiveDrawerWidth = drawerLayout.effectiveWidth;
-  const shouldPushMainForDrawer = drawerLayout.shouldPushMain;
-
-  useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.style.setProperty(
-      '--sk-drawer-offset',
-      `${drawerLayout.pushOffsetPx}px`,
-    );
-    document.documentElement.setAttribute('data-drawer-open', drawerOpen ? 'true' : 'false');
-    document.documentElement.setAttribute('data-viewport-tier', viewportTier);
-    document.documentElement.setAttribute(
-      'data-drawer-mode',
-      shouldPushMainForDrawer ? 'push' : 'overlay',
-    );
-  }, [drawerOpen, drawerLayout.pushOffsetPx, viewportTier, shouldPushMainForDrawer]);
-
-  useEffect(() => {
-    return () => {
-      document.documentElement.style.setProperty('--sk-drawer-offset', '0px');
-      document.documentElement.removeAttribute('data-drawer-open');
-      document.documentElement.removeAttribute('data-drawer-resizing');
-      document.documentElement.removeAttribute('data-viewport-tier');
-      document.documentElement.removeAttribute('data-drawer-mode');
-    };
-  }, []);
-
-  const setDrawerWidth = useCallback(
-    (w: number) => {
-      const clamped = clampDrawerWidth(
-        w,
-        getMaxDrawerWidth(window.innerWidth, prefs.tabletDrawerMode),
-      );
-      setDrawerWidthState(clamped);
-      try {
-        localStorage.setItem(DRAWER_WIDTH_KEY, String(clamped));
-      } catch {
-        // ignore quota errors
-      }
-    },
-    [prefs.tabletDrawerMode],
   );
 
   const setRightPanelTab = useCallback((tab: RightPanelTab) => {
@@ -1164,16 +1083,6 @@ export function StudyProvider({
     closeConceptDrawer,
     closeMediaInspector,
   ]);
-
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-  }, []);
-
-  useEffect(() => {
-    if (!toastMessage) return;
-    const t = setTimeout(() => setToastMessage(null), 2600);
-    return () => clearTimeout(t);
-  }, [toastMessage]);
 
   // Apply theme, multi-theme tokens & 3-domain typography to documentElement
   useEffect(() => {
@@ -1487,7 +1396,8 @@ export function StudyProvider({
       );
       return {
         conceptProgress: Object.values(conceptProgressRef.current),
-        fsrsCards: allFsrsCardsRef.current,
+        // BUG-07 FIX: Omit untouched static seed concept/cloze FSRS cards to prevent snapshot bloat
+        fsrsCards: allFsrsCardsRef.current.filter(isPersistableFsrsCard),
         examAttempts: allExamAttemptsRef.current,
         wrongItems: allWrongItemsRef.current,
         examDrafts: Object.values(allExamDraftsRef.current),
@@ -1644,6 +1554,18 @@ export function StudyProvider({
     };
   }, [hydrateFromLocalSnapshot]);
 
+  // BUG-25 FIX: Listen for browser hashchange (back/forward navigation or external hash edits)
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHashRoute(activeCourse);
+      if (parsed) {
+        setRoute(parsed);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [activeCourse]);
+
   // Persist current route + sync lightweight URL hash (zero server-side config needed on Cloudflare)
   useEffect(() => {
     const hash = routeToHash(route);
@@ -1713,6 +1635,81 @@ export function StudyProvider({
     },
     [activeCourse.meta.id],
   );
+
+  const jumpToCitationSource = useCallback(
+    (citation: {
+      moduleId: string;
+      blockId?: string;
+      conceptId?: string;
+      label: string;
+    }) => {
+      if (!citation.moduleId) return;
+      const currentScrollY = typeof window !== 'undefined' ? Math.round(window.scrollY) : 0;
+      const currentMod =
+        route.view === 'module'
+          ? activeCourse.modules.find((m) => m.meta.id === route.moduleId)
+          : undefined;
+      const originLabel =
+        currentMod?.meta.title.zh ??
+        (route.view === 'exam' ? '模拟考场' : route.view === 'dashboard' ? '学习总览' : '原阅读位置');
+      setJumpOriginStack((prev) =>
+        [{ route, scrollY: currentScrollY, label: originLabel }, ...prev].slice(0, 12),
+      );
+
+      const targetBlockId = citation.blockId || citation.conceptId || null;
+      setEphemeralRevealBlockId(targetBlockId);
+
+      const anchor = citation.conceptId
+        ? `concept-${citation.conceptId}`
+        : citation.blockId
+          ? `block-${citation.blockId}`
+          : undefined;
+
+      navigate({ view: 'module', moduleId: citation.moduleId, anchor });
+
+      if (typeof window !== 'undefined') {
+        if (ephemeralFlashTimerRef.current !== null) {
+          window.clearTimeout(ephemeralFlashTimerRef.current);
+        }
+        window.setTimeout(() => {
+          const el =
+            (citation.conceptId ? document.getElementById(`concept-${citation.conceptId}`) : null) ??
+            (citation.blockId ? document.getElementById(`block-${citation.blockId}`) : null) ??
+            (citation.blockId
+              ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(citation.blockId)}"]`)
+              : null);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.classList.add('ring-2', 'ring-primary', 'ring-offset-2');
+            ephemeralFlashTimerRef.current = window.setTimeout(() => {
+              el.classList.remove('ring-2', 'ring-primary', 'ring-offset-2');
+            }, 2600);
+          }
+        }, 120);
+      }
+    },
+    [route, activeCourse.modules, navigate],
+  );
+
+  const returnToJumpOrigin = useCallback(() => {
+    setJumpOriginStack((prev) => {
+      if (prev.length === 0) return prev;
+      const [top, ...rest] = prev;
+      setEphemeralRevealBlockId(null);
+      navigate(top.route);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => {
+          window.scrollTo({ top: top.scrollY, behavior: 'instant' as ScrollBehavior });
+        }, 80);
+      }
+      return rest;
+    });
+  }, [navigate]);
+
+  const clearJumpOriginStack = useCallback(() => {
+    setJumpOriginStack([]);
+    setEphemeralRevealBlockId(null);
+  }, []);
 
   const courseConceptProgress = useMemo(() => {
     const out: Record<string, ConceptProgressRecord> = {};
@@ -1936,11 +1933,26 @@ export function StudyProvider({
 
   const preserveConceptProgressExtras = (
     source?: ConceptProgressRecord,
-  ): Pick<ConceptProgressRecord, 'aiAskCount' | 'lastAiAskedAt' | 'weaknessSignals'> => ({
+  ): Pick<
+    ConceptProgressRecord,
+    | 'flaggedAt'
+    | 'deletedAnnotationIds'
+    | 'aiAskCount'
+    | 'lastAiAskedAt'
+    | 'weaknessSignals'
+    | 'deletedWeaknessSignalIds'
+  > => ({
+    ...(source?.flaggedAt ? { flaggedAt: source.flaggedAt } : {}),
+    ...(source?.deletedAnnotationIds && source.deletedAnnotationIds.length > 0
+      ? { deletedAnnotationIds: source.deletedAnnotationIds }
+      : {}),
     ...(source?.aiAskCount !== undefined ? { aiAskCount: source.aiAskCount } : {}),
     ...(source?.lastAiAskedAt !== undefined ? { lastAiAskedAt: source.lastAiAskedAt } : {}),
     ...(source?.weaknessSignals && source.weaknessSignals.length > 0
       ? { weaknessSignals: source.weaknessSignals }
+      : {}),
+    ...(source?.deletedWeaknessSignalIds && source.deletedWeaknessSignalIds.length > 0
+      ? { deletedWeaknessSignalIds: source.deletedWeaknessSignalIds }
       : {}),
   });
 
@@ -1967,28 +1979,12 @@ export function StudyProvider({
         ...preserveConceptProgressExtras(existing),
         updatedAt: new Date().toISOString(),
       };
-      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
-      setConceptProgressMap((prev) => {
-        const prevRec = prev[key];
-        const preservedFlag = prevRec
-          ? normalizeFlagColor(prevRec.flagColor, prevRec.flagged)
-          : existingFlag;
-        const preservedAnnotations = prevRec?.annotations ?? existing?.annotations;
-        const merged: ConceptProgressRecord = {
-          ...rec,
-          note: prevRec?.note ?? rec.note,
-          flagColor: preservedFlag,
-          flagged: Boolean(preservedFlag),
-          ...(preservedAnnotations && preservedAnnotations.length > 0
-            ? { annotations: preservedAnnotations }
-            : {}),
-          ...preserveConceptProgressExtras(prevRec ?? existing),
-        };
-        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
-        return { ...prev, [key]: merged };
-      });
+      // BUG-01 FIX: Synchronously update ref BEFORE setState & syncToBoundFile
+      const nextMap = { ...conceptProgressRef.current, [key]: rec };
+      conceptProgressRef.current = nextMap;
+      setConceptProgressMap(nextMap);
       if (!isLocalFileOnlyActive()) {
-        await upsertConceptProgress(conceptProgressRef.current[key]);
+        await upsertConceptProgress(rec);
       }
       if (status !== 'unassessed' && status !== prevStatus) {
         void bumpDailyStudyStat({ conceptsAssessed: 1 }, { skipSync: true });
@@ -2019,28 +2015,11 @@ export function StudyProvider({
         ...preserveConceptProgressExtras(existing),
         updatedAt: new Date().toISOString(),
       };
-      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
-      setConceptProgressMap((prev) => {
-        const prevRec = prev[key];
-        const preservedFlag = prevRec
-          ? normalizeFlagColor(prevRec.flagColor, prevRec.flagged)
-          : existingFlag;
-        const preservedAnnotations = prevRec?.annotations ?? existing?.annotations;
-        const merged: ConceptProgressRecord = {
-          ...rec,
-          status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
-          flagColor: preservedFlag,
-          flagged: Boolean(preservedFlag),
-          ...(preservedAnnotations && preservedAnnotations.length > 0
-            ? { annotations: preservedAnnotations }
-            : {}),
-          ...preserveConceptProgressExtras(prevRec ?? existing),
-        };
-        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
-        return { ...prev, [key]: merged };
-      });
+      const nextMap = { ...conceptProgressRef.current, [key]: rec };
+      conceptProgressRef.current = nextMap;
+      setConceptProgressMap(nextMap);
       if (!isLocalFileOnlyActive()) {
-        await upsertConceptProgress(conceptProgressRef.current[key]);
+        await upsertConceptProgress(rec);
       }
       void syncToBoundFile();
     },
@@ -2058,8 +2037,13 @@ export function StudyProvider({
           // ignore
         }
       }
+      const nowIso = new Date().toISOString();
       const key = `${activeCourse.meta.id}:${conceptId}`;
       const existing = conceptProgressRef.current[key];
+      const extras = preserveConceptProgressExtras(existing);
+      if (!normalizedColor) {
+        delete extras.flaggedAt;
+      }
       const rec: ConceptProgressRecord = {
         key,
         courseId: activeCourse.meta.id,
@@ -2071,34 +2055,25 @@ export function StudyProvider({
         ...(existing?.annotations && existing.annotations.length > 0
           ? { annotations: existing.annotations }
           : {}),
-        ...preserveConceptProgressExtras(existing),
-        updatedAt: new Date().toISOString(),
+        ...extras,
+        ...(normalizedColor ? { flaggedAt: nowIso } : {}),
+        updatedAt: nowIso,
       };
-      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
-      setConceptProgressMap((prev) => {
-        const prevRec = prev[key];
-        const preservedAnnotations = prevRec?.annotations ?? existing?.annotations;
-        const merged: ConceptProgressRecord = {
-          ...rec,
-          status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
-          note: prevRec?.note ?? rec.note,
-          flagColor: normalizedColor,
-          flagged: Boolean(normalizedColor),
-          ...(preservedAnnotations && preservedAnnotations.length > 0
-            ? { annotations: preservedAnnotations }
-            : {}),
-          ...preserveConceptProgressExtras(prevRec ?? existing),
-        };
-        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
-        return { ...prev, [key]: merged };
-      });
+      const nextMap = { ...conceptProgressRef.current, [key]: rec };
+      conceptProgressRef.current = nextMap;
+      setConceptProgressMap(nextMap);
+      const isEn = uiLocaleRef.current === 'en';
       showToast(
         normalizedColor
-          ? `已标记${FLAG_META[normalizedColor].label}`
-          : '已取消标旗',
+          ? isEn
+            ? `Flagged: ${FLAG_META[normalizedColor].enLabel}`
+            : `已标记${FLAG_META[normalizedColor].label}`
+          : isEn
+            ? 'Flag removed'
+            : '已取消标旗',
       );
       if (!isLocalFileOnlyActive()) {
-        await upsertConceptProgress(conceptProgressRef.current[key]);
+        await upsertConceptProgress(rec);
       }
       void syncToBoundFile();
     },
@@ -2135,6 +2110,12 @@ export function StudyProvider({
         ...(existing?.annotations ?? []).filter((a) => a.id !== normalized.id),
         normalized,
       ];
+      const extras = preserveConceptProgressExtras(existing);
+      if (extras.deletedAnnotationIds) {
+        const filteredTomb = extras.deletedAnnotationIds.filter((tid) => tid !== normalized.id);
+        if (filteredTomb.length > 0) extras.deletedAnnotationIds = filteredTomb;
+        else delete extras.deletedAnnotationIds;
+      }
       const rec: ConceptProgressRecord = {
         key,
         courseId: activeCourse.meta.id,
@@ -2144,37 +2125,27 @@ export function StudyProvider({
         flagColor: existingFlag,
         flagged: Boolean(existingFlag),
         annotations: nextAnns,
-        ...preserveConceptProgressExtras(existing),
+        ...extras,
         updatedAt: nowIso,
       };
-      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: rec };
-      setConceptProgressMap((prev) => {
-        const prevRec = prev[key];
-        const preservedFlag = prevRec
-          ? normalizeFlagColor(prevRec.flagColor, prevRec.flagged)
-          : existingFlag;
-        const mergedAnns = [
-          ...(prevRec?.annotations ?? existing?.annotations ?? []).filter(
-            (a) => a.id !== normalized.id,
-          ),
-          normalized,
-        ];
-        const merged: ConceptProgressRecord = {
-          ...rec,
-          status: prevRec ? normalizeMasteryStatus(prevRec.status) : rec.status,
-          note: prevRec?.note ?? rec.note,
-          flagColor: preservedFlag,
-          flagged: Boolean(preservedFlag),
-          annotations: mergedAnns,
-          ...preserveConceptProgressExtras(prevRec ?? existing),
-        };
-        conceptProgressRef.current = { ...conceptProgressRef.current, [key]: merged };
-        return { ...prev, [key]: merged };
-      });
-      const conceptTitle = activeCourse.concepts[conceptId]?.concept.titleZh;
-      showToast(conceptTitle ? `已批注至「${conceptTitle}」` : '已保存批注到知识卡');
+      const nextMap = { ...conceptProgressRef.current, [key]: rec };
+      conceptProgressRef.current = nextMap;
+      setConceptProgressMap(nextMap);
+      const isEn = uiLocaleRef.current === 'en';
+      const conceptTitle = isEn
+        ? activeCourse.concepts[conceptId]?.concept.titleEn
+        : activeCourse.concepts[conceptId]?.concept.titleZh;
+      showToast(
+        conceptTitle
+          ? isEn
+            ? `Annotated on "${conceptTitle}"`
+            : `已批注至「${conceptTitle}」`
+          : isEn
+            ? 'Annotation saved to concept card'
+            : '已保存批注到知识卡',
+      );
       if (!isLocalFileOnlyActive()) {
-        await upsertConceptProgress(conceptProgressRef.current[key]);
+        await upsertConceptProgress(rec);
       }
       void bumpDailyStudyStat({ annotationsAdded: 1 }, { skipSync: true });
       void syncToBoundFile();
@@ -2210,8 +2181,9 @@ export function StudyProvider({
         delete updatedRec.annotations;
       }
 
-      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: updatedRec };
-      setConceptProgressMap((prev) => ({ ...prev, [key]: updatedRec }));
+      const nextMap = { ...conceptProgressRef.current, [key]: updatedRec };
+      conceptProgressRef.current = nextMap;
+      setConceptProgressMap(nextMap);
       if (!isLocalFileOnlyActive()) {
         await upsertConceptProgress(updatedRec);
       }
@@ -2227,8 +2199,13 @@ export function StudyProvider({
       if (!existing?.annotations || existing.annotations.length === 0) return;
 
       const remaining = existing.annotations.filter((a) => a.id !== annId);
+      // BUG-06 FIX: Record tombstone ID so deleted annotation never resurrects on sync/import merge
+      const nextTombstones = Array.from(
+        new Set([...(existing.deletedAnnotationIds ?? []), annId]),
+      ).slice(-128);
       const updatedRec: ConceptProgressRecord = {
         ...existing,
+        deletedAnnotationIds: nextTombstones,
         updatedAt: new Date().toISOString(),
       };
       if (remaining.length > 0) {
@@ -2237,9 +2214,10 @@ export function StudyProvider({
         delete updatedRec.annotations;
       }
 
-      conceptProgressRef.current = { ...conceptProgressRef.current, [key]: updatedRec };
-      setConceptProgressMap((prev) => ({ ...prev, [key]: updatedRec }));
-      showToast('已删除批注');
+      const nextMap = { ...conceptProgressRef.current, [key]: updatedRec };
+      conceptProgressRef.current = nextMap;
+      setConceptProgressMap(nextMap);
+      showToast(uiLocaleRef.current === 'en' ? 'Annotation deleted' : '已删除批注');
       if (!isLocalFileOnlyActive()) {
         await upsertConceptProgress(updatedRec);
       }
@@ -2287,11 +2265,26 @@ export function StudyProvider({
         ? target.conceptIds.filter((id) => id !== conceptId)
         : [...target.conceptIds, conceptId];
 
+      const nextAddedAtByConcept: Record<string, string> = {
+        ...(target.addedAtByConcept ?? {}),
+      };
+      if (exists) {
+        delete nextAddedAtByConcept[conceptId];
+      } else {
+        nextAddedAtByConcept[conceptId] = nowIso;
+      }
+
       const updated: ConceptCollectionRecord = {
         ...target,
         conceptIds: nextConceptIds,
+        ...(Object.keys(nextAddedAtByConcept).length > 0
+          ? { addedAtByConcept: nextAddedAtByConcept }
+          : {}),
         updatedAt: nowIso,
       };
+      if (Object.keys(nextAddedAtByConcept).length === 0) {
+        delete updated.addedAtByConcept;
+      }
 
       const nextList = currentList.some((c) => c.id === updated.id)
         ? currentList.map((c) => (c.id === updated.id ? updated : c))
@@ -2299,7 +2292,16 @@ export function StudyProvider({
 
       collectionsRef.current = nextList;
       setAllCollections(nextList);
-      showToast(exists ? `已移出「${updated.name}」` : `已收藏至「${updated.name}」`);
+      const isEn = uiLocaleRef.current === 'en';
+      showToast(
+        exists
+          ? isEn
+            ? `Removed from "${updated.name}"`
+            : `已移出「${updated.name}」`
+          : isEn
+            ? `Saved to "${updated.name}"`
+            : `已收藏至「${updated.name}」`,
+      );
       if (!isLocalFileOnlyActive()) {
         await upsertCollection(updated);
       }
@@ -2482,11 +2484,10 @@ export function StudyProvider({
         delete updated.boostReason;
       }
 
-      setAllFsrsCards((prev) => {
-        const next = prev.map((c) => (c.id === cardId ? updated : c));
-        allFsrsCardsRef.current = next;
-        return next;
-      });
+      // BUG-01 FIX: Synchronously update ref BEFORE setState & syncToBoundFile
+      const nextFsrsList = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+      allFsrsCardsRef.current = nextFsrsList;
+      setAllFsrsCards(nextFsrsList);
       if (!isLocalFileOnlyActive()) {
         await upsertFsrsCard(updated);
       }
@@ -2842,15 +2843,15 @@ export function StudyProvider({
       const deltaQuestions = Math.max(0, nextCounts.submitted - prevCounts.submitted);
       const deltaCorrect = Math.max(0, nextCounts.correct - prevCounts.correct);
 
-      setAllExamAttempts((prev) => {
-        const idx = prev.findIndex((a) => a.id === attempt.id);
-        const next =
-          idx >= 0
-            ? prev.map((a, i) => (i === idx ? attempt : a))
-            : [attempt, ...prev];
-        allExamAttemptsRef.current = next;
-        return next;
-      });
+      // BUG-01 FIX: Synchronously update ref BEFORE setState & syncToBoundFile
+      const prevAttempts = allExamAttemptsRef.current;
+      const attemptIdx = prevAttempts.findIndex((a) => a.id === attempt.id);
+      const nextAttempts =
+        attemptIdx >= 0
+          ? prevAttempts.map((a, i) => (i === attemptIdx ? attempt : a))
+          : [attempt, ...prevAttempts];
+      allExamAttemptsRef.current = nextAttempts;
+      setAllExamAttempts(nextAttempts);
       if (!isLocalFileOnlyActive()) {
         await upsertExamAttempt(attempt);
       }
@@ -2874,7 +2875,8 @@ export function StudyProvider({
     ) => {
       if (!isWrong && !isLowConfidence) return;
       const id = `${activeCourse.meta.id}:${examId}:${question.id}`;
-      const existing = allWrongItems.find((w) => w.id === id);
+      // BUG-01 & BUG-11 FIX: Read & update latest refs synchronously so batch exam grading never loses counts or inserts duplicate FSRS cards
+      const existing = allWrongItemsRef.current.find((w) => w.id === id);
       const nowIso = new Date().toISOString();
       const updated: WrongItemRecord = {
         id,
@@ -2884,25 +2886,25 @@ export function StudyProvider({
         conceptIds: question.conceptIds,
         wrongCount: (existing?.wrongCount ?? 0) + (isWrong ? 1 : 0),
         lowConfidenceCount: (existing?.lowConfidenceCount ?? 0) + (isLowConfidence ? 1 : 0),
+        firstTriggeredAt: existing?.firstTriggeredAt ?? existing?.lastTriggeredAt ?? nowIso,
         lastTriggeredAt: nowIso,
         resolved: false,
       };
-      setAllWrongItems((prev) => {
-        const idx = prev.findIndex((w) => w.id === id);
-        const next =
-          idx >= 0
-            ? prev.map((w, i) => (i === idx ? updated : w))
-            : [updated, ...prev];
-        allWrongItemsRef.current = next;
-        return next;
-      });
+      const prevWrongs = allWrongItemsRef.current;
+      const wrongIdx = prevWrongs.findIndex((w) => w.id === id);
+      const nextWrongs =
+        wrongIdx >= 0
+          ? prevWrongs.map((w, i) => (i === wrongIdx ? updated : w))
+          : [updated, ...prevWrongs];
+      allWrongItemsRef.current = nextWrongs;
+      setAllWrongItems(nextWrongs);
       if (!isLocalFileOnlyActive()) {
         await upsertWrongItem(updated);
       }
 
       // Also enroll this question into the FSRS queue so it comes back via spaced repetition!
       const fsrsId = `${activeCourse.meta.id}:question:${examId}:${question.id}`;
-      const hasCard = allFsrsCards.some((c) => c.id === fsrsId);
+      const hasCard = allFsrsCardsRef.current.some((c) => c.id === fsrsId);
       if (!hasCard) {
         const now = new Date();
         const card = createInitialFsrsCard(now);
@@ -2915,7 +2917,7 @@ export function StudyProvider({
           new Set(
             question.conceptIds
               .map((cid) => activeCourse.concepts[cid]?.concept.moduleId)
-              .filter((id): id is string => Boolean(id)),
+              .filter((mid): mid is string => Boolean(mid)),
           ),
         );
         const newFsrs: StoredFsrsCard = {
@@ -2935,36 +2937,125 @@ export function StudyProvider({
           cardJson: serializeCard(card),
           updatedAt: nowIso,
         };
-        setAllFsrsCards((prev) => {
-          const next = [newFsrs, ...prev];
-          allFsrsCardsRef.current = next;
-          return next;
-        });
+        const nextFsrs = [newFsrs, ...allFsrsCardsRef.current];
+        allFsrsCardsRef.current = nextFsrs;
+        setAllFsrsCards(nextFsrs);
         if (!isLocalFileOnlyActive()) {
           await upsertFsrsCard(newFsrs);
         }
       }
       void syncToBoundFile();
     },
-    [activeCourse.meta.id, activeCourse.concepts, allWrongItems, allFsrsCards],
+    [activeCourse.meta.id, activeCourse.concepts],
   );
+
+  const addCustomFsrsCard = useCallback(
+    async (input: {
+      conceptId?: string;
+      moduleId?: string;
+      title: string;
+      frontHtml: string;
+      backHtml: string;
+    }): Promise<StoredFsrsCard> => {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const card = createInitialFsrsCard(now);
+      const conceptRec = input.conceptId ? activeCourse.concepts[input.conceptId] : undefined;
+      const resolvedModuleId = input.moduleId ?? conceptRec?.concept.moduleId;
+      const id = `${activeCourse.meta.id}:custom:${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const newCard: StoredFsrsCard = {
+        id,
+        courseId: activeCourse.meta.id,
+        cardType: 'cloze',
+        refId: id,
+        conceptId: input.conceptId || '',
+        ...(resolvedModuleId ? { moduleId: resolvedModuleId, moduleIds: [resolvedModuleId] } : {}),
+        title: input.title.trim().slice(0, 120) || '个人挖空闪卡',
+        frontHtml: input.frontHtml,
+        backHtml: input.backHtml,
+        dueAt: now.getTime(),
+        reps: 0,
+        lapses: 0,
+        cardJson: serializeCard(card),
+        updatedAt: nowIso,
+      };
+      const nextFsrs = [newCard, ...allFsrsCardsRef.current];
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(newCard);
+      }
+      void syncToBoundFile();
+      return newCard;
+    },
+    [activeCourse.meta.id, activeCourse.concepts],
+  );
+
+  const updateCustomFsrsCard = useCallback(
+    async (
+      cardId: string,
+      patch: { title?: string; frontHtml?: string; backHtml?: string; paused?: boolean },
+    ) => {
+      const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+      if (!target) return;
+      const updated: StoredFsrsCard = {
+        ...target,
+        ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 120) } : {}),
+        ...(patch.frontHtml !== undefined ? { frontHtml: patch.frontHtml } : {}),
+        ...(patch.backHtml !== undefined ? { backHtml: patch.backHtml } : {}),
+        ...(patch.paused !== undefined
+          ? {
+              dueAt: patch.paused
+                ? Date.now() + 365 * 10 * 24 * 60 * 60 * 1000
+                : Date.now(),
+            }
+          : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(updated);
+      }
+      void syncToBoundFile();
+    },
+    [],
+  );
+
+  const deleteCustomFsrsCard = useCallback(async (cardId: string) => {
+    const nextFsrs = allFsrsCardsRef.current.filter((c) => c.id !== cardId);
+    allFsrsCardsRef.current = nextFsrs;
+    setAllFsrsCards(nextFsrs);
+    if (!isLocalFileOnlyActive()) {
+      await deleteFsrsCard(cardId).catch(() => undefined);
+    }
+    void syncToBoundFile();
+  }, []);
 
   const toggleWrongResolved = useCallback(
     async (wrongId: string, resolved: boolean) => {
-      const target = allWrongItems.find((w) => w.id === wrongId);
+      // BUG-01 & BUG-11 FIX: Read & update latest ref synchronously + record resolvedAt timestamp
+      const target = allWrongItemsRef.current.find((w) => w.id === wrongId);
       if (!target) return;
-      const updated = { ...target, resolved };
-      setAllWrongItems((prev) => {
-        const next = prev.map((w) => (w.id === wrongId ? updated : w));
-        allWrongItemsRef.current = next;
-        return next;
-      });
+      const nowIso = new Date().toISOString();
+      const updated: WrongItemRecord = {
+        ...target,
+        resolved,
+        ...(resolved ? { resolvedAt: nowIso } : {}),
+      };
+      if (!resolved) {
+        delete updated.resolvedAt;
+      }
+      const nextWrongs = allWrongItemsRef.current.map((w) => (w.id === wrongId ? updated : w));
+      allWrongItemsRef.current = nextWrongs;
+      setAllWrongItems(nextWrongs);
       if (!isLocalFileOnlyActive()) {
         await upsertWrongItem(updated);
       }
       void syncToBoundFile();
     },
-    [allWrongItems],
+    [],
   );
 
   const searchEngine = useMemo(() => {
@@ -2995,11 +3086,9 @@ export function StudyProvider({
     if (!isLocalFileOnlyActive()) {
       saveExamDraftSyncAndAsync(draft);
     }
-    setAllExamDrafts((prev) => {
-      const next = { ...prev, [draft.id]: draft };
-      allExamDraftsRef.current = next;
-      return next;
-    });
+    const nextDrafts = { ...allExamDraftsRef.current, [draft.id]: draft };
+    allExamDraftsRef.current = nextDrafts;
+    setAllExamDrafts(nextDrafts);
     if (isLocalFileOnlyActive()) {
       void syncToBoundFile();
     }
@@ -3008,13 +3097,12 @@ export function StudyProvider({
   const clearExamDraftState = useCallback(
     async (examId: string) => {
       const id = `${activeCourse.meta.id}:${examId}`;
-      setAllExamDrafts((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        allExamDraftsRef.current = next;
-        return next;
-      });
+      if (id in allExamDraftsRef.current) {
+        const nextDrafts = { ...allExamDraftsRef.current };
+        delete nextDrafts[id];
+        allExamDraftsRef.current = nextDrafts;
+        setAllExamDrafts(nextDrafts);
+      }
       if (!isLocalFileOnlyActive()) {
         await deleteExamDraft(id);
       } else {
@@ -3057,11 +3145,9 @@ export function StudyProvider({
       if (!isLocalFileOnlyActive()) {
         saveReadingPositionSyncAndAsync(record);
       }
-      setAllReadingPositions((prev) => {
-        const next = { ...prev, [key]: record };
-        allReadingPositionsRef.current = next;
-        return next;
-      });
+      const nextPositions = { ...allReadingPositionsRef.current, [key]: record };
+      allReadingPositionsRef.current = nextPositions;
+      setAllReadingPositions(nextPositions);
     },
     [activeCourse.meta.id],
   );
@@ -3275,76 +3361,6 @@ export function StudyProvider({
     }));
   }, []);
 
-  // Thin compatibility shim routing legacy `masteryFilter` over `conceptFilter`
-  const masteryFilter = useMemo<MasteryFilter>(() => {
-    if (
-      conceptFilter.flagMode === 'any_flagged' &&
-      conceptFilter.mastery.mode === 'any' &&
-      conceptFilter.collectionIds.length === 0
-    ) {
-      return 'flagged';
-    }
-    if (
-      conceptFilter.collectionIds.length > 0 &&
-      conceptFilter.flagMode === 'any' &&
-      conceptFilter.mastery.mode === 'any'
-    ) {
-      return 'collected';
-    }
-    if (conceptFilter.mastery.mode === 'unassessed_only') {
-      return 'unassessed';
-    }
-    if (conceptFilter.mastery.mode === 'comparator') {
-      if (conceptFilter.mastery.comparator === 'lte' && conceptFilter.mastery.level === 3) {
-        return 'weak';
-      }
-      if (conceptFilter.mastery.comparator === 'gte' && conceptFilter.mastery.level === 4) {
-        return 'proficient';
-      }
-      if (conceptFilter.mastery.comparator === 'eq') {
-        return `level_${conceptFilter.mastery.level}` as MasteryFilter;
-      }
-    }
-    return 'all';
-  }, [conceptFilter]);
-
-  const setMasteryFilter = useCallback(
-    (next: MasteryFilter) => {
-      const normalized = normalizeMasteryFilter(next);
-      const allColIds = collections.map((c) => c.id);
-      setConceptFilter((prev) => {
-        const mapped = legacyMasteryFilterToState(normalized, allColIds);
-        return {
-          ...mapped,
-          // Preserve priority filter when toggling mastery quick pills
-          priorities: prev.priorities,
-        };
-      });
-    },
-    [collections],
-  );
-
-  const matchesMasteryFilter = useCallback(
-    (conceptId: string, filter?: MasteryFilter): boolean => {
-      if (filter === undefined) {
-        if (!filterEnabled) return true;
-        return evaluateConceptFilter(conceptId, conceptFilter, courseFilterEnv);
-      }
-      const normalized = normalizeMasteryFilter(filter);
-      if (normalized === 'flagged') return isConceptFlagged(conceptId);
-      if (normalized === 'collected') return isConceptCollected(conceptId);
-      return matchesMasteryFilterStatus(getConceptStatus(conceptId), normalized);
-    },
-    [
-      conceptFilter,
-      courseFilterEnv,
-      filterEnabled,
-      getConceptStatus,
-      isConceptCollected,
-      isConceptFlagged,
-    ],
-  );
-
   const openExportCenter = useCallback((initialTab: ExportCenterTab = 'json') => {
     setExportCenterInitialTab(initialTab);
     setExportCenterOpen(true);
@@ -3368,6 +3384,8 @@ export function StudyProvider({
       filterBarOpen,
       setFilterBarOpen,
       toggleFilterBar,
+      cramPriorityFilter,
+      setCramPriorityFilter,
       filterPresets,
       saveFilterPreset,
       deleteFilterPreset,
@@ -3386,6 +3404,8 @@ export function StudyProvider({
       activeFilterFacetCount,
       filterBarOpen,
       toggleFilterBar,
+      cramPriorityFilter,
+      setCramPriorityFilter,
       filterPresets,
       saveFilterPreset,
       deleteFilterPreset,
@@ -3396,11 +3416,8 @@ export function StudyProvider({
     ],
   );
 
-  const value: StudyContextValue = {
-    isPortable,
-    courses,
-    activeCourse,
-    selectCourse: (id) => {
+  const selectCourse = useCallback(
+    (id: string) => {
       closeMediaInspector({ preserveScroll: false });
       closeRightPanel();
       clearAiContextSeed();
@@ -3409,173 +3426,352 @@ export function StudyProvider({
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });
     },
-    route,
-    navigate,
-    theme: prefs.theme,
-    setTheme,
-    toggleTheme: () =>
+    [closeMediaInspector, closeRightPanel, clearAiContextSeed],
+  );
+
+  const toggleTheme = useCallback(
+    () =>
       setPrefs((p) => {
         const nextTheme: ThemeMode = p.theme === 'dark' ? 'light' : 'dark';
-        applyAppearanceToDocument(nextTheme, appearance);
+        applyAppearanceToDocument(nextTheme, appearanceRef.current);
         return { ...p, theme: nextTheme };
       }),
-    fontPreset: prefs.fontPreset,
-    setFontPreset,
-    uiLocale,
-    setUiLocale,
-    toggleUiLocale,
-    appearance,
-    setAppearance,
-    updateAppearance,
-    resetAppearance,
-    activeThemePreset,
-    readingMode: prefs.readingMode,
-    setReadingMode: (readingMode) => setPrefs((p) => ({ ...p, readingMode })),
-    languageMode: prefs.languageMode,
-    setLanguageMode: (languageMode) => setPrefs((p) => ({ ...p, languageMode })),
-    clozeEnabled: prefs.clozeEnabled,
-    setClozeEnabled: (clozeEnabled) => {
-      setPrefs((p) => ({ ...p, clozeEnabled }));
-      if (clozeEnabled) setClozeHideSignal((s) => s + 1);
-    },
-    toggleClozeEnabled: () => {
-      setPrefs((p) => {
-        const next = !p.clozeEnabled;
-        if (next) setClozeHideSignal((s) => s + 1);
-        return { ...p, clozeEnabled: next };
-      });
-    },
-    clozeRevealSignal,
-    clozeHideSignal,
-    triggerRevealAllCloze: () => setClozeRevealSignal((s) => s + 1),
-    triggerHideAllCloze: () => {
-      setPrefs((p) => (p.clozeEnabled ? p : { ...p, clozeEnabled: true }));
-      setClozeHideSignal((s) => s + 1);
-    },
-    headerPinned: prefs.headerPinned,
-    toggleHeaderPinned: () =>
-      setPrefs((p) => ({ ...p, headerPinned: !p.headerPinned })),
-    focusMode: prefs.focusMode,
-    toggleFocusMode: () => setPrefs((p) => ({ ...p, focusMode: !p.focusMode })),
-    leftSidebarCollapsed: prefs.leftSidebarCollapsed,
-    rightTocCollapsed: prefs.rightTocCollapsed,
-    tabletDrawerMode: prefs.tabletDrawerMode,
-    viewportTier,
-    shouldPushMainForDrawer,
-    toggleLeftSidebar,
-    toggleRightToc,
-    setLeftSidebarCollapsed,
-    setRightTocCollapsed,
-    setTabletDrawerMode,
-    cramPriorityFilter,
-    setCramPriorityFilter,
-    masteryFilter,
-    setMasteryFilter,
-    matchesMasteryFilter,
-    lastVisitedModuleId,
-    conceptProgress: courseConceptProgress,
-    getConceptStatus,
-    getConceptNote,
-    setConceptMastery,
-    setConceptNote,
-    getConceptAnnotations,
-    addConceptAnnotation,
-    updateConceptAnnotation,
-    deleteConceptAnnotation,
-    activeConceptId,
-    setActiveConceptId,
-    shortcutHelpOpen,
-    setShortcutHelpOpen,
-    toggleShortcutHelp,
-    localMountStatus,
-    refreshLocalMountStatus,
-    hydrateFromLocalSnapshot,
-    reconnectLocalMount,
-    getConceptFlag,
-    setConceptFlag,
-    lastUsedFlagColor,
-    isConceptFlagged,
-    toggleConceptFlag,
-    flaggedConceptIds,
-    flaggedCountByColor,
-    collections,
-    collectedConceptIds,
-    getConceptCollectionIds,
-    isConceptCollected,
-    toggleConceptInDefaultCollection,
-    toggleConceptInCollection,
-    createCollection,
-    renameCollection,
-    deleteCollection,
-    fsrsCards: courseFsrsCards,
-    dueFsrsCards,
-    rateFsrsCard,
-    fsrsReviewLogs: courseFsrsReviewLogs,
-    dailyStudyStats: courseDailyStudyStats,
-    studyReports: courseStudyReports,
-    recordAiConceptAsk,
-    markConceptWeakness,
-    resolveConceptWeakness,
-    saveStudyReport,
-    deleteStudyReport,
-    pruneOldAnalyticsLogs,
-    examAttempts: courseExamAttempts,
-    saveExamAttempt,
-    examDrafts: courseExamDrafts,
-    getExamDraft,
-    saveExamDraftState,
-    clearExamDraftState,
-    readingPositions: courseReadingPositions,
-    getModuleReadingPosition,
-    saveModuleReadingPosition,
-    durableStorageGranted,
-    wrongItems: courseWrongItems,
-    recordQuestionOutcome,
-    toggleWrongResolved,
-    drawerConceptId,
-    drawerOpen,
-    drawerHistory,
-    drawerWidth,
-    effectiveDrawerWidth,
-    maxDrawerWidth,
-    setDrawerWidth,
-    openConceptDrawer,
-    goBackConceptDrawer,
-    closeConceptDrawer,
-    rightPanelTab,
-    setRightPanelTab,
-    aiPanelOpen,
-    aiContextSeed,
-    openAiTutor,
-    clearAiContextSeed,
-    closeRightPanel,
-    inspectedMedia,
-    inspectorDock,
-    lastDockedMode,
-    inspectorSessionId,
-    inspectorZoomRef,
-    preSplitScrollYRef,
-    preserveScrollOnCloseRef,
-    openMediaInspector,
-    closeMediaInspector,
-    setInspectorDock,
-    returnToDockedInspector,
-    commandOpen,
-    setCommandOpen,
-    exportCenterOpen,
-    exportCenterInitialTab,
-    openExportCenter,
-    closeExportCenter,
-    searchEngine,
-    reloadStorage,
-    toastMessage,
-    showToast,
-  };
+    [],
+  );
+
+  const setReadingMode = useCallback(
+    (readingMode: ReadingMode) => setPrefs((p) => ({ ...p, readingMode })),
+    [],
+  );
+
+  const setLanguageMode = useCallback(
+    (languageMode: LanguageMode) => setPrefs((p) => ({ ...p, languageMode })),
+    [],
+  );
+
+  const setClozeEnabled = useCallback((clozeEnabled: boolean) => {
+    setPrefs((p) => ({ ...p, clozeEnabled }));
+    if (clozeEnabled) setClozeHideSignal((s) => s + 1);
+  }, []);
+
+  const toggleClozeEnabled = useCallback(() => {
+    setPrefs((p) => {
+      const next = !p.clozeEnabled;
+      if (next) setClozeHideSignal((s) => s + 1);
+      return { ...p, clozeEnabled: next };
+    });
+  }, []);
+
+  const triggerRevealAllCloze = useCallback(() => setClozeRevealSignal((s) => s + 1), []);
+  const triggerHideAllCloze = useCallback(() => {
+    setPrefs((p) => (p.clozeEnabled ? p : { ...p, clozeEnabled: true }));
+    setClozeHideSignal((s) => s + 1);
+  }, []);
+  const toggleHeaderPinned = useCallback(
+    () => setPrefs((p) => ({ ...p, headerPinned: !p.headerPinned })),
+    [],
+  );
+  const toggleFocusMode = useCallback(
+    () => setPrefs((p) => ({ ...p, focusMode: !p.focusMode })),
+    [],
+  );
+
+  const value = useMemo<StudyContextValue>(
+    () => ({
+      isPortable,
+      courses,
+      activeCourse,
+      selectCourse,
+      route,
+      navigate,
+      theme: prefs.theme,
+      setTheme,
+      toggleTheme,
+      fontPreset: prefs.fontPreset,
+      setFontPreset,
+      uiLocale,
+      setUiLocale,
+      toggleUiLocale,
+      appearance,
+      setAppearance,
+      updateAppearance,
+      resetAppearance,
+      activeThemePreset,
+      readingMode: prefs.readingMode,
+      setReadingMode,
+      languageMode: prefs.languageMode,
+      setLanguageMode,
+      clozeEnabled: prefs.clozeEnabled,
+      setClozeEnabled,
+      toggleClozeEnabled,
+      clozeRevealSignal,
+      clozeHideSignal,
+      triggerRevealAllCloze,
+      triggerHideAllCloze,
+      headerPinned: prefs.headerPinned,
+      toggleHeaderPinned,
+      focusMode: prefs.focusMode,
+      toggleFocusMode,
+      leftSidebarCollapsed: prefs.leftSidebarCollapsed,
+      rightTocCollapsed: prefs.rightTocCollapsed,
+      tabletDrawerMode: prefs.tabletDrawerMode,
+      toggleLeftSidebar,
+      toggleRightToc,
+      setLeftSidebarCollapsed,
+      setRightTocCollapsed,
+      setTabletDrawerMode,
+      lastVisitedModuleId,
+      conceptProgress: courseConceptProgress,
+      getConceptStatus,
+      getConceptNote,
+      setConceptMastery,
+      setConceptNote,
+      getConceptAnnotations,
+      addConceptAnnotation,
+      updateConceptAnnotation,
+      deleteConceptAnnotation,
+      activeConceptId,
+      setActiveConceptId,
+      shortcutHelpOpen,
+      setShortcutHelpOpen,
+      toggleShortcutHelp,
+      localMountStatus,
+      refreshLocalMountStatus,
+      hydrateFromLocalSnapshot,
+      reconnectLocalMount,
+      getConceptFlag,
+      setConceptFlag,
+      lastUsedFlagColor,
+      isConceptFlagged,
+      toggleConceptFlag,
+      flaggedConceptIds,
+      flaggedCountByColor,
+      collections,
+      collectedConceptIds,
+      getConceptCollectionIds,
+      isConceptCollected,
+      toggleConceptInDefaultCollection,
+      toggleConceptInCollection,
+      createCollection,
+      renameCollection,
+      deleteCollection,
+      fsrsCards: courseFsrsCards,
+      dueFsrsCards,
+      rateFsrsCard,
+      addCustomFsrsCard,
+      updateCustomFsrsCard,
+      deleteCustomFsrsCard,
+      fsrsReviewLogs: courseFsrsReviewLogs,
+      dailyStudyStats: courseDailyStudyStats,
+      studyReports: courseStudyReports,
+      recordAiConceptAsk,
+      markConceptWeakness,
+      resolveConceptWeakness,
+      saveStudyReport,
+      deleteStudyReport,
+      pruneOldAnalyticsLogs,
+      examAttempts: courseExamAttempts,
+      saveExamAttempt,
+      examDrafts: courseExamDrafts,
+      getExamDraft,
+      saveExamDraftState,
+      clearExamDraftState,
+      readingPositions: courseReadingPositions,
+      getModuleReadingPosition,
+      saveModuleReadingPosition,
+      durableStorageGranted,
+      wrongItems: courseWrongItems,
+      recordQuestionOutcome,
+      toggleWrongResolved,
+      drawerConceptId,
+      drawerOpen,
+      drawerHistory,
+      openConceptDrawer,
+      goBackConceptDrawer,
+      closeConceptDrawer,
+      rightPanelTab,
+      setRightPanelTab,
+      aiPanelOpen,
+      aiContextSeed,
+      openAiTutor,
+      clearAiContextSeed,
+      closeRightPanel,
+      inspectedMedia,
+      inspectorDock,
+      lastDockedMode,
+      inspectorSessionId,
+      inspectorZoomRef,
+      preSplitScrollYRef,
+      preserveScrollOnCloseRef,
+      openMediaInspector,
+      closeMediaInspector,
+      setInspectorDock,
+      returnToDockedInspector,
+      jumpOriginStack,
+      ephemeralRevealBlockId,
+      jumpToCitationSource,
+      returnToJumpOrigin,
+      clearJumpOriginStack,
+      commandOpen,
+      setCommandOpen,
+      exportCenterOpen,
+      exportCenterInitialTab,
+      openExportCenter,
+      closeExportCenter,
+      searchEngine,
+      reloadStorage,
+      showToast,
+    }),
+    [
+      isPortable,
+      courses,
+      activeCourse,
+      selectCourse,
+      route,
+      navigate,
+      prefs.theme,
+      setTheme,
+      toggleTheme,
+      prefs.fontPreset,
+      setFontPreset,
+      uiLocale,
+      setUiLocale,
+      toggleUiLocale,
+      appearance,
+      setAppearance,
+      updateAppearance,
+      resetAppearance,
+      activeThemePreset,
+      prefs.readingMode,
+      setReadingMode,
+      prefs.languageMode,
+      setLanguageMode,
+      prefs.clozeEnabled,
+      setClozeEnabled,
+      toggleClozeEnabled,
+      clozeRevealSignal,
+      clozeHideSignal,
+      triggerRevealAllCloze,
+      triggerHideAllCloze,
+      prefs.headerPinned,
+      toggleHeaderPinned,
+      prefs.focusMode,
+      toggleFocusMode,
+      prefs.leftSidebarCollapsed,
+      prefs.rightTocCollapsed,
+      prefs.tabletDrawerMode,
+      toggleLeftSidebar,
+      toggleRightToc,
+      setLeftSidebarCollapsed,
+      setRightTocCollapsed,
+      setTabletDrawerMode,
+      lastVisitedModuleId,
+      courseConceptProgress,
+      getConceptStatus,
+      getConceptNote,
+      setConceptMastery,
+      setConceptNote,
+      getConceptAnnotations,
+      addConceptAnnotation,
+      updateConceptAnnotation,
+      deleteConceptAnnotation,
+      activeConceptId,
+      shortcutHelpOpen,
+      toggleShortcutHelp,
+      localMountStatus,
+      refreshLocalMountStatus,
+      hydrateFromLocalSnapshot,
+      reconnectLocalMount,
+      getConceptFlag,
+      setConceptFlag,
+      lastUsedFlagColor,
+      isConceptFlagged,
+      toggleConceptFlag,
+      flaggedConceptIds,
+      flaggedCountByColor,
+      collections,
+      collectedConceptIds,
+      getConceptCollectionIds,
+      isConceptCollected,
+      toggleConceptInDefaultCollection,
+      toggleConceptInCollection,
+      createCollection,
+      renameCollection,
+      deleteCollection,
+      courseFsrsCards,
+      dueFsrsCards,
+      rateFsrsCard,
+      addCustomFsrsCard,
+      updateCustomFsrsCard,
+      deleteCustomFsrsCard,
+      courseFsrsReviewLogs,
+      courseDailyStudyStats,
+      courseStudyReports,
+      recordAiConceptAsk,
+      markConceptWeakness,
+      resolveConceptWeakness,
+      saveStudyReport,
+      deleteStudyReport,
+      pruneOldAnalyticsLogs,
+      courseExamAttempts,
+      saveExamAttempt,
+      courseExamDrafts,
+      getExamDraft,
+      saveExamDraftState,
+      clearExamDraftState,
+      courseReadingPositions,
+      getModuleReadingPosition,
+      saveModuleReadingPosition,
+      durableStorageGranted,
+      courseWrongItems,
+      recordQuestionOutcome,
+      toggleWrongResolved,
+      drawerConceptId,
+      drawerOpen,
+      drawerHistory,
+      openConceptDrawer,
+      goBackConceptDrawer,
+      closeConceptDrawer,
+      rightPanelTab,
+      setRightPanelTab,
+      aiPanelOpen,
+      aiContextSeed,
+      openAiTutor,
+      clearAiContextSeed,
+      closeRightPanel,
+      inspectedMedia,
+      inspectorDock,
+      lastDockedMode,
+      inspectorSessionId,
+      openMediaInspector,
+      closeMediaInspector,
+      setInspectorDock,
+      returnToDockedInspector,
+      jumpOriginStack,
+      ephemeralRevealBlockId,
+      jumpToCitationSource,
+      returnToJumpOrigin,
+      clearJumpOriginStack,
+      commandOpen,
+      exportCenterOpen,
+      exportCenterInitialTab,
+      openExportCenter,
+      closeExportCenter,
+      searchEngine,
+      reloadStorage,
+      showToast,
+    ],
+  );
 
   return (
     <StudyContext.Provider value={value}>
       <ConceptFilterContext.Provider value={conceptFilterContextValue}>
-        {children}
+        <DrawerLayoutProvider
+          drawerOpen={drawerOpen}
+          tabletDrawerMode={prefs.tabletDrawerMode}
+        >
+          {children}
+        </DrawerLayoutProvider>
       </ConceptFilterContext.Provider>
     </StudyContext.Provider>
   );

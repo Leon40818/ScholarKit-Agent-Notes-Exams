@@ -98,6 +98,286 @@ export const BUILT_IN_PROMPT_MODES: readonly AiPromptMode[] = [
   },
 ] as const;
 
+/** Extended engineering & project retrospective expert agents (v4.0). */
+export const EXTENDED_EXPERT_AGENTS: readonly AiPromptMode[] = [
+  {
+    id: 'code_architect',
+    label: '代码架构专家',
+    shortLabel: '架构',
+    description: '面向工程与代码库场景：拆解模块边界、设计权衡、复杂度与潜在回归风险。',
+    ragBias: 'comparisons',
+    isBuiltIn: true,
+    systemInstruction:
+      '【专家角色：代码架构专家】从系统边界、数据流、状态一致性、性能复杂度与演进权衡切入分析。给出清晰接口契约、关键边界条件与可落地重构建议，明确区分现状事实与优化提案。',
+    starterPrompt: '请从模块边界、核心数据流和演进风险三个维度帮我剖析当前架构设计。',
+  },
+  {
+    id: 'project_retro',
+    label: '项目复盘顾问',
+    shortLabel: '复盘',
+    description: '聚焦根因定位、时间线还原、决策沉淀（ADR）与可执行的防复发护栏。',
+    ragBias: 'examples',
+    isBuiltIn: true,
+    systemInstruction:
+      '【专家角色：项目复盘顾问】按「现象与影响 -> 根因链条 -> 决策取舍 -> 长期防复发护栏」结构组织复盘，强调可验证的证据与行动项，避免空泛建议。',
+    starterPrompt: '请帮我按根因链条、关键权衡和防复发检查项整理这次问题的复盘笔记。',
+  },
+] as const;
+
+export const ALL_BUILT_IN_AGENTS: readonly AiPromptMode[] = [
+  ...BUILT_IN_PROMPT_MODES,
+  ...EXTENDED_EXPERT_AGENTS,
+];
+
+/** The 6 primary expert agents featured in the unified Agent + Skills workbench picker. */
+export const CORE_EXPERT_AGENT_IDS = [
+  'tutor_balanced',
+  'socratic_guide',
+  'feynman_intuition',
+  'exam_trap',
+  'code_architect',
+  'project_retro',
+] as const;
+
+/** Additional workflow-focused built-in modes preserved for seamless compatibility. */
+export const WORKFLOW_PROMPT_MODE_IDS = [
+  'step_derivation',
+  'cram_quiz',
+  'drill_from_errors',
+] as const;
+
+export type AiSkillId = 'cite' | 'pitfall' | 'compare' | 'derive' | 'quiz' | 'draw';
+
+export interface AiMountableSkill {
+  id: AiSkillId;
+  slash: `/${AiSkillId}`;
+  labelZh: string;
+  labelEn: string;
+  shortZh: string;
+  shortEn: string;
+  descriptionZh: string;
+  descriptionEn: string;
+  instruction: string;
+}
+
+export const MOUNTABLE_AI_SKILLS: readonly AiMountableSkill[] = [
+  {
+    id: 'cite',
+    slash: '/cite',
+    labelZh: '强制溯源 [S#]',
+    labelEn: 'Strict Citations [S#]',
+    shortZh: '溯源',
+    shortEn: 'Cite',
+    descriptionZh: '要求每个核心结论都标注来自本课材料的 [S#] 出处编号，拒绝无依据发挥。',
+    descriptionEn: 'Cite [S#] source markers from course notes for every core claim.',
+    instruction:
+      '【挂载技能 /cite】每条关键定义、定理、步骤或对比结论后必须标注对应的来源编号 `[S#]`（仅使用 `<turn_context>` 中实际提供的 `[S#]` 编号，严禁编造编号）。若某句来自笔记外补充，请显式标注「笔记外补充」。',
+  },
+  {
+    id: 'pitfall',
+    slash: '/pitfall',
+    labelZh: '易错反例',
+    labelEn: 'Pitfalls & Counterexamples',
+    shortZh: '反例',
+    shortEn: 'Pitfall',
+    descriptionZh: '补充 1–2 个反直觉边界反例、高频混淆误区与快速避坑判别口诀。',
+    descriptionEn: 'Add 1–2 sharp counterexamples, edge cases, and trap-avoidance rules.',
+    instruction:
+      '【挂载技能 /pitfall】在核心解释后额外给出「高频易错与反例」小节：列出 1–2 个最容易踩坑的边界条件或反例，说明为什么常见直觉会错，并附一句速记判别法。',
+  },
+  {
+    id: 'compare',
+    slash: '/compare',
+    labelZh: '对比矩阵',
+    labelEn: 'Comparison Matrix',
+    shortZh: '对比',
+    shortEn: 'Compare',
+    descriptionZh: '自动提取核心维度，用 Markdown 对比表格横向拆解易混概念或方案差异。',
+    descriptionEn: 'Render a structured Markdown table contrasting confusable concepts or options.',
+    instruction:
+      '【挂载技能 /compare】优先使用精炼 Markdown 表格按「核心机制 / 适用前提 / 优点 / 局限 / 典型场景」横向对比相关概念或方案，并在表后用 2 句话总结选用决策树。',
+  },
+  {
+    id: 'derive',
+    slash: '/derive',
+    labelZh: '分步推导',
+    labelEn: 'Step-by-Step Derivation',
+    shortZh: '推导',
+    shortEn: 'Derive',
+    descriptionZh: '使用规范 LaTeX 符号，按已知条件 → 每步依据 → 中间验证 → 结论逐步演算。',
+    descriptionEn: 'Walk through formal derivations step-by-step with explicit assumptions.',
+    instruction:
+      '【挂载技能 /derive】按「已知条件 -> 每步依据的定理/性质 -> 中间结果核验 -> 最终结论」逐行推导，所有数学式使用规范 LaTeX（`$...$` / `$$...$$`），不得跳过关键代数或逻辑变形。',
+  },
+  {
+    id: 'quiz',
+    slash: '/quiz',
+    labelZh: '出题反测',
+    labelEn: 'Self-Check Quiz',
+    shortZh: '反测',
+    shortEn: 'Quiz',
+    descriptionZh: '在答复结尾生成 1–2 道检验理解的短题，先隐藏答案再给逐项解析。',
+    descriptionEn: 'Append 1–2 quick comprehension checks with answers tucked at the end.',
+    instruction:
+      '【挂载技能 /quiz】在正文讲解末尾附加「即时反测」：出 1–2 道检验真正理解（而非死记）的短题或辨析题；先给题目与思考提示，再在分隔线后统一给出参考答案与逐项解析。',
+  },
+  {
+    id: 'draw',
+    slash: '/draw',
+    labelZh: '绘图与图解',
+    labelEn: 'Diagrams & Visuals',
+    shortZh: '图解',
+    shortEn: 'Draw',
+    descriptionZh: '流程/架构/时序/ER 图优先输出本地 Mermaid；空间/类比插图输出受控绘图工单。',
+    descriptionEn: 'Output local Mermaid for diagrams, or a controlled image-gen spec for visual analogies.',
+    instruction:
+      '【挂载技能 /draw】请智能选择最佳图解形式：\n1) 若适合流程图、架构图、时序图、状态机、ER 图或类图，直接输出语法正确的标准 ```mermaid 代码块（节点文字简短清晰、避免未转义特殊引号），本地零成本秒渲染；\n2) 若用户明确需要空间原理、生活类比、科普插画或概念视觉海报，先输出中文教学说明，再在独立一行输出一条受控绘图工单：`<!--sk-image-gen:{"prompt":"detailed English illustration prompt, clean academic diagram style, minimal text","aspectRatio":"16:9","caption":"图注中文说明"}-->`（prompt 保持精准英文视觉描述，避免复杂文字）。',
+  },
+] as const;
+
+const SKILL_BY_ID = new Map<AiSkillId, AiMountableSkill>(
+  MOUNTABLE_AI_SKILLS.map((s) => [s.id, s]),
+);
+
+export function getMountableSkillById(id: string): AiMountableSkill | undefined {
+  return SKILL_BY_ID.get(id as AiSkillId);
+}
+
+export interface AiStyleSliders {
+  /** 1 = concise, 2 = balanced, 3 = thorough */
+  conciseness: 1 | 2 | 3;
+  /** 1 = intuitive, 2 = balanced, 3 = formal/rigorous */
+  rigor: 1 | 2 | 3;
+  /** 1 = minimal analogies, 2 = balanced, 3 = rich analogies */
+  analogy: 1 | 2 | 3;
+}
+
+export const DEFAULT_AI_STYLE_SLIDERS: AiStyleSliders = {
+  conciseness: 2,
+  rigor: 2,
+  analogy: 2,
+};
+
+const STYLE_SLIDERS_STORAGE_KEY = 'scholarkit:ai-style-sliders:v1';
+
+function clampStyleLevel(raw: unknown): 1 | 2 | 3 {
+  if (raw === 1 || raw === '1') return 1;
+  if (raw === 3 || raw === '3') return 3;
+  return 2;
+}
+
+export function loadAiStyleSliders(): AiStyleSliders {
+  if (typeof window === 'undefined') return { ...DEFAULT_AI_STYLE_SLIDERS };
+  try {
+    const raw = window.localStorage.getItem(STYLE_SLIDERS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_AI_STYLE_SLIDERS };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      conciseness: clampStyleLevel(parsed.conciseness),
+      rigor: clampStyleLevel(parsed.rigor),
+      analogy: clampStyleLevel(parsed.analogy),
+    };
+  } catch {
+    return { ...DEFAULT_AI_STYLE_SLIDERS };
+  }
+}
+
+export function saveAiStyleSliders(next: AiStyleSliders): AiStyleSliders {
+  const normalized: AiStyleSliders = {
+    conciseness: clampStyleLevel(next.conciseness),
+    rigor: clampStyleLevel(next.rigor),
+    analogy: clampStyleLevel(next.analogy),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(STYLE_SLIDERS_STORAGE_KEY, JSON.stringify(normalized));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Extracts one or more leading `/skill` directives from composer input
+ * (e.g. `"/cite /compare 对比 2PC 和 3PC"` -> `{ skillIds: ['cite', 'compare'], cleanedQuery: '对比 2PC 和 3PC' }`).
+ */
+export function parseLeadingSlashSkills(rawInput: string): {
+  skillIds: AiSkillId[];
+  cleanedQuery: string;
+} {
+  let rest = rawInput.trimStart();
+  const skillIds: AiSkillId[] = [];
+  const seen = new Set<AiSkillId>();
+
+  while (rest.startsWith('/')) {
+    const match = rest.match(/^\/([a-zA-Z0-9_-]+)(?:\s+|$)/);
+    if (!match) break;
+    const token = match[1].toLowerCase() as AiSkillId;
+    if (!SKILL_BY_ID.has(token)) break;
+    if (!seen.has(token)) {
+      seen.add(token);
+      skillIds.push(token);
+    }
+    rest = rest.slice(match[0].length).trimStart();
+  }
+
+  return {
+    skillIds,
+    cleanedQuery: rest.trim(),
+  };
+}
+
+/**
+ * Composes the active expert agent instruction + non-default style slider nudges
+ * + mounted/inline skills cleanly without duplicating text when defaults are active.
+ */
+export function composeAgentAndSkillsInstruction(
+  mode: AiPromptMode,
+  sliders?: Partial<AiStyleSliders> | null,
+  mountedSkillIds?: readonly AiSkillId[],
+): string {
+  const parts: string[] = [mode.systemInstruction];
+
+  const conciseness = clampStyleLevel(sliders?.conciseness);
+  const rigor = clampStyleLevel(sliders?.rigor);
+  const analogy = clampStyleLevel(sliders?.analogy);
+
+  const styleDirectives: string[] = [];
+  if (conciseness === 1) {
+    styleDirectives.push('篇幅偏好【极简】：直奔结论与关键清单，删除铺垫与客套。');
+  } else if (conciseness === 3) {
+    styleDirectives.push('篇幅偏好【详尽】：把背景动机、中间细节与边界情形讲透，避免一笔带过。');
+  }
+  if (rigor === 1) {
+    styleDirectives.push('严谨度偏好【通俗直观】：尽量用自然语言和具体例子解释，公式仅保留最核心的一条。');
+  } else if (rigor === 3) {
+    styleDirectives.push('严谨度偏好【严格形式化】：明确前置公理、符号定义、充要条件与边界反例。');
+  }
+  if (analogy === 1) {
+    styleDirectives.push('类比偏好【克制直讲】：少用生活类比，直接围绕学科/工程本原机制阐述。');
+  } else if (analogy === 3) {
+    styleDirectives.push('类比偏好【丰富类比】：为抽象机制配 1–2 个贴切生活或系统工程类比并指出类比边界。');
+  }
+
+  if (styleDirectives.length > 0) {
+    parts.push(`【讲解风格调节】${styleDirectives.join(' ')}`);
+  }
+
+  if (mountedSkillIds && mountedSkillIds.length > 0) {
+    const seen = new Set<AiSkillId>();
+    for (const sid of mountedSkillIds) {
+      if (seen.has(sid)) continue;
+      const skill = SKILL_BY_ID.get(sid);
+      if (!skill) continue;
+      seen.add(sid);
+      parts.push(skill.instruction);
+    }
+  }
+
+  return parts.join('\n\n');
+}
+
 const VALID_RAG_BIASES = new Set<AiPromptRagBias>([
   'balanced',
   'prereqs',
@@ -112,7 +392,7 @@ export function getPromptModeById(
   customPresets?: readonly AiPromptMode[],
 ): AiPromptMode {
   if (id) {
-    const builtIn = BUILT_IN_PROMPT_MODES.find((m) => m.id === id);
+    const builtIn = ALL_BUILT_IN_AGENTS.find((m) => m.id === id);
     if (builtIn) return builtIn;
     if (customPresets) {
       const custom = customPresets.find((m) => m.id === id);

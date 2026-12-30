@@ -28,9 +28,69 @@ import {
   type CompiledExampleStep,
   type CompiledModule,
   type CompiledProseBlock,
+  type ConceptRelationEdge,
+  type ConceptRelationType,
   type Priority,
   type TocItem,
 } from '@schema/index';
+
+const VALID_RELATION_TYPES = new Set<ConceptRelationType>([
+  'prereq',
+  'extends',
+  'contrasts',
+  'supersedes',
+  'implements',
+  'relates',
+]);
+
+function parseRelationsAttr(raw: string | null | undefined): ConceptRelationEdge[] {
+  if (!raw || !raw.trim()) return [];
+  const edges: ConceptRelationEdge[] = [];
+  const seen = new Set<string>();
+  for (const token of raw.split(/[,;]+/)) {
+    const cleaned = token.trim();
+    if (!cleaned) continue;
+    const colonIdx = cleaned.indexOf(':');
+    let type: ConceptRelationType = 'relates';
+    let targetId = cleaned;
+    if (colonIdx > 0) {
+      const maybeType = cleaned.slice(0, colonIdx).trim().toLowerCase() as ConceptRelationType;
+      if (VALID_RELATION_TYPES.has(maybeType)) {
+        type = maybeType;
+        targetId = cleaned.slice(colonIdx + 1).trim();
+      }
+    }
+    if (!targetId) continue;
+    const key = `${type}:${targetId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ type, targetId });
+  }
+  return edges;
+}
+
+function parseHighlightLineMeta(meta: string | undefined): Set<number> {
+  const out = new Set<number>();
+  if (!meta) return out;
+  const m = meta.match(/\{([\d,\s-]+)\}/);
+  if (!m) return out;
+  for (const seg of m[1].split(',')) {
+    const trimmed = seg.trim();
+    if (!trimmed) continue;
+    if (trimmed.includes('-')) {
+      const [aStr, bStr] = trimmed.split('-');
+      const a = Number(aStr);
+      const b = Number(bStr);
+      if (Number.isInteger(a) && Number.isInteger(b) && a > 0 && b >= a && b - a < 200) {
+        for (let ln = a; ln <= b; ln++) out.add(ln);
+      }
+    } else {
+      const n = Number(trimmed);
+      if (Number.isInteger(n) && n > 0) out.add(n);
+    }
+  }
+  return out;
+}
 
 interface MdastNode {
   type: string;
@@ -460,6 +520,45 @@ function getHtmlProcessor() {
           dark: 'github-dark-dimmed',
         },
         defaultColor: false,
+        transformers: [
+          {
+            name: 'scholarkit-line-meta',
+            pre(node) {
+              const rawMeta = (this.options.meta?.__raw ?? '').trim();
+              if (/showLineNumbers|lineNumbers|\blinenos\b/i.test(rawMeta)) {
+                const prev = Array.isArray(node.properties.className)
+                  ? node.properties.className.map(String)
+                  : typeof node.properties.className === 'string'
+                    ? [node.properties.className]
+                    : [];
+                node.properties.className = [...prev, 'sk-code-linenos'];
+              }
+            },
+            line(node, lineNumber) {
+              const rawMeta = (this.options.meta?.__raw ?? '').trim();
+              const hlSet = parseHighlightLineMeta(rawMeta);
+              const classes: string[] = [];
+              if (hlSet.has(lineNumber)) {
+                classes.push('sk-line-highlighted');
+              }
+              const lang = String(this.options.lang ?? '').toLowerCase();
+              if (lang === 'diff') {
+                const firstChild = node.children[0] as { children?: Array<{ value?: string }>; value?: string } | undefined;
+                const firstChar = (firstChild?.children?.[0]?.value ?? firstChild?.value ?? '').trimStart()[0];
+                if (firstChar === '+') classes.push('sk-diff-add');
+                else if (firstChar === '-') classes.push('sk-diff-del');
+              }
+              if (classes.length > 0) {
+                const prev = Array.isArray(node.properties.className)
+                  ? node.properties.className.map(String)
+                  : typeof node.properties.className === 'string'
+                    ? [node.properties.className]
+                    : [];
+                node.properties.className = [...prev, ...classes];
+              }
+            },
+          },
+        ],
       })
       .use(rehypeStringify, { allowDangerousHtml: true });
 
@@ -538,17 +637,19 @@ async function compileBilingualSplitRows(
 ): Promise<CompiledBilingualRow[] | undefined> {
   if (enNodes.length === 0 || zhNodes.length === 0) return undefined;
 
+  // BUG-24 FIX: Render split EN rows with the exact same sequential cloze prefix & counter as `enHtml`,
+  // then render split ZH rows continuing the same counter with `${prefix}-zh`, so `data-cloze-id` matches 1:1.
+  const sharedClozeCounter = { value: 0 };
   const renderUnit = async (
     nodes: MdastNode[],
     lang: 'en' | 'zh',
-    rowIdx: number,
   ): Promise<string> => {
     if (nodes.length === 0) return '';
     return renderNodesToHtml(nodes, {
-      prefix: `${prefix}-split-${lang}-${rowIdx}`,
+      prefix: `${prefix}-${lang}`,
       lang,
       clozeItems: [],
-      clozeCounter: { value: 0 },
+      clozeCounter: sharedClozeCounter,
       assetBaseDir,
     });
   };
@@ -644,19 +745,21 @@ async function compileBilingualSplitRows(
 
   if (pairs.length === 0) return undefined;
 
-  const rows: CompiledBilingualRow[] = [];
+  const enHtmlList: string[] = [];
   for (let i = 0; i < pairs.length; i++) {
-    const p = pairs[i];
-    const enHtml = await renderUnit(p.en, 'en', i);
-    const zhHtml = await renderUnit(p.zh, 'zh', i);
-    rows.push({
-      kind: p.kind,
-      ordered: p.ordered,
-      index: p.index,
-      enHtml,
-      zhHtml,
-    });
+    enHtmlList.push(await renderUnit(pairs[i].en, 'en'));
   }
+  const zhHtmlList: string[] = [];
+  for (let i = 0; i < pairs.length; i++) {
+    zhHtmlList.push(await renderUnit(pairs[i].zh, 'zh'));
+  }
+  const rows: CompiledBilingualRow[] = pairs.map((p, i) => ({
+    kind: p.kind,
+    ordered: p.ordered,
+    index: p.index,
+    enHtml: enHtmlList[i],
+    zhHtml: zhHtmlList[i],
+  }));
   return rows;
 }
 
@@ -1031,18 +1134,14 @@ export async function compileModuleMarkdown(
           ? attrs.priority
           : 'core') as Priority;
         const prereqs = parseListAttr(attrs.prereqs);
+        const relations = parseRelationsAttr(attrs.relations);
+        const date =
+          typeof attrs.date === 'string' && attrs.date.trim() ? attrs.date.trim() : undefined;
         const sourceRef = attrs.src || undefined;
         const reason = attrs.reason || undefined;
 
-        const enDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'en',
-        );
-        const zhDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'zh',
-        );
-
-        const enNodes = enDir ? enDir.children || [] : contentChildren;
-        const zhNodes = zhDir ? zhDir.children || [] : [];
+        // BUG-14 FIX: Reuse unified `extractBilingualSubContainers` across concept & bilingual blocks
+        const { enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
 
         const clozeItems: ClozeItem[] = [];
         const clozeCounter = { value: 0 };
@@ -1076,6 +1175,8 @@ export async function compileModuleMarkdown(
           priority,
           reason,
           prereqs,
+          ...(relations.length > 0 ? { relations } : {}),
+          ...(date ? { date } : {}),
           sourceRef,
           enHtml,
           zhHtml,
@@ -1097,14 +1198,7 @@ export async function compileModuleMarkdown(
 
       if (node.name === 'bilingual') {
         const id = attrs.id || `${meta.id}-bilingual-${++blockCounter}`;
-        const enDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'en',
-        );
-        const zhDir = contentChildren.find(
-          (c) => c.type === 'containerDirective' && c.name === 'zh',
-        );
-        const enNodes = enDir?.children || [];
-        const zhNodes = zhDir?.children || [];
+        const { enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
         const clozeItems: ClozeItem[] = [];
         const clozeCounter = { value: 0 };
         const enHtml = await renderNodesToHtml(enNodes, {
@@ -1302,7 +1396,11 @@ export async function compileModuleMarkdown(
         continue;
       }
 
-      if (['pitfall', 'intuition', 'note', 'proof', 'condition'].includes(node.name)) {
+      if (
+        ['pitfall', 'intuition', 'note', 'proof', 'condition', 'adr', 'postmortem'].includes(
+          node.name,
+        )
+      ) {
         const id = attrs.id || `${meta.id}-${node.name}-${++blockCounter}`;
         const variant = node.name as CompiledCalloutBlock['variant'];
         const defaultTitles: Record<CompiledCalloutBlock['variant'], string> = {
@@ -1311,6 +1409,8 @@ export async function compileModuleMarkdown(
           note: '补充说明 · Note',
           proof: '推导与证明 · Derivation / Proof',
           condition: '适用边界与前提 · Necessary Conditions',
+          adr: '架构决策记录 · Architecture Decision Record',
+          postmortem: '复盘与根因分析 · Incident Postmortem',
         };
         const { title, titleEn, titleZh } = resolveBilingualTitle(
           attrs,
@@ -1318,6 +1418,14 @@ export async function compileModuleMarkdown(
           label,
         );
         const collapsible = variant === 'proof' || attrs.collapsible === 'true';
+        const status =
+          typeof attrs.status === 'string' && attrs.status.trim()
+            ? attrs.status.trim()
+            : undefined;
+        const date =
+          typeof attrs.date === 'string' && attrs.date.trim()
+            ? attrs.date.trim()
+            : undefined;
 
         const { hasBilingual, enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
 
@@ -1362,6 +1470,8 @@ export async function compileModuleMarkdown(
           title,
           ...(titleEn ? { titleEn } : {}),
           ...(titleZh ? { titleZh } : {}),
+          ...(status ? { status } : {}),
+          ...(date ? { date } : {}),
           collapsible,
           bodyHtml,
           ...(bodyZhHtml ? { bodyZhHtml } : {}),

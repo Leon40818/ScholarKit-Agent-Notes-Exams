@@ -123,11 +123,19 @@ const JSON_SLICE_ITEMS: readonly JsonSliceDescriptor[] = [
     },
   },
   {
-    key: 'ai_memories_presets',
-    label: { zh: PROGRESS_SECTION_LABELS.ai_memories_presets, en: 'AI Memories & Filter Presets' },
+    key: 'ai_memories',
+    label: { zh: 'AI 个人学习记忆（含隐私）', en: 'Personal AI Study Memories' },
     desc: {
-      zh: 'AI 个人学习记忆条目与筛选预设（不含 API Key）',
-      en: 'Personal AI study memories and saved filter presets (API keys excluded)',
+      zh: '个人偏好、薄弱点与口诀等隐私记忆条目（不含 API Key，分享给他人前可取消勾选）',
+      en: 'Personal study preferences, misconceptions, and mnemonics (API keys excluded; uncheck before sharing)',
+    },
+  },
+  {
+    key: 'prompt_presets',
+    label: { zh: '提示词与筛选预设', en: 'Prompt & Filter Presets' },
+    desc: {
+      zh: '自定义专家角色预设与知识点筛选预设（安全可分享，不含个人隐私记忆与密钥）',
+      en: 'Custom prompt presets and saved filter presets (safe to share; excludes personal memories and keys)',
     },
   },
   {

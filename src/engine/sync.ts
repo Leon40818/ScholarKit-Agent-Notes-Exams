@@ -1,6 +1,7 @@
 import {
   ALL_PROGRESS_SECTIONS,
   TIER1_PROGRESS_SECTIONS,
+  applyLoadFilters,
   isProgressSectionKey,
   loadAllProgress,
   replaceAllProgress,
@@ -12,6 +13,8 @@ import {
 import {
   getLiveCombinedSnapshot,
   getLocalMountStatus,
+  importSnapshotInLocalFileOnlyMode,
+  isLocalFileOnlyActive,
   writeSnapshotToMountedFile,
 } from './local-file-mount';
 
@@ -44,7 +47,9 @@ export const PROGRESS_SECTION_LABELS: Record<ProgressSectionKey, string> = {
   flags_collections: '多色标旗与收藏夹',
   wrong_exams: '错题本与模考记录',
   fsrs: 'FSRS 记忆卡片',
-  ai_memories_presets: 'AI 记忆与预设',
+  ai_memories: 'AI 个人学习记忆（含隐私）',
+  prompt_presets: '提示词与筛选预设',
+  ai_memories_presets: 'AI 记忆与预设（旧版合并包）',
   analytics_logs: '学习分析与复盘日志',
   ai_threads: 'AI 对话历史',
 };
@@ -80,14 +85,18 @@ export async function buildModularSnapshotPayload(
       : [...TIER1_PROGRESS_SECTIONS];
 
   const sectionSet = new Set(requested);
-  const snapshot = await loadAllProgress({
+  const loadOpts = {
     includeAiThreads: sectionSet.has('ai_threads'),
     sections: requested,
     courseId: options?.courseId,
     stripReasoning: options?.stripReasoning,
     conceptIdsFilter: options?.conceptIdsFilter,
     filterDescription: options?.filterDescription,
-  });
+  };
+  // BUG-04 FIX: Never bypass local-file-only privacy mode by reading empty browser Dexie.
+  const snapshot = isLocalFileOnlyActive()
+    ? applyLoadFilters(await getLiveCombinedSnapshot(), loadOpts)
+    : await loadAllProgress(loadOpts);
 
   const payloadObj: ProgressImportSnapshot = {
     schemaVersion: 1,
@@ -119,10 +128,16 @@ export async function buildModularSnapshotPayload(
         ...(rec.annotations && rec.annotations.length > 0
           ? { annotations: rec.annotations }
           : {}),
+        ...(rec.deletedAnnotationIds && rec.deletedAnnotationIds.length > 0
+          ? { deletedAnnotationIds: rec.deletedAnnotationIds }
+          : {}),
         ...(rec.aiAskCount !== undefined ? { aiAskCount: rec.aiAskCount } : {}),
         ...(rec.lastAiAskedAt !== undefined ? { lastAiAskedAt: rec.lastAiAskedAt } : {}),
         ...(rec.weaknessSignals && rec.weaknessSignals.length > 0
           ? { weaknessSignals: rec.weaknessSignals }
+          : {}),
+        ...(rec.deletedWeaknessSignalIds && rec.deletedWeaknessSignalIds.length > 0
+          ? { deletedWeaknessSignalIds: rec.deletedWeaknessSignalIds }
           : {}),
         updatedAt: rec.updatedAt,
       }),
@@ -141,6 +156,7 @@ export async function buildModularSnapshotPayload(
           note: '',
           flagColor: rec.flagColor ?? null,
           flagged: Boolean(rec.flagColor),
+          ...(rec.flaggedAt ? { flaggedAt: rec.flaggedAt } : {}),
           updatedAt: rec.updatedAt,
         }),
       );
@@ -157,8 +173,11 @@ export async function buildModularSnapshotPayload(
     payloadObj.fsrsCards = snapshot.fsrsCards;
   }
 
-  if (sectionSet.has('ai_memories_presets')) {
+  if (sectionSet.has('ai_memories') || sectionSet.has('ai_memories_presets')) {
     payloadObj.aiMemories = snapshot.aiMemories ?? [];
+  }
+
+  if (sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets')) {
     payloadObj.userSettings = snapshot.userSettings ?? [];
   }
 
@@ -304,7 +323,10 @@ export async function syncToBoundFile(): Promise<boolean> {
             for (const r of resolvers) r(false);
             return;
           }
-          void loadAllProgress({ includeAiThreads: false })
+          const loadSnapshot = isLocalFileOnlyActive()
+            ? getLiveCombinedSnapshot()
+            : loadAllProgress({ includeAiThreads: false });
+          void loadSnapshot
             .then(async (snapshot) => {
               const writable = await handle.createWritable();
               await writable.write(JSON.stringify(snapshot));
@@ -374,7 +396,11 @@ export async function importProgressFromFile(
     }
 
     const { snapshot, sections } = validated;
-    const { appliedSections } = await replaceAllProgress(snapshot);
+    // BUG-04 FIX: In local-file-only mode, import strictly into memory + mounted disk file
+    // without leaking study data back into browser IndexedDB/localStorage.
+    const { appliedSections } = isLocalFileOnlyActive()
+      ? await importSnapshotInLocalFileOnlyMode(snapshot)
+      : await replaceAllProgress(snapshot);
     const parts: string[] = [];
 
     if (appliedSections.includes('mastery_notes')) {
@@ -399,6 +425,13 @@ export async function importProgressFromFile(
       parts.push(
         `${snapshot.aiMemories?.length ?? 0} 条 AI 记忆 / ${snapshot.userSettings?.length ?? 0} 项预设`,
       );
+    } else {
+      if (appliedSections.includes('ai_memories')) {
+        parts.push(`${snapshot.aiMemories?.length ?? 0} 条 AI 记忆`);
+      }
+      if (appliedSections.includes('prompt_presets')) {
+        parts.push(`${snapshot.userSettings?.length ?? 0} 项提示词与筛选预设`);
+      }
     }
     if (appliedSections.includes('analytics_logs')) {
       parts.push(

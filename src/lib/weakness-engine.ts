@@ -30,6 +30,7 @@ export interface WeakConceptEntry {
   activeMisconceptionMemories: AiMemoryRecord[];
   maxPriorityBoost: 0 | 1 | 2 | 3;
   reasonSummaries: string[];
+  latestSignalAt?: string;
 }
 
 export interface WeakConceptAggregation {
@@ -117,10 +118,15 @@ export function aggregateWeakConcepts(
   const progressByConcept = indexConceptProgress(courseId, env.conceptProgress);
 
   const wrongCountByConcept = new Map<string, number>();
+  const latestWrongAtByConcept = new Map<string, string>();
   for (const w of env.wrongItems ?? []) {
     if (w.courseId !== courseId || w.resolved) continue;
     for (const cid of w.conceptIds) {
       wrongCountByConcept.set(cid, (wrongCountByConcept.get(cid) ?? 0) + Math.max(1, w.wrongCount));
+      const prevTs = latestWrongAtByConcept.get(cid);
+      if (w.lastTriggeredAt && (!prevTs || w.lastTriggeredAt > prevTs)) {
+        latestWrongAtByConcept.set(cid, w.lastTriggeredAt);
+      }
     }
   }
 
@@ -227,6 +233,27 @@ export function aggregateWeakConcepts(
     }
     severityScore += maxPriorityBoost * 6;
 
+    // Compute latestSignalAt across active weakness signals, AI asks, unresolved wrong items, misconception memories, and progress update
+    const candidateTimestamps: string[] = [];
+    for (const sig of activeWeaknessSignals) {
+      if (sig.createdAt) candidateTimestamps.push(sig.createdAt);
+    }
+    for (const mem of activeMisconceptionMemories) {
+      if (typeof mem.updatedAt === 'number' && Number.isFinite(mem.updatedAt)) {
+        candidateTimestamps.push(new Date(mem.updatedAt).toISOString());
+      }
+    }
+    if (rec?.lastAiAskedAt) candidateTimestamps.push(rec.lastAiAskedAt);
+    const wrongTs = latestWrongAtByConcept.get(conceptId);
+    if (wrongTs) candidateTimestamps.push(wrongTs);
+    if (rec?.updatedAt) candidateTimestamps.push(rec.updatedAt);
+    let latestSignalAt: string | undefined;
+    for (const ts of candidateTimestamps) {
+      if (!latestSignalAt || ts > latestSignalAt) {
+        latestSignalAt = ts;
+      }
+    }
+
     entries.push({
       conceptId,
       titleZh: ctx.concept.titleZh,
@@ -243,6 +270,7 @@ export function aggregateWeakConcepts(
       activeMisconceptionMemories,
       maxPriorityBoost,
       reasonSummaries,
+      ...(latestSignalAt ? { latestSignalAt } : {}),
     });
   }
 

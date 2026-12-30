@@ -1482,6 +1482,7 @@ export function applyAppearanceToDocument(
   config: AppearanceConfig,
   doc?: Document | null,
 ): Record<string, string> {
+  const palette = resolveThemePalette(mode, config);
   const tokens = resolveThemeTokens(mode, config);
   const targetDoc =
     doc !== undefined ? doc : typeof document !== 'undefined' ? document : null;
@@ -1493,12 +1494,16 @@ export function applyAppearanceToDocument(
   const html = targetDoc.documentElement;
   const activePreset = getActiveThemePreset(mode, config);
   const legacyFont = bodyFontToLegacyFontPreset(config.bodyFont);
+  // BUG-21 FIX: Derive `.dark` & `colorScheme` from actual resolved background luminance so
+  // custom dark background seeds in light mode (or light seeds in dark mode) keep Shiki/Mermaid contrast intact.
+  const effectiveDark = relativeLuminance(palette.background) < 0.25;
 
-  html.classList.toggle('dark', mode === 'dark');
+  html.classList.toggle('dark', effectiveDark);
   html.setAttribute('data-theme-preset', activePreset.id);
   html.setAttribute('data-theme-mode', mode);
+  html.setAttribute('data-effective-dark', effectiveDark ? 'true' : 'false');
   html.setAttribute('data-font', legacyFont);
-  html.style.colorScheme = mode;
+  html.style.colorScheme = effectiveDark ? 'dark' : 'light';
 
   for (const [cssVar, cssValue] of Object.entries(tokens)) {
     html.style.setProperty(cssVar, cssValue);

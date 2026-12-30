@@ -14,6 +14,7 @@ import {
   DRAWER_DEFAULT_WIDTH,
   DRAWER_MIN_WIDTH,
   DRAWER_TABLET_SPLIT_MIN_WIDTH,
+  useDrawerLayout,
   useStudy,
 } from '@/engine/study-context';
 import { useI18n } from '@/lib/i18n';
@@ -28,10 +29,6 @@ export function ContextDrawer() {
     drawerConceptId,
     drawerOpen,
     drawerHistory,
-    effectiveDrawerWidth,
-    maxDrawerWidth,
-    setDrawerWidth,
-    viewportTier,
     tabletDrawerMode,
     setTabletDrawerMode,
     openConceptDrawer,
@@ -43,6 +40,13 @@ export function ContextDrawer() {
     activeCourse,
     navigate,
   } = useStudy();
+  const {
+    effectiveDrawerWidth,
+    maxDrawerWidth,
+    setDrawerWidth,
+    setDrawerResizing,
+    viewportTier,
+  } = useDrawerLayout();
   const { locale, t, pickText } = useI18n();
 
   const record = drawerConceptId ? activeCourse.concepts[drawerConceptId] : null;
@@ -62,8 +66,9 @@ export function ContextDrawer() {
 
   const endResize = useCallback(() => {
     setDragging(false);
+    setDrawerResizing(false);
     document.documentElement.removeAttribute('data-drawer-resizing');
-  }, []);
+  }, [setDrawerResizing]);
 
   useEffect(() => {
     if (!dragging) return;
@@ -91,6 +96,7 @@ export function ContextDrawer() {
     if (e.button !== 0 || !showResizeHandle) return;
     e.preventDefault();
     setDragging(true);
+    setDrawerResizing(true);
     document.documentElement.setAttribute('data-drawer-resizing', 'true');
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -193,8 +199,8 @@ export function ContextDrawer() {
               mobileExpanded ? 'h-[92dvh]' : 'h-[58dvh]',
             )
           : isTablet && !isTabletSplit
-            ? 'top-0 right-0 bottom-0 flex-row w-[min(86vw,440px)] border-l border-border-strong shadow-2xl'
-            : 'top-0 right-0 bottom-0 flex-row border-l border-border shadow-[-6px_0_24px_-12px_rgba(0,0,0,0.12)]',
+            ? 'sk-drawer-panel-enter top-0 right-0 bottom-0 flex-row w-[min(86vw,440px)] border-l border-border-strong shadow-2xl'
+            : 'sk-drawer-panel-enter top-0 right-0 bottom-0 flex-row border-l border-border shadow-[-6px_0_24px_-12px_rgba(0,0,0,0.12)]',
         dragging && 'select-none',
       )}
     >

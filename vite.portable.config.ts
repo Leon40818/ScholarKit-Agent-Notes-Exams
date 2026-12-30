@@ -28,8 +28,32 @@ function stripLegacyKatexFonts(): Plugin {
   };
 }
 
+/**
+ * Strips remote Google Fonts `@import` templates from `beautiful-mermaid` during bundling
+ * so offline portable HTML never embeds or requests external font URLs.
+ */
+function stripMermaidRemoteFonts(): Plugin {
+  return {
+    name: 'strip-mermaid-remote-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.replace(/\\/g, '/').includes('/beautiful-mermaid/')) {
+        return null;
+      }
+      if (!code.includes('fonts.googleapis.com')) {
+        return null;
+      }
+      const cleaned = code.replace(
+        /`@import url\('https:\/\/fonts\.googleapis\.com\/[^`]*`/g,
+        '""',
+      );
+      return { code: cleaned, map: null };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [stripLegacyKatexFonts(), react(), tailwindcss(), viteSingleFile()],
+  plugins: [stripLegacyKatexFonts(), stripMermaidRemoteFonts(), react(), tailwindcss(), viteSingleFile()],
   resolve: {
     alias: [
       ...(process.env.SCHOLARKIT_PORTABLE_BUNDLE

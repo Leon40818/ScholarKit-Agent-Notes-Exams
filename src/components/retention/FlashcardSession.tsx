@@ -2,17 +2,28 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookOpen,
+  Calendar,
   Check,
   CheckCircle2,
+  Edit3,
   Layers,
+  PauseCircle,
+  Plus,
   RotateCw,
   Sparkles,
+  Trash2,
   X,
   Zap,
 } from 'lucide-react';
 import type { StoredFsrsCard } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
 import { deserializeCard, previewCardGrades, type ReviewGradeKey } from '@/engine/fsrs';
+import {
+  computeSprintCappedQueue,
+  getDaysUntilExam,
+  loadCourseExamDate,
+  saveCourseExamDate,
+} from '@/lib/exam-sprint';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
@@ -117,11 +128,15 @@ export function FlashcardSession() {
   const {
     fsrsCards,
     rateFsrsCard,
+    addCustomFsrsCard,
+    updateCustomFsrsCard,
+    deleteCustomFsrsCard,
     openConceptDrawer,
     activeCourse,
     getConceptStatus,
     route,
     navigate,
+    showToast,
   } = useStudy();
 
   const scopedConceptIds =
@@ -143,11 +158,25 @@ export function FlashcardSession() {
     [activeCourse.meta.id, activeCourse.modules],
   );
 
-  const [scope, setScope] = useState<'due' | 'all'>('due');
+  const [scope, setScope] = useState<'due' | 'all' | 'sprint'>('due');
   const [pullBoosted, setPullBoosted] = useState(false);
+  const [examDate, setExamDate] = useState<string>(() =>
+    loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate),
+  );
+  const [customFormOpen, setCustomFormOpen] = useState(false);
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customFront, setCustomFront] = useState('');
+  const [customBack, setCustomBack] = useState('');
   const [cardTypeFilter, setCardTypeFilter] = useState<CardTypeFilter>(
     initialScope.cardTypeFilter,
   );
+
+  useEffect(() => {
+    setExamDate(loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate));
+  }, [activeCourse.meta.id, activeCourse.meta.examDate]);
+
+  const daysUntilExam = useMemo(() => getDaysUntilExam(examDate), [examDate]);
   // Empty set = all units selected; non-empty = strictly review cards from selected modules
   const [selectedModuleIds, setSelectedModuleIds] = useState<string[]>(
     initialScope.selectedModuleIds,
@@ -242,8 +271,45 @@ export function FlashcardSession() {
 
   const queue = useMemo(() => {
     if (scope === 'due') return scopedDueCards;
+    if (scope === 'sprint') {
+      return computeSprintCappedQueue(unitScopedCards, {
+        examDateIso: examDate || undefined,
+        nowMs: queueNowMs,
+        dailyCap: 30,
+        getConceptStatus,
+      });
+    }
     return sortFsrsQueueByUrgency(unitScopedCards, queueNowMs);
-  }, [scope, scopedDueCards, unitScopedCards, queueNowMs]);
+  }, [scope, scopedDueCards, unitScopedCards, queueNowMs, examDate, getConceptStatus]);
+
+  const handleSaveCustomCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const front = customFront.trim();
+    const back = customBack.trim();
+    if (!front || !back) return;
+    const escapeHtml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const title = customTitle.trim() || (locale === 'en' ? 'Personal Flashcard' : '个人自定义闪卡');
+    const frontHtml = `<p>${escapeHtml(front).replace(/\n/g, '<br/>')}</p>`;
+    const backHtml = `<p>${escapeHtml(back).replace(/\n/g, '<br/>')}</p>`;
+    if (editingCustomId) {
+      await updateCustomFsrsCard(editingCustomId, { title, frontHtml, backHtml });
+      showToast(locale === 'en' ? 'Updated custom flashcard' : '已更新个人闪卡');
+    } else {
+      await addCustomFsrsCard({
+        moduleId: selectedModuleIds[0],
+        title,
+        frontHtml,
+        backHtml,
+      });
+      showToast(locale === 'en' ? 'Created personal flashcard' : '已新建个人闪卡并加入队列');
+    }
+    setCustomFormOpen(false);
+    setEditingCustomId(null);
+    setCustomTitle('');
+    setCustomFront('');
+    setCustomBack('');
+  };
 
   const currentCard = queue[0] ?? null;
 
@@ -399,6 +465,12 @@ export function FlashcardSession() {
                     ? `All in Scope (${unitScopedCards.length})`
                     : `当前范围全部 (${unitScopedCards.length})`,
                 ],
+                [
+                  'sprint',
+                  locale === 'en'
+                    ? `Exam Sprint (Cap 30)`
+                    : `考前封顶冲刺 (≤30)`,
+                ],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -443,6 +515,62 @@ export function FlashcardSession() {
             }
             className="border-border/80 bg-surface-subtle/50"
           />
+
+          {/* Exam Countdown & Capped Pre-Exam Sprint Date Selector + New Personal Card */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label
+              data-testid="fsrs-exam-countdown-bar"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] text-muted-foreground"
+              title={
+                locale === 'en'
+                  ? 'Optional exam date for capped pre-exam sprint queue (never alters underlying ts-fsrs stability)'
+                  : '可选考试日期：用于考前倒计时与封顶冲刺队列（绝不篡改底层 ts-fsrs 长期稳定性）'
+              }
+            >
+              <Calendar className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="whitespace-nowrap">
+                {daysUntilExam !== null
+                  ? daysUntilExam >= 0
+                    ? locale === 'en'
+                      ? `${daysUntilExam}d to exam`
+                      : `距考 ${daysUntilExam} 天`
+                    : locale === 'en'
+                      ? 'Exam passed'
+                      : '已过考试日'
+                  : locale === 'en'
+                    ? 'Exam date'
+                    : '考试日'}
+              </span>
+              <input
+                type="date"
+                data-testid="fsrs-exam-date-input"
+                value={examDate}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setExamDate(val);
+                  saveCourseExamDate(activeCourse.meta.id, val);
+                }}
+                className="bg-transparent text-[11px] text-foreground focus:outline-none cursor-pointer"
+              />
+            </label>
+
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="fsrs-new-custom-card-btn"
+              onClick={() => {
+                setEditingCustomId(null);
+                setCustomTitle('');
+                setCustomFront('');
+                setCustomBack('');
+                setCustomFormOpen((v) => !v);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {locale === 'en' ? 'New Card' : '新建闪卡'}
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -640,6 +768,65 @@ export function FlashcardSession() {
       )}
 
       {/* Session Progress */}
+      {customFormOpen && (
+        <form
+          data-testid="fsrs-custom-card-form"
+          onSubmit={(e) => void handleSaveCustomCard(e)}
+          className="rounded-xl border border-border-strong bg-surface p-4 space-y-2.5 shadow-sm"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-foreground">
+              {editingCustomId
+                ? locale === 'en'
+                  ? 'Edit Personal Flashcard'
+                  : '编辑个人闪卡'
+                : locale === 'en'
+                  ? 'Create Personal Flashcard'
+                  : '新建个人复习闪卡'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCustomFormOpen(false)}
+              className="text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+          <input
+            type="text"
+            value={customTitle}
+            onChange={(e) => setCustomTitle(e.target.value)}
+            placeholder={locale === 'en' ? 'Card title (optional)...' : '卡片标题（可选）…'}
+            className="h-8 w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+          />
+          <textarea
+            rows={2}
+            required
+            value={customFront}
+            onChange={(e) => setCustomFront(e.target.value)}
+            placeholder={locale === 'en' ? 'Front prompt / question...' : '正面提问 / 挖空提示…'}
+            className="w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+          />
+          <textarea
+            rows={2}
+            required
+            value={customBack}
+            onChange={(e) => setCustomBack(e.target.value)}
+            placeholder={locale === 'en' ? 'Back answer / explanation...' : '背面答案 / 要点解析…'}
+            className="w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" size="xs" variant="ghost" onClick={() => setCustomFormOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" size="xs" variant="default" data-testid="fsrs-custom-card-save">
+              <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {locale === 'en' ? 'Save Card' : '保存闪卡'}
+            </Button>
+          </div>
+        </form>
+      )}
+
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
           <span>
@@ -745,6 +932,48 @@ export function FlashcardSession() {
             </div>
 
             <div className="flex items-center gap-2">
+              {currentCard.id.includes(':custom:') && (
+                <>
+                  <button
+                    type="button"
+                    title={locale === 'en' ? 'Edit custom card' : '编辑此自定义闪卡'}
+                    onClick={() => {
+                      setEditingCustomId(currentCard.id);
+                      setCustomTitle(currentCard.title);
+                      setCustomFront(currentCard.frontHtml.replace(/<[^>]+>/g, ' ').trim());
+                      setCustomBack(currentCard.backHtml.replace(/<[^>]+>/g, ' ').trim());
+                      setCustomFormOpen(true);
+                    }}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <Edit3 className="h-3 w-3" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title={locale === 'en' ? 'Pause card' : '暂停此闪卡'}
+                    onClick={() => {
+                      void updateCustomFsrsCard(currentCard.id, { paused: true });
+                      setFlipped(false);
+                      showToast(locale === 'en' ? 'Paused custom card' : '已暂停该个人闪卡');
+                    }}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <PauseCircle className="h-3 w-3" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title={locale === 'en' ? 'Delete custom card' : '删除此自定义闪卡'}
+                    onClick={() => {
+                      void deleteCustomFsrsCard(currentCard.id);
+                      setFlipped(false);
+                      showToast(locale === 'en' ? 'Deleted custom card' : '已删除该个人闪卡');
+                    }}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-sem-core cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                  </button>
+                </>
+              )}
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 {locale === 'en'
                   ? `Reviewed ${currentCard.reps}×`

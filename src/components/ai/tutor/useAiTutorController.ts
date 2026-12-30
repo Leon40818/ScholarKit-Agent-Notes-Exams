@@ -1,0 +1,3600 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AI_CONFIG_CHANGE_EVENT,
+  DEFAULT_CORS_PROXY_URL,
+  PROVIDER_LABEL,
+  getActiveAiProfile,
+  isHttpOrigin,
+  isProfileReady,
+  loadAiConfig,
+  saveAiConfig,
+  type AiConfigState,
+  type AiModelCapability,
+  type AiProfile,
+} from '@/engine/ai-config';
+import {
+  AiClientError,
+  classifyAiError,
+  redactSecrets,
+  streamAiChat,
+  type AiTransportEvent,
+} from '@/engine/ai-client';
+import {
+  buildDegradedCompactionPayload,
+  detectRepeatAskStall,
+  runAiCompaction,
+} from '@/engine/ai-compaction';
+import {
+  AI_MEMORY_KIND_LABELS,
+  buildMemoryDistillPrompt,
+  parseDistilledMemoryDrafts,
+  runTrackBMemoryPipeline,
+  type AiMemoryDraft,
+} from '@/engine/ai-memory';
+import {
+  DEFAULT_PROMPT_MODE_ID,
+  getPromptModeById,
+  interpolatePromptTemplate,
+  loadAiStyleSliders,
+  parseLeadingSlashSkills,
+  saveAiStyleSliders,
+  type AiPromptMode,
+  type AiSkillId,
+  type AiStyleSliders,
+} from '@/engine/ai-prompts';
+import {
+  applyDialLevelToProfile,
+  loadSavedModelThinkingLevel,
+  resolveThinkingCapability,
+  saveModelThinkingLevel,
+  type ThinkingCapabilityInfo,
+  type ThinkingDialLevel,
+} from '@/engine/ai-thinking';
+import { buildAiRagContext } from '@/engine/ai-rag';
+import { getCoursePassageIndex } from '@/engine/rag-chunks';
+import {
+  querySemanticScoresWithCoverageGate,
+  resolveEffectiveEmbeddingConfig,
+} from '@/engine/vector-store';
+import {
+  buildHistoryWindow,
+  useAiWorkspace,
+} from '@/engine/ai-store';
+import { isLocalFileOnlyActive } from '@/engine/local-file-mount';
+import {
+  GLOBAL_MEMORY_COURSE_ID,
+  compactAiThreadReasoning,
+  upsertAiThread,
+  type AiMemoryKind,
+  type AiMessageErrorInfo,
+  type AiMessageRecord,
+  type AiQuotedExcerpt,
+  type AiThreadRecord,
+} from '@/engine/db';
+import {
+  revealConceptAnnotation,
+  useStudy,
+  type AiContextSeed,
+} from '@/engine/study-context';
+import {
+  MAX_PENDING_QUOTES,
+  appendPendingQuote,
+  buildAiQaOutline,
+  formatUserMessageForModel,
+  resolveDefaultAnnotationTarget,
+  searchAiThreadMessages,
+  type AiThreadSearchMatch,
+} from '@/lib/ai-thread-nav';
+import {
+  computeBudgetBuckets,
+  computeDualCacheMetrics,
+  estimateTextTokens,
+  inferModelContextLimit,
+} from '@/lib/context-metrics';
+import { masteryToScore } from '@/lib/mastery';
+import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
+import { useI18n } from '@/lib/i18n';
+import {
+  BUILT_IN_MODE_EN,
+  COMPOSER_DEFAULT_HEIGHT,
+  DEFAULT_QUICK_CHIPS,
+  DEPTH_TOKEN_BUDGETS,
+  ERROR_DRILL_QUICK_CHIPS,
+  MEMORY_KIND_LABELS_EN,
+  buildInspectorDetail,
+  buildPersistedDiagnosticsSummary,
+  clampComposerHeight,
+  collectSecretsForRedaction,
+  defaultMemoryKindForPromptMode,
+  deriveThreadTitleFromPrompt,
+  extractTakeawayForMemory,
+  formatReplyForConceptNote,
+  loadComposerHeight,
+  mapStreamTelemetryToRecord,
+  saveComposerHeight,
+  type ActiveStreamSession,
+  type AnswerSelectionPopoverState,
+  type InlineAnnotationDraftState,
+  type InlineMemoryDraftState,
+  type SavedAnnotationFeedback,
+  type StreamingViewState,
+  type TurnInspectorDetail,
+} from './helpers';
+
+export function useAiTutorController() {
+  const { locale, t, pickText } = useI18n();
+  const isEn = locale === 'en';
+  const {
+    activeCourse,
+    searchEngine,
+    languageMode,
+    activeConceptId,
+    route,
+    navigate,
+    getConceptNote,
+    getConceptAnnotations,
+    addConceptAnnotation,
+    getConceptStatus,
+    getConceptFlag,
+    getExamDraft,
+    examAttempts,
+    wrongItems,
+    fsrsCards,
+    recordAiConceptAsk,
+    markConceptWeakness,
+    resolveConceptWeakness,
+    aiContextSeed,
+    clearAiContextSeed,
+    openConceptDrawer,
+    jumpToCitationSource,
+    drawerConceptId,
+    drawerOpen,
+    rightPanelTab,
+    showToast,
+  } = useStudy();
+
+  const courseId = activeCourse.meta.id;
+  const [config, setConfig] = useState<AiConfigState>(() => loadAiConfig());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
+  const [promptManagerOpen, setPromptManagerOpen] = useState(false);
+
+  // Draggable resizable composer height + collapsible seed quote preview
+  const [composerHeight, setComposerHeight] = useState<number>(() => loadComposerHeight());
+  const [isResizingComposer, setIsResizingComposer] = useState(false);
+  const [seedQuoteExpanded, setSeedQuoteExpanded] = useState(false);
+  const composerResizeRef = useRef<{
+    startY: number;
+    startHeight: number;
+    latestHeight: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setSeedQuoteExpanded(false);
+  }, [aiContextSeed?.nonce, aiContextSeed?.selectedText]);
+
+  useEffect(() => {
+    if (!isResizingComposer) return;
+    const onPointerMove = (ev: PointerEvent) => {
+      const drag = composerResizeRef.current;
+      if (!drag) return;
+      const deltaY = drag.startY - ev.clientY;
+      const next = clampComposerHeight(drag.startHeight + deltaY);
+      drag.latestHeight = next;
+      setComposerHeight(next);
+    };
+    const finishResize = () => {
+      const drag = composerResizeRef.current;
+      if (drag) {
+        saveComposerHeight(drag.latestHeight);
+      }
+      composerResizeRef.current = null;
+      setIsResizingComposer(false);
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', finishResize);
+    window.addEventListener('pointercancel', finishResize);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', finishResize);
+      window.removeEventListener('pointercancel', finishResize);
+    };
+  }, [isResizingComposer]);
+
+  const handleComposerResizePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore pointer capture issues in synthetic tests
+      }
+      composerResizeRef.current = {
+        startY: e.clientY,
+        startHeight: composerHeight,
+        latestHeight: composerHeight,
+      };
+      setIsResizingComposer(true);
+    },
+    [composerHeight],
+  );
+
+  const handleComposerResizeReset = useCallback(() => {
+    setComposerHeight(COMPOSER_DEFAULT_HEIGHT);
+    saveComposerHeight(COMPOSER_DEFAULT_HEIGHT);
+  }, []);
+
+  const handleComposerResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setComposerHeight((prev) => {
+          const next = clampComposerHeight(prev + 16);
+          saveComposerHeight(next);
+          return next;
+        });
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setComposerHeight((prev) => {
+          const next = clampComposerHeight(prev - 16);
+          saveComposerHeight(next);
+          return next;
+        });
+      } else if (e.key === 'Home' || e.key === '0') {
+        e.preventDefault();
+        handleComposerResizeReset();
+      }
+    },
+    [handleComposerResizeReset],
+  );
+
+  const getModeLabel = useCallback(
+    (mode: AiPromptMode) => (isEn && BUILT_IN_MODE_EN[mode.id] ? BUILT_IN_MODE_EN[mode.id].label : mode.label),
+    [isEn],
+  );
+
+  const getModeDescription = useCallback(
+    (mode: AiPromptMode) =>
+      isEn && BUILT_IN_MODE_EN[mode.id] ? BUILT_IN_MODE_EN[mode.id].description : mode.description,
+    [isEn],
+  );
+
+  const getMemoryKindLabel = useCallback(
+    (kind: AiMemoryKind) => (isEn ? MEMORY_KIND_LABELS_EN[kind] : AI_MEMORY_KIND_LABELS[kind]),
+    [isEn],
+  );
+
+  const getConceptDisplayTitle = useCallback(
+    (cid: string) => {
+      const rec = activeCourse.concepts[cid];
+      if (!rec) return cid;
+      return pickText({ en: rec.concept.titleEn, zh: rec.concept.titleZh }, cid);
+    },
+    [activeCourse.concepts, pickText],
+  );
+
+  // Adaptive Cherry-Studio-style dual-layer sidebar collapse state machine
+  // (< 680px: 248px slide-over overlay; >= 680px: 216px docked left pane)
+  const panelContainerRef = useRef<HTMLDivElement>(null);
+  const [panelWidth, setPanelWidth] = useState<number>(480);
+  const isWideSidebarLayout = panelWidth >= 680;
+  const [sidebarPersistedOpen, setSidebarPersistedOpen] = useState<boolean>(() => {
+    try {
+      if (typeof window === 'undefined') return true;
+      const raw = window.localStorage.getItem('scholarkit:ai-sidebar-open:v1');
+      return raw === null ? true : raw === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [threadPopoverOpen, setThreadPopoverOpen] = useState(false);
+
+  useEffect(() => {
+    const el = panelContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setPanelWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.round(entry.contentRect.width);
+        if (w > 0) setPanelWidth(w);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    if (isWideSidebarLayout) {
+      setSidebarPersistedOpen((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem('scholarkit:ai-sidebar-open:v1', next ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    } else {
+      setThreadPopoverOpen((prev) => !prev);
+    }
+  }, [isWideSidebarLayout]);
+
+  const isSidebarVisible = isWideSidebarLayout ? sidebarPersistedOpen : threadPopoverOpen;
+
+  // Orthogonal Agent style sliders + mountable skills
+  const [styleSliders, setStyleSliders] = useState<AiStyleSliders>(() => loadAiStyleSliders());
+  const [mountedSkillIds, setMountedSkillIds] = useState<AiSkillId[]>([]);
+
+  const updateStyleSlider = useCallback((key: keyof AiStyleSliders, value: 1 | 2 | 3) => {
+    setStyleSliders((prev) => saveAiStyleSliders({ ...prev, [key]: value }));
+  }, []);
+
+  const toggleMountedSkill = useCallback((skillId: AiSkillId) => {
+    setMountedSkillIds((prev) =>
+      prev.includes(skillId) ? prev.filter((id) => id !== skillId) : [...prev, skillId],
+    );
+  }, []);
+
+  const clearMountedSkills = useCallback(() => {
+    setMountedSkillIds([]);
+  }, []);
+
+  // Deleted-thread 5s undo state
+  const [deletedThreadUndo, setDeletedThreadUndo] = useState<AiThreadRecord | null>(null);
+  const deletedThreadUndoTimerRef = useRef<number | null>(null);
+
+  // Track B session-boundary background distillation debounce map (threadId -> lastDistillMs)
+  const lastAutoDistillAtRef = useRef<Map<string, number>>(new Map());
+  const autoDistillRunningRef = useRef<boolean>(false);
+
+  // Top bar popovers & thread navigation / search
+  const [threadSearch, setThreadSearch] = useState('');
+  const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [modelSwitcherOpen, setModelSwitcherOpen] = useState(false);
+  const [modelSwitcherSearch, setModelSwitcherSearch] = useState('');
+  const [qaOutlineOpen, setQaOutlineOpen] = useState(false);
+  const [qaOutlineFilter, setQaOutlineFilter] = useState('');
+  const [inThreadSearchOpen, setInThreadSearchOpen] = useState(false);
+  const [inThreadSearchQuery, setInThreadSearchQuery] = useState('');
+  const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(0);
+  const [locatedMessageId, setLocatedMessageId] = useState<string | null>(null);
+  const [forcedReasoningOpenIds, setForcedReasoningOpenIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [showScrollJumpPill, setShowScrollJumpPill] = useState(false);
+
+  // Cross-chapter pin popover
+  const [pinPopoverOpen, setPinPopoverOpen] = useState(false);
+  const [pinSearch, setPinSearch] = useState('');
+
+  // Turn ergonomics states
+  const [activePromptModeId, setActivePromptModeId] = useState<string>(DEFAULT_PROMPT_MODE_ID);
+  const [input, setInput] = useState('');
+  const [streamingView, setStreamingView] = useState<StreamingViewState | null>(null);
+  const [transportEvent, setTransportEvent] = useState<AiTransportEvent | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [annotatedMessageId, setAnnotatedMessageId] = useState<string | null>(null);
+  const [savedAnnotationsByMsg, setSavedAnnotationsByMsg] = useState<
+    Record<string, SavedAnnotationFeedback>
+  >({});
+  const [inlineAnnotationDraft, setInlineAnnotationDraft] =
+    useState<InlineAnnotationDraftState | null>(null);
+  const [savingAnnotation, setSavingAnnotation] = useState(false);
+  const [answerSelection, setAnswerSelection] =
+    useState<AnswerSelectionPopoverState | null>(null);
+  const [pendingQuotes, setPendingQuotes] = useState<AiQuotedExcerpt[]>([]);
+  const [inlineMemoryDraft, setInlineMemoryDraft] = useState<InlineMemoryDraftState | null>(null);
+  const [savingInlineMemory, setSavingInlineMemory] = useState(false);
+
+  // Per-turn edit / switch-model / telemetry states
+  const [editingUserTurnId, setEditingUserTurnId] = useState<string | null>(null);
+  const [editingUserTurnText, setEditingUserTurnText] = useState('');
+  const [switchModelTurnId, setSwitchModelTurnId] = useState<string | null>(null);
+  const [openTelemetryId, setOpenTelemetryId] = useState<string | null>(null);
+
+  const [isDistilling, setIsDistilling] = useState(false);
+  const [pendingDistillDrafts, setPendingDistillDrafts] = useState<AiMemoryDraft[]>([]);
+
+  // Context window monitor, structured compaction & L1 repeat-ask stall states
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [isCompacting, setIsCompacting] = useState<'llm' | 'local' | null>(null);
+  const [dismissedCompactAtCount, setDismissedCompactAtCount] = useState<number | null>(null);
+  const [expandedAnchorIds, setExpandedAnchorIds] = useState<Record<string, boolean>>({});
+  const [warmthNowMs, setWarmthNowMs] = useState<number>(() => Date.now());
+  const [stallAddToWeakness, setStallAddToWeakness] = useState(true);
+  const [stallBoostFsrs, setStallBoostFsrs] = useState(true);
+  const [stallLowerMasteryTo2, setStallLowerMasteryTo2] = useState(false);
+  const [dismissedStallKey, setDismissedStallKey] = useState<string | null>(null);
+  const [confirmedStallKey, setConfirmedStallKey] = useState<string | null>(null);
+  const [autoWeaknessApplied, setAutoWeaknessApplied] = useState<{
+    key: string;
+    conceptId: string;
+    titleZh: string;
+  } | null>(null);
+  const autoWeaknessTriggeredRef = useRef<Set<string>>(new Set());
+
+  const contextPopover = useAnchoredPopover({
+    open: contextPopoverOpen,
+    onOpenChange: setContextPopoverOpen,
+    preferredWidth: 360,
+    minWidth: 296,
+    estimatedHeight: 420,
+    listChromeHeight: 160,
+    align: 'start',
+  });
+
+  const workspace = useAiWorkspace(courseId, config.storageMode);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const topBarRef = useRef<HTMLDivElement>(null);
+  const pinPopoverRef = useRef<HTMLDivElement>(null);
+  const answerSelPopoverRef = useRef<HTMLDivElement>(null);
+  const annotationFormRef = useRef<HTMLFormElement | null>(null);
+  const inThreadSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const locateTimerRef = useRef<number | null>(null);
+  const pendingOpenThreadIdRef = useRef<string | null>(null);
+  const userScrolledUpRef = useRef(false);
+  const lastHandledNonceRef = useRef<number | null>(null);
+  const activeStreamRef = useRef<ActiveStreamSession | null>(null);
+  // BUG-15 FIX: Track active compaction AbortController so switching threads / unmounting cancels in-flight compaction cleanly
+  const compactionAbortRef = useRef<AbortController | null>(null);
+  const inspectorDetailMapRef = useRef<Map<string, TurnInspectorDetail>>(new Map());
+  const courseIdRef = useRef<string>(courseId);
+  courseIdRef.current = courseId;
+  const isPersistenceEnabledRef = useRef<boolean>(workspace.isThreadPersistenceEnabled);
+  isPersistenceEnabledRef.current = workspace.isThreadPersistenceEnabled;
+  const updateThreadRef = useRef(workspace.updateThread);
+  updateThreadRef.current = workspace.updateThread;
+
+  const isStreaming = streamingView !== null;
+
+  const activeProfile = useMemo(() => getActiveAiProfile(config), [config]);
+  const profileReady = useMemo(() => isProfileReady(activeProfile), [activeProfile]);
+
+  const activePromptMode = useMemo(
+    () => getPromptModeById(activePromptModeId, workspace.promptPresets),
+    [activePromptModeId, workspace.promptPresets],
+  );
+
+  const unresolvedWrongConceptIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const w of wrongItems) {
+      if (w.resolved) continue;
+      for (const cid of w.conceptIds) set.add(cid);
+    }
+    return set;
+  }, [wrongItems]);
+
+  const activeMemoriesCount = useMemo(
+    () => workspace.memories.filter((m) => m.enabled).length,
+    [workspace.memories],
+  );
+
+  const moduleOrderMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const mod of activeCourse.modules) {
+      map.set(mod.meta.id, mod.meta.order);
+    }
+    return map;
+  }, [activeCourse.modules]);
+
+  const currentModuleConceptIds = useMemo(() => {
+    if (route.view !== 'module') return [];
+    return activeCourse.modules.find((m) => m.meta.id === route.moduleId)?.conceptIds ?? [];
+  }, [route, activeCourse.modules]);
+
+  const orderedCourseConcepts = useMemo(() => {
+    const list: Array<{
+      id: string;
+      titleZh: string;
+      titleEn: string;
+      moduleId: string;
+      moduleOrder: number;
+      moduleTitleZh: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const mod of activeCourse.modules) {
+      for (const cid of mod.conceptIds) {
+        if (seen.has(cid)) continue;
+        const rec = activeCourse.concepts[cid];
+        if (!rec) continue;
+        seen.add(cid);
+        list.push({
+          id: cid,
+          titleZh: rec.concept.titleZh,
+          titleEn: rec.concept.titleEn,
+          moduleId: mod.meta.id,
+          moduleOrder: mod.meta.order,
+          moduleTitleZh: mod.meta.title.zh,
+        });
+      }
+    }
+    for (const [cid, rec] of Object.entries(activeCourse.concepts)) {
+      if (seen.has(cid)) continue;
+      seen.add(cid);
+      list.push({
+        id: cid,
+        titleZh: rec.concept.titleZh,
+        titleEn: rec.concept.titleEn,
+        moduleId: rec.concept.moduleId,
+        moduleOrder: moduleOrderMap.get(rec.concept.moduleId) ?? 999,
+        moduleTitleZh: rec.moduleTitle.zh,
+      });
+    }
+    return list;
+  }, [activeCourse.modules, activeCourse.concepts, moduleOrderMap]);
+
+  const activeThreadPinnedIds = useMemo(
+    () =>
+      (workspace.activeThread?.pinnedConceptIds ?? []).filter((cid) =>
+        Boolean(activeCourse.concepts[cid]),
+      ),
+    [workspace.activeThread?.pinnedConceptIds, activeCourse.concepts],
+  );
+
+  const activeThreadKnownConceptIds = useMemo(() => {
+    const set = new Set<string>();
+    if (workspace.activeThread?.anchorConceptId) {
+      set.add(workspace.activeThread.anchorConceptId);
+    }
+    for (const cid of activeThreadPinnedIds) {
+      set.add(cid);
+    }
+    return set;
+  }, [workspace.activeThread?.anchorConceptId, activeThreadPinnedIds]);
+
+  const hasCrossConceptConflict = Boolean(
+    aiContextSeed?.conceptId &&
+      activeCourse.concepts[aiContextSeed.conceptId] &&
+      !aiContextSeed.startNewThread &&
+      !aiContextSeed.appendToCurrentThread &&
+      workspace.activeThread &&
+      workspace.activeThread.messages.length > 0 &&
+      !activeThreadKnownConceptIds.has(aiContextSeed.conceptId),
+  );
+
+  const filteredPinConcepts = useMemo(() => {
+    const q = pinSearch.trim().toLowerCase();
+    if (!q) return orderedCourseConcepts;
+    return orderedCourseConcepts.filter(
+      (item) =>
+        item.titleZh.toLowerCase().includes(q) ||
+        item.titleEn.toLowerCase().includes(q) ||
+        item.id.toLowerCase().includes(q) ||
+        item.moduleTitleZh.toLowerCase().includes(q) ||
+        `m${item.moduleOrder}`.includes(q),
+    );
+  }, [orderedCourseConcepts, pinSearch]);
+
+  const activeParamPills = useMemo(() => {
+    const pills: Array<{ key: string; label: string }> = [];
+    if (activeProfile.maxTokens === -1) {
+      pills.push({ key: 'max-tokens', label: isEn ? 'Unlimited tokens' : '不限 Token' });
+    }
+    if (activeProfile.thinkingMode === 'disabled') {
+      pills.push({ key: 'thinking', label: isEn ? 'Thinking off' : '思考关' });
+    } else if (activeProfile.thinkingMode === 'enabled') {
+      pills.push({
+        key: 'thinking',
+        label:
+          activeProfile.thinkingBudget != null
+            ? isEn
+              ? `Think ${activeProfile.thinkingBudget}`
+              : `思考 ${activeProfile.thinkingBudget}`
+            : isEn
+              ? 'Thinking on'
+              : '思考开',
+      });
+    } else if (activeProfile.thinkingBudget != null) {
+      pills.push({
+        key: 'thinking',
+        label: isEn
+          ? `Think ${activeProfile.thinkingBudget}`
+          : `思考 ${activeProfile.thinkingBudget}`,
+      });
+    }
+    if (
+      (activeProfile.provider === 'openai-compatible' ||
+        activeProfile.provider === 'openai-responses') &&
+      activeProfile.reasoningEffort
+    ) {
+      pills.push({
+        key: 'effort',
+        label: `effort: ${activeProfile.reasoningEffort}`,
+      });
+    }
+    return pills;
+  }, [activeProfile, isEn]);
+
+  // Quick model switcher catalog across all saved profiles
+  const quickModelGroups = useMemo(() => {
+    const q = modelSwitcherSearch.trim().toLowerCase();
+    return config.profiles
+      .map((profile) => {
+        const seen = new Set<string>();
+        const entries: Array<{ id: string; capabilities?: AiModelCapability[] }> = [];
+        if (profile.model.trim()) {
+          seen.add(profile.model.trim());
+          const found = (profile.models ?? []).find((m) => m.id === profile.model.trim());
+          entries.push({
+            id: profile.model.trim(),
+            capabilities: found?.capabilities,
+          });
+        }
+        for (const m of profile.models ?? []) {
+          if (!m.id || seen.has(m.id)) continue;
+          seen.add(m.id);
+          entries.push({ id: m.id, capabilities: m.capabilities });
+        }
+        const filtered = q
+          ? entries.filter(
+              (m) =>
+                m.id.toLowerCase().includes(q) ||
+                profile.name.toLowerCase().includes(q) ||
+                PROVIDER_LABEL[profile.provider].toLowerCase().includes(q) ||
+                (m.capabilities ?? []).some((cap) => cap.toLowerCase().includes(q)) ||
+                (q.includes('推理') && (m.capabilities ?? []).includes('reasoning')) ||
+                (q.includes('视觉') && (m.capabilities ?? []).includes('vision')) ||
+                (q.includes('免费') && (m.capabilities ?? []).includes('free')),
+            )
+          : entries;
+        return { profile, models: filtered };
+      })
+      .filter((group) => group.models.length > 0);
+  }, [config.profiles, modelSwitcherSearch]);
+
+  const handleQuickSelectModel = useCallback(
+    (profileId: string, modelId: string) => {
+      const target = config.profiles.find((p) => p.id === profileId);
+      if (!target) return;
+      const modelEntry = (target.models ?? []).find((m) => m.id === modelId) ?? null;
+      const savedLevel = loadSavedModelThinkingLevel(profileId, modelId);
+      const nextConfig: AiConfigState = {
+        ...config,
+        activeProfileId: profileId,
+        profiles: config.profiles.map((p) => {
+          if (p.id !== profileId) return p;
+          let updated: AiProfile = { ...p, model: modelId };
+          if (savedLevel) {
+            const cap = resolveThinkingCapability(updated, modelEntry);
+            if (!cap.disabled) {
+              updated = applyDialLevelToProfile(updated, savedLevel, cap);
+            }
+          }
+          return updated;
+        }),
+      };
+      const saved = saveAiConfig(nextConfig);
+      setConfig(saved);
+      setModelSwitcherSearch('');
+      showToast(
+        isEn
+          ? `Switched to ${target.name} · ${modelId}`
+          : `已切换至 ${target.name} · ${modelId}`,
+      );
+    },
+    [config, isEn, showToast],
+  );
+
+  const handleSelectThinkingDialLevel = useCallback(
+    (level: ThinkingDialLevel, cap: ThinkingCapabilityInfo) => {
+      if (cap.disabled) return;
+      const updatedActive = applyDialLevelToProfile(activeProfile, level, cap);
+      saveModelThinkingLevel(activeProfile.id, activeProfile.model, level);
+      const nextConfig: AiConfigState = {
+        ...config,
+        profiles: config.profiles.map((p) =>
+          p.id === activeProfile.id ? updatedActive : p,
+        ),
+      };
+      const saved = saveAiConfig(nextConfig);
+      setConfig(saved);
+    },
+    [activeProfile, config],
+  );
+
+  // Idempotent single-write finalizer for active streaming session
+  const finalizeStreamSession = useCallback(
+    async (
+      session: ActiveStreamSession,
+      options?: { error?: string; errorInfo?: AiMessageErrorInfo; aborted?: boolean },
+    ) => {
+      if (session.finalized) return;
+      session.finalized = true;
+
+      const rawContent = session.content;
+      const rawReasoning = session.reasoning;
+      const safeError = options?.error
+        ? redactSecrets(options.error, session.apiKeysToRedact)
+        : undefined;
+      const safeErrorInfo: AiMessageErrorInfo | undefined = options?.errorInfo
+        ? {
+            ...options.errorInfo,
+            detail: redactSecrets(options.errorInfo.detail, session.apiKeysToRedact),
+          }
+        : undefined;
+
+      let finalContent = redactSecrets(rawContent, session.apiKeysToRedact);
+      if (!finalContent.trim() && !safeError && !safeErrorInfo) {
+        finalContent = options?.aborted
+          ? '（已停止生成）'
+          : rawReasoning.trim()
+            ? '（仅返回思考过程，未生成最终回答）'
+            : '（未收到模型文本回复）';
+      }
+
+      const finalReasoning = rawReasoning.trim()
+        ? redactSecrets(rawReasoning, session.apiKeysToRedact)
+        : undefined;
+
+      const assistantRecord: AiMessageRecord = {
+        id: session.assistantMessageId,
+        role: 'assistant',
+        kind: 'message',
+        content: finalContent,
+        modelName: session.modelName,
+        providerLabel: session.providerLabel,
+        ...(session.telemetry ? { telemetry: session.telemetry } : {}),
+        ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+        citedConcepts: session.citedConcepts,
+        ...(session.sourceCitations.length > 0
+          ? { sourceCitations: session.sourceCitations }
+          : {}),
+        injectedMemoryIds: session.injectedMemoryIds,
+        promptModeId: session.promptModeId,
+        diagnosticsSummary: session.diagnosticsSummary,
+        ...(safeError ? { error: safeError } : {}),
+        ...(safeErrorInfo ? { errorInfo: safeErrorInfo } : {}),
+        createdAt: session.createdAt,
+      };
+
+      inspectorDetailMapRef.current.set(session.assistantMessageId, session.inspectorDetail);
+      // BUG-25 FIX: Bound in-memory inspector detail cache so long sessions never leak unbounded Maps
+      if (inspectorDetailMapRef.current.size > 80) {
+        const oldestKey = inspectorDetailMapRef.current.keys().next().value;
+        if (oldestKey) inspectorDetailMapRef.current.delete(oldestKey);
+      }
+
+      if (activeStreamRef.current === session) {
+        activeStreamRef.current = null;
+        setStreamingView(null);
+        setTransportEvent(null);
+      }
+
+      const updated = await updateThreadRef.current(session.threadId, (prev) => {
+        if (prev.messages.some((m) => m.id === assistantRecord.id)) return prev;
+        return {
+          ...prev,
+          messages: [...prev.messages, assistantRecord],
+          updatedAt: Date.now(),
+        };
+      });
+
+      // BUG-04 FIX: Never write streaming fallback thread into browser IndexedDB when local-file-only privacy mode is active
+      if (!updated && isPersistenceEnabledRef.current && !isLocalFileOnlyActive()) {
+        const alreadyHas = session.threadSnapshot.messages.some(
+          (m) => m.id === assistantRecord.id,
+        );
+        if (!alreadyHas) {
+          const fallbackThread: AiThreadRecord = {
+            ...session.threadSnapshot,
+            messages: [...session.threadSnapshot.messages, assistantRecord],
+            messageCount: session.threadSnapshot.messages.length + 1,
+            updatedAt: Date.now(),
+          };
+          await upsertAiThread(compactAiThreadReasoning(fallbackThread)).catch(() => undefined);
+        }
+      }
+    },
+    [],
+  );
+
+  const abortAndPersistActiveStream = useCallback(() => {
+    const session = activeStreamRef.current;
+    if (!session) return;
+    session.controller.abort();
+    void finalizeStreamSession(session, { aborted: true });
+  }, [finalizeStreamSession]);
+
+  // Reload AI config when updated externally
+  useEffect(() => {
+    const syncConfig = () => setConfig(loadAiConfig());
+    window.addEventListener(AI_CONFIG_CHANGE_EVENT, syncConfig);
+    window.addEventListener('storage', syncConfig);
+    return () => {
+      window.removeEventListener(AI_CONFIG_CHANGE_EVENT, syncConfig);
+      window.removeEventListener('storage', syncConfig);
+    };
+  }, []);
+
+  // Abort & persist partial content cleanly when switching course
+  useEffect(() => {
+    setInput('');
+    setThreadPopoverOpen(false);
+    setModelSwitcherOpen(false);
+    setQaOutlineOpen(false);
+    setQaOutlineFilter('');
+    setInThreadSearchOpen(false);
+    setInThreadSearchQuery('');
+    setActiveSearchMatchIdx(0);
+    setLocatedMessageId(null);
+    setForcedReasoningOpenIds({});
+    setShowScrollJumpPill(false);
+    setPinPopoverOpen(false);
+    setPinSearch('');
+    setRenamingThreadId(null);
+    setInlineMemoryDraft(null);
+    setInlineAnnotationDraft(null);
+    setSavedAnnotationsByMsg({});
+    setAnswerSelection(null);
+    setPendingQuotes([]);
+    setEditingUserTurnId(null);
+    setSwitchModelTurnId(null);
+    setOpenTelemetryId(null);
+    setPendingDistillDrafts([]);
+    userScrolledUpRef.current = false;
+    lastHandledNonceRef.current = null;
+
+    return () => {
+      abortAndPersistActiveStream();
+      compactionAbortRef.current?.abort();
+      compactionAbortRef.current = null;
+      inspectorDetailMapRef.current.clear();
+    };
+  }, [courseId, abortAndPersistActiveStream]);
+
+  useEffect(() => {
+    return () => {
+      if (locateTimerRef.current !== null) {
+        window.clearTimeout(locateTimerRef.current);
+      }
+      if (deletedThreadUndoTimerRef.current !== null) {
+        window.clearTimeout(deletedThreadUndoTimerRef.current);
+      }
+      compactionAbortRef.current?.abort();
+      compactionAbortRef.current = null;
+    };
+  }, []);
+
+  // Abort & persist partial content if user closes the right drawer mid-stream
+  useEffect(() => {
+    if (!drawerOpen && activeStreamRef.current) {
+      abortAndPersistActiveStream();
+    }
+    if (!drawerOpen) {
+      setAnswerSelection(null);
+      setPinPopoverOpen(false);
+      setModelSwitcherOpen(false);
+      setQaOutlineOpen(false);
+      setSwitchModelTurnId(null);
+    }
+  }, [drawerOpen, abortAndPersistActiveStream]);
+
+  // Sync active prompt mode when switching threads
+  useEffect(() => {
+    if (compactionAbortRef.current) {
+      compactionAbortRef.current.abort();
+      compactionAbortRef.current = null;
+    }
+    if (workspace.activeThread?.promptModeId) {
+      setActivePromptModeId(workspace.activeThread.promptModeId);
+    }
+    setAnswerSelection(null);
+    setPendingQuotes([]);
+    setInlineAnnotationDraft(null);
+    setSavedAnnotationsByMsg({});
+    setQaOutlineOpen(false);
+    setQaOutlineFilter('');
+    setActiveSearchMatchIdx(0);
+    setLocatedMessageId(null);
+    setForcedReasoningOpenIds({});
+    setShowScrollJumpPill(false);
+    setEditingUserTurnId(null);
+    setSwitchModelTurnId(null);
+    setOpenTelemetryId(null);
+  }, [workspace.activeThreadId]);
+
+  // Close top bar popovers (Q&A outline & narrow thread overlay) on outside click or Escape.
+  // Note: ComposerModelSwitcher manages its own outside-click & Escape lifecycle via containerRef.
+  useEffect(() => {
+    if (!threadPopoverOpen && !qaOutlineOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (topBarRef.current?.contains(target)) return;
+      if (target?.closest('[data-testid="ai-topic-sidebar"]')) {
+        setQaOutlineOpen(false);
+        return;
+      }
+      setThreadPopoverOpen(false);
+      setQaOutlineOpen(false);
+      setRenamingThreadId(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setThreadPopoverOpen(false);
+        setQaOutlineOpen(false);
+        setRenamingThreadId(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [threadPopoverOpen, qaOutlineOpen]);
+
+  // Close cross-chapter pin concept popover on outside click or Escape
+  useEffect(() => {
+    if (!pinPopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (pinPopoverRef.current?.contains(e.target as Node)) return;
+      setPinPopoverOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPinPopoverOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [pinPopoverOpen]);
+
+  // Dismiss floating AI-answer selection dual-action popover on outside click or Escape
+  useEffect(() => {
+    if (!answerSelection) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (answerSelPopoverRef.current?.contains(e.target as Node)) return;
+      setAnswerSelection(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setAnswerSelection(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [answerSelection]);
+
+  // Combine persisted messages + current streaming assistant reply
+  const displayedMessages = useMemo<Array<AiMessageRecord & { streaming?: boolean }>>(() => {
+    const persisted = workspace.activeThread?.messages ?? [];
+    if (
+      streamingView &&
+      workspace.activeThreadId &&
+      streamingView.threadId === workspace.activeThreadId &&
+      !persisted.some((m) => m.id === streamingView.message.id)
+    ) {
+      return [...persisted, { ...streamingView.message, streaming: true }];
+    }
+    return persisted;
+  }, [workspace.activeThread, workspace.activeThreadId, streamingView]);
+
+  const persistedThreadMessages = workspace.activeThread?.messages ?? [];
+
+  // Live active history window (compaction-aware & sliding-window-aware)
+  const activeHistoryWindow = useMemo(
+    () => buildHistoryWindow(persistedThreadMessages, config.contextDepth),
+    [persistedThreadMessages, config.contextDepth],
+  );
+
+  const activeCompactionAnchorMsg = useMemo(() => {
+    if (!activeHistoryWindow.activeCompactionAnchorId) return null;
+    return (
+      persistedThreadMessages.find(
+        (m) => m.id === activeHistoryWindow.activeCompactionAnchorId,
+      ) ?? null
+    );
+  }, [persistedThreadMessages, activeHistoryWindow.activeCompactionAnchorId]);
+
+  const dualCacheMetrics = useMemo(
+    () => computeDualCacheMetrics(persistedThreadMessages, warmthNowMs),
+    [persistedThreadMessages, warmthNowMs],
+  );
+
+  // Refresh 5-min prefix cache warmth countdown only when popover is open & warm
+  useEffect(() => {
+    if (!contextPopoverOpen) return;
+    setWarmthNowMs(Date.now());
+    if (!dualCacheMetrics.warmth.isWarm) return;
+    const timer = window.setInterval(() => {
+      setWarmthNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [contextPopoverOpen, dualCacheMetrics.warmth.isWarm, persistedThreadMessages.length]);
+
+  const latestAssistantTelemetry = useMemo(() => {
+    for (let i = persistedThreadMessages.length - 1; i >= 0; i--) {
+      const m = persistedThreadMessages[i];
+      if (
+        m.role === 'assistant' &&
+        m.kind !== 'context_divider' &&
+        m.kind !== 'compaction_anchor' &&
+        !m.error &&
+        !m.errorInfo &&
+        m.telemetry
+      ) {
+        return m.telemetry;
+      }
+    }
+    return null;
+  }, [persistedThreadMessages]);
+
+  const contextMonitorMetrics = useMemo(() => {
+    const modelLimitInfo = inferModelContextLimit(
+      activeProfile.model,
+      activeProfile.contextWindowOverride,
+    );
+    const depthBudgetTokens = DEPTH_TOKEN_BUDGETS[config.contextDepth] ?? 9500;
+    const effectiveBudgetTokens =
+      typeof activeProfile.contextWindowOverride === 'number' &&
+      Number.isFinite(activeProfile.contextWindowOverride) &&
+      activeProfile.contextWindowOverride > 0
+        ? modelLimitInfo.limitTokens
+        : Math.min(modelLimitInfo.limitTokens, depthBudgetTokens);
+
+    // Find latest boundary index to inspect post-boundary telemetry cleanly
+    let lastBoundaryIdx = -1;
+    for (let i = persistedThreadMessages.length - 1; i >= 0; i--) {
+      const k = persistedThreadMessages[i]?.kind;
+      if (k === 'context_divider' || k === 'compaction_anchor') {
+        lastBoundaryIdx = i;
+        break;
+      }
+    }
+    const postBoundaryMsgs =
+      lastBoundaryIdx >= 0
+        ? persistedThreadMessages.slice(lastBoundaryIdx + 1)
+        : persistedThreadMessages;
+
+    let latestPostBoundaryAssistant: AiMessageRecord | null = null;
+    for (let i = postBoundaryMsgs.length - 1; i >= 0; i--) {
+      const m = postBoundaryMsgs[i];
+      if (m.role === 'assistant' && !m.error && !m.errorInfo) {
+        latestPostBoundaryAssistant = m;
+        break;
+      }
+    }
+
+    const systemTokens =
+      estimateTextTokens(
+        `${activePromptMode.systemInstruction}\n${activeProfile.systemAddon ?? ''}`,
+      ) + 320;
+
+    // RAG / pinned concepts bucket estimate
+    const latestInspector = latestPostBoundaryAssistant
+      ? inspectorDetailMapRef.current.get(latestPostBoundaryAssistant.id)
+      : undefined;
+    let ragTokens = 0;
+    if (latestInspector && latestInspector.usedChars > 0) {
+      ragTokens = Math.max(80, Math.round(latestInspector.usedChars / 2.2));
+    } else {
+      const pinnedIds = Array.from(
+        new Set([
+          ...(workspace.activeThread?.pinnedConceptIds ?? []),
+          ...(aiContextSeed?.conceptId ? [aiContextSeed.conceptId] : []),
+          ...(aiContextSeed?.conceptIds ?? []),
+        ]),
+      ).slice(0, 6);
+      for (const cid of pinnedIds) {
+        const rec = activeCourse.concepts[cid];
+        if (!rec) continue;
+        ragTokens += estimateTextTokens(
+          `${rec.concept.titleZh} ${rec.concept.titleEn} ${rec.concept.plainTextZh.slice(0, 400)}`,
+        );
+      }
+      if (aiContextSeed?.selectedText) {
+        ragTokens += estimateTextTokens(aiContextSeed.selectedText);
+      }
+    }
+
+    const compactionTokens = activeCompactionAnchorMsg?.compaction
+      ? estimateTextTokens(activeCompactionAnchorMsg.compaction.rehydratedPromptText)
+      : 0;
+
+    // Avoid double-counting compaction prefix messages inside active history
+    const verbatimHistoryMsgs = activeHistoryWindow.activeCompactionAnchorId
+      ? activeHistoryWindow.historyMessages.slice(2)
+      : activeHistoryWindow.historyMessages;
+    const historyTokens = verbatimHistoryMsgs.reduce(
+      (sum, m) => sum + estimateTextTokens(m.content),
+      0,
+    );
+
+    const pinnedMemoryTokens = config.enablePersonalMemory
+      ? workspace.memories
+          .filter((m) => m.enabled && m.pinned)
+          .slice(0, 4)
+          .reduce((sum, m) => sum + estimateTextTokens(`${m.title} ${m.content}`), 0)
+      : 0;
+    const draftTokens =
+      estimateTextTokens(input) +
+      pendingQuotes.reduce((sum, q) => sum + estimateTextTokens(q.excerpt), 0);
+    const memoriesDraftTokens = pinnedMemoryTokens + draftTokens;
+
+    const estimatedTotalTokens =
+      systemTokens + ragTokens + compactionTokens + historyTokens + memoriesDraftTokens;
+
+    const hasActualPromptTokens =
+      typeof latestPostBoundaryAssistant?.telemetry?.promptTokens === 'number' &&
+      Number.isFinite(latestPostBoundaryAssistant.telemetry.promptTokens) &&
+      latestPostBoundaryAssistant.telemetry.promptTokens > 0 &&
+      latestPostBoundaryAssistant.telemetry.usageSource !== 'estimated';
+
+    const hasActiveContextData =
+      persistedThreadMessages.length > 0 ||
+      input.trim().length > 0 ||
+      pendingQuotes.length > 0;
+
+    const usageSource: 'actual' | 'estimated' = hasActualPromptTokens
+      ? 'actual'
+      : 'estimated';
+
+    const usedTokens = !hasActiveContextData
+      ? 0
+      : hasActualPromptTokens
+        ? Math.round(latestPostBoundaryAssistant!.telemetry!.promptTokens!) + draftTokens
+        : estimatedTotalTokens;
+
+    // When actual promptTokens exceeds depthBudget, scale bucket budget cleanly to model limit if needed
+    const displayBudgetTokens =
+      hasActualPromptTokens && usedTokens > effectiveBudgetTokens
+        ? Math.min(modelLimitInfo.limitTokens, Math.max(effectiveBudgetTokens, usedTokens))
+        : effectiveBudgetTokens;
+
+    const budget = computeBudgetBuckets({
+      used: usedTokens,
+      budget: hasActiveContextData ? displayBudgetTokens : 0,
+      compactThresholdRatio: 0.75,
+      categories: [
+        {
+          key: 'system',
+          label: isEn ? 'System & Prompt' : '系统与指令',
+          tokens: hasActiveContextData ? systemTokens : 0,
+          tone: 'system',
+        },
+        {
+          key: 'rag',
+          label: isEn ? 'RAG / Pinned' : 'RAG / 串联知识',
+          tokens: hasActiveContextData ? ragTokens : 0,
+          tone: 'rag',
+        },
+        {
+          key: 'compaction',
+          label: isEn ? 'Compaction' : '压缩锚点',
+          tokens: hasActiveContextData ? compactionTokens : 0,
+          tone: 'compaction',
+        },
+        {
+          key: 'history',
+          label: isEn ? 'Active History' : '活跃对话历史',
+          tokens: hasActiveContextData ? historyTokens : 0,
+          tone: 'history',
+        },
+        {
+          key: 'memories_draft',
+          label: isEn ? 'Memory & Draft' : '个人记忆与草稿',
+          tokens: hasActiveContextData ? memoriesDraftTokens : 0,
+          tone: 'memories_draft',
+        },
+      ],
+    });
+
+    const modelWindowRemaining = Math.max(0, modelLimitInfo.limitTokens - usedTokens);
+
+    return {
+      hasActiveContextData,
+      usageSource,
+      usedTokens,
+      effectiveBudgetTokens: displayBudgetTokens,
+      modelLimitInfo,
+      modelWindowRemaining,
+      budget,
+    };
+  }, [
+    activeProfile.model,
+    activeProfile.contextWindowOverride,
+    activeProfile.systemAddon,
+    config.contextDepth,
+    config.enablePersonalMemory,
+    persistedThreadMessages,
+    activePromptMode.systemInstruction,
+    workspace.activeThread?.pinnedConceptIds,
+    workspace.memories,
+    aiContextSeed,
+    activeCourse.concepts,
+    activeCompactionAnchorMsg,
+    activeHistoryWindow,
+    input,
+    pendingQuotes,
+    isEn,
+  ]);
+
+  // L1 Repeat-Ask Stall Detection across recent turns (including across compaction anchors)
+  const activeStallConceptId = useMemo(() => {
+    if (aiContextSeed?.conceptId && activeCourse.concepts[aiContextSeed.conceptId]) {
+      return aiContextSeed.conceptId;
+    }
+    if (
+      workspace.activeThread?.anchorConceptId &&
+      activeCourse.concepts[workspace.activeThread.anchorConceptId]
+    ) {
+      return workspace.activeThread.anchorConceptId;
+    }
+    for (let i = persistedThreadMessages.length - 1; i >= 0; i--) {
+      const cid = persistedThreadMessages[i]?.anchorConceptId;
+      if (cid && activeCourse.concepts[cid]) return cid;
+    }
+    if (activeConceptId && activeCourse.concepts[activeConceptId]) {
+      return activeConceptId;
+    }
+    return undefined;
+  }, [
+    aiContextSeed?.conceptId,
+    workspace.activeThread?.anchorConceptId,
+    persistedThreadMessages,
+    activeConceptId,
+    activeCourse.concepts,
+  ]);
+
+  const repeatAskStall = useMemo(
+    () => detectRepeatAskStall(persistedThreadMessages, activeStallConceptId),
+    [persistedThreadMessages, activeStallConceptId],
+  );
+
+  const stallConceptTitle = repeatAskStall.conceptId
+    ? getConceptDisplayTitle(repeatAskStall.conceptId)
+    : '';
+  const stallMasteryScore = repeatAskStall.conceptId
+    ? masteryToScore(getConceptStatus(repeatAskStall.conceptId))
+    : 5;
+  const stallKey = repeatAskStall.stalled
+    ? `${workspace.activeThreadId ?? 'none'}:${repeatAskStall.conceptId}:${repeatAskStall.count}`
+    : null;
+  const isStallActiveForStrip = Boolean(
+    repeatAskStall.stalled &&
+      stallKey &&
+      stallMasteryScore <= 3 &&
+      dismissedStallKey !== stallKey &&
+      confirmedStallKey !== stallKey,
+  );
+
+  // Optional auto-add weakness when config.autoAddWeaknessFromAi is enabled
+  useEffect(() => {
+    if (!config.autoAddWeaknessFromAi || !isStallActiveForStrip || !stallKey) return;
+    if (autoWeaknessTriggeredRef.current.has(stallKey)) return;
+    autoWeaknessTriggeredRef.current.add(stallKey);
+    const cid = repeatAskStall.conceptId;
+    const titleZh = stallConceptTitle;
+    void markConceptWeakness(cid, {
+      source: 'ai_repeat_ask',
+      reason: `AI 对话连续追问 ${repeatAskStall.count} 次`,
+      boostFsrs: true,
+      boostLevel: 1,
+      lowerMasteryTo2: false,
+    });
+    setAutoWeaknessApplied({ key: stallKey, conceptId: cid, titleZh });
+  }, [
+    config.autoAddWeaknessFromAi,
+    isStallActiveForStrip,
+    stallKey,
+    repeatAskStall.conceptId,
+    repeatAskStall.count,
+    stallConceptTitle,
+    markConceptWeakness,
+  ]);
+
+  // Auto-scroll conversation list when messages update unless user scrolled up
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || userScrolledUpRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [displayedMessages, transportEvent]);
+
+  // Auto-scroll the inline annotation form into view immediately when opened
+  useEffect(() => {
+    if (!inlineAnnotationDraft?.messageId) return;
+    const raf = window.requestAnimationFrame(() => {
+      annotationFormRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [inlineAnnotationDraft?.messageId]);
+
+  // Q&A outline & in-thread search derived indexes
+  const qaOutline = useMemo(
+    () => buildAiQaOutline(displayedMessages),
+    [displayedMessages],
+  );
+
+  const filteredQaOutline = useMemo(() => {
+    const q = qaOutlineFilter.trim().toLowerCase();
+    if (!q) return qaOutline;
+    return qaOutline.filter(
+      (item) =>
+        `q${item.turnIndex}`.includes(q) ||
+        item.questionPreview.toLowerCase().includes(q) ||
+        item.answerPreview.toLowerCase().includes(q) ||
+        (item.modelName?.toLowerCase().includes(q) ?? false) ||
+        (item.contextLabel?.toLowerCase().includes(q) ?? false),
+    );
+  }, [qaOutline, qaOutlineFilter]);
+
+  const searchMatches = useMemo<AiThreadSearchMatch[]>(
+    () =>
+      inThreadSearchOpen
+        ? searchAiThreadMessages(displayedMessages, inThreadSearchQuery)
+        : [],
+    [inThreadSearchOpen, displayedMessages, inThreadSearchQuery],
+  );
+
+  const searchMatchByMsgId = useMemo(() => {
+    const map = new Map<string, AiThreadSearchMatch>();
+    for (const m of searchMatches) {
+      map.set(m.messageId, m);
+    }
+    return map;
+  }, [searchMatches]);
+
+  const safeActiveMatchIdx =
+    searchMatches.length > 0
+      ? Math.min(activeSearchMatchIdx, searchMatches.length - 1)
+      : -1;
+
+  const activeSearchMatch =
+    safeActiveMatchIdx >= 0 ? searchMatches[safeActiveMatchIdx] : null;
+
+  useEffect(() => {
+    setActiveSearchMatchIdx(0);
+  }, [inThreadSearchQuery]);
+
+  const scrollToMessageElement = useCallback(
+    (
+      messageId: string,
+      options?: { flashLocate?: boolean; openReasoning?: boolean },
+    ) => {
+      if (!messageId) return;
+      userScrolledUpRef.current = true;
+      if (options?.openReasoning) {
+        setForcedReasoningOpenIds((prev) =>
+          prev[messageId] ? prev : { ...prev, [messageId]: true },
+        );
+      }
+      if (options?.flashLocate) {
+        if (locateTimerRef.current !== null) {
+          window.clearTimeout(locateTimerRef.current);
+        }
+        setLocatedMessageId(messageId);
+        locateTimerRef.current = window.setTimeout(() => {
+          setLocatedMessageId((prev) => (prev === messageId ? null : prev));
+          locateTimerRef.current = null;
+        }, 2200);
+      }
+      window.requestAnimationFrame(() => {
+        const container = scrollRef.current;
+        if (!container) return;
+        const safeId = messageId.replace(/"/g, '\\"');
+        const target = container.querySelector<HTMLElement>(
+          `[data-ai-message-id="${safeId}"]`,
+        );
+        if (!target) return;
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const nextTop = Math.max(
+          0,
+          container.scrollTop + (targetRect.top - containerRect.top) - 12,
+        );
+        container.scrollTo({ top: nextTop, behavior: 'smooth' });
+      });
+    },
+    [],
+  );
+
+  const locateMessageById = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      const exists = displayedMessages.some((m) => m.id === messageId);
+      if (!exists) {
+        showToast(
+          isEn
+            ? 'Original reply is no longer in this chat (it may have been deleted)'
+            : '原回复已不在当前对话中（可能已被删除）',
+        );
+        return;
+      }
+      scrollToMessageElement(messageId, { flashLocate: true });
+    },
+    [displayedMessages, isEn, scrollToMessageElement, showToast],
+  );
+
+  // Jump & highlight whenever the active in-thread search match changes
+  useEffect(() => {
+    if (!inThreadSearchOpen || !inThreadSearchQuery.trim() || !activeSearchMatch) return;
+    scrollToMessageElement(activeSearchMatch.messageId, {
+      openReasoning: activeSearchMatch.matchedIn.includes('reasoning'),
+    });
+  }, [
+    inThreadSearchOpen,
+    inThreadSearchQuery,
+    activeSearchMatch,
+    scrollToMessageElement,
+  ]);
+
+  const openInThreadSearch = useCallback(() => {
+    setQaOutlineOpen(false);
+    setThreadPopoverOpen(false);
+    setModelSwitcherOpen(false);
+    setPinPopoverOpen(false);
+    setInThreadSearchOpen(true);
+    window.requestAnimationFrame(() => {
+      inThreadSearchInputRef.current?.focus();
+      inThreadSearchInputRef.current?.select();
+    });
+  }, []);
+
+  const closeInThreadSearch = useCallback(() => {
+    setInThreadSearchOpen(false);
+    setInThreadSearchQuery('');
+    setActiveSearchMatchIdx(0);
+  }, []);
+
+  const goNextSearchMatch = useCallback(() => {
+    if (searchMatches.length === 0) return;
+    if (searchMatches.length === 1) {
+      const only = searchMatches[0];
+      scrollToMessageElement(only.messageId, {
+        openReasoning: only.matchedIn.includes('reasoning'),
+      });
+      return;
+    }
+    setActiveSearchMatchIdx((prev) => (prev + 1) % searchMatches.length);
+  }, [searchMatches, scrollToMessageElement]);
+
+  const goPrevSearchMatch = useCallback(() => {
+    if (searchMatches.length === 0) return;
+    if (searchMatches.length === 1) {
+      const only = searchMatches[0];
+      scrollToMessageElement(only.messageId, {
+        openReasoning: only.matchedIn.includes('reasoning'),
+      });
+      return;
+    }
+    setActiveSearchMatchIdx(
+      (prev) => (prev - 1 + searchMatches.length) % searchMatches.length,
+    );
+  }, [searchMatches, scrollToMessageElement]);
+
+  const scrollToThreadBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    userScrolledUpRef.current = false;
+    setShowScrollJumpPill(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, []);
+
+  const handleJumpToSavedAnnotation = useCallback(
+    (saved: SavedAnnotationFeedback) => {
+      const onTargetModule =
+        route.view === 'module' && route.moduleId === saved.moduleId;
+      revealConceptAnnotation(saved.conceptId, saved.annotationId);
+      if (!onTargetModule) {
+        navigate({
+          view: 'module',
+          moduleId: saved.moduleId,
+          anchor: `concept-${saved.conceptId}`,
+        });
+      }
+    },
+    [route, navigate],
+  );
+
+  const handleSaveConfig = useCallback(
+    (next: AiConfigState) => {
+      const saved = saveAiConfig(next);
+      setConfig(saved);
+      showToast(
+        saved.storageMode === 'session'
+          ? isEn
+            ? 'AI settings saved for this tab only (cleared when closed)'
+            : 'AI 配置已保存（仅当前会话有效，关闭标签页自动清除）'
+          : isEn
+            ? 'AI settings saved locally in this browser (excluded from backups)'
+            : 'AI 配置已保存在本机浏览器（导出进度时自动剔除）',
+      );
+    },
+    [isEn, showToast],
+  );
+
+  const toggleNoteRag = () => {
+    const saved = saveAiConfig({ ...config, enableNoteRag: !config.enableNoteRag });
+    setConfig(saved);
+  };
+
+  const handleSelectPromptMode = useCallback(
+    (nextModeId: string) => {
+      setActivePromptModeId(nextModeId);
+      if (workspace.activeThreadId) {
+        void workspace.updateThread(workspace.activeThreadId, (prev) => ({
+          ...prev,
+          promptModeId: nextModeId,
+          updatedAt: Date.now(),
+        }));
+      }
+    },
+    [workspace],
+  );
+
+  // Track B: Session-boundary background distillation through the unified hard pipeline
+  const triggerSessionBoundaryDistill = useCallback(
+    (leavingThread: AiThreadRecord | null | undefined) => {
+      if (!leavingThread || autoDistillRunningRef.current) return;
+      const currentConfig = loadAiConfig();
+      if (!currentConfig.enablePersonalMemory || !currentConfig.autoDistillEnabled) return;
+      const currentProfile = getActiveAiProfile(currentConfig);
+      if (!isProfileReady(currentProfile)) return;
+
+      const validMsgs = leavingThread.messages.filter(
+        (m) =>
+          m.kind !== 'context_divider' &&
+          m.kind !== 'compaction_anchor' &&
+          !m.error &&
+          m.content.trim().length > 0,
+      );
+      if (validMsgs.length < 4) return;
+
+      const nowMs = Date.now();
+      const lastRun = lastAutoDistillAtRef.current.get(leavingThread.id) ?? 0;
+      // Debounce >= 10 minutes per thread
+      if (nowMs - lastRun < 10 * 60 * 1000) return;
+
+      lastAutoDistillAtRef.current.set(leavingThread.id, nowMs);
+      autoDistillRunningRef.current = true;
+
+      const userUtterances = validMsgs
+        .filter((m) => m.role === 'user')
+        .map((m) => m.content);
+      const validConceptIds = new Set(Object.keys(activeCourse.concepts));
+      const secrets = collectSecretsForRedaction(currentProfile);
+      const snapshotMemories = workspace.memories;
+      const targetCourseId = courseId;
+
+      void (async () => {
+        try {
+          const { systemPrompt, userPrompt } = buildMemoryDistillPrompt(
+            leavingThread,
+            activeCourse,
+          );
+          const res = await streamAiChat({
+            profile: {
+              ...currentProfile,
+              temperatureEnabled: true,
+              temperature: 0.2,
+              thinkingMode: 'disabled',
+              thinkingBudget: null,
+            },
+            useCorsProxy: currentConfig.useCorsProxy,
+            corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+            systemPrompt,
+            messages: [{ role: 'user', content: userPrompt }],
+            timeoutMs: 35000,
+            onToken: () => {},
+          });
+
+          const rawDrafts = parseDistilledMemoryDrafts(res.content, targetCourseId, {
+            sourceThreadId: leavingThread.id,
+            validConceptIds,
+          });
+          if (rawDrafts.length === 0) return;
+
+          const pipeline = runTrackBMemoryPipeline(rawDrafts, {
+            userMessages: userUtterances,
+            existingMemories: snapshotMemories,
+            extraSecrets: secrets,
+            jaccardThreshold: 0.72,
+            requireQuoteVerification: true,
+          });
+          if (pipeline.accepted.length === 0) return;
+
+          if (currentConfig.autoDistillMemoryMode === 'auto_safe') {
+            for (const draft of pipeline.accepted) {
+              await workspace.saveMemory({
+                id: draft.replacesMemoryId,
+                courseId: draft.courseId,
+                kind: draft.kind,
+                title: draft.title,
+                content: draft.content,
+                conceptIds: draft.conceptIds,
+                tags: draft.tags,
+                sourceThreadId: draft.sourceThreadId,
+                origin: 'auto_distilled',
+                sourceQuote: draft.sourceQuote,
+                preferenceSlot: draft.preferenceSlot,
+                pinned: false,
+                enabled: true,
+              });
+            }
+            showToast(
+              isEn
+                ? `Auto-saved ${pipeline.accepted.length} verified ${
+                    pipeline.accepted.length === 1 ? 'memory' : 'memories'
+                  } (unpinned · auditable in Memory Bank)`
+                : `已安全自动提炼 ${pipeline.accepted.length} 条学习记忆（非置顶，可在记忆库审查或撤回）`,
+            );
+          } else {
+            setPendingDistillDrafts((prev) => {
+              const seenTitles = new Set(prev.map((d) => d.title.toLowerCase()));
+              const fresh = pipeline.accepted.filter(
+                (d) => !seenTitles.has(d.title.toLowerCase()),
+              );
+              return [...fresh, ...prev].slice(0, 8);
+            });
+          }
+        } catch {
+          // Silent background failure — never disturb the user's current chat
+        } finally {
+          autoDistillRunningRef.current = false;
+        }
+      })();
+    },
+    [activeCourse, courseId, workspace, isEn, showToast],
+  );
+
+  const handleDeleteThreadWithUndo = useCallback(
+    async (threadId: string) => {
+      if (activeStreamRef.current?.threadId === threadId) {
+        abortAndPersistActiveStream();
+      }
+      const removed = await workspace.deleteThread(threadId);
+      if (!removed) return;
+      if (deletedThreadUndoTimerRef.current !== null) {
+        window.clearTimeout(deletedThreadUndoTimerRef.current);
+      }
+      setDeletedThreadUndo(removed);
+      deletedThreadUndoTimerRef.current = window.setTimeout(() => {
+        deletedThreadUndoTimerRef.current = null;
+        setDeletedThreadUndo(null);
+      }, 5000);
+    },
+    [abortAndPersistActiveStream, workspace],
+  );
+
+  const handleUndoDeleteThread = useCallback(async () => {
+    const target = deletedThreadUndo;
+    if (!target) return;
+    if (deletedThreadUndoTimerRef.current !== null) {
+      window.clearTimeout(deletedThreadUndoTimerRef.current);
+      deletedThreadUndoTimerRef.current = null;
+    }
+    setDeletedThreadUndo(null);
+    await workspace.restoreThread(target);
+    showToast(
+      isEn ? `Restored chat "${target.title}"` : `已撤回删除并恢复「${target.title}」`,
+    );
+  }, [deletedThreadUndo, workspace, isEn, showToast]);
+
+  const handleSwitchThread = useCallback(
+    (threadId: string) => {
+      if (threadId !== workspace.activeThreadId) {
+        const leaving = workspace.activeThread;
+        abortAndPersistActiveStream();
+        triggerSessionBoundaryDistill(leaving);
+        setInlineMemoryDraft(null);
+        setInlineAnnotationDraft(null);
+        setAnswerSelection(null);
+        setPendingQuotes([]);
+        setEditingUserTurnId(null);
+        setSwitchModelTurnId(null);
+        setOpenTelemetryId(null);
+        userScrolledUpRef.current = false;
+        workspace.selectThread(threadId);
+      }
+      setThreadPopoverOpen(false);
+      setRenamingThreadId(null);
+    },
+    [workspace, abortAndPersistActiveStream, triggerSessionBoundaryDistill],
+  );
+
+  // Listen for jump-to-source-thread events dispatched by KnowledgeCard PDF annotations
+  useEffect(() => {
+    const tryJump = (threadId: string) => {
+      if (!threadId) return;
+      if (workspace.loading) {
+        pendingOpenThreadIdRef.current = threadId;
+        return;
+      }
+      const found = workspace.threads.some((t) => t.id === threadId);
+      const win = window as unknown as { __skPendingAiThreadId?: string };
+      if (win.__skPendingAiThreadId === threadId) {
+        delete win.__skPendingAiThreadId;
+      }
+      pendingOpenThreadIdRef.current = null;
+      if (found) {
+        handleSwitchThread(threadId);
+      } else {
+        showToast(
+          isEn
+            ? 'Original chat not found (it may have been deleted or belong to another course)'
+            : '未找到对应的原对话（可能已被删除或属于其他课程）',
+        );
+      }
+    };
+
+    const onOpenThread = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ threadId?: string }>).detail;
+      if (detail?.threadId) {
+        tryJump(detail.threadId);
+      }
+    };
+
+    window.addEventListener('scholarkit:open-ai-thread', onOpenThread);
+
+    const win = window as unknown as { __skPendingAiThreadId?: string };
+    const queued = pendingOpenThreadIdRef.current ?? win.__skPendingAiThreadId;
+    if (queued && !workspace.loading) {
+      tryJump(queued);
+    }
+
+    return () => {
+      window.removeEventListener('scholarkit:open-ai-thread', onOpenThread);
+    };
+  }, [workspace.loading, workspace.threads, handleSwitchThread, showToast]);
+
+  const handleNewThread = useCallback(
+    async (options?: { anchorConceptId?: string; pinnedConceptIds?: string[]; title?: string }) => {
+      const leaving = workspace.activeThread;
+      abortAndPersistActiveStream();
+      triggerSessionBoundaryDistill(leaving);
+      setInlineMemoryDraft(null);
+      setInlineAnnotationDraft(null);
+      setAnswerSelection(null);
+      setPendingQuotes([]);
+      setEditingUserTurnId(null);
+      setSwitchModelTurnId(null);
+      setOpenTelemetryId(null);
+      userScrolledUpRef.current = false;
+      await workspace.createThread({
+        title: options?.title ?? '新对话',
+        promptModeId: activePromptModeId,
+        anchorConceptId: options?.anchorConceptId,
+        anchorExamId: options?.anchorConceptId ? aiContextSeed?.examId : undefined,
+        anchorQuestionId: options?.anchorConceptId ? aiContextSeed?.questionId : undefined,
+        pinnedConceptIds: options?.pinnedConceptIds,
+      });
+      setThreadPopoverOpen(false);
+      setRenamingThreadId(null);
+      composerRef.current?.focus();
+    },
+    [workspace, activePromptModeId, aiContextSeed, abortAndPersistActiveStream],
+  );
+
+  const handleInsertContextDivider = useCallback(async () => {
+    const thread = workspace.activeThread;
+    if (!thread || thread.messages.length === 0 || isStreaming) return;
+    const last = thread.messages[thread.messages.length - 1];
+    if (last?.kind === 'context_divider') {
+      showToast(isEn ? 'Already at a fresh context boundary' : '当前已处于全新上下文起点');
+      return;
+    }
+    const divider: AiMessageRecord = {
+      id: `div-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      role: 'assistant',
+      kind: 'context_divider',
+      content: '',
+      createdAt: Date.now(),
+    };
+    await workspace.replaceThreadMessages(thread.id, [...thread.messages, divider]);
+    setContextPopoverOpen(false);
+    showToast(isEn ? 'Inserted context divider' : '已插入清除上下文分割线');
+  }, [workspace, isStreaming, isEn, showToast]);
+
+  const handleRunCompaction = useCallback(
+    async (mode: 'llm' | 'local') => {
+      const thread = workspace.activeThread;
+      if (!thread || isStreaming || isCompacting !== null) return;
+      if (activeHistoryWindow.historyTurnsTotalSinceBoundary < 1) {
+        showToast(
+          isEn ? 'No conversation history to compact yet' : '当前上下文窗口暂无可压缩的历史对话',
+        );
+        return;
+      }
+      const targetThreadId = thread.id;
+      const baseMessageCount = thread.messages.length;
+      const controller = new AbortController();
+      compactionAbortRef.current?.abort();
+      compactionAbortRef.current = controller;
+      setIsCompacting(mode);
+      try {
+        const currentConfig = loadAiConfig();
+        const currentProfile = getActiveAiProfile(currentConfig);
+        const payload =
+          mode === 'llm' && isProfileReady(currentProfile)
+            ? await runAiCompaction({
+                messages: thread.messages,
+                course: activeCourse,
+                getConceptStatus,
+                memories: workspace.memories,
+                wrongItems,
+                profile: currentProfile,
+                useCorsProxy: currentConfig.useCorsProxy,
+                corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+                signal: controller.signal,
+              })
+            : buildDegradedCompactionPayload({
+                messages: thread.messages,
+                course: activeCourse,
+                getConceptStatus,
+                memories: workspace.memories,
+                wrongItems,
+              });
+
+        // BUG-15 FIX: Abort cleanly if user switched threads/unmounted while LLM compaction was in flight
+        if (controller.signal.aborted) return;
+
+        const anchorMsg: AiMessageRecord = {
+          id: `cmp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          role: 'assistant',
+          kind: 'compaction_anchor',
+          content: '',
+          compaction: payload,
+          createdAt: Date.now(),
+        };
+        // BUG-15 FIX: Append atomically via updateThread on latest messages instead of overwriting with stale closure snapshot
+        const saved = await updateThreadRef.current(targetThreadId, (prev) => {
+          if (prev.messages.length !== baseMessageCount) {
+            return prev;
+          }
+          return {
+            ...prev,
+            messages: [...prev.messages, anchorMsg],
+            updatedAt: Date.now(),
+          };
+        });
+        if (!saved || saved.messages.length === baseMessageCount) return;
+
+        setDismissedCompactAtCount(null);
+        setContextPopoverOpen(false);
+        showToast(
+          payload.mode === 'llm_summary'
+            ? isEn
+              ? `AI compaction complete (${payload.compactedTurnCount} turns archived, ~${payload.savedCharsEstimate} chars saved)`
+              : `已完成 AI 语义压缩（归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`
+            : isEn
+              ? `Local compaction anchor created (0 tokens, ${payload.compactedTurnCount} turns archived, ~${payload.savedCharsEstimate} chars saved)`
+              : `已生成本地压缩锚点（0 Token，归档 ${payload.compactedTurnCount} 轮，回收约 ${payload.savedCharsEstimate} 字）`,
+        );
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError')
+        ) {
+          return;
+        }
+        throw err;
+      } finally {
+        if (compactionAbortRef.current === controller) {
+          compactionAbortRef.current = null;
+        }
+        setIsCompacting(null);
+      }
+    },
+    [
+      workspace,
+      isStreaming,
+      isCompacting,
+      activeHistoryWindow.historyTurnsTotalSinceBoundary,
+      activeCourse,
+      getConceptStatus,
+      wrongItems,
+      isEn,
+      showToast,
+    ],
+  );
+
+  const handleUndoCompaction = useCallback(
+    async (anchorMessageId: string) => {
+      const thread = workspace.activeThread;
+      if (!thread || isStreaming) return;
+      const nextMessages = thread.messages.filter((m) => m.id !== anchorMessageId);
+      if (nextMessages.length === thread.messages.length) return;
+      await workspace.replaceThreadMessages(thread.id, nextMessages);
+      showToast(
+        isEn
+          ? 'Compaction undone; original conversation restored to active context'
+          : '已撤销压缩锚点，原历史对话已恢复为活跃上下文',
+      );
+    },
+    [workspace, isStreaming, isEn, showToast],
+  );
+
+  const handleDeleteTurn = useCallback(
+    async (messageId: string) => {
+      const thread = workspace.activeThread;
+      if (!thread || isStreaming) return;
+      const nextMessages = thread.messages.filter((m) => m.id !== messageId);
+      if (nextMessages.length === thread.messages.length) return;
+      if (editingUserTurnId === messageId) setEditingUserTurnId(null);
+      if (switchModelTurnId === messageId) setSwitchModelTurnId(null);
+      if (openTelemetryId === messageId) setOpenTelemetryId(null);
+      await workspace.replaceThreadMessages(thread.id, nextMessages);
+    },
+    [workspace, isStreaming, editingUserTurnId, switchModelTurnId, openTelemetryId],
+  );
+
+  const handlePinConceptToActiveThread = useCallback(
+    async (conceptId: string) => {
+      const rec = activeCourse.concepts[conceptId];
+      if (!rec) return;
+      if (!workspace.activeThread) {
+        const displayTitle = getConceptDisplayTitle(conceptId);
+        await workspace.createThread({
+          title: displayTitle,
+          promptModeId: activePromptModeId,
+          anchorConceptId: conceptId,
+          pinnedConceptIds: [conceptId],
+        });
+        showToast(
+          isEn
+            ? `Created chat and pinned "${displayTitle}"`
+            : `已创建对话并串联「${displayTitle}」`,
+        );
+        return;
+      }
+      const existingPinned = workspace.activeThread.pinnedConceptIds ?? [];
+      if (existingPinned.includes(conceptId)) {
+        await workspace.removePinnedConceptFromThread(workspace.activeThread.id, conceptId);
+        return;
+      }
+      const nextIds = Array.from(
+        new Set([
+          ...(workspace.activeThread.anchorConceptId &&
+          activeCourse.concepts[workspace.activeThread.anchorConceptId]
+            ? [workspace.activeThread.anchorConceptId]
+            : []),
+          ...existingPinned,
+          conceptId,
+        ]),
+      );
+      if (existingPinned.length === 0 && nextIds.length > 1) {
+        await workspace.setThreadPinnedConcepts(workspace.activeThread.id, nextIds);
+      } else {
+        await workspace.addPinnedConceptToThread(workspace.activeThread.id, conceptId);
+      }
+      const displayTitle = getConceptDisplayTitle(conceptId);
+      showToast(
+        isEn
+          ? `Pinned cross-chapter concept "${displayTitle}"`
+          : `已串联跨章知识点「${displayTitle}」`,
+      );
+    },
+    [activeCourse.concepts, workspace, activePromptModeId, getConceptDisplayTitle, isEn, showToast],
+  );
+
+  const handleUnpinConceptFromActiveThread = useCallback(
+    async (conceptId: string) => {
+      if (!workspace.activeThread) return;
+      await workspace.removePinnedConceptFromThread(workspace.activeThread.id, conceptId);
+    },
+    [workspace],
+  );
+
+  const handleClearCourseThreads = useCallback(async () => {
+    abortAndPersistActiveStream();
+    setInlineMemoryDraft(null);
+    setInlineAnnotationDraft(null);
+    setAnswerSelection(null);
+    setPendingQuotes([]);
+    setEditingUserTurnId(null);
+    setSwitchModelTurnId(null);
+    setOpenTelemetryId(null);
+    await workspace.clearCourseThreads();
+    setThreadPopoverOpen(false);
+    showToast(isEn ? 'Cleared all chats for this course' : '已清空当前课程所有对话');
+  }, [workspace, abortAndPersistActiveStream, isEn, showToast]);
+
+  const handleCopyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1600);
+    } catch {
+      showToast(isEn ? 'Copy failed — please copy manually' : '复制失败，请手动选中复制');
+    }
+  };
+
+  const findPrevUserMessage = useCallback(
+    (assistantMessageId: string): AiMessageRecord | undefined => {
+      const idx = displayedMessages.findIndex((m) => m.id === assistantMessageId);
+      if (idx <= 0) return undefined;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (
+          displayedMessages[i]?.kind === 'context_divider' ||
+          displayedMessages[i]?.kind === 'compaction_anchor'
+        ) {
+          break;
+        }
+        if (displayedMessages[i]?.role === 'user') {
+          return displayedMessages[i];
+        }
+      }
+      return undefined;
+    },
+    [displayedMessages],
+  );
+
+  const resolveDefaultAnnotationConceptId = useCallback(
+    (msg: AiMessageRecord, prevUserMsg?: AiMessageRecord): string =>
+      resolveDefaultAnnotationTarget({
+        validConceptIds: activeCourse.concepts,
+        prevUserAnchorConceptId: prevUserMsg?.anchorConceptId,
+        seedConceptId: aiContextSeed?.conceptId,
+        activeConceptId,
+        currentModuleConceptIds,
+        citedConceptIds: (msg.citedConcepts ?? []).map((c) => c.conceptId),
+        threadPinnedConceptIds: workspace.activeThread?.pinnedConceptIds,
+        threadAnchorConceptId: workspace.activeThread?.anchorConceptId,
+        orderedCourseConceptIds: orderedCourseConcepts.map((c) => c.id),
+      }),
+    [
+      activeCourse.concepts,
+      aiContextSeed?.conceptId,
+      activeConceptId,
+      currentModuleConceptIds,
+      workspace.activeThread?.pinnedConceptIds,
+      workspace.activeThread?.anchorConceptId,
+      orderedCourseConcepts,
+    ],
+  );
+
+  const openInlineAnnotationForm = useCallback(
+    (msg: AiMessageRecord, selectedAnswerExcerpt?: string) => {
+      const prevUserMsg = findPrevUserMessage(msg.id);
+      const targetConceptId = resolveDefaultAnnotationConceptId(msg, prevUserMsg);
+      if (!targetConceptId) {
+        showToast(isEn ? 'No concepts available in this course' : '当前课程暂无可关联的知识点');
+        return;
+      }
+      setInlineMemoryDraft(null);
+      setAnswerSelection(null);
+      setInlineAnnotationDraft({
+        messageId: msg.id,
+        targetConceptId,
+        quote: (prevUserMsg?.selectedQuote ?? aiContextSeed?.selectedText ?? '').trim(),
+        question: (prevUserMsg?.content ?? '').trim(),
+        answerExcerpt: (selectedAnswerExcerpt ?? formatReplyForConceptNote(msg.content)).trim(),
+        sourceThreadId: workspace.activeThreadId ?? undefined,
+      });
+    },
+    [
+      findPrevUserMessage,
+      resolveDefaultAnnotationConceptId,
+      aiContextSeed?.selectedText,
+      workspace.activeThreadId,
+      showToast,
+    ],
+  );
+
+  const handleSubmitInlineAnnotation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineAnnotationDraft) return;
+    const excerpt = inlineAnnotationDraft.answerExcerpt.trim();
+    const targetConceptId = inlineAnnotationDraft.targetConceptId;
+    const rec = targetConceptId ? activeCourse.concepts[targetConceptId] : undefined;
+    if (!excerpt || !targetConceptId || !rec) return;
+
+    setSavingAnnotation(true);
+    try {
+      const created = await addConceptAnnotation(targetConceptId, {
+        quote: inlineAnnotationDraft.quote.trim() || undefined,
+        question: inlineAnnotationDraft.question.trim() || undefined,
+        answerExcerpt: excerpt,
+        sourceThreadId: inlineAnnotationDraft.sourceThreadId,
+      });
+      const msgId = inlineAnnotationDraft.messageId;
+      setInlineAnnotationDraft(null);
+      setAnnotatedMessageId(msgId);
+      setSavedAnnotationsByMsg((prev) => ({
+        ...prev,
+        [msgId]: {
+          conceptId: targetConceptId,
+          conceptTitle: rec.concept.titleZh,
+          moduleId: rec.concept.moduleId,
+          annotationId: created.id,
+        },
+      }));
+      window.setTimeout(
+        () => setAnnotatedMessageId((prev) => (prev === msgId ? null : prev)),
+        1800,
+      );
+
+      const isVisibleOnPage =
+        (route.view === 'module' && rec.concept.moduleId === route.moduleId) ||
+        (drawerOpen && drawerConceptId === targetConceptId);
+      if (isVisibleOnPage) {
+        revealConceptAnnotation(targetConceptId, created.id);
+      }
+      const conceptLabel = getConceptDisplayTitle(targetConceptId);
+      showToast(
+        isEn ? `Annotated to "${conceptLabel}"` : `已批注至「${conceptLabel}」`,
+      );
+    } finally {
+      setSavingAnnotation(false);
+    }
+  };
+
+  const evaluateAnswerBubbleSelection = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setAnswerSelection(null);
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length < 2) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const toEl = (n: Node | null): HTMLElement | null =>
+      !n ? null : n.nodeType === Node.ELEMENT_NODE ? (n as HTMLElement) : n.parentElement;
+
+    const range = sel.getRangeAt(0);
+    const anchorEl = toEl(sel.anchorNode);
+    const focusEl = toEl(sel.focusNode);
+    const commonEl = toEl(range.commonAncestorContainer);
+    if (
+      (!anchorEl && !focusEl && !commonEl) ||
+      anchorEl?.closest('input, textarea, select, button, form') ||
+      focusEl?.closest('input, textarea, select, button, form')
+    ) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const anchorBubble = anchorEl?.closest<HTMLElement>('[data-ai-answer-bubble]') ?? null;
+    const focusBubble = focusEl?.closest<HTMLElement>('[data-ai-answer-bubble]') ?? null;
+    const commonBubble = commonEl?.closest<HTMLElement>('[data-ai-answer-bubble]') ?? null;
+
+    let targetBubble: HTMLElement | null = null;
+    if (anchorBubble && focusBubble) {
+      if (anchorBubble !== focusBubble) {
+        setAnswerSelection(null);
+        return;
+      }
+      targetBubble = anchorBubble;
+    } else if (commonBubble) {
+      targetBubble = commonBubble;
+    } else if (anchorBubble && !focusBubble && range.intersectsNode(anchorBubble)) {
+      targetBubble = anchorBubble;
+    } else if (focusBubble && !anchorBubble && range.intersectsNode(focusBubble)) {
+      targetBubble = focusBubble;
+    }
+
+    if (!targetBubble) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const messageId = targetBubble.getAttribute('data-ai-answer-bubble');
+    if (!messageId) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const msg = displayedMessages.find((m) => m.id === messageId && m.role === 'assistant');
+    if (!msg || msg.streaming) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    let rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      const rects = range.getClientRects();
+      if (rects.length > 0) rect = rects[0];
+    }
+    if (rect.width === 0 && rect.height === 0) {
+      setAnswerSelection(null);
+      return;
+    }
+
+    const btnWidth = 216;
+    const btnHeight = 32;
+    const margin = 8;
+    const left = Math.min(
+      Math.max(margin, window.innerWidth - btnWidth - margin),
+      Math.max(margin, Math.round(rect.left + rect.width / 2 - btnWidth / 2)),
+    );
+    const preferTop = rect.top - btnHeight - 8;
+    const top = Math.min(
+      Math.max(margin, window.innerHeight - btnHeight - margin),
+      Math.max(margin, Math.round(preferTop < 56 ? rect.bottom + 8 : preferTop)),
+    );
+
+    setAnswerSelection({
+      messageId,
+      selectedText: text.slice(0, 1800),
+      left,
+      top,
+    });
+  }, [displayedMessages]);
+
+  const handleQuoteFromSelection = useCallback(() => {
+    if (!answerSelection) return;
+    const { messageId, selectedText } = answerSelection;
+    const matchedOutline = qaOutline.find(
+      (item) => item.assistantMessageId === messageId,
+    );
+    const result = appendPendingQuote(pendingQuotes, {
+      sourceMessageId: messageId,
+      sourceRole: 'assistant',
+      ...(matchedOutline ? { turnIndex: matchedOutline.turnIndex } : {}),
+      excerpt: selectedText,
+    });
+    window.getSelection()?.removeAllRanges();
+    setAnswerSelection(null);
+    if (result.status === 'added') {
+      setPendingQuotes(result.next);
+    } else if (result.status === 'duplicate') {
+      showToast(isEn ? 'This excerpt is already queued' : '该片段已在待发引用列表中');
+    } else if (result.status === 'limit') {
+      showToast(
+        isEn
+          ? `Up to ${MAX_PENDING_QUOTES} quoted excerpts per turn`
+          : `最多同时引用 ${MAX_PENDING_QUOTES} 段回复片段`,
+      );
+    }
+    composerRef.current?.focus();
+  }, [answerSelection, qaOutline, pendingQuotes, isEn, showToast]);
+
+  useEffect(() => {
+    if (!drawerOpen || rightPanelTab !== 'ai') return;
+    let timer: number | null = null;
+    const onSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        evaluateAnswerBubbleSelection();
+      }, 60);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [drawerOpen, rightPanelTab, evaluateAnswerBubbleSelection]);
+
+  const openInlineSaveMemory = (msg: AiMessageRecord, msgIdx: number) => {
+    let prevUserText: string | undefined;
+    for (let i = msgIdx - 1; i >= 0; i--) {
+      if (
+        displayedMessages[i]?.kind === 'context_divider' ||
+        displayedMessages[i]?.kind === 'compaction_anchor'
+      ) {
+        break;
+      }
+      if (displayedMessages[i]?.role === 'user') {
+        prevUserText = displayedMessages[i].content;
+        break;
+      }
+    }
+    const linkedIds = new Set<string>();
+    if (aiContextSeed?.conceptId && activeCourse.concepts[aiContextSeed.conceptId]) {
+      linkedIds.add(aiContextSeed.conceptId);
+    } else if (aiContextSeed?.conceptIds && aiContextSeed.conceptIds.length > 0) {
+      for (const cid of aiContextSeed.conceptIds) {
+        if (activeCourse.concepts[cid]) linkedIds.add(cid);
+      }
+    } else {
+      for (const c of (msg.citedConcepts ?? []).slice(0, 2)) {
+        if (activeCourse.concepts[c.conceptId]) linkedIds.add(c.conceptId);
+      }
+    }
+    const conceptIds = Array.from(linkedIds).slice(0, 6);
+    const primaryTitle = conceptIds[0]
+      ? activeCourse.concepts[conceptIds[0]]?.concept.titleZh
+      : undefined;
+    const extracted = extractTakeawayForMemory(msg.content, prevUserText, primaryTitle);
+    const defaultKind = defaultMemoryKindForPromptMode(msg.promptModeId ?? activePromptModeId);
+
+    setInlineAnnotationDraft(null);
+    setInlineMemoryDraft({
+      messageId: msg.id,
+      kind: defaultKind,
+      isGlobal: false,
+      title: extracted.title,
+      content: extracted.content,
+      conceptIds,
+      pinned: false,
+      syncWeakness: true,
+      boostFsrs: true,
+    });
+  };
+
+  const handleSubmitInlineMemory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineMemoryDraft) return;
+    const title = inlineMemoryDraft.title.trim().slice(0, 48);
+    const content = inlineMemoryDraft.content.trim().slice(0, 280);
+    if (!title || !content) return;
+
+    setSavingInlineMemory(true);
+    try {
+      const targetConceptIds = inlineMemoryDraft.isGlobal ? [] : inlineMemoryDraft.conceptIds;
+      await workspace.saveMemory({
+        courseId:
+          inlineMemoryDraft.kind === 'preference' && inlineMemoryDraft.isGlobal
+            ? GLOBAL_MEMORY_COURSE_ID
+            : courseId,
+        kind: inlineMemoryDraft.kind,
+        title,
+        content,
+        conceptIds: targetConceptIds,
+        sourceThreadId: workspace.activeThreadId ?? undefined,
+        pinned: inlineMemoryDraft.pinned,
+        enabled: true,
+      });
+      if (
+        inlineMemoryDraft.kind === 'misconception' &&
+        targetConceptIds.length > 0 &&
+        inlineMemoryDraft.syncWeakness
+      ) {
+        await Promise.all(
+          targetConceptIds.map((cid) =>
+            markConceptWeakness(cid, {
+              source: 'ai_misconception',
+              reason: title,
+              boostFsrs: inlineMemoryDraft.boostFsrs,
+              boostLevel: 2,
+              lowerMasteryTo2: false,
+            }),
+          ),
+        );
+      }
+      setInlineMemoryDraft(null);
+      showToast(
+        inlineMemoryDraft.kind === 'misconception' &&
+          targetConceptIds.length > 0 &&
+          inlineMemoryDraft.syncWeakness
+          ? isEn
+            ? 'Saved to Memory Bank and synced to Weaknesses'
+            : '已存入个人记忆并同步加入薄弱知识点本'
+          : isEn
+            ? 'Saved to Memory Bank'
+            : '已存入个人记忆库',
+      );
+    } finally {
+      setSavingInlineMemory(false);
+    }
+  };
+
+  const sendQuestion = useCallback(
+    async (
+      rawText: string,
+      options?: {
+        overrideSeed?: AiContextSeed | null;
+        overrideModeId?: string;
+        targetThread?: AiThreadRecord;
+        overrideProfile?: AiProfile;
+        /** When regenerating or editing an earlier turn, supply truncated base messages before this user turn */
+        replaceFromMessages?: AiMessageRecord[];
+        /** Reuse existing user turn message (already inside replaceFromMessages) instead of appending a new user turn */
+        reuseLastUserTurn?: boolean;
+      },
+    ) => {
+      const parsedSlash = parseLeadingSlashSkills(rawText);
+      const effectiveTurnSkillIds: AiSkillId[] = Array.from(
+        new Set([...mountedSkillIds, ...parsedSlash.skillIds]),
+      );
+      const trimmed = (
+        parsedSlash.skillIds.length > 0 && parsedSlash.cleanedQuery
+          ? parsedSlash.cleanedQuery
+          : rawText
+      ).trim();
+      if (!trimmed) return;
+
+      const currentConfig = loadAiConfig();
+      const requestProfile = options?.overrideProfile ?? getActiveAiProfile(currentConfig);
+      if (!isProfileReady(requestProfile)) {
+        if (!options?.reuseLastUserTurn) {
+          setInput(trimmed);
+        }
+        setSettingsOpen(true);
+        showToast(
+          isEn
+            ? 'Please configure an AI API key or local Ollama first'
+            : '请先配置可用的 AI API Key 或本地 Ollama',
+        );
+        return;
+      }
+
+      if (activeStreamRef.current) {
+        activeStreamRef.current.controller.abort();
+        await finalizeStreamSession(activeStreamRef.current, { aborted: true });
+      }
+
+      const effectiveSeed =
+        options?.overrideSeed !== undefined ? options.overrideSeed : aiContextSeed;
+      const effectiveModeId =
+        options?.overrideModeId ?? effectiveSeed?.promptModeId ?? activePromptModeId;
+      const promptMode = getPromptModeById(effectiveModeId, workspace.promptPresets);
+
+      const contextLabel =
+        effectiveSeed?.sourceLabel ||
+        (effectiveSeed?.wrongItemIds && effectiveSeed.wrongItemIds.length > 0
+          ? `错题补题 (${effectiveSeed.wrongItemIds.length} 道)`
+          : undefined) ||
+        (effectiveSeed?.conceptIds && effectiveSeed.conceptIds.length > 1
+          ? `专题知识点 (${effectiveSeed.conceptIds.length} 项)`
+          : undefined) ||
+        (effectiveSeed?.conceptId
+          ? activeCourse.concepts[effectiveSeed.conceptId]?.concept.titleZh
+          : undefined) ||
+        (effectiveSeed?.selectedText ? '划词片段' : undefined);
+
+      let targetThread: AiThreadRecord | null =
+        options?.targetThread ?? workspace.activeThread;
+      if (!targetThread) {
+        targetThread = await workspace.createThread({
+          title: deriveThreadTitleFromPrompt(trimmed, contextLabel),
+          promptModeId: effectiveModeId,
+          anchorConceptId: effectiveSeed?.conceptId,
+          anchorExamId: effectiveSeed?.examId,
+          anchorQuestionId: effectiveSeed?.questionId,
+          pinnedConceptIds: effectiveSeed?.conceptId ? [effectiveSeed.conceptId] : undefined,
+        });
+      }
+
+      // Determine messages prior to the current user prompt for history window calculation
+      let baseThreadMessages = options?.replaceFromMessages ?? targetThread.messages;
+      let historySourceMessages = options?.reuseLastUserTurn
+        ? baseThreadMessages.slice(0, -1)
+        : baseThreadMessages;
+
+      let historyWindow = buildHistoryWindow(
+        historySourceMessages,
+        currentConfig.contextDepth,
+      );
+
+      // Optional 85% auto-compaction before sending a new user turn
+      if (
+        currentConfig.autoCompactEnabled &&
+        !options?.reuseLastUserTurn &&
+        historyWindow.historyTurnsTotalSinceBoundary >= 1 &&
+        baseThreadMessages[baseThreadMessages.length - 1]?.kind !== 'compaction_anchor'
+      ) {
+        const autoLimitInfo = inferModelContextLimit(
+          requestProfile.model,
+          requestProfile.contextWindowOverride,
+        );
+        const autoDepthBudget = DEPTH_TOKEN_BUDGETS[currentConfig.contextDepth] ?? 9500;
+        const autoEffectiveBudget =
+          typeof requestProfile.contextWindowOverride === 'number' &&
+          Number.isFinite(requestProfile.contextWindowOverride) &&
+          requestProfile.contextWindowOverride > 0
+            ? autoLimitInfo.limitTokens
+            : Math.min(autoLimitInfo.limitTokens, autoDepthBudget);
+
+        // BUG-15 FIX: Only scan assistant telemetry AFTER the latest context_divider / compaction_anchor boundary
+        let lastBoundaryPos = -1;
+        for (let i = historySourceMessages.length - 1; i >= 0; i--) {
+          const k = historySourceMessages[i]?.kind;
+          if (k === 'context_divider' || k === 'compaction_anchor') {
+            lastBoundaryPos = i;
+            break;
+          }
+        }
+        const postBoundaryMessages =
+          lastBoundaryPos >= 0
+            ? historySourceMessages.slice(lastBoundaryPos + 1)
+            : historySourceMessages;
+        const lastAssist = [...postBoundaryMessages]
+          .reverse()
+          .find(
+            (m) =>
+              m.role === 'assistant' &&
+              m.kind !== 'context_divider' &&
+              m.kind !== 'compaction_anchor' &&
+              !m.error &&
+              !m.errorInfo,
+          );
+        const estimatedPreTokens =
+          typeof lastAssist?.telemetry?.promptTokens === 'number' &&
+          lastAssist.telemetry.promptTokens > 0 &&
+          lastAssist.telemetry.usageSource !== 'estimated'
+            ? lastAssist.telemetry.promptTokens + estimateTextTokens(trimmed)
+            : historyWindow.historyMessages.reduce(
+                (sum, m) => sum + estimateTextTokens(m.content),
+                0,
+              ) +
+              estimateTextTokens(promptMode.systemInstruction) +
+              estimateTextTokens(trimmed) +
+              600;
+
+        if (autoEffectiveBudget > 0 && estimatedPreTokens / autoEffectiveBudget >= 0.85) {
+          const payload = await runAiCompaction({
+            messages: baseThreadMessages,
+            course: activeCourse,
+            getConceptStatus,
+            memories: workspace.memories,
+            wrongItems,
+            profile: requestProfile,
+            useCorsProxy: currentConfig.useCorsProxy,
+            corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+          });
+          const autoAnchor: AiMessageRecord = {
+            id: `cmp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            kind: 'compaction_anchor',
+            content: '',
+            compaction: payload,
+            createdAt: Date.now(),
+          };
+          baseThreadMessages = [...baseThreadMessages, autoAnchor];
+          historySourceMessages = baseThreadMessages;
+          historyWindow = buildHistoryWindow(
+            historySourceMessages,
+            currentConfig.contextDepth,
+          );
+          showToast(
+            isEn
+              ? 'Context reached 85%; auto-compacted conversation'
+              : '上下文已达 85%，已自动执行结构化压缩',
+          );
+        }
+      }
+
+      const activeMemoriesForRag = currentConfig.enablePersonalMemory
+        ? workspace.memories
+        : [];
+
+      // Optional Tier 2 semantic vector scores (strictly coverage-gated >= 95%, fails gracefully to Tier 0)
+      let semanticChunkScores: Map<string, number> | undefined;
+      if (currentConfig.enableNoteRag) {
+        const embCfg = resolveEffectiveEmbeddingConfig(currentConfig);
+        if (embCfg) {
+          try {
+            const embController = new AbortController();
+            const embTimer = window.setTimeout(() => embController.abort(), 2200);
+            try {
+              const passageIndex = getCoursePassageIndex(activeCourse);
+              const vecRes = await querySemanticScoresWithCoverageGate(
+                activeCourse.meta.id,
+                passageIndex.chunks,
+                trimmed,
+                embCfg,
+                {
+                  useCorsProxy: currentConfig.useCorsProxy,
+                  corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+                  signal: embController.signal,
+                },
+              );
+              if (vecRes.passedGate && vecRes.scores.size > 0) {
+                semanticChunkScores = vecRes.scores;
+              }
+            } finally {
+              window.clearTimeout(embTimer);
+            }
+          } catch {
+            // Silent fallback to Tier 0 offline hybrid BM25+ RAG
+          }
+        }
+      }
+
+      const rag = buildAiRagContext({
+        course: activeCourse,
+        searchEngine,
+        userQuery: trimmed,
+        seed: effectiveSeed,
+        enableNoteRag: currentConfig.enableNoteRag,
+        getConceptNote,
+        getConceptAnnotations,
+        pinnedConceptIds: targetThread.pinnedConceptIds,
+        getExamDraft,
+        examAttempts,
+        systemAddon: requestProfile.systemAddon,
+        promptModeId: effectiveModeId,
+        customPromptPresets: workspace.promptPresets,
+        styleSliders,
+        mountedSkillIds: effectiveTurnSkillIds,
+        semanticChunkScores,
+        contextDepth: currentConfig.contextDepth,
+        languageMode,
+        enablePersonalMemory: currentConfig.enablePersonalMemory,
+        memories: activeMemoriesForRag,
+        deliveredConceptIds: historyWindow.deliveredConceptIds,
+        getConceptStatus,
+        getConceptFlag,
+        wrongItems,
+        fsrsCards,
+      });
+
+      const inspectorDetail = buildInspectorDetail(rag, promptMode, workspace.memories);
+      const diagnosticsSummary = buildPersistedDiagnosticsSummary(inspectorDetail);
+
+      const secrets = collectSecretsForRedaction(requestProfile);
+      const safeVisibleUserContent = redactSecrets(trimmed, secrets);
+      const now = Date.now();
+      const userMsgId = `u-${now}-${Math.random().toString(36).slice(2, 6)}`;
+      const assistantMsgId = `a-${now}-${Math.random().toString(36).slice(2, 6)}`;
+
+      const selectedQuote = effectiveSeed?.selectedText?.trim()
+        ? redactSecrets(effectiveSeed.selectedText.trim(), secrets).slice(0, 1200)
+        : undefined;
+      const anchorConceptId = effectiveSeed?.conceptId ?? targetThread.anchorConceptId;
+
+      // L0 silent AI concept ask counter (non-destructive telemetry)
+      const relatedAskConceptIds = Array.from(
+        new Set(
+          [
+            anchorConceptId,
+            ...(effectiveSeed?.conceptIds ?? []),
+            ...(targetThread.pinnedConceptIds ?? []),
+            ...rag.citedConcepts.map((c) => c.conceptId),
+          ].filter((cid): cid is string => Boolean(cid && activeCourse.concepts[cid])),
+        ),
+      );
+      if (relatedAskConceptIds.length > 0 && !options?.reuseLastUserTurn) {
+        void recordAiConceptAsk(relatedAskConceptIds);
+      }
+
+      const reusedUserMsg = options?.reuseLastUserTurn
+        ? baseThreadMessages[baseThreadMessages.length - 1]
+        : undefined;
+      const rawTurnQuotes: AiQuotedExcerpt[] = options?.reuseLastUserTurn
+        ? (reusedUserMsg?.quotedExcerpts ?? [])
+        : [...pendingQuotes];
+      const safeTurnQuotes: AiQuotedExcerpt[] = rawTurnQuotes
+        .map((q) => ({
+          ...q,
+          excerpt: redactSecrets(q.excerpt, secrets).trim().slice(0, 1800),
+        }))
+        .filter((q) => q.excerpt.length > 0)
+        .slice(0, MAX_PENDING_QUOTES);
+
+      const nextMessagesBeforeAssistant: AiMessageRecord[] = options?.reuseLastUserTurn
+        ? [...baseThreadMessages]
+        : [
+            ...baseThreadMessages,
+            {
+              id: userMsgId,
+              role: 'user',
+              kind: 'message',
+              content: safeVisibleUserContent,
+              contextLabel,
+              promptModeId: effectiveModeId,
+              ...(selectedQuote ? { selectedQuote } : {}),
+              ...(safeTurnQuotes.length > 0 ? { quotedExcerpts: safeTurnQuotes } : {}),
+              ...(anchorConceptId ? { anchorConceptId } : {}),
+              createdAt: now,
+            },
+          ];
+
+      const shouldAutoRename =
+        baseThreadMessages.length === 0 &&
+        (!targetThread.title || targetThread.title === '新对话');
+
+      const threadAfterUser =
+        (await workspace.updateThread(targetThread.id, (prev) => ({
+          ...prev,
+          title: shouldAutoRename
+            ? deriveThreadTitleFromPrompt(safeVisibleUserContent, contextLabel)
+            : prev.title,
+          anchorConceptId: prev.anchorConceptId ?? effectiveSeed?.conceptId,
+          promptModeId: effectiveModeId,
+          messages: nextMessagesBeforeAssistant,
+          messageCount: nextMessagesBeforeAssistant.length,
+          updatedAt: Date.now(),
+        }))) ?? {
+          ...targetThread,
+          messages: nextMessagesBeforeAssistant,
+          messageCount: nextMessagesBeforeAssistant.length,
+          updatedAt: Date.now(),
+        };
+
+      userScrolledUpRef.current = false;
+      if (!options?.reuseLastUserTurn && !options?.replaceFromMessages) {
+        setInput('');
+        setPendingQuotes([]);
+      }
+      setInlineMemoryDraft(null);
+      setInlineAnnotationDraft(null);
+      setAnswerSelection(null);
+      setEditingUserTurnId(null);
+      setSwitchModelTurnId(null);
+      setTransportEvent(null);
+
+      const controller = new AbortController();
+      const session: ActiveStreamSession = {
+        threadId: targetThread.id,
+        courseId: activeCourse.meta.id,
+        threadSnapshot: threadAfterUser,
+        assistantMessageId: assistantMsgId,
+        controller,
+        apiKeysToRedact: secrets,
+        content: '',
+        reasoning: '',
+        modelName: requestProfile.model.trim(),
+        providerLabel: PROVIDER_LABEL[requestProfile.provider],
+        citedConcepts: rag.citedConcepts,
+        sourceCitations: rag.sourceCitations,
+        injectedMemoryIds: rag.injectedMemoryIds,
+        promptModeId: effectiveModeId,
+        diagnosticsSummary,
+        inspectorDetail,
+        createdAt: Date.now(),
+        finalized: false,
+      };
+      activeStreamRef.current = session;
+      inspectorDetailMapRef.current.set(assistantMsgId, inspectorDetail);
+
+      setStreamingView({
+        threadId: targetThread.id,
+        message: {
+          id: assistantMsgId,
+          role: 'assistant',
+          kind: 'message',
+          content: '',
+          reasoning: '',
+          modelName: session.modelName,
+          providerLabel: session.providerLabel,
+          citedConcepts: rag.citedConcepts,
+          ...(rag.sourceCitations.length > 0 ? { sourceCitations: rag.sourceCitations } : {}),
+          injectedMemoryIds: rag.injectedMemoryIds,
+          promptModeId: effectiveModeId,
+          diagnosticsSummary,
+          createdAt: session.createdAt,
+        },
+      });
+
+      const modelUserPrompt = formatUserMessageForModel(trimmed, safeTurnQuotes);
+      const llmUserMessage = rag.turnContextBlock
+        ? `${rag.turnContextBlock}\n\n${modelUserPrompt}`
+        : modelUserPrompt;
+
+      const fallbackProfile = requestProfile.fallbackProfileId
+        ? currentConfig.profiles.find((p) => p.id === requestProfile.fallbackProfileId) ?? null
+        : null;
+
+      try {
+        const result = await streamAiChat({
+          profile: requestProfile,
+          fallbackProfile,
+          useCorsProxy: currentConfig.useCorsProxy,
+          corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+          systemPrompt: rag.systemPrompt,
+          messages: [
+            ...historyWindow.historyMessages,
+            { role: 'user', content: llmUserMessage },
+          ],
+          signal: controller.signal,
+          onTransportEvent: (evt) => {
+            if (session.finalized) return;
+            setTransportEvent(evt);
+          },
+          onToken: (delta) => {
+            if (session.finalized) return;
+            session.content += delta;
+            setStreamingView((prev) =>
+              prev && prev.message.id === assistantMsgId
+                ? {
+                    ...prev,
+                    message: { ...prev.message, content: session.content },
+                  }
+                : prev,
+            );
+          },
+          onReasoningToken: (delta) => {
+            if (session.finalized) return;
+            session.reasoning += delta;
+            setStreamingView((prev) =>
+              prev && prev.message.id === assistantMsgId
+                ? {
+                    ...prev,
+                    message: { ...prev.message, reasoning: session.reasoning },
+                  }
+                : prev,
+            );
+          },
+        });
+
+        if (result.content) session.content = result.content;
+        if (result.reasoning) session.reasoning = result.reasoning;
+        if (result.telemetry) {
+          session.telemetry = mapStreamTelemetryToRecord(result.telemetry);
+          if (result.telemetry.resolvedModel) {
+            session.modelName = result.telemetry.resolvedModel;
+          }
+          if (result.telemetry.resolvedProfileName) {
+            session.providerLabel = result.telemetry.resolvedProfileName;
+          }
+        }
+
+        await finalizeStreamSession(session, { aborted: controller.signal.aborted });
+
+        if (!controller.signal.aborted && rag.injectedMemoryIds.length > 0) {
+          void workspace.markMemoriesUsed(rag.injectedMemoryIds);
+        }
+      } catch (err) {
+        const isUserAbort =
+          controller.signal.aborted || (err instanceof AiClientError && err.isAbort);
+        const proxyActive = Boolean(currentConfig.useCorsProxy && isHttpOrigin());
+        if (isUserAbort) {
+          await finalizeStreamSession(session, { aborted: true });
+        } else {
+          const classified = classifyAiError(err, { proxyActive });
+          const errMsg = err instanceof Error ? err.message : String(err);
+          await finalizeStreamSession(session, {
+            error: errMsg,
+            errorInfo: {
+              category: classified.category,
+              title: classified.title,
+              detail: classified.detail,
+              status: classified.status,
+              suggestOpenSettings: classified.suggestOpenSettings,
+            },
+          });
+        }
+      }
+    },
+    [
+      activeCourse,
+      searchEngine,
+      languageMode,
+      aiContextSeed,
+      activePromptModeId,
+      styleSliders,
+      mountedSkillIds,
+      workspace,
+      getConceptNote,
+      getConceptAnnotations,
+      getExamDraft,
+      examAttempts,
+      getConceptStatus,
+      getConceptFlag,
+      wrongItems,
+      fsrsCards,
+      recordAiConceptAsk,
+      pendingQuotes,
+      showToast,
+      finalizeStreamSession,
+    ],
+  );
+
+  // Per-turn Regenerate (optionally with another profile + model)
+  const handleRegenerateAssistantTurn = useCallback(
+    async (assistantIdx: number, overrideProfile?: AiProfile) => {
+      const thread = workspace.activeThread;
+      if (!thread || isStreaming) return;
+      const persisted = thread.messages;
+      let userIdx = -1;
+      for (let i = Math.min(assistantIdx - 1, persisted.length - 1); i >= 0; i--) {
+        if (
+          persisted[i]?.kind === 'context_divider' ||
+          persisted[i]?.kind === 'compaction_anchor'
+        ) {
+          break;
+        }
+        if (persisted[i]?.role === 'user') {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx < 0) {
+        showToast(
+          isEn
+            ? 'Original user question not found; cannot regenerate'
+            : '未找到对应的用户提问，无法重新生成',
+        );
+        return;
+      }
+      const userMsg = persisted[userIdx];
+      const keptUpToUser = persisted.slice(0, userIdx + 1);
+      // BUG-15 FIX: Bind regeneration to the original message/thread anchor instead of leaking the current page's live aiContextSeed
+      const originalSeed: AiContextSeed | null = userMsg.anchorConceptId
+        ? { conceptId: userMsg.anchorConceptId }
+        : thread.anchorConceptId || thread.anchorExamId || thread.anchorQuestionId
+          ? {
+              ...(thread.anchorConceptId ? { conceptId: thread.anchorConceptId } : {}),
+              ...(thread.anchorExamId ? { examId: thread.anchorExamId } : {}),
+              ...(thread.anchorQuestionId ? { questionId: thread.anchorQuestionId } : {}),
+            }
+          : null;
+      await sendQuestion(userMsg.content, {
+        targetThread: thread,
+        overrideSeed: originalSeed,
+        overrideModeId: userMsg.promptModeId ?? activePromptModeId,
+        overrideProfile,
+        replaceFromMessages: keptUpToUser,
+        reuseLastUserTurn: true,
+      });
+    },
+    [workspace.activeThread, isStreaming, activePromptModeId, sendQuestion, showToast],
+  );
+
+  // Per-turn Edit User Prompt & Resend
+  const handleSubmitEditUserTurn = useCallback(
+    async (userIdx: number) => {
+      const thread = workspace.activeThread;
+      const nextText = editingUserTurnText.trim();
+      if (!thread || isStreaming || !nextText) return;
+      const original = thread.messages[userIdx];
+      if (!original || original.role !== 'user') return;
+
+      const updatedUserTurn: AiMessageRecord = {
+        ...original,
+        content: nextText,
+      };
+      const truncatedWithEdited = [...thread.messages.slice(0, userIdx), updatedUserTurn];
+      setEditingUserTurnId(null);
+      setEditingUserTurnText('');
+      const originalSeed: AiContextSeed | null = original.anchorConceptId
+        ? { conceptId: original.anchorConceptId }
+        : thread.anchorConceptId || thread.anchorExamId || thread.anchorQuestionId
+          ? {
+              ...(thread.anchorConceptId ? { conceptId: thread.anchorConceptId } : {}),
+              ...(thread.anchorExamId ? { examId: thread.anchorExamId } : {}),
+              ...(thread.anchorQuestionId ? { questionId: thread.anchorQuestionId } : {}),
+            }
+          : null;
+      await sendQuestion(nextText, {
+        targetThread: thread,
+        overrideSeed: originalSeed,
+        overrideModeId: original.promptModeId ?? activePromptModeId,
+        replaceFromMessages: truncatedWithEdited,
+        reuseLastUserTurn: true,
+      });
+    },
+    [workspace.activeThread, editingUserTurnText, isStreaming, activePromptModeId, sendQuestion],
+  );
+
+  // Explicit user-triggered memory distillation
+  const handleDistillMemory = async () => {
+    const thread = workspace.activeThread;
+    if (!thread || thread.messages.length < 2 || isStreaming || isDistilling) return;
+
+    const currentConfig = loadAiConfig();
+    const currentProfile = getActiveAiProfile(currentConfig);
+    if (!isProfileReady(currentProfile)) {
+      setSettingsOpen(true);
+      showToast(
+        isEn
+          ? 'Please configure an AI API key or local Ollama first'
+          : '请先配置可用的 AI API Key 或本地 Ollama',
+      );
+      return;
+    }
+
+    setIsDistilling(true);
+    try {
+      const { systemPrompt, userPrompt } = buildMemoryDistillPrompt(thread, activeCourse);
+      const res = await streamAiChat({
+        profile: {
+          ...currentProfile,
+          temperatureEnabled: true,
+          temperature: 0.2,
+          thinkingMode: 'disabled',
+          thinkingBudget: null,
+        },
+        useCorsProxy: currentConfig.useCorsProxy,
+        corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+        systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }],
+        timeoutMs: 45000,
+        onToken: () => {},
+      });
+
+      const validConceptIds = new Set(Object.keys(activeCourse.concepts));
+      const rawDrafts = parseDistilledMemoryDrafts(res.content, courseId, {
+        sourceThreadId: thread.id,
+        validConceptIds,
+      });
+
+      const userUtterances = thread.messages
+        .filter((m) => m.role === 'user' && m.content.trim().length > 0)
+        .map((m) => m.content);
+      const pipeline = runTrackBMemoryPipeline(rawDrafts, {
+        userMessages: userUtterances,
+        existingMemories: workspace.memories,
+        extraSecrets: collectSecretsForRedaction(currentProfile),
+        jaccardThreshold: 0.72,
+        // Manual distillation allows explicit user review in staging drawer even without verbatim quote
+        requireQuoteVerification: false,
+      });
+      const drafts = pipeline.accepted;
+
+      if (drafts.length === 0) {
+        showToast(
+          pipeline.rejectedSecretOrPii > 0
+            ? isEn
+              ? 'Distilled items were blocked by the secret/PII privacy firewall'
+              : '候选内容包含敏感密钥或隐私信息，已被安全防火墙拦截'
+            : isEn
+              ? 'No new long-term memories distilled from this chat. You can also click "Save as memory" under any reply.'
+              : '本段对话暂无新增可提炼记忆，也可点击单条回复下的「存为记忆」手动保存',
+        );
+        return;
+      }
+
+      setPendingDistillDrafts(drafts);
+      setMemoryDrawerOpen(true);
+    } catch (err) {
+      const msg = redactSecrets(
+        err instanceof Error ? err.message : String(err),
+        collectSecretsForRedaction(currentProfile),
+      );
+      showToast(
+        isEn
+          ? `Memory distillation failed: ${msg.slice(0, 90)}`
+          : `记忆提炼失败：${msg.slice(0, 90)}`,
+      );
+    } finally {
+      setIsDistilling(false);
+    }
+  };
+
+  // React to SelectionAskBar / QuestionCard / KnowledgeCard / Lightroom / ErrorNotebook seeds
+  useEffect(() => {
+    if (!aiContextSeed || workspace.loading) return;
+    const nonce = aiContextSeed.nonce ?? -1;
+    if (nonce !== -1 && lastHandledNonceRef.current === nonce) return;
+    if (nonce !== -1) lastHandledNonceRef.current = nonce;
+
+    const seedModeId = aiContextSeed.promptModeId;
+    if (seedModeId) {
+      setActivePromptModeId(seedModeId);
+    }
+
+    const isMultiItemDrill = Boolean(
+      (aiContextSeed.wrongItemIds && aiContextSeed.wrongItemIds.length > 0) ||
+        (aiContextSeed.conceptIds && aiContextSeed.conceptIds.length > 1),
+    );
+
+    const resolveInitialPromptText = (): string => {
+      if (aiContextSeed.promptPreset && aiContextSeed.promptPreset.trim()) {
+        return aiContextSeed.promptPreset.trim();
+      }
+      if (seedModeId) {
+        const mode = getPromptModeById(seedModeId, workspace.promptPresets);
+        if (mode.starterPrompt) {
+          const conceptTitle = aiContextSeed.conceptId
+            ? activeCourse.concepts[aiContextSeed.conceptId]?.concept.titleZh ?? ''
+            : '';
+          return interpolatePromptTemplate(mode.starterPrompt, {
+            selection: aiContextSeed.selectedText ?? '',
+            concept: conceptTitle,
+          }).trim();
+        }
+      }
+      return '';
+    };
+
+    const runSeed = async () => {
+      let dedicatedThread: AiThreadRecord | undefined;
+      if (aiContextSeed.startNewThread) {
+        abortAndPersistActiveStream();
+        const title =
+          aiContextSeed.sourceLabel ||
+          (aiContextSeed.conceptId
+            ? activeCourse.concepts[aiContextSeed.conceptId]?.concept.titleZh
+            : undefined) ||
+          '新对话';
+        dedicatedThread = await workspace.createThread({
+          title: title.slice(0, 40),
+          promptModeId: seedModeId ?? activePromptModeId,
+          anchorConceptId: aiContextSeed.conceptId,
+          anchorExamId: aiContextSeed.examId,
+          anchorQuestionId: aiContextSeed.questionId,
+          pinnedConceptIds: aiContextSeed.conceptId ? [aiContextSeed.conceptId] : undefined,
+        });
+      } else if (
+        aiContextSeed.appendToCurrentThread &&
+        aiContextSeed.conceptId &&
+        activeCourse.concepts[aiContextSeed.conceptId] &&
+        workspace.activeThread
+      ) {
+        const prevPinned = workspace.activeThread.pinnedConceptIds ?? [];
+        const mergedPinned = Array.from(
+          new Set([
+            ...(workspace.activeThread.anchorConceptId &&
+            activeCourse.concepts[workspace.activeThread.anchorConceptId]
+              ? [workspace.activeThread.anchorConceptId]
+              : []),
+            ...prevPinned,
+            aiContextSeed.conceptId,
+          ]),
+        );
+        if (prevPinned.length === 0 && mergedPinned.length > 1) {
+          await workspace.setThreadPinnedConcepts(workspace.activeThread.id, mergedPinned);
+        } else {
+          await workspace.addPinnedConceptToThread(
+            workspace.activeThread.id,
+            aiContextSeed.conceptId,
+          );
+        }
+        dedicatedThread = {
+          ...workspace.activeThread,
+          pinnedConceptIds: mergedPinned,
+        };
+      } else if (
+        isMultiItemDrill &&
+        workspace.activeThread &&
+        workspace.activeThread.messages.length > 0
+      ) {
+        abortAndPersistActiveStream();
+        const title =
+          aiContextSeed.sourceLabel ||
+          (aiContextSeed.wrongItemIds?.length
+            ? `错题变式补题 (${aiContextSeed.wrongItemIds.length}道)`
+            : `专题复习 (${aiContextSeed.conceptIds?.length ?? 0}项)`);
+        dedicatedThread = await workspace.createThread({
+          title: title.slice(0, 40),
+          promptModeId: seedModeId ?? activePromptModeId,
+          anchorConceptId: aiContextSeed.conceptId,
+          anchorExamId: aiContextSeed.examId,
+          anchorQuestionId: aiContextSeed.questionId,
+        });
+      }
+
+      const initialPrompt = resolveInitialPromptText();
+      if (aiContextSeed.autoSubmit && initialPrompt) {
+        const currentProfile = getActiveAiProfile(loadAiConfig());
+        if (isProfileReady(currentProfile)) {
+          await sendQuestion(initialPrompt, {
+            overrideSeed: aiContextSeed,
+            overrideModeId: seedModeId,
+            targetThread: dedicatedThread,
+          });
+        } else {
+          setInput(initialPrompt);
+        }
+      } else if (initialPrompt) {
+        setInput(initialPrompt);
+        composerRef.current?.focus();
+      }
+    };
+
+    void runSeed();
+  }, [
+    aiContextSeed,
+    workspace.loading,
+    workspace.activeThread,
+    workspace.promptPresets,
+    workspace.createThread,
+    workspace.setThreadPinnedConcepts,
+    workspace.addPinnedConceptToThread,
+    activeCourse.concepts,
+    activePromptModeId,
+    abortAndPersistActiveStream,
+    sendQuestion,
+  ]);
+
+  const seedConceptRec = aiContextSeed?.conceptId
+    ? activeCourse.concepts[aiContextSeed.conceptId]
+    : undefined;
+
+  const isWrongDrillSeed = Boolean(
+    aiContextSeed?.wrongItemIds && aiContextSeed.wrongItemIds.length > 0,
+  );
+  const isMultiConceptSeed = Boolean(
+    aiContextSeed?.conceptIds && aiContextSeed.conceptIds.length > 1,
+  );
+  const activeQuickChips = isWrongDrillSeed ? ERROR_DRILL_QUICK_CHIPS : DEFAULT_QUICK_CHIPS;
+
+  const filteredThreads = useMemo(() => {
+    const q = threadSearch.trim().toLowerCase();
+    if (!q) return workspace.threads;
+    return workspace.threads.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.messages.some(
+          (m) =>
+            m.content.toLowerCase().includes(q) ||
+            (m.quotedExcerpts ?? []).some((qe) => qe.excerpt.toLowerCase().includes(q)),
+        ),
+    );
+  }, [workspace.threads, threadSearch]);
+
+  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!isStreaming && input.trim()) {
+        void sendQuestion(input);
+      }
+    }
+  };
+
+  const handleFillPresetTemplate = () => {
+    if (!activePromptMode.starterPrompt) return;
+    const conceptTitle =
+      seedConceptRec?.concept.titleZh ||
+      (aiContextSeed?.conceptIds?.[0]
+        ? activeCourse.concepts[aiContextSeed.conceptIds[0]]?.concept.titleZh ?? ''
+        : '');
+    const filled = interpolatePromptTemplate(activePromptMode.starterPrompt, {
+      selection: aiContextSeed?.selectedText ?? '',
+      concept: conceptTitle,
+    }).trim();
+    if (filled) {
+      setInput(filled);
+      composerRef.current?.focus();
+    }
+  };
+
+  const canDistill =
+    Boolean(workspace.activeThread) &&
+    (workspace.activeThread?.messages.length ?? 0) >= 2 &&
+    !isStreaming &&
+    !isDistilling &&
+    profileReady;
+
+  const canInsertDivider =
+    Boolean(workspace.activeThread) &&
+    (workspace.activeThread?.messages.length ?? 0) > 0 &&
+    !isStreaming;
+
+  const showOnboardingPrimary = !profileReady && displayedMessages.length === 0;
+
+  const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      openInThreadSearch();
+    }
+  };
+
+
+  const getInspectorDetail = useCallback(
+    (msgId: string): TurnInspectorDetail | undefined => inspectorDetailMapRef.current.get(msgId),
+    [],
+  );
+
+  const handleAskAiFixDiagram = useCallback(
+    (code: string, errorMsg: string) => {
+      const prompt = isEn
+        ? `Please fix the syntax error in this Mermaid diagram and return ONLY a valid \`\`\`mermaid code block:\nError: ${errorMsg}\n\`\`\`mermaid\n${code}\n\`\`\``
+        : `请修复下面 Mermaid 图表的语法错误，只返回修正后可直接渲染的 \`\`\`mermaid 代码块：\n报错：${errorMsg}\n\`\`\`mermaid\n${code}\n\`\`\``;
+      setInput(prompt);
+      composerRef.current?.focus();
+    },
+    [isEn],
+  );
+
+  const handleAskAiConvertPlantUml = useCallback(
+    (code: string) => {
+      const prompt = isEn
+        ? `Please convert this PlantUML diagram into an equivalent local \`\`\`mermaid diagram with clean labels:\n\`\`\`plantuml\n${code}\n\`\`\``
+        : `请将下面的 PlantUML 代码等价转换为可在本地离线渲染的标准 \`\`\`mermaid 图表：\n\`\`\`plantuml\n${code}\n\`\`\``;
+      setInput(prompt);
+      composerRef.current?.focus();
+    },
+    [isEn],
+  );
+
+  // Stable action dispatch bag for React.memo(AiMessageCard) so typing or streaming
+  // NEVER invalidates props on prior completed message cards.
+  const cardActionsRef = useRef({
+    setExpandedAnchorIds,
+    handleUndoCompaction,
+    handleDeleteTurn,
+    handleRunCompaction,
+    handleSubmitEditUserTurn,
+    setEditingUserTurnId,
+    setEditingUserTurnText,
+    openConceptDrawer,
+    jumpToCitationSource,
+    handleAskAiFixDiagram,
+    handleAskAiConvertPlantUml,
+    locateMessageById,
+    setForcedReasoningOpenIds,
+    handleCopyMessage,
+    handleRegenerateAssistantTurn,
+    setSwitchModelTurnId,
+    setOpenTelemetryId,
+    openInlineAnnotationForm,
+    setInlineAnnotationDraft,
+    handleSubmitInlineAnnotation,
+    handleJumpToSavedAnnotation,
+    setInlineMemoryDraft,
+    openInlineSaveMemory,
+    handleSubmitInlineMemory,
+    evaluateAnswerBubbleSelection,
+    getConceptDisplayTitle,
+    getMemoryKindLabel,
+    setSettingsOpen,
+    setActivePromptModeId,
+    sendQuestion,
+    markConceptWeakness,
+    workspace,
+    showToast,
+    setPendingQuotes,
+    composerRef,
+    annotationFormRef,
+  });
+
+  cardActionsRef.current = {
+    setExpandedAnchorIds,
+    handleUndoCompaction,
+    handleDeleteTurn,
+    handleRunCompaction,
+    handleSubmitEditUserTurn,
+    setEditingUserTurnId,
+    setEditingUserTurnText,
+    openConceptDrawer,
+    jumpToCitationSource,
+    handleAskAiFixDiagram,
+    handleAskAiConvertPlantUml,
+    locateMessageById,
+    setForcedReasoningOpenIds,
+    handleCopyMessage,
+    handleRegenerateAssistantTurn,
+    setSwitchModelTurnId,
+    setOpenTelemetryId,
+    openInlineAnnotationForm,
+    setInlineAnnotationDraft,
+    handleSubmitInlineAnnotation,
+    handleJumpToSavedAnnotation,
+    setInlineMemoryDraft,
+    openInlineSaveMemory,
+    handleSubmitInlineMemory,
+    evaluateAnswerBubbleSelection,
+    getConceptDisplayTitle,
+    getMemoryKindLabel,
+    setSettingsOpen,
+    setActivePromptModeId,
+    sendQuestion,
+    markConceptWeakness,
+    workspace,
+    showToast,
+    setPendingQuotes,
+    composerRef,
+    annotationFormRef,
+  };
+
+  return {
+    locale,
+    t,
+    pickText,
+    isEn,
+    activeCourse,
+    courseId,
+    languageMode,
+    activeConceptId,
+    route,
+    navigate,
+    getConceptStatus,
+    getConceptFlag,
+    wrongItems,
+    markConceptWeakness,
+    resolveConceptWeakness,
+    aiContextSeed,
+    clearAiContextSeed,
+    openConceptDrawer,
+    drawerConceptId,
+    showToast,
+    config,
+    setConfig,
+    settingsOpen,
+    setSettingsOpen,
+    memoryDrawerOpen,
+    setMemoryDrawerOpen,
+    promptManagerOpen,
+    setPromptManagerOpen,
+    composerHeight,
+    isResizingComposer,
+    seedQuoteExpanded,
+    setSeedQuoteExpanded,
+    handleComposerResizePointerDown,
+    handleComposerResizeReset,
+    handleComposerResizeKeyDown,
+    getModeLabel,
+    getModeDescription,
+    getMemoryKindLabel,
+    getConceptDisplayTitle,
+    threadPopoverOpen,
+    setThreadPopoverOpen,
+    threadSearch,
+    setThreadSearch,
+    renamingThreadId,
+    setRenamingThreadId,
+    renameDraft,
+    setRenameDraft,
+    modelSwitcherOpen,
+    setModelSwitcherOpen,
+    modelSwitcherSearch,
+    setModelSwitcherSearch,
+    qaOutlineOpen,
+    setQaOutlineOpen,
+    qaOutlineFilter,
+    setQaOutlineFilter,
+    inThreadSearchOpen,
+    setInThreadSearchOpen,
+    inThreadSearchQuery,
+    setInThreadSearchQuery,
+    activeSearchMatchIdx,
+    setActiveSearchMatchIdx,
+    locatedMessageId,
+    forcedReasoningOpenIds,
+    setForcedReasoningOpenIds,
+    showScrollJumpPill,
+    pinPopoverOpen,
+    setPinPopoverOpen,
+    pinSearch,
+    setPinSearch,
+    activePromptModeId,
+    setActivePromptModeId,
+    input,
+    setInput,
+    streamingView,
+    isStreaming,
+    transportEvent,
+    copiedId,
+    annotatedMessageId,
+    savedAnnotationsByMsg,
+    inlineAnnotationDraft,
+    setInlineAnnotationDraft,
+    savingAnnotation,
+    answerSelection,
+    setAnswerSelection,
+    pendingQuotes,
+    setPendingQuotes,
+    inlineMemoryDraft,
+    setInlineMemoryDraft,
+    savingInlineMemory,
+    editingUserTurnId,
+    setEditingUserTurnId,
+    editingUserTurnText,
+    setEditingUserTurnText,
+    switchModelTurnId,
+    setSwitchModelTurnId,
+    openTelemetryId,
+    setOpenTelemetryId,
+    isDistilling,
+    pendingDistillDrafts,
+    setPendingDistillDrafts,
+    contextPopoverOpen,
+    setContextPopoverOpen,
+    isCompacting,
+    dismissedCompactAtCount,
+    setDismissedCompactAtCount,
+    expandedAnchorIds,
+    setExpandedAnchorIds,
+    stallAddToWeakness,
+    setStallAddToWeakness,
+    stallBoostFsrs,
+    setStallBoostFsrs,
+    stallLowerMasteryTo2,
+    setStallLowerMasteryTo2,
+    dismissedStallKey,
+    setDismissedStallKey,
+    confirmedStallKey,
+    setConfirmedStallKey,
+    autoWeaknessApplied,
+    setAutoWeaknessApplied,
+    contextPopover,
+    workspace,
+    scrollRef,
+    composerRef,
+    topBarRef,
+    pinPopoverRef,
+    answerSelPopoverRef,
+    annotationFormRef,
+    inThreadSearchInputRef,
+    activeProfile,
+    profileReady,
+    activePromptMode,
+    unresolvedWrongConceptIds,
+    activeMemoriesCount,
+    moduleOrderMap,
+    currentModuleConceptIds,
+    orderedCourseConcepts,
+    activeThreadPinnedIds,
+    filteredPinConcepts,
+    activeParamPills,
+    quickModelGroups,
+    handleQuickSelectModel,
+    activeStreamRef,
+    abortAndPersistActiveStream,
+    displayedMessages,
+    persistedThreadMessages,
+    activeHistoryWindow,
+    activeCompactionAnchorMsg,
+    dualCacheMetrics,
+    latestAssistantTelemetry,
+    contextMonitorMetrics,
+    repeatAskStall,
+    stallKey,
+    stallConceptTitle,
+    isStallActiveForStrip,
+    qaOutline,
+    filteredQaOutline,
+    searchMatches,
+    searchMatchByMsgId,
+    activeSearchMatch,
+    safeActiveMatchIdx,
+    scrollToMessageElement,
+    locateMessageById,
+    openInThreadSearch,
+    closeInThreadSearch,
+    goNextSearchMatch,
+    goPrevSearchMatch,
+    scrollToThreadBottom,
+    handleJumpToSavedAnnotation,
+    handleSaveConfig,
+    toggleNoteRag,
+    handleSelectPromptMode,
+    handleSwitchThread,
+    handleNewThread,
+    handleInsertContextDivider,
+    handleRunCompaction,
+    handleUndoCompaction,
+    handleDeleteTurn,
+    handlePinConceptToActiveThread,
+    handleUnpinConceptFromActiveThread,
+    handleClearCourseThreads,
+    handleCopyMessage,
+    findPrevUserMessage,
+    openInlineAnnotationForm,
+    handleSubmitInlineAnnotation,
+    evaluateAnswerBubbleSelection,
+    handleQuoteFromSelection,
+    openInlineSaveMemory,
+    handleSubmitInlineMemory,
+    sendQuestion,
+    handleRegenerateAssistantTurn,
+    handleSubmitEditUserTurn,
+    handleDistillMemory,
+    filteredThreads,
+    seedConceptRec,
+    isWrongDrillSeed,
+    isMultiConceptSeed,
+    hasCrossConceptConflict,
+    activeQuickChips,
+    handleComposerKeyDown,
+    handleFillPresetTemplate,
+    canDistill,
+    canInsertDivider,
+    showOnboardingPrimary,
+    handlePanelKeyDown,
+    getInspectorDetail,
+    userScrolledUpRef,
+    setShowScrollJumpPill,
+    cardActionsRef,
+    panelContainerRef,
+    panelWidth,
+    isWideSidebarLayout,
+    isSidebarVisible,
+    toggleSidebar,
+    styleSliders,
+    updateStyleSlider,
+    mountedSkillIds,
+    toggleMountedSkill,
+    clearMountedSkills,
+    handleSelectThinkingDialLevel,
+    deletedThreadUndo,
+    handleDeleteThreadWithUndo,
+    handleUndoDeleteThread,
+  };
+}
+
+export type AiTutorController = ReturnType<typeof useAiTutorController>;
+export type AiMessageCardActions = AiTutorController['cardActionsRef']['current'];

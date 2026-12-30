@@ -1,8 +1,33 @@
 import React, { useMemo, useState } from 'react';
 import katex from 'katex';
 import { Check, Copy } from 'lucide-react';
+import type { AiSourceCitationRef } from '@/engine/db';
+import { parseSingleImageGenDirective, type ImageGenDirective } from '@/engine/ai-image';
+import { AiImageGenBlock, AiMermaidBlock, AiPlantUmlBlock } from './AiDiagramBlocks';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+
+const CITATION_TOKEN_RE = /\[S(\d{1,3})\]/g;
+
+/**
+ * Strips hallucinated `[S#]` citation tokens whose numbers are outside the
+ * authoritative per-turn `validNums` catalog. Exported for strict unit testing.
+ */
+export function stripHallucinatedCitations(
+  text: string,
+  validNums: ReadonlySet<number>,
+): string {
+  if (!text.includes('[S')) return text;
+  return text.replace(CITATION_TOKEN_RE, (full, numStr: string) => {
+    const n = Number(numStr);
+    return validNums.has(n) ? full : '';
+  });
+}
+
+interface InlineCitationOptions {
+  citationsByNum?: ReadonlyMap<number, AiSourceCitationRef>;
+  onCitationClick?: (citation: AiSourceCitationRef) => void;
+}
 
 /**
  * Escapes all HTML special characters (`&`, `<`, `>`, `"`, `'`) to guarantee
@@ -141,12 +166,61 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
   );
 }
 
+function renderPlainSegmentWithCitations(
+  segment: string,
+  keyPrefix: string,
+  citeOpts?: InlineCitationOptions,
+): React.ReactNode[] {
+  if (!segment.includes('[S')) return [segment];
+  const out: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let pillIdx = 0;
+  CITATION_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = CITATION_TOKEN_RE.exec(segment)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(segment.slice(lastIndex, match.index));
+    }
+    const num = Number(match[1]);
+    const ref = citeOpts?.citationsByNum?.get(num);
+    if (ref) {
+      const preview = ref.excerpt ? `${ref.label}\n${ref.excerpt}` : ref.label;
+      out.push(
+        <button
+          key={`${keyPrefix}-cit-${pillIdx++}`}
+          type="button"
+          data-testid={`ai-citation-pill-S${num}`}
+          title={preview}
+          onClick={() => citeOpts?.onCitationClick?.(ref)}
+          className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded border border-primary/35 bg-primary-soft/65 px-1 py-0.2 font-mono text-[10px] font-semibold leading-tight text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer align-baseline"
+        >
+          S{num}
+        </button>,
+      );
+    }
+    // Hallucinated out-of-range `[S#]` numbers are intentionally stripped here!
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < segment.length) {
+    out.push(segment.slice(lastIndex));
+  }
+  return out;
+}
+
 /**
  * Renders inline Markdown + KaTeX strictly as React nodes (never injecting raw AI HTML).
  * Supports: inline code `...`, inline math `$...$` & `\(...\)`, display math `$$...$$` & `\[...\]`,
- * bold `**...**`, italic `*...*`, strikethrough `~~...~~`, and safe http(s) links `[text](url)`.
+ * bold `**...**`, italic `*...*`, strikethrough `~~...~~`, safe http(s) links `[text](url)`,
+ * and verified inline `[S#]` citation pills strictly AFTER code/math tokenization.
  */
-function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.ReactNode[] {
+function renderInlineNodes(
+  text: string,
+  keyPrefix: string,
+  depth = 0,
+  citeOpts?: InlineCitationOptions,
+): React.ReactNode[] {
   if (depth > MAX_INLINE_DEPTH) {
     return [text];
   }
@@ -157,7 +231,11 @@ function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.Re
 
   const flushBuf = () => {
     if (buf) {
-      nodes.push(buf);
+      if (buf.includes('[S')) {
+        nodes.push(...renderPlainSegmentWithCitations(buf, `${keyPrefix}-t${tokenIdx++}`, citeOpts));
+      } else {
+        nodes.push(buf);
+      }
       buf = '';
     }
   };
@@ -298,7 +376,7 @@ function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.Re
         const inner = text.slice(i + 2, end);
         nodes.push(
           <strong key={`${keyPrefix}-b-${tokenIdx++}`} className="font-semibold text-foreground">
-            {renderInlineNodes(inner, `${keyPrefix}-b${tokenIdx}`, depth + 1)}
+            {renderInlineNodes(inner, `${keyPrefix}-b${tokenIdx}`, depth + 1, citeOpts)}
           </strong>,
         );
         i = end + 2;
@@ -314,7 +392,7 @@ function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.Re
         const inner = text.slice(i + 2, end);
         nodes.push(
           <del key={`${keyPrefix}-del-${tokenIdx++}`} className="text-muted-foreground">
-            {renderInlineNodes(inner, `${keyPrefix}-del${tokenIdx}`, depth + 1)}
+            {renderInlineNodes(inner, `${keyPrefix}-del${tokenIdx}`, depth + 1, citeOpts)}
           </del>,
         );
         i = end + 2;
@@ -330,7 +408,7 @@ function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.Re
         const inner = text.slice(i + 1, end);
         nodes.push(
           <em key={`${keyPrefix}-em-${tokenIdx++}`} className="italic">
-            {renderInlineNodes(inner, `${keyPrefix}-em${tokenIdx}`, depth + 1)}
+            {renderInlineNodes(inner, `${keyPrefix}-em${tokenIdx}`, depth + 1, citeOpts)}
           </em>,
         );
         i = end + 1;
@@ -357,7 +435,7 @@ function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.Re
                 rel={checked.isMailto ? undefined : 'noopener noreferrer'}
                 className="font-medium text-primary underline underline-offset-2 hover:opacity-85"
               >
-                {renderInlineNodes(label, `${keyPrefix}-a${tokenIdx}`, depth + 1)}
+                {renderInlineNodes(label, `${keyPrefix}-a${tokenIdx}`, depth + 1, citeOpts)}
               </a>,
             );
             i = closeParen + 1;
@@ -377,6 +455,7 @@ function renderInlineNodes(text: string, keyPrefix: string, depth = 0): React.Re
 
 type BlockNode =
   | { type: 'code'; language: string; code: string }
+  | { type: 'image_gen'; directive: ImageGenDirective }
   | { type: 'math'; tex: string }
   | { type: 'heading'; level: number; text: string }
   | { type: 'hr' }
@@ -448,6 +527,16 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
     if (!trimmed) {
       i++;
       continue;
+    }
+
+    // 0. Controlled two-stage image generation directive <!--sk-image-gen:{...}-->
+    if (trimmed.startsWith('<!--') && trimmed.includes('sk-image-gen:')) {
+      const directive = parseSingleImageGenDirective(trimmed);
+      if (directive) {
+        blocks.push({ type: 'image_gen', directive });
+        i++;
+        continue;
+      }
     }
 
     // 1. Fenced code block ```lang (supports >=3 backticks & info string metadata)
@@ -597,6 +686,7 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       const curTrim = cur.trim();
       if (!curTrim) break;
       if (
+        (curTrim.startsWith('<!--') && curTrim.includes('sk-image-gen:')) ||
         /^`{3,}/.test(curTrim) ||
         isStandaloneMathBlockStart(curTrim, '$$', '$$') ||
         isStandaloneMathBlockStart(curTrim, '\\[', '\\]') ||
@@ -625,19 +715,67 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
 export function AiMarkdown({
   content,
   className,
+  sourceCitations,
+  onCitationClick,
+  streaming,
+  onAskAiFixDiagram,
+  onAskAiConvertPlantUml,
 }: {
   content: string;
   className?: string;
+  sourceCitations?: readonly AiSourceCitationRef[];
+  onCitationClick?: (citation: AiSourceCitationRef) => void;
+  streaming?: boolean;
+  onAskAiFixDiagram?: (code: string, errorMsg: string) => void;
+  onAskAiConvertPlantUml?: (code: string) => void;
 }) {
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+  const citeOpts = useMemo<InlineCitationOptions | undefined>(() => {
+    if (!sourceCitations || sourceCitations.length === 0) return undefined;
+    const map = new Map<number, AiSourceCitationRef>();
+    for (const item of sourceCitations) {
+      map.set(item.num, item);
+    }
+    return { citationsByNum: map, onCitationClick };
+  }, [sourceCitations, onCitationClick]);
 
   return (
     <div className={cn('sk-prose text-[13.5px] leading-relaxed break-words space-y-2', className)}>
       {blocks.map((block, idx) => {
         const key = `b-${idx}`;
         switch (block.type) {
-          case 'code':
+          case 'image_gen':
+            return (
+              <AiImageGenBlock
+                key={key}
+                directive={block.directive}
+                streaming={streaming}
+              />
+            );
+
+          case 'code': {
+            const langLower = block.language.trim().toLowerCase();
+            if (langLower === 'mermaid') {
+              return (
+                <AiMermaidBlock
+                  key={key}
+                  code={block.code}
+                  streaming={streaming}
+                  onAskAiFix={onAskAiFixDiagram}
+                />
+              );
+            }
+            if (langLower === 'plantuml' || langLower === 'puml') {
+              return (
+                <AiPlantUmlBlock
+                  key={key}
+                  code={block.code}
+                  onAskConvertToMermaid={onAskAiConvertPlantUml}
+                />
+              );
+            }
             return <CodeBlockView key={key} language={block.language} code={block.code} />;
+          }
 
           case 'math':
             return (
@@ -657,7 +795,7 @@ export function AiMarkdown({
                   : 'text-[13.5px] font-semibold text-foreground mt-2 mb-0.5';
             return (
               <p key={key} className={cls}>
-                {renderInlineNodes(block.text, key)}
+                {renderInlineNodes(block.text, key, 0, citeOpts)}
               </p>
             );
           }
@@ -673,7 +811,7 @@ export function AiMarkdown({
               >
                 {block.lines.map((ln, lIdx) => (
                   <p key={`${key}-q-${lIdx}`} className="my-0.5">
-                    {renderInlineNodes(ln, `${key}-q-${lIdx}`)}
+                    {renderInlineNodes(ln, `${key}-q-${lIdx}`, 0, citeOpts)}
                   </p>
                 ))}
               </blockquote>
@@ -691,7 +829,7 @@ export function AiMarkdown({
               >
                 {block.items.map((item, itemIdx) => (
                   <li key={`${key}-li-${itemIdx}`} className="leading-relaxed">
-                    {renderInlineNodes(item, `${key}-li-${itemIdx}`)}
+                    {renderInlineNodes(item, `${key}-li-${itemIdx}`, 0, citeOpts)}
                   </li>
                 ))}
               </ListTag>
@@ -709,7 +847,7 @@ export function AiMarkdown({
                           key={`${key}-th-${hIdx}`}
                           className="border-b border-border px-2.5 py-1.5 text-left font-semibold text-foreground"
                         >
-                          {renderInlineNodes(h, `${key}-th-${hIdx}`)}
+                          {renderInlineNodes(h, `${key}-th-${hIdx}`, 0, citeOpts)}
                         </th>
                       ))}
                     </tr>
@@ -719,7 +857,7 @@ export function AiMarkdown({
                       <tr key={`${key}-tr-${rIdx}`} className="border-b border-border/60 last:border-b-0">
                         {block.headers.map((_, cIdx) => (
                           <td key={`${key}-td-${rIdx}-${cIdx}`} className="px-2.5 py-1.5 align-top">
-                            {renderInlineNodes(row[cIdx] ?? '', `${key}-td-${rIdx}-${cIdx}`)}
+                            {renderInlineNodes(row[cIdx] ?? '', `${key}-td-${rIdx}-${cIdx}`, 0, citeOpts)}
                           </td>
                         ))}
                       </tr>
@@ -736,7 +874,7 @@ export function AiMarkdown({
                 {pLines.map((ln, lIdx) => (
                   <React.Fragment key={`${key}-pl-${lIdx}`}>
                     {lIdx > 0 && <br />}
-                    {renderInlineNodes(ln, `${key}-pl-${lIdx}`)}
+                    {renderInlineNodes(ln, `${key}-pl-${lIdx}`, 0, citeOpts)}
                   </React.Fragment>
                 ))}
               </p>

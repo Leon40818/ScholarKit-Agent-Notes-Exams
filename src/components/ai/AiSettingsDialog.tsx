@@ -79,17 +79,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { AiMediaEmbeddingSettingsTab } from './AiMediaEmbeddingSettingsTab';
 import { formatCompactTokens, inferModelContextLimit } from '@/lib/context-metrics';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
-type SettingsTabId = 'connection' | 'models' | 'thinking' | 'transport';
+type SettingsTabId = 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport';
 type PresetCategoryFilter = 'all' | AiPresetCategory;
 
 const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; labelZh: string; labelEn: string }> = [
   { id: 'connection', labelZh: '连接与密钥', labelEn: 'Connection & Keys' },
   { id: 'models', labelZh: '模型与参数', labelEn: 'Models & Params' },
   { id: 'thinking', labelZh: '思考与扩展', labelEn: 'Thinking & Extras' },
+  { id: 'media_rag', labelZh: '向量与绘图', labelEn: 'Embedding & Image' },
   { id: 'transport', labelZh: '传输与隐私', labelEn: 'Transport & Privacy' },
 ];
 
@@ -889,6 +891,7 @@ export function AiSettingsDialog({
     connection: !baseUrlValidation.ok && activeProfile.baseUrl.trim().length > 0,
     models: false,
     thinking: !extraBodyValidation.ok || !customHeadersValidation.ok,
+    media_rag: false,
     transport: httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok,
   };
 
@@ -2922,6 +2925,83 @@ export function AiSettingsDialog({
                           }
                         />
                       </div>
+
+                      {/* Track B Auto-Memory Distillation + Staging vs Auto-Safe Exit Mode */}
+                      <div className="space-y-2.5 border-t border-border/75 pt-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                              <Sparkles className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                              {isEn
+                                ? 'Session-Boundary Auto Memory Distillation (Track B)'
+                                : '会话边界自动提炼长期学习记忆（Track B）'}
+                            </div>
+                            <p className="text-[11px] leading-relaxed text-muted-foreground">
+                              {isEn
+                                ? 'Runs secret/PII firewall, user-quote verification, Jaccard deduplication, and slot-conflict checks when switching away from a >=4-message chat.'
+                                : '切换或新建会话时自动对达标对话执行「密钥/PII 防火墙 → 原话引文验真 → 去重 → 偏好槽位覆盖」硬管道提炼。'}
+                            </p>
+                          </div>
+                          <LinearSwitch
+                            size="sm"
+                            data-testid="ai-setting-auto-distill-enabled"
+                            checked={draft.autoDistillEnabled !== false}
+                            onCheckedChange={(checked) =>
+                              setDraft((prev) => ({ ...prev, autoDistillEnabled: checked }))
+                            }
+                            aria-label={
+                              isEn
+                                ? 'Enable session-boundary auto memory distillation'
+                                : '启用会话边界自动记忆提炼'
+                            }
+                          />
+                        </div>
+
+                        {draft.autoDistillEnabled !== false && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/50 px-3 py-2">
+                            <span className="text-[11px] font-medium text-foreground">
+                              {isEn ? 'Auto-Distill Save Policy' : '自动提炼落库方式'}
+                            </span>
+                            <div
+                              role="radiogroup"
+                              aria-label={isEn ? 'Auto-distill save policy' : '自动提炼落库方式'}
+                              className="inline-flex rounded-md border border-border bg-surface p-0.5 text-[11px]"
+                            >
+                              {(
+                                [
+                                  [
+                                    'staging',
+                                    isEn ? 'Staging Inbox (1-Click Confirm)' : '候选收件箱确认（默认）',
+                                  ],
+                                  [
+                                    'auto_safe',
+                                    isEn ? 'Auto-Safe Save (Unpinned)' : '免审批安全自动入库',
+                                  ],
+                                ] as const
+                              ).map(([mode, label]) => (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={(draft.autoDistillMemoryMode ?? 'staging') === mode}
+                                  data-testid={`ai-distill-mode-${mode}`}
+                                  onClick={() =>
+                                    setDraft((prev) => ({ ...prev, autoDistillMemoryMode: mode }))
+                                  }
+                                  className={cn(
+                                    'rounded px-2 py-0.5 transition-colors cursor-pointer whitespace-nowrap',
+                                    (draft.autoDistillMemoryMode ?? 'staging') === mode
+                                      ? 'bg-primary font-semibold text-primary-foreground'
+                                      : 'text-muted-foreground hover:text-foreground',
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </section>
 
                     {/* Storage Mode & Privacy Guarantee */}
@@ -3052,6 +3132,10 @@ export function AiSettingsDialog({
                       </p>
                     </section>
                   </>
+                )}
+
+                {activeTab === 'media_rag' && (
+                  <AiMediaEmbeddingSettingsTab draft={draft} setDraft={setDraft} />
                 )}
 
                 {/* Multi-Key Connectivity Health Check Result Box */}

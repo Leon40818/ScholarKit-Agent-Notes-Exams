@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BookOpen } from 'lucide-react';
 import { useStudy } from '@/engine/study-context';
 import { useI18n } from '@/lib/i18n';
@@ -132,6 +133,16 @@ export function RichHtml({
     });
     onClozeStatsChange?.(0, buttons.length);
   }, [hideSignal, onClozeStatsChange]);
+
+  // BUG-25 FIX: Clear pending hover close timer on unmount
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const cancelCloseTimer = () => {
     if (closeTimerRef.current) {
@@ -275,46 +286,52 @@ export function RichHtml({
         onBlur={handleBlur}
         dangerouslySetInnerHTML={{ __html: html }}
       />
-      {hoverTerm && activeEntry && (
-        <div
-          role="tooltip"
-          onMouseEnter={cancelCloseTimer}
-          onMouseLeave={scheduleClose}
-          style={{ left: hoverTerm.x, top: hoverTerm.y }}
-          className="fixed z-50 w-80 rounded-lg border border-border-strong bg-surface p-3.5 text-left shadow-lg"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-sm font-semibold text-foreground leading-snug">
-                {activeEntry.en}
-              </p>
-              <p className="text-xs text-muted-foreground mt-0.5">{activeEntry.zh}</p>
+      {/* BUG-16 FIX: Render glossary tooltip via document.body Portal so ancestor `@container` never traps `position: fixed` */}
+      {hoverTerm &&
+        activeEntry &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            data-testid="rich-html-term-tooltip"
+            onMouseEnter={cancelCloseTimer}
+            onMouseLeave={scheduleClose}
+            style={{ left: hoverTerm.x, top: hoverTerm.y }}
+            className="fixed z-50 w-80 rounded-lg border border-border-strong bg-surface p-3.5 text-left shadow-lg"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-foreground leading-snug">
+                  {activeEntry.en}
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">{activeEntry.zh}</p>
+              </div>
             </div>
-          </div>
-          <p className="mt-2 text-xs leading-relaxed text-foreground/90">
-            {activeEntry.shortDefZh}
-          </p>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-            {activeEntry.shortDefEn}
-          </p>
-          {activeEntry.conceptId && activeCourse.concepts[activeEntry.conceptId] && (
-            <button
-              type="button"
-              onClick={() => {
-                const fromDrawer = Boolean(
-                  containerRef.current?.closest('[data-testid="context-drawer"]'),
-                );
-                setHoverTerm(null);
-                openConceptDrawer(activeEntry.conceptId!, { fromDrawer });
-              }}
-              className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              {isEn ? 'Open concept card in drawer' : '在右侧抽屉展开原知识卡'}
-            </button>
-          )}
-        </div>
-      )}
+            <p className="mt-2 text-xs leading-relaxed text-foreground/90">
+              {activeEntry.shortDefZh}
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              {activeEntry.shortDefEn}
+            </p>
+            {activeEntry.conceptId && activeCourse.concepts[activeEntry.conceptId] && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fromDrawer = Boolean(
+                    containerRef.current?.closest('[data-testid="context-drawer"]'),
+                  );
+                  setHoverTerm(null);
+                  openConceptDrawer(activeEntry.conceptId!, { fromDrawer });
+                }}
+                className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                {isEn ? 'Open concept card in drawer' : '在右侧抽屉展开原知识卡'}
+              </button>
+            )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

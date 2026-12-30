@@ -53,10 +53,41 @@ export const GlossaryEntrySchema = z.object({
 });
 export type GlossaryEntry = z.infer<typeof GlossaryEntrySchema>;
 
+export const KbTypeSchema = z.enum([
+  'course',
+  'codebase',
+  'project_log',
+  'adr',
+  'research',
+]);
+export type KbType = z.infer<typeof KbTypeSchema>;
+
+export const LanguagePolicySchema = z.enum(['bilingual', 'en_only', 'zh_only']);
+export type LanguagePolicy = z.infer<typeof LanguagePolicySchema>;
+
+export const ConceptRelationTypeSchema = z.enum([
+  'prereq',
+  'extends',
+  'contrasts',
+  'supersedes',
+  'implements',
+  'relates',
+]);
+export type ConceptRelationType = z.infer<typeof ConceptRelationTypeSchema>;
+
+export interface ConceptRelationEdge {
+  targetId: string;
+  type: ConceptRelationType;
+  note?: string;
+}
+
 export const CourseYamlSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
   code: z.string().optional(),
   semester: z.string().optional(),
+  kbType: KbTypeSchema.optional(),
+  languagePolicy: LanguagePolicySchema.optional(),
+  examDate: z.string().optional(),
   title: BilingualTextSchema,
   description: BilingualTextSchema,
   defaultLanguageMode: LanguageModeSchema.default('en_zh'),
@@ -349,6 +380,12 @@ export interface CompiledConceptBlock {
   priority: Priority;
   reason?: string;
   prereqs: string[];
+  /** Optional typed directed edges (`prereq | extends | contrasts | supersedes | implements | relates`). */
+  relations?: ConceptRelationEdge[];
+  /** Auto-populated reverse pointers when a newer concept/ADR supersedes this entry. */
+  supersededBy?: string[];
+  /** Optional ISO date (`YYYY-MM-DD`) for ADR / project_log timeline views. */
+  date?: string;
   sourceRef?: string;
   enHtml: string;
   zhHtml: string;
@@ -405,10 +442,12 @@ export interface CompiledCompareBlock {
 export interface CompiledCalloutBlock {
   type: 'callout';
   id: string;
-  variant: 'pitfall' | 'intuition' | 'note' | 'proof' | 'condition';
+  variant: 'pitfall' | 'intuition' | 'note' | 'proof' | 'condition' | 'adr' | 'postmortem';
   title: string;
   titleEn?: string;
   titleZh?: string;
+  status?: string;
+  date?: string;
   collapsible: boolean;
   bodyHtml: string;
   bodyZhHtml?: string;

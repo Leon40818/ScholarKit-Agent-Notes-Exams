@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  Clock,
   Download,
   Layers,
   MessageSquare,
@@ -25,6 +26,19 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { RichHtml } from '@/components/study/RichHtml';
+import {
+  DateFilterSortBar,
+  type DateSortOption,
+} from '@/components/retention/DateFilterSortBar';
+import {
+  DEFAULT_DATE_RANGE_FILTER,
+  compareOptionalTimestamps,
+  formatShortRelativeDate,
+  getDateGroupBucket,
+  isDateRangeActive,
+  matchesDateRange,
+  type DateRangeFilterState,
+} from '@/lib/date-filter';
 import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import {
@@ -35,6 +49,22 @@ import {
 import { cn } from '@/lib/utils';
 
 type NotebookTab = 'errors' | 'weak_concepts';
+type ErrorSortMode = 'recent' | 'oldest' | 'most_wrong' | 'chapter';
+type WeakSortMode = 'severity' | 'recent' | 'oldest' | 'lowest_mastery';
+
+const ERROR_SORT_OPTIONS: readonly DateSortOption<ErrorSortMode>[] = [
+  { value: 'recent', labelZh: '最近出错优先', labelEn: 'Most recent first' },
+  { value: 'oldest', labelZh: '最早出错优先', labelEn: 'Oldest first' },
+  { value: 'most_wrong', labelZh: '错题次数最多', labelEn: 'Most missed first' },
+  { value: 'chapter', labelZh: '按章节顺序', labelEn: 'Chapter order' },
+];
+
+const WEAK_SORT_OPTIONS: readonly DateSortOption<WeakSortMode>[] = [
+  { value: 'severity', labelZh: '综合严重度优先', labelEn: 'Highest severity' },
+  { value: 'recent', labelZh: '最近触发优先', labelEn: 'Most recent signal' },
+  { value: 'oldest', labelZh: '最早触发优先', labelEn: 'Oldest signal' },
+  { value: 'lowest_mastery', labelZh: '掌握度最低优先', labelEn: 'Lowest mastery' },
+];
 
 const WEAK_REASON_BADGE_VARIANT: Record<
   WeakConceptReason,
@@ -143,6 +173,14 @@ export function ErrorNotebook() {
 
   const [activeTab, setActiveTab] = useState<NotebookTab>('errors');
   const [selectedReasons, setSelectedReasons] = useState<WeakConceptReason[]>([]);
+  const [errorDateFilter, setErrorDateFilter] = useState<DateRangeFilterState>(() => ({
+    ...DEFAULT_DATE_RANGE_FILTER,
+  }));
+  const [errorSort, setErrorSort] = useState<ErrorSortMode>('recent');
+  const [weakDateFilter, setWeakDateFilter] = useState<DateRangeFilterState>(() => ({
+    ...DEFAULT_DATE_RANGE_FILTER,
+  }));
+  const [weakSort, setWeakSort] = useState<WeakSortMode>('severity');
   const [aiMemories, setAiMemories] = useState<AiMemoryRecord[]>([]);
 
   // Keep AI memories strictly live for weak-concept aggregation
@@ -184,23 +222,93 @@ export function ErrorNotebook() {
     };
   }, [activeCourse.meta.id]);
 
-  // Reset reason filters when switching course
+  // Reset filters when switching course
   useEffect(() => {
     setSelectedReasons([]);
+    setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+    setWeakDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
   }, [activeCourse.meta.id]);
 
+  const conceptOrderMap = useMemo(() => {
+    const map = new Map<string, number>();
+    let idx = 0;
+    for (const mod of activeCourse.modules) {
+      for (const cid of mod.conceptIds) {
+        if (!map.has(cid)) map.set(cid, idx++);
+      }
+    }
+    return map;
+  }, [activeCourse.modules]);
+
   const questionLookup = useMemo(() => {
-    const map = new Map<string, { examId: string; examTitle: string; question: CompiledQuestion }>();
+    const map = new Map<
+      string,
+      { examId: string; examTitle: string; question: CompiledQuestion; order: number }
+    >();
+    let order = 0;
     for (const exam of activeCourse.exams) {
       for (const q of exam.questions) {
-        map.set(`${exam.id}:${q.id}`, { examId: exam.id, examTitle: exam.title, question: q });
+        map.set(`${exam.id}:${q.id}`, {
+          examId: exam.id,
+          examTitle: exam.title,
+          question: q,
+          order: order++,
+        });
       }
     }
     return map;
   }, [activeCourse.exams]);
 
-  const activeItems = wrongItems.filter((w) => !w.resolved);
-  const resolvedItems = wrongItems.filter((w) => w.resolved);
+  const activeItems = useMemo(() => wrongItems.filter((w) => !w.resolved), [wrongItems]);
+  const resolvedItems = useMemo(() => wrongItems.filter((w) => w.resolved), [wrongItems]);
+
+  const filteredActiveItems = useMemo(() => {
+    const matched = activeItems.filter((item) =>
+      matchesDateRange(item.lastTriggeredAt, errorDateFilter),
+    );
+    return [...matched].sort((a, b) => {
+      if (errorSort === 'recent') {
+        return compareOptionalTimestamps(a.lastTriggeredAt, b.lastTriggeredAt, 'desc');
+      }
+      if (errorSort === 'oldest') {
+        return compareOptionalTimestamps(
+          a.firstTriggeredAt ?? a.lastTriggeredAt,
+          b.firstTriggeredAt ?? b.lastTriggeredAt,
+          'asc',
+        );
+      }
+      if (errorSort === 'most_wrong') {
+        if (b.wrongCount !== a.wrongCount) return b.wrongCount - a.wrongCount;
+        return compareOptionalTimestamps(a.lastTriggeredAt, b.lastTriggeredAt, 'desc');
+      }
+      const oa =
+        a.conceptIds.length > 0
+          ? Math.min(...a.conceptIds.map((c) => conceptOrderMap.get(c) ?? 9999))
+          : (questionLookup.get(`${a.examId}:${a.questionId}`)?.order ?? 9999);
+      const ob =
+        b.conceptIds.length > 0
+          ? Math.min(...b.conceptIds.map((c) => conceptOrderMap.get(c) ?? 9999))
+          : (questionLookup.get(`${b.examId}:${b.questionId}`)?.order ?? 9999);
+      if (oa !== ob) return oa - ob;
+      return compareOptionalTimestamps(a.lastTriggeredAt, b.lastTriggeredAt, 'desc');
+    });
+  }, [activeItems, errorDateFilter, errorSort, conceptOrderMap, questionLookup]);
+
+  const filteredResolvedItems = useMemo(
+    () =>
+      resolvedItems
+        .filter((item) =>
+          matchesDateRange(item.resolvedAt ?? item.lastTriggeredAt, errorDateFilter),
+        )
+        .sort((a, b) =>
+          compareOptionalTimestamps(
+            a.resolvedAt ?? a.lastTriggeredAt,
+            b.resolvedAt ?? b.lastTriggeredAt,
+            'desc',
+          ),
+        ),
+    [resolvedItems, errorDateFilter],
+  );
 
   const weakAggregation = useMemo(
     () =>
@@ -214,12 +322,30 @@ export function ErrorNotebook() {
   );
 
   const filteredWeakEntries = useMemo(() => {
-    if (selectedReasons.length === 0) return weakAggregation.entries;
-    const reasonSet = new Set(selectedReasons);
-    return weakAggregation.entries.filter((entry) =>
-      entry.reasons.some((r) => reasonSet.has(r)),
-    );
-  }, [weakAggregation.entries, selectedReasons]);
+    const reasonSet = selectedReasons.length > 0 ? new Set(selectedReasons) : null;
+    const matched = weakAggregation.entries.filter((entry) => {
+      if (reasonSet && !entry.reasons.some((r) => reasonSet.has(r))) return false;
+      if (!matchesDateRange(entry.latestSignalAt, weakDateFilter)) return false;
+      return true;
+    });
+    return [...matched].sort((a, b) => {
+      if (weakSort === 'recent') {
+        const diff = compareOptionalTimestamps(a.latestSignalAt, b.latestSignalAt, 'desc');
+        return diff !== 0 ? diff : b.severityScore - a.severityScore;
+      }
+      if (weakSort === 'oldest') {
+        const diff = compareOptionalTimestamps(a.latestSignalAt, b.latestSignalAt, 'asc');
+        return diff !== 0 ? diff : b.severityScore - a.severityScore;
+      }
+      if (weakSort === 'lowest_mastery') {
+        const sa = a.masteryScore === 0 ? 6 : a.masteryScore;
+        const sb = b.masteryScore === 0 ? 6 : b.masteryScore;
+        if (sa !== sb) return sa - sb;
+        return b.severityScore - a.severityScore;
+      }
+      return b.severityScore - a.severityScore;
+    });
+  }, [weakAggregation.entries, selectedReasons, weakDateFilter, weakSort]);
 
   const toggleReasonFilter = (reason: WeakConceptReason, checked: boolean) => {
     setSelectedReasons((prev) =>
@@ -232,15 +358,16 @@ export function ErrorNotebook() {
   };
 
   const launchWrongDrill = () => {
+    const sourceItems = filteredActiveItems;
     const qs: CompiledQuestion[] = [];
-    for (const item of activeItems) {
+    for (const item of sourceItems) {
       const found = questionLookup.get(`${item.examId}:${item.questionId}`);
       if (found) qs.push(found.question);
     }
     if (qs.length === 0) return;
     navigate({
       view: 'exam',
-      examId: activeItems[0].examId,
+      examId: sourceItems[0].examId,
       customTitle:
         locale === 'en'
           ? `Wrong Items Interleaved Drill (${qs.length} Qs)`
@@ -250,9 +377,10 @@ export function ErrorNotebook() {
   };
 
   const launchAiDrillFromErrors = () => {
-    if (activeItems.length === 0) return;
-    const wrongItemIds = activeItems.map((w) => w.id);
-    const conceptIds = Array.from(new Set(activeItems.flatMap((w) => w.conceptIds)));
+    const sourceItems = filteredActiveItems;
+    if (sourceItems.length === 0) return;
+    const wrongItemIds = sourceItems.map((w) => w.id);
+    const conceptIds = Array.from(new Set(sourceItems.flatMap((w) => w.conceptIds)));
     openAiTutor({
       wrongItemIds,
       conceptIds,
@@ -309,7 +437,7 @@ export function ErrorNotebook() {
         <div className="flex flex-wrap items-center gap-2">
           {activeTab === 'errors' ? (
             <>
-              {activeItems.length > 0 && (
+              {filteredActiveItems.length > 0 && (
                 <>
                   <Button
                     variant="outline"
@@ -321,7 +449,7 @@ export function ErrorNotebook() {
                   </Button>
                   <Button variant="default" onClick={launchWrongDrill}>
                     <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
-                    {t('errors.practiceWrong')} ({activeItems.length})
+                    {t('errors.practiceWrong')} ({filteredActiveItems.length})
                   </Button>
                 </>
               )}
@@ -434,123 +562,202 @@ export function ErrorNotebook() {
           </div>
         ) : (
           <div className="space-y-4">
-            {activeItems.map((item) => {
-              const entry = questionLookup.get(`${item.examId}:${item.questionId}`);
-              if (!entry) return null;
-              return (
-                <article
-                  key={item.id}
-                  className="rounded-xl border border-border border-l-[3.5px] border-l-sem-core bg-surface p-5 space-y-3"
+            <DateFilterSortBar
+              dateFilter={errorDateFilter}
+              onDateFilterChange={setErrorDateFilter}
+              sortValue={errorSort}
+              sortOptions={ERROR_SORT_OPTIONS}
+              onSortChange={setErrorSort}
+              matchedCount={filteredActiveItems.length}
+              totalCount={activeItems.length}
+              testIdPrefix="errors-date-bar"
+            />
+
+            {filteredActiveItems.length === 0 && isDateRangeActive(errorDateFilter) ? (
+              <div className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle/35 p-8 text-center space-y-2.5">
+                <p className="text-sm font-medium text-foreground">
+                  {locale === 'en'
+                    ? 'No wrong items recorded in the selected date range'
+                    : '所选日期范围内没有未攻克的错题记录'}
+                </p>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER })}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-primary">
-                        {entry.question.id.toUpperCase()}
-                      </span>
-                      <span className="text-xs text-muted-foreground">{entry.examTitle}</span>
-                      {item.wrongCount > 0 && (
-                        <Badge variant="core">
-                          {locale === 'en'
-                            ? `Missed ${item.wrongCount}×`
-                            : `答错 ${item.wrongCount} 次`}
-                        </Badge>
-                      )}
-                      {item.lowConfidenceCount > 0 && (
-                        <Badge variant="warn">
-                          {locale === 'en'
-                            ? `Guessed / Unsure ${item.lowConfidenceCount}×`
-                            : `蒙对/犹豫 ${item.lowConfidenceCount} 次`}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() =>
-                          navigate({
-                            view: 'exam',
-                            examId: entry.examId,
-                            questionId: entry.question.id,
-                          })
-                        }
-                      >
-                        {locale === 'en' ? 'Retry' : '去重做'}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => void toggleWrongResolved(item.id, true)}
-                      >
-                        {t('errors.markResolved')}
-                      </Button>
-                    </div>
-                  </div>
+                  {locale === 'en' ? 'Show all dates' : '查看全部时间'}
+                </Button>
+              </div>
+            ) : (
+              (() => {
+                const showDateHeaders = errorSort === 'recent' || errorSort === 'oldest';
+                let lastGroupKey = '';
+                return filteredActiveItems.map((item) => {
+                  const entry = questionLookup.get(`${item.examId}:${item.questionId}`);
+                  if (!entry) return null;
+                  const tsForDisplay =
+                    errorSort === 'oldest'
+                      ? (item.firstTriggeredAt ?? item.lastTriggeredAt)
+                      : item.lastTriggeredAt;
+                  const relDate = formatShortRelativeDate(tsForDisplay, locale);
+                  const group = showDateHeaders ? getDateGroupBucket(tsForDisplay, locale) : null;
+                  const emitHeader = Boolean(group && group.key !== lastGroupKey);
+                  if (group) lastGroupKey = group.key;
 
-                  <RichHtml html={entry.question.stemHtml} className="text-sm" />
-
-                  <details className="rounded-lg border border-border bg-surface-subtle/60 px-3.5 py-2">
-                    <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-                      {locale === 'en'
-                        ? 'View explanation & linked concepts'
-                        : '查看参考解析与原知识点'}
-                    </summary>
-                    <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
-                      <RichHtml html={entry.question.explanationHtml} className="text-xs" />
-                      <div className="flex flex-wrap gap-1.5">
-                        {entry.question.conceptIds.map((cid) => {
-                          const concept = activeCourse.concepts[cid]?.concept;
-                          return (
+                  return (
+                    <div key={item.id} className="space-y-2">
+                      {emitHeader && group && (
+                        <div className="flex items-center gap-2 pt-1 text-[11px] font-medium text-muted-foreground">
+                          <span>{group.label}</span>
+                          <span className="h-px flex-1 bg-border/60" />
+                        </div>
+                      )}
+                      <article
+                        data-testid="error-item-card"
+                        className="rounded-xl border border-border border-l-[3.5px] border-l-sem-core bg-surface p-5 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-primary">
+                              {entry.question.id.toUpperCase()}
+                            </span>
+                            <span className="text-xs text-muted-foreground">{entry.examTitle}</span>
+                            {item.wrongCount > 0 && (
+                              <Badge variant="core">
+                                {locale === 'en'
+                                  ? `Missed ${item.wrongCount}×`
+                                  : `答错 ${item.wrongCount} 次`}
+                              </Badge>
+                            )}
+                            {item.lowConfidenceCount > 0 && (
+                              <Badge variant="warn">
+                                {locale === 'en'
+                                  ? `Guessed / Unsure ${item.lowConfidenceCount}×`
+                                  : `蒙对/犹豫 ${item.lowConfidenceCount} 次`}
+                              </Badge>
+                            )}
+                            {relDate && (
+                              <span
+                                title={
+                                  item.firstTriggeredAt &&
+                                  item.firstTriggeredAt !== item.lastTriggeredAt
+                                    ? locale === 'en'
+                                      ? `Last missed: ${relDate.full} · First missed: ${formatShortRelativeDate(item.firstTriggeredAt, locale)?.full ?? ''}`
+                                      : `最近出错：${relDate.full} · 首次出错：${formatShortRelativeDate(item.firstTriggeredAt, locale)?.full ?? ''}`
+                                    : relDate.full
+                                }
+                                className="inline-flex items-center gap-1 rounded-md bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                              >
+                                <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                                {relDate.short}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
                             <Button
-                              key={cid}
                               size="xs"
-                              variant="ghost"
-                              onClick={() => openConceptDrawer(cid)}
+                              variant="outline"
+                              onClick={() =>
+                                navigate({
+                                  view: 'exam',
+                                  examId: entry.examId,
+                                  questionId: entry.question.id,
+                                })
+                              }
                             >
-                              <BookOpen className="h-3 w-3" strokeWidth={1.75} />
-                              {pickText(
-                                concept
-                                  ? { en: concept.titleEn, zh: concept.titleZh }
-                                  : undefined,
-                                cid,
-                              )}
+                              {locale === 'en' ? 'Retry' : '去重做'}
                             </Button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </details>
-                </article>
-              );
-            })}
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => void toggleWrongResolved(item.id, true)}
+                            >
+                              {t('errors.markResolved')}
+                            </Button>
+                          </div>
+                        </div>
 
-            {resolvedItems.length > 0 && (
+                        <RichHtml html={entry.question.stemHtml} className="text-sm" />
+
+                        <details className="rounded-lg border border-border bg-surface-subtle/60 px-3.5 py-2">
+                          <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                            {locale === 'en'
+                              ? 'View explanation & linked concepts'
+                              : '查看参考解析与原知识点'}
+                          </summary>
+                          <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+                            <RichHtml html={entry.question.explanationHtml} className="text-xs" />
+                            <div className="flex flex-wrap gap-1.5">
+                              {entry.question.conceptIds.map((cid) => {
+                                const concept = activeCourse.concepts[cid]?.concept;
+                                return (
+                                  <Button
+                                    key={cid}
+                                    size="xs"
+                                    variant="ghost"
+                                    onClick={() => openConceptDrawer(cid)}
+                                  >
+                                    <BookOpen className="h-3 w-3" strokeWidth={1.75} />
+                                    {pickText(
+                                      concept
+                                        ? { en: concept.titleEn, zh: concept.titleZh }
+                                        : undefined,
+                                      cid,
+                                    )}
+                                  </Button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </details>
+                      </article>
+                    </div>
+                  );
+                });
+              })()
+            )}
+
+            {filteredResolvedItems.length > 0 && (
               <details className="rounded-xl border border-border bg-surface-subtle/40 p-4">
                 <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">
                   {locale === 'en'
-                    ? `Resolved Mistakes Archive (${resolvedItems.length})`
-                    : `已攻克的错题归档（${resolvedItems.length}）`}
+                    ? `Resolved Mistakes Archive (${filteredResolvedItems.length})`
+                    : `已攻克的错题归档（${filteredResolvedItems.length}）`}
                 </summary>
                 <div className="mt-3 space-y-2">
-                  {resolvedItems.map((item) => {
+                  {filteredResolvedItems.map((item) => {
                     const entry = questionLookup.get(`${item.examId}:${item.questionId}`);
                     if (!entry) return null;
+                    const resolvedDate = formatShortRelativeDate(
+                      item.resolvedAt ?? item.lastTriggeredAt,
+                      locale,
+                    );
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs"
                       >
                         <span className="truncate">
                           <strong className="font-mono">{entry.question.id.toUpperCase()}</strong> ·{' '}
                           {entry.question.stemPlain.slice(0, 75)}…
                         </span>
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => void toggleWrongResolved(item.id, false)}
-                        >
-                          {t('errors.reopen')}
-                        </Button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {resolvedDate && (
+                            <span
+                              title={resolvedDate.full}
+                              className="font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                            >
+                              {resolvedDate.short}
+                            </span>
+                          )}
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => void toggleWrongResolved(item.id, false)}
+                          >
+                            {t('errors.reopen')}
+                          </Button>
+                        </div>
                       </div>
                     );
                   })}
@@ -595,6 +802,19 @@ export function ErrorNotebook() {
             )}
           </section>
 
+          {weakAggregation.totalCount > 0 && (
+            <DateFilterSortBar
+              dateFilter={weakDateFilter}
+              onDateFilterChange={setWeakDateFilter}
+              sortValue={weakSort}
+              sortOptions={WEAK_SORT_OPTIONS}
+              onSortChange={setWeakSort}
+              matchedCount={filteredWeakEntries.length}
+              totalCount={weakAggregation.totalCount}
+              testIdPrefix="weak-date-bar"
+            />
+          )}
+
           {weakAggregation.totalCount === 0 ? (
             <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
               <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
@@ -617,7 +837,10 @@ export function ErrorNotebook() {
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => setSelectedReasons([])}
+                onClick={() => {
+                  setSelectedReasons([]);
+                  setWeakDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+                }}
               >
                 {locale === 'en'
                   ? `Show all ${weakAggregation.totalCount} weak concepts`
@@ -626,207 +849,233 @@ export function ErrorNotebook() {
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredWeakEntries.map((entry) => {
-                const handleMasteryClick = (target: AssessedMasteryStatus) => {
-                  const next: MasteryStatus =
-                    entry.masteryStatus === target ? 'unassessed' : target;
-                  void setConceptMastery(entry.conceptId, next);
-                };
+              {(() => {
+                const showDateHeaders = weakSort === 'recent' || weakSort === 'oldest';
+                let lastGroupKey = '';
+                return filteredWeakEntries.map((entry) => {
+                  const handleMasteryClick = (target: AssessedMasteryStatus) => {
+                    const next: MasteryStatus =
+                      entry.masteryStatus === target ? 'unassessed' : target;
+                    void setConceptMastery(entry.conceptId, next);
+                  };
 
-                const moduleLabel = pickText(
-                  activeCourse.concepts[entry.conceptId]?.moduleTitle,
-                  entry.moduleTitleZh,
-                );
-                const primaryTitle = pickText(
-                  { en: entry.titleEn, zh: entry.titleZh },
-                  entry.conceptId,
-                );
-                const secondaryTitle =
-                  locale === 'en'
-                    ? entry.titleZh && entry.titleZh !== primaryTitle
-                      ? entry.titleZh
-                      : ''
-                    : entry.titleEn && entry.titleEn !== primaryTitle
-                      ? entry.titleEn
-                      : '';
-                const summaries = formatWeakReasonSummaries(entry, locale);
+                  const moduleLabel = pickText(
+                    activeCourse.concepts[entry.conceptId]?.moduleTitle,
+                    entry.moduleTitleZh,
+                  );
+                  const primaryTitle = pickText(
+                    { en: entry.titleEn, zh: entry.titleZh },
+                    entry.conceptId,
+                  );
+                  const secondaryTitle =
+                    locale === 'en'
+                      ? entry.titleZh && entry.titleZh !== primaryTitle
+                        ? entry.titleZh
+                        : ''
+                      : entry.titleEn && entry.titleEn !== primaryTitle
+                        ? entry.titleEn
+                        : '';
+                  const summaries = formatWeakReasonSummaries(entry, locale);
+                  const relDate = formatShortRelativeDate(entry.latestSignalAt, locale);
+                  const group = showDateHeaders
+                    ? getDateGroupBucket(entry.latestSignalAt, locale)
+                    : null;
+                  const emitHeader = Boolean(group && group.key !== lastGroupKey);
+                  if (group) lastGroupKey = group.key;
 
-                return (
-                  <article
-                    key={entry.conceptId}
-                    data-testid="weak-concept-card"
-                    data-concept-id={entry.conceptId}
-                    className="rounded-xl border border-border border-l-[3.5px] border-l-sem-warn bg-surface p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2.5">
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="neutral">{moduleLabel}</Badge>
-                          <span className="inline-flex items-center rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono text-[10.5px] font-semibold text-foreground tabular-nums">
-                            {locale === 'en'
-                              ? `Severity ${entry.severityScore}`
-                              : `严重度 ${entry.severityScore}`}
-                          </span>
-                          {entry.reasons.map((r) => (
-                            <Badge key={r} variant={WEAK_REASON_BADGE_VARIANT[r]}>
-                              {getWeakReasonLabel(r, locale)}
-                            </Badge>
-                          ))}
-                          {entry.reasons.length === 0 && (
-                            <Badge variant="warn">
-                              {locale === 'en' ? 'Manual Flag' : '手动标记'}
-                            </Badge>
+                  return (
+                    <div key={entry.conceptId} className="space-y-2">
+                      {emitHeader && group && (
+                        <div className="flex items-center gap-2 pt-1 text-[11px] font-medium text-muted-foreground">
+                          <span>{group.label}</span>
+                          <span className="h-px flex-1 bg-border/60" />
+                        </div>
+                      )}
+                      <article
+                        data-testid="weak-concept-card"
+                        data-concept-id={entry.conceptId}
+                        className="rounded-xl border border-border border-l-[3.5px] border-l-sem-warn bg-surface p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="neutral">{moduleLabel}</Badge>
+                              <span className="inline-flex items-center rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono text-[10.5px] font-semibold text-foreground tabular-nums">
+                                {locale === 'en'
+                                  ? `Severity ${entry.severityScore}`
+                                  : `严重度 ${entry.severityScore}`}
+                              </span>
+                              {entry.reasons.map((r) => (
+                                <Badge key={r} variant={WEAK_REASON_BADGE_VARIANT[r]}>
+                                  {getWeakReasonLabel(r, locale)}
+                                </Badge>
+                              ))}
+                              {entry.reasons.length === 0 && (
+                                <Badge variant="warn">
+                                  {locale === 'en' ? 'Manual Flag' : '手动标记'}
+                                </Badge>
+                              )}
+                              {relDate && (
+                                <span
+                                  title={relDate.full}
+                                  className="inline-flex items-center gap-1 rounded-md bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                                >
+                                  <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                                  {relDate.short}
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
+                              <span>{primaryTitle}</span>
+                              {secondaryTitle && (
+                                <span className="text-xs font-normal text-muted-foreground">
+                                  {secondaryTitle}
+                                </span>
+                              )}
+                            </h3>
+                          </div>
+
+                          {/* Inline 1–5 Mastery Quick Rating */}
+                          <div
+                            role="group"
+                            aria-label={
+                              locale === 'en'
+                                ? `Adjust mastery for ${primaryTitle}`
+                                : `调整 ${primaryTitle} 熟练度`
+                            }
+                            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
+                          >
+                            <span className="px-1 text-[10px] font-medium text-muted-foreground">
+                              {locale === 'en' ? 'Mastery' : '熟练度'}
+                            </span>
+                            {MASTERY_LEVELS.map((item) => {
+                              const active = entry.masteryStatus === item.status;
+                              const desc = getMasteryLevelDesc(item.level, locale);
+                              return (
+                                <button
+                                  key={item.status}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => handleMasteryClick(item.status)}
+                                  title={
+                                    active
+                                      ? locale === 'en'
+                                        ? `${desc} — click again to reset to unassessed`
+                                        : `${desc}，再次点击重置为未评估`
+                                      : locale === 'en'
+                                        ? `${desc} (click to set mastery)`
+                                        : `${desc}（点击切换熟练度）`
+                                  }
+                                  className={cn(
+                                    'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
+                                    active
+                                      ? item.activeButtonClass
+                                      : 'border-transparent text-muted-foreground hover:bg-surface hover:text-foreground',
+                                  )}
+                                >
+                                  {item.level}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Attribution Summaries + Quantitative Badges */}
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          {entry.aiAskCount > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle/70 px-2 py-0.5 text-[11px] tabular-nums">
+                              <MessageSquare className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              {locale === 'en'
+                                ? `Asked AI ${entry.aiAskCount}×`
+                                : `追问 ${entry.aiAskCount} 次`}
+                            </span>
+                          )}
+                          {entry.unresolvedWrongCount > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-sem-core/30 bg-sem-core-soft/45 px-2 py-0.5 text-[11px] text-sem-core tabular-nums">
+                              <AlertOctagon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              {locale === 'en'
+                                ? `Unresolved mistakes: ${entry.unresolvedWrongCount}`
+                                : `未攻克错题 ${entry.unresolvedWrongCount} 次`}
+                            </span>
+                          )}
+                          {entry.maxPriorityBoost > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-sem-warn/35 bg-sem-warn-soft/50 px-2 py-0.5 text-[11px] text-sem-warn tabular-nums">
+                              <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              {locale === 'en'
+                                ? `FSRS Priority Boost +${entry.maxPriorityBoost}`
+                                : `FSRS 优先强化 +${entry.maxPriorityBoost}`}
+                            </span>
                           )}
                         </div>
 
-                        <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
-                          <span>{primaryTitle}</span>
-                          {secondaryTitle && (
-                            <span className="text-xs font-normal text-muted-foreground">
-                              {secondaryTitle}
-                            </span>
-                          )}
-                        </h3>
-                      </div>
+                        {summaries.length > 0 && (
+                          <ul className="space-y-0.5 text-xs leading-relaxed text-muted-foreground">
+                            {summaries.map((summary, i) => (
+                              <li key={i} className="flex items-baseline gap-1.5">
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block h-1 w-1 shrink-0 rounded-full bg-border-strong translate-y-[-2px]"
+                                />
+                                <span className="min-w-0 break-words">{summary}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
 
-                      {/* Inline 1–5 Mastery Quick Rating */}
-                      <div
-                        role="group"
-                        aria-label={
-                          locale === 'en'
-                            ? `Adjust mastery for ${primaryTitle}`
-                            : `调整 ${primaryTitle} 熟练度`
-                        }
-                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-                      >
-                        <span className="px-1 text-[10px] font-medium text-muted-foreground">
-                          {locale === 'en' ? 'Mastery' : '熟练度'}
-                        </span>
-                        {MASTERY_LEVELS.map((item) => {
-                          const active = entry.masteryStatus === item.status;
-                          const desc = getMasteryLevelDesc(item.level, locale);
-                          return (
-                            <button
-                              key={item.status}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => handleMasteryClick(item.status)}
-                              title={
-                                active
-                                  ? locale === 'en'
-                                    ? `${desc} — click again to reset to unassessed`
-                                    : `${desc}，再次点击重置为未评估`
-                                  : locale === 'en'
-                                    ? `${desc} (click to set mastery)`
-                                    : `${desc}（点击切换熟练度）`
-                              }
-                              className={cn(
-                                'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
-                                active
-                                  ? item.activeButtonClass
-                                  : 'border-transparent text-muted-foreground hover:bg-surface hover:text-foreground',
-                              )}
-                            >
-                              {item.level}
-                            </button>
-                          );
-                        })}
-                      </div>
+                        {/* Quiet Action Row */}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-border/60 pt-2.5">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => openConceptDrawer(entry.conceptId)}
+                          >
+                            <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            {locale === 'en' ? 'View Concept Card' : '查看知识卡'}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              openAiTutor({
+                                conceptId: entry.conceptId,
+                                promptModeId: 'socratic_guide',
+                                sourceLabel:
+                                  locale === 'en'
+                                    ? `Targeted Coaching · ${primaryTitle}`
+                                    : `靶向攻克 · ${entry.titleZh}`,
+                                promptPreset:
+                                  locale === 'en'
+                                    ? `Run a targeted diagnosis and Socratic coaching session for my weak concept "${entry.titleEn} (${entry.titleZh})": first identify the most common confusion or pitfall, then give me 1 check question to confirm real mastery.`
+                                    : `请针对我的薄弱知识点「${entry.titleZh}（${entry.titleEn}）」进行靶向诊断与苏格拉底式引导：先帮我定位最容易混淆的误区，再出 1 道检验题确认我真正掌握。`,
+                              })
+                            }
+                          >
+                            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            {locale === 'en' ? 'AI Targeted Coaching' : 'AI 靶向攻克'}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            data-testid={`weak-resolve-btn-${entry.conceptId}`}
+                            onClick={() => {
+                              void resolveConceptWeakness(entry.conceptId);
+                              showToast(
+                                locale === 'en'
+                                  ? `Marked weakness signals for "${primaryTitle}" as resolved`
+                                  : `已将「${entry.titleZh}」的薄弱信号标为已攻克`,
+                              );
+                            }}
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            {t('errors.markResolved')}
+                          </Button>
+                        </div>
+                      </article>
                     </div>
-
-                    {/* Attribution Summaries + Quantitative Badges */}
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {entry.aiAskCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle/70 px-2 py-0.5 text-[11px] tabular-nums">
-                          <MessageSquare className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          {locale === 'en'
-                            ? `Asked AI ${entry.aiAskCount}×`
-                            : `追问 ${entry.aiAskCount} 次`}
-                        </span>
-                      )}
-                      {entry.unresolvedWrongCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-sem-core/30 bg-sem-core-soft/45 px-2 py-0.5 text-[11px] text-sem-core tabular-nums">
-                          <AlertOctagon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          {locale === 'en'
-                            ? `Unresolved mistakes: ${entry.unresolvedWrongCount}`
-                            : `未攻克错题 ${entry.unresolvedWrongCount} 次`}
-                        </span>
-                      )}
-                      {entry.maxPriorityBoost > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-sem-warn/35 bg-sem-warn-soft/50 px-2 py-0.5 text-[11px] text-sem-warn tabular-nums">
-                          <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          {locale === 'en'
-                            ? `FSRS Priority Boost +${entry.maxPriorityBoost}`
-                            : `FSRS 优先强化 +${entry.maxPriorityBoost}`}
-                        </span>
-                      )}
-                    </div>
-
-                    {summaries.length > 0 && (
-                      <ul className="space-y-0.5 text-xs leading-relaxed text-muted-foreground">
-                        {summaries.map((summary, i) => (
-                          <li key={i} className="flex items-baseline gap-1.5">
-                            <span
-                              aria-hidden="true"
-                              className="inline-block h-1 w-1 shrink-0 rounded-full bg-border-strong translate-y-[-2px]"
-                            />
-                            <span className="min-w-0 break-words">{summary}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-
-                    {/* Quiet Action Row */}
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-border/60 pt-2.5">
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => openConceptDrawer(entry.conceptId)}
-                      >
-                        <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        {locale === 'en' ? 'View Concept Card' : '查看知识卡'}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() =>
-                          openAiTutor({
-                            conceptId: entry.conceptId,
-                            promptModeId: 'socratic_guide',
-                            sourceLabel:
-                              locale === 'en'
-                                ? `Targeted Coaching · ${primaryTitle}`
-                                : `靶向攻克 · ${entry.titleZh}`,
-                            promptPreset:
-                              locale === 'en'
-                                ? `Run a targeted diagnosis and Socratic coaching session for my weak concept "${entry.titleEn} (${entry.titleZh})": first identify the most common confusion or pitfall, then give me 1 check question to confirm real mastery.`
-                                : `请针对我的薄弱知识点「${entry.titleZh}（${entry.titleEn}）」进行靶向诊断与苏格拉底式引导：先帮我定位最容易混淆的误区，再出 1 道检验题确认我真正掌握。`,
-                          })
-                        }
-                      >
-                        <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        {locale === 'en' ? 'AI Targeted Coaching' : 'AI 靶向攻克'}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        data-testid={`weak-resolve-btn-${entry.conceptId}`}
-                        onClick={() => {
-                          void resolveConceptWeakness(entry.conceptId);
-                          showToast(
-                            locale === 'en'
-                              ? `Marked weakness signals for "${primaryTitle}" as resolved`
-                              : `已将「${entry.titleZh}」的薄弱信号标为已攻克`,
-                          );
-                        }}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        {t('errors.markResolved')}
-                      </Button>
-                    </div>
-                  </article>
-                );
-              })}
+                  );
+                });
+              })()}
             </div>
           )}
         </div>

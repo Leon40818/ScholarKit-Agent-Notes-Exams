@@ -2,14 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Calendar,
   CheckCircle2,
   Clock,
+  Download,
   Eye,
   EyeOff,
   FileCheck2,
   Filter,
   Layers,
+  Plus,
+  StickyNote,
   Target,
+  Trash2,
 } from 'lucide-react';
 import type { CompiledBilingualBlock, CompiledModule, LanguageMode, MasteryStatus } from '@schema/index';
 import { useConceptFilter, useStudy } from '@/engine/study-context';
@@ -30,6 +35,20 @@ import { WorkedExample } from './WorkedExample';
 import { ComparisonMatrix } from './ComparisonMatrix';
 import { Callout, DiagramBlock } from './CalloutAndDiagram';
 import { RichHtml } from './RichHtml';
+import {
+  TEXT_HIGHLIGHTS_CHANGE_EVENT,
+  applyTextHighlightsToContainer,
+  loadCourseTextHighlights,
+  removeTextHighlight,
+} from '@/lib/text-highlights';
+import {
+  PERSONAL_CARDS_CHANGE_EVENT,
+  deletePersonalCard,
+  exportPersonalCardsToMarkdown,
+  loadCoursePersonalCards,
+  upsertPersonalCard,
+  type PersonalSupplementCard,
+} from '@/lib/exam-sprint';
 import { cn } from '@/lib/utils';
 
 const EN_MASTERY_COMPACT_LABELS: Record<MasteryStatus, string> = {
@@ -139,8 +158,6 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     triggerRevealAllCloze,
     triggerHideAllCloze,
     setClozeEnabled,
-    cramPriorityFilter,
-    setCramPriorityFilter,
     getConceptStatus,
     setConceptMastery,
     toggleConceptInDefaultCollection,
@@ -150,11 +167,14 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     saveModuleReadingPosition,
     inspectedMedia,
     inspectorDock,
+    ephemeralRevealBlockId,
     openAiTutor,
     showToast,
     navigate,
   } = useStudy();
   const {
+    cramPriorityFilter,
+    setCramPriorityFilter,
     isConceptFilterActive,
     matchesConceptFilter,
     resetConceptFilter,
@@ -320,6 +340,9 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     const isCram = readingMode === 'cram';
 
     const kept = module.blocks.filter((b) => {
+      if (ephemeralRevealBlockId && b.id === ephemeralRevealBlockId) {
+        return true;
+      }
       if (b.type === 'concept') {
         return matchesConceptFilter(b.id);
       }
@@ -348,20 +371,138 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       return true;
     });
 
-    // Drop trailing or empty section headings that have no content blocks beneath them
+    // BUG-08 FIX: Keep any heading (e.g. `<h2>`) that has at least one non-heading content block
+    // before the next sibling/higher heading (so `<h2>` immediately followed by `<h3>` is NEVER dropped!)
     const pruned = kept.filter((b, idx) => {
       if (b.type !== 'heading') return true;
-      const next = kept[idx + 1];
-      return Boolean(next && next.type !== 'heading');
+      for (let j = idx + 1; j < kept.length; j++) {
+        const probe = kept[j];
+        if (probe.type === 'heading') {
+          if (probe.level <= b.level) return false;
+          continue;
+        }
+        return true;
+      }
+      return false;
     });
 
     return { visibleBlocks: pruned };
-  }, [module.blocks, readingMode, isConceptFilterActive, matchesConceptFilter]);
+  }, [module.blocks, readingMode, isConceptFilterActive, matchesConceptFilter, ephemeralRevealBlockId]);
 
   const visibleConceptIds = useMemo(
     () => visibleBlocks.filter((b) => b.type === 'concept').map((b) => b.id),
     [visibleBlocks],
   );
+
+  const contentStreamRef = useRef<HTMLDivElement>(null);
+  const [timelineView, setTimelineView] = useState(false);
+  const [personalCards, setPersonalCards] = useState<PersonalSupplementCard[]>(() =>
+    loadCoursePersonalCards(activeCourse.meta.id, module.meta.id),
+  );
+  const [addingPersonalCard, setAddingPersonalCard] = useState(false);
+  const [newCardTitle, setNewCardTitle] = useState('');
+  const [newCardBody, setNewCardBody] = useState('');
+  const [newCardSourceRef, setNewCardSourceRef] = useState('');
+
+  useEffect(() => {
+    const syncCards = () =>
+      setPersonalCards(loadCoursePersonalCards(activeCourse.meta.id, module.meta.id));
+    syncCards();
+    window.addEventListener(PERSONAL_CARDS_CHANGE_EVENT, syncCards);
+    return () => window.removeEventListener(PERSONAL_CARDS_CHANGE_EVENT, syncCards);
+  }, [activeCourse.meta.id, module.meta.id]);
+
+  const supportsTimeline = useMemo(() => {
+    if (activeCourse.meta.kbType === 'project_log' || activeCourse.meta.kbType === 'adr') {
+      return true;
+    }
+    return module.blocks.some(
+      (b) =>
+        (b.type === 'concept' && Boolean(b.date)) ||
+        (b.type === 'callout' &&
+          (b.variant === 'adr' || b.variant === 'postmortem' || Boolean(b.date))),
+    );
+  }, [activeCourse.meta.kbType, module.blocks]);
+
+  const timelineEntries = useMemo(() => {
+    if (!timelineView) return [];
+    const items: Array<{ id: string; date: string; kind: string; title: string; summary: string }> = [];
+    for (const b of visibleBlocks) {
+      if (b.type === 'concept') {
+        items.push({
+          id: `concept-${b.id}`,
+          date: b.date || '—',
+          kind: 'Concept',
+          title: locale === 'en' ? b.titleEn : b.titleZh,
+          summary: (locale === 'en' ? b.plainTextEn : b.plainTextZh).slice(0, 180),
+        });
+      } else if (
+        b.type === 'callout' &&
+        (b.variant === 'adr' || b.variant === 'postmortem' || b.date)
+      ) {
+        items.push({
+          id: `block-${b.id}`,
+          date: b.date || '—',
+          kind: b.variant.toUpperCase(),
+          title: b.title,
+          summary: (b.bodyZhHtml || b.bodyHtml).replace(/<[^>]+>/g, ' ').trim().slice(0, 180),
+        });
+      }
+    }
+    return items.sort((a, b) => b.date.localeCompare(a.date));
+  }, [timelineView, visibleBlocks, locale]);
+
+  // Restore persisted offline text highlights inside this module and allow Alt+Click or double-click to clear
+  useEffect(() => {
+    const container = contentStreamRef.current;
+    if (!container) return;
+
+    const repaint = () => {
+      const records = loadCourseTextHighlights(activeCourse.meta.id, module.meta.id);
+      applyTextHighlightsToContainer(container, records, locale === 'en');
+    };
+
+    const rafId = window.requestAnimationFrame(repaint);
+
+    const onChange = () => repaint();
+    const onClick = (e: MouseEvent) => {
+      if (!e.altKey) return;
+      const mark = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        'mark[data-sk-highlight-id]',
+      );
+      if (!mark) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const id = mark.getAttribute('data-sk-highlight-id');
+      if (id) {
+        removeTextHighlight(id);
+        showToast(locale === 'en' ? 'Removed highlight' : '已移除文本高亮');
+      }
+    };
+    const onDblClick = (e: MouseEvent) => {
+      const mark = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        'mark[data-sk-highlight-id]',
+      );
+      if (!mark) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const id = mark.getAttribute('data-sk-highlight-id');
+      if (id) {
+        removeTextHighlight(id);
+        showToast(locale === 'en' ? 'Removed highlight' : '已移除文本高亮');
+      }
+    };
+
+    window.addEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onChange);
+    container.addEventListener('click', onClick);
+    container.addEventListener('dblclick', onDblClick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onChange);
+      container.removeEventListener('click', onClick);
+      container.removeEventListener('dblclick', onDblClick);
+    };
+  }, [activeCourse.meta.id, module.meta.id, visibleBlocks.length, languageMode, locale, showToast]);
 
   // Clear stale activeConceptId when switching modules or when filtered out
   useEffect(() => {
@@ -570,6 +711,30 @@ export function ModuleView({ module }: { module: CompiledModule }) {
               </>
             )}
           </span>
+          {supportsTimeline && (
+            <button
+              type="button"
+              data-testid="module-timeline-toggle"
+              onClick={() => setTimelineView((v) => !v)}
+              className={cn(
+                'no-print inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                timelineView
+                  ? 'border-primary bg-primary-soft/50 text-primary'
+                  : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Calendar className="h-3 w-3" strokeWidth={1.75} />
+              <span>
+                {timelineView
+                  ? locale === 'en'
+                    ? 'Standard View'
+                    : '返回讲义流'
+                  : locale === 'en'
+                    ? 'Timeline View'
+                    : '时间轴视图'}
+              </span>
+            </button>
+          )}
         </div>
 
         {languageMode === 'zh' ? (
@@ -735,9 +900,31 @@ export function ModuleView({ module }: { module: CompiledModule }) {
             {locale === 'en' ? 'Show All Content' : '恢复显示全部内容'}
           </Button>
         </div>
+      ) : timelineView ? (
+        <div data-testid="module-timeline-view" className="mt-6 space-y-3 border-l-2 border-border pl-4">
+          {timelineEntries.map((item) => (
+            <div
+              key={item.id}
+              className="relative rounded-xl border border-border bg-surface p-3.5 space-y-1"
+            >
+              <span
+                aria-hidden="true"
+                className="absolute -left-[22px] top-4 h-2.5 w-2.5 rounded-full border-2 border-primary bg-background"
+              />
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="font-mono font-semibold text-primary">{item.date}</span>
+                <Badge variant="neutral" className="text-[10px]">
+                  {item.kind}
+                </Badge>
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">{item.summary}</p>
+            </div>
+          ))}
+        </div>
       ) : (
         /* Content Stream */
-        <div className="mt-6 space-y-5">
+        <div ref={contentStreamRef} className="mt-6 space-y-5">
           {visibleBlocks.map((block) => {
             switch (block.type) {
               case 'heading':
@@ -763,7 +950,15 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
               case 'prose':
                 return (
-                  <div key={block.id}>
+                  <div
+                    key={block.id}
+                    id={`block-${block.id}`}
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-xl border border-dashed border-primary/55 bg-primary-soft/20 p-3 transition-all',
+                    )}
+                  >
                     <RichHtml
                       html={block.html}
                       masked={clozeEnabled}
@@ -775,42 +970,221 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
               case 'concept':
                 return (
-                  <KnowledgeCard
+                  <div
                     key={block.id}
-                    concept={block}
-                    compact={readingMode === 'cram'}
-                    revealAllSignal={clozeRevealSignal}
-                    hideAllSignal={clozeHideSignal}
-                  />
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-2xl ring-1 ring-dashed ring-primary/55 transition-all',
+                    )}
+                  >
+                    <KnowledgeCard
+                      concept={block}
+                      compact={readingMode === 'cram'}
+                      revealAllSignal={clozeRevealSignal}
+                      hideAllSignal={clozeHideSignal}
+                    />
+                  </div>
                 );
 
               case 'example':
-                return <WorkedExample key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <WorkedExample block={block} />
+                  </div>
+                );
 
               case 'compare':
-                return <ComparisonMatrix key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <ComparisonMatrix block={block} />
+                  </div>
+                );
 
               case 'callout':
-                return <Callout key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <Callout block={block} />
+                  </div>
+                );
 
               case 'diagram':
-                return <DiagramBlock key={block.id} block={block} />;
+                return (
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <DiagramBlock block={block} />
+                  </div>
+                );
 
               case 'bilingual':
                 return (
-                  <BilingualBridgeBlock
-                    key={block.id}
-                    block={block}
-                    globalLang={languageMode}
-                    masked={clozeEnabled}
-                    revealSignal={clozeRevealSignal}
-                    hideSignal={clozeHideSignal}
-                  />
+                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                    <BilingualBridgeBlock
+                      block={block}
+                      globalLang={languageMode}
+                      masked={clozeEnabled}
+                      revealSignal={clozeRevealSignal}
+                      hideSignal={clozeHideSignal}
+                    />
+                  </div>
                 );
             }
           })}
         </div>
       )}
+
+      {/* Lightweight Personal Supplement Cards (localStorage + 1-click `.md` export) */}
+      <section
+        data-testid="module-personal-cards-section"
+        className="no-print mt-8 rounded-xl border border-border/85 bg-surface-subtle/35 p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <StickyNote className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+            <span>
+              {locale === 'en'
+                ? `Personal Supplement Cards (${personalCards.length})`
+                : `本章个人补充知识卡（${personalCards.length}）`}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {personalCards.length > 0 && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="export-personal-cards-md-btn"
+                onClick={() => {
+                  const md = exportPersonalCardsToMarkdown(
+                    personalCards,
+                    pickText(activeCourse.meta.title),
+                  );
+                  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${activeCourse.meta.id}-${module.meta.id}-personal-cards.md`;
+                  a.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  showToast(
+                    locale === 'en'
+                      ? 'Exported personal cards as Markdown'
+                      : '已导出标准 ScholarKit Markdown (.md)',
+                  );
+                }}
+              >
+                <Download className="h-3 w-3" strokeWidth={1.75} />
+                {locale === 'en' ? 'Export .md' : '导出 .md'}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="add-personal-card-toggle"
+              onClick={() => setAddingPersonalCard((v) => !v)}
+            >
+              <Plus className="h-3 w-3" strokeWidth={1.75} />
+              {locale === 'en' ? 'Add Card' : '补充一张卡'}
+            </Button>
+          </div>
+        </div>
+
+        {addingPersonalCard && (
+          <form
+            data-testid="add-personal-card-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!newCardTitle.trim() || !newCardBody.trim()) return;
+              upsertPersonalCard({
+                courseId: activeCourse.meta.id,
+                moduleId: module.meta.id,
+                title: newCardTitle,
+                bodyMarkdown: newCardBody,
+                sourceRef: newCardSourceRef,
+              });
+              setNewCardTitle('');
+              setNewCardBody('');
+              setNewCardSourceRef('');
+              setAddingPersonalCard(false);
+              showToast(locale === 'en' ? 'Saved personal supplement card' : '已保存个人补充知识卡');
+            }}
+            className="rounded-lg border border-border bg-surface p-3 space-y-2"
+          >
+            <input
+              type="text"
+              required
+              value={newCardTitle}
+              onChange={(e) => setNewCardTitle(e.target.value)}
+              placeholder={locale === 'en' ? 'Card title...' : '补充知识点 / 工程心得标题…'}
+              className="h-8 w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+            />
+            <textarea
+              rows={3}
+              required
+              value={newCardBody}
+              onChange={(e) => setNewCardBody(e.target.value)}
+              placeholder={
+                locale === 'en'
+                  ? 'Write Markdown notes, formulas, or takeaways...'
+                  : '输入 Markdown 笔记、推导补充或避坑总结…'
+              }
+              className="w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+            />
+            <input
+              type="text"
+              value={newCardSourceRef}
+              onChange={(e) => setNewCardSourceRef(e.target.value)}
+              placeholder={
+                locale === 'en'
+                  ? 'Optional sourceRef (e.g. Slides p.12 or src/db.ts:42)'
+                  : '可选出处锚点（如 Slides p.12 或 src/db.ts:42）'
+              }
+              className="h-7 w-full rounded-md border border-border bg-surface-subtle/50 px-2.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+            />
+            <div className="flex justify-end gap-1.5">
+              <Button type="button" size="xs" variant="ghost" onClick={() => setAddingPersonalCard(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" size="xs" variant="outline" data-testid="save-personal-card-btn">
+                {locale === 'en' ? 'Save Card' : '保存补充卡'}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {personalCards.length > 0 && (
+          <div className="space-y-2">
+            {personalCards.map((card) => (
+              <div
+                key={card.id}
+                className="rounded-lg border border-border bg-surface p-3 space-y-1"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-semibold text-foreground">{card.title}</h4>
+                    {card.sourceRef && (
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {card.sourceRef}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => deletePersonalCard(card.id)}
+                    aria-label={locale === 'en' ? 'Delete personal card' : '删除补充卡'}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/50 hover:text-sem-core cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap">
+                  {card.bodyMarkdown}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Bottom Study Loop Action Bar — Single Primary CTA */}
       <footer className="no-print mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
