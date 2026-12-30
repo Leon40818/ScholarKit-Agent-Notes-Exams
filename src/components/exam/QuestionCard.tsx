@@ -809,9 +809,14 @@ export function QuestionCard({
                         >
                           <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="font-medium text-foreground">{blank.label}</span>
-                            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums">
                               {formatMarks(blank.marks, locale)}
-                              {revealFeedback && (ok ? ' · ✓' : ' · ✕')}
+                              {revealFeedback &&
+                                (ok ? (
+                                  <Check className="h-3 w-3 text-sem-ok" strokeWidth={2} />
+                                ) : (
+                                  <XCircle className="h-3 w-3 text-sem-core" strokeWidth={2} />
+                                ))}
                             </span>
                           </div>
                           <input

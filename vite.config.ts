@@ -9,40 +9,54 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Lightweight Vite dev-mode HMR plugin watching `courses/` Markdown & YAML files:
- * triggers incremental `packages/compiler/cli.ts` recompile and hot-reloads the studio UI.
+ * triggers incremental `packages/compiler/index.ts build` recompile and hot-reloads the studio UI.
  */
 function scholarkitCourseHmrPlugin(): Plugin {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
+  let pendingRebuild = false;
   return {
     name: 'scholarkit-course-hmr',
     apply: 'serve',
     configureServer(server) {
       const coursesRoot = path.resolve(__dirname, 'courses');
       server.watcher.add(coursesRoot);
+      const runCompile = () => {
+        if (running) {
+          pendingRebuild = true;
+          return;
+        }
+        running = true;
+        pendingRebuild = false;
+        const compilerEntry = path.resolve(__dirname, 'packages/compiler/index.ts');
+        execFile(
+          process.execPath,
+          ['--import', 'tsx', compilerEntry, 'build'],
+          { cwd: __dirname },
+          (err, _stdout, stderr) => {
+            running = false;
+            if (err) {
+              server.config.logger.error(
+                `[scholarkit:hmr] Course recompile failed: ${stderr || err.message}`,
+              );
+            } else {
+              server.ws.send({ type: 'full-reload' });
+            }
+            if (pendingRebuild) {
+              runCompile();
+            }
+          },
+        );
+      };
       const triggerRebuild = (filePath: string) => {
-        if (!filePath.startsWith(coursesRoot)) return;
+        if (!path.resolve(filePath).startsWith(coursesRoot)) return;
         if (!/\.(md|yaml|yml)$/i.test(filePath)) return;
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => {
-          if (running) return;
-          running = true;
-          const cliScript = path.resolve(__dirname, 'packages/compiler/cli.ts');
-          execFile(
-            process.execPath,
-            ['--import', 'tsx', cliScript, '--courses', coursesRoot],
-            { cwd: __dirname },
-            (err) => {
-              running = false;
-              if (!err) {
-                server.ws.send({ type: 'full-reload' });
-              }
-            },
-          );
-        }, 220);
+        timer = setTimeout(runCompile, 220);
       };
       server.watcher.on('change', triggerRebuild);
       server.watcher.on('add', triggerRebuild);
+      server.watcher.on('unlink', triggerRebuild);
     },
   };
 }

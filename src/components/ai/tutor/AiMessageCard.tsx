@@ -17,6 +17,7 @@ import {
   GitBranch,
   Info,
   KeyRound,
+  Layers,
   Minimize2,
   Quote,
   RefreshCw,
@@ -1074,6 +1075,25 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                               <span>{isEn ? 'Annotate' : '批注回笔记'}</span>
                             </>
                           )}
+                        </button>
+                      )}
+
+                      {turn.content && (
+                        <button
+                          type="button"
+                          data-testid="ai-save-as-flashcard-btn"
+                          onClick={() =>
+                            void actionsRef.current.handleSaveTurnAsFlashcard(turn, idx)
+                          }
+                          title={
+                            isEn
+                              ? 'Convert this AI reply / variant quiz into a personal FSRS flashcard'
+                              : '一键将本条 AI 解答或变式自测题转存为个人 FSRS 闪卡'
+                          }
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
+                        >
+                          <Layers className="h-3 w-3" strokeWidth={1.75} />
+                          {isEn ? 'To Flashcard' : '转存闪卡'}
                         </button>
                       )}
 

@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   BookOpen,
+  Map as MapIcon,
   Maximize2,
   Minimize2,
   Minus,
@@ -12,6 +14,12 @@ import {
 } from 'lucide-react';
 import type { MasteryStatus } from '@schema/index';
 import { useStudy } from '@/engine/study-context';
+import { loadAiConfig } from '@/engine/ai-config';
+import {
+  dequantizeVectorInt8,
+  loadCachedVectorsForCourse,
+  resolveEffectiveEmbeddingConfig,
+} from '@/engine/vector-store';
 import {
   CLUSTER_PALETTE,
   buildSemanticConceptNetwork,
@@ -22,6 +30,23 @@ import { masteryToScore } from '@/lib/mastery';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+
+function estimateLabelScreenMetrics(
+  label: string,
+  fontSizeWorld: number,
+  scale: number,
+): { halfW: number; h: number } {
+  const effectiveFontPx = Math.max(8, fontSizeWorld * scale);
+  let unitWidth = 0;
+  for (let i = 0; i < label.length; i++) {
+    const code = label.charCodeAt(i);
+    // CJK / full-width glyphs are roughly 1.08em wide (incl. 3px stroke); ASCII is ~0.68em
+    unitWidth += code > 0x2e80 ? 1.12 : 0.72;
+  }
+  const pxW = Math.max(effectiveFontPx * 2.2, unitWidth * effectiveFontPx) + 12;
+  const pxH = effectiveFontPx * 1.45 + 6;
+  return { halfW: pxW / 2, h: pxH };
+}
 
 type BubbleSizeMetric = 'hub' | 'heat' | 'gap' | 'downstream';
 type BubbleColorMetric = 'cluster' | 'module' | 'mastery';
@@ -61,18 +86,79 @@ export function SemanticBubbleGraph({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [lockedId, setLockedId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [viewportSize, setViewportSize] = useState({ w: 960, h: 580 });
+  const [cachedConceptVectors, setCachedConceptVectors] = useState<
+    ReadonlyMap<string, Float32Array> | undefined
+  >(undefined);
 
   // Per-node manual drag overrides
   const [nodeOverrides, setNodeOverrides] = useState<Record<string, { x: number; y: number }>>({});
   const [transform, setTransform] = useState({ tx: 0, ty: 0, scale: 1 });
   const containerRef = useRef<HTMLDivElement>(null);
+  const minimapRef = useRef<SVGSVGElement>(null);
+  const minimapDraggingRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
   const dragRef = useRef<
     | { mode: 'pan'; startX: number; startY: number; origTx: number; origTy: number; moved: boolean }
     | { mode: 'node'; nodeId: string; startX: number; startY: number; origX: number; origY: number; moved: boolean }
     | null
   >(null);
 
-  const network = useMemo(() => buildSemanticConceptNetwork(activeCourse), [activeCourse]);
+  // Silently upgrade lexical cosine edges to cached Tier-2 embedding vectors when available locally (0 network calls)
+  useEffect(() => {
+    let cancelled = false;
+    const embCfg = resolveEffectiveEmbeddingConfig(loadAiConfig());
+    if (!embCfg) {
+      setCachedConceptVectors(undefined);
+      return;
+    }
+    void loadCachedVectorsForCourse(activeCourse.meta.id, embCfg.fingerprint)
+      .then((records) => {
+        if (cancelled || records.length === 0) return;
+        const map = new Map<string, Float32Array>();
+        for (const rec of records) {
+          const parts = rec.chunkId.split(':');
+          if (parts[2] === 'concept' && parts[3]) {
+            map.set(parts[3], dequantizeVectorInt8(rec.qVec, rec.scale));
+          }
+        }
+        if (map.size >= 4) {
+          setCachedConceptVectors(map);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCourse.meta.id]);
+
+  const network = useMemo(
+    () =>
+      buildSemanticConceptNetwork(
+        activeCourse,
+        cachedConceptVectors
+          ? { semanticVectorByConceptId: cachedConceptVectors }
+          : undefined,
+      ),
+    [activeCourse, cachedConceptVectors],
+  );
+
+  // Track canvas size for accurate minimap viewport indicator
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        setViewportSize({ w: el.clientWidth, h: el.clientHeight });
+      }
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFullscreen]);
 
   // Reset overrides when switching courses
   useEffect(() => {
@@ -284,8 +370,93 @@ export function SemanticBubbleGraph({
   };
 
   const handlePointerUp = () => {
+    if (dragRef.current?.moved) {
+      suppressNextClickRef.current = true;
+      window.requestAnimationFrame(() => {
+        suppressNextClickRef.current = false;
+      });
+    }
     dragRef.current = null;
   };
+
+  const panFromMinimapEvent = (e: React.PointerEvent<SVGSVGElement>) => {
+    const svg = minimapRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ry = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    const targetWorldX = rx * network.worldWidth;
+    const targetWorldY = ry * network.worldHeight;
+    setTransform((prev) => ({
+      ...prev,
+      tx: viewportSize.w / 2 - targetWorldX * prev.scale,
+      ty: viewportSize.h / 2 - targetWorldY * prev.scale,
+    }));
+  };
+
+  // Priority-ordered greedy 2D screen-space AABB collision culling guarantees ZERO overlapping labels
+  // across any course density (including 147+ concept graphs) and progressively reveals more as user zooms in.
+  const visibleLabelIds = useMemo(() => {
+    const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    const allowed = new Set<string>();
+    const ranked = [...visibleNodes].sort((a, b) => {
+      const aFocus = a.id === activeFocusId ? 3 : focusedNeighborhood?.neighborIds.has(a.id) ? 2 : 0;
+      const bFocus = b.id === activeFocusId ? 3 : focusedNeighborhood?.neighborIds.has(b.id) ? 2 : 0;
+      if (aFocus !== bFocus) return bFocus - aFocus;
+      if (b.hubScore !== a.hubScore) return b.hubScore - a.hubScore;
+      return a.id.localeCompare(b.id);
+    });
+
+    for (const node of ranked) {
+      const isFocused = node.id === activeFocusId;
+      const isNeighbor = focusedNeighborhood?.neighborIds.has(node.id) ?? false;
+      const isDimmed = focusedNeighborhood !== null && !isNeighbor;
+      if (isDimmed) continue;
+
+      const r = getBubbleRadius(node);
+      const labelText = isEn ? node.titleEn : node.titleZh;
+      const shortLabel = labelText.length > 14 ? `${labelText.slice(0, 13)}…` : labelText;
+      const fontSizeWorld = isFocused ? 12 : 10.5;
+      const sx = transform.tx + node.x * transform.scale;
+      const sy = transform.ty + (node.y + r + 13) * transform.scale;
+      const { halfW, h } = estimateLabelScreenMetrics(shortLabel, fontSizeWorld, transform.scale);
+      const box = {
+        left: sx - halfW,
+        right: sx + halfW,
+        top: sy - h * 0.85,
+        bottom: sy + h * 0.25,
+      };
+
+      if (!isFocused) {
+        let collides = false;
+        for (let i = 0; i < placed.length; i++) {
+          const p = placed[i];
+          if (box.left < p.right && box.right > p.left && box.top < p.bottom && box.bottom > p.top) {
+            collides = true;
+            break;
+          }
+        }
+        if (collides) continue;
+      }
+
+      placed.push(box);
+      allowed.add(node.id);
+    }
+    return allowed;
+  }, [
+    visibleNodes,
+    activeFocusId,
+    focusedNeighborhood,
+    transform.tx,
+    transform.ty,
+    transform.scale,
+    isEn,
+    sizeMetric,
+    heatByConcept,
+    maxHeat,
+    maxDownstream,
+    getConceptStatus,
+  ]);
 
   const lockedNode = lockedId ? visibleNodeMap.get(lockedId) ?? null : null;
   const lockedTopNeighbors = useMemo(() => {
@@ -388,6 +559,24 @@ export function SemanticBubbleGraph({
         </div>
 
         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+          {network.cycles.length > 0 && (
+            <span
+              data-testid="bubble-cycle-badge"
+              title={
+                isEn
+                  ? `Tarjan SCC detected ${network.cycles.length} directed cycle(s): ${network.cycles.map((c) => c.join(' -> ')).join('; ')}`
+                  : `Tarjan 强连通检测发现 ${network.cycles.length} 处有向环路：${network.cycles.map((c) => c.join(' -> ')).join('；')}`
+              }
+              className="inline-flex items-center gap-1 rounded-md border border-sem-warn/45 bg-sem-warn-soft/50 px-1.5 py-0.5 text-[10.5px] font-medium text-sem-warn"
+            >
+              <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
+              <span>
+                {isEn
+                  ? `${network.cycles.length} cycle${network.cycles.length > 1 ? 's' : ''}`
+                  : `${network.cycles.length} 处环路`}
+              </span>
+            </span>
+          )}
           <span>
             {isEn
               ? `${visibleNodes.length} bubbles · ${visibleEdges.length} links · ${network.clusters.length} clusters`
@@ -428,7 +617,11 @@ export function SemanticBubbleGraph({
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
         onClick={() => {
-          if (!dragRef.current?.moved) setLockedId(null);
+          if (suppressNextClickRef.current) {
+            suppressNextClickRef.current = false;
+            return;
+          }
+          setLockedId(null);
         }}
         className={cn(
           'relative w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle/40 select-none touch-none',
@@ -519,8 +712,7 @@ export function SemanticBubbleGraph({
               const isFocused = node.id === activeFocusId;
               const isNeighbor = focusedNeighborhood?.neighborIds.has(node.id) ?? false;
               const isDimmed = focusedNeighborhood !== null && !isNeighbor;
-              const showLabel =
-                isFocused || isNeighbor || r >= 18 || transform.scale >= 0.95 || visibleNodes.length <= 45;
+              const showLabel = visibleLabelIds.has(node.id);
               const labelText = isEn ? node.titleEn : node.titleZh;
               const shortLabel = labelText.length > 14 ? `${labelText.slice(0, 13)}…` : labelText;
 
@@ -535,6 +727,10 @@ export function SemanticBubbleGraph({
                   onPointerDown={(e) => handlePointerDownNode(e, node)}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (suppressNextClickRef.current) {
+                      suppressNextClickRef.current = false;
+                      return;
+                    }
                     setLockedId((prev) => (prev === node.id ? null : node.id));
                   }}
                   onDoubleClick={(e) => {
@@ -601,7 +797,88 @@ export function SemanticBubbleGraph({
           >
             <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
+          {!showMinimap && (
+            <button
+              type="button"
+              onClick={() => setShowMinimap(true)}
+              title={isEn ? 'Show minimap' : '展开缩略图'}
+              aria-label={isEn ? 'Show minimap' : '展开缩略图'}
+              className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-surface-subtle cursor-pointer"
+            >
+              <MapIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )}
         </div>
+
+        {/* Interactive Overview Minimap (Click / Drag to Pan) */}
+        {showMinimap && !lockedNode && visibleNodes.length > 0 && (
+          <div
+            data-testid="bubble-minimap"
+            data-bubble-hud="true"
+            className="hidden sm:block absolute bottom-3 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border/75 px-2 py-1 text-[10px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <MapIcon className="h-3 w-3" strokeWidth={1.75} />
+                {isEn ? 'Minimap' : '缩略图'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMinimap(false)}
+                aria-label={isEn ? 'Hide minimap' : '收起缩略图'}
+                className="hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3 w-3" strokeWidth={1.75} />
+              </button>
+            </div>
+            <svg
+              ref={minimapRef}
+              width={168}
+              height={104}
+              viewBox={`0 0 ${network.worldWidth} ${network.worldHeight}`}
+              className="block cursor-crosshair bg-surface-subtle/40"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                minimapDraggingRef.current = true;
+                (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                panFromMinimapEvent(e);
+              }}
+              onPointerMove={(e) => {
+                if (!minimapDraggingRef.current) return;
+                e.stopPropagation();
+                panFromMinimapEvent(e);
+              }}
+              onPointerUp={(e) => {
+                minimapDraggingRef.current = false;
+                if ((e.currentTarget as Element).hasPointerCapture(e.pointerId)) {
+                  (e.currentTarget as Element).releasePointerCapture(e.pointerId);
+                }
+              }}
+            >
+              {visibleNodes.map((n) => (
+                <circle
+                  key={`mm-${n.id}`}
+                  cx={n.x}
+                  cy={n.y}
+                  r={Math.max(9, n.baseRadius * 0.65)}
+                  fill={getBubbleColor(n)}
+                  fillOpacity={0.78}
+                />
+              ))}
+              <rect
+                x={Math.max(0, -transform.tx / transform.scale)}
+                y={Math.max(0, -transform.ty / transform.scale)}
+                width={Math.min(network.worldWidth, viewportSize.w / transform.scale)}
+                height={Math.min(network.worldHeight, viewportSize.h / transform.scale)}
+                fill="var(--primary)"
+                fillOpacity={0.12}
+                stroke="var(--primary)"
+                strokeWidth={Math.max(6, network.worldWidth * 0.006)}
+                rx={12}
+              />
+            </svg>
+          </div>
+        )}
 
         {/* Hover Evidence Tooltip */}
         {hoveredId && focusedNeighborhood && visibleNodeMap.has(hoveredId) && (

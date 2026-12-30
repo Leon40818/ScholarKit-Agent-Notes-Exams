@@ -519,15 +519,55 @@ export async function syncCourseVectorIndex(
     }
     await putCachedVectors(toStore);
     newlyEmbedded += toStore.length;
-    options?.onProgress?.(
-      existing.length - (missing.length - Math.min(missing.length, i + BATCH_SIZE)),
-      chunks.length,
-    );
+    const baseCached = chunks.length - missing.length;
+    options?.onProgress?.(baseCached + newlyEmbedded, chunks.length);
   }
 
   const totalCached = chunks.length - missing.length + newlyEmbedded;
   const coverageRatio = chunks.length > 0 ? totalCached / chunks.length : 0;
   return { cachedCount: totalCached, newlyEmbedded, coverageRatio };
+}
+
+const attemptedPrebuiltSkembKeys = new Set<string>();
+
+/**
+ * Tier-1 optional prebuilt `.skemb.json` hydration for hosted HTTP(S) Studio builds.
+ * STRICT PRIVACY INVARIANT: Never fetches anything on `file://` (portable offline builds).
+ */
+export async function tryHydratePrebuiltSkemb(
+  courseId: string,
+  expectedFingerprint: string,
+  options?: { signal?: AbortSignal },
+): Promise<number> {
+  if (!isHttpOrigin()) return 0;
+  const key = `${courseId}::${expectedFingerprint}`;
+  if (attemptedPrebuiltSkembKeys.has(key)) return 0;
+  attemptedPrebuiltSkembKeys.add(key);
+
+  try {
+    const res = await fetch(`./skemb/${encodeURIComponent(courseId)}.skemb.json`, {
+      method: 'GET',
+      cache: 'force-cache',
+      signal: options?.signal,
+    });
+    if (!res.ok) return 0;
+    const bundle = (await res.json()) as SkembBundleV1;
+    if (
+      !bundle ||
+      bundle.format !== 'skemb-v1' ||
+      bundle.courseId !== courseId ||
+      bundle.modelFingerprint !== expectedFingerprint
+    ) {
+      return 0;
+    }
+    const decoded = decodeSkembBundle(bundle);
+    if (decoded.length > 0) {
+      await putCachedVectors(decoded);
+    }
+    return decoded.length;
+  } catch {
+    return 0;
+  }
 }
 
 /**

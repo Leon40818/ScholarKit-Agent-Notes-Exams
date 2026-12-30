@@ -8,6 +8,8 @@ import Dexie, { type Table } from 'dexie';
  */
 export interface CachedAiImageRecord {
   id: string;
+  /** Deterministic lookup key derived from normalized prompt + aspect ratio for remount hydration. */
+  promptKey?: string;
   mimeType: string;
   blob: Blob;
   byteSize: number;
@@ -17,6 +19,16 @@ export interface CachedAiImageRecord {
   caption?: string;
   createdAt: number;
   lastAccessedAt: number;
+}
+
+export function computeImagePromptKey(prompt: string, aspectRatio = '16:9'): string {
+  const norm = `${aspectRatio.trim()}::${prompt.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < norm.length; i++) {
+    h ^= norm.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `pk-${(h >>> 0).toString(16).padStart(8, '0')}-${norm.length}`;
 }
 
 const MAX_MEDIA_CACHE_ITEMS = 50;
@@ -82,6 +94,7 @@ export async function compressImageBlobToWebp(rawBlob: Blob): Promise<{
 
 export async function putCachedImageBlob(input: {
   id?: string;
+  promptKey?: string;
   rawBlob: Blob;
   prompt: string;
   caption?: string;
@@ -90,6 +103,7 @@ export async function putCachedImageBlob(input: {
   const now = Date.now();
   const record: CachedAiImageRecord = {
     id: input.id ?? `img-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    ...(input.promptKey ? { promptKey: input.promptKey } : {}),
     mimeType: blob.type || 'image/webp',
     blob,
     byteSize: blob.size,
@@ -144,6 +158,35 @@ export async function getCachedImageRecord(id: string): Promise<CachedAiImageRec
     return found;
   } catch {
     return memoryMediaFallback.get(id) ?? null;
+  }
+}
+
+export async function getLatestCachedImageByPromptKey(
+  promptKey: string,
+): Promise<CachedAiImageRecord | null> {
+  if (!promptKey) return null;
+  const pickLatest = (items: CachedAiImageRecord[]): CachedAiImageRecord | null => {
+    let best: CachedAiImageRecord | null = null;
+    for (const item of items) {
+      if (item.promptKey !== promptKey) continue;
+      if (!best || item.createdAt > best.createdAt) best = item;
+    }
+    return best;
+  };
+  if (!hasIndexedDb()) {
+    const found = pickLatest(Array.from(memoryMediaFallback.values()));
+    if (found) found.lastAccessedAt = Date.now();
+    return found;
+  }
+  try {
+    const all = await mediaDb.images.toArray();
+    const found = pickLatest(all) ?? pickLatest(Array.from(memoryMediaFallback.values()));
+    if (found) {
+      void mediaDb.images.update(found.id, { lastAccessedAt: Date.now() }).catch(() => undefined);
+    }
+    return found;
+  } catch {
+    return pickLatest(Array.from(memoryMediaFallback.values()));
   }
 }
 

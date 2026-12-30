@@ -24,6 +24,10 @@ import {
   type GeneratedImageResult,
   type ImageGenDirective,
 } from '@/engine/ai-image';
+import {
+  computeImagePromptKey,
+  getLatestCachedImageByPromptKey,
+} from '@/engine/media-cache';
 import { buildPlantUmlImageUrl, encodePlantUmlSource } from '@/lib/plantuml-encode';
 import { useStudy } from '@/engine/study-context';
 import { useI18n } from '@/lib/i18n';
@@ -368,11 +372,51 @@ export function AiImageGenBlock({
   const [result, setResult] = useState<GeneratedImageResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const autoTriggeredRef = useRef(false);
+  const objectUrlRef = useRef<string | null>(null);
+
+  const assignResultSafe = useCallback((next: GeneratedImageResult | null) => {
+    const prevUrl = objectUrlRef.current;
+    if (prevUrl && prevUrl !== next?.displayUrl && prevUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    objectUrlRef.current = next?.displayUrl?.startsWith('blob:') ? next.displayUrl : null;
+    setResult(next);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (objectUrlRef.current && objectUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setPromptDraft(directive.prompt);
     setAspectRatio(directive.aspectRatio);
   }, [directive.prompt, directive.aspectRatio]);
+
+  // Hydrate previously cached WebP illustration from ScholarKitMediaCacheDB on remount/reload
+  useEffect(() => {
+    if (streaming) return;
+    let cancelled = false;
+    const key = computeImagePromptKey(directive.prompt, directive.aspectRatio);
+    void getLatestCachedImageByPromptKey(key).then((cached) => {
+      if (cancelled || !cached || !cached.blob) return;
+      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+      const url = URL.createObjectURL(cached.blob);
+      assignResultSafe({
+        blobId: cached.id,
+        displayUrl: url,
+        isTemporaryUrl: false,
+        mimeType: cached.mimeType,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [directive.prompt, directive.aspectRatio, streaming, assignResultSafe]);
 
   const handleGenerate = useCallback(async () => {
     setGenerating(true);
@@ -384,14 +428,14 @@ export function AiImageGenBlock({
         aspectRatio,
         caption: directive.caption,
       });
-      setResult(generated);
+      assignResultSafe(generated);
       setEditingPrompt(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setGenerating(false);
     }
-  }, [promptDraft, directive.prompt, directive.caption, aspectRatio]);
+  }, [promptDraft, directive.prompt, directive.caption, aspectRatio, assignResultSafe]);
 
   useEffect(() => {
     if (streaming || autoTriggeredRef.current || result) return;
