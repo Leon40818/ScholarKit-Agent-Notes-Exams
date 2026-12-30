@@ -1750,15 +1750,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             },
                       );
                     }}
-                    className="text-[11px] font-medium text-sem-core hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sem-core hover:underline cursor-pointer"
                   >
-                    {isWeakFilterActive
-                      ? locale === 'en'
-                        ? 'Showing weak items only (click to reset)'
-                        : '✓ 正只看薄弱项（点击恢复）'
-                      : locale === 'en'
-                        ? `Filter ${moduleMasterySummary.weak} weak items (L1–L3)`
-                        : `筛出 ${moduleMasterySummary.weak} 个薄弱项 (1–3分) →`}
+                    {isWeakFilterActive ? (
+                      <>
+                        <Check className="h-3 w-3 shrink-0" strokeWidth={2} />
+                        <span>
+                          {locale === 'en'
+                            ? 'Showing weak items only (click to reset)'
+                            : '正只看薄弱项（点击恢复）'}
+                        </span>
+                      </>
+                    ) : locale === 'en' ? (
+                      `Filter ${moduleMasterySummary.weak} weak items (L1–L3)`
+                    ) : (
+                      `筛出 ${moduleMasterySummary.weak} 个薄弱项 (1–3分) →`
+                    )}
                   </button>
                 )}
                 {moduleFlaggedIds.length > 0 && (

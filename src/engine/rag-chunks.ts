@@ -361,6 +361,86 @@ export function extractCoursePassageChunks(course: CompiledCourse): PassageChunk
   return chunks;
 }
 
+/**
+ * Extracts user-authored handwritten notes and AI concept annotations into `user_note`
+ * `PassageChunk` entries so Tier-2 semantic vector indexing & hybrid retrieval also recall
+ * personal notes and annotations.
+ */
+export function buildUserNotePassageChunks(
+  course: CompiledCourse,
+  conceptProgress: Readonly<
+    Record<
+      string,
+      {
+        conceptId: string;
+        userNote?: string;
+        annotations?: ReadonlyArray<{
+          id: string;
+          quote?: string;
+          question?: string;
+          answerExcerpt: string;
+        }>;
+      }
+    >
+  >,
+): PassageChunk[] {
+  const courseId = course.meta.id;
+  const out: PassageChunk[] = [];
+  for (const rec of Object.values(conceptProgress)) {
+    const conceptRec = course.concepts[rec.conceptId];
+    if (!conceptRec) continue;
+    const modId = conceptRec.concept.moduleId;
+    const titleZh = conceptRec.concept.titleZh || conceptRec.concept.titleEn;
+    const titleEn = conceptRec.concept.titleEn;
+
+    const noteText = (rec.userNote ?? '').trim();
+    if (noteText.length >= 6) {
+      const combined = `${titleZh} ${titleEn} 个人笔记\n${noteText}`;
+      out.push({
+        chunkId: `${courseId}:${modId}:user_note:note:${rec.conceptId}`,
+        courseId,
+        moduleId: modId,
+        moduleTitleZh: conceptRec.moduleTitle.zh,
+        moduleTitleEn: conceptRec.moduleTitle.en,
+        blockId: rec.conceptId,
+        blockType: 'user_note',
+        conceptId: rec.conceptId,
+        conceptIds: [rec.conceptId],
+        title: `${titleZh} · 个人笔记`,
+        titleEn: `${titleEn} · Personal Note`,
+        textEn: '',
+        textZh: noteText,
+        combinedText: combined,
+        contentHash: computeContentHash(combined),
+      });
+    }
+
+    for (const ann of rec.annotations ?? []) {
+      const body = [ann.quote, ann.question, ann.answerExcerpt].filter(Boolean).join('\n').trim();
+      if (body.length < 6) continue;
+      const combined = `${titleZh} ${titleEn} 个人批注\n${body}`;
+      out.push({
+        chunkId: `${courseId}:${modId}:user_note:ann:${rec.conceptId}:${ann.id}`,
+        courseId,
+        moduleId: modId,
+        moduleTitleZh: conceptRec.moduleTitle.zh,
+        moduleTitleEn: conceptRec.moduleTitle.en,
+        blockId: rec.conceptId,
+        blockType: 'user_note',
+        conceptId: rec.conceptId,
+        conceptIds: [rec.conceptId],
+        title: `${titleZh} · 批注`,
+        titleEn: `${titleEn} · Annotation`,
+        textEn: '',
+        textZh: body,
+        combinedText: combined,
+        contentHash: computeContentHash(combined),
+      });
+    }
+  }
+  return out;
+}
+
 interface IndexedChunkDoc {
   chunk: PassageChunk;
   tf: Map<string, number>;

@@ -28,7 +28,7 @@ import {
   suggestEmbeddingModelForProfile,
   syncCourseVectorIndex,
 } from '@/engine/vector-store';
-import { getCoursePassageIndex } from '@/engine/rag-chunks';
+import { buildUserNotePassageChunks, getCoursePassageIndex } from '@/engine/rag-chunks';
 import { clearMediaCache, getMediaCacheStats } from '@/engine/media-cache';
 import { suggestImageConfigForProfile } from '@/engine/ai-image';
 import { useStudy } from '@/engine/study-context';
@@ -46,7 +46,7 @@ export function AiMediaEmbeddingSettingsTab({
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
-  const { activeCourse } = useStudy();
+  const { activeCourse, conceptProgress } = useStudy();
   const activeChatProfile = getActiveAiProfile(draft);
   const suggestedEmb = suggestEmbeddingModelForProfile(activeChatProfile);
   const suggestedImg = suggestImageConfigForProfile(activeChatProfile);
@@ -87,6 +87,7 @@ export function AiMediaEmbeddingSettingsTab({
   } | null>(null);
   const [testingEmb, setTestingEmb] = useState(false);
   const [indexingVec, setIndexingVec] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
   const [embFeedback, setEmbFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const refreshStats = () => {
@@ -172,19 +173,26 @@ export function AiMediaEmbeddingSettingsTab({
       return;
     }
     setIndexingVec(true);
+    setSyncProgress(null);
     setEmbFeedback(null);
     try {
-      const chunks = getCoursePassageIndex(activeCourse).chunks;
+      const courseChunks = getCoursePassageIndex(activeCourse).chunks;
+      const noteChunks = buildUserNotePassageChunks(activeCourse, conceptProgress);
+      const chunks = [...courseChunks, ...noteChunks];
+      setSyncProgress({ done: 0, total: chunks.length });
       const res = await syncCourseVectorIndex(activeCourse.meta.id, chunks, resolved, {
         useCorsProxy: draft.useCorsProxy,
         corsProxyUrl: draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+        onProgress: (done, total) => {
+          setSyncProgress({ done: Math.max(0, done), total });
+        },
       });
       refreshStats();
       setEmbFeedback({
         ok: true,
         msg: isEn
-          ? `Indexed ${res.cachedCount}/${chunks.length} chunks (${Math.round(res.coverageRatio * 100)}% coverage · +${res.newlyEmbedded} new)`
-          : `已同步 ${res.cachedCount}/${chunks.length} 个语义块（覆盖率 ${Math.round(res.coverageRatio * 100)}% · 新增 ${res.newlyEmbedded} 块）`,
+          ? `Indexed ${res.cachedCount}/${chunks.length} chunks (${noteChunks.length} personal notes · ${Math.round(res.coverageRatio * 100)}% coverage · +${res.newlyEmbedded} new)`
+          : `已同步 ${res.cachedCount}/${chunks.length} 个语义块（含 ${noteChunks.length} 条手写笔记/批注 · 覆盖率 ${Math.round(res.coverageRatio * 100)}% · 新增 ${res.newlyEmbedded} 块）`,
       });
     } catch (err) {
       setEmbFeedback({
@@ -193,6 +201,7 @@ export function AiMediaEmbeddingSettingsTab({
       });
     } finally {
       setIndexingVec(false);
+      setSyncProgress(null);
     }
   };
 
@@ -400,7 +409,17 @@ export function AiMediaEmbeddingSettingsTab({
                   ) : (
                     <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
                   )}
-                  {isEn ? 'Sync Course Vectors' : '同步本课向量索引'}
+                  {indexingVec
+                    ? syncProgress
+                      ? isEn
+                        ? `Syncing ${syncProgress.done}/${syncProgress.total}...`
+                        : `同步中 ${syncProgress.done}/${syncProgress.total}…`
+                      : isEn
+                        ? 'Syncing...'
+                        : '同步中…'
+                    : isEn
+                      ? 'Sync Course Vectors'
+                      : '同步本课向量索引'}
                 </Button>
                 <Button
                   type="button"

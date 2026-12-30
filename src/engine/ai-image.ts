@@ -10,7 +10,7 @@ import {
   type AiImageGenConfig,
   type AiImageProtocol,
 } from './ai-config';
-import { putCachedImageBlob } from './media-cache';
+import { computeImagePromptKey, putCachedImageBlob } from './media-cache';
 
 export interface ImageGenDirective {
   prompt: string;
@@ -46,7 +46,7 @@ export function normalizeAspectRatio(raw: unknown, fallback: AiImageAspectRatio 
   return fallback;
 }
 
-const IMAGE_GEN_DIRECTIVE_RE = /<!--\s*sk-image-gen:(\{[\s\S]*?\})\s*-->/gi;
+const IMAGE_GEN_DIRECTIVE_RE = /<!--\s*sk-image-gen:\s*(\{[\s\S]*?\})\s*-->/gi;
 
 /**
  * Parses controlled `<!--sk-image-gen:{"prompt":...,"aspectRatio":...,"caption":...}-->`
@@ -341,6 +341,7 @@ export async function generateAiImage(
   if (rawB64) {
     const blob = base64ToBlob(rawB64, mimeType);
     const cached = await putCachedImageBlob({
+      promptKey: computeImagePromptKey(directive.prompt, directive.aspectRatio),
       rawBlob: blob,
       prompt: directive.prompt,
       caption: directive.caption,
@@ -365,6 +366,7 @@ export async function generateAiImage(
       if (imgRes.ok) {
         const imgBlob = await imgRes.blob();
         const cached = await putCachedImageBlob({
+          promptKey: computeImagePromptKey(directive.prompt, directive.aspectRatio),
           rawBlob: imgBlob,
           prompt: directive.prompt,
           caption: directive.caption,

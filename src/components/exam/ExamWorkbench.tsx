@@ -57,7 +57,17 @@ export function ExamWorkbench({
   } = useStudy();
   const questions = customQuestions ?? exam.questions;
   const displayTitle = customTitle ?? exam.title;
-  const persistable = !customQuestions;
+  const draftExamId = useMemo(() => {
+    if (!customQuestions) return exam.id;
+    const key = customQuestions.map((q) => q.id).sort().join(',');
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return `custom:${exam.id}:${(h >>> 0).toString(16)}`;
+  }, [customQuestions, exam.id]);
+  const persistable = questions.length > 0;
   const { bindings: shortcutBindings } = useShortcutBindings();
   const { locale, t } = useI18n();
 
@@ -74,7 +84,7 @@ export function ExamWorkbench({
 
   // Synchronously hydrate saved mid-exam draft on first render (zero flash)
   const initialDraft = useMemo(
-    () => (persistable ? getExamDraft(exam.id) : null),
+    () => (persistable ? getExamDraft(draftExamId) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -205,9 +215,9 @@ export function ExamWorkbench({
     if (s.finished || skipPersistOnUnmountRef.current) return;
     if (!hasMeaningfulProgress(s)) return;
     const draft: ExamDraftRecord = {
-      id: `${exam.courseId}:${exam.id}`,
+      id: `${exam.courseId}:${draftExamId}`,
       courseId: exam.courseId,
-      examId: exam.id,
+      examId: draftExamId,
       mode: s.mode,
       currentIndex: s.currentIndex,
       elapsedSec: s.elapsedSec,
@@ -222,7 +232,7 @@ export function ExamWorkbench({
   }, [
     persistable,
     exam.courseId,
-    exam.id,
+    draftExamId,
     hasMeaningfulProgress,
     mergeResponsesWithTimeSpent,
     saveExamDraftState,
@@ -264,7 +274,7 @@ export function ExamWorkbench({
     submittingRef.current = false;
     finishedAtRef.current = undefined;
     questionTimeSpentRef.current = {};
-    await clearExamDraftState(exam.id);
+    await clearExamDraftState(draftExamId);
     setResponses({});
     setCurrentIndex(0);
     setElapsedSec(0);
@@ -281,7 +291,7 @@ export function ExamWorkbench({
         ? 'Exam progress cleared. Starting over.'
         : '已清空本卷进度，重新开始作答',
     );
-  }, [clearExamDraftState, exam.id, locale, showToast]);
+  }, [clearExamDraftState, draftExamId, exam.id, locale, showToast]);
 
   const handleExitExam = useCallback(() => {
     if (persistable && !finished && hasMeaningfulProgress(latestRef.current)) {
@@ -449,7 +459,7 @@ export function ExamWorkbench({
       await saveExamAttempt(record);
       if (persistable) {
         skipPersistOnUnmountRef.current = true;
-        await clearExamDraftState(exam.id);
+        await clearExamDraftState(draftExamId);
       }
       showToast(
         locale === 'en'
@@ -463,6 +473,7 @@ export function ExamWorkbench({
     questions,
     mergeResponsesWithTimeSpent,
     exam.id,
+    draftExamId,
     exam.courseId,
     attemptId,
     mode,

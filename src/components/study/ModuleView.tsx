@@ -989,21 +989,45 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
               case 'example':
                 return (
-                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                  <div
+                    key={block.id}
+                    id={`block-${block.id}`}
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-2xl ring-1 ring-dashed ring-primary/55 p-1 transition-all',
+                    )}
+                  >
                     <WorkedExample block={block} />
                   </div>
                 );
 
               case 'compare':
                 return (
-                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                  <div
+                    key={block.id}
+                    id={`block-${block.id}`}
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-2xl ring-1 ring-dashed ring-primary/55 p-1 transition-all',
+                    )}
+                  >
                     <ComparisonMatrix block={block} />
                   </div>
                 );
 
               case 'callout':
                 return (
-                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                  <div
+                    key={block.id}
+                    id={`block-${block.id}`}
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-2xl ring-1 ring-dashed ring-primary/55 p-1 transition-all',
+                    )}
+                  >
                     <Callout block={block} />
                   </div>
                 );
@@ -1017,7 +1041,15 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
               case 'bilingual':
                 return (
-                  <div key={block.id} id={`block-${block.id}`} data-block-id={block.id}>
+                  <div
+                    key={block.id}
+                    id={`block-${block.id}`}
+                    data-block-id={block.id}
+                    className={cn(
+                      ephemeralRevealBlockId === block.id &&
+                        'rounded-2xl ring-1 ring-dashed ring-primary/55 p-1 transition-all',
+                    )}
+                  >
                     <BilingualBridgeBlock
                       block={block}
                       globalLang={languageMode}

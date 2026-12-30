@@ -51,10 +51,11 @@ import {
   type ThinkingDialLevel,
 } from '@/engine/ai-thinking';
 import { buildAiRagContext } from '@/engine/ai-rag';
-import { getCoursePassageIndex } from '@/engine/rag-chunks';
+import { buildUserNotePassageChunks, getCoursePassageIndex } from '@/engine/rag-chunks';
 import {
   querySemanticScoresWithCoverageGate,
   resolveEffectiveEmbeddingConfig,
+  tryHydratePrebuiltSkemb,
 } from '@/engine/vector-store';
 import {
   buildHistoryWindow,
@@ -134,6 +135,8 @@ export function useAiTutorController() {
     getConceptNote,
     getConceptAnnotations,
     addConceptAnnotation,
+    addCustomFsrsCard,
+    conceptProgress,
     getConceptStatus,
     getConceptFlag,
     getExamDraft,
@@ -2576,9 +2579,14 @@ export function useAiTutorController() {
             const embTimer = window.setTimeout(() => embController.abort(), 2200);
             try {
               const passageIndex = getCoursePassageIndex(activeCourse);
+              const noteChunks = buildUserNotePassageChunks(activeCourse, conceptProgress);
+              const allChunks = [...passageIndex.chunks, ...noteChunks];
+              await tryHydratePrebuiltSkemb(activeCourse.meta.id, embCfg.fingerprint, {
+                signal: embController.signal,
+              });
               const vecRes = await querySemanticScoresWithCoverageGate(
                 activeCourse.meta.id,
-                passageIndex.chunks,
+                allChunks,
                 trimmed,
                 embCfg,
                 {
@@ -3290,6 +3298,72 @@ export function useAiTutorController() {
     [isEn],
   );
 
+  const handleSaveTurnAsFlashcard = useCallback(
+    async (turn: AiMessageRecord, turnIdx: number) => {
+      const answerText = turn.content.trim();
+      if (!answerText) return;
+      let frontQuestion = '';
+      for (let i = turnIdx - 1; i >= 0; i--) {
+        const prev = displayedMessages[i];
+        if (prev && prev.role === 'user' && prev.content.trim()) {
+          frontQuestion = prev.content.trim();
+          break;
+        }
+      }
+      const primaryCid =
+        turn.citedConcepts?.[0]?.conceptId ??
+        turn.anchorConceptId ??
+        activeThreadPinnedIds[0] ??
+        workspace.activeThread?.anchorConceptId;
+      const conceptRec = primaryCid ? activeCourse.concepts[primaryCid] : undefined;
+      const conceptLabel = conceptRec
+        ? pickText(
+            { en: conceptRec.concept.titleEn, zh: conceptRec.concept.titleZh },
+            conceptRec.concept.titleZh,
+          )
+        : pickText(activeCourse.meta.title);
+
+      const escapeInline = (raw: string) =>
+        raw
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      const frontBody = frontQuestion
+        ? escapeInline(frontQuestion.slice(0, 420)).replace(/\n/g, '<br/>')
+        : escapeInline(
+            isEn
+              ? `Recall the key takeaway / variant drill for ${conceptLabel}`
+              : `回顾「${conceptLabel}」的核心要点 / AI 变式自测`,
+          );
+      const backBody = escapeInline(answerText.slice(0, 1400)).replace(/\n/g, '<br/>');
+
+      await addCustomFsrsCard({
+        conceptId: conceptRec?.concept.id,
+        moduleId: conceptRec?.concept.moduleId,
+        title: `${isEn ? 'AI Drill Card' : 'AI 变式闪卡'} · ${conceptLabel}`.slice(0, 96),
+        frontHtml: `<p class="text-xs text-muted-foreground mb-1">${escapeInline(conceptLabel)}</p><p>${frontBody}</p>`,
+        backHtml: `<p>${backBody}</p>`,
+      });
+      showToast(
+        isEn
+          ? `Saved AI reply as personal FSRS flashcard ("${conceptLabel}")`
+          : `已一键转存为个人 FSRS 闪卡（「${conceptLabel}」）`,
+      );
+    },
+    [
+      displayedMessages,
+      activeThreadPinnedIds,
+      workspace.activeThread?.anchorConceptId,
+      activeCourse,
+      pickText,
+      isEn,
+      addCustomFsrsCard,
+      showToast,
+    ],
+  );
+
   // Stable action dispatch bag for React.memo(AiMessageCard) so typing or streaming
   // NEVER invalidates props on prior completed message cards.
   const cardActionsRef = useRef({
@@ -3304,6 +3378,7 @@ export function useAiTutorController() {
     jumpToCitationSource,
     handleAskAiFixDiagram,
     handleAskAiConvertPlantUml,
+    handleSaveTurnAsFlashcard,
     locateMessageById,
     setForcedReasoningOpenIds,
     handleCopyMessage,
@@ -3343,6 +3418,7 @@ export function useAiTutorController() {
     jumpToCitationSource,
     handleAskAiFixDiagram,
     handleAskAiConvertPlantUml,
+    handleSaveTurnAsFlashcard,
     locateMessageById,
     setForcedReasoningOpenIds,
     handleCopyMessage,

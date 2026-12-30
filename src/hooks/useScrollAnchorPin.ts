@@ -12,9 +12,14 @@ const ANCHOR_CANDIDATE_SELECTOR = [
   '.sk-prose li',
   '.sk-prose blockquote',
   '.sk-prose pre',
-  '.sk-prose table',
+  '.sk-prose tr',
+  '.sk-prose h2',
+  '.sk-prose h3',
+  '.sk-prose h4',
   '[data-anchor-heading="true"]',
-  '[id^="concept-"] header',
+  '[id^="concept-"] > header',
+  '[data-concept-id] > header',
+  '[data-block-id]',
   '[id^="concept-"]',
 ].join(', ');
 
@@ -75,11 +80,19 @@ function getActiveScrollContainer(): {
 }
 
 function isInsideDrawerOrOverlay(el: HTMLElement): boolean {
-  return Boolean(
+  if (
     el.closest(
-      '[data-testid="context-drawer"], [role="dialog"], [role="alertdialog"], header, nav',
-    ),
-  );
+      '[data-testid="context-drawer"], [role="dialog"], [role="alertdialog"], nav, [data-testid="app-topbar"]',
+    )
+  ) {
+    return true;
+  }
+  // Exclude ONLY top-level app chrome <header>, NEVER card/module <header> inside <main>
+  const enclosingHeader = el.closest('header');
+  if (enclosingHeader && !enclosingHeader.closest('main')) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -105,6 +118,7 @@ export function captureReadingAnchor(): ScrollAnchorSample | null {
   if (!root) return null;
 
   const candidates = root.querySelectorAll<HTMLElement>(ANCHOR_CANDIDATE_SELECTOR);
+  let bestFineIntersecting: { el: HTMLElement; height: number; rect: DOMRect } | null = null;
   let bestIntersecting: { el: HTMLElement; height: number; rect: DOMRect } | null = null;
   let bestNearest: { el: HTMLElement; dist: number; rect: DOMRect } | null = null;
 
@@ -118,7 +132,13 @@ export function captureReadingAnchor(): ScrollAnchorSample | null {
     }
 
     if (rect.top <= readingLineY && rect.bottom >= readingLineY) {
-      // Prefer the finest (smallest-height) block straddling the reading line
+      // Strongly prefer fine-grained blocks (paragraphs / list items / headings / card headers <= 220px)
+      // over tall multi-column concept containers whose internal height shifts nonlinearly across @container breakpoints.
+      if (rect.height <= 220) {
+        if (!bestFineIntersecting || rect.height < bestFineIntersecting.height) {
+          bestFineIntersecting = { el, height: rect.height, rect };
+        }
+      }
       if (!bestIntersecting || rect.height < bestIntersecting.height) {
         bestIntersecting = { el, height: rect.height, rect };
       }
@@ -133,7 +153,7 @@ export function captureReadingAnchor(): ScrollAnchorSample | null {
     }
   }
 
-  const chosen = bestIntersecting ?? bestNearest;
+  const chosen = bestFineIntersecting ?? bestIntersecting ?? bestNearest;
   if (!chosen) return null;
 
   const withinRatio = Math.min(
@@ -171,6 +191,29 @@ export function useScrollAnchorPin(options: UseScrollAnchorPinOptions): void {
   const { layoutOffsetPx, drawerOpen, shouldPushMain, viewportTier, isResizing } = options;
   const prevOffsetRef = useRef<number | null>(null);
   const pinnedDragAnchorRef = useRef<ScrollAnchorSample | null>(null);
+  const preCommitAnchorRef = useRef<ScrollAnchorSample | null>(null);
+
+  // CRITICAL REACT TIMING FIX:
+  // Capture the reading anchor during Render — BEFORE React commits sibling/child DOM
+  // mutations (e.g. AppShell mounting/unmounting the 240px right TOC `<aside>` when
+  // `drawerOpen` toggles). Sampling inside `useLayoutEffect` runs AFTER DOM commit,
+  // where an old `--sk-drawer-offset` + newly mounted TOC transiently double-crushes the
+  // main column and corrupts anchor measurements on drawer close.
+  if (
+    typeof document !== 'undefined' &&
+    prevOffsetRef.current !== null &&
+    prevOffsetRef.current !== layoutOffsetPx
+  ) {
+    if (isResizing && pinnedDragAnchorRef.current?.element.isConnected) {
+      preCommitAnchorRef.current = pinnedDragAnchorRef.current;
+    } else {
+      const snapped = captureReadingAnchor();
+      preCommitAnchorRef.current = snapped;
+      if (isResizing && snapped) {
+        pinnedDragAnchorRef.current = snapped;
+      }
+    }
+  }
 
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
@@ -178,10 +221,12 @@ export function useScrollAnchorPin(options: UseScrollAnchorPinOptions): void {
     const prevOffset = prevOffsetRef.current;
     const offsetChanged = prevOffset !== null && prevOffset !== layoutOffsetPx;
 
-    // 1. Sample (or reuse locked drag anchor) BEFORE mutating horizontal layout
+    // 1. Consume the pre-commit anchor (or fallback capture if unavailable)
     let anchor: ScrollAnchorSample | null = null;
     if (offsetChanged) {
-      if (isResizing && pinnedDragAnchorRef.current?.element.isConnected) {
+      if (preCommitAnchorRef.current?.element.isConnected) {
+        anchor = preCommitAnchorRef.current;
+      } else if (isResizing && pinnedDragAnchorRef.current?.element.isConnected) {
         anchor = pinnedDragAnchorRef.current;
       } else {
         anchor = captureReadingAnchor();
@@ -189,8 +234,10 @@ export function useScrollAnchorPin(options: UseScrollAnchorPinOptions): void {
           pinnedDragAnchorRef.current = anchor;
         }
       }
+      preCommitAnchorRef.current = null;
     } else if (!isResizing) {
       pinnedDragAnchorRef.current = null;
+      preCommitAnchorRef.current = null;
     }
 
     // 2. Mutate layout attributes & CSS variable synchronously before paint
@@ -201,7 +248,7 @@ export function useScrollAnchorPin(options: UseScrollAnchorPinOptions): void {
     html.setAttribute('data-drawer-push', shouldPushMain ? 'true' : 'false');
     prevOffsetRef.current = layoutOffsetPx;
 
-    // 3. Synchronously read reflowed rect and apply instant scroll compensation before first paint
+    // 3. Synchronously read final reflowed rect and apply instant scroll compensation before first paint
     if (anchor && anchor.element.isConnected) {
       const scroller = getActiveScrollContainer();
       const newRect = anchor.element.getBoundingClientRect();

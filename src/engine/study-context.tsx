@@ -567,6 +567,7 @@ function buildSeedFsrsCards(course: CompiledCourse): StoredFsrsCard[] {
 export interface JumpOriginEntry {
   route: AppRoute;
   scrollY: number;
+  scrollContainer?: 'window' | 'split';
   label: string;
 }
 
@@ -927,6 +928,7 @@ function StudyProviderInner({
   const [aiContextSeed, setAiContextSeed] = useState<AiContextSeed | null>(null);
   const [inspectedMedia, setInspectedMedia] = useState<MediaInspectorItem | null>(null);
   const [jumpOriginStack, setJumpOriginStack] = useState<JumpOriginEntry[]>([]);
+  const jumpOriginStackRef = useRef<JumpOriginEntry[]>([]);
   const [ephemeralRevealBlockId, setEphemeralRevealBlockId] = useState<string | null>(null);
   const ephemeralFlashTimerRef = useRef<number | null>(null);
   const [inspectorDock, setInspectorDockState] = useState<InspectorDockMode>('top');
@@ -1644,26 +1646,51 @@ function StudyProviderInner({
       label: string;
     }) => {
       if (!citation.moduleId) return;
-      const currentScrollY = typeof window !== 'undefined' ? Math.round(window.scrollY) : 0;
-      const currentMod =
-        route.view === 'module'
-          ? activeCourse.modules.find((m) => m.meta.id === route.moduleId)
-          : undefined;
-      const originLabel =
-        currentMod?.meta.title.zh ??
-        (route.view === 'exam' ? '模拟考场' : route.view === 'dashboard' ? '学习总览' : '原阅读位置');
-      setJumpOriginStack((prev) =>
-        [{ route, scrollY: currentScrollY, label: originLabel }, ...prev].slice(0, 12),
-      );
+
+      // Origin Lock: when chaining multiple [S1] -> [S2] -> [S3] citation jumps from the AI drawer,
+      // preserve the user's true initial reading origin so a single click / Alt+Left returns directly
+      // to where they started instead of intermediate citation stops.
+      if (jumpOriginStackRef.current.length === 0) {
+        const splitPane =
+          typeof document !== 'undefined'
+            ? document.querySelector<HTMLElement>('[data-testid="media-split-content-pane"]')
+            : null;
+        const scrollContainer: 'window' | 'split' = splitPane ? 'split' : 'window';
+        const currentScrollY = splitPane
+          ? Math.round(splitPane.scrollTop)
+          : typeof window !== 'undefined'
+            ? Math.round(window.scrollY)
+            : 0;
+        const currentMod =
+          route.view === 'module'
+            ? activeCourse.modules.find((m) => m.meta.id === route.moduleId)
+            : undefined;
+        const originLabel =
+          currentMod?.meta.title.zh ??
+          (route.view === 'exam' ? '模拟考场' : route.view === 'dashboard' ? '学习总览' : '原阅读位置');
+        const nextStack: JumpOriginEntry[] = [
+          { route, scrollY: currentScrollY, scrollContainer, label: originLabel },
+        ];
+        jumpOriginStackRef.current = nextStack;
+        setJumpOriginStack(nextStack);
+      }
 
       const targetBlockId = citation.blockId || citation.conceptId || null;
       setEphemeralRevealBlockId(targetBlockId);
 
-      const anchor = citation.conceptId
-        ? `concept-${citation.conceptId}`
-        : citation.blockId
-          ? `block-${citation.blockId}`
-          : undefined;
+      // Prefer exact `blockId` for non-concept blocks (compare/example/callout/prose/bilingual)
+      // so clicking a cited comparison matrix or worked example scrolls directly to that block,
+      // not merely its parent concept card.
+      const preferBlockAnchor = Boolean(
+        citation.blockId && citation.blockId !== citation.conceptId,
+      );
+      const anchor = preferBlockAnchor
+        ? `block-${citation.blockId}`
+        : citation.conceptId
+          ? `concept-${citation.conceptId}`
+          : citation.blockId
+            ? `block-${citation.blockId}`
+            : undefined;
 
       navigate({ view: 'module', moduleId: citation.moduleId, anchor });
 
@@ -1672,14 +1699,18 @@ function StudyProviderInner({
           window.clearTimeout(ephemeralFlashTimerRef.current);
         }
         window.setTimeout(() => {
-          const el =
-            (citation.conceptId ? document.getElementById(`concept-${citation.conceptId}`) : null) ??
-            (citation.blockId ? document.getElementById(`block-${citation.blockId}`) : null) ??
-            (citation.blockId
-              ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(citation.blockId)}"]`)
-              : null);
+          const blockEl = citation.blockId
+            ? document.getElementById(`block-${citation.blockId}`) ??
+              document.querySelector<HTMLElement>(
+                `[data-block-id="${CSS.escape(citation.blockId)}"]`,
+              )
+            : null;
+          const conceptEl = citation.conceptId
+            ? document.getElementById(`concept-${citation.conceptId}`)
+            : null;
+          const el = preferBlockAnchor ? blockEl ?? conceptEl : conceptEl ?? blockEl;
           if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
             el.classList.add('ring-2', 'ring-primary', 'ring-offset-2');
             ephemeralFlashTimerRef.current = window.setTimeout(() => {
               el.classList.remove('ring-2', 'ring-primary', 'ring-offset-2');
@@ -1692,21 +1723,31 @@ function StudyProviderInner({
   );
 
   const returnToJumpOrigin = useCallback(() => {
-    setJumpOriginStack((prev) => {
-      if (prev.length === 0) return prev;
-      const [top, ...rest] = prev;
-      setEphemeralRevealBlockId(null);
-      navigate(top.route);
-      if (typeof window !== 'undefined') {
-        window.setTimeout(() => {
-          window.scrollTo({ top: top.scrollY, behavior: 'instant' as ScrollBehavior });
-        }, 80);
-      }
-      return rest;
-    });
+    const current = jumpOriginStackRef.current;
+    if (current.length === 0) return;
+    const [top, ...rest] = current;
+    jumpOriginStackRef.current = rest;
+    setJumpOriginStack(rest);
+    setEphemeralRevealBlockId(null);
+    navigate(top.route);
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        if (top.scrollContainer === 'split') {
+          const splitPane = document.querySelector<HTMLElement>(
+            '[data-testid="media-split-content-pane"]',
+          );
+          if (splitPane) {
+            splitPane.scrollTop = Math.max(0, top.scrollY);
+            return;
+          }
+        }
+        window.scrollTo({ top: Math.max(0, top.scrollY), behavior: 'instant' as ScrollBehavior });
+      }, 90);
+    }
   }, [navigate]);
 
   const clearJumpOriginStack = useCallback(() => {
+    jumpOriginStackRef.current = [];
     setJumpOriginStack([]);
     setEphemeralRevealBlockId(null);
   }, []);
@@ -2429,7 +2470,7 @@ function StudyProviderInner({
   const dueFsrsCards = useMemo(() => {
     const now = Date.now();
     return sortFsrsQueueByUrgency(
-      courseFsrsCards.filter((c) => c.dueAt <= now),
+      courseFsrsCards.filter((c) => !c.paused && c.dueAt <= now),
       now,
     );
   }, [courseFsrsCards]);
@@ -2977,6 +3018,9 @@ function StudyProviderInner({
         reps: 0,
         lapses: 0,
         cardJson: serializeCard(card),
+        priorityBoost: 2,
+        boostReason: 'custom_personal',
+        boostUpdatedAt: nowIso,
         updatedAt: nowIso,
       };
       const nextFsrs = [newCard, ...allFsrsCardsRef.current];
@@ -3005,6 +3049,7 @@ function StudyProviderInner({
         ...(patch.backHtml !== undefined ? { backHtml: patch.backHtml } : {}),
         ...(patch.paused !== undefined
           ? {
+              paused: patch.paused,
               dueAt: patch.paused
                 ? Date.now() + 365 * 10 * 24 * 60 * 60 * 1000
                 : Date.now(),

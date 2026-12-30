@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
+import { buildSkembForCourse } from './embed';
 import {
   CourseYamlSchema,
   ExamYamlSchema,
@@ -559,6 +560,32 @@ async function main() {
     console.log(
       `[scholarkit:compile] Built Studio bundle (${courses.length} course(s)) -> ${path.relative(ROOT_DIR, outPath)}`,
     );
+
+    // Optional Tier-1 build-time `.skemb` Int8 vector generation (`--embed`)
+    if (args.includes('--embed')) {
+      const baseUrl = process.env.SCHOLARKIT_EMBED_BASE_URL || 'https://api.siliconflow.com/v1';
+      const apiKey = process.env.SCHOLARKIT_EMBED_API_KEY || '';
+      const model = process.env.SCHOLARKIT_EMBED_MODEL || 'BAAI/bge-m3';
+      const dimRaw = process.env.SCHOLARKIT_EMBED_DIM;
+      const dimensions = dimRaw ? Number(dimRaw) : undefined;
+      const skembDir = path.join(ROOT_DIR, 'public', 'skemb');
+      await fs.mkdir(skembDir, { recursive: true });
+      for (const course of courses) {
+        const skemb = await buildSkembForCourse(course, {
+          baseUrl,
+          apiKey,
+          model,
+          ...(dimensions && Number.isFinite(dimensions) && dimensions > 0
+            ? { dimensions }
+            : {}),
+        });
+        const skembPath = path.join(skembDir, `${course.meta.id}.skemb.json`);
+        await fs.writeFile(skembPath, JSON.stringify(skemb), 'utf8');
+        console.log(
+          `[scholarkit:embed] Built Tier-1 .skemb (${skemb.chunks.length} chunks, ${skemb.dim}d) -> ${path.relative(ROOT_DIR, skembPath)}`,
+        );
+      }
+    }
     return;
   }
 

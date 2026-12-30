@@ -731,15 +731,38 @@ export function buildSemanticConceptNetwork(
     }
   }
 
-  // Final deterministic collision-separation pass (ensures 0 overlapping bubbles)
-  for (let pass = 0; pass < 10; pass++) {
+  // Fit coordinates into [pad, worldWidth - pad] x [pad, worldHeight - pad] FIRST,
+  // then run final bubble collision-separation in world units so scaleFit never re-compresses bubbles.
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < N; i++) {
+    if (posX[i] < minX) minX = posX[i];
+    if (posX[i] > maxX) maxX = posX[i];
+    if (posY[i] < minY) minY = posY[i];
+    if (posY[i] > maxY) maxY = posY[i];
+  }
+  const pad = 76;
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const scaleFit = Math.min((worldWidth - pad * 2) / spanX, (worldHeight - pad * 2) / spanY);
+  const offX = (worldWidth - spanX * scaleFit) / 2;
+  const offY = (worldHeight - spanY * scaleFit) / 2;
+  for (let i = 0; i < N; i++) {
+    posX[i] = offX + (posX[i] - minX) * scaleFit;
+    posY[i] = offY + (posY[i] - minY) * scaleFit;
+  }
+
+  // Final deterministic collision-separation pass in final world coordinates (0 overlapping bubbles)
+  for (let pass = 0; pass < 12; pass++) {
     let anyPush = false;
     for (let i = 0; i < N; i++) {
       for (let j = i + 1; j < N; j++) {
         const dx = posX[j] - posX[i];
         const dy = posY[j] - posY[i];
         const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        const minDist = radii[i] + radii[j] + 18;
+        const minDist = radii[i] + radii[j] + 14;
         if (dist < minDist) {
           const push = (minDist - dist) * 0.52;
           const ux = dx / dist;
@@ -755,23 +778,14 @@ export function buildSemanticConceptNetwork(
     if (!anyPush) break;
   }
 
-  // Fit coordinates cleanly into [pad, worldWidth - pad] x [pad, worldHeight - pad]
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
+  // Clamp softly inside world bounds after collision separation
   for (let i = 0; i < N; i++) {
-    if (posX[i] < minX) minX = posX[i];
-    if (posX[i] > maxX) maxX = posX[i];
-    if (posY[i] < minY) minY = posY[i];
-    if (posY[i] > maxY) maxY = posY[i];
+    const margin = radii[i] + 24;
+    if (posX[i] < margin) posX[i] = margin;
+    else if (posX[i] > worldWidth - margin) posX[i] = worldWidth - margin;
+    if (posY[i] < margin) posY[i] = margin;
+    else if (posY[i] > worldHeight - margin) posY[i] = worldHeight - margin;
   }
-  const pad = 88;
-  const spanX = Math.max(1, maxX - minX);
-  const spanY = Math.max(1, maxY - minY);
-  const scaleFit = Math.min((worldWidth - pad * 2) / spanX, (worldHeight - pad * 2) / spanY);
-  const offX = (worldWidth - spanX * scaleFit) / 2;
-  const offY = (worldHeight - spanY * scaleFit) / 2;
 
   const nodes: SemanticNetworkNode[] = conceptIds.map((cid, idx) => {
     const rec = course.concepts[cid];
@@ -793,8 +807,8 @@ export function buildSemanticConceptNetwork(
       clusterId: clusterByNode.get(cid) ?? 0,
       hubScore,
       downstreamCount: downstreamCountByNode.get(cid) ?? 0,
-      x: Math.round(offX + (posX[idx] - minX) * scaleFit),
-      y: Math.round(offY + (posY[idx] - minY) * scaleFit),
+      x: Math.round(posX[idx]),
+      y: Math.round(posY[idx]),
       baseRadius: Math.round(radii[idx]),
     };
   });

@@ -233,9 +233,21 @@ export function FlashcardSession() {
     });
   }, [activeCourse.modules, activeCourse.concepts, fsrsCards, getConceptStatus]);
 
+  const pausedCards = useMemo(
+    () =>
+      fsrsCards.filter(
+        (c) =>
+          Boolean(c.paused) ||
+          (c.refId.startsWith('custom-') && c.dueAt > Date.now() + 365 * 5 * 24 * 60 * 60 * 1000),
+      ),
+    [fsrsCards],
+  );
+  const pausedIdSet = useMemo(() => new Set(pausedCards.map((c) => c.id)), [pausedCards]);
+
   // Cards scoped strictly to collection/flagged conceptIds (when active) OR selected units + card type filter
   const unitScopedCards = useMemo(() => {
     return fsrsCards.filter((c) => {
+      if (pausedIdSet.has(c.id)) return false;
       if (cardTypeFilter !== 'all' && c.cardType !== cardTypeFilter) return false;
       if (scopedConceptSet) {
         return Boolean(c.conceptId && scopedConceptSet.has(c.conceptId));
@@ -244,7 +256,7 @@ export function FlashcardSession() {
       const cMods = getCardModuleIds(c);
       return cMods.some((m) => selectedModuleIds.includes(m));
     });
-  }, [fsrsCards, selectedModuleIds, cardTypeFilter, activeCourse.concepts, scopedConceptSet]);
+  }, [fsrsCards, pausedIdSet, selectedModuleIds, cardTypeFilter, activeCourse.concepts, scopedConceptSet]);
 
   const queueNowMs = useMemo(
     () => Date.now(),
@@ -765,6 +777,66 @@ export function FlashcardSession() {
           </span>
         </div>
       </section>
+      )}
+
+      {/* Paused Personal Cards Recovery Strip */}
+      {pausedCards.length > 0 && (
+        <div
+          data-testid="fsrs-paused-cards-strip"
+          className="rounded-xl border border-border bg-surface-subtle/50 px-3.5 py-2.5 text-xs space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+              <PauseCircle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+              <span>
+                {locale === 'en'
+                  ? `${pausedCards.length} paused personal card${pausedCards.length > 1 ? 's' : ''}`
+                  : `已暂停 ${pausedCards.length} 张个人闪卡`}
+              </span>
+            </span>
+            <button
+              type="button"
+              data-testid="fsrs-resume-all-paused-btn"
+              onClick={() => {
+                void Promise.all(
+                  pausedCards.map((c) => updateCustomFsrsCard(c.id, { paused: false })),
+                ).then(() =>
+                  showToast(
+                    locale === 'en' ? 'Resumed all paused cards' : '已恢复全部暂停闪卡',
+                  ),
+                );
+              }}
+              className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+            >
+              {locale === 'en' ? 'Resume All' : '全部恢复'}
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {pausedCards.slice(0, 6).map((card) => (
+              <span
+                key={card.id}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground"
+              >
+                <span className="max-w-[180px] truncate text-foreground">{card.title}</span>
+                <button
+                  type="button"
+                  data-testid={`fsrs-resume-card-${card.id}`}
+                  onClick={() => {
+                    void updateCustomFsrsCard(card.id, { paused: false });
+                    showToast(
+                      locale === 'en'
+                        ? `Resumed "${card.title}"`
+                        : `已恢复「${card.title}」`,
+                    );
+                  }}
+                  className="font-medium text-primary hover:underline cursor-pointer"
+                >
+                  {locale === 'en' ? 'Resume' : '恢复'}
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* Session Progress */}

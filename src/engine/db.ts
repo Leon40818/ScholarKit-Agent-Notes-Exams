@@ -77,6 +77,8 @@ export interface StoredFsrsCard {
   boostReason?: string;
   boostUpdatedAt?: string;
   consecutivePassCount?: number;
+  /** True when user explicitly suspended/paused this card from active FSRS queues. */
+  paused?: boolean;
   updatedAt: string;
 }
 

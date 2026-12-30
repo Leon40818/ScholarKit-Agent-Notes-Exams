@@ -635,7 +635,7 @@ function formatComparisonBlock(
             ? row.dimension
             : `${row.dimension} (${row.dimensionZh})`
         : row.dimension;
-    const prefix = row.isKeyDiff ? '★ ' : '';
+    const prefix = row.isKeyDiff ? '[Key Diff] ' : '';
     lines.push(`| ${prefix}${dimLabel} | ${cells.join(' | ')} |`);
   }
   return clipText(lines.join('\n'), maxChars);

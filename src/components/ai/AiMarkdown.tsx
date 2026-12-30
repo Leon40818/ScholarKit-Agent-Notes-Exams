@@ -187,16 +187,34 @@ function renderPlainSegmentWithCitations(
     if (ref) {
       const preview = ref.excerpt ? `${ref.label}\n${ref.excerpt}` : ref.label;
       out.push(
-        <button
+        <span
           key={`${keyPrefix}-cit-${pillIdx++}`}
-          type="button"
-          data-testid={`ai-citation-pill-S${num}`}
-          title={preview}
-          onClick={() => citeOpts?.onCitationClick?.(ref)}
-          className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded border border-primary/35 bg-primary-soft/65 px-1 py-0.2 font-mono text-[10px] font-semibold leading-tight text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer align-baseline"
+          className="group/cit relative mx-0.5 inline-flex align-baseline"
         >
-          S{num}
-        </button>,
+          <button
+            type="button"
+            data-testid={`ai-citation-pill-S${num}`}
+            title={preview}
+            onClick={() => citeOpts?.onCitationClick?.(ref)}
+            className="inline-flex -translate-y-0.5 items-center rounded border border-primary/35 bg-primary-soft/65 px-1 py-0.2 font-mono text-[10px] font-semibold leading-tight text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer"
+          >
+            S{num}
+          </button>
+          <span
+            role="tooltip"
+            data-testid={`ai-citation-preview-S${num}`}
+            className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-1.5 w-64 -translate-x-1/2 rounded-lg border border-border-strong bg-surface p-2 text-left text-[11px] leading-snug text-foreground opacity-0 shadow-xl transition-opacity duration-120 group-hover/cit:visible group-hover/cit:opacity-100 group-focus-within/cit:visible group-focus-within/cit:opacity-100"
+          >
+            <span className="block truncate font-semibold text-primary">
+              [S{num}] {ref.label}
+            </span>
+            {ref.excerpt && (
+              <span className="mt-1 line-clamp-3 block text-[10.5px] text-muted-foreground">
+                {ref.excerpt}
+              </span>
+            )}
+          </span>
+        </span>,
       );
     }
     // Hallucinated out-of-range `[S#]` numbers are intentionally stripped here!
@@ -529,12 +547,18 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
       continue;
     }
 
-    // 0. Controlled two-stage image generation directive <!--sk-image-gen:{...}-->
+    // 0. Controlled two-stage image generation directive <!--sk-image-gen:{...}--> (single-line or multi-line)
     if (trimmed.startsWith('<!--') && trimmed.includes('sk-image-gen:')) {
-      const directive = parseSingleImageGenDirective(trimmed);
+      let combined = line;
+      let endIdx = i;
+      while (!combined.includes('-->') && endIdx + 1 < lines.length && endIdx - i < 24) {
+        endIdx++;
+        combined += `\n${lines[endIdx]}`;
+      }
+      const directive = parseSingleImageGenDirective(combined);
       if (directive) {
         blocks.push({ type: 'image_gen', directive });
-        i++;
+        i = endIdx + 1;
         continue;
       }
     }
