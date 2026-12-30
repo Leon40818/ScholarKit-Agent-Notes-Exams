@@ -134,12 +134,12 @@ export function LinearSwitch({
         if (!disabled) onCheckedChange(!checked);
       }}
       className={cn(
-        'relative inline-flex shrink-0 items-center rounded-full border transition-colors duration-150 ease-out motion-reduce:transition-none',
+        'relative inline-flex shrink-0 items-center rounded-full border-0 ring-1 ring-inset transition-colors duration-150 ease-out motion-reduce:transition-none',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background',
-        isXs ? 'h-4 w-7 p-0.5' : 'h-5 w-9 p-0.5',
+        isXs ? 'h-4 w-7' : 'h-5 w-9',
         checked
-          ? 'border-primary bg-primary'
-          : 'border-border-strong/80 bg-surface-subtle hover:border-foreground/35',
+          ? 'ring-primary bg-primary'
+          : 'ring-border-strong/85 bg-surface-subtle hover:ring-foreground/35',
         disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
         className,
       )}
@@ -147,7 +147,7 @@ export function LinearSwitch({
       <span
         aria-hidden="true"
         className={cn(
-          'pointer-events-none block rounded-full shadow-xs transition-transform duration-150 ease-out motion-reduce:transition-none',
+          'pointer-events-none absolute top-1/2 left-[3px] block -translate-y-1/2 rounded-full shadow-xs transition-transform duration-150 ease-out motion-reduce:transition-none',
           isXs ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5',
           checked
             ? cn('bg-primary-foreground', isXs ? 'translate-x-3' : 'translate-x-4')
