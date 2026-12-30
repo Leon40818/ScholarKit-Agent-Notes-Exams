@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { MasteryStatus } from '@schema/index';
 import { FLAG_COLORS, normalizeFlagColor, type FlagColor } from '@/lib/flags';
+import { sanitizeStudyHtml } from '@/lib/html-sanitize';
 import { normalizeMasteryStatus } from '@/lib/mastery';
 import {
   clearTextHighlightsLocalStorage,
@@ -95,9 +96,65 @@ export interface StoredFsrsCard {
   boostReason?: string;
   boostUpdatedAt?: string;
   consecutivePassCount?: number;
-  /** True when user explicitly suspended/paused this card from active FSRS queues. */
+  /** True when user explicitly suspended/paused this card from active FSRS queues (legacy alias). */
   paused?: boolean;
+  /** Canonical Anki-style permanent suspend flag (synced with legacy `paused`). */
+  suspended?: boolean;
+  /** Optional 5-color flag on individual flashcards. */
+  flagColor?: FlagColor | null;
+  /** Optional star/favorite toggle on individual flashcards. */
+  starred?: boolean;
+  /** Custom user deck tags for filtered cram sessions. */
+  deckTags?: string[];
+  /** Local YYYY-MM-DD until which this card is buried (skipped for today). */
+  buriedUntilDate?: string;
+  /** Card-level personal mnemonic cue. */
+  userMnemonic?: string;
+  /** True when card crossed the leech threshold (e.g., lapses >= 4). */
+  leechFlagged?: boolean;
+  /** Optional intra-day short-term learning step due timestamp (epoch ms). */
+  learningDueAt?: number;
   updatedAt: string;
+}
+
+export function sanitizeStoredFsrsCard(card: StoredFsrsCard): StoredFsrsCard {
+  const suspended = Boolean(card.suspended ?? card.paused);
+  const deckTags = Array.isArray(card.deckTags)
+    ? Array.from(
+        new Set(
+          card.deckTags
+            .filter((t): t is string => typeof t === 'string')
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ),
+      ).slice(0, 12)
+    : undefined;
+  return {
+    ...card,
+    frontHtml: sanitizeStudyHtml(card.frontHtml ?? ''),
+    backHtml: sanitizeStudyHtml(card.backHtml ?? ''),
+    paused: suspended || undefined,
+    suspended: suspended || undefined,
+    flagColor:
+      card.flagColor !== undefined
+        ? normalizeFlagColor(card.flagColor)
+        : undefined,
+    starred: card.starred ? true : undefined,
+    ...(deckTags && deckTags.length > 0 ? { deckTags } : { deckTags: undefined }),
+    buriedUntilDate:
+      typeof card.buriedUntilDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(card.buriedUntilDate)
+        ? card.buriedUntilDate
+        : undefined,
+    userMnemonic:
+      typeof card.userMnemonic === 'string' && card.userMnemonic.trim()
+        ? card.userMnemonic.trim().slice(0, 400)
+        : undefined,
+    leechFlagged: card.leechFlagged ? true : undefined,
+    learningDueAt:
+      typeof card.learningDueAt === 'number' && Number.isFinite(card.learningDueAt)
+        ? card.learningDueAt
+        : undefined,
+  };
 }
 
 export type FsrsRatingKey = 'again' | 'hard' | 'good' | 'easy';
@@ -168,6 +225,8 @@ export interface QuestionResponse {
   isCorrect?: boolean;
   earnedMarks?: number;
   timeSpentSec?: number;
+  /** Lightweight local answer-change audit trail (GMAT Focus Review Audit). */
+  answerChanges?: Array<{ atMs: number; from: string[]; to: string[] }>;
 }
 
 export interface ExamAttemptRecord {
@@ -2792,6 +2851,17 @@ export async function appendFsrsReviewLog(
   return normalized;
 }
 
+export async function deleteFsrsReviewLogById(logId: string): Promise<void> {
+  if (!logId) return;
+  try {
+    await db.fsrsReviewLogs.delete(logId);
+  } catch {
+    const snap = await loadAllProgress();
+    snap.fsrsReviewLogs = (snap.fsrsReviewLogs ?? []).filter((item) => item.id !== logId);
+    await persistFallbackSnapshot(snap);
+  }
+}
+
 export async function listFsrsReviewLogs(
   courseId?: string,
   options?: { sinceMs?: number },
@@ -3336,9 +3406,10 @@ export function mergeProgressSnapshots(
   }
 
   if (sectionSet.has('fsrs') && Array.isArray(incoming.fsrsCards)) {
+    const sanitizedIncomingCards = incoming.fsrsCards.map((c) => sanitizeStoredFsrsCard(c));
     nextFsrsCards = replaceScoped(
       nextFsrsCards,
-      incoming.fsrsCards,
+      sanitizedIncomingCards,
       scopedCourseId,
       (c) => c.courseId,
     );

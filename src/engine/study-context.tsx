@@ -68,6 +68,13 @@ import { getLocalDateKey } from '@/lib/learning-analytics';
 import { shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import {
+  computeShortTermLearningDueAt,
+  getLocalYmd,
+  type FilteredCramCriteria,
+  type FsrsUndoEntry,
+} from '@/lib/fsrs-session';
+import { getCardQueueState } from './fsrs';
+import {
   TEXT_HIGHLIGHTS_CHANGE_EVENT,
   loadAllTextHighlights,
   replaceAllTextHighlights,
@@ -82,6 +89,7 @@ import {
   deleteCollectionRecord,
   deleteExamDraft,
   deleteFsrsCard,
+  deleteFsrsReviewLogById,
   deleteStudyReport as deleteStudyReportRecord,
   deleteUserSetting,
   listUserSettings,
@@ -219,7 +227,8 @@ export type AppRoute =
       view: 'flashcards';
       conceptIds?: string[];
       scopeLabel?: string;
-      initialScope?: 'due' | 'all' | 'sprint';
+      initialScope?: 'due' | 'all' | 'sprint' | 'cram';
+      initialCramFilter?: Partial<FilteredCramCriteria>;
     }
   | { view: 'collections'; collectionId?: string }
   | { view: 'errors' }
@@ -739,7 +748,41 @@ interface StudyContextValue {
 
   fsrsCards: StoredFsrsCard[];
   dueFsrsCards: StoredFsrsCard[];
-  rateFsrsCard: (cardId: string, grade: ReviewGradeKey, durationMs?: number) => Promise<void>;
+  rateFsrsCard: (
+    cardId: string,
+    grade: ReviewGradeKey,
+    durationMs?: number,
+    options?: {
+      requestRetention?: number;
+      learningStepsMinutes?: number[];
+      leechThreshold?: number;
+      buryRelatedClozeSiblings?: boolean;
+      todayYmd?: string;
+    },
+  ) => Promise<FsrsUndoEntry | null>;
+  undoFsrsRating: (entry: FsrsUndoEntry) => Promise<boolean>;
+  updateFsrsCardMeta: (
+    cardId: string,
+    patch: Partial<
+      Pick<
+        StoredFsrsCard,
+        | 'title'
+        | 'frontHtml'
+        | 'backHtml'
+        | 'paused'
+        | 'suspended'
+        | 'flagColor'
+        | 'starred'
+        | 'deckTags'
+        | 'buriedUntilDate'
+        | 'userMnemonic'
+        | 'leechFlagged'
+        | 'priorityBoost'
+        | 'boostReason'
+        | 'learningDueAt'
+      >
+    >,
+  ) => Promise<void>;
   addCustomFsrsCard: (input: {
     conceptId?: string;
     moduleId?: string;
@@ -2767,8 +2810,15 @@ function StudyProviderInner({
 
   const dueFsrsCards = useMemo(() => {
     const now = Date.now();
+    const todayYmd = getLocalYmd(now);
     return sortFsrsQueueByUrgency(
-      courseFsrsCards.filter((c) => !c.paused && c.dueAt <= now),
+      courseFsrsCards.filter((c) => {
+        if (c.suspended ?? c.paused) return false;
+        if (c.buriedUntilDate && c.buriedUntilDate >= todayYmd) return false;
+        const shortTermDue =
+          typeof c.learningDueAt === 'number' && Number.isFinite(c.learningDueAt) && c.learningDueAt <= now;
+        return c.dueAt <= now || shortTermDue;
+      }),
       now,
     );
   }, [courseFsrsCards]);
@@ -2789,27 +2839,51 @@ function StudyProviderInner({
   );
 
   const rateFsrsCard = useCallback(
-    async (cardId: string, grade: ReviewGradeKey, durationMs?: number) => {
+    async (
+      cardId: string,
+      grade: ReviewGradeKey,
+      durationMs?: number,
+      options?: {
+        requestRetention?: number;
+        learningStepsMinutes?: number[];
+        leechThreshold?: number;
+        buryRelatedClozeSiblings?: boolean;
+        todayYmd?: string;
+      },
+    ): Promise<FsrsUndoEntry | null> => {
       const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
-      if (!target) return;
+      if (!target) return null;
+      const previousCardSnapshot: StoredFsrsCard = { ...target };
       const now = new Date();
       const nowMs = now.getTime();
       const nowIso = now.toISOString();
       const prevCard = deserializeCard(target.cardJson);
+      const prevQueueState = getCardQueueState(target.cardJson);
       const stateBefore = Number(prevCard.state ?? 0);
-      const nextCard = applyFsrsGrade(prevCard, grade, now);
+      const nextCard = applyFsrsGrade(prevCard, grade, now, options?.requestRetention);
 
       const isPass = grade !== 'again';
       const nextConsecutivePassCount = isPass ? (target.consecutivePassCount ?? 0) + 1 : 0;
       const shouldAutoCool = (target.priorityBoost ?? 0) > 0 && nextConsecutivePassCount >= 2;
+      const leechThreshold = options?.leechThreshold ?? 4;
+      const nextLeechFlagged = Boolean(target.leechFlagged || nextCard.lapses >= leechThreshold);
+      const shortTermDueAt = computeShortTermLearningDueAt(
+        grade,
+        prevQueueState,
+        nextCard.due.getTime(),
+        nowMs,
+        options?.learningStepsMinutes,
+      );
 
       const updated: StoredFsrsCard = {
         ...target,
         dueAt: nextCard.due.getTime(),
+        learningDueAt: shortTermDueAt,
         reps: nextCard.reps,
         lapses: nextCard.lapses,
         cardJson: serializeCard(nextCard),
         consecutivePassCount: nextConsecutivePassCount,
+        leechFlagged: nextLeechFlagged || undefined,
         ...(shouldAutoCool
           ? {
               priorityBoost: 0 as const,
@@ -2823,8 +2897,39 @@ function StudyProviderInner({
         delete updated.boostReason;
       }
 
+      // Optional Anki-style sibling bury for same-concept cloze cards
+      const buriedSiblingSnapshots: Array<{ id: string; previousBuriedUntilDate?: string }> = [];
+      const todayYmd = options?.todayYmd ?? getLocalYmd(nowMs);
+      let nextFsrsList = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+      if (options?.buryRelatedClozeSiblings && target.cardType === 'cloze' && target.conceptId) {
+        const siblingsToUpdate: StoredFsrsCard[] = [];
+        nextFsrsList = nextFsrsList.map((c) => {
+          if (
+            c.id !== cardId &&
+            c.courseId === target.courseId &&
+            c.cardType === 'cloze' &&
+            c.conceptId === target.conceptId &&
+            (!c.buriedUntilDate || c.buriedUntilDate < todayYmd)
+          ) {
+            buriedSiblingSnapshots.push({ id: c.id, previousBuriedUntilDate: c.buriedUntilDate });
+            const buriedCard: StoredFsrsCard = {
+              ...c,
+              buriedUntilDate: todayYmd,
+              updatedAt: nowIso,
+            };
+            siblingsToUpdate.push(buriedCard);
+            return buriedCard;
+          }
+          return c;
+        });
+        if (!isLocalFileOnlyActive()) {
+          for (const sib of siblingsToUpdate) {
+            await upsertFsrsCard(sib);
+          }
+        }
+      }
+
       // BUG-01 FIX: Synchronously update ref BEFORE setState & syncToBoundFile
-      const nextFsrsList = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
       allFsrsCardsRef.current = nextFsrsList;
       setAllFsrsCards(nextFsrsList);
       if (!isLocalFileOnlyActive()) {
@@ -2907,8 +3012,112 @@ function StudyProviderInner({
       );
 
       void syncToBoundFile();
+      return {
+        cardId: target.id,
+        previousCard: previousCardSnapshot,
+        reviewLogId: logRecord.id,
+        wasNewCard: prevQueueState === 'new',
+        buriedSiblingSnapshots,
+        createdAt: nowMs,
+      };
     },
     [bumpDailyStudyStat],
+  );
+
+  const undoFsrsRating = useCallback(async (entry: FsrsUndoEntry): Promise<boolean> => {
+    const siblingMap = new Map(
+      entry.buriedSiblingSnapshots.map((s) => [s.id, s.previousBuriedUntilDate]),
+    );
+    let restored = false;
+    const cardsToPersist: StoredFsrsCard[] = [];
+    const nextFsrsList = allFsrsCardsRef.current.map((c) => {
+      if (c.id === entry.cardId) {
+        restored = true;
+        cardsToPersist.push(entry.previousCard);
+        return entry.previousCard;
+      }
+      if (siblingMap.has(c.id)) {
+        const restoredSib: StoredFsrsCard = {
+          ...c,
+          buriedUntilDate: siblingMap.get(c.id),
+        };
+        cardsToPersist.push(restoredSib);
+        return restoredSib;
+      }
+      return c;
+    });
+    if (!restored) return false;
+    allFsrsCardsRef.current = nextFsrsList;
+    setAllFsrsCards(nextFsrsList);
+    if (!isLocalFileOnlyActive()) {
+      for (const card of cardsToPersist) {
+        await upsertFsrsCard(card);
+      }
+    }
+    if (entry.reviewLogId) {
+      const nextLogs = allFsrsReviewLogsRef.current.filter((l) => l.id !== entry.reviewLogId);
+      allFsrsReviewLogsRef.current = nextLogs;
+      setAllFsrsReviewLogs(nextLogs);
+      if (!isLocalFileOnlyActive()) {
+        await deleteFsrsReviewLogById(entry.reviewLogId).catch(() => undefined);
+      }
+    }
+    void syncToBoundFile();
+    return true;
+  }, []);
+
+  const updateFsrsCardMeta = useCallback(
+    async (
+      cardId: string,
+      patch: Partial<
+        Pick<
+          StoredFsrsCard,
+          | 'title'
+          | 'frontHtml'
+          | 'backHtml'
+          | 'paused'
+          | 'suspended'
+          | 'flagColor'
+          | 'starred'
+          | 'deckTags'
+          | 'buriedUntilDate'
+          | 'userMnemonic'
+          | 'leechFlagged'
+          | 'priorityBoost'
+          | 'boostReason'
+          | 'learningDueAt'
+        >
+      >,
+    ) => {
+      const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+      if (!target) return;
+      const nextSuspended =
+        patch.suspended !== undefined
+          ? patch.suspended
+          : patch.paused !== undefined
+            ? patch.paused
+            : undefined;
+      const updated: StoredFsrsCard = {
+        ...target,
+        ...patch,
+        ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 120) } : {}),
+        ...(nextSuspended !== undefined
+          ? {
+              suspended: nextSuspended || undefined,
+              paused: nextSuspended || undefined,
+            }
+          : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(updated);
+      }
+      void syncToBoundFile();
+    },
+    [],
   );
 
   const recordAiConceptAsk = useCallback(
@@ -4059,6 +4268,8 @@ function StudyProviderInner({
       fsrsCards: courseFsrsCards,
       dueFsrsCards,
       rateFsrsCard,
+      undoFsrsRating,
+      updateFsrsCardMeta,
       addCustomFsrsCard,
       updateCustomFsrsCard,
       deleteCustomFsrsCard,
@@ -4219,6 +4430,8 @@ function StudyProviderInner({
       courseFsrsCards,
       dueFsrsCards,
       rateFsrsCard,
+      undoFsrsRating,
+      updateFsrsCardMeta,
       addCustomFsrsCard,
       updateCustomFsrsCard,
       deleteCustomFsrsCard,

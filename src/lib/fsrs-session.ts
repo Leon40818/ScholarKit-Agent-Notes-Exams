@@ -1,0 +1,517 @@
+import type { MasteryStatus } from '@schema/index';
+import type { StoredFsrsCard } from '@/engine/db';
+import {
+  clampRequestRetention,
+  deserializeCard,
+  estimateCardRetrievability,
+  getCardQueueState,
+  previewCardGrades,
+  type GradePreview,
+  type ReviewGradeKey,
+} from '@/engine/fsrs';
+import { formatRelativeDue } from '@/lib/utils';
+import type { FlagColor } from '@/lib/flags';
+import { isWeakMastery } from '@/lib/mastery';
+
+export const FSRS_DECK_SETTINGS_KEY = 'scholarkit:fsrs-deck-settings:v1';
+export const FSRS_DAILY_NEW_TRACKER_KEY = 'scholarkit:fsrs-daily-new:v1';
+export const MAX_FSRS_UNDO_STACK = 10;
+
+export interface FsrsDeckSettings {
+  requestRetention: number; // 0.80..0.95 (default 0.90)
+  dailyNewLimit: number; // default 20
+  learnAheadMinutes: number; // default 20 (Anki Learn Ahead)
+  learningStepsMinutes: number[]; // strictly < 1440 (default [1, 10])
+  buryRelatedClozeSiblings: boolean; // default false
+  leechThreshold: number; // default 4
+}
+
+export const DEFAULT_FSRS_DECK_SETTINGS: FsrsDeckSettings = {
+  requestRetention: 0.9,
+  dailyNewLimit: 20,
+  learnAheadMinutes: 20,
+  learningStepsMinutes: [1, 10],
+  buryRelatedClozeSiblings: false,
+  leechThreshold: 4,
+};
+
+export interface FsrsUndoEntry {
+  cardId: string;
+  previousCard: StoredFsrsCard;
+  reviewLogId?: string;
+  wasNewCard: boolean;
+  buriedSiblingSnapshots: Array<{ id: string; previousBuriedUntilDate?: string }>;
+  createdAt: number;
+}
+
+export interface FilteredCramCriteria {
+  minLapses?: number;
+  maxRetrievability?: number;
+  weakMasteryOnly?: boolean;
+  wrongItemsOnly?: boolean;
+  flagColors?: FlagColor[];
+  starredOnly?: boolean;
+  dueWithinDays?: number;
+  deckTag?: string;
+  conceptIds?: string[];
+  /** Anki-style switch: when false, cram reviews NEVER mutate underlying cardJson / dueAt / reps / lapses. */
+  rescheduleLongTerm: boolean;
+}
+
+export interface DualTrackQueueResult {
+  /** Ready cards ordered: due learning (red) -> due review (green) -> capped new (blue) -> learn-ahead red. */
+  queue: StoredFsrsCard[];
+  counts: {
+    newReady: number; // Blue
+    learningActive: number; // Red (ready + waiting intra-day)
+    reviewReady: number; // Green
+  };
+  /** Earliest future timestamp (epoch ms) when a waiting short-term learning card becomes ready. */
+  nextWakeupAtMs: number | null;
+  /** True when the front card is pulled via Anki Learn Ahead buffer. */
+  frontIsLearnAhead: boolean;
+}
+
+export interface CardMaturityBreakdown {
+  total: number;
+  newCount: number;
+  learningCount: number;
+  youngCount: number; // stability < 21d
+  matureCount: number; // stability >= 21d
+  suspendedCount: number;
+  leechCount: number;
+}
+
+export function getLocalYmd(nowMs = Date.now()): string {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function normalizeFsrsDeckSettings(raw: unknown): FsrsDeckSettings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_FSRS_DECK_SETTINGS };
+  const obj = raw as Record<string, unknown>;
+  const dailyNewLimit =
+    typeof obj.dailyNewLimit === 'number' && Number.isFinite(obj.dailyNewLimit)
+      ? Math.max(0, Math.min(500, Math.round(obj.dailyNewLimit)))
+      : DEFAULT_FSRS_DECK_SETTINGS.dailyNewLimit;
+  const learnAheadMinutes =
+    typeof obj.learnAheadMinutes === 'number' && Number.isFinite(obj.learnAheadMinutes)
+      ? Math.max(0, Math.min(60, Math.round(obj.learnAheadMinutes)))
+      : DEFAULT_FSRS_DECK_SETTINGS.learnAheadMinutes;
+  const leechThreshold =
+    typeof obj.leechThreshold === 'number' && Number.isFinite(obj.leechThreshold)
+      ? Math.max(2, Math.min(20, Math.round(obj.leechThreshold)))
+      : DEFAULT_FSRS_DECK_SETTINGS.leechThreshold;
+  let learningStepsMinutes = DEFAULT_FSRS_DECK_SETTINGS.learningStepsMinutes;
+  if (Array.isArray(obj.learningStepsMinutes)) {
+    const valid = obj.learningStepsMinutes
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n) && n >= 1 && n < 1440)
+      .map((n) => Math.round(n));
+    if (valid.length > 0) learningStepsMinutes = valid.slice(0, 4);
+  }
+  return {
+    requestRetention: clampRequestRetention(
+      typeof obj.requestRetention === 'number' ? obj.requestRetention : undefined,
+    ),
+    dailyNewLimit,
+    learnAheadMinutes,
+    learningStepsMinutes,
+    buryRelatedClozeSiblings: Boolean(obj.buryRelatedClozeSiblings),
+    leechThreshold,
+  };
+}
+
+export function loadFsrsDeckSettings(courseId: string): FsrsDeckSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_FSRS_DECK_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(FSRS_DECK_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_FSRS_DECK_SETTINGS };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return normalizeFsrsDeckSettings(parsed[courseId]);
+  } catch {
+    return { ...DEFAULT_FSRS_DECK_SETTINGS };
+  }
+}
+
+export function saveFsrsDeckSettings(courseId: string, settings: FsrsDeckSettings): FsrsDeckSettings {
+  const normalized = normalizeFsrsDeckSettings(settings);
+  if (typeof window === 'undefined') return normalized;
+  try {
+    const raw = window.localStorage.getItem(FSRS_DECK_SETTINGS_KEY);
+    const all = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    all[courseId] = normalized;
+    window.localStorage.setItem(FSRS_DECK_SETTINGS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage errors
+  }
+  return normalized;
+}
+
+export function loadDailyNewStudiedCount(courseId: string, todayYmd = getLocalYmd()): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(FSRS_DAILY_NEW_TRACKER_KEY);
+    if (!raw) return 0;
+    const all = JSON.parse(raw) as Record<string, { date: string; count: number }>;
+    const entry = all[courseId];
+    if (!entry || entry.date !== todayYmd) return 0;
+    return Math.max(0, Number(entry.count) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+export function updateDailyNewStudiedCount(
+  courseId: string,
+  delta: number,
+  todayYmd = getLocalYmd(),
+): number {
+  const prev = loadDailyNewStudiedCount(courseId, todayYmd);
+  const next = Math.max(0, prev + delta);
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(FSRS_DAILY_NEW_TRACKER_KEY);
+      const all = raw ? (JSON.parse(raw) as Record<string, { date: string; count: number }>) : {};
+      all[courseId] = { date: todayYmd, count: next };
+      window.localStorage.setItem(FSRS_DAILY_NEW_TRACKER_KEY, JSON.stringify(all));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+export function isCardSuspended(card: StoredFsrsCard): boolean {
+  return Boolean(card.suspended ?? card.paused);
+}
+
+export function isCardBuriedToday(card: StoredFsrsCard, todayYmd = getLocalYmd()): boolean {
+  return Boolean(card.buriedUntilDate && card.buriedUntilDate >= todayYmd);
+}
+
+/**
+ * Computes the intra-day short-term learning due timestamp after rating.
+ * Keeps short-term learning/relearning steps strictly < 1 day (`1m -> 10m` default)
+ * while preserving ts-fsrs long-term UTC scheduling for graduated reviews.
+ */
+export function computeShortTermLearningDueAt(
+  grade: ReviewGradeKey,
+  prevState: 'new' | 'learning' | 'review' | 'relearning',
+  nextFsrsDueAtMs: number,
+  nowMs: number,
+  learningStepsMinutes: number[] = DEFAULT_FSRS_DECK_SETTINGS.learningStepsMinutes,
+): number | undefined {
+  const step1Min = Math.max(1, Math.min(60, learningStepsMinutes[0] ?? 1));
+  const step2Min = Math.max(step1Min, Math.min(180, learningStepsMinutes[1] ?? 10));
+
+  if (grade === 'again') {
+    // Immediate short-term re-queue after step1Min (default 1m), capped below ts-fsrs due
+    return Math.min(nextFsrsDueAtMs, nowMs + step1Min * 60_000);
+  }
+  if (grade === 'hard' && (prevState === 'new' || prevState === 'learning' || prevState === 'relearning')) {
+    const hardMin = Math.max(step1Min, Math.round((step1Min + step2Min) / 2));
+    return Math.min(nextFsrsDueAtMs, nowMs + hardMin * 60_000);
+  }
+  if (grade === 'good' && prevState === 'new' && learningStepsMinutes.length >= 2) {
+    // Second intra-day consolidation step (default 10m) before graduating to multi-day FSRS
+    const candidate = nowMs + step2Min * 60_000;
+    if (candidate < nowMs + 86_400_000) {
+      return Math.min(nextFsrsDueAtMs, candidate);
+    }
+  }
+  // If ts-fsrs itself scheduled an intra-day short-term interval (< 20h), respect it on the short-term rail
+  if (nextFsrsDueAtMs > nowMs && nextFsrsDueAtMs - nowMs < 20 * 3_600_000) {
+    return nextFsrsDueAtMs;
+  }
+  return undefined;
+}
+
+/**
+ * Dual-track Anki-grade FSRS queue builder:
+ * - Track A (Long-term): UTC dueAt from ts-fsrs v6 (survives shutdown/offline days)
+ * - Track B (Intra-day): Short-term learning/relearning cards reflow automatically via
+ *   single wakeup timer + Anki Learn Ahead buffer (default 20 min).
+ */
+export function buildDualTrackFsrsQueue(
+  cards: StoredFsrsCard[],
+  options: {
+    nowMs: number;
+    settings?: Partial<FsrsDeckSettings>;
+    newStudiedToday?: number;
+    todayYmd?: string;
+    includeBoostedUpcomingHours?: number;
+  },
+): DualTrackQueueResult {
+  const nowMs = options.nowMs;
+  const settings = normalizeFsrsDeckSettings(options.settings);
+  const todayYmd = options.todayYmd ?? getLocalYmd(nowMs);
+  const newStudiedToday = Math.max(0, options.newStudiedToday ?? 0);
+  const remainingNewBudget = Math.max(0, settings.dailyNewLimit - newStudiedToday);
+  const learnAheadCutoffMs = nowMs + settings.learnAheadMinutes * 60_000;
+  const boostedCutoffMs =
+    (options.includeBoostedUpcomingHours ?? 0) > 0
+      ? nowMs + (options.includeBoostedUpcomingHours ?? 0) * 3_600_000
+      : nowMs;
+
+  const learningDueNow: Array<{ card: StoredFsrsCard; due: number }> = [];
+  const learningInAheadWindow: Array<{ card: StoredFsrsCard; due: number }> = [];
+  const learningLaterToday: Array<{ card: StoredFsrsCard; due: number }> = [];
+  const reviewDueNow: StoredFsrsCard[] = [];
+  const newPool: StoredFsrsCard[] = [];
+
+  for (const card of cards) {
+    if (isCardSuspended(card)) continue;
+    if (isCardBuriedToday(card, todayYmd)) continue;
+
+    const state = getCardQueueState(card.cardJson);
+    const hasShortTermDue =
+      typeof card.learningDueAt === 'number' &&
+      Number.isFinite(card.learningDueAt) &&
+      card.learningDueAt < nowMs + 20 * 3_600_000;
+
+    if (hasShortTermDue || state === 'learning' || state === 'relearning') {
+      const effectiveDue = hasShortTermDue ? card.learningDueAt! : card.dueAt;
+      if (effectiveDue <= nowMs) {
+        learningDueNow.push({ card, due: effectiveDue });
+      } else if (effectiveDue <= learnAheadCutoffMs) {
+        learningInAheadWindow.push({ card, due: effectiveDue });
+      } else if (effectiveDue < nowMs + 20 * 3_600_000) {
+        learningLaterToday.push({ card, due: effectiveDue });
+      }
+      continue;
+    }
+
+    if (state === 'new') {
+      newPool.push(card);
+      continue;
+    }
+
+    // Review state (long-term track)
+    if (
+      card.dueAt <= nowMs ||
+      ((card.priorityBoost ?? 0) > 0 && card.dueAt <= boostedCutoffMs)
+    ) {
+      reviewDueNow.push(card);
+    }
+  }
+
+  learningDueNow.sort((a, b) => a.due - b.due);
+  learningInAheadWindow.sort((a, b) => a.due - b.due);
+  learningLaterToday.sort((a, b) => a.due - b.due);
+
+  // Sort reviews by priorityBoost desc, then overdue earliest first
+  reviewDueNow.sort((a, b) => {
+    const boostDiff = (b.priorityBoost ?? 0) - (a.priorityBoost ?? 0);
+    if (boostDiff !== 0) return boostDiff;
+    return a.dueAt - b.dueAt;
+  });
+
+  // Sort new cards by priorityBoost desc, then dueAt asc
+  newPool.sort((a, b) => {
+    const boostDiff = (b.priorityBoost ?? 0) - (a.priorityBoost ?? 0);
+    if (boostDiff !== 0) return boostDiff;
+    return a.dueAt - b.dueAt;
+  });
+  const cappedNew = newPool.slice(0, remainingNewBudget);
+
+  // Primary ready queue: due learning -> due review -> capped new -> Learn Ahead learning cards
+  const primaryQueue: StoredFsrsCard[] = [
+    ...learningDueNow.map((x) => x.card),
+    ...reviewDueNow,
+    ...cappedNew,
+  ];
+  const frontIsLearnAhead = primaryQueue.length === 0 && learningInAheadWindow.length > 0;
+  const queue: StoredFsrsCard[] = [
+    ...primaryQueue,
+    ...learningInAheadWindow.map((x) => x.card),
+  ];
+
+  // Determine earliest wakeup timer target among waiting short-term learning cards
+  let nextWakeupAtMs: number | null = null;
+  if (learningInAheadWindow.length > 0) {
+    nextWakeupAtMs = learningInAheadWindow[0].due;
+  }
+  if (learningLaterToday.length > 0) {
+    const candidate = learningLaterToday[0].due;
+    if (nextWakeupAtMs === null || candidate < nextWakeupAtMs) {
+      nextWakeupAtMs = candidate;
+    }
+  }
+
+  return {
+    queue,
+    counts: {
+      newReady: cappedNew.length,
+      learningActive:
+        learningDueNow.length + learningInAheadWindow.length + learningLaterToday.length,
+      reviewReady: reviewDueNow.length,
+    },
+    nextWakeupAtMs,
+    frontIsLearnAhead,
+  };
+}
+
+/**
+ * Filters cards for a custom high-frequency filtered cram deck.
+ */
+export function filterCardsForCramDeck(
+  cards: StoredFsrsCard[],
+  criteria: FilteredCramCriteria,
+  helpers: {
+    nowMs?: number;
+    getConceptStatus?: (conceptId: string) => MasteryStatus;
+    wrongConceptIds?: Set<string>;
+  } = {},
+): StoredFsrsCard[] {
+  const nowMs = helpers.nowMs ?? Date.now();
+  const conceptSet =
+    criteria.conceptIds && criteria.conceptIds.length > 0 ? new Set(criteria.conceptIds) : null;
+  const flagSet =
+    criteria.flagColors && criteria.flagColors.length > 0 ? new Set(criteria.flagColors) : null;
+  const dueCutoffMs =
+    criteria.dueWithinDays && criteria.dueWithinDays > 0
+      ? nowMs + criteria.dueWithinDays * 86_400_000
+      : null;
+
+  return cards
+    .filter((card) => {
+      if (isCardSuspended(card)) return false;
+      if (conceptSet && (!card.conceptId || !conceptSet.has(card.conceptId))) return false;
+      if (criteria.minLapses !== undefined && card.lapses < criteria.minLapses) return false;
+      if (criteria.maxRetrievability !== undefined) {
+        const r = estimateCardRetrievability(card.cardJson, nowMs);
+        if (r === null || r >= criteria.maxRetrievability) return false;
+      }
+      if (criteria.weakMasteryOnly) {
+        const status = helpers.getConceptStatus?.(card.conceptId) ?? 'unassessed';
+        if (!isWeakMastery(status)) return false;
+      }
+      if (criteria.wrongItemsOnly) {
+        const isWrongCard =
+          card.cardType === 'question' ||
+          Boolean(card.conceptId && helpers.wrongConceptIds?.has(card.conceptId));
+        if (!isWrongCard) return false;
+      }
+      if (flagSet && (!card.flagColor || !flagSet.has(card.flagColor))) return false;
+      if (criteria.starredOnly && !card.starred) return false;
+      if (dueCutoffMs !== null && card.dueAt > dueCutoffMs) return false;
+      if (criteria.deckTag && !(card.deckTags ?? []).includes(criteria.deckTag)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      // Highest priority/lapses/urgency first
+      const lapseDiff = b.lapses - a.lapses;
+      if (lapseDiff !== 0) return lapseDiff;
+      const boostDiff = (b.priorityBoost ?? 0) - (a.priorityBoost ?? 0);
+      if (boostDiff !== 0) return boostDiff;
+      return a.dueAt - b.dueAt;
+    });
+}
+
+/**
+ * Pure non-mutating cram rating step when `rescheduleLongTerm === false`:
+ * Guarantees underlying StoredFsrsCard (cardJson, dueAt, reps, lapses) is untouched.
+ */
+export function advanceCramQueueWithoutReschedule(
+  queue: StoredFsrsCard[],
+  grade: ReviewGradeKey,
+): StoredFsrsCard[] {
+  if (queue.length === 0) return [];
+  const [head, ...rest] = queue;
+  if (grade === 'again') {
+    // Re-insert near front (after 2 cards) for immediate intra-cram reinforcement
+    const insertAt = Math.min(2, rest.length);
+    return [...rest.slice(0, insertAt), head, ...rest.slice(insertAt)];
+  }
+  if (grade === 'hard') {
+    // Re-insert at the end of the cram queue
+    return [...rest, head];
+  }
+  // 'good' or 'easy' graduates out of this cram pass without touching FSRS DB state
+  return rest;
+}
+
+export function pushUndoEntry(
+  stack: FsrsUndoEntry[],
+  entry: FsrsUndoEntry,
+): FsrsUndoEntry[] {
+  return [entry, ...stack].slice(0, MAX_FSRS_UNDO_STACK);
+}
+
+export function previewDualTrackGrades(
+  cardJson: string,
+  now = new Date(),
+  settings?: Partial<FsrsDeckSettings>,
+): GradePreview[] {
+  const norm = normalizeFsrsDeckSettings(settings);
+  const prevState = getCardQueueState(cardJson);
+  const nowMs = now.getTime();
+  const basePreviews = previewCardGrades(deserializeCard(cardJson), now, norm.requestRetention);
+  return basePreviews.map((g) => {
+    const shortDue = computeShortTermLearningDueAt(
+      g.key,
+      prevState,
+      g.dueAt,
+      nowMs,
+      norm.learningStepsMinutes,
+    );
+    const effectiveDue = shortDue ?? g.dueAt;
+    return {
+      ...g,
+      dueAt: effectiveDue,
+      nextDueLabel: formatRelativeDue(effectiveDue, nowMs),
+    };
+  });
+}
+
+export function computeCardMaturityBreakdown(
+  cards: StoredFsrsCard[],
+  leechThreshold = DEFAULT_FSRS_DECK_SETTINGS.leechThreshold,
+): CardMaturityBreakdown {
+  let newCount = 0;
+  let learningCount = 0;
+  let youngCount = 0;
+  let matureCount = 0;
+  let suspendedCount = 0;
+  let leechCount = 0;
+
+  for (const card of cards) {
+    if (card.leechFlagged || card.lapses >= leechThreshold) {
+      leechCount++;
+    }
+    if (isCardSuspended(card)) {
+      suspendedCount++;
+      continue;
+    }
+    const state = getCardQueueState(card.cardJson);
+    if (state === 'new') {
+      newCount++;
+    } else if (state === 'learning' || state === 'relearning') {
+      learningCount++;
+    } else {
+      let stability = 0;
+      try {
+        const parsed = deserializeCard(card.cardJson);
+        stability = Number(parsed.stability ?? 0);
+      } catch {
+        stability = 0;
+      }
+      if (stability >= 21) matureCount++;
+      else youngCount++;
+    }
+  }
+
+  return {
+    total: cards.length,
+    newCount,
+    learningCount,
+    youngCount,
+    matureCount,
+    suspendedCount,
+    leechCount,
+  };
+}

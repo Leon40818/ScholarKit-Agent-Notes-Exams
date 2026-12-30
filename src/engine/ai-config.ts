@@ -1,3 +1,9 @@
+import {
+  decryptSecretWithPassphrase,
+  encryptSecretWithPassphrase,
+  isEncryptedSecret,
+} from '@/lib/crypto-vault';
+
 export type AiProvider = 'openai-compatible' | 'openai-responses' | 'gemini' | 'anthropic';
 export type AiStorageMode = 'local' | 'session';
 export type AiThinkingMode = 'default' | 'enabled' | 'disabled';
@@ -124,6 +130,10 @@ export interface AiConfigState {
   plantuml?: AiPlantUmlConfig;
   /** Web search & rich media retrieval config (keys strictly isolated in Web Storage). */
   webSearch?: AiWebSearchConfig;
+  /** Optional local WebCrypto PBKDF2 + AES-256-GCM passphrase vault flag. */
+  vaultEncrypted?: boolean;
+  /** Encrypted verifier sentinel so unlock validates passphrase even when all keys are empty. */
+  vaultVerifier?: string;
 }
 
 export interface AiPresetTemplate {
@@ -169,7 +179,7 @@ export const AI_PRESET_TEMPLATES: AiPresetTemplate[] = [
     badge: 'Responses',
     description: 'OpenAI 新一代 Responses API（原生推理与指令分离）',
     category: 'official',
-    docsUrl: 'https://platform.openai.com/docs/api-reference/responses',
+    docsUrl: 'https://platform.openai.com/api-keys',
     provider: 'openai-responses',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
@@ -325,7 +335,7 @@ export const AI_PRESET_TEMPLATES: AiPresetTemplate[] = [
     badge: '本机免 Key',
     description: '完全离线运行本机大模型，无需 API Key',
     category: 'local',
-    docsUrl: 'https://ollama.com/library',
+    docsUrl: 'https://ollama.com/download',
     provider: 'openai-compatible',
     baseUrl: 'http://127.0.0.1:11434/v1',
     defaultModel: 'qwen2.5:7b',
@@ -337,7 +347,7 @@ export const AI_PRESET_TEMPLATES: AiPresetTemplate[] = [
     badge: '本机免 Key',
     description: '连接本机 LM Studio Local Server（默认 1234 端口）',
     category: 'local',
-    docsUrl: 'https://lmstudio.ai/docs',
+    docsUrl: 'https://lmstudio.ai/',
     provider: 'openai-compatible',
     baseUrl: 'http://127.0.0.1:1234/v1',
     defaultModel: 'local-model',
@@ -1047,6 +1057,10 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
     imageGen: normalizeImageGenConfig(obj.imageGen, defaults.imageGen!),
     plantuml: normalizePlantUmlConfig(obj.plantuml, defaults.plantuml!),
     webSearch: normalizeWebSearchConfig(obj.webSearch, defaults.webSearch!),
+    vaultEncrypted: Boolean(obj.vaultEncrypted),
+    ...(typeof obj.vaultVerifier === 'string' && obj.vaultVerifier.trim()
+      ? { vaultVerifier: obj.vaultVerifier.trim() }
+      : {}),
   };
 }
 
@@ -1247,48 +1261,252 @@ export function getActiveAiProfile(config: AiConfigState): AiProfile {
   );
 }
 
-/**
- * STRICT SECURITY INVARIANT:
- * AI profiles & API keys are ONLY stored in browser localStorage or sessionStorage
- * (never in Dexie IndexedDB and never exported into ProgressSnapshot backups).
- */
-export function loadAiConfig(): AiConfigState {
-  if (typeof window === 'undefined') return createDefaultAiConfig();
-  try {
-    const sessionRaw = window.sessionStorage.getItem(AI_CONFIG_STORAGE_KEY);
-    if (sessionRaw) {
-      return normalizeAiConfig(JSON.parse(sessionRaw), 'session');
-    }
-  } catch {
-    // ignore restricted sessionStorage
-  }
+// ─────────────────────────────────────────────────────────────────────────────
+// Verified Official API Key Portal Direct Links (All 25 External Providers)
+// ─────────────────────────────────────────────────────────────────────────────
 
-  try {
-    const localRaw = window.localStorage.getItem(AI_CONFIG_STORAGE_KEY);
-    if (localRaw) {
-      return normalizeAiConfig(JSON.parse(localRaw), 'local');
-    }
-  } catch {
-    // ignore restricted localStorage
-  }
+export interface ApiKeyPortalLink {
+  url: string;
+  labelZh: string;
+  labelEn: string;
+  isLocal?: boolean;
+}
 
-  return createDefaultAiConfig();
+const WEB_SEARCH_KEY_PORTALS: Record<AiWebSearchProvider, ApiKeyPortalLink> = {
+  tavily: {
+    url: 'https://app.tavily.com',
+    labelZh: '免费申请 Key',
+    labelEn: 'Get Free Key',
+  },
+  serper: {
+    url: 'https://serper.dev',
+    labelZh: '申请 Key',
+    labelEn: 'Get Key',
+  },
+  brave: {
+    url: 'https://brave.com/search/api',
+    labelZh: '申请 Key',
+    labelEn: 'Get Key',
+  },
+  exa: {
+    url: 'https://dashboard.exa.ai',
+    labelZh: '申请 Key',
+    labelEn: 'Get Key',
+  },
+  searxng: {
+    url: 'https://docs.searxng.org/',
+    labelZh: '自建部署文档',
+    labelEn: 'Self-Host Docs',
+    isLocal: true,
+  },
+};
+
+export function resolveWebSearchKeyPortal(provider: AiWebSearchProvider): ApiKeyPortalLink {
+  return WEB_SEARCH_KEY_PORTALS[provider] ?? WEB_SEARCH_KEY_PORTALS.tavily;
+}
+
+export function resolveChatKeyPortal(
+  profile: Pick<AiProfile, 'provider' | 'baseUrl' | 'name' | 'id'>,
+): ApiKeyPortalLink | null {
+  const urlLower = (profile.baseUrl || '').toLowerCase();
+  const nameLower = `${profile.name || ''} ${profile.id || ''}`.toLowerCase();
+
+  if (urlLower.includes('localhost:11434') || urlLower.includes('127.0.0.1:11434') || nameLower.includes('ollama')) {
+    return { url: 'https://ollama.com/download', labelZh: '下载与指南', labelEn: 'Download & Guide', isLocal: true };
+  }
+  if (urlLower.includes('localhost:1234') || urlLower.includes('127.0.0.1:1234') || nameLower.includes('lm studio') || nameLower.includes('lmstudio')) {
+    return { url: 'https://lmstudio.ai/', labelZh: '下载与指南', labelEn: 'Download & Guide', isLocal: true };
+  }
+  if (urlLower.includes('deepseek.com') || nameLower.includes('deepseek')) {
+    return { url: 'https://platform.deepseek.com/api_keys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (profile.provider === 'gemini' || urlLower.includes('generativelanguage.googleapis.com') || nameLower.includes('gemini')) {
+    return { url: 'https://aistudio.google.com/apikey', labelZh: '获取免费/付费 Key', labelEn: 'Get API Key' };
+  }
+  if (profile.provider === 'anthropic' || urlLower.includes('anthropic.com') || nameLower.includes('claude')) {
+    return { url: 'https://console.anthropic.com/settings/keys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('api.x.ai') || nameLower.includes('grok') || nameLower.includes('xai')) {
+    return { url: 'https://console.x.ai/', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('moonshot.cn') || nameLower.includes('kimi') || nameLower.includes('moonshot')) {
+    return { url: 'https://platform.moonshot.cn/console/api-keys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('bigmodel.cn') || nameLower.includes('智谱') || nameLower.includes('glm') || nameLower.includes('zhipu')) {
+    return { url: 'https://open.bigmodel.cn/usercenter/apikeys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('dashscope.aliyuncs.com') || nameLower.includes('百炼') || nameLower.includes('dashscope') || nameLower.includes('qwen')) {
+    return { url: 'https://bailian.console.aliyun.com/', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('openrouter.ai') || nameLower.includes('openrouter')) {
+    return { url: 'https://openrouter.ai/keys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('siliconflow.cn')) {
+    return { url: 'https://cloud.siliconflow.cn/account/ak', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('siliconflow.com') || nameLower.includes('siliconflow') || nameLower.includes('硅基')) {
+    return { url: 'https://cloud.siliconflow.com/account/ak', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('groq.com') || nameLower.includes('groq')) {
+    return { url: 'https://console.groq.com/keys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (urlLower.includes('together.xyz') || nameLower.includes('together')) {
+    return { url: 'https://api.together.xyz/settings/api-keys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  if (profile.provider === 'openai-responses' || urlLower.includes('api.openai.com') || nameLower.includes('openai')) {
+    return { url: 'https://platform.openai.com/api-keys', labelZh: '获取 API Key', labelEn: 'Get API Key' };
+  }
+  // Fallback to matching preset docsUrl if available
+  const preset = AI_PRESET_TEMPLATES.find((t) => t.baseUrl && urlLower.includes(t.baseUrl.toLowerCase().replace(/^https?:\/\//, '')));
+  if (preset?.docsUrl) {
+    return {
+      url: preset.docsUrl,
+      labelZh: preset.allowsEmptyKey ? '下载与指南' : '获取 API Key',
+      labelEn: preset.allowsEmptyKey ? 'Download & Guide' : 'Get API Key',
+      isLocal: Boolean(preset.allowsEmptyKey),
+    };
+  }
+  return null;
+}
+
+export function resolveImageKeyPortal(
+  imageConfig: Pick<AiImageGenConfig, 'protocol' | 'baseUrl'>,
+): ApiKeyPortalLink {
+  const urlLower = (imageConfig.baseUrl || '').toLowerCase();
+  if (imageConfig.protocol === 'gemini-image' || urlLower.includes('googleapis.com')) {
+    return { url: 'https://aistudio.google.com/apikey', labelZh: '获取绘图 Key', labelEn: 'Get Image Key' };
+  }
+  if (imageConfig.protocol === 'openai-images' || urlLower.includes('api.openai.com')) {
+    return { url: 'https://platform.openai.com/api-keys', labelZh: '获取绘图 Key', labelEn: 'Get Image Key' };
+  }
+  if (urlLower.includes('siliconflow.cn')) {
+    return { url: 'https://cloud.siliconflow.cn/account/ak', labelZh: '获取绘图 Key', labelEn: 'Get Image Key' };
+  }
+  return { url: 'https://cloud.siliconflow.com/account/ak', labelZh: '获取绘图 Key', labelEn: 'Get Image Key' };
+}
+
+export function resolveEmbeddingKeyPortal(
+  embConfig: Pick<AiEmbeddingConfig, 'provider' | 'baseUrl'>,
+): ApiKeyPortalLink {
+  const urlLower = (embConfig.baseUrl || '').toLowerCase();
+  if (embConfig.provider === 'gemini' || urlLower.includes('googleapis.com')) {
+    return { url: 'https://aistudio.google.com/apikey', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
+  }
+  if (urlLower.includes('localhost:11434') || urlLower.includes('127.0.0.1:11434')) {
+    return { url: 'https://ollama.com/download', labelZh: '下载与指南', labelEn: 'Download & Guide', isLocal: true };
+  }
+  if (urlLower.includes('siliconflow.cn')) {
+    return { url: 'https://cloud.siliconflow.cn/account/ak', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
+  }
+  if (urlLower.includes('siliconflow.com')) {
+    return { url: 'https://cloud.siliconflow.com/account/ak', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
+  }
+  if (urlLower.includes('api.openai.com')) {
+    return { url: 'https://platform.openai.com/api-keys', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
+  }
+  if (urlLower.includes('bigmodel.cn')) {
+    return { url: 'https://open.bigmodel.cn/usercenter/apikeys', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
+  }
+  if (urlLower.includes('dashscope.aliyuncs.com')) {
+    return { url: 'https://bailian.console.aliyun.com/', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
+  }
+  return { url: 'https://cloud.siliconflow.com/account/ak', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Optional WebCrypto Passphrase Vault (In-Memory Closure Only, Zero Plaintext On Disk)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const VAULT_VERIFIER_PLAINTEXT = 'scholarkit-vault-verifier:v1';
+let vaultPassphraseInMemory: string | null = null;
+let unlockedConfigCache: AiConfigState | null = null;
+let vaultPersistSeq = 0;
+
+function hasAnyEncryptedSecrets(cfg: AiConfigState): boolean {
+  if (cfg.vaultEncrypted) return true;
+  if (isEncryptedSecret(cfg.vaultVerifier)) return true;
+  for (const p of cfg.profiles) {
+    if (isEncryptedSecret(p.apiKey)) return true;
+    if (p.apiKeys?.some((k) => isEncryptedSecret(k.key))) return true;
+  }
+  if (isEncryptedSecret(cfg.embedding?.apiKey)) return true;
+  if (isEncryptedSecret(cfg.imageGen?.apiKey)) return true;
+  if (isEncryptedSecret(cfg.webSearch?.apiKey)) return true;
+  return false;
 }
 
 /**
- * Persists AI config strictly to the selected Web Storage tier and immediately
- * wipes the opposite storage tier so no stale API key copy lingers behind.
+ * Merges non-secret updates onto an existing locked vault payload without ever
+ * wiping or downgrading encrypted API keys stored on disk.
  */
-export function saveAiConfig(next: AiConfigState): AiConfigState {
-  const normalized = normalizeAiConfig(next, next.storageMode);
-  if (typeof window === 'undefined') return normalized;
+function preserveLockedEncryptedSecrets(
+  next: AiConfigState,
+  storedLocked: AiConfigState,
+): AiConfigState {
+  const storedById = new Map<string, AiProfile>(storedLocked.profiles.map((p) => [p.id, p]));
+  const mergedProfiles = next.profiles.map((p) => {
+    const prev = storedById.get(p.id);
+    if (!prev) return p;
+    return {
+      ...p,
+      apiKey: p.apiKey || prev.apiKey,
+      apiKeys:
+        (p.apiKeys ?? []).some((k) => Boolean(k.key))
+          ? p.apiKeys
+          : prev.apiKeys,
+    };
+  });
+  return {
+    ...next,
+    vaultEncrypted: true,
+    vaultVerifier: storedLocked.vaultVerifier,
+    profiles: mergedProfiles,
+    embedding: next.embedding
+      ? {
+          ...next.embedding,
+          apiKey: next.embedding.apiKey || storedLocked.embedding?.apiKey || '',
+        }
+      : storedLocked.embedding,
+    imageGen: next.imageGen
+      ? {
+          ...next.imageGen,
+          apiKey: next.imageGen.apiKey || storedLocked.imageGen?.apiKey || '',
+        }
+      : storedLocked.imageGen,
+    webSearch: next.webSearch
+      ? {
+          ...next.webSearch,
+          apiKey: next.webSearch.apiKey || storedLocked.webSearch?.apiKey || '',
+        }
+      : storedLocked.webSearch,
+  };
+}
 
-  const serialized = JSON.stringify(normalized);
-  if (normalized.storageMode === 'session') {
+function readRawStoredAiConfig(): AiConfigState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const sessionRaw = window.sessionStorage.getItem(AI_CONFIG_STORAGE_KEY);
+    if (sessionRaw) return normalizeAiConfig(JSON.parse(sessionRaw), 'session');
+  } catch {
+    // ignore
+  }
+  try {
+    const localRaw = window.localStorage.getItem(AI_CONFIG_STORAGE_KEY);
+    if (localRaw) return normalizeAiConfig(JSON.parse(localRaw), 'local');
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function writeRawStoredAiConfig(cfg: AiConfigState): void {
+  if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify(cfg);
+  if (cfg.storageMode === 'session') {
     try {
       window.sessionStorage.setItem(AI_CONFIG_STORAGE_KEY, serialized);
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
     try {
       window.localStorage.removeItem(AI_CONFIG_STORAGE_KEY);
@@ -1299,13 +1517,327 @@ export function saveAiConfig(next: AiConfigState): AiConfigState {
     try {
       window.localStorage.setItem(AI_CONFIG_STORAGE_KEY, serialized);
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
     try {
       window.sessionStorage.removeItem(AI_CONFIG_STORAGE_KEY);
     } catch {
       // ignore
     }
+  }
+}
+
+function redactLockedSecretsForSyncRead(cfg: AiConfigState): AiConfigState {
+  return {
+    ...cfg,
+    profiles: cfg.profiles.map((p) => ({
+      ...p,
+      apiKey: isEncryptedSecret(p.apiKey) ? '' : p.apiKey,
+      apiKeys: (p.apiKeys ?? []).map((k) => ({
+        ...k,
+        key: isEncryptedSecret(k.key) ? '' : k.key,
+      })),
+    })),
+    embedding: cfg.embedding
+      ? { ...cfg.embedding, apiKey: isEncryptedSecret(cfg.embedding.apiKey) ? '' : cfg.embedding.apiKey }
+      : undefined,
+    imageGen: cfg.imageGen
+      ? { ...cfg.imageGen, apiKey: isEncryptedSecret(cfg.imageGen.apiKey) ? '' : cfg.imageGen.apiKey }
+      : undefined,
+    webSearch: cfg.webSearch
+      ? { ...cfg.webSearch, apiKey: isEncryptedSecret(cfg.webSearch.apiKey) ? '' : cfg.webSearch.apiKey }
+      : undefined,
+  };
+}
+
+async function encryptConfigSecrets(
+  cfg: AiConfigState,
+  passphrase: string,
+): Promise<AiConfigState> {
+  const profiles: AiProfile[] = [];
+  for (const p of cfg.profiles) {
+    const encApiKey = p.apiKey ? await encryptSecretWithPassphrase(p.apiKey, passphrase) : '';
+    const encPool: AiApiKeyEntry[] = [];
+    for (const entry of p.apiKeys ?? []) {
+      encPool.push({
+        ...entry,
+        key: entry.key ? await encryptSecretWithPassphrase(entry.key, passphrase) : '',
+      });
+    }
+    profiles.push({
+      ...p,
+      apiKey: encApiKey,
+      apiKeys: encPool,
+    });
+  }
+  const vaultVerifier = await encryptSecretWithPassphrase(VAULT_VERIFIER_PLAINTEXT, passphrase);
+  return {
+    ...cfg,
+    vaultEncrypted: true,
+    vaultVerifier,
+    profiles,
+    embedding: cfg.embedding
+      ? {
+          ...cfg.embedding,
+          apiKey: cfg.embedding.apiKey
+            ? await encryptSecretWithPassphrase(cfg.embedding.apiKey, passphrase)
+            : '',
+        }
+      : undefined,
+    imageGen: cfg.imageGen
+      ? {
+          ...cfg.imageGen,
+          apiKey: cfg.imageGen.apiKey
+            ? await encryptSecretWithPassphrase(cfg.imageGen.apiKey, passphrase)
+            : '',
+        }
+      : undefined,
+    webSearch: cfg.webSearch
+      ? {
+          ...cfg.webSearch,
+          apiKey: cfg.webSearch.apiKey
+            ? await encryptSecretWithPassphrase(cfg.webSearch.apiKey, passphrase)
+            : '',
+        }
+      : undefined,
+  };
+}
+
+async function decryptConfigSecrets(
+  cfg: AiConfigState,
+  passphrase: string,
+): Promise<AiConfigState> {
+  if (cfg.vaultVerifier) {
+    const verified = await decryptSecretWithPassphrase(cfg.vaultVerifier, passphrase);
+    if (verified !== VAULT_VERIFIER_PLAINTEXT) {
+      throw new Error('Incorrect passphrase or corrupted vault verifier.');
+    }
+  }
+  const profiles: AiProfile[] = [];
+  for (const p of cfg.profiles) {
+    const decApiKey = p.apiKey ? await decryptSecretWithPassphrase(p.apiKey, passphrase) : '';
+    const decPool: AiApiKeyEntry[] = [];
+    for (const entry of p.apiKeys ?? []) {
+      decPool.push({
+        ...entry,
+        key: entry.key ? await decryptSecretWithPassphrase(entry.key, passphrase) : '',
+      });
+    }
+    profiles.push({
+      ...p,
+      apiKey: decApiKey,
+      apiKeys: decPool,
+    });
+  }
+  const vaultVerifier = await encryptSecretWithPassphrase(VAULT_VERIFIER_PLAINTEXT, passphrase);
+  return {
+    ...cfg,
+    vaultEncrypted: true,
+    vaultVerifier,
+    profiles,
+    embedding: cfg.embedding
+      ? {
+          ...cfg.embedding,
+          apiKey: cfg.embedding.apiKey
+            ? await decryptSecretWithPassphrase(cfg.embedding.apiKey, passphrase)
+            : '',
+        }
+      : undefined,
+    imageGen: cfg.imageGen
+      ? {
+          ...cfg.imageGen,
+          apiKey: cfg.imageGen.apiKey
+            ? await decryptSecretWithPassphrase(cfg.imageGen.apiKey, passphrase)
+            : '',
+        }
+      : undefined,
+    webSearch: cfg.webSearch
+      ? {
+          ...cfg.webSearch,
+          apiKey: cfg.webSearch.apiKey
+            ? await decryptSecretWithPassphrase(cfg.webSearch.apiKey, passphrase)
+            : '',
+        }
+      : undefined,
+  };
+}
+
+export function isAiVaultLocked(): boolean {
+  if (unlockedConfigCache && vaultPassphraseInMemory) return false;
+  const raw = readRawStoredAiConfig();
+  return Boolean(raw && hasAnyEncryptedSecrets(raw));
+}
+
+export function isAiVaultUnlocked(): boolean {
+  return Boolean(unlockedConfigCache && vaultPassphraseInMemory);
+}
+
+export function lockAiVaultInMemory(): void {
+  vaultPersistSeq++;
+  vaultPassphraseInMemory = null;
+  unlockedConfigCache = null;
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function enableAiVaultEncryption(
+  passphrase: string,
+  configOverride?: AiConfigState,
+): Promise<AiConfigState> {
+  const seq = ++vaultPersistSeq;
+  const source = configOverride ?? loadAiConfig();
+  const base = normalizeAiConfig(source, source.storageMode);
+  const encrypted = await encryptConfigSecrets(base, passphrase);
+  if (seq !== vaultPersistSeq) {
+    return unlockedConfigCache ?? loadAiConfig();
+  }
+  vaultPassphraseInMemory = passphrase;
+  unlockedConfigCache = { ...base, vaultEncrypted: true, vaultVerifier: encrypted.vaultVerifier };
+  writeRawStoredAiConfig(encrypted);
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+    } catch {
+      // ignore
+    }
+  }
+  return unlockedConfigCache;
+}
+
+export async function unlockAiVault(
+  passphrase: string,
+): Promise<{ ok: true; config: AiConfigState } | { ok: false; error: string }> {
+  const raw = readRawStoredAiConfig();
+  if (!raw || !hasAnyEncryptedSecrets(raw)) {
+    const fallback = raw ?? createDefaultAiConfig();
+    return { ok: true, config: fallback };
+  }
+  try {
+    const decrypted = await decryptConfigSecrets(raw, passphrase);
+    vaultPersistSeq++;
+    vaultPassphraseInMemory = passphrase;
+    unlockedConfigCache = decrypted;
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+      } catch {
+        // ignore
+      }
+    }
+    return { ok: true, config: decrypted };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unlock failed',
+    };
+  }
+}
+
+export async function disableAiVaultEncryption(): Promise<AiConfigState> {
+  vaultPersistSeq++;
+  const current = unlockedConfigCache ?? loadAiConfig();
+  const plain: AiConfigState = { ...current, vaultEncrypted: false };
+  delete plain.vaultVerifier;
+  vaultPassphraseInMemory = null;
+  unlockedConfigCache = null;
+  writeRawStoredAiConfig(plain);
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+    } catch {
+      // ignore
+    }
+  }
+  return plain;
+}
+
+export async function saveAiConfigAsync(next: AiConfigState): Promise<AiConfigState> {
+  const normalized = normalizeAiConfig(next, next.storageMode);
+  if (typeof window === 'undefined') return normalized;
+
+  if (normalized.vaultEncrypted && vaultPassphraseInMemory) {
+    const seq = ++vaultPersistSeq;
+    const pass = vaultPassphraseInMemory;
+    unlockedConfigCache = { ...normalized, vaultEncrypted: true };
+    const encrypted = await encryptConfigSecrets(normalized, pass);
+    if (seq === vaultPersistSeq && vaultPassphraseInMemory === pass) {
+      unlockedConfigCache = { ...normalized, vaultEncrypted: true, vaultVerifier: encrypted.vaultVerifier };
+      writeRawStoredAiConfig(encrypted);
+      try {
+        window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+      } catch {
+        // ignore
+      }
+    }
+    return unlockedConfigCache ?? loadAiConfig();
+  }
+  return saveAiConfig(normalized);
+}
+
+/**
+ * STRICT SECURITY INVARIANT:
+ * AI profiles & API keys are ONLY stored in browser localStorage or sessionStorage
+ * (never in Dexie IndexedDB and never exported into ProgressSnapshot backups).
+ */
+export function loadAiConfig(): AiConfigState {
+  if (typeof window === 'undefined') return createDefaultAiConfig();
+  if (unlockedConfigCache && vaultPassphraseInMemory) {
+    return unlockedConfigCache;
+  }
+  const stored = readRawStoredAiConfig();
+  if (!stored) return createDefaultAiConfig();
+  if (hasAnyEncryptedSecrets(stored)) {
+    return redactLockedSecretsForSyncRead(stored);
+  }
+  return stored;
+}
+
+/**
+ * Persists AI config strictly to the selected Web Storage tier and immediately
+ * wipes the opposite storage tier so no stale API key copy lingers behind.
+ */
+export function saveAiConfig(next: AiConfigState): AiConfigState {
+  const normalized = normalizeAiConfig(next, next.storageMode);
+  if (typeof window === 'undefined') return normalized;
+
+  if (normalized.vaultEncrypted && vaultPassphraseInMemory) {
+    const seq = ++vaultPersistSeq;
+    const pass = vaultPassphraseInMemory;
+    unlockedConfigCache = { ...normalized, vaultEncrypted: true };
+    void encryptConfigSecrets(normalized, pass)
+      .then((encrypted) => {
+        if (seq !== vaultPersistSeq || vaultPassphraseInMemory !== pass) return;
+        if (unlockedConfigCache) {
+          unlockedConfigCache = { ...unlockedConfigCache, vaultVerifier: encrypted.vaultVerifier };
+        }
+        writeRawStoredAiConfig(encrypted);
+      })
+      .catch(() => undefined);
+  } else {
+    const existingRaw = readRawStoredAiConfig();
+    if (existingRaw && hasAnyEncryptedSecrets(existingRaw) && !vaultPassphraseInMemory) {
+      // Vault is locked: preserve all encrypted secrets on disk while saving non-secret fields safely
+      vaultPersistSeq++;
+      const preserved = preserveLockedEncryptedSecrets(normalized, existingRaw);
+      writeRawStoredAiConfig(preserved);
+      try {
+        window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+      } catch {
+        // ignore
+      }
+      return redactLockedSecretsForSyncRead(preserved);
+    }
+    vaultPersistSeq++;
+    vaultPassphraseInMemory = null;
+    unlockedConfigCache = null;
+    const plain = { ...normalized, vaultEncrypted: false };
+    delete plain.vaultVerifier;
+    writeRawStoredAiConfig(plain);
   }
 
   try {
@@ -1317,6 +1849,9 @@ export function saveAiConfig(next: AiConfigState): AiConfigState {
 }
 
 export function clearAllAiConfigStorage(): void {
+  vaultPersistSeq++;
+  vaultPassphraseInMemory = null;
+  unlockedConfigCache = null;
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(AI_CONFIG_STORAGE_KEY);

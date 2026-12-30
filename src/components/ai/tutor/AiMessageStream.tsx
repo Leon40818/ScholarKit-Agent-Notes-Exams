@@ -1,10 +1,16 @@
+import { useState } from 'react';
 import {
   ArrowDown,
+  Check,
+  Copy,
+  ExternalLink,
   ListOrdered,
+  Lock,
   Settings,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { isAiVaultLocked } from '@/engine/ai-config';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DEFAULT_QUICK_CHIPS } from './helpers';
@@ -74,6 +80,29 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
     setQaOutlineOpen,
     scrollToThreadBottom,
   } = ctrl;
+
+  const [copiedFallbackPrompt, setCopiedFallbackPrompt] = useState(false);
+  const vaultLocked = isAiVaultLocked();
+
+  const handleCopyExternalContextPrompt = async () => {
+    const activeConcept = activeConceptId
+      ? activeCourse.concepts[activeConceptId]?.concept
+      : undefined;
+    const text = activeConcept
+      ? isEn
+        ? `Please explain the course concept "${activeConcept.titleEn}" (${activeConcept.titleZh}) clearly with an everyday intuition analogy, its decisive boundary conditions, and 2 quick self-check questions.\n\nReference note excerpt:\n${activeConcept.plainTextEn.slice(0, 600)}`
+        : `请结合以下课程笔记，用通俗直觉类比 + 关键辨析边界 + 2 道快速自测题帮我彻底掌握「${activeConcept.titleZh}（${activeConcept.titleEn}）」：\n\n${activeConcept.plainTextEn.slice(0, 600)}`
+      : isEn
+        ? `Please act as my course study tutor and explain the key concepts I am studying with concrete examples and boundary pitfalls.`
+        : `请你作为我的课程学习助教，结合直觉类比、易混辨析和分步示例帮我梳理当前学习内容。`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedFallbackPrompt(true);
+      window.setTimeout(() => setCopiedFallbackPrompt(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
       <div className="relative flex flex-1 min-h-0 flex-col">
@@ -148,6 +177,70 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
               ))}
             </div>
 
+            {vaultLocked && (
+              <div
+                data-testid="ai-vault-locked-banner"
+                className="flex items-center justify-between gap-2 rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-2 text-[11px] text-foreground"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                  <span>
+                    {isEn
+                      ? 'Your local API Key vault is locked for this tab.'
+                      : '本地加密保险箱已上锁，解锁后即可恢复全部密钥。'}
+                  </span>
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  {isEn ? 'Unlock' : '前往解锁'}
+                </Button>
+              </div>
+            )}
+
+            {/* 2-Step Quick Onboarding Guide with Direct Official Key Portals */}
+            <div className="rounded-lg border border-border bg-surface p-2.5 space-y-2 text-[11px]">
+              <div className="font-semibold text-foreground">
+                {isEn ? '2-Step Quick Start (BYOK)' : '两步极速启用 AI 助教'}
+              </div>
+              <ol className="list-decimal space-y-1.5 pl-4 text-muted-foreground">
+                <li>
+                  <span>
+                    {isEn ? 'Get an API Key from any provider: ' : '点击任意官网免费或按量获取 API Key：'}
+                  </span>
+                  <span className="mt-1 flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ['DeepSeek', 'https://platform.deepseek.com/api_keys'],
+                        ['Gemini (Free tier)', 'https://aistudio.google.com/apikey'],
+                        ['SiliconFlow', 'https://cloud.siliconflow.cn/account/ak'],
+                        ['OpenAI', 'https://platform.openai.com/api-keys'],
+                      ] as const
+                    ).map(([label, href]) => (
+                      <a
+                        key={label}
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50"
+                      >
+                        <span>{label}</span>
+                        <ExternalLink className="h-2.5 w-2.5" strokeWidth={1.75} />
+                      </a>
+                    ))}
+                  </span>
+                </li>
+                <li>
+                  {isEn
+                    ? 'Click "Configure AI API" below, paste your key, and start asking questions.'
+                    : '点击下方「配置 AI API」粘贴保存即可直接结合笔记提问。'}
+                </li>
+              </ol>
+            </div>
+
             <div className="flex items-start gap-1.5 rounded-lg border border-sem-ok/25 bg-sem-ok-soft/45 px-2.5 py-2 text-[11px] text-foreground/90">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sem-ok" strokeWidth={1.75} />
               <span>
@@ -157,18 +250,41 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
               </span>
             </div>
 
-            {/* Single Primary CTA when onboarding */}
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              data-testid="ai-onboarding-config-btn"
-              onClick={() => setSettingsOpen(true)}
-              className="w-full"
-            >
-              <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isEn ? 'Configure AI API' : '配置 AI API'}
-            </Button>
+            {/* Single Primary CTA when onboarding + Zero-Key Copy Fallback */}
+            <div className="space-y-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                data-testid="ai-onboarding-config-btn"
+                onClick={() => setSettingsOpen(true)}
+                className="w-full"
+              >
+                <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
+                {isEn ? 'Configure AI API' : '配置 AI API'}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="ai-onboarding-copy-fallback-btn"
+                onClick={() => void handleCopyExternalContextPrompt()}
+                className="w-full"
+              >
+                {copiedFallbackPrompt ? (
+                  <Check className="h-3.5 w-3.5 text-sem-ok" strokeWidth={1.75} />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+                {copiedFallbackPrompt
+                  ? isEn
+                    ? 'Copied Prompt — Paste into ChatGPT / DeepSeek!'
+                    : '已复制提问词，直接粘贴到 ChatGPT / DeepSeek！'
+                  : isEn
+                    ? 'No Key Yet? Copy Context Prompt for ChatGPT / DeepSeek'
+                    : '暂时不配 Key？一键复制当前学习上下文去 ChatGPT / DeepSeek'}
+              </Button>
+            </div>
           </div>
         )}
 

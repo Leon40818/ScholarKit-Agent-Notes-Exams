@@ -34,6 +34,37 @@ import {
   type TocItem,
 } from '@schema/index';
 
+export type CompileDiagnosticSeverity = 'error' | 'warning';
+
+export interface CompileDiagnostic {
+  severity: CompileDiagnosticSeverity;
+  code:
+    | 'KATEX_SYNTAX_ERROR'
+    | 'UNCLOSED_CLOZE'
+    | 'EMPTY_CLOZE'
+    | 'OVERSIZED_CLOZE'
+    | 'UNKNOWN_DIRECTIVE'
+    | 'INVALID_PRIORITY'
+    | 'INVALID_RELATION_TYPE'
+    | 'MISSING_CONCEPT_ID'
+    | 'MISSING_BILINGUAL_SIDE'
+    | 'BILINGUAL_ALIGNMENT_MISMATCH'
+    | 'COMPARE_ZH_TABLE_MISSING'
+    | 'COMPARE_COLUMN_MISMATCH'
+    | 'COMPARE_ROW_MISMATCH'
+    | 'EXAMPLE_STEP_MISMATCH'
+    | 'PREREQ_DAG_CYCLE'
+    | 'DANGLING_PREREQ';
+  filePath: string;
+  blockId?: string;
+  message: string;
+}
+
+export interface CompileMarkdownOptions {
+  diagnostics?: CompileDiagnostic[];
+  strictKatex?: boolean;
+}
+
 const VALID_RELATION_TYPES = new Set<ConceptRelationType>([
   'prereq',
   'extends',
@@ -43,7 +74,12 @@ const VALID_RELATION_TYPES = new Set<ConceptRelationType>([
   'relates',
 ]);
 
-function parseRelationsAttr(raw: string | null | undefined): ConceptRelationEdge[] {
+function parseRelationsAttr(
+  raw: string | null | undefined,
+  diagnostics?: CompileDiagnostic[],
+  filePath = '',
+  blockId?: string,
+): ConceptRelationEdge[] {
   if (!raw || !raw.trim()) return [];
   const edges: ConceptRelationEdge[] = [];
   const seen = new Set<string>();
@@ -57,6 +93,15 @@ function parseRelationsAttr(raw: string | null | undefined): ConceptRelationEdge
       const maybeType = cleaned.slice(0, colonIdx).trim().toLowerCase() as ConceptRelationType;
       if (VALID_RELATION_TYPES.has(maybeType)) {
         type = maybeType;
+        targetId = cleaned.slice(colonIdx + 1).trim();
+      } else {
+        diagnostics?.push({
+          severity: 'error',
+          code: 'INVALID_RELATION_TYPE',
+          filePath,
+          blockId,
+          message: `Unknown concept relation type "${maybeType}" in "${cleaned}".`,
+        });
         targetId = cleaned.slice(colonIdx + 1).trim();
       }
     }
@@ -274,6 +319,10 @@ interface InlineTransformContext {
   clozeItems: ClozeItem[];
   clozeCounter: { value: number };
   assetBaseDir?: string;
+  diagnostics?: CompileDiagnostic[];
+  filePath?: string;
+  blockId?: string;
+  strictKatex?: boolean;
 }
 
 async function resolveInlineImages(tree: MdastNode, assetBaseDir?: string): Promise<void> {
@@ -367,6 +416,29 @@ function transformInlineFeatures(tree: MdastNode, ctx: InlineTransformContext): 
       }
 
       if (closeIdx === -1 || closeIdx === i + 1) {
+        // Distinguish literal equality comparison (e.g. `x == y` with spaces around `==`) vs broken cloze
+        const prevPiece = i > 0 ? pieces[i - 1] : undefined;
+        const nextPiece = i + 1 < pieces.length ? pieces[i + 1] : undefined;
+        const prevText = prevPiece?.kind === 'node' && prevPiece.node.type === 'text' ? prevPiece.node.value || '' : '';
+        const nextText = nextPiece?.kind === 'node' && nextPiece.node.type === 'text' ? nextPiece.node.value || '' : '';
+        const looksLikeEqualityOp = /\s$/.test(prevText) && /^\s/.test(nextText);
+        if (closeIdx === i + 1) {
+          ctx.diagnostics?.push({
+            severity: 'error',
+            code: 'EMPTY_CLOZE',
+            filePath: ctx.filePath || '',
+            blockId: ctx.blockId,
+            message: `Empty cloze marker "====" detected in "${fullParagraphPlain.slice(0, 80)}".`,
+          });
+        } else if (!looksLikeEqualityOp) {
+          ctx.diagnostics?.push({
+            severity: 'error',
+            code: 'UNCLOSED_CLOZE',
+            filePath: ctx.filePath || '',
+            blockId: ctx.blockId,
+            message: `Unclosed cloze marker "==" detected in "${fullParagraphPlain.slice(0, 80)}".`,
+          });
+        }
         // Unmatched or empty marker -> preserve literal '=='
         nextChildren.push({ type: 'text', value: '==' });
         i++;
@@ -396,6 +468,17 @@ function transformInlineFeatures(tree: MdastNode, ctx: InlineTransformContext): 
       }
 
       const plainAnswer = extractPlainText(innerNodes);
+      const enWords = plainAnswer.trim().split(/\s+/).filter(Boolean).length;
+      const cjkChars = (plainAnswer.match(/[\u3400-\u9fff\uf900-\ufaff]/g) || []).length;
+      if ((ctx.lang !== 'zh' && cjkChars === 0 && enWords > 12) || (cjkChars > 28)) {
+        ctx.diagnostics?.push({
+          severity: 'error',
+          code: 'OVERSIZED_CLOZE',
+          filePath: ctx.filePath || '',
+          blockId: ctx.blockId,
+          message: `Whole-sentence cloze detected (${enWords} words / ${cjkChars} CJK chars): "${plainAnswer.slice(0, 72)}".`,
+        });
+      }
       const clozeId = `${ctx.prefix}-c${++ctx.clozeCounter.value}`;
 
       // Build clean context snippet around the answer
@@ -452,15 +535,48 @@ function transformInlineFeatures(tree: MdastNode, ctx: InlineTransformContext): 
 const MULTILINE_LATEX_RE =
   /\\\\|\\begin\{(?:aligned|align\*?|gathered|gather\*?|split|cases|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix)\}/;
 
-function renderMathNodesWithRootKatex(tree: MdastNode, insideCloze = false): void {
-  const inCloze = insideCloze || tree.type === 'clozeNode';
-
-  if (tree.type === 'math') {
-    const rendered = katex.renderToString(tree.value || '', {
-      displayMode: true,
+function renderKatexSafe(
+  rawLatex: string,
+  displayMode: boolean,
+  ctx?: InlineTransformContext,
+): string {
+  try {
+    return katex.renderToString(rawLatex, {
+      displayMode,
+      throwOnError: true,
+      strict: false,
+    });
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    ctx?.diagnostics?.push({
+      severity: 'error',
+      code: 'KATEX_SYNTAX_ERROR',
+      filePath: ctx.filePath || '',
+      blockId: ctx.blockId,
+      message: `KaTeX parse error in "${rawLatex.slice(0, 90)}": ${errMsg}`,
+    });
+    if (ctx?.strictKatex) {
+      throw new Error(
+        `KaTeX syntax error in ${ctx.filePath || 'fragment'}${ctx.blockId ? ` (${ctx.blockId})` : ''}: ${errMsg}`,
+      );
+    }
+    return katex.renderToString(rawLatex, {
+      displayMode,
       throwOnError: false,
       strict: false,
     });
+  }
+}
+
+function renderMathNodesWithRootKatex(
+  tree: MdastNode,
+  ctx?: InlineTransformContext,
+  insideCloze = false,
+): void {
+  const inCloze = insideCloze || tree.type === 'clozeNode';
+
+  if (tree.type === 'math') {
+    const rendered = renderKatexSafe(tree.value || '', true, ctx);
     tree.type = 'html';
     tree.value = `<div class="sk-math-block">${rendered}</div>`;
     delete tree.children;
@@ -472,11 +588,7 @@ function renderMathNodesWithRootKatex(tree: MdastNode, insideCloze = false): voi
     const raw = tree.value || '';
     const isDoubleDollar = Boolean(tree.data?.isDoubleDollar);
     const shouldPromoteToBlock = !inCloze && (isDoubleDollar || MULTILINE_LATEX_RE.test(raw));
-    const rendered = katex.renderToString(raw, {
-      displayMode: shouldPromoteToBlock,
-      throwOnError: false,
-      strict: false,
-    });
+    const rendered = renderKatexSafe(raw, shouldPromoteToBlock, ctx);
     tree.type = 'html';
     tree.value = shouldPromoteToBlock
       ? `<span class="sk-math-block sk-math-inline-promoted">${rendered}</span>`
@@ -488,7 +600,7 @@ function renderMathNodesWithRootKatex(tree: MdastNode, insideCloze = false): voi
 
   if (tree.children) {
     for (const child of tree.children) {
-      renderMathNodesWithRootKatex(child, inCloze);
+      renderMathNodesWithRootKatex(child, ctx, inCloze);
     }
   }
 }
@@ -589,7 +701,7 @@ async function renderNodesToHtml(
   const root: MdastNode = { type: 'root', children: cloneNode(nodes) };
   await resolveInlineImages(root, ctx.assetBaseDir);
   transformInlineFeatures(root, ctx);
-  renderMathNodesWithRootKatex(root);
+  renderMathNodesWithRootKatex(root, ctx);
   const proc = await getHtmlProcessor();
   const hast = await proc.run(root);
   return proc.stringify(hast);
@@ -767,6 +879,7 @@ export async function renderMarkdownFragment(
   markdown: string,
   prefix = 'frag',
   assetBaseDir?: string,
+  options?: CompileMarkdownOptions & { filePath?: string; blockId?: string },
 ): Promise<{ html: string; plainText: string; clozeItems: ClozeItem[] }> {
   const tree = parseMarkdownAst(markdown);
   const children = (tree.children || []).filter((n) => n.type !== 'yaml');
@@ -777,6 +890,10 @@ export async function renderMarkdownFragment(
     clozeItems,
     clozeCounter: { value: 0 },
     assetBaseDir,
+    diagnostics: options?.diagnostics,
+    filePath: options?.filePath,
+    blockId: options?.blockId,
+    strictKatex: options?.strictKatex,
   };
   const html = await renderNodesToHtml(children, ctx);
   const plainText = extractPlainText(children);
@@ -914,6 +1031,7 @@ async function parseExampleContent(
   idPrefix: string,
   lang: 'en' | 'zh' | 'neutral',
   resolvedBaseDir: string,
+  diagCtx?: { diagnostics?: CompileDiagnostic[]; filePath: string; blockId: string; strictKatex?: boolean },
 ): Promise<{
   introHtml?: string;
   steps: Array<{ index: number; label: string; bodyHtml: string }>;
@@ -933,6 +1051,7 @@ async function parseExampleContent(
         clozeItems: [],
         clozeCounter: { value: 0 },
         assetBaseDir: resolvedBaseDir,
+        ...diagCtx,
       });
       if (renderedIntro.trim()) introHtml = renderedIntro;
     }
@@ -954,6 +1073,7 @@ async function parseExampleContent(
         clozeItems: [],
         clozeCounter: { value: 0 },
         assetBaseDir: resolvedBaseDir,
+        ...diagCtx,
       });
       steps.push({ index: stepIdx, label: stepLabel, bodyHtml: stepHtml });
     }
@@ -965,6 +1085,7 @@ async function parseExampleContent(
         clozeItems: [],
         clozeCounter: { value: 0 },
         assetBaseDir: resolvedBaseDir,
+        ...diagCtx,
       });
       if (renderedAfter.trim()) bodyHtml = renderedAfter;
     }
@@ -975,6 +1096,7 @@ async function parseExampleContent(
       clozeItems: [],
       clozeCounter: { value: 0 },
       assetBaseDir: resolvedBaseDir,
+      ...diagCtx,
     });
     if (renderedBody.trim()) bodyHtml = renderedBody;
   }
@@ -987,6 +1109,7 @@ async function parseCompareTable(
   idPrefix: string,
   lang: 'en' | 'zh' | 'neutral',
   resolvedBaseDir: string,
+  diagCtx?: { diagnostics?: CompileDiagnostic[]; filePath: string; blockId: string; strictKatex?: boolean },
 ): Promise<{
   headers: string[];
   rows: Array<{ dimension: string; cellsHtml: string[]; isKeyDiff: boolean }>;
@@ -1008,6 +1131,7 @@ async function parseCompareTable(
         clozeItems: [],
         clozeCounter: { value: 0 },
         assetBaseDir: resolvedBaseDir,
+        ...diagCtx,
       });
       cellsHtml.push(cellHtml);
     }
@@ -1038,8 +1162,11 @@ export async function compileModuleMarkdown(
   courseId: string,
   filePath: string,
   assetBaseDir?: string,
+  options?: CompileMarkdownOptions,
 ): Promise<CompiledModule> {
   const resolvedBaseDir = assetBaseDir ?? path.resolve(path.dirname(filePath), '..');
+  const diagnostics = options?.diagnostics;
+  const strictKatex = options?.strictKatex;
   const tree = parseMarkdownAst(rawMarkdown);
   const children = tree.children || [];
 
@@ -1048,7 +1175,10 @@ export async function compileModuleMarkdown(
     throw new Error(`Module ${filePath} is missing YAML frontmatter.`);
   }
   const parsedFrontmatter = YAML.parse(yamlNode.value);
-  const meta = ModuleFrontmatterSchema.parse(parsedFrontmatter);
+  const parsedMeta = ModuleFrontmatterSchema.parse(parsedFrontmatter);
+  // Strip authoring-only waivers from compiled module runtime metadata
+  const { waivers: _strippedWaivers, ...meta } = parsedMeta;
+  void _strippedWaivers;
 
   const blocks: CompiledBlock[] = [];
   const toc: TocItem[] = [];
@@ -1069,6 +1199,10 @@ export async function compileModuleMarkdown(
       clozeItems,
       clozeCounter: { value: 0 },
       assetBaseDir: resolvedBaseDir,
+      diagnostics,
+      filePath,
+      blockId,
+      strictKatex,
     });
     const plainText = extractPlainText(nodes);
     if (html.trim()) {
@@ -1125,23 +1259,53 @@ export async function compileModuleMarkdown(
       const { label, contentChildren } = extractDirectiveLabel(node);
 
       if (node.name === 'concept') {
+        if (!attrs.id || !attrs.id.trim()) {
+          diagnostics?.push({
+            severity: 'warning',
+            code: 'MISSING_CONCEPT_ID',
+            filePath,
+            message: `Concept "${attrs.titleEn || label || 'untitled'}" is missing explicit id attribute.`,
+          });
+        }
         const id = attrs.id || slugify(attrs.titleEn || label || `concept-${++blockCounter}`, usedIds);
         usedIds.add(id);
         conceptIds.push(id);
         const titleEn = attrs.titleEn || label || id;
         const titleZh = attrs.titleZh || titleEn;
+        if (attrs.priority && !['core', 'important', 'background'].includes(attrs.priority)) {
+          diagnostics?.push({
+            severity: 'error',
+            code: 'INVALID_PRIORITY',
+            filePath,
+            blockId: id,
+            message: `Invalid concept priority "${attrs.priority}" on "${id}". Expected core | important | background.`,
+          });
+        }
         const priority = (['core', 'important', 'background'].includes(attrs.priority || '')
           ? attrs.priority
           : 'core') as Priority;
         const prereqs = parseListAttr(attrs.prereqs);
-        const relations = parseRelationsAttr(attrs.relations);
+        const relations = parseRelationsAttr(attrs.relations, diagnostics, filePath, id);
         const date =
           typeof attrs.date === 'string' && attrs.date.trim() ? attrs.date.trim() : undefined;
+        const memoryAnchor =
+          typeof attrs.memoryAnchor === 'string' && attrs.memoryAnchor.trim()
+            ? attrs.memoryAnchor.trim()
+            : undefined;
         const sourceRef = attrs.src || undefined;
         const reason = attrs.reason || undefined;
 
         // BUG-14 FIX: Reuse unified `extractBilingualSubContainers` across concept & bilingual blocks
         const { enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
+        if (enNodes.length === 0 || zhNodes.length === 0) {
+          diagnostics?.push({
+            severity: 'error',
+            code: 'MISSING_BILINGUAL_SIDE',
+            filePath,
+            blockId: id,
+            message: `Concept "${id}" is missing ${enNodes.length === 0 ? ':::en' : ':::zh'} content.`,
+          });
+        }
 
         const clozeItems: ClozeItem[] = [];
         const clozeCounter = { value: 0 };
@@ -1151,6 +1315,10 @@ export async function compileModuleMarkdown(
           clozeItems,
           clozeCounter,
           assetBaseDir: resolvedBaseDir,
+          diagnostics,
+          filePath,
+          blockId: id,
+          strictKatex,
         });
         const zhHtml = await renderNodesToHtml(zhNodes, {
           prefix: `${id}-zh`,
@@ -1158,6 +1326,10 @@ export async function compileModuleMarkdown(
           clozeItems,
           clozeCounter,
           assetBaseDir: resolvedBaseDir,
+          diagnostics,
+          filePath,
+          blockId: id,
+          strictKatex,
         });
         const splitRows = await compileBilingualSplitRows(
           enNodes,
@@ -1165,6 +1337,15 @@ export async function compileModuleMarkdown(
           id,
           resolvedBaseDir,
         );
+        if (enNodes.length > 0 && zhNodes.length > 0 && !splitRows) {
+          diagnostics?.push({
+            severity: 'warning',
+            code: 'BILINGUAL_ALIGNMENT_MISMATCH',
+            filePath,
+            blockId: id,
+            message: `Concept "${id}" EN/ZH block structure could not align 1:1 into splitRows (EN=${enNodes.length}, ZH=${zhNodes.length}).`,
+          });
+        }
 
         const conceptBlock: CompiledConceptBlock = {
           type: 'concept',
@@ -1177,6 +1358,7 @@ export async function compileModuleMarkdown(
           prereqs,
           ...(relations.length > 0 ? { relations } : {}),
           ...(date ? { date } : {}),
+          ...(memoryAnchor ? { memoryAnchor } : {}),
           sourceRef,
           enHtml,
           zhHtml,
@@ -1199,6 +1381,15 @@ export async function compileModuleMarkdown(
       if (node.name === 'bilingual') {
         const id = attrs.id || `${meta.id}-bilingual-${++blockCounter}`;
         const { enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
+        if (enNodes.length === 0 || zhNodes.length === 0) {
+          diagnostics?.push({
+            severity: 'error',
+            code: 'MISSING_BILINGUAL_SIDE',
+            filePath,
+            blockId: id,
+            message: `Bilingual block "${id}" is missing ${enNodes.length === 0 ? ':::en' : ':::zh'} content.`,
+          });
+        }
         const clozeItems: ClozeItem[] = [];
         const clozeCounter = { value: 0 };
         const enHtml = await renderNodesToHtml(enNodes, {
@@ -1207,6 +1398,10 @@ export async function compileModuleMarkdown(
           clozeItems,
           clozeCounter,
           assetBaseDir: resolvedBaseDir,
+          diagnostics,
+          filePath,
+          blockId: id,
+          strictKatex,
         });
         const zhHtml = await renderNodesToHtml(zhNodes, {
           prefix: `${id}-zh`,
@@ -1214,6 +1409,10 @@ export async function compileModuleMarkdown(
           clozeItems,
           clozeCounter,
           assetBaseDir: resolvedBaseDir,
+          diagnostics,
+          filePath,
+          blockId: id,
+          strictKatex,
         });
         const splitRows = await compileBilingualSplitRows(
           enNodes,
@@ -1221,6 +1420,15 @@ export async function compileModuleMarkdown(
           id,
           resolvedBaseDir,
         );
+        if (enNodes.length > 0 && zhNodes.length > 0 && !splitRows) {
+          diagnostics?.push({
+            severity: 'warning',
+            code: 'BILINGUAL_ALIGNMENT_MISMATCH',
+            filePath,
+            blockId: id,
+            message: `Bilingual block "${id}" EN/ZH structure mismatch (EN=${enNodes.length}, ZH=${zhNodes.length}).`,
+          });
+        }
         const biBlock: CompiledBilingualBlock = {
           type: 'bilingual',
           id,
@@ -1244,6 +1452,7 @@ export async function compileModuleMarkdown(
           : 'worked') as CompiledExampleBlock['kind'];
         const fade = attrs.fade !== 'false';
         const exConceptIds = parseListAttr(attrs.concepts);
+        const diagCtx = { diagnostics, filePath, blockId: id, strictKatex };
 
         const { hasBilingual, enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
         const enParsed = await parseExampleContent(
@@ -1251,6 +1460,7 @@ export async function compileModuleMarkdown(
           id,
           hasBilingual ? 'en' : 'neutral',
           resolvedBaseDir,
+          diagCtx,
         );
 
         let introZhHtml: string | undefined;
@@ -1258,9 +1468,18 @@ export async function compileModuleMarkdown(
         let steps: CompiledExampleStep[] = enParsed.steps;
 
         if (hasBilingual && zhNodes.length > 0) {
-          const zhParsed = await parseExampleContent(zhNodes, `${id}-zh`, 'zh', resolvedBaseDir);
+          const zhParsed = await parseExampleContent(zhNodes, `${id}-zh`, 'zh', resolvedBaseDir, diagCtx);
           if (enParsed.steps.length > 0) {
             if (zhParsed.steps.length > 0) {
+              if (zhParsed.steps.length !== enParsed.steps.length) {
+                diagnostics?.push({
+                  severity: 'warning',
+                  code: 'EXAMPLE_STEP_MISMATCH',
+                  filePath,
+                  blockId: id,
+                  message: `Example "${title}" has ${enParsed.steps.length} EN step(s) vs ${zhParsed.steps.length} ZH step(s).`,
+                });
+              }
               introZhHtml = zhParsed.introHtml;
               steps = enParsed.steps.map((s, idx) => {
                 const zhStep = zhParsed.steps[idx];
@@ -1284,6 +1503,13 @@ export async function compileModuleMarkdown(
                 .join('\n');
               bodyZhHtml = combinedAfterZh || undefined;
             } else {
+              diagnostics?.push({
+                severity: 'warning',
+                code: 'EXAMPLE_STEP_MISMATCH',
+                filePath,
+                blockId: id,
+                message: `Example "${title}" has ${enParsed.steps.length} ordered EN step(s) but 0 ordered ZH steps.`,
+              });
               // ZH sub-container has no ordered list while EN does -> preserve full compiled ZH cleanly
               bodyZhHtml = zhParsed.bodyHtml;
             }
@@ -1296,6 +1522,7 @@ export async function compileModuleMarkdown(
                 clozeItems: [],
                 clozeCounter: { value: 0 },
                 assetBaseDir: resolvedBaseDir,
+                ...diagCtx,
               });
               introZhHtml = undefined;
               bodyZhHtml = renderedFullZh.trim() || undefined;
@@ -1332,6 +1559,7 @@ export async function compileModuleMarkdown(
           label,
         );
         const cmpConceptIds = parseListAttr(attrs.concepts);
+        const diagCtx = { diagnostics, filePath, blockId: id, strictKatex };
 
         const { hasBilingual, enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
         const enTable = enNodes.find((c) => c.type === 'table');
@@ -1346,6 +1574,7 @@ export async function compileModuleMarkdown(
           id,
           hasBilingual ? 'en' : 'neutral',
           resolvedBaseDir,
+          diagCtx,
         );
 
         let headersZh: string[] | undefined;
@@ -1353,9 +1582,35 @@ export async function compileModuleMarkdown(
 
         if (hasBilingual && zhNodes.length > 0) {
           const zhTable = zhNodes.find((c) => c.type === 'table');
-          if (zhTable && zhTable.children && zhTable.children.length >= 2) {
-            const zhParsed = await parseCompareTable(zhTable, `${id}-zh`, 'zh', resolvedBaseDir);
+          if (!zhTable || !zhTable.children || zhTable.children.length < 2) {
+            diagnostics?.push({
+              severity: 'error',
+              code: 'COMPARE_ZH_TABLE_MISSING',
+              filePath,
+              blockId: id,
+              message: `Compare block "${title}" has :::zh container without a valid Markdown table.`,
+            });
+          } else {
+            const zhParsed = await parseCompareTable(zhTable, `${id}-zh`, 'zh', resolvedBaseDir, diagCtx);
             const expectedHeaderCount = enParsed.headers.length;
+            if (zhParsed.headers.length !== expectedHeaderCount) {
+              diagnostics?.push({
+                severity: 'error',
+                code: 'COMPARE_COLUMN_MISMATCH',
+                filePath,
+                blockId: id,
+                message: `Compare block "${title}" column count mismatch (EN=${expectedHeaderCount}, ZH=${zhParsed.headers.length}).`,
+              });
+            }
+            if (zhParsed.rows.length !== enParsed.rows.length) {
+              diagnostics?.push({
+                severity: 'error',
+                code: 'COMPARE_ROW_MISMATCH',
+                filePath,
+                blockId: id,
+                message: `Compare block "${title}" row count mismatch (EN=${enParsed.rows.length}, ZH=${zhParsed.rows.length}).`,
+              });
+            }
             const alignedHeadersZh: string[] = [];
             for (let i = 0; i < expectedHeaderCount; i++) {
               alignedHeadersZh.push(zhParsed.headers[i] ?? enParsed.headers[i] ?? '');
@@ -1417,7 +1672,8 @@ export async function compileModuleMarkdown(
           defaultTitles[variant],
           label,
         );
-        const collapsible = variant === 'proof' || attrs.collapsible === 'true';
+        const collapsible =
+          variant === 'proof' || attrs.collapsible === 'true' || attrs.collapsed === 'true';
         const status =
           typeof attrs.status === 'string' && attrs.status.trim()
             ? attrs.status.trim()
@@ -1428,6 +1684,7 @@ export async function compileModuleMarkdown(
             : undefined;
 
         const { hasBilingual, enNodes, zhNodes } = extractBilingualSubContainers(contentChildren);
+        const diagCtx = { diagnostics, filePath, blockId: id, strictKatex };
 
         let bodyHtml: string;
         let bodyZhHtml: string | undefined;
@@ -1439,6 +1696,7 @@ export async function compileModuleMarkdown(
             clozeItems: [],
             clozeCounter: { value: 0 },
             assetBaseDir: resolvedBaseDir,
+            ...diagCtx,
           });
           const renderedZh = await renderNodesToHtml(zhNodes, {
             prefix: `${id}-callout-zh`,
@@ -1446,6 +1704,7 @@ export async function compileModuleMarkdown(
             clozeItems: [],
             clozeCounter: { value: 0 },
             assetBaseDir: resolvedBaseDir,
+            ...diagCtx,
           });
           if (renderedZh.trim()) {
             bodyZhHtml = renderedZh;
@@ -1460,6 +1719,7 @@ export async function compileModuleMarkdown(
             clozeItems: [],
             clozeCounter: { value: 0 },
             assetBaseDir: resolvedBaseDir,
+            ...diagCtx,
           });
         }
 
@@ -1479,6 +1739,14 @@ export async function compileModuleMarkdown(
         blocks.push(calloutBlock);
         continue;
       }
+
+      // Unknown container directive -> emit diagnostic instead of silently swallowing it as prose
+      diagnostics?.push({
+        severity: 'error',
+        code: 'UNKNOWN_DIRECTIVE',
+        filePath,
+        message: `Unknown container directive ":::${node.name}" in ${path.basename(filePath)}.`,
+      });
     }
 
     proseBuffer.push(node);

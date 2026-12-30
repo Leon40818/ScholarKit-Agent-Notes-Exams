@@ -32,6 +32,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--course-dir", required=True, help="Course outputs directory containing course.yaml")
     p_check.add_argument("--exam-id", default=None, help="Optional exam id under outputs/exams/<id>.yaml")
 
+    p_audit = sub.add_parser(
+        "audit",
+        help="Run 3-layer exam quality & anti-gaming audit (Layer 1 hard gates = exit 2; Layer 2 radar = exit 0 JSON)",
+    )
+    p_audit.add_argument("--course-dir", required=True, help="Course outputs directory containing course.yaml")
+    p_audit.add_argument("--exam-id", default=None, help="Optional exam id under outputs/exams/<id>.yaml")
+    p_audit.add_argument(
+        "--require-v42-meta",
+        action="store_true",
+        help="Require difficultyScore (1-10) and assessmentType on every question",
+    )
+
     p_build = sub.add_parser("build", help="Build standalone portable exam HTML and refresh full course outputs")
     p_build.add_argument("--course-dir", required=True, help="Course outputs directory")
     p_build.add_argument("--exam-id", required=True, help="Exam id to package into outputs/practice/<id>.html")
@@ -61,6 +73,14 @@ def main(argv: list[str] | None = None) -> int:
         cli_args = ["check", "--course-dir", course_dir]
         if args.exam_id:
             cli_args.extend(["--exam-id", args.exam_id])
+        return course_tools.run_workspace_cli(engine_root, cli_args)
+
+    if args.command == "audit":
+        cli_args = ["audit", "--course-dir", course_dir, "--scope", "exams"]
+        if args.exam_id:
+            cli_args.extend(["--exam-id", args.exam_id])
+        if args.require_v42_meta:
+            cli_args.append("--require-v42-meta")
         return course_tools.run_workspace_cli(engine_root, cli_args)
 
     if args.command == "build":

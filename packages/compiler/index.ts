@@ -30,6 +30,7 @@ import {
   inlineLocalImageAsset,
   renderMarkdownFragment,
   renderMermaidDual,
+  type CompileDiagnostic,
 } from './markdown';
 
 const ROOT_DIR = process.cwd();
@@ -102,6 +103,7 @@ async function compileExamFile(
   filePath: string,
   expectedCourseId: string,
   courseDir: string,
+  diagnostics?: CompileDiagnostic[],
 ): Promise<CompiledExam> {
   const raw = await fs.readFile(filePath, 'utf8');
   const parsed = YAML.parse(raw);
@@ -113,14 +115,20 @@ async function compileExamFile(
     );
   }
 
+  const fragOpts = (blockId: string) => ({
+    diagnostics,
+    filePath,
+    blockId,
+  });
+
   const instructionsHtml = exam.instructions
-    ? (await renderMarkdownFragment(exam.instructions, `${exam.id}-inst`, courseDir)).html
+    ? (await renderMarkdownFragment(exam.instructions, `${exam.id}-inst`, courseDir, fragOpts('instructions'))).html
     : undefined;
 
   const questions: CompiledQuestion[] = [];
   for (const q of exam.questions) {
-    const stemRes = await renderMarkdownFragment(q.stem, `${exam.id}-${q.id}-stem`, courseDir);
-    const expRes = await renderMarkdownFragment(q.explanationZh, `${exam.id}-${q.id}-exp`, courseDir);
+    const stemRes = await renderMarkdownFragment(q.stem, `${exam.id}-${q.id}-stem`, courseDir, fragOpts(q.id));
+    const expRes = await renderMarkdownFragment(q.explanationZh, `${exam.id}-${q.id}-exp`, courseDir, fragOpts(q.id));
 
     let media: CompiledQuestionMedia[] | undefined;
     if (q.media && q.media.length > 0) {
@@ -151,7 +159,7 @@ async function compileExamFile(
           });
         } else if (m.type === 'code' && m.code) {
           const fenced = `\`\`\`${m.lang || 'text'}\n${m.code.trim()}\n\`\`\``;
-          const codeRes = await renderMarkdownFragment(fenced, `${exam.id}-${mid}`, courseDir);
+          const codeRes = await renderMarkdownFragment(fenced, `${exam.id}-${mid}`, courseDir, fragOpts(q.id));
           media.push({
             id: mid,
             type: 'code',
@@ -172,6 +180,7 @@ async function compileExamFile(
           q.statements[i],
           `${exam.id}-${q.id}-st${i}`,
           courseDir,
+          fragOpts(q.id),
         );
         statementsHtml.push(sRes.html);
       }
@@ -185,11 +194,13 @@ async function compileExamFile(
           opt.text,
           `${exam.id}-${q.id}-opt-${opt.key}`,
           courseDir,
+          fragOpts(q.id),
         );
         const rRes = await renderMarkdownFragment(
           opt.rationaleZh,
           `${exam.id}-${q.id}-rat-${opt.key}`,
           courseDir,
+          fragOpts(q.id),
         );
         options.push({
           key: opt.key,
@@ -204,18 +215,20 @@ async function compileExamFile(
     if (q.parts && q.parts.length > 0) {
       parts = [];
       for (const p of q.parts) {
-        const pStem = await renderMarkdownFragment(p.prompt, `${exam.id}-${q.id}-p-${p.id}`, courseDir);
+        const pStem = await renderMarkdownFragment(p.prompt, `${exam.id}-${q.id}-p-${p.id}`, courseDir, fragOpts(q.id));
         const pRefEn = p.referenceAnswerEn
-          ? (await renderMarkdownFragment(p.referenceAnswerEn, `${exam.id}-${q.id}-p-${p.id}-en`, courseDir)).html
+          ? (await renderMarkdownFragment(p.referenceAnswerEn, `${exam.id}-${q.id}-p-${p.id}-en`, courseDir, fragOpts(q.id))).html
           : undefined;
         const pRefZh = p.referenceAnswerZh
-          ? (await renderMarkdownFragment(p.referenceAnswerZh, `${exam.id}-${q.id}-p-${p.id}-zh`, courseDir)).html
+          ? (await renderMarkdownFragment(p.referenceAnswerZh, `${exam.id}-${q.id}-p-${p.id}-zh`, courseDir, fragOpts(q.id))).html
           : undefined;
         parts.push({
           id: p.id,
           label: p.label,
           marks: p.marks,
           kind: p.kind,
+          ...(p.difficultyScore !== undefined ? { difficultyScore: p.difficultyScore } : {}),
+          ...(p.assessmentType !== undefined ? { assessmentType: p.assessmentType } : {}),
           promptHtml: pStem.html,
           blanks: p.blanks,
           acceptedAnswers: p.acceptedAnswers,
@@ -227,12 +240,13 @@ async function compileExamFile(
     }
 
     const referenceAnswerEnHtml = q.referenceAnswerEn
-      ? (await renderMarkdownFragment(q.referenceAnswerEn, `${exam.id}-${q.id}-refen`, courseDir)).html
+      ? (await renderMarkdownFragment(q.referenceAnswerEn, `${exam.id}-${q.id}-refen`, courseDir, fragOpts(q.id))).html
       : undefined;
     const referenceAnswerZhHtml = q.referenceAnswerZh
-      ? (await renderMarkdownFragment(q.referenceAnswerZh, `${exam.id}-${q.id}-refzh`, courseDir)).html
+      ? (await renderMarkdownFragment(q.referenceAnswerZh, `${exam.id}-${q.id}-refzh`, courseDir, fragOpts(q.id))).html
       : undefined;
 
+    // Strip authoring-only Layer 3 fields (`scenarioRole`, `distractorBasis`, `waivers`) completely
     questions.push({
       id: q.id,
       examId: exam.id,
@@ -241,6 +255,8 @@ async function compileExamFile(
       marks: q.marks,
       estimatedSec: q.estimatedSec,
       cognitiveLevel: q.cognitiveLevel,
+      ...(q.difficultyScore !== undefined ? { difficultyScore: q.difficultyScore } : {}),
+      ...(q.assessmentType !== undefined ? { assessmentType: q.assessmentType } : {}),
       conceptIds: q.conceptIds,
       sourceRef: q.sourceRef,
       stemHtml: stemRes.html,
@@ -276,11 +292,55 @@ async function compileExamFile(
   };
 }
 
-export async function compileCourseDir(courseDir: string): Promise<{
+export function detectPrereqCycles(
+  concepts: Record<string, ConceptContextRecord>,
+): string[][] {
+  const color = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+  const seenSig = new Set<string>();
+
+  const dfs = (u: string) => {
+    color.set(u, 1);
+    stack.push(u);
+    const prereqs = concepts[u]?.concept.prereqs ?? [];
+    for (const v of prereqs) {
+      if (!concepts[v]) continue;
+      const c = color.get(v) ?? 0;
+      if (c === 1) {
+        const idx = stack.indexOf(v);
+        if (idx >= 0) {
+          const cycle = [...stack.slice(idx), v];
+          const sig = [...cycle.slice(0, -1)].sort().join('|');
+          if (!seenSig.has(sig)) {
+            seenSig.add(sig);
+            cycles.push(cycle);
+          }
+        }
+      } else if (c === 0) {
+        dfs(v);
+      }
+    }
+    stack.pop();
+    color.set(u, 2);
+  };
+
+  for (const cid of Object.keys(concepts)) {
+    if ((color.get(cid) ?? 0) === 0) dfs(cid);
+  }
+  return cycles;
+}
+
+export async function compileCourseDir(
+  courseDir: string,
+  options?: { skipExams?: boolean; tolerateExamErrors?: boolean },
+): Promise<{
   course: CompiledCourse;
   warnings: string[];
+  diagnostics: CompileDiagnostic[];
 }> {
   const warnings: string[] = [];
+  const diagnostics: CompileDiagnostic[] = [];
   const manifestPath = path.join(courseDir, 'course.yaml');
   const manifestRaw = await fs.readFile(manifestPath, 'utf8');
   const meta = CourseYamlSchema.parse(YAML.parse(manifestRaw));
@@ -293,7 +353,9 @@ export async function compileCourseDir(courseDir: string): Promise<{
     for (const file of files) {
       const fullPath = path.join(modulesDir, file);
       const raw = await fs.readFile(fullPath, 'utf8');
-      const compiled = await compileModuleMarkdown(raw, meta.id, fullPath, courseDir);
+      const compiled = await compileModuleMarkdown(raw, meta.id, fullPath, courseDir, {
+        diagnostics,
+      });
       modules.push(compiled);
     }
   }
@@ -302,14 +364,21 @@ export async function compileCourseDir(courseDir: string): Promise<{
   // Compile exams
   const examsDir = path.join(courseDir, 'exams');
   const exams: CompiledExam[] = [];
-  if (await exists(examsDir)) {
+  if (!options?.skipExams && (await exists(examsDir))) {
     const files = (await fs.readdir(examsDir))
       .filter((f) => f.endsWith('.yaml') || f.endsWith('.yml'))
       .sort();
     for (const file of files) {
       const fullPath = path.join(examsDir, file);
-      const compiledExam = await compileExamFile(fullPath, meta.id, courseDir);
-      exams.push(compiledExam);
+      try {
+        const compiledExam = await compileExamFile(fullPath, meta.id, courseDir, diagnostics);
+        exams.push(compiledExam);
+      } catch (err) {
+        if (!options?.tolerateExamErrors) throw err;
+        warnings.push(
+          `Deferred exam validation error in ${file}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
   }
 
@@ -346,13 +415,33 @@ export async function compileCourseDir(courseDir: string): Promise<{
     }
   }
 
-  // Validate concept prerequisites and exam conceptIds
+  // Validate concept prerequisites and DAG acyclicity
   for (const [cid, record] of Object.entries(concepts)) {
     for (const prereq of record.concept.prereqs) {
       if (!concepts[prereq]) {
-        warnings.push(`Concept "${cid}" declares unknown prerequisite "${prereq}".`);
+        const msg = `Concept "${cid}" declares unknown prerequisite "${prereq}".`;
+        warnings.push(msg);
+        diagnostics.push({
+          severity: 'error',
+          code: 'DANGLING_PREREQ',
+          filePath: manifestPath,
+          blockId: cid,
+          message: msg,
+        });
       }
     }
+  }
+  const prereqCycles = detectPrereqCycles(concepts);
+  for (const cycle of prereqCycles) {
+    const msg = `Prerequisite DAG cycle detected: ${cycle.join(' -> ')}.`;
+    warnings.push(msg);
+    diagnostics.push({
+      severity: 'error',
+      code: 'PREREQ_DAG_CYCLE',
+      filePath: manifestPath,
+      blockId: cycle[0],
+      message: msg,
+    });
   }
 
   for (const exam of exams) {
@@ -483,6 +572,7 @@ export async function compileCourseDir(courseDir: string): Promise<{
       searchDocs,
     },
     warnings,
+    diagnostics,
   };
 }
 

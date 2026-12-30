@@ -222,6 +222,210 @@ questions:
             )
             self.assertNotEqual(p_bad_blanks.returncode, 0)
 
+    def test_audit_layer1_layer2_and_layer3_stripping(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sk-exam-audit-") as tmp:
+            outputs = Path(tmp) / "outputs"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(COURSE_TOOLS),
+                    "init",
+                    "--course-dir",
+                    str(outputs),
+                    "--id",
+                    "my-course-slug",
+                    "--title-en",
+                    "Audit Course",
+                    "--title-zh",
+                    "审计测试课",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            (outputs / "modules" / "01-topic.md").write_text(
+                WEEK_TEMPLATE.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            exam_path = outputs / "exams" / "sample-exam-01.yaml"
+            exam_path.write_text(EXAM_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
+
+            # 1. Clean v4.2 template passes audit with --require-v42-meta
+            p_ok = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(EXAM_TOOLS),
+                    "audit",
+                    "--course-dir",
+                    str(outputs),
+                    "--exam-id",
+                    "sample-exam-01",
+                    "--require-v42-meta",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr or p_ok.stdout)
+            ok_data = json.loads(p_ok.stdout)
+            self.assertEqual(ok_data["summary"]["hardErrorCount"], 0)
+
+            # 2. Build standalone HTML and assert Layer 3 authoring metadata is 100% stripped
+            p_build = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(EXAM_TOOLS),
+                    "build",
+                    "--course-dir",
+                    str(outputs),
+                    "--exam-id",
+                    "sample-exam-01",
+                    "--exam-only",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(p_build.returncode, 0, p_build.stderr or p_build.stdout)
+            built_html = (outputs / "practice" / "sample-exam-01.html").read_text(encoding="utf-8")
+            self.assertNotIn("distractorBasis", built_html)
+            self.assertNotIn("scenarioRole", built_html)
+            self.assertIn("boundary_discrimination", built_html)
+
+            # 3. Layer 2 anti-gaming radar catches inverted word gradient + 3-gram repetition + option inflation
+            gaming_exam = outputs / "exams" / "gaming-exam.yaml"
+            long_opt = " ".join(["verbose"] * 28)
+            gaming_exam.write_text(
+                f"""id: gaming-exam
+courseId: my-course-slug
+title: "Gaming Detection Exam"
+timeLimitMinutes: 10
+questions:
+  - id: q-1
+    type: single_choice
+    marks: 1
+    estimatedSec: 60
+    cognitiveLevel: recall
+    difficultyScore: 2
+    assessmentType: concept_definition
+    scenarioRole: light_context
+    conceptIds: ["stable-topic-id"]
+    stem: "At Penang Central bank branch one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven twentyeight twentynine thirty."
+    options:
+      - key: A
+        text: "{long_opt} alpha"
+        rationaleZh: "干扰项"
+      - key: B
+        text: "{long_opt} beta"
+        rationaleZh: "正确"
+      - key: C
+        text: "{long_opt} gamma"
+        rationaleZh: "干扰项"
+    answer: ["B"]
+    explanationZh: "解析"
+  - id: q-2
+    type: single_choice
+    marks: 1
+    estimatedSec: 60
+    cognitiveLevel: recall
+    difficultyScore: 3
+    assessmentType: concept_definition
+    conceptIds: ["stable-topic-id"]
+    stem: "At Penang Central bank branch one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty."
+    options:
+      - key: A
+        text: "Short option alpha"
+        rationaleZh: "正确"
+      - key: B
+        text: "Short option beta"
+        rationaleZh: "干扰项"
+      - key: C
+        text: "Short option gamma"
+        rationaleZh: "干扰项"
+    answer: ["A"]
+    explanationZh: "解析"
+  - id: q-3
+    type: single_choice
+    marks: 1
+    estimatedSec: 60
+    cognitiveLevel: analysis
+    difficultyScore: 9
+    assessmentType: logical_inference
+    conceptIds: ["stable-topic-id"]
+    stem: "At Penang Central bank branch short hard stem?"
+    options:
+      - key: A
+        text: "Short alpha"
+        rationaleZh: "干扰项"
+      - key: B
+        text: "Short beta"
+        rationaleZh: "干扰项"
+      - key: C
+        text: "Short gamma"
+        rationaleZh: "正确"
+    answer: ["C"]
+    explanationZh: "解析"
+  - id: q-4
+    type: single_choice
+    marks: 1
+    estimatedSec: 60
+    cognitiveLevel: analysis
+    difficultyScore: 10
+    assessmentType: logical_inference
+    conceptIds: ["stable-topic-id"]
+    stem: "Concise high difficulty stem?"
+    options:
+      - key: A
+        text: "Short alpha"
+        rationaleZh: "正确"
+      - key: B
+        text: "Short beta"
+        rationaleZh: "干扰项"
+      - key: C
+        text: "Short gamma"
+        rationaleZh: "干扰项"
+    answer: ["A"]
+    explanationZh: "解析"
+""",
+                encoding="utf-8",
+            )
+            p_radar = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(EXAM_TOOLS),
+                    "audit",
+                    "--course-dir",
+                    str(outputs),
+                    "--exam-id",
+                    "gaming-exam",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(p_radar.returncode, 0, p_radar.stderr or p_radar.stdout)
+            radar = json.loads(p_radar.stdout)
+            warn_codes = {w["code"] for w in radar["exams"][0]["warnings"]}
+            self.assertIn("DIFFICULTY_WORD_GRADIENT_INVERTED", warn_codes)
+            self.assertIn("OPENING_3GRAM_REPETITION", warn_codes)
+            self.assertIn("OPTION_INFLATION_GUARD", warn_codes)
+
 
 if __name__ == "__main__":
     unittest.main()

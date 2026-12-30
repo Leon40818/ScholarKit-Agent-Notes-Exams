@@ -33,6 +33,77 @@ export const CognitiveLevelSchema = z.enum([
 ]);
 export type CognitiveLevel = z.infer<typeof CognitiveLevelSchema>;
 
+export const DifficultyScoreSchema = z.number().int().min(1).max(10);
+export type DifficultyScore = z.infer<typeof DifficultyScoreSchema>;
+
+export const DifficultyBandSchema = z.enum([
+  'easy',
+  'lower_medium',
+  'medium',
+  'upper_medium',
+  'hard',
+]);
+export type DifficultyBand = z.infer<typeof DifficultyBandSchema>;
+
+export function difficultyScoreToBand(score: number): DifficultyBand {
+  if (score <= 2) return 'easy';
+  if (score <= 4) return 'lower_medium';
+  if (score <= 6) return 'medium';
+  if (score <= 8) return 'upper_medium';
+  return 'hard';
+}
+
+export const OBJECTIVE_ASSESSMENT_TYPES = [
+  'concept_definition',
+  'boundary_discrimination',
+  'clue_evidence',
+  'logical_inference',
+  'scenario_selection',
+  'visual_data_transfer',
+  'calculation_trace',
+  'exception_violation',
+  'misconception_critique',
+] as const;
+
+export const SUBJECTIVE_ASSESSMENT_TYPES = [
+  'scenario_recall_definition',
+  'scenario_calculation',
+  'trace_execution',
+  'comparative_tradeoff',
+  'diagnosis_and_fix',
+  'solution_design',
+  'proof_and_argument',
+] as const;
+
+export const ALL_ASSESSMENT_TYPES = [
+  ...OBJECTIVE_ASSESSMENT_TYPES,
+  ...SUBJECTIVE_ASSESSMENT_TYPES,
+] as const;
+
+export const ObjectiveAssessmentTypeSchema = z.enum(OBJECTIVE_ASSESSMENT_TYPES);
+export type ObjectiveAssessmentType = z.infer<typeof ObjectiveAssessmentTypeSchema>;
+
+export const SubjectiveAssessmentTypeSchema = z.enum(SUBJECTIVE_ASSESSMENT_TYPES);
+export type SubjectiveAssessmentType = z.infer<typeof SubjectiveAssessmentTypeSchema>;
+
+export const AssessmentTypeSchema = z.enum(ALL_ASSESSMENT_TYPES);
+export type AssessmentType = z.infer<typeof AssessmentTypeSchema>;
+
+export const ScenarioRoleSchema = z.enum([
+  'none',
+  'light_context',
+  'substantive_constraint',
+  'multi_step_case',
+]);
+export type ScenarioRole = z.infer<typeof ScenarioRoleSchema>;
+
+export const AuditWaiverSchema = z.object({
+  rule: z.string().min(1),
+  reason: z.string().min(1),
+  targetId: z.string().optional(),
+});
+export type AuditWaiver = z.infer<typeof AuditWaiverSchema>;
+
 export const CourseSourceSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
@@ -106,6 +177,8 @@ export const ModuleFrontmatterSchema = z.object({
   objectives: z.array(z.string().min(1)).default([]),
   prerequisites: z.array(z.string()).default([]),
   sources: z.array(CourseSourceSchema).default([]),
+  /** Authoring-only bounded audit waivers (stripped at compile time). */
+  waivers: z.array(AuditWaiverSchema).optional(),
 });
 export type ModuleFrontmatter = z.infer<typeof ModuleFrontmatterSchema>;
 
@@ -173,6 +246,8 @@ export const QuestionPartYamlSchema = z
     label: z.string().min(1),
     marks: z.number().positive(),
     kind: z.enum(['short_answer', 'fill_blank', 'calculation', 'code_trace']).default('short_answer'),
+    difficultyScore: DifficultyScoreSchema.optional(),
+    assessmentType: SubjectiveAssessmentTypeSchema.optional(),
     prompt: z.string().min(1),
     blanks: z.array(BlankItemSchema).optional(),
     acceptedAnswers: z.array(z.string().min(1)).optional(),
@@ -225,6 +300,14 @@ export const QuestionYamlSchema = z
     marks: z.number().positive(),
     estimatedSec: z.number().int().positive().default(90),
     cognitiveLevel: CognitiveLevelSchema,
+    difficultyScore: DifficultyScoreSchema.optional(),
+    assessmentType: AssessmentTypeSchema.optional(),
+    /** Authoring-only Layer 3 intent metadata (100% stripped at compile time). */
+    scenarioRole: ScenarioRoleSchema.optional(),
+    /** Authoring-only Layer 3 distractor design notes (100% stripped at compile time). */
+    distractorBasis: z.record(z.string(), z.string()).optional(),
+    /** Authoring-only bounded audit waivers (100% stripped at compile time). */
+    waivers: z.array(AuditWaiverSchema).optional(),
     conceptIds: z.array(z.string().min(1)).min(1),
     sourceRef: z.string().optional(),
     stem: z.string().min(1),
@@ -255,22 +338,81 @@ export const QuestionYamlSchema = z
           message: `Question ${q.id} (${q.type}) must provide at least 2 options.`,
         });
       }
+      if (q.type === 'true_false' && q.options && q.options.length !== 2) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `True/False question ${q.id} must provide exactly 2 options (got ${q.options.length}).`,
+        });
+      }
+      if (q.type === 'roman_combo' && (!q.statements || q.statements.length < 2)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Roman-combo question ${q.id} must provide at least 2 statements[].`,
+        });
+      }
+      if (q.options) {
+        const seenKeys = new Set<string>();
+        for (const opt of q.options) {
+          if (seenKeys.has(opt.key)) {
+            ctx.addIssue({
+              code: 'custom',
+              message: `Question ${q.id} has duplicate option key "${opt.key}".`,
+            });
+          }
+          seenKeys.add(opt.key);
+        }
+      }
       if (!q.answer || q.answer.length === 0) {
         ctx.addIssue({
           code: 'custom',
           message: `Question ${q.id} (${q.type}) must provide answer key(s).`,
         });
-      } else if (q.options) {
-        const optionKeys = new Set(q.options.map((o) => o.key));
-        for (const ans of q.answer) {
-          if (!optionKeys.has(ans)) {
-            ctx.addIssue({
-              code: 'custom',
-              message: `Question ${q.id} answer "${ans}" is not in options.`,
-            });
+      } else {
+        if (new Set(q.answer).size !== q.answer.length) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Question ${q.id} contains duplicate keys in answer[].`,
+          });
+        }
+        if (
+          (q.type === 'single_choice' || q.type === 'true_false' || q.type === 'roman_combo') &&
+          q.answer.length !== 1
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Question ${q.id} (${q.type}) must have exactly 1 answer key (got ${q.answer.length}).`,
+          });
+        }
+        if (q.options) {
+          const optionKeys = new Set(q.options.map((o) => o.key));
+          for (const ans of q.answer) {
+            if (!optionKeys.has(ans)) {
+              ctx.addIssue({
+                code: 'custom',
+                message: `Question ${q.id} answer "${ans}" is not in options.`,
+              });
+            }
           }
         }
       }
+      if (
+        q.assessmentType &&
+        !(OBJECTIVE_ASSESSMENT_TYPES as readonly string[]).includes(q.assessmentType)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Objective question ${q.id} uses subjective assessmentType "${q.assessmentType}".`,
+        });
+      }
+    } else if (
+      q.type !== 'fill_blank' &&
+      q.assessmentType &&
+      !(SUBJECTIVE_ASSESSMENT_TYPES as readonly string[]).includes(q.assessmentType)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `Subjective question ${q.id} (${q.type}) uses objective assessmentType "${q.assessmentType}".`,
+      });
     }
     if (q.type === 'fill_blank') {
       const hasBlanks = Boolean(q.blanks && q.blanks.length > 0);
@@ -332,6 +474,8 @@ export const ExamYamlSchema = z.object({
   timeLimitMinutes: z.number().int().positive(),
   passingPercent: z.number().min(0).max(100).default(70),
   instructions: z.string().optional(),
+  /** Authoring-only bounded audit waivers (100% stripped at compile time). */
+  waivers: z.array(AuditWaiverSchema).optional(),
   questions: z.array(QuestionYamlSchema).min(1),
 });
 export type ExamYaml = z.infer<typeof ExamYamlSchema>;
@@ -386,6 +530,8 @@ export interface CompiledConceptBlock {
   supersededBy?: string[];
   /** Optional ISO date (`YYYY-MM-DD`) for ADR / project_log timeline views. */
   date?: string;
+  /** Optional concise memory anchor / mnemonic phrase authored on the concept card. */
+  memoryAnchor?: string;
   sourceRef?: string;
   enHtml: string;
   zhHtml: string;
@@ -525,6 +671,8 @@ export interface CompiledQuestionPart {
   label: string;
   marks: number;
   kind: 'short_answer' | 'fill_blank' | 'calculation' | 'code_trace';
+  difficultyScore?: DifficultyScore;
+  assessmentType?: SubjectiveAssessmentType;
   promptHtml: string;
   blanks?: BlankItem[];
   acceptedAnswers?: string[];
@@ -541,6 +689,8 @@ export interface CompiledQuestion {
   marks: number;
   estimatedSec: number;
   cognitiveLevel: CognitiveLevel;
+  difficultyScore?: DifficultyScore;
+  assessmentType?: AssessmentType;
   conceptIds: string[];
   sourceRef?: string;
   stemHtml: string;

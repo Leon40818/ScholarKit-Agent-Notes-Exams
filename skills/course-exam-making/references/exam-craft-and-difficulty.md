@@ -75,3 +75,43 @@
 4. **教学解析完备度与独立盲测校准：** 剥离 `answer` / `explanationZh` / `rationaleZh` 后独立盲解，核验唯一性与目标难度体感；随后复核每题 `rationaleZh` 是否已点明干扰项原本对应的正确知识点/算错步骤，以及 `explanationZh` 是否包含推导链、陷阱解剖与防错锚点。
 
 依据：[NBME Item-Writing Guide](https://info.nbme.org/rs/552-QHC-046/images/NBME_Item-Writing-Guide.pdf)；Haladyna, Downing & Rodriguez (2002/2011) Multiple-Choice Item-Writing Guidelines；Anderson & Krathwohl Revised Bloom's Taxonomy；Biggs & Collis SOLO Taxonomy。
+
+---
+
+## 六、Schema v1.2：1–10 难度标尺（5×2 锚定）× 16 类跨学科考察类型
+
+### 6.1 1–10 分制难度标尺与词数参考带（剔除 `media[]`）
+
+奇数位 = 该档标准位，偶数位 = 该档复合强化位；全分值坚持零稻草人、零极性泄密底线：
+
+| 分值 | 语义档位 | 桶内高低锚点 | 推理跳数 | 情景与结构约束 | 题干词数上限（EN，不含 `media[]`） |
+| :---: | :--- | :--- | :---: | :--- | :---: |
+| **1–2** | `easy`（简单） | `1` 单点直取 · `2` 单点归类/单步代入 | 1 跳 | 无情景直问（`scenarioRole: none`） | ≤ 65 词（35–45s） |
+| **3–4** | `lower_medium`（中下） | `3` 单组近邻边界 · `4` 轻情景(≤2句)/短排除 | 1 跳 | 默认无情景（0 装饰地名）；禁用 4 条长罗马题 | ≤ 95 词（50–60s） |
+| **5–6** | `medium`（中等） | `5` 标准规则应用 · `6` 约束变化/标准计算追踪 | 1–2 跳 | 精炼实质场景或清晰单图/单表 | ≤ 135 词（75–85s） |
+| **7–8** | `upper_medium`（中上） | `7` 无标题图/码二阶迁移与双约束 · `8` 局部诊断/误区评判 | 2 跳 | 复杂材料一律移入 `media[]` | ≤ 155 词（95–105s） |
+| **9–10** | `hard`（困难） | `9` 多步量化权衡/状态链推演 · `10` 多缺陷反事实综合 | 2–3 跳 | 紧凑结构化侧栏表/日志/时序；**明令禁用冷门历史数字、规则编号与课件笔误充难** | ≤ 180 词（120–135s） |
+
+### 6.2 16 类跨学科考察类型（`assessmentType`）
+
+- **客观题 9 类**：`concept_definition`（定义与核心机制）、`boundary_discrimination`（近邻易混辨析）、`clue_evidence`（线索定位与证据匹配）、`logical_inference`（逻辑推理与隐含前提）、`scenario_selection`（场景应用与方案选型）、`visual_data_transfer`（图表/代码/数据二阶迁移）、`calculation_trace`（计算推导与状态追踪）、`exception_violation`（反向排除与违背判定）、`misconception_critique`（误区诊断与论断评判）。
+- **主观/大题 7 类（支持综合大题 `parts[]` 小问级标注）**：`scenario_recall_definition`（情境默写与概念阐释）、`scenario_calculation`（结合场景建模计算）、`trace_execution`（分步推演与过程追踪）、`comparative_tradeoff`（对比分析与方案权衡）、`diagnosis_and_fix`（根因诊断与修复设计）、`solution_design`（开放式方案/架构/实验设计）、`proof_and_argument`（严密证明与批判论述）。
+
+### 6.3 三组正反对比样板（替代空洞口号）
+
+1. **低难直问 vs. 粘贴伪情景注水**
+   - **反面**：给 12 道 D2–D4 题全贴上 4 句“At Penang-Central Bank, an operations team maintains a legacy portal...”背景，导致低难题均值 132 词反而长于高难题。
+   - **正面**：D1–D2 设 `scenarioRole: none` 直接精炼发问（≤ 55 词）；D5+ 仅在情境数据/约束实质改变答案时引入差异化实质场景。
+2. **真高难多步权衡 vs. 冷门笔误充难**
+   - **反面**：把 D9–D10 写成“第 4 周幻灯片第 18 页表格右下角那个历史年份 / 课件里的拼写笔误是哪一个？”
+   - **正面**：D9–D10 用紧凑结构化日志/调度/实验数据放进 `media[]`，要求 2–3 跳因果推导、量化权衡或反事实修复。
+3. **紧凑均衡选项 vs. 给干扰项注水凑等长**
+   - **反面**：正确项写了 34 词，为了过等长检查强行给 3 个干扰项各塞 28 词废话，触发 `OPTION_INFLATION_GUARD`（中位选项 > 24 词）。
+   - **正面**：提炼正确项到 10–18 词（去掉重复主语与解释性从句），使 4 个同质选项均保持在 8–20 词且比例落在 `[0.60, 1.60]`。
+
+### 6.4 三层 `audit` 防过拟合护栏与 2 轮校准原则
+
+运行 `exam_tools.py audit --course-dir outputs --exam-id <id> --require-v42-meta`：
+- **Layer 1 硬门禁（Exit 2）**：Schema 闭合、KaTeX、`difficultyScore`/`assessmentType` 合法性、图注防剧透、时间可行性（`0.45–1.15×`）、单选答案防崩塌（`≤ 55%`）、总豁免 `≤ 20%`。
+- **Layer 2 分布带雷达（Exit 0 + JSON）**：1–10 词数单调梯度（剔除 `media[]`）、考察类型 Shannon 熵（<6 题自动降级）、开场 3-gram 伪场景复读、选项长度 `[0.60, 1.60]` + 反注水 `medianOptionWords ≤ 24`、极性词不对称检测。
+- **Layer 3 意图骨架（编译期 100% 剥离）**：`scenarioRole` / `distractorBasis` / `waivers[]` 仅用于审计，编译后绝不进入前端 JSON/HTML；最多校准 **2 轮**防震荡。

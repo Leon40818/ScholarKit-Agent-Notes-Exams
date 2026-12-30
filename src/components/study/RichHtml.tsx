@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { BookOpen } from 'lucide-react';
 import { useStudy } from '@/engine/study-context';
 import { useI18n } from '@/lib/i18n';
+import { sanitizeStudyHtml } from '@/lib/html-sanitize';
 import { cn } from '@/lib/utils';
 
 interface HoverState {
@@ -23,6 +24,7 @@ function hashQuick(input: string): string {
 export function RichHtml({
   html,
   masked = false,
+  sanitize = false,
   revealSignal = 0,
   hideSignal = 0,
   className,
@@ -30,11 +32,16 @@ export function RichHtml({
 }: {
   html: string;
   masked?: boolean;
+  sanitize?: boolean;
   revealSignal?: number;
   hideSignal?: number;
   className?: string;
   onClozeStatsChange?: (revealed: number, total: number) => void;
 }) {
+  const safeHtml = React.useMemo(
+    () => (sanitize ? sanitizeStudyHtml(html) : html),
+    [html, sanitize],
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const { activeCourse, openConceptDrawer, openMediaInspector } = useStudy();
   const { locale } = useI18n();
@@ -284,7 +291,7 @@ export function RichHtml({
         onMouseOut={handleMouseOut}
         onFocus={handleFocus}
         onBlur={handleBlur}
-        dangerouslySetInnerHTML={{ __html: html }}
+        dangerouslySetInnerHTML={{ __html: safeHtml }}
       />
       {/* BUG-16 FIX: Render glossary tooltip via document.body Portal so ancestor `@container` never traps `position: fixed` */}
       {hoverTerm &&

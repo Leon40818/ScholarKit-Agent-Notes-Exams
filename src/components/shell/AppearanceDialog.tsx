@@ -31,6 +31,7 @@ import {
   type ThemeSeedOverrides,
 } from '@/lib/appearance';
 import { UI_LOCALES, useI18n } from '@/lib/i18n';
+import { useInterfaceMode } from '@/lib/ux-mode';
 import { useStudy } from '@/engine/study-context';
 import {
   Dialog,
@@ -68,6 +69,7 @@ export function AppearanceDialog({
     showToast,
   } = useStudy();
   const { locale, t, pickText } = useI18n();
+  const { mode: interfaceMode, setMode: setInterfaceMode } = useInterfaceMode();
 
   const [activeTab, setActiveTab] = useState<AppearanceTabId>(initialTab);
 
@@ -642,7 +644,7 @@ export function AppearanceDialog({
                           className="mt-1.5 truncate text-sm text-foreground"
                           style={{ fontFamily: preset.stack }}
                         >
-                          {locale === 'en' ? 'Aa Study Notes · ACID' : 'Aa 学术笔记 · ACID'}
+                          {locale === 'en' ? 'Aa Study Notes · Core' : 'Aa 学术笔记 · 核心概念'}
                         </div>
                         <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
                           {pickText(preset.description)}
@@ -945,6 +947,76 @@ export function AppearanceDialog({
                             <Check className="h-3 w-3" strokeWidth={2.5} />
                           </span>
                         )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Progressive Disclosure Interface Mode (Standard Plain-Language vs Advanced Engineering Terms) */}
+              <div
+                data-testid="appearance-interface-mode-section"
+                className="space-y-2.5 border-t border-border pt-4"
+              >
+                <div className="space-y-0.5">
+                  <h3 className="text-xs font-semibold text-foreground">
+                    {locale === 'en'
+                      ? 'Interface Terminology Mode (Progressive Disclosure)'
+                      : '界面术语模式（小白友好渐进披露）'}
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    {locale === 'en'
+                      ? 'Switch between everyday plain language (default) and technical engineering terms (FSRS, RAG, Embedding, Token).'
+                      : '默认标准模式将底层工程术语转为直观大白话；高级模式完整展示 FSRS、RAG、Embedding、Token 等专业名词。'}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        id: 'standard' as const,
+                        titleZh: '标准模式（零黑话 · 推荐）',
+                        titleEn: 'Standard Mode (Plain Language)',
+                        descZh: '使用「智能记忆复习」「遮盖自测」「自动参考课程笔记」等直观表达。',
+                        descEn: 'Uses clear study terms like Smart Review, Hide & Recall, and Use Course Notes.',
+                      },
+                      {
+                        id: 'advanced' as const,
+                        titleZh: '专业高级模式',
+                        titleEn: 'Advanced Engineering Mode',
+                        descZh: '完整显示 FSRS、Retrievability、RAG、Embedding、Top-K 与 Token 遥测术语。',
+                        descEn: 'Shows FSRS, Retrievability, RAG, Embedding, Top-K, and Token telemetry labels.',
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const active = interfaceMode === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`appearance-ux-mode-${item.id}`}
+                        aria-pressed={active}
+                        onClick={() => setInterfaceMode(item.id)}
+                        className={cn(
+                          'flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-all cursor-pointer',
+                          active
+                            ? 'border-primary bg-primary-soft/25 ring-1 ring-primary/30'
+                            : 'border-border bg-surface hover:border-border-strong hover:bg-surface-subtle/40',
+                        )}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            {locale === 'en' ? item.titleEn : item.titleZh}
+                          </span>
+                          {active && (
+                            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                              <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          {locale === 'en' ? item.descEn : item.descZh}
+                        </p>
                       </button>
                     );
                   })}
