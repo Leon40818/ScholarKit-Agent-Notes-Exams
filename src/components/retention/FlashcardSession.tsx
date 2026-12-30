@@ -31,6 +31,7 @@ import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { Progress } from '@/components/ui/progress';
 import { RichHtml } from '@/components/study/RichHtml';
 import { useI18n, type UiLocale } from '@/lib/i18n';
+import { isAcademicCourseKb, shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import { isWeakMastery } from '@/lib/mastery';
 import {
   formatShortcutCombo,
@@ -159,8 +160,18 @@ export function FlashcardSession() {
     [activeCourse.meta.id, activeCourse.modules],
   );
 
+  const isCourseKb = isAcademicCourseKb(activeCourse.meta.kbType);
+  const showAcademicExamChrome = shouldShowAcademicExamChrome(
+    activeCourse.meta,
+    activeCourse.exams.length,
+  );
+
   const [scope, setScope] = useState<'due' | 'all' | 'sprint'>(() =>
-    route.view === 'flashcards' && route.initialScope ? route.initialScope : 'due',
+    route.view === 'flashcards' &&
+    route.initialScope &&
+    (route.initialScope !== 'sprint' || showAcademicExamChrome)
+      ? route.initialScope
+      : 'due',
   );
   const [pullBoosted, setPullBoosted] = useState(false);
   const [examDate, setExamDate] = useState<string>(() =>
@@ -178,10 +189,21 @@ export function FlashcardSession() {
   const routeInitialScope = route.view === 'flashcards' ? route.initialScope : undefined;
   useEffect(() => {
     if (routeInitialScope) {
-      setScope(routeInitialScope);
+      setScope(
+        routeInitialScope === 'sprint' && !showAcademicExamChrome ? 'due' : routeInitialScope,
+      );
       setFlipped(false);
     }
-  }, [routeInitialScope]);
+  }, [routeInitialScope, showAcademicExamChrome]);
+
+  useEffect(() => {
+    if (!showAcademicExamChrome && scope === 'sprint') {
+      setScope('due');
+    }
+    if (!showAcademicExamChrome && cardTypeFilter === 'question') {
+      setCardTypeFilter('all');
+    }
+  }, [showAcademicExamChrome, scope, cardTypeFilter]);
 
   useEffect(() => {
     const syncExamDate = () =>
@@ -431,7 +453,9 @@ export function FlashcardSession() {
     return currentCard.title;
   }, [currentCard, activeCourse.concepts, pickText]);
   const hasWeakModules = moduleStats.some((m) => m.weakConceptCount > 0);
-  const cardTypeOptions: readonly CardTypeFilter[] = ['all', 'concept', 'cloze', 'question'];
+  const cardTypeOptions: readonly CardTypeFilter[] = showAcademicExamChrome
+    ? ['all', 'concept', 'cloze', 'question']
+    : ['all', 'concept', 'cloze'];
 
   return (
     <div className="mx-auto max-w-3xl space-y-5 pb-12">
@@ -450,7 +474,10 @@ export function FlashcardSession() {
           <p className="mt-1 text-sm text-muted-foreground">
             {locale === 'en' ? (
               <>
-                Select course units to focus your review. Press{' '}
+                {isCourseKb
+                  ? 'Select course units to focus your review.'
+                  : 'Select sections to focus your review.'}{' '}
+                Press{' '}
                 <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
                   {flipKeyLabel}
                 </kbd>{' '}
@@ -493,12 +520,16 @@ export function FlashcardSession() {
                     ? `All in Scope (${unitScopedCards.length})`
                     : `当前范围全部 (${unitScopedCards.length})`,
                 ],
-                [
-                  'sprint',
-                  locale === 'en'
-                    ? `Exam Sprint (Cap 30)`
-                    : `考前封顶冲刺 (≤30)`,
-                ],
+                ...(showAcademicExamChrome
+                  ? ([
+                      [
+                        'sprint',
+                        locale === 'en'
+                          ? `Exam Sprint (Cap 30)`
+                          : `考前封顶冲刺 (≤30)`,
+                      ],
+                    ] as const)
+                  : []),
               ] as const
             ).map(([k, label]) => (
               <button
@@ -546,43 +577,65 @@ export function FlashcardSession() {
             className="border-border/80 bg-surface-subtle/50"
           />
 
-          {/* Exam Countdown & Capped Pre-Exam Sprint Date Selector + New Personal Card */}
+          {/* Exam Countdown & Capped Pre-Exam Sprint Date Selector (Academic/Exam KBs) + New Personal Card */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <label
-              data-testid="fsrs-exam-countdown-bar"
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] text-muted-foreground"
-              title={
-                locale === 'en'
-                  ? 'Optional exam date for capped pre-exam sprint queue (never alters underlying ts-fsrs stability)'
-                  : '可选考试日期：用于考前倒计时与封顶冲刺队列（绝不篡改底层 ts-fsrs 长期稳定性）'
-              }
-            >
-              <Calendar className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
-              <span className="whitespace-nowrap">
-                {daysUntilExam !== null
-                  ? daysUntilExam >= 0
-                    ? locale === 'en'
-                      ? `${daysUntilExam}d to exam`
-                      : `距考 ${daysUntilExam} 天`
+            {showAcademicExamChrome && (
+              <label
+                data-testid="fsrs-exam-countdown-bar"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] text-muted-foreground"
+                title={
+                  locale === 'en'
+                    ? 'Optional exam date for capped pre-exam sprint queue (never alters underlying ts-fsrs stability)'
+                    : '可选考试日期：用于考前倒计时与封顶冲刺队列（绝不篡改底层 ts-fsrs 长期稳定性）'
+                }
+              >
+                <Calendar className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
+                <span className="whitespace-nowrap">
+                  {daysUntilExam !== null
+                    ? daysUntilExam > 0
+                      ? locale === 'en'
+                        ? `${daysUntilExam}d to exam`
+                        : `距考 ${daysUntilExam} 天`
+                      : daysUntilExam === 0
+                        ? locale === 'en'
+                          ? 'Exam today'
+                          : '今日考试'
+                        : locale === 'en'
+                          ? 'Exam passed'
+                          : '已过考试日'
                     : locale === 'en'
-                      ? 'Exam passed'
-                      : '已过考试日'
-                  : locale === 'en'
-                    ? 'Exam date'
-                    : '考试日'}
-              </span>
-              <input
-                type="date"
-                data-testid="fsrs-exam-date-input"
-                value={examDate}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setExamDate(val);
-                  saveCourseExamDate(activeCourse.meta.id, val);
-                }}
-                className="bg-transparent text-[11px] text-foreground focus:outline-none cursor-pointer"
-              />
-            </label>
+                      ? 'Exam date'
+                      : '考试日'}
+                </span>
+                <input
+                  type="date"
+                  data-testid="fsrs-exam-date-input"
+                  value={examDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setExamDate(val);
+                    saveCourseExamDate(activeCourse.meta.id, val);
+                  }}
+                  className="bg-transparent text-[11px] text-foreground focus:outline-none cursor-pointer"
+                />
+                {examDate && (
+                  <button
+                    type="button"
+                    data-testid="fsrs-exam-date-clear-btn"
+                    aria-label={locale === 'en' ? 'Clear exam date' : '清除考试日期'}
+                    title={locale === 'en' ? 'Clear exam date' : '清除考试日期'}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setExamDate('');
+                      saveCourseExamDate(activeCourse.meta.id, '');
+                    }}
+                    className="inline-flex h-4 w-4 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                  >
+                    <X className="h-3 w-3" strokeWidth={1.75} />
+                  </button>
+                )}
+              </label>
+            )}
 
             <Button
               type="button"
@@ -641,7 +694,13 @@ export function FlashcardSession() {
               }}
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {locale === 'en' ? 'Restore Full Course' : '恢复全课复习'}
+              {isCourseKb
+                ? locale === 'en'
+                  ? 'Restore Full Course'
+                  : '恢复全课复习'
+                : locale === 'en'
+                  ? 'Restore All Sections'
+                  : '恢复全部单元'}
             </Button>
           </div>
 
@@ -695,9 +754,13 @@ export function FlashcardSession() {
                   setFlipped(false);
                 }}
               >
-                {locale === 'en'
-                  ? `All Units (${activeCourse.modules.length})`
-                  : `恢复全课 (${activeCourse.modules.length} 单元)`}
+                {isCourseKb
+                  ? locale === 'en'
+                    ? `All Units (${activeCourse.modules.length})`
+                    : `恢复全课 (${activeCourse.modules.length} 单元)`
+                  : locale === 'en'
+                    ? `All Sections (${activeCourse.modules.length})`
+                    : `全部单元 (${activeCourse.modules.length})`}
               </Button>
             )}
           </div>
@@ -965,7 +1028,13 @@ export function FlashcardSession() {
                   navigate({ view: 'flashcards' });
                 }}
               >
-                {locale === 'en' ? 'Restore Full Course' : '恢复全课复习'}
+                {isCourseKb
+                  ? locale === 'en'
+                    ? 'Restore Full Course'
+                    : '恢复全课复习'
+                  : locale === 'en'
+                    ? 'Restore All Sections'
+                    : '恢复全部单元'}
               </Button>
             ) : (
               selectedModuleIds.length > 0 && (

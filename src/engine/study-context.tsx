@@ -65,6 +65,7 @@ import {
   type ThemePreset,
 } from '@/lib/appearance';
 import { getLocalDateKey } from '@/lib/learning-analytics';
+import { shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import {
   TEXT_HIGHLIGHTS_CHANGE_EVENT,
@@ -123,6 +124,7 @@ import {
   LOCAL_MOUNT_CHANGE_EVENT,
   LOCAL_SNAPSHOT_HYDRATE_EVENT,
   getLastHydratedLocalSnapshot,
+  getLiveCombinedSnapshot,
   getLocalMountStatus,
   inspectStoredMountHandle,
   isLocalFileOnlyActive,
@@ -412,7 +414,11 @@ function parseHashRoute(course: CompiledCourse): AppRoute | null {
         ? { view: 'collections', collectionId: parts[1] }
         : { view: 'collections' };
     }
-    if (view === 'errors') return { view: 'errors' };
+    if (view === 'errors') {
+      return shouldShowAcademicExamChrome(course.meta, course.exams.length)
+        ? { view: 'errors' }
+        : { view: 'dashboard' };
+    }
     if (view === 'graph') return { view: 'graph' };
     if (view === 'analytics') return { view: 'analytics' };
     if (view === 'module' && parts[1] && course.modules.some((m) => m.meta.id === parts[1])) {
@@ -431,6 +437,11 @@ function validateRouteForCourse(
   course: CompiledCourse,
   candidate: PersistedSessionState['route'],
 ): AppRoute | null {
+  if (candidate.view === 'errors') {
+    return shouldShowAcademicExamChrome(course.meta, course.exams.length)
+      ? { view: 'errors' }
+      : null;
+  }
   if (candidate.view === 'module') {
     return course.modules.some((m) => m.meta.id === candidate.moduleId)
       ? { view: 'module', moduleId: candidate.moduleId }
@@ -1487,6 +1498,21 @@ function StudyProviderInner({
 
   // Load persisted progress & merge with seeded FSRS cards
   const reloadStorage = useCallback(async () => {
+    // CRITICAL: In Local-File-Only Privacy Mode, browser IndexedDB is intentionally cleared.
+    // Re-hydrate from the in-memory/mounted snapshot instead of overwriting React state with empty IDB.
+    if (isLocalFileOnlyActive()) {
+      const liveSnap = getLastHydratedLocalSnapshot() ?? (await getLiveCombinedSnapshot());
+      hydrateFromLocalSnapshot(liveSnap);
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(new CustomEvent(AI_WORKSPACE_RELOAD_EVENT));
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
     const snap = await loadAllProgress();
     const map: Record<string, ConceptProgressRecord> = {};
     for (const rec of snap.conceptProgress) {
@@ -1561,7 +1587,7 @@ function StudyProviderInner({
         // ignore
       }
     }
-  }, [courses]);
+  }, [courses, hydrateFromLocalSnapshot]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1656,33 +1682,38 @@ function StudyProviderInner({
   const navigate = useCallback(
     (next: AppRoute) => {
       closeMediaInspector({ preserveScroll: false });
-      setRoute(next);
-      if (next.view === 'module') {
+      const resolvedNext: AppRoute =
+        next.view === 'errors' &&
+        !shouldShowAcademicExamChrome(activeCourse.meta, activeCourse.exams.length)
+          ? { view: 'dashboard' }
+          : next;
+      setRoute(resolvedNext);
+      if (resolvedNext.view === 'module') {
         setPrefs((p) => ({
           ...p,
           lastModuleByCourse: {
             ...(p.lastModuleByCourse ?? {}),
-            [activeCourse.meta.id]: next.moduleId,
+            [activeCourse.meta.id]: resolvedNext.moduleId,
           },
         }));
       }
-      if (next.view === 'module' && next.anchor) {
+      if (resolvedNext.view === 'module' && resolvedNext.anchor) {
         requestAnimationFrame(() => {
           setTimeout(() => {
             const el =
-              document.getElementById(next.anchor!) ||
-              document.getElementById(`concept-${next.anchor!}`);
+              document.getElementById(resolvedNext.anchor!) ||
+              document.getElementById(`concept-${resolvedNext.anchor!}`);
             el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }, 60);
         });
-      } else if (next.view !== 'module') {
+      } else if (resolvedNext.view !== 'module') {
         // Defer scroll-to-top to next animation frame so unmounting ModuleView reads its true scrollY first
         requestAnimationFrame(() => {
           window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         });
       }
     },
-    [activeCourse.meta.id],
+    [activeCourse.meta.id, activeCourse.meta.kbType, activeCourse.exams.length, closeMediaInspector],
   );
 
   const jumpToCitationSource = useCallback(

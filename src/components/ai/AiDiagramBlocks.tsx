@@ -358,18 +358,21 @@ const ASPECT_OPTIONS: readonly AiImageAspectRatio[] = ['16:9', '1:1', '4:3', '3:
 export function AiImageGenBlock({
   directive,
   streaming,
+  slotSuffix,
 }: {
   directive: ImageGenDirective;
   streaming?: boolean;
+  /** Disambiguates repeated identical directives within the same message while keeping single-card keys unchanged. */
+  slotSuffix?: string;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const { openMediaInspector } = useStudy();
 
-  const directiveKey = useMemo(
-    () => computeImagePromptKey(directive.prompt, directive.aspectRatio),
-    [directive.prompt, directive.aspectRatio],
-  );
+  const directiveKey = useMemo(() => {
+    const baseKey = computeImagePromptKey(directive.prompt, directive.aspectRatio);
+    return slotSuffix ? `${baseKey}:${slotSuffix}` : baseKey;
+  }, [directive.prompt, directive.aspectRatio, slotSuffix]);
 
   const [promptDraft, setPromptDraft] = useState(directive.prompt);
   const [aspectRatio, setAspectRatio] = useState<AiImageAspectRatio>(directive.aspectRatio);
@@ -379,6 +382,9 @@ export function AiImageGenBlock({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const autoTriggeredRef = useRef(false);
+  const autoEvaluatedKeyRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
   const objectUrlRef = useRef<string | null>(null);
 
   const cacheHydrated = !streaming && hydratedKey === directiveKey;
@@ -393,7 +399,10 @@ export function AiImageGenBlock({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
       if (objectUrlRef.current && objectUrlRef.current.startsWith('blob:')) {
         URL.revokeObjectURL(objectUrlRef.current);
         objectUrlRef.current = null;
@@ -404,10 +413,14 @@ export function AiImageGenBlock({
   // Hydrate previously cached WebP illustration + edited prompt/aspectRatio by stable original directive slot key.
   // Gates `auto_execute` strictly behind `cacheHydrated` to eliminate duplicate paid API calls on remount.
   useEffect(() => {
+    requestSeqRef.current += 1;
     setPromptDraft(directive.prompt);
     setAspectRatio(directive.aspectRatio);
+    setEditingPrompt(false);
+    setErrorMsg(null);
     assignResultSafe(null);
     autoTriggeredRef.current = false;
+    autoEvaluatedKeyRef.current = null;
     setHydratedKey(null);
     if (streaming) return;
 
@@ -433,6 +446,7 @@ export function AiImageGenBlock({
             });
           }
           autoTriggeredRef.current = true;
+          autoEvaluatedKeyRef.current = directiveKey;
         }
         setHydratedKey(directiveKey);
       });
@@ -441,38 +455,82 @@ export function AiImageGenBlock({
     };
   }, [directiveKey, directive.prompt, directive.aspectRatio, streaming, assignResultSafe]);
 
-  const handleGenerate = useCallback(async () => {
-    setGenerating(true);
-    setErrorMsg(null);
-    try {
-      const cfg = loadAiConfig();
-      const generated = await generateAiImage(
-        cfg,
-        {
-          prompt: promptDraft.trim() || directive.prompt,
-          aspectRatio,
-          caption: directive.caption,
-        },
-        { promptKey: directiveKey },
-      );
-      assignResultSafe(generated);
-      setEditingPrompt(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGenerating(false);
-    }
-  }, [promptDraft, directive.prompt, directive.caption, aspectRatio, directiveKey, assignResultSafe]);
+  const runGenerate = useCallback(
+    async (targetPrompt: string, targetAspectRatio: AiImageAspectRatio) => {
+      const effectivePrompt = targetPrompt.trim() || directive.prompt;
+      const seq = ++requestSeqRef.current;
+      autoTriggeredRef.current = true;
+      autoEvaluatedKeyRef.current = directiveKey;
+      setGenerating(true);
+      setErrorMsg(null);
+      try {
+        const cfg = loadAiConfig();
+        const generated = await generateAiImage(
+          cfg,
+          {
+            prompt: effectivePrompt,
+            aspectRatio: targetAspectRatio,
+            caption: directive.caption,
+          },
+          { promptKey: directiveKey },
+        );
+        if (!mountedRef.current || requestSeqRef.current !== seq) {
+          if (generated.displayUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(generated.displayUrl);
+          }
+          return;
+        }
+        setPromptDraft(effectivePrompt);
+        assignResultSafe(generated);
+        setEditingPrompt(false);
+      } catch (err) {
+        if (!mountedRef.current || requestSeqRef.current !== seq) return;
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (mountedRef.current && requestSeqRef.current === seq) {
+          setGenerating(false);
+        }
+      }
+    },
+    [directive.prompt, directive.caption, directiveKey, assignResultSafe],
+  );
 
+  const handleGenerate = useCallback(
+    () => runGenerate(promptDraft, aspectRatio),
+    [runGenerate, promptDraft, aspectRatio],
+  );
+
+  // Evaluate `auto_execute` AT MOST ONCE per hydrated directiveKey, never while the user is editing a draft.
   useEffect(() => {
-    if (streaming || !cacheHydrated || autoTriggeredRef.current || result || generating) return;
+    if (
+      streaming ||
+      !cacheHydrated ||
+      editingPrompt ||
+      autoTriggeredRef.current ||
+      autoEvaluatedKeyRef.current === directiveKey ||
+      result ||
+      generating
+    ) {
+      return;
+    }
+    autoEvaluatedKeyRef.current = directiveKey;
     const cfg = loadAiConfig();
     const resolved = resolveEffectiveImageGenConfig(cfg);
     if (resolved && resolved.autoTriggerPolicy === 'auto_execute') {
       autoTriggeredRef.current = true;
-      void handleGenerate();
+      void runGenerate(directive.prompt, directive.aspectRatio);
     }
-  }, [streaming, cacheHydrated, result, generating, handleGenerate]);
+  }, [
+    streaming,
+    cacheHydrated,
+    directiveKey,
+    directive.prompt,
+    directive.aspectRatio,
+    editingPrompt,
+    result,
+    generating,
+    runGenerate,
+  ]);
 
   const handleDownloadImage = () => {
     if (!result) return;

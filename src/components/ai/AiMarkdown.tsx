@@ -763,19 +763,26 @@ export function AiMarkdown({
     return { citationsByNum: map, onCitationClick };
   }, [sourceCitations, onCitationClick]);
 
+  const imageSlotCounts = new Map<string, number>();
+
   return (
     <div className={cn('sk-prose text-[13.5px] leading-relaxed break-words space-y-2', className)}>
       {blocks.map((block, idx) => {
         const key = `b-${idx}`;
         switch (block.type) {
-          case 'image_gen':
+          case 'image_gen': {
+            const sig = `${block.directive.aspectRatio}::${block.directive.prompt.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+            const occ = imageSlotCounts.get(sig) ?? 0;
+            imageSlotCounts.set(sig, occ + 1);
             return (
               <AiImageGenBlock
                 key={key}
                 directive={block.directive}
                 streaming={streaming}
+                slotSuffix={occ > 0 ? `occ-${occ}` : undefined}
               />
             );
+          }
 
           case 'code': {
             const langLower = block.language.trim().toLowerCase();

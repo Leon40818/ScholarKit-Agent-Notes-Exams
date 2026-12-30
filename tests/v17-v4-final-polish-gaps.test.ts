@@ -21,21 +21,31 @@ import {
   addTextHighlight,
   clearTextHighlightsLocalStorage,
   loadCourseTextHighlights,
+  removeTextHighlight,
   replaceAllTextHighlights,
   setTextHighlightsMemoryOnly,
 } from '../src/lib/text-highlights.ts';
 import {
+  EXAM_DATE_STORAGE_KEY,
   PERSONAL_CARDS_STORAGE_KEY,
+  clearExamDatesLocalStorage,
   clearPersonalCardsLocalStorage,
+  deletePersonalCard,
+  getDaysUntilExam,
+  loadCourseExamDate,
   loadCoursePersonalCards,
   replaceAllPersonalCards,
+  saveCourseExamDate,
+  setExamDatesMemoryOnly,
   setPersonalCardsMemoryOnly,
   upsertPersonalCard,
 } from '../src/lib/exam-sprint.ts';
 import {
   applyLoadFilters,
   clearBrowserStudyTables,
+  loadAllProgress,
   mergeProgressSnapshots,
+  persistFallbackSnapshot,
   replaceAllProgress,
   resolveImportSections,
   type ProgressSnapshot,
@@ -203,16 +213,21 @@ test('Bug A: rapid same-millisecond putCachedImageBlob uses monotonic ordering s
   await clearMediaCache();
 });
 
-test('Bug A: AiDiagramBlocks gates auto_execute on cacheHydrated and passes stable directiveKey', async () => {
-  const src = await fs.readFile(
-    path.join(process.cwd(), 'src/components/ai/AiDiagramBlocks.tsx'),
-    'utf8',
-  );
+test('Bug A: AiDiagramBlocks gates auto_execute on cacheHydrated, blocks typing triggers, and disambiguates duplicate slots', async () => {
+  const [src, mdSrc] = await Promise.all([
+    fs.readFile(path.join(process.cwd(), 'src/components/ai/AiDiagramBlocks.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/components/ai/AiMarkdown.tsx'), 'utf8'),
+  ]);
   assert.ok(src.includes('const cacheHydrated = !streaming && hydratedKey === directiveKey;'));
-  assert.ok(src.includes('if (streaming || !cacheHydrated || autoTriggeredRef.current || result || generating) return;'));
+  assert.ok(src.includes('!cacheHydrated'));
+  assert.ok(src.includes('editingPrompt'));
+  assert.ok(src.includes('autoEvaluatedKeyRef.current === directiveKey'));
+  assert.ok(src.includes('mountedRef.current'));
+  assert.ok(src.includes('requestSeqRef.current !== seq'));
   assert.ok(src.includes('{ promptKey: directiveKey }'));
   assert.ok(src.includes('setPromptDraft(cached.prompt)'));
   assert.ok(src.includes('normalizeAspectRatio(cached.aspectRatio'));
+  assert.ok(mdSrc.includes('slotSuffix={occ > 0 ? `occ-${occ}` : undefined}'));
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -549,10 +564,124 @@ test('Gap D: Normal mode & Local-File-Only Privacy Mode round-trip textHighlight
   } finally {
     setTextHighlightsMemoryOnly(false);
     setPersonalCardsMemoryOnly(false);
+    setExamDatesMemoryOnly(false);
     clearTextHighlightsLocalStorage();
     clearPersonalCardsLocalStorage();
+    clearExamDatesLocalStorage();
     replaceAllTextHighlights([], { persistToStorage: false, source: 'hydrate' });
     replaceAllPersonalCards([], { persistToStorage: false, source: 'hydrate' });
+    env.restore();
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Hardening Regressions (Review Round 2): Date Math, Route Gates, Overflow, Fallback Delete & Privacy Reload
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('Gap B hardening: getDaysUntilExam uses exact calendar days (0 all day on exam day) and rejects invalid dates', () => {
+  const morning8am = new Date(2026, 11, 30, 8, 0, 0).getTime();
+  const night11pm = new Date(2026, 11, 30, 23, 55, 0).getTime();
+
+  assert.equal(getDaysUntilExam('2026-12-30', morning8am), 0);
+  assert.equal(getDaysUntilExam('2026-12-30', night11pm), 0);
+  assert.equal(getDaysUntilExam('2026-12-31', morning8am), 1);
+  assert.equal(getDaysUntilExam('2026-12-29', morning8am), -1);
+  assert.equal(getDaysUntilExam('2026-02-31', morning8am), null);
+  assert.equal(getDaysUntilExam('2026-13-01', morning8am), null);
+  assert.equal(getDaysUntilExam('', morning8am), null);
+});
+
+test('Gap B hardening: clearing exam date stays cleared even when course meta defines examDate, and respects privacy mode', () => {
+  const env = installMockBrowserEnv();
+  setExamDatesMemoryOnly(false);
+  clearExamDatesLocalStorage();
+  try {
+    assert.equal(loadCourseExamDate('cmt321', '2027-01-15'), '2027-01-15');
+    saveCourseExamDate('cmt321', '');
+    assert.equal(loadCourseExamDate('cmt321', '2027-01-15'), '');
+
+    setExamDatesMemoryOnly(true);
+    clearExamDatesLocalStorage();
+    saveCourseExamDate('cmt321', '2027-01-20');
+    assert.equal(loadCourseExamDate('cmt321', '2027-01-15'), '2027-01-20');
+    assert.equal(
+      env.store.get(EXAM_DATE_STORAGE_KEY),
+      undefined,
+      'exam dates must never leak to localStorage during Local-File-Only Privacy Mode',
+    );
+  } finally {
+    setExamDatesMemoryOnly(false);
+    clearExamDatesLocalStorage();
+    env.restore();
+  }
+});
+
+test('Gap B & C hardening: non-course routes/flashcards are gated and composer pills guard narrow overflow', async () => {
+  const [appSrc, ctxSrc, flashSrc, composerSrc, modelSrc, pickerSrc] = await Promise.all([
+    fs.readFile(path.join(process.cwd(), 'src/App.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/engine/study-context.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/components/retention/FlashcardSession.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/components/ai/tutor/AiComposer.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/components/ai/tutor/ComposerModelSwitcher.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/components/ai/tutor/AgentSkillPicker.tsx'), 'utf8'),
+  ]);
+
+  assert.ok(appSrc.includes('shouldShowAcademicExamChrome(activeCourse.meta, activeCourse.exams.length)'));
+  assert.ok(ctxSrc.includes('shouldShowAcademicExamChrome(course.meta, course.exams.length)'));
+  assert.ok(ctxSrc.includes('if (isLocalFileOnlyActive())'), 'reloadStorage must never overwrite privacy-mode state from empty IDB');
+  assert.ok(flashSrc.includes('shouldShowAcademicExamChrome'));
+  assert.ok(flashSrc.includes('showAcademicExamChrome && ('));
+  assert.ok(composerSrc.includes('@container flex flex-nowrap items-center justify-between'));
+  assert.ok(modelSrc.includes('overflow-hidden'));
+  assert.ok(pickerSrc.includes('overflow-hidden'));
+});
+
+test('Gap D hardening: deleting last highlight/personal card does not resurrect in fallback mode, and clearBrowserStudyTables wipes examDates', async () => {
+  const env = installMockBrowserEnv();
+  setTextHighlightsMemoryOnly(false);
+  setPersonalCardsMemoryOnly(false);
+  setExamDatesMemoryOnly(false);
+  clearTextHighlightsLocalStorage();
+  clearPersonalCardsLocalStorage();
+  clearExamDatesLocalStorage();
+  try {
+    const hl = addTextHighlight({
+      courseId: 'cmt321',
+      moduleId: 'm1',
+      conceptId: 'wal',
+      text: 'WAL guarantees durability before page eviction',
+      color: 'yellow',
+    });
+    assert.ok(hl);
+    const pc = upsertPersonalCard({
+      courseId: 'cmt321',
+      moduleId: 'm1',
+      title: 'ARIES Phases',
+      bodyMarkdown: 'Analysis -> Redo -> Undo',
+    });
+    const beforeDelete = await loadAllProgress();
+    await persistFallbackSnapshot(beforeDelete);
+    assert.equal(beforeDelete.textHighlights?.length, 1);
+    assert.equal(beforeDelete.personalCards?.length, 1);
+
+    removeTextHighlight(hl.id);
+    deletePersonalCard(pc.id);
+
+    const afterDelete = await loadAllProgress();
+    assert.equal(afterDelete.textHighlights?.length, 0, 'deleted last highlight must not resurrect from LS_FALLBACK_KEY');
+    assert.equal(afterDelete.personalCards?.length, 0, 'deleted last personal card must not resurrect from LS_FALLBACK_KEY');
+
+    saveCourseExamDate('cmt321', '2027-02-01');
+    assert.ok(env.store.get(EXAM_DATE_STORAGE_KEY));
+    await clearBrowserStudyTables();
+    assert.equal(env.store.get(EXAM_DATE_STORAGE_KEY), undefined, 'clearBrowserStudyTables must wipe exam dates from localStorage');
+  } finally {
+    setTextHighlightsMemoryOnly(false);
+    setPersonalCardsMemoryOnly(false);
+    setExamDatesMemoryOnly(false);
+    clearTextHighlightsLocalStorage();
+    clearPersonalCardsLocalStorage();
+    clearExamDatesLocalStorage();
     env.restore();
   }
 });

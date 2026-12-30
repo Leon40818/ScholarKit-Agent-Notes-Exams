@@ -851,7 +851,7 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
           {/* Compact Single-Row Integrated Composer Footer */}
           <div
             data-testid="ai-composer-footer"
-            className="relative mt-1.5 flex flex-nowrap items-center justify-between gap-1.5"
+            className="relative mt-1.5 @container flex flex-nowrap items-center justify-between gap-1.5"
           >
             <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1">
               {/* Inline Provider-Grouped Model Switcher + 6-Level Thinking Effort Dial */}

@@ -4,13 +4,16 @@ import { FLAG_COLORS, normalizeFlagColor, type FlagColor } from '@/lib/flags';
 import { normalizeMasteryStatus } from '@/lib/mastery';
 import {
   clearTextHighlightsLocalStorage,
+  hasStoredTextHighlightsMirror,
   loadAllTextHighlights,
   normalizeTextHighlightRecord,
   replaceAllTextHighlights,
   type TextHighlightRecord,
 } from '@/lib/text-highlights';
 import {
+  clearExamDatesLocalStorage,
   clearPersonalCardsLocalStorage,
+  hasStoredPersonalCardsMirror,
   loadAllPersonalCards,
   normalizePersonalSupplementCard,
   replaceAllPersonalCards,
@@ -2107,18 +2110,16 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
           posMirror,
           (p) => p.key,
         ),
-        textHighlights:
-          highlightsMirror.length > 0
-            ? highlightsMirror
-            : (parsed.textHighlights ?? [])
-                .map((h) => normalizeTextHighlightRecord(h))
-                .filter((h): h is TextHighlightRecord => h !== null),
-        personalCards:
-          personalCardsMirror.length > 0
-            ? personalCardsMirror
-            : (parsed.personalCards ?? [])
-                .map((c) => normalizePersonalSupplementCard(c))
-                .filter((c): c is PersonalSupplementCard => c !== null),
+        textHighlights: hasStoredTextHighlightsMirror()
+          ? highlightsMirror
+          : (parsed.textHighlights ?? [])
+              .map((h) => normalizeTextHighlightRecord(h))
+              .filter((h): h is TextHighlightRecord => h !== null),
+        personalCards: hasStoredPersonalCardsMirror()
+          ? personalCardsMirror
+          : (parsed.personalCards ?? [])
+              .map((c) => normalizePersonalSupplementCard(c))
+              .filter((c): c is PersonalSupplementCard => c !== null),
         collections: mergeByUpdatedAt(
           (parsed.collections ?? []).map(normalizeCollectionRecord),
           collectionsMirror,
@@ -2949,24 +2950,30 @@ export function mergeProgressSnapshots(
     const incomingHighlights = incoming.textHighlights
       .map((h) => normalizeTextHighlightRecord(h))
       .filter((h): h is TextHighlightRecord => h !== null);
-    nextTextHighlights = replaceScoped(
+    const replaced = replaceScoped(
       nextTextHighlights,
       incomingHighlights,
       scopedCourseId,
       (h) => h.courseId,
     );
+    const deduped = new Map<string, TextHighlightRecord>();
+    for (const item of replaced) deduped.set(item.id, item);
+    nextTextHighlights = Array.from(deduped.values());
   }
 
   if (hasMasteryNotes && Array.isArray(incoming.personalCards)) {
     const incomingCards = incoming.personalCards
       .map((c) => normalizePersonalSupplementCard(c))
       .filter((c): c is PersonalSupplementCard => c !== null);
-    nextPersonalCards = replaceScoped(
+    const replaced = replaceScoped(
       nextPersonalCards,
       incomingCards,
       scopedCourseId,
       (c) => c.courseId,
     );
+    const deduped = new Map<string, PersonalSupplementCard>();
+    for (const item of replaced) deduped.set(item.id, item);
+    nextPersonalCards = Array.from(deduped.values());
   }
 
   if (hasFlagsCollections && Array.isArray(incoming.collections)) {
@@ -3322,6 +3329,7 @@ export async function clearBrowserStudyTables(): Promise<void> {
   }
   clearTextHighlightsLocalStorage();
   clearPersonalCardsLocalStorage();
+  clearExamDatesLocalStorage();
   try {
     await db.transaction(
       'rw',

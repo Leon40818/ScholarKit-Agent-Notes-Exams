@@ -9,6 +9,8 @@ export const PERSONAL_CARDS_CHANGE_EVENT = 'scholarkit:personal-cards-changed';
 
 let memoryPersonalCards: PersonalSupplementCard[] = [];
 let personalCardsMemoryOnly = false;
+let memoryExamDates: Record<string, string> = {};
+let examDatesMemoryOnly = false;
 
 export interface PersonalSupplementCard {
   id: string;
@@ -21,51 +23,133 @@ export interface PersonalSupplementCard {
   updatedAt: string;
 }
 
-/**
- * Loads user-configured exam date (`YYYY-MM-DD`) for a course, falling back to `metaExamDate`.
- */
-export function loadCourseExamDate(courseId: string, metaExamDate?: string): string {
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem(EXAM_DATE_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, string>;
-        const stored = parsed?.[courseId];
-        if (typeof stored === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(stored)) {
-          return stored;
-        }
+function parseValidIsoDateParts(dateIso: string): [number, number, number] | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const probe = new Date(year, month - 1, day);
+  if (
+    probe.getFullYear() !== year ||
+    probe.getMonth() !== month - 1 ||
+    probe.getDate() !== day
+  ) {
+    return null;
+  }
+  return [year, month, day];
+}
+
+function isValidIsoCalendarDate(dateIso: string): boolean {
+  return parseValidIsoDateParts(dateIso) !== null;
+}
+
+function readAllExamDates(): Record<string, string> {
+  if (examDatesMemoryOnly || typeof window === 'undefined') {
+    return { ...memoryExamDates };
+  }
+  try {
+    const raw = window.localStorage.getItem(EXAM_DATE_STORAGE_KEY);
+    if (!raw) {
+      memoryExamDates = {};
+      return {};
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') {
+      memoryExamDates = {};
+      return {};
+    }
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === '' || (typeof v === 'string' && isValidIsoCalendarDate(v))) {
+        clean[k] = v;
       }
+    }
+    memoryExamDates = clean;
+    return { ...clean };
+  } catch {
+    return { ...memoryExamDates };
+  }
+}
+
+export function setExamDatesMemoryOnly(enabled: boolean): void {
+  if (enabled && !examDatesMemoryOnly) {
+    memoryExamDates = readAllExamDates();
+  }
+  examDatesMemoryOnly = enabled;
+}
+
+export function clearExamDatesLocalStorage(): void {
+  if (!examDatesMemoryOnly) {
+    memoryExamDates = {};
+  }
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(EXAM_DATE_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  if (!examDatesMemoryOnly) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(EXAM_DATE_CHANGE_EVENT, { detail: { courseId: '*', dateIso: '' } }),
+      );
     } catch {
-      // ignore storage restrictions
+      // ignore non-DOM environments
     }
   }
-  return metaExamDate && /^\d{4}-\d{2}-\d{2}$/.test(metaExamDate) ? metaExamDate : '';
+}
+
+/**
+ * Loads user-configured exam date (`YYYY-MM-DD`) for a course, falling back to `metaExamDate`.
+ * Respects explicit user clearing (`""` stored in map) so cleared meta dates stay cleared.
+ */
+export function loadCourseExamDate(courseId: string, metaExamDate?: string): string {
+  const storedMap = readAllExamDates();
+  if (Object.prototype.hasOwnProperty.call(storedMap, courseId)) {
+    const stored = storedMap[courseId];
+    return isValidIsoCalendarDate(stored) ? stored : '';
+  }
+  return metaExamDate && isValidIsoCalendarDate(metaExamDate) ? metaExamDate : '';
 }
 
 export function saveCourseExamDate(courseId: string, dateIso: string): void {
+  const trimmed = dateIso.trim();
+  const nextVal = trimmed === '' ? '' : isValidIsoCalendarDate(trimmed) ? trimmed : '';
+  const parsed = readAllExamDates();
+  parsed[courseId] = nextVal;
+  memoryExamDates = parsed;
+
   if (typeof window === 'undefined') return;
-  try {
-    const raw = window.localStorage.getItem(EXAM_DATE_STORAGE_KEY);
-    const parsed: Record<string, string> = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-    if (dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
-      parsed[courseId] = dateIso;
-    } else {
-      delete parsed[courseId];
+  if (!examDatesMemoryOnly) {
+    try {
+      window.localStorage.setItem(EXAM_DATE_STORAGE_KEY, JSON.stringify(parsed));
+    } catch {
+      // ignore storage errors
     }
-    window.localStorage.setItem(EXAM_DATE_STORAGE_KEY, JSON.stringify(parsed));
+  }
+  try {
     window.dispatchEvent(
-      new CustomEvent(EXAM_DATE_CHANGE_EVENT, { detail: { courseId, dateIso } }),
+      new CustomEvent(EXAM_DATE_CHANGE_EVENT, { detail: { courseId, dateIso: nextVal } }),
     );
   } catch {
     // ignore storage errors
   }
 }
 
+/**
+ * Exact local-calendar day delta between `nowMs` and `dateIso` (`0` all day on exam day,
+ * `1` all day before exam day, `-1` the day after, `null` for invalid calendar dates).
+ */
 export function getDaysUntilExam(dateIso: string, nowMs = Date.now()): number | null {
-  if (!dateIso || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return null;
-  const target = new Date(`${dateIso}T09:00:00`).getTime();
-  if (!Number.isFinite(target)) return null;
-  return Math.ceil((target - nowMs) / (24 * 60 * 60 * 1000));
+  const parts = parseValidIsoDateParts(dateIso);
+  if (!parts) return null;
+  const [y, m, d] = parts;
+  const now = new Date(nowMs);
+  if (!Number.isFinite(now.getTime())) return null;
+  const targetUtcDay = Date.UTC(y, m - 1, d);
+  const todayUtcDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((targetUtcDay - todayUtcDay) / (24 * 60 * 60 * 1000));
 }
 
 /**
@@ -176,12 +260,36 @@ export function setPersonalCardsMemoryOnly(enabled: boolean): void {
   personalCardsMemoryOnly = enabled;
 }
 
+export function hasStoredPersonalCardsMirror(): boolean {
+  if (personalCardsMemoryOnly) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(PERSONAL_CARDS_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function clearPersonalCardsLocalStorage(): void {
+  if (!personalCardsMemoryOnly) {
+    memoryPersonalCards = [];
+  }
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(PERSONAL_CARDS_STORAGE_KEY);
   } catch {
     // ignore storage errors
+  }
+  if (!personalCardsMemoryOnly) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(PERSONAL_CARDS_CHANGE_EVENT, {
+          detail: { source: 'hydrate' },
+        }),
+      );
+    } catch {
+      // ignore non-DOM environments
+    }
   }
 }
 
