@@ -37,7 +37,6 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
     evaluateAnswerBubbleSelection,
     setSettingsOpen,
     openSettingsAtTab,
-    setActivePromptModeId,
     sendQuestion,
     streamingView,
     isStreaming,
@@ -330,9 +329,10 @@ export function AiMessageStream({ ctrl }: { ctrl: AiTutorController }) {
                   key={chip.key}
                   type="button"
                   onClick={() => {
-                    setActivePromptModeId(chip.promptModeId);
+                    // Gate 1 (Bug 1B): Sink Quick Chip style instruction into the current User turn
+                    // without mutating top-bar activePromptModeId or busting frozenSystemPrompt!
                     void sendQuestion(isEn ? chip.promptEn : chip.promptZh, {
-                      overrideModeId: chip.promptModeId,
+                      turnStyleModeId: chip.promptModeId,
                     });
                   }}
                   className="rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground/85 hover:bg-surface-subtle transition-colors cursor-pointer"

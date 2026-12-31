@@ -83,10 +83,10 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
     getModeLabel,
     getConceptDisplayTitle,
     activePromptMode,
-    setActivePromptModeId,
     handleSelectPromptMode,
     customMacros,
     openPromptManager,
+    openSettingsAtTab,
     pendingAttachments,
     processingAttachment,
     addAttachmentFiles,
@@ -95,8 +95,9 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
     addMentionChip,
     removeMentionChip,
     popLastMentionChip,
-    turnSearchEnabled,
-    setTurnSearchEnabled,
+    turnSearchMode,
+    setTurnSearchMode,
+    hasAnySearchBackendReady,
     visionGuardPrompt,
     setVisionGuardPrompt,
     lastSlashMemoryUndo,
@@ -379,7 +380,17 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
   };
 
   const canSendNow = input.trim().length > 0 || pendingAttachments.length > 0;
-  const hasToolsIndicator = turnSearchEnabled || pendingAttachments.length > 0;
+  const hasToolsIndicator = turnSearchMode === 'force_once' || pendingAttachments.length > 0;
+  // B5: Tighten focused context card visibility — plain degraded `{ conceptId, sourceLabel }` after Turn 1
+  // excerpt consumption no longer occupies the composer tray during ordinary follow-up turns.
+  const showFocusedContextCard = Boolean(
+    aiContextSeed &&
+      (Boolean(aiContextSeed.selectedText?.trim()) ||
+        isWrongDrillSeed ||
+        isMultiConceptSeed ||
+        Boolean(aiContextSeed.questionId) ||
+        hasCrossConceptConflict),
+  );
 
   return (
     <div className="shrink-0 border-t border-border bg-surface p-2.5 space-y-2">
@@ -492,7 +503,7 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
         </div>
       )}
 
-      {/* 75% Compaction Warning Banner */}
+      {/* 72% Compaction Warning Banner */}
       {contextMonitorMetrics.budget.needsCompactionWarning &&
         persistedThreadMessages.length >= 2 &&
         dismissedCompactAtCount !== persistedThreadMessages.length &&
@@ -504,23 +515,12 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">
               <Minimize2 className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
               <span className="min-w-0 break-words">
-                {isEn ? (
-                  <>
-                    Context usage reached{' '}
-                    <strong className="font-mono tabular-nums">
-                      {formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)}
-                    </strong>
-                    . Compact now to preserve goals and keep prefix caching stable.
-                  </>
-                ) : (
-                  <>
-                    当前上下文已达{' '}
-                    <strong className="font-mono tabular-nums">
-                      {formatContextUsedPercent(contextMonitorMetrics.budget.usedPct)}
-                    </strong>
-                    ，建议结构化压缩以保留学习目标并稳定前缀缓存。
-                  </>
-                )}
+                {t('ai.context.bannerRecommendCompact', {
+                  percent:
+                    contextMonitorMetrics.budget.usedPct !== null
+                      ? Math.round(contextMonitorMetrics.budget.usedPct)
+                      : 72,
+                })}
               </span>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-1">
@@ -781,13 +781,13 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
         </div>
 
         {/* Unified Composer Quote & Focused Context Tray */}
-        {(aiContextSeed || pendingQuotes.length > 0) && (
+        {(showFocusedContextCard || pendingQuotes.length > 0) && (
           <div
             data-testid="ai-composer-context-tray"
             className="mb-2 max-h-[11.5rem] overflow-y-auto sk-scroll-pane rounded-lg border border-border/80 bg-surface-subtle/45 p-2 space-y-2"
           >
             {/* Focused Note / Exam / Selection Seed Sub-Card */}
-            {aiContextSeed && (
+            {showFocusedContextCard && aiContextSeed && (
               <div
                 data-testid="ai-focused-context"
                 className="rounded-md border border-border/80 bg-surface p-2 space-y-1.5"
@@ -796,17 +796,17 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {aiContextSeed.selectedText ? (
-                        <Badge variant="default" className="text-[10.5px]">
+                        <Badge variant="default" size="compact" className="text-[10.5px]">
                           <Quote className="h-2.5 w-2.5" strokeWidth={1.75} />
                           {t('ai.quoteSelection')}
                         </Badge>
                       ) : isWrongDrillSeed ? (
-                        <Badge variant="core" className="text-[10.5px]">
+                        <Badge variant="core" size="compact" className="text-[10.5px]">
                           <FileQuestion className="h-2.5 w-2.5" strokeWidth={1.75} />
                           {t('ai.wrongDrill')} ({aiContextSeed.wrongItemIds?.length})
                         </Badge>
                       ) : isMultiConceptSeed ? (
-                        <Badge variant="default" className="text-[10.5px]">
+                        <Badge variant="default" size="compact" className="text-[10.5px]">
                           <Layers className="h-2.5 w-2.5" strokeWidth={1.75} />
                           {t('ai.filteredTopic')} (
                           {isEn
@@ -1036,9 +1036,10 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                       type="button"
                       disabled={isStreaming}
                       onClick={() => {
-                        setActivePromptModeId(chip.promptModeId);
+                        // B7: Sink Quick Chip style instruction into the current User turn
+                        // without mutating top-bar activePromptModeId or busting frozenSystemPrompt!
                         void sendQuestion(isEn ? chip.promptEn : chip.promptZh, {
-                          overrideModeId: chip.promptModeId,
+                          turnStyleModeId: chip.promptModeId,
                         });
                       }}
                       className="rounded-full border border-border bg-surface-subtle/55 px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-surface-subtle transition-colors disabled:opacity-50 cursor-pointer"
@@ -1056,7 +1057,7 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                 data-testid="ai-pending-quotes"
                 className={cn(
                   'space-y-1.5',
-                  aiContextSeed && 'border-t border-border/60 pt-1.5',
+                  showFocusedContextCard && 'border-t border-border/60 pt-1.5',
                 )}
               >
                 <div className="flex items-center justify-between gap-2 text-[10.5px]">
@@ -1133,7 +1134,8 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
         )}
 
         {/* Active Turn Modifiers, @Mention Chips & Multimodal Attachment Preview Strip */}
-        {(turnSearchEnabled ||
+        {(turnSearchMode === 'force_once' ||
+          turnSearchMode === 'off' ||
           pendingMentions.length > 0 ||
           pendingAttachments.length > 0 ||
           processingAttachment) && (
@@ -1141,17 +1143,36 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
             data-testid="ai-composer-active-chips"
             className="mb-1.5 flex flex-wrap items-center gap-1.5 px-0.5"
           >
-            {turnSearchEnabled && (
+            {turnSearchMode === 'force_once' && (
               <span
                 data-testid="ai-turn-search-pill"
+                title={t('ai.search.modeForceOnceHint')}
                 className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary-soft/45 pl-2 pr-1 py-0.5 text-[10.5px] font-medium text-foreground"
               >
                 <Globe className="h-3 w-3 text-primary" strokeWidth={1.75} />
-                <span>{isEn ? 'Web Search' : '本轮联网'}</span>
+                <span>{t('ai.search.modeForceOnce')}</span>
                 <button
                   type="button"
-                  onClick={() => setTurnSearchEnabled(false)}
-                  aria-label={isEn ? 'Disable web search for this turn' : '关闭本轮联网搜索'}
+                  onClick={() => setTurnSearchMode('auto')}
+                  aria-label={isEn ? 'Revert web search to smart auto' : '恢复智能按需联网'}
+                  className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" strokeWidth={1.75} />
+                </button>
+              </span>
+            )}
+            {turnSearchMode === 'off' && hasAnySearchBackendReady && (
+              <span
+                data-testid="ai-turn-search-off-pill"
+                title={t('ai.search.modeOffHint')}
+                className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle/75 pl-2 pr-1 py-0.5 text-[10.5px] font-medium text-muted-foreground"
+              >
+                <Globe className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
+                <span>{t('ai.search.modeOff')}</span>
+                <button
+                  type="button"
+                  onClick={() => setTurnSearchMode('auto')}
+                  aria-label={isEn ? 'Re-enable smart auto web search' : '恢复智能按需联网'}
                   className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                 >
                   <X className="h-2.5 w-2.5" strokeWidth={1.75} />
@@ -1512,36 +1533,96 @@ export function AiComposer({ ctrl }: { ctrl: AiTutorController }) {
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    data-testid="ai-tool-web-search-btn"
-                    onClick={() => {
-                      setTurnSearchEnabled((prev) => !prev);
-                      setToolsMenuOpen(false);
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Globe
-                        className={cn(
-                          'h-3.5 w-3.5',
-                          turnSearchEnabled ? 'text-primary' : 'text-muted-foreground',
-                        )}
-                        strokeWidth={1.75}
-                      />
-                      <span>{isEn ? 'Web Search (This Turn)' : '本轮联网搜索'}</span>
-                    </span>
-                    <span
-                      className={cn(
-                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                        turnSearchEnabled
-                          ? 'bg-primary-soft text-primary'
-                          : 'bg-surface-subtle text-muted-foreground',
-                      )}
+                  {/* B6: Three-State Web Search Control (`auto` | `force_once` | `off`) or Unconfigured Guide */}
+                  {hasAnySearchBackendReady ? (
+                    <div
+                      data-testid="ai-tool-web-search-group"
+                      className="rounded-lg bg-surface-subtle/35 p-1 space-y-1"
                     >
-                      {turnSearchEnabled ? (isEn ? 'ON' : '已开启') : isEn ? 'OFF' : '关闭'}
-                    </span>
-                  </button>
+                      <button
+                        type="button"
+                        data-testid="ai-tool-web-search-btn"
+                        title={
+                          turnSearchMode === 'auto'
+                            ? t('ai.search.modeAutoHint')
+                            : turnSearchMode === 'force_once'
+                              ? t('ai.search.modeForceOnceHint')
+                              : t('ai.search.modeOffHint')
+                        }
+                        onClick={() => {
+                          setTurnSearchMode((prev) =>
+                            prev === 'auto'
+                              ? 'force_once'
+                              : prev === 'force_once'
+                                ? 'off'
+                                : 'auto',
+                          );
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Globe
+                            className={cn(
+                              'h-3.5 w-3.5',
+                              turnSearchMode === 'off' ? 'text-muted-foreground' : 'text-primary',
+                            )}
+                            strokeWidth={1.75}
+                          />
+                          <span className="font-medium">
+                            {turnSearchMode === 'auto'
+                              ? t('ai.search.modeAuto')
+                              : turnSearchMode === 'force_once'
+                                ? t('ai.search.modeForceOnce')
+                                : t('ai.search.modeOff')}
+                          </span>
+                        </span>
+                      </button>
+                      <div className="grid grid-cols-3 gap-0.5">
+                        {(
+                          [
+                            ['auto', isEn ? 'Auto' : '智能按需', t('ai.search.modeAutoHint')],
+                            ['force_once', isEn ? 'This Turn' : '本轮必搜', t('ai.search.modeForceOnceHint')],
+                            ['off', isEn ? 'Off' : '关闭', t('ai.search.modeOffHint')],
+                          ] as const
+                        ).map(([modeVal, shortLbl, hintText]) => (
+                          <button
+                            key={modeVal}
+                            type="button"
+                            data-testid={`ai-search-mode-${modeVal}`}
+                            title={hintText}
+                            onClick={() => {
+                              setTurnSearchMode(modeVal);
+                              setToolsMenuOpen(false);
+                            }}
+                            className={cn(
+                              'rounded px-1.5 py-1 text-center text-[10px] font-medium transition-colors cursor-pointer',
+                              turnSearchMode === modeVal
+                                ? 'bg-primary-soft text-primary'
+                                : 'bg-surface text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {shortLbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="ai-tool-web-search-btn"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        showToast(t('ai.search.unconfiguredGuide'));
+                        openSettingsAtTab('media_rag');
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <span className="truncate">{t('ai.search.unconfiguredGuide')}</span>
+                      </span>
+                    </button>
+                  )}
 
                   <div className="my-1 border-t border-border/70" />
 

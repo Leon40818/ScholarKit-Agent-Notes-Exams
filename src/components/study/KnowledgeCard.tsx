@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -7,36 +7,45 @@ import {
   BookMarked,
   Check,
   ChevronDown,
+  ChevronUp,
+  Crosshair,
   Edit3,
   Eye,
   EyeOff,
   Flag,
   FolderPlus,
-  History,
   Link2,
   MessageSquare,
   MessageSquarePlus,
   MessageSquareText,
-  PenLine,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
-  Trash2,
+  X,
 } from 'lucide-react';
 import type { CompiledConceptBlock, LanguageMode, MasteryStatus } from '@schema/index';
-import type { CollectionAccent, ConceptAnnotationRecord } from '@/engine/db';
+import type { CollectionAccent } from '@/engine/db';
 import {
+  ENSURE_CARD_LANG_EVENT,
   REVEAL_CONCEPT_ANNOTATION_EVENT,
+  ensureCardShowsLang,
   getDefaultCollectionId,
+  useColorLegends,
+  useInlineClozes,
   useStudy,
+  useToast,
+  type CustomInlineClozeRecord,
+  type EnsureCardLangDetail,
   type PendingRevealAnnotationPayload,
   type RevealConceptAnnotationDetail,
 } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { AiMarkdown } from '@/components/ai/AiMarkdown';
+import { VerticalActionRail, type VerticalActionRailItem } from '@/components/ui/vertical-action-rail';
 import { stripMarkdownForPreview } from '@/lib/ai-thread-nav';
-import { FLAG_META, type FlagColor } from '@/lib/flags';
+import { formatStudyColorTooltip } from '@/lib/annotation-colors';
+import { FLAG_META } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { MASTERY_LEVELS, MASTERY_STATUS_META, type AssessedMasteryStatus } from '@/lib/mastery';
 import {
@@ -45,36 +54,20 @@ import {
   getConceptImportance,
 } from '@/lib/concept-importance';
 import { getConceptTopologyNeighborhood } from '@/lib/concept-topology';
+import { useStackedAnchoredPopover } from '@/lib/popover-stack';
+import {
+  isShortcutBlockedTarget,
+  matchFlagShortcutAction,
+  matchesShortcutAction,
+  useShortcutBindings,
+} from '@/lib/shortcuts';
+import { HIGHLIGHT_COLOR_STYLES } from '@/lib/text-highlights';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
-import { FlagPickerPopover } from './FlagPickerPopover';
+import { FlagPickerPopover, notifyFlagFeedback } from './FlagPickerPopover';
 import { BilingualContent } from './BilingualContent';
 import { cn } from '@/lib/utils';
 
-const EN_MONTHS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const;
-
-function formatAnnotationTimestamp(iso: string, locale: UiLocale): string {
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return iso;
-  const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  if (locale === 'en') {
-    return `${EN_MONTHS[d.getMonth()]} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+const EMPTY_CONCEPT_CUSTOM_CLOZES: readonly CustomInlineClozeRecord[] = [];
 
 const COLLECTION_DOT_CLASS: Record<CollectionAccent, string> = {
   primary: 'bg-primary',
@@ -102,21 +95,6 @@ function getPriorityLabel(
     case 'background':
     default:
       return locale === 'en' ? 'Background' : '背景';
-  }
-}
-
-function getFlagLabel(color: FlagColor, locale: UiLocale): string {
-  switch (color) {
-    case 'red':
-      return locale === 'en' ? 'Red flag' : FLAG_META.red.label;
-    case 'yellow':
-      return locale === 'en' ? 'Yellow flag' : FLAG_META.yellow.label;
-    case 'green':
-      return locale === 'en' ? 'Green flag' : FLAG_META.green.label;
-    case 'blue':
-      return locale === 'en' ? 'Blue flag' : FLAG_META.blue.label;
-    case 'purple':
-      return locale === 'en' ? 'Purple flag' : FLAG_META.purple.label;
   }
 }
 
@@ -166,18 +144,15 @@ export function KnowledgeCard({
     getConceptNote,
     getConceptAnnotations,
     setConceptMastery,
-    setConceptNote,
     markConceptWeakness,
     resolveConceptWeakness,
-    updateConceptAnnotation,
-    deleteConceptAnnotation,
     activeConceptId,
     setActiveConceptId,
     getConceptFlag,
     setConceptFlag,
     lastUsedFlagColor,
-    toggleConceptFlag,
     collections,
+    fsrsCards,
     getConceptCollectionIds,
     isConceptCollected,
     toggleConceptInDefaultCollection,
@@ -185,36 +160,55 @@ export function KnowledgeCard({
     createCollection,
     openAiTutor,
     openConceptDrawer,
+    openConceptAnnotationsDrawer,
     activeCourse,
     route,
     navigate,
     showToast,
   } = useStudy();
+  const { colorLegends } = useColorLegends();
+  const {
+    customClozesByConcept,
+    isSystemClozeSuppressed,
+    toggleSystemClozeSuppressed,
+    removeCustomInlineCloze,
+    openClozeStudio,
+  } = useInlineClozes();
+  const { clearToast } = useToast();
+  const { bindings: shortcutBindings } = useShortcutBindings();
   const { locale, t, pickText } = useI18n();
+  const clozeManagerLayerId = useId();
 
   const [localLang, setLocalLang] = useState<LanguageMode | null>(null);
+  const [zhExpandSignal, setZhExpandSignal] = useState(0);
   const [localClozeOverride, setLocalClozeOverride] = useState<boolean | null>(null);
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [handwrittenEditorOpen, setHandwrittenEditorOpen] = useState(false);
-  const [highlightedAnnId, setHighlightedAnnId] = useState<string | null>(null);
-  const [highlightedNotePanel, setHighlightedNotePanel] = useState(false);
-  const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
-  const [annQuoteDraft, setAnnQuoteDraft] = useState('');
-  const [annQuestionDraft, setAnnQuestionDraft] = useState('');
-  const [annAnswerDraft, setAnnAnswerDraft] = useState('');
   const [localRevealSig, setLocalRevealSig] = useState(0);
   const [localHideSig, setLocalHideSig] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
+  const [clozeManagerOpen, setClozeManagerOpen] = useState(false);
+  const [alsoDeleteLinkedCard, setAlsoDeleteLinkedCard] = useState(false);
   const [importanceDetailOpen, setImportanceDetailOpen] = useState(false);
+  const [linksExpanded, setLinksExpanded] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
-  const notePanelRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const flagWrapRef = useRef<HTMLDivElement | null>(null);
+  const clozeManageAnchorRef = useRef<HTMLDivElement | null>(null);
   const importanceWrapRef = useRef<HTMLDivElement | null>(null);
-  const highlightTimerRef = useRef<number | null>(null);
+
+  const clozeManagerPopover = useStackedAnchoredPopover({
+    open: clozeManagerOpen,
+    onOpenChange: setClozeManagerOpen,
+    layerId: `card-cloze-manager-${clozeManagerLayerId}`,
+    anchorRef: clozeManageAnchorRef,
+    preferredWidth: 320,
+    minWidth: 268,
+    estimatedHeight: 310,
+    maxHeightCap: 420,
+    align: 'end',
+    margin: 8,
+  });
 
   const collectionPopover = useAnchoredPopover({
     open: pickerOpen,
@@ -235,12 +229,11 @@ export function KnowledgeCard({
   useEffect(() => {
     setPickerOpen(false);
     setFlagPickerOpen(false);
+    setClozeManagerOpen(false);
+    setAlsoDeleteLinkedCard(false);
     setImportanceDetailOpen(false);
-    setEditingAnnId(null);
-    setHandwrittenEditorOpen(false);
-    setHighlightedAnnId(null);
-    setHighlightedNotePanel(false);
-  }, [activeCourse.meta.id]);
+    setLinksExpanded(false);
+  }, [activeCourse.meta.id, concept.id]);
 
   // Close importance breakdown popover on outside click (scoped to THIS card's ref so other cards close cleanly) or Escape
   useEffect(() => {
@@ -263,53 +256,18 @@ export function KnowledgeCard({
     };
   }, [importanceDetailOpen]);
 
-  // Clear pending highlight timer on unmount
-  useEffect(() => {
-    return () => {
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
-      }
-    };
-  }, []);
-
+  // Route ALL annotation reveal requests cleanly to the unified 3-tab ContextDrawer (v4.5 T6 §6.2)
   const revealTargetAnnotation = useCallback(
     (annotationId?: string) => {
-      setNoteOpen(true);
-      setHandwrittenEditorOpen(false);
-      setEditingAnnId(null);
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
-      }
-      setHighlightedAnnId(annotationId ?? null);
-      setHighlightedNotePanel(!annotationId);
-      highlightTimerRef.current = window.setTimeout(() => {
-        setHighlightedAnnId(null);
-        setHighlightedNotePanel(false);
-        highlightTimerRef.current = null;
-      }, 2600);
-
       if (!inDrawer) {
         setActiveConceptId(concept.id);
       }
-
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          const shouldScroll =
-            !inDrawer || !document.getElementById(`concept-${concept.id}`);
-          if (!shouldScroll) return;
-          const rootEl = cardRef.current;
-          const targetAnnEl =
-            annotationId && rootEl
-              ? rootEl.querySelector<HTMLElement>(
-                  `[data-annotation-id="${annotationId.replace(/"/g, '\\"')}"]`,
-                )
-              : null;
-          const scrollTarget = targetAnnEl ?? notePanelRef.current ?? rootEl;
-          scrollTarget?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        });
+      openConceptAnnotationsDrawer(concept.id, {
+        annotationId,
+        fromContextDrawer: inDrawer,
       });
     },
-    [concept.id, inDrawer, setActiveConceptId],
+    [concept.id, inDrawer, openConceptAnnotationsDrawer, setActiveConceptId],
   );
 
   // Listen for live AI-annotation reveal events & consume pending cross-module reveal on mount
@@ -349,31 +307,38 @@ export function KnowledgeCard({
     };
   }, [concept.id, inDrawer, revealTargetAnnotation]);
 
-  // Respond to deterministic ModuleView keyboard workflow events (`f` / `n` / `a`)
+  // Listen for local single-card bilingual reveal requests from ConceptAnnotationsPanel (v4.5 §6.5)
+  useEffect(() => {
+    const onEnsureLang = (evt: Event) => {
+      const detail = (evt as CustomEvent<EnsureCardLangDetail>).detail;
+      if (!detail || detail.conceptId !== concept.id) return;
+      const isNarrow = typeof window !== 'undefined' && window.innerWidth < 640;
+      setLocalLang(isNarrow ? 'en_zh' : 'split');
+      if (detail.targetLang === 'zh') {
+        setZhExpandSignal((n) => n + 1);
+      }
+    };
+    window.addEventListener(ENSURE_CARD_LANG_EVENT, onEnsureLang);
+    return () => window.removeEventListener(ENSURE_CARD_LANG_EVENT, onEnsureLang);
+  }, [concept.id]);
+
+  // Respond to deterministic ModuleView keyboard workflow events (`Shift+F` / `n` / `a`)
   useEffect(() => {
     if (inDrawer) return;
     const onCardAction = (evt: Event) => {
       const detail = (
         evt as CustomEvent<{
           conceptId?: string;
-          action?: 'flag' | 'note' | 'ask';
+          action?: 'flag' | 'flag-picker' | 'note' | 'ask';
         }>
       ).detail;
       if (!detail || detail.conceptId !== concept.id) return;
 
-      if (detail.action === 'flag') {
+      if (detail.action === 'flag' || detail.action === 'flag-picker') {
         setPickerOpen(false);
         setFlagPickerOpen((v) => !v);
       } else if (detail.action === 'note') {
-        setNoteOpen(true);
-        setHandwrittenEditorOpen(true);
-        window.requestAnimationFrame(() => {
-          const el = textareaRef.current;
-          if (!el) return;
-          el.focus();
-          const len = el.value.length;
-          el.setSelectionRange(len, len);
-        });
+        openConceptAnnotationsDrawer(concept.id, { fromContextDrawer: false });
       } else if (detail.action === 'ask') {
         openAiTutor({
           conceptId: concept.id,
@@ -388,23 +353,18 @@ export function KnowledgeCard({
     return () => {
       window.removeEventListener('scholarkit:concept-card-action', onCardAction);
     };
-  }, [inDrawer, concept.id, concept.titleEn, concept.titleZh, openAiTutor, pickText]);
-
-  // Focus textarea at end of text ONLY when the inline handwritten editor is explicitly open
-  useEffect(() => {
-    if (!noteOpen || !handwrittenEditorOpen) return;
-    const raf = window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      const len = el.value.length;
-      el.setSelectionRange(len, len);
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [noteOpen, handwrittenEditorOpen]);
+  }, [inDrawer, concept.id, concept.titleEn, concept.titleZh, openAiTutor, openConceptAnnotationsDrawer, pickText]);
 
   const effectiveLang = localLang ?? languageMode;
-  const isMasked = localClozeOverride ?? clozeEnabled;
+  const conceptCustomClozes = customClozesByConcept.get(concept.id) ?? EMPTY_CONCEPT_CUSTOM_CLOZES;
+  const unsuppressedSystemClozeCount = concept.clozeItems.filter(
+    (item) => !isSystemClozeSuppressed(item.id),
+  ).length;
+  const activeClozeTotal = unsuppressedSystemClozeCount + conceptCustomClozes.length;
+  const totalManageableClozes = concept.clozeItems.length + conceptCustomClozes.length;
+  const hasLinkedFlashcardCloze = conceptCustomClozes.some((item) => Boolean(item.linkedCardId));
+  const isMasked = activeClozeTotal > 0 ? (localClozeOverride ?? clozeEnabled) : false;
+
   const progress = conceptProgress[concept.id];
   const aiAskCount = progress?.aiAskCount ?? 0;
   const activeWeaknessSignals = (progress?.weaknessSignals ?? []).filter(
@@ -421,8 +381,9 @@ export function KnowledgeCard({
   const isActiveConcept = !inDrawer && activeConceptId === concept.id;
   const flagColor = getConceptFlag(concept.id);
   const flagMeta = flagColor ? FLAG_META[flagColor] : null;
-  const flagLabel = flagColor ? getFlagLabel(flagColor, locale) : null;
-  const lastUsedFlagLabel = getFlagLabel(lastUsedFlagColor, locale);
+  const flagLabel = flagColor
+    ? formatStudyColorTooltip('flag', flagColor, colorLegends, locale)
+    : null;
   const flagged = flagColor !== null;
   const conceptCollectionIds = getConceptCollectionIds(concept.id);
   const collected = isConceptCollected(concept.id);
@@ -437,7 +398,6 @@ export function KnowledgeCard({
     ? formatImportanceEvidenceTooltip(importanceRec, locale)
     : undefined;
   const contextRec = activeCourse.concepts[concept.id];
-  const noteInputId = `concept-note-${inDrawer ? 'drawer-' : ''}${concept.id}`;
   const conceptDisplayTitle = pickText(
     { en: concept.titleEn, zh: concept.titleZh },
     concept.titleEn,
@@ -454,42 +414,6 @@ export function KnowledgeCard({
         ? concept.titleZh
         : null
       : null;
-
-  const beginEditAnnotation = (ann: ConceptAnnotationRecord) => {
-    setEditingAnnId(ann.id);
-    setAnnQuoteDraft(ann.quote ?? '');
-    setAnnQuestionDraft(ann.question ?? '');
-    setAnnAnswerDraft(ann.answerExcerpt);
-  };
-
-  const handleSaveEditedAnnotation = async (e: React.FormEvent, annId: string) => {
-    e.preventDefault();
-    const cleanedAnswer = annAnswerDraft.trim();
-    if (!cleanedAnswer) return;
-    await updateConceptAnnotation(concept.id, annId, {
-      quote: annQuoteDraft.trim() || undefined,
-      question: annQuestionDraft.trim() || undefined,
-      answerExcerpt: cleanedAnswer,
-    });
-    setEditingAnnId(null);
-    showToast(locale === 'en' ? 'AI Q&A annotation updated' : '已更新 AI 问答批注');
-  };
-
-  const handleDeleteAnnotation = async (annId: string) => {
-    await deleteConceptAnnotation(concept.id, annId);
-    if (editingAnnId === annId) setEditingAnnId(null);
-    showToast(locale === 'en' ? 'AI Q&A annotation deleted' : '已删除 AI 问答批注');
-  };
-
-  const handleOpenSourceThread = (threadId: string) => {
-    (window as unknown as { __skPendingAiThreadId?: string }).__skPendingAiThreadId = threadId;
-    openAiTutor();
-    window.dispatchEvent(
-      new CustomEvent('scholarkit:open-ai-thread', {
-        detail: { threadId },
-      }),
-    );
-  };
 
   const handleToggleMastery = (target: AssessedMasteryStatus) => {
     const next: MasteryStatus = status === target ? 'unassessed' : target;
@@ -513,35 +437,40 @@ export function KnowledgeCard({
     void toggleConceptInDefaultCollection(concept.id);
   };
 
+  // Clean shortcut routing via central registry for non-module contexts (e.g. drawer or collections)
   const handleCardKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
-    if (
-      e.defaultPrevented ||
-      e.nativeEvent.isComposing ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.altKey ||
-      route.view === 'exam' ||
-      (!inDrawer && route.view === 'module')
-    ) {
+    if (route.view === 'exam' || (!inDrawer && route.view === 'module')) {
       return;
     }
-    if (e.key.toLowerCase() !== 'f') return;
-    const target = e.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable ||
-        Boolean(target.closest('[data-sk-popover="true"]')))
-    ) {
+    if (isShortcutBlockedTarget(e.nativeEvent, { allowInDrawer: inDrawer })) {
       return;
     }
-    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    setPickerOpen(false);
-    setFlagPickerOpen((v) => !v);
+
+    const directFlagColor = matchFlagShortcutAction(e.nativeEvent, 'module', shortcutBindings);
+    if (directFlagColor) {
+      e.preventDefault();
+      e.stopPropagation();
+      const nextColor = flagColor === directFlagColor ? null : directFlagColor;
+      void setConceptFlag(concept.id, nextColor);
+      notifyFlagFeedback(flagColor, nextColor, { locale, showToast, clearToast });
+      return;
+    }
+
+    if (matchesShortcutAction(e.nativeEvent, 'card-flag-picker', shortcutBindings)) {
+      e.preventDefault();
+      e.stopPropagation();
+      setPickerOpen(false);
+      setFlagPickerOpen((v) => !v);
+      return;
+    }
+
+    if (matchesShortcutAction(e.nativeEvent, 'card-flag', shortcutBindings)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const nextColor = flagColor ? null : (lastUsedFlagColor ?? 'red');
+      void setConceptFlag(concept.id, nextColor);
+      notifyFlagFeedback(flagColor, nextColor, { locale, showToast, clearToast });
+    }
   };
 
   const handleQuickCreateCollection = async (e: React.FormEvent) => {
@@ -559,15 +488,142 @@ export function KnowledgeCard({
   };
 
   const handleToggleNotePanel = () => {
-    if (noteOpen) {
-      setNoteOpen(false);
-      setHandwrittenEditorOpen(false);
-      setEditingAnnId(null);
-      return;
-    }
-    setNoteOpen(true);
-    setHandwrittenEditorOpen(!hasNote && annotationCount === 0);
+    openConceptAnnotationsDrawer(concept.id, { fromContextDrawer: inDrawer });
   };
+
+  const handleToggleWeaknessAction = () => {
+    if (hasActiveWeakness) {
+      void resolveConceptWeakness(concept.id);
+      showToast(
+        locale === 'en'
+          ? 'Weakness flag cleared for this concept'
+          : '已解除该知识点的薄弱标记',
+      );
+    } else {
+      void markConceptWeakness(concept.id, {
+        source: 'manual',
+        reason:
+          locale === 'en'
+            ? 'Manually marked as weak for reinforcement'
+            : '手动标为薄弱待强化',
+        boostFsrs: true,
+        boostLevel: 2,
+        lowerMasteryTo2: false,
+      });
+      showToast(
+        locale === 'en'
+          ? 'Added to weak concepts & boosted spaced-review priority'
+          : '已加入薄弱知识点本并提升间隔复习优先级',
+      );
+    }
+  };
+
+  const railItems: VerticalActionRailItem[] = [
+    {
+      id: 'flag',
+      icon: <Flag className={cn('h-4 w-4', flagMeta?.textClass)} strokeWidth={1.75} />,
+      label: locale === 'en' ? 'Flag' : '标旗',
+      title: flagLabel
+        ? `${locale === 'en' ? `Current: ${flagLabel}` : `当前：${flagLabel}`} · ${t('flags.buttonTooltip')}`
+        : t('flags.buttonTooltip'),
+      active: flagged,
+      activeClassName: flagMeta ? flagMeta.badgeClass : undefined,
+      ariaExpanded: flagPickerOpen,
+      testId: 'concept-flag-toggle',
+      onClick: (e) => {
+        e.stopPropagation();
+        setPickerOpen(false);
+        setClozeManagerOpen(false);
+        setFlagPickerOpen((v) => !v);
+      },
+    },
+    {
+      id: 'bookmark',
+      icon: <Bookmark className="h-4 w-4" strokeWidth={1.75} />,
+      label: locale === 'en' ? 'Save' : '收藏',
+      title: collected
+        ? locale === 'en'
+          ? 'Manage collection folders'
+          : '管理收藏夹分组'
+        : locale === 'en'
+          ? 'Add to collection folders'
+          : '加入收藏夹',
+      active: collected,
+      badgeCount: conceptCollectionIds.length > 1 ? conceptCollectionIds.length : undefined,
+      ariaExpanded: pickerOpen,
+      testId: 'concept-bookmark-toggle',
+      onClick: (e) => {
+        e.stopPropagation();
+        setFlagPickerOpen(false);
+        if (collections.length <= 1) {
+          handleMainBookmarkClick();
+        } else {
+          collectionPopover.reposition();
+          setPickerOpen((v) => !v);
+        }
+      },
+    },
+    {
+      id: 'annotations',
+      icon: hasAnyPersonalNote ? (
+        <MessageSquareText className="h-4 w-4" strokeWidth={1.75} />
+      ) : (
+        <MessageSquarePlus className="h-4 w-4" strokeWidth={1.75} />
+      ),
+      label: locale === 'en' ? 'Notes' : '批注',
+      title:
+        locale === 'en'
+          ? `Open annotations drawer (${totalAnnotationCount})`
+          : `打开右侧批注抽屉（共 ${totalAnnotationCount} 条，快捷键 n）`,
+      active: hasAnyPersonalNote,
+      badgeCount: totalAnnotationCount > 0 ? totalAnnotationCount : undefined,
+      testId: 'concept-note-toggle',
+      onClick: (e) => {
+        e.stopPropagation();
+        handleToggleNotePanel();
+      },
+    },
+    {
+      id: 'weakness',
+      icon: hasActiveWeakness ? (
+        <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
+      ) : (
+        <AlertTriangle className="h-4 w-4" strokeWidth={1.75} />
+      ),
+      label: locale === 'en' ? 'Weak' : '薄弱',
+      title: hasActiveWeakness
+        ? locale === 'en'
+          ? 'Clear weakness flag'
+          : '解除薄弱标记'
+        : locale === 'en'
+          ? 'Mark as weak concept & boost review priority'
+          : '标为薄弱待强化并提高复习优先级',
+      active: hasActiveWeakness,
+      activeClassName: 'border border-sem-warn/40 bg-sem-warn-soft/65 text-sem-warn font-semibold',
+      testId: 'concept-weakness-toggle',
+      onClick: (e) => {
+        e.stopPropagation();
+        handleToggleWeaknessAction();
+      },
+    },
+    {
+      id: 'ask-ai',
+      icon: <Sparkles className="h-4 w-4" strokeWidth={1.75} />,
+      label: locale === 'en' ? 'AI' : '问AI',
+      title:
+        locale === 'en'
+          ? 'Ask AI Tutor about this concept'
+          : '向 AI 助教提问本知识点（快捷键 a）',
+      activeClassName: 'bg-primary-soft text-primary',
+      testId: 'concept-ask-ai',
+      onClick: (e) => {
+        e.stopPropagation();
+        openAiTutor({ conceptId: concept.id, sourceLabel: conceptDisplayTitle });
+      },
+    },
+  ];
+
+  const displayMnemonic = progress?.userMnemonic || concept.memoryAnchor;
 
   return (
     <article
@@ -590,15 +646,11 @@ export function KnowledgeCard({
         compact || inDrawer ? 'p-4' : 'p-5',
       )}
     >
-      {/* Header Row (Container-Aware: stacked in narrow panes/drawer, side-by-side when wide >= 56rem) */}
-      <div
-        className={cn(
-          'flex flex-col gap-2.5',
-          !inDrawer && '@[56rem]:flex-row @[56rem]:items-start @[56rem]:justify-between',
-        )}
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      {/* 3-Layer Full-Width Semantic Header (Layer 1: Meta + Controls, Layer 2: Full-Width Title/Reason/Mnemonic, Layer 3: Full-Width Bidirectional Links) */}
+      <div className="space-y-2.5">
+        {/* Layer 1 · Single-Row Compact Metadata & Right Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
             {importanceRec && importanceMeta ? (
               <div ref={importanceWrapRef} className="relative inline-flex shrink-0">
                 <button
@@ -610,7 +662,7 @@ export function KnowledgeCard({
                   title={importanceTooltip}
                   onClick={() => setImportanceDetailOpen((v) => !v)}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-tight tabular-nums whitespace-nowrap transition-colors cursor-pointer hover:brightness-95',
+                    'inline-flex min-h-5 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-none tabular-nums whitespace-nowrap transition-colors cursor-pointer hover:brightness-95',
                     importanceMeta.pillClass,
                   )}
                 >
@@ -676,7 +728,7 @@ export function KnowledgeCard({
                 )}
               </div>
             ) : (
-              <Badge variant={prio.badgeVariant} className="shrink-0">
+              <Badge variant={prio.badgeVariant} size="compact" className="shrink-0">
                 {prioLabel}
               </Badge>
             )}
@@ -684,8 +736,9 @@ export function KnowledgeCard({
               <span
                 data-testid="concept-flagged-badge"
                 data-flag-color={flagMeta.color}
+                title={flagLabel}
                 className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap',
+                  'inline-flex min-h-5 shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none whitespace-nowrap',
                   flagMeta.badgeClass,
                 )}
               >
@@ -701,7 +754,7 @@ export function KnowledgeCard({
                     ? `Asked AI Tutor ${aiAskCount} ${aiAskCount === 1 ? 'time' : 'times'} about this concept`
                     : `累计向 AI 助教围绕本知识点提问 ${aiAskCount} 次`
                 }
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium leading-tight text-muted-foreground tabular-nums whitespace-nowrap"
+                className="inline-flex min-h-5 shrink-0 items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium leading-none text-muted-foreground tabular-nums whitespace-nowrap"
               >
                 <MessageSquare className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                 <span>
@@ -723,7 +776,7 @@ export function KnowledgeCard({
                       : sig.reason,
                   )
                   .join(locale === 'en' ? '; ' : '；')}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sem-warn/40 bg-sem-warn-soft/55 px-2 py-0.5 text-[11px] font-medium leading-tight text-sem-warn whitespace-nowrap"
+                className="inline-flex min-h-5 shrink-0 items-center gap-1 rounded-full border border-sem-warn/40 bg-sem-warn-soft/55 px-2 py-0.5 text-[11px] font-medium leading-none text-sem-warn whitespace-nowrap"
               >
                 <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                 <span>{locale === 'en' ? 'Needs reinforcement' : '薄弱待强化'}</span>
@@ -732,7 +785,7 @@ export function KnowledgeCard({
             {concept.supersededBy && concept.supersededBy.length > 0 && (
               <span
                 data-testid="concept-superseded-badge"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sem-core/40 bg-sem-core-soft/50 px-2 py-0.5 text-[11px] font-medium text-sem-core whitespace-nowrap"
+                className="inline-flex min-h-5 shrink-0 items-center gap-1 rounded-full border border-sem-core/40 bg-sem-core-soft/50 px-2 py-0.5 text-[11px] font-medium leading-none text-sem-core whitespace-nowrap"
               >
                 <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                 <span>
@@ -754,10 +807,11 @@ export function KnowledgeCard({
                     target={isExternalUrl ? '_blank' : undefined}
                     rel={isExternalUrl ? 'noopener noreferrer' : undefined}
                     data-testid="concept-source-link"
-                    className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-primary hover:underline font-mono break-words"
+                    title={rawRef}
+                    className="inline-flex min-w-0 max-w-[11rem] items-center gap-1 text-[11px] leading-snug text-primary hover:underline font-mono"
                   >
-                    <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
-                    <span>{rawRef}</span>
+                    <BookMarked className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{rawRef}</span>
                   </a>
                 );
               }
@@ -774,116 +828,700 @@ export function KnowledgeCard({
                           : `已复制源码定位：${rawRef}`,
                       );
                     }}
-                    title={locale === 'en' ? 'Click to copy file:line reference' : '点击复制源码 file:line 路径'}
-                    className="inline-flex min-w-0 max-w-full items-start gap-1 rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] leading-snug text-primary hover:bg-primary-soft font-mono break-words cursor-pointer"
+                    title={
+                      locale === 'en'
+                        ? `${rawRef} — click to copy file:line reference`
+                        : `${rawRef}（点击复制源码 file:line 路径）`
+                    }
+                    className="inline-flex min-w-0 max-w-[11rem] items-center gap-1 rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] leading-snug text-primary hover:bg-primary-soft font-mono cursor-pointer"
                   >
-                    <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
-                    <span>{rawRef}</span>
+                    <BookMarked className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{rawRef}</span>
                   </button>
                 );
               }
               return (
-                <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] leading-snug text-muted-foreground font-mono break-words">
-                  <BookMarked className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  <span>{rawRef}</span>
+                <span
+                  data-testid="concept-source-text"
+                  title={rawRef}
+                  className="inline-flex min-w-0 max-w-[11rem] items-center gap-1 text-[11px] leading-snug text-muted-foreground font-mono"
+                >
+                  <BookMarked className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">{rawRef}</span>
                 </span>
               );
             })()}
-            {/* Bidirectional Graph Intelligence: Mastery-Colored Prereqs + Unlocks (Backlinks) + Confusable Peers */}
-            {(() => {
-              const topo = getConceptTopologyNeighborhood(activeCourse, concept.id, {
-                maxAncestorHops: 1,
-                maxDescendantHops: 1,
-                maxSharedParentSiblings: 3,
-                maxSameLayerPeers: 2,
-              });
-              const unlocks = topo?.directChildren ?? [];
-              const confusablePeers = Array.from(
-                new Set([
-                  ...(topo?.sharedParentSiblings ?? []),
-                  ...(topo?.sameLayerPeers ?? []),
-                ]),
-              ).slice(0, 3);
-              if (
-                concept.prereqs.length === 0 &&
-                unlocks.length === 0 &&
-                confusablePeers.length === 0
-              ) {
-                return null;
-              }
-              const renderConceptChip = (cid: string, tone: 'prereq' | 'unlock' | 'peer') => {
-                const cRec = activeCourse.concepts[cid];
-                const st = getConceptStatus(cid);
-                const meta = MASTERY_STATUS_META[st];
-                const label = cRec
-                  ? pickText(
-                      { en: cRec.concept.titleEn, zh: cRec.concept.titleZh },
-                      cRec.concept.titleEn,
-                    )
-                  : cid;
-                return (
+          </div>
+
+          {/* Right Streamlined Controls: Cloze + Language + 1–5 Mastery (Popover anchors detached from flex gap flow) */}
+          <div
+            className={cn(
+              'no-print relative flex min-w-0 max-w-full shrink-0 flex-wrap items-center',
+              inDrawer
+                ? 'w-full gap-1 border-t border-border/60 pt-2'
+                : 'w-full gap-1.5 border-t border-border/60 pt-2 @[42rem]:ml-auto @[42rem]:w-auto @[42rem]:border-t-0 @[42rem]:pt-0',
+            )}
+          >
+            {totalManageableClozes > 0 && (
+              <div
+                ref={clozeManageAnchorRef}
+                data-testid="concept-cloze-control-group"
+                className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-subtle overflow-hidden text-[11px]"
+              >
+                {activeClozeTotal > 0 && (
                   <button
-                    key={`${tone}-${cid}`}
                     type="button"
-                    data-testid={`concept-${tone}-chip-${cid}`}
-                    onClick={() => openConceptDrawer(cid, { fromDrawer: inDrawer })}
-                    title={`${label} · ${meta.compactBadgeLabel}`}
+                    data-testid="concept-cloze-toggle"
+                    aria-pressed={isMasked}
+                    onClick={() => {
+                      if (isMasked) {
+                        setLocalClozeOverride(false);
+                        setLocalRevealSig((s) => s + 1);
+                      } else {
+                        setLocalClozeOverride(true);
+                        setLocalHideSig((s) => s + 1);
+                      }
+                    }}
+                    title={
+                      locale === 'en'
+                        ? 'Toggle active-recall cloze for this card'
+                        : '切换本卡主动回忆挖空'
+                    }
                     className={cn(
-                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors cursor-pointer',
-                      tone === 'prereq'
-                        ? 'bg-surface-subtle text-primary hover:bg-primary-soft'
-                        : tone === 'unlock'
-                          ? 'border border-border bg-surface text-foreground/85 hover:border-primary/45 hover:text-primary'
-                          : 'border border-dashed border-sem-warn/45 bg-sem-warn-soft/25 text-foreground/85 hover:bg-sem-warn-soft/50',
+                      'inline-flex h-6 items-center gap-1 px-2 font-medium whitespace-nowrap transition-colors cursor-pointer',
+                      isMasked
+                        ? 'bg-primary-soft text-primary'
+                        : 'text-foreground/90 hover:bg-surface hover:text-foreground',
+                      inDrawer && 'px-1.5 text-[11px]',
                     )}
                   >
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: meta.ringCssVar }}
-                    />
-                    <Link2 className="h-2.5 w-2.5 shrink-0 opacity-75" strokeWidth={1.75} />
-                    <span className="max-w-[10.5rem] truncate">{label}</span>
+                    {isMasked ? (
+                      <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    ) : (
+                      <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    )}
+                    <span>
+                      {isMasked
+                        ? locale === 'en'
+                          ? `Unmask ${activeClozeTotal}`
+                          : `取消挖空 ${activeClozeTotal}`
+                        : locale === 'en'
+                          ? `Cloze ${activeClozeTotal}`
+                          : `单卡挖空 ${activeClozeTotal}`}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="concept-cloze-manage-trigger"
+                  aria-expanded={clozeManagerOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setPickerOpen(false);
+                    setFlagPickerOpen(false);
+                    setClozeManagerOpen((v) => !v);
+                  }}
+                  title={
+                    locale === 'en'
+                      ? 'Manage default & custom clozes on this card'
+                      : '管理本卡课件默认挖空与个人新建挖空'
+                  }
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 px-2 font-medium whitespace-nowrap transition-colors cursor-pointer',
+                    activeClozeTotal > 0 && 'border-l border-border/80',
+                    clozeManagerOpen
+                      ? 'bg-surface text-primary'
+                      : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                  )}
+                >
+                  <SlidersHorizontal className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    {activeClozeTotal > 0
+                      ? locale === 'en'
+                        ? 'Manage'
+                        : '管理'
+                      : locale === 'en'
+                        ? `Hidden (${concept.clozeItems.length}) · Manage`
+                        : `默认挖空已隐藏 (${concept.clozeItems.length}) · 管理`}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Local Language Quick Toggle */}
+            <div
+              role="group"
+              aria-label={
+                locale === 'en' ? 'Card content language' : '单卡正文语言切换'
+              }
+              className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
+            >
+              {(['en', 'zh', 'split'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setLocalLang(localLang === m ? null : m)}
+                  title={
+                    m === 'en'
+                      ? t('topbar.langEn')
+                      : m === 'zh'
+                        ? t('topbar.langZh')
+                        : t('topbar.langSplit')
+                  }
+                  className={cn(
+                    'rounded px-1.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
+                    effectiveLang === m
+                      ? 'bg-surface text-foreground font-medium shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {m === 'en'
+                    ? 'EN'
+                    : m === 'zh'
+                      ? locale === 'en'
+                        ? 'ZH'
+                        : '中'
+                      : locale === 'en'
+                        ? 'Split'
+                        : '对照'}
+                </button>
+              ))}
+            </div>
+
+            {/* 1–5 Numeric Mastery Scale (higher = better mastery; click active level again to reset) */}
+            <div
+              role="group"
+              aria-label={
+                locale === 'en'
+                  ? 'Mastery rating (1 to 5, higher means stronger mastery)'
+                  : '熟练度评分（1至5分，越高掌握越好）'
+              }
+              data-testid="mastery-scale"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
+            >
+              {!inDrawer && (
+                <span className="hidden @[36rem]:inline px-1 text-[10px] font-medium text-muted-foreground whitespace-nowrap">
+                  {locale === 'en' ? t('study.masteryStatus') : '熟练度'}
+                </span>
+              )}
+              {MASTERY_LEVELS.map((item) => {
+                const active = status === item.status;
+                const itemDesc = getMasteryDesc(item.status, locale);
+                return (
+                  <button
+                    key={item.status}
+                    type="button"
+                    data-mastery-level={String(item.level)}
+                    aria-pressed={active}
+                    onClick={() => handleToggleMastery(item.status)}
+                    title={
+                      active
+                        ? locale === 'en'
+                          ? `${itemDesc} — click again to clear rating`
+                          : `${itemDesc}，再次点击重置为未评估`
+                        : locale === 'en'
+                          ? `${itemDesc} (click to rate, click again to clear)`
+                          : `${itemDesc}（点击标记，再次点击重置）`
+                    }
+                    className={cn(
+                      'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
+                      active
+                        ? item.activeButtonClass
+                        : 'border-transparent text-muted-foreground hover:bg-surface hover:text-foreground',
+                    )}
+                  >
+                    {item.level}
                   </button>
                 );
-              };
+              })}
+            </div>
 
-              return (
+            {/* Anchors for FlagPickerPopover & Collection Folder Popover detached from flex gap flow */}
+            <div
+              ref={flagWrapRef}
+              className="pointer-events-none absolute right-0 top-full h-0 w-0"
+            >
+              <FlagPickerPopover
+                open={flagPickerOpen}
+                onOpenChange={setFlagPickerOpen}
+                anchorRef={flagWrapRef}
+                currentColor={flagColor}
+                onSelect={(color) => void setConceptFlag(concept.id, color)}
+              />
+            </div>
+
+            {clozeManagerOpen &&
+              typeof document !== 'undefined' &&
+              createPortal(
                 <div
-                  data-testid="concept-bidirectional-links"
-                  className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5"
+                  ref={clozeManagerPopover.popoverRef}
+                  data-sk-popover="true"
+                  data-sk-modal-keys="true"
+                  role="dialog"
+                  aria-label={
+                    locale === 'en' ? 'Manage card clozes' : '单卡挖空管理'
+                  }
+                  data-testid="concept-cloze-manager-popover"
+                  style={{
+                    left: clozeManagerPopover.position.left,
+                    top: clozeManagerPopover.position.top,
+                    bottom: clozeManagerPopover.position.bottom,
+                    width: clozeManagerPopover.position.width,
+                  }}
+                  className="no-print fixed z-[var(--z-nested-popover)] flex max-h-[min(76dvh,420px)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
                 >
-                  {concept.prereqs.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                        {t('study.prerequisites')}:
-                      </span>
-                      {concept.prereqs.map((pid) => renderConceptChip(pid, 'prereq'))}
-                    </div>
-                  )}
-                  {unlocks.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                  <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-subtle/50 px-3 py-2">
+                    <div>
+                      <div className="text-xs font-semibold text-foreground">
+                        {locale === 'en' ? 'Card Cloze Manager' : '单卡挖空管理'}
+                      </div>
+                      <div className="text-[10.5px] text-muted-foreground">
                         {locale === 'en'
-                          ? `Unlocks (${unlocks.length}):`
-                          : `解锁后续 (${unlocks.length})：`}
-                      </span>
-                      {unlocks.slice(0, 4).map((uid) => renderConceptChip(uid, 'unlock'))}
+                          ? `${activeClozeTotal} active on this card`
+                          : `当前生效 ${activeClozeTotal} 处挖空`}
+                      </div>
                     </div>
-                  )}
-                  {!compact && confusablePeers.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                        {locale === 'en' ? 'Confusable peers:' : '易混近邻：'}
-                      </span>
-                      {confusablePeers.map((sid) => renderConceptChip(sid, 'peer'))}
+                    <button
+                      type="button"
+                      onClick={() => setClozeManagerOpen(false)}
+                      aria-label={locale === 'en' ? 'Close' : '关闭'}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto sk-scroll-pane divide-y divide-border/75 p-2.5 space-y-2.5">
+                    {/* Section A: Course Default Clozes (Reversible Switch toggles — NEVER trash icons!) */}
+                    {concept.clozeItems.length > 0 && (
+                      <div data-testid="cloze-manager-system-section" className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-1.5 px-0.5">
+                          <span className="text-[11px] font-semibold text-foreground">
+                            {locale === 'en' ? 'Course Default Clozes' : '课件默认挖空'}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            {locale === 'en' ? 'Toggle anytime' : '可隐藏，随时重新开启'}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1">
+                          {concept.clozeItems.map((item) => {
+                            const suppressed = isSystemClozeSuppressed(item.id);
+                            const enabled = !suppressed;
+                            return (
+                              <div
+                                key={item.id}
+                                data-testid={`system-cloze-row-${item.id}`}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/35 px-2.5 py-1.5 text-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] font-medium text-muted-foreground">
+                                      {item.lang === 'zh' ? '中' : 'EN'}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        'truncate font-medium',
+                                        suppressed
+                                          ? 'text-muted-foreground line-through'
+                                          : 'text-foreground',
+                                      )}
+                                    >
+                                      {item.answer}
+                                    </span>
+                                  </div>
+                                  {item.hint && (
+                                    <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                                      {locale === 'en' ? `Hint: ${item.hint}` : `提示：${item.hint}`}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Standard Reversible Switch Control (Never a trash icon!) */}
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={enabled}
+                                  data-testid={`system-cloze-switch-${item.id}`}
+                                  aria-label={
+                                    locale === 'en'
+                                      ? `${enabled ? 'Hide' : 'Restore'} default cloze ${item.answer}`
+                                      : `${enabled ? '隐藏' : '重新开启'}默认挖空：${item.answer}`
+                                  }
+                                  onClick={() =>
+                                    void toggleSystemClozeSuppressed({
+                                      conceptId: concept.id,
+                                      clozeId: item.id,
+                                      suppressed: enabled,
+                                    })
+                                  }
+                                  className={cn(
+                                    'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                    enabled ? 'bg-primary' : 'bg-muted',
+                                  )}
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className={cn(
+                                      'inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform',
+                                      enabled ? 'translate-x-4' : 'translate-x-0.5',
+                                    )}
+                                  />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Section B: User Custom Inline Clozes (Locate / Edit / Remove) */}
+                    <div
+                      data-testid="cloze-manager-custom-section"
+                      className={cn('space-y-1.5', concept.clozeItems.length > 0 && 'pt-2.5')}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 px-0.5">
+                        <span className="text-[11px] font-semibold text-foreground">
+                          {locale === 'en'
+                            ? `My Custom Clozes (${conceptCustomClozes.length})`
+                            : `我新建的挖空 (${conceptCustomClozes.length})`}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="cloze-manager-create-btn"
+                          onClick={() => {
+                            setClozeManagerOpen(false);
+                            openClozeStudio({
+                              mode: 'create',
+                              courseId: activeCourse.meta.id,
+                              moduleId: concept.moduleId,
+                              conceptId: concept.id,
+                              lang: effectiveLang === 'zh' ? 'zh' : 'en',
+                              sourceLabel: conceptDisplayTitle,
+                            });
+                          }}
+                          className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary-soft/65 cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" strokeWidth={1.75} />
+                          {locale === 'en' ? 'New' : '新建'}
+                        </button>
+                      </div>
+
+                      {conceptCustomClozes.length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-border bg-surface-subtle/35 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                          {locale === 'en'
+                            ? 'Select any phrase in the notes and choose "Make Cloze Flashcard" to create inline clozes.'
+                            : '在正文中划选短语并点击「制作挖空闪卡」，即可在此同步生成并管理个人挖空。'}
+                        </p>
+                      ) : (
+                        <>
+                          {hasLinkedFlashcardCloze && (
+                            <label
+                              data-testid="cloze-manager-delete-card-option"
+                              className="flex items-start gap-2 rounded-lg bg-surface-subtle/60 px-2 py-1.5 text-[10.5px] leading-snug text-muted-foreground cursor-pointer select-none"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={alsoDeleteLinkedCard}
+                                onChange={(e) => setAlsoDeleteLinkedCard(e.target.checked)}
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary cursor-pointer"
+                              />
+                              <span>
+                                {locale === 'en'
+                                  ? 'Also delete linked flashcard when removing (unchecked keeps card & review progress)'
+                                  : '移除时同时删除关联闪卡（默认不勾选：仅移除正文遮罩，保留闪卡与学习进度）'}
+                              </span>
+                            </label>
+                          )}
+
+                          <div className="space-y-1">
+                            {conceptCustomClozes.map((rec) => {
+                              const linkedCard = rec.linkedCardId
+                                ? fsrsCards.find((c) => c.id === rec.linkedCardId)
+                                : undefined;
+                              return (
+                                <div
+                                  key={rec.id}
+                                  data-testid={`custom-cloze-row-${rec.id}`}
+                                  className="flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-surface-subtle/35 px-2 py-1.5 text-xs"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                    {rec.preservedHighlightColor && (
+                                      <span
+                                        aria-hidden="true"
+                                        title={formatStudyColorTooltip(
+                                          'highlight',
+                                          rec.preservedHighlightColor,
+                                          colorLegends,
+                                          locale,
+                                        )}
+                                        className={cn(
+                                          'h-2.5 w-2.5 shrink-0 rounded-full',
+                                          HIGHLIGHT_COLOR_STYLES[rec.preservedHighlightColor].dotClass,
+                                        )}
+                                      />
+                                    )}
+                                    <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] font-medium text-muted-foreground">
+                                      {rec.lang === 'zh' ? '中' : 'EN'}
+                                    </span>
+                                    <span className="truncate font-medium text-foreground">
+                                      {rec.text}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex shrink-0 items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      data-testid={`custom-cloze-locate-${rec.id}`}
+                                      title={locale === 'en' ? 'Locate in card' : '定位到正文位置'}
+                                      onClick={() => {
+                                        setClozeManagerOpen(false);
+                                        const locateInDom = (): boolean => {
+                                          const targetEl = cardRef.current?.querySelector<HTMLElement>(
+                                            `[data-user-cloze-id="${CSS.escape(rec.id)}"]`,
+                                          );
+                                          if (targetEl && !targetEl.closest('[hidden]')) {
+                                            targetEl.scrollIntoView({
+                                              behavior: 'smooth',
+                                              block: 'center',
+                                            });
+                                            targetEl.focus({ preventScroll: true });
+                                            return true;
+                                          }
+                                          return false;
+                                        };
+                                        if (!locateInDom()) {
+                                          ensureCardShowsLang(concept.id, rec.lang);
+                                          window.requestAnimationFrame(() => {
+                                            window.requestAnimationFrame(() => {
+                                              locateInDom();
+                                            });
+                                          });
+                                        }
+                                      }}
+                                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                                    >
+                                      <Crosshair className="h-3 w-3" strokeWidth={1.75} />
+                                      <span>{locale === 'en' ? 'Locate' : '定位'}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      data-testid={`custom-cloze-edit-${rec.id}`}
+                                      title={locale === 'en' ? 'Edit in Cloze Studio' : '在挖空工坊中编辑'}
+                                      onClick={() => {
+                                        setClozeManagerOpen(false);
+                                        if (linkedCard) {
+                                          openClozeStudio({
+                                            mode: 'edit',
+                                            courseId: activeCourse.meta.id,
+                                            moduleId: rec.moduleId ?? concept.moduleId,
+                                            conceptId: concept.id,
+                                            lang: rec.lang,
+                                            sourceLabel: conceptDisplayTitle,
+                                            editingCardId: linkedCard.id,
+                                          });
+                                        } else {
+                                          openClozeStudio({
+                                            mode: 'create',
+                                            courseId: activeCourse.meta.id,
+                                            moduleId: rec.moduleId ?? concept.moduleId,
+                                            conceptId: concept.id,
+                                            lang: rec.lang,
+                                            sourceLabel: conceptDisplayTitle,
+                                            selectedText: rec.text,
+                                            prefixContext: rec.prefixContext,
+                                            suffixContext: rec.suffixContext,
+                                          });
+                                        }
+                                      }}
+                                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-primary hover:bg-primary-soft/60 cursor-pointer"
+                                    >
+                                      <Edit3 className="h-3 w-3" strokeWidth={1.75} />
+                                      <span>{locale === 'en' ? 'Edit' : '编辑'}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      data-testid={`custom-cloze-remove-${rec.id}`}
+                                      title={
+                                        alsoDeleteLinkedCard && linkedCard
+                                          ? locale === 'en'
+                                            ? 'Remove inline mask & delete linked flashcard'
+                                            : '移除正文遮罩并删除关联闪卡'
+                                          : locale === 'en'
+                                            ? 'Remove inline mask only (keeps flashcard progress)'
+                                            : '仅移除正文挖空遮罩（保留闪卡进度）'
+                                      }
+                                      onClick={() => {
+                                        const cascade = alsoDeleteLinkedCard && Boolean(linkedCard);
+                                        void removeCustomInlineCloze(rec.id, {
+                                          alsoDeleteLinkedCard: cascade,
+                                        });
+                                        showToast(
+                                          cascade
+                                            ? locale === 'en'
+                                              ? 'Removed custom cloze and its linked flashcard'
+                                              : '已移除个人挖空及关联闪卡'
+                                            : locale === 'en'
+                                              ? 'Removed inline cloze mask (flashcard progress kept)'
+                                              : '已移除正文挖空遮罩（闪卡学习进度已保留）',
+                                        );
+                                      }}
+                                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-sem-core hover:bg-sem-core-soft cursor-pointer"
+                                    >
+                                      <span>{locale === 'en' ? 'Remove' : '移除'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })()}
+                  </div>
+                </div>,
+                document.body,
+              )}
+
+            <div
+              ref={collectionPopover.anchorRef}
+              className="pointer-events-none absolute right-0 top-full h-0 w-0"
+            >
+              {pickerOpen &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={collectionPopover.popoverRef}
+                    {...collectionPopover.popoverProps}
+                    data-testid="concept-collection-popover"
+                    className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2.5 text-left text-foreground shadow-xl dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                      <span className="text-[11px] font-semibold text-foreground">
+                        {locale === 'en' ? 'Add to collections' : '加入收藏夹分组'}
+                      </span>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {locale === 'en'
+                          ? `${conceptCollectionIds.length}/${collections.length} selected`
+                          : `已选 ${conceptCollectionIds.length}/${collections.length}`}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{ maxHeight: collectionPopover.position.listMaxHeight }}
+                      className="space-y-1 overflow-y-auto sk-scroll-pane pr-0.5"
+                    >
+                      {collections.map((col) => {
+                        const checked = conceptCollectionIds.includes(col.id);
+                        const dotClass = COLLECTION_DOT_CLASS[col.accent ?? 'primary'];
+                        const displayColName =
+                          col.isDefault && locale === 'en' && /[\u4e00-\u9fff]/.test(col.name)
+                            ? 'Starred'
+                            : col.name;
+                        return (
+                          <button
+                            key={col.id}
+                            type="button"
+                            onClick={() => void toggleConceptInCollection(concept.id, col.id)}
+                            className={cn(
+                              'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer',
+                              checked
+                                ? 'bg-primary-soft/70 text-primary font-medium'
+                                : 'text-foreground/90 hover:bg-surface-subtle',
+                            )}
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                className={cn(
+                                  'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                                  checked
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-border-strong bg-background',
+                                )}
+                              >
+                                {checked && <Check className="h-2.5 w-2.5" strokeWidth={1.75} />}
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)}
+                              />
+                              <span className="truncate">{displayColName}</span>
+                              {col.isDefault && (
+                                <span className="shrink-0 rounded bg-surface-subtle px-1 py-0.2 text-[9.5px] font-normal text-muted-foreground">
+                                  {t('common.default')}
+                                </span>
+                              )}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                              {col.conceptIds.length}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <form
+                      onSubmit={(e) => void handleQuickCreateCollection(e)}
+                      className="mt-2 flex items-center gap-1.5 border-t border-border/80 pt-2"
+                    >
+                      <input
+                        type="text"
+                        value={newFolderName}
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        placeholder={
+                          locale === 'en' ? '+ New collection...' : '+ 新建收藏夹...'
+                        }
+                        aria-label={
+                          locale === 'en' ? 'New collection name' : '新建收藏夹名称'
+                        }
+                        maxLength={32}
+                        className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                      />
+                      <Button
+                        type="submit"
+                        size="xs"
+                        variant="soft"
+                        disabled={!newFolderName.trim() || creatingFolder}
+                        className="h-7 shrink-0 px-2"
+                        title={
+                          locale === 'en'
+                            ? 'Create collection and add this concept'
+                            : '创建收藏夹并加入当前知识点'
+                        }
+                        aria-label={
+                          locale === 'en' ? 'Create collection' : '创建收藏夹'
+                        }
+                      >
+                        <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </Button>
+                    </form>
+
+                    {!inDrawer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPickerOpen(false);
+                          navigate({ view: 'collections' });
+                        }}
+                        className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+                      >
+                        <FolderPlus className="h-3 w-3" strokeWidth={1.75} />
+                        {locale === 'en' ? 'Manage my collections' : '打开我的收藏夹管理'}
+                      </button>
+                    )}
+                  </div>,
+                  document.body,
+                )}
+            </div>
           </div>
-          <h3 className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[1.06rem] font-semibold tracking-tight text-foreground leading-snug">
+        </div>
+
+        {/* Layer 2 · Full-Width Title, Reason & Memory Anchor */}
+        <div className="w-full min-w-0">
+          <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[1.06rem] font-semibold tracking-tight text-foreground leading-snug">
             <span>{primaryTitle}</span>
             {secondaryTitle && (
               <span className="text-sm font-normal text-muted-foreground">
@@ -896,7 +1534,7 @@ export function KnowledgeCard({
               {concept.reason}
             </p>
           )}
-          {concept.memoryAnchor && !compact && (
+          {displayMnemonic && !compact && (
             <div
               data-testid={`concept-memory-anchor-${concept.id}`}
               className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-primary/25 bg-primary-soft/25 px-2.5 py-1 text-[11.5px] text-foreground"
@@ -904,995 +1542,152 @@ export function KnowledgeCard({
               <span className="font-semibold text-primary">
                 {locale === 'en' ? 'Memory Anchor:' : '速记口诀：'}
               </span>
-              <span>{concept.memoryAnchor}</span>
+              <span>{displayMnemonic}</span>
             </div>
           )}
         </div>
 
-        {/* Action Controls */}
-        <div
-          className={cn(
-            'no-print flex min-w-0 max-w-full shrink-0 flex-wrap items-center border-t border-border/60 pt-2',
-            inDrawer ? 'gap-1' : 'gap-1.5 @[56rem]:border-t-0 @[56rem]:pt-0',
-          )}
-        >
-          {concept.clozeItems.length > 0 && (
-            <Button
-              variant={isMasked ? 'soft' : 'ghost'}
-              size="xs"
-              className={cn('whitespace-nowrap', inDrawer && 'px-1.5 text-[11px]')}
-              onClick={() => {
-                if (isMasked) {
-                  setLocalClozeOverride(false);
-                  setLocalRevealSig((s) => s + 1);
-                } else {
-                  setLocalClozeOverride(true);
-                  setLocalHideSig((s) => s + 1);
-                }
-              }}
-              title={
-                locale === 'en'
-                  ? 'Toggle active-recall cloze for this card'
-                  : '切换本卡主动回忆挖空'
-              }
-            >
-              {isMasked ? (
-                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              )}
-              {isMasked
-                ? locale === 'en'
-                  ? 'Unmask'
-                  : '取消挖空'
-                : locale === 'en'
-                  ? 'Cloze'
-                  : '单卡挖空'}
-            </Button>
-          )}
+        {/* Layer 3 · Full-Width Bidirectional Links Strip (Zero DOM when empty; collapses >6 chips) */}
+        {(() => {
+          const topo = getConceptTopologyNeighborhood(activeCourse, concept.id, {
+            maxAncestorHops: 1,
+            maxDescendantHops: 1,
+            maxSharedParentSiblings: 3,
+            maxSameLayerPeers: 2,
+          });
+          const unlocks = topo?.directChildren ?? [];
+          const confusablePeers = compact
+            ? []
+            : Array.from(
+                new Set([
+                  ...(topo?.sharedParentSiblings ?? []),
+                  ...(topo?.sameLayerPeers ?? []),
+                ]),
+              ).slice(0, 3);
+          const totalLinks =
+            concept.prereqs.length + unlocks.length + confusablePeers.length;
+          if (totalLinks === 0) {
+            return null;
+          }
 
-          {/* Local Language Quick Toggle */}
-          <div
-            role="group"
-            aria-label={
-              locale === 'en' ? 'Card content language' : '单卡正文语言切换'
-            }
-            className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-          >
-            {(['en', 'zh', 'split'] as const).map((m) => (
+          const DEFAULT_VISIBLE_LINKS = 6;
+          let remainingBudget = linksExpanded ? Infinity : DEFAULT_VISIBLE_LINKS;
+          const takeSlice = (ids: readonly string[]) => {
+            if (remainingBudget <= 0) return [];
+            const shown = ids.slice(0, remainingBudget);
+            remainingBudget -= shown.length;
+            return shown;
+          };
+
+          const visiblePrereqs = takeSlice(concept.prereqs);
+          const visibleUnlocks = takeSlice(unlocks);
+          const visiblePeers = takeSlice(confusablePeers);
+          const hiddenCount = Math.max(0, totalLinks - DEFAULT_VISIBLE_LINKS);
+
+          const renderConceptChip = (cid: string, tone: 'prereq' | 'unlock' | 'peer') => {
+            const cRec = activeCourse.concepts[cid];
+            const st = getConceptStatus(cid);
+            const meta = MASTERY_STATUS_META[st];
+            const label = cRec
+              ? pickText(
+                  { en: cRec.concept.titleEn, zh: cRec.concept.titleZh },
+                  cRec.concept.titleEn,
+                )
+              : cid;
+            return (
               <button
-                key={m}
+                key={`${tone}-${cid}`}
                 type="button"
-                onClick={() => setLocalLang(localLang === m ? null : m)}
-                title={
-                  m === 'en'
-                    ? t('topbar.langEn')
-                    : m === 'zh'
-                      ? t('topbar.langZh')
-                      : t('topbar.langSplit')
-                }
+                data-testid={`concept-${tone}-chip-${cid}`}
+                onClick={() => openConceptDrawer(cid, { fromDrawer: inDrawer })}
+                title={`${label} · ${meta.compactBadgeLabel}`}
                 className={cn(
-                  'rounded px-1.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
-                  effectiveLang === m
-                    ? 'bg-surface text-foreground font-medium shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
+                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors cursor-pointer',
+                  tone === 'prereq'
+                    ? 'bg-surface-subtle text-primary hover:bg-primary-soft'
+                    : tone === 'unlock'
+                      ? 'border border-border bg-surface text-foreground/85 hover:border-primary/45 hover:text-primary'
+                      : 'border border-dashed border-sem-warn/45 bg-sem-warn-soft/25 text-foreground/85 hover:bg-sem-warn-soft/50',
                 )}
               >
-                {m === 'en'
-                  ? 'EN'
-                  : m === 'zh'
-                    ? locale === 'en'
-                      ? 'ZH'
-                      : '中'
-                    : locale === 'en'
-                      ? 'Split'
-                      : '对照'}
-              </button>
-            ))}
-          </div>
-
-          {/* 1–5 Numeric Mastery Scale (higher = better mastery; click active level again to reset) */}
-          <div
-            role="group"
-            aria-label={
-              locale === 'en'
-                ? 'Mastery rating (1 to 5, higher means stronger mastery)'
-                : '熟练度评分（1至5分，越高掌握越好）'
-            }
-            data-testid="mastery-scale"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-          >
-            {!inDrawer && (
-              <span className="hidden @[36rem]:inline px-1 text-[10px] font-medium text-muted-foreground whitespace-nowrap">
-                {locale === 'en' ? t('study.masteryStatus') : '熟练度'}
-              </span>
-            )}
-            {MASTERY_LEVELS.map((item) => {
-              const active = status === item.status;
-              const itemDesc = getMasteryDesc(item.status, locale);
-              return (
-                <button
-                  key={item.status}
-                  type="button"
-                  data-mastery-level={String(item.level)}
-                  aria-pressed={active}
-                  onClick={() => handleToggleMastery(item.status)}
-                  title={
-                    active
-                      ? locale === 'en'
-                        ? `${itemDesc} — click again to clear rating`
-                        : `${itemDesc}，再次点击重置为未评估`
-                      : locale === 'en'
-                        ? `${itemDesc} (click to rate, click again to clear)`
-                        : `${itemDesc}（点击标记，再次点击重置）`
-                  }
-                  className={cn(
-                    'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
-                    active
-                      ? item.activeButtonClass
-                      : 'border-transparent text-muted-foreground hover:bg-surface hover:text-foreground',
-                  )}
-                >
-                  {item.level}
-                </button>
-              );
-            })}
-          </div>
-
-          <Button
-            variant={noteOpen ? 'soft' : 'ghost'}
-            size="icon"
-            data-testid="concept-note-toggle"
-            aria-expanded={noteOpen}
-            className={cn(
-              'relative h-7 w-7 shrink-0',
-              noteOpen && 'ring-1 ring-primary/40',
-              !noteOpen && hasAnyPersonalNote && 'text-primary',
-            )}
-            onClick={handleToggleNotePanel}
-            title={
-              noteOpen
-                ? locale === 'en'
-                  ? 'Collapse personal annotations'
-                  : '收起个人批注'
-                : hasAnyPersonalNote
-                  ? annotationCount > 0
-                    ? locale === 'en'
-                      ? `Expand personal annotations (${totalAnnotationCount} total)`
-                      : `展开查看个人批注（共 ${totalAnnotationCount} 条）`
-                    : locale === 'en'
-                      ? 'Expand personal annotations'
-                      : '展开查看个人批注'
-                  : locale === 'en'
-                    ? 'Add personal annotation'
-                    : '添加个人批注'
-            }
-            aria-label={
-              noteOpen
-                ? locale === 'en'
-                  ? 'Collapse personal annotations'
-                  : '收起个人批注'
-                : hasAnyPersonalNote
-                  ? locale === 'en'
-                    ? 'View personal annotations'
-                    : '查看个人批注'
-                  : locale === 'en'
-                    ? 'Add personal annotation'
-                    : '添加个人批注'
-            }
-          >
-            {hasAnyPersonalNote ? (
-              <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
-            ) : (
-              <MessageSquarePlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            )}
-            {hasAnyPersonalNote && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary"
-              />
-            )}
-          </Button>
-
-          {/* Pure 5-Color Flag Control (Split-Button on wide cards, single icon trigger inside drawer) */}
-          <div ref={flagWrapRef} className="relative inline-flex shrink-0 items-center">
-            {inDrawer ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                data-testid="concept-flag-toggle"
-                aria-pressed={flagged}
-                aria-expanded={flagPickerOpen}
-                className={cn(
-                  'h-7 w-7 shrink-0 border',
-                  flagMeta
-                    ? flagMeta.badgeClass
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-                onClick={() => {
-                  setPickerOpen(false);
-                  setFlagPickerOpen((v) => !v);
-                }}
-                title={
-                  flagLabel
-                    ? locale === 'en'
-                      ? `Current: ${flagLabel} (click to change color or clear, shortcut f)`
-                      : `当前${flagLabel}（点击切换颜色或清除，快捷键 f）`
-                    : locale === 'en'
-                      ? 'Choose flag color (shortcut f)'
-                      : '选择旗标颜色（快捷键 f）'
-                }
-                aria-label={
-                  flagLabel
-                    ? locale === 'en'
-                      ? `Change flag color (current: ${flagLabel})`
-                      : `切换旗标颜色（当前${flagLabel}）`
-                    : locale === 'en'
-                      ? 'Choose flag color'
-                      : '选择旗标颜色'
-                }
-              >
-                <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </Button>
-            ) : (
-              <div
-                className={cn(
-                  'inline-flex h-7 items-center rounded-md border transition-colors',
-                  flagMeta
-                    ? flagMeta.badgeClass
-                    : 'border-border bg-surface-subtle text-muted-foreground',
-                )}
-              >
-                <button
-                  type="button"
-                  data-testid="concept-flag-toggle"
-                  aria-pressed={flagged}
-                  onClick={() => void toggleConceptFlag(concept.id)}
-                  title={
-                    flagLabel
-                      ? locale === 'en'
-                        ? `Remove ${flagLabel} (press f to change color)`
-                        : `取消${flagLabel}（按 f 可换色）`
-                      : locale === 'en'
-                        ? `Flag with ${lastUsedFlagLabel} (press f for 5 colors)`
-                        : `一键标记为${lastUsedFlagLabel}（按 f 可选 5 色）`
-                  }
-                  aria-label={
-                    flagLabel
-                      ? locale === 'en'
-                        ? `Remove ${flagLabel}`
-                        : `取消${flagLabel}`
-                      : locale === 'en'
-                        ? `Flag with ${lastUsedFlagLabel}`
-                        : `标记为${lastUsedFlagLabel}`
-                  }
-                  className={cn(
-                    'inline-flex h-full items-center gap-1 rounded-l-md px-1.5 transition-colors cursor-pointer',
-                    flagMeta
-                      ? 'hover:opacity-85'
-                      : 'hover:bg-surface hover:text-foreground',
-                  )}
-                >
-                  <Flag className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                </button>
                 <span
                   aria-hidden="true"
-                  className={cn(
-                    'h-3.5 w-px',
-                    flagMeta ? 'bg-current opacity-25' : 'bg-border',
-                  )}
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: meta.ringCssVar }}
                 />
+                <Link2 className="h-2.5 w-2.5 shrink-0 opacity-75" strokeWidth={1.75} />
+                <span className="max-w-[10.5rem] truncate">{label}</span>
+              </button>
+            );
+          };
+
+          return (
+            <div
+              data-testid="concept-bidirectional-links"
+              className="w-full border-t border-border/55 pt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5"
+            >
+              {visiblePrereqs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                    {t('study.prerequisites')}:
+                  </span>
+                  {visiblePrereqs.map((pid) => renderConceptChip(pid, 'prereq'))}
+                </div>
+              )}
+              {visibleUnlocks.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                    {locale === 'en'
+                      ? `Unlocks (${unlocks.length}):`
+                      : `解锁后续 (${unlocks.length})：`}
+                  </span>
+                  {visibleUnlocks.map((uid) => renderConceptChip(uid, 'unlock'))}
+                </div>
+              )}
+              {visiblePeers.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                    {locale === 'en' ? 'Confusable peers:' : '易混近邻：'}
+                  </span>
+                  {visiblePeers.map((sid) => renderConceptChip(sid, 'peer'))}
+                </div>
+              )}
+              {hiddenCount > 0 && (
                 <button
                   type="button"
-                  data-testid="concept-flag-picker"
-                  aria-expanded={flagPickerOpen}
-                  aria-label={locale === 'en' ? 'Choose 5-color flag' : '选择 5 色旗帜'}
-                  title={
-                    locale === 'en'
-                      ? 'Choose flag color (1–5 / 0, shortcut f)'
-                      : '选择旗帜颜色（1–5 / 0，快捷键 f）'
-                  }
-                  onClick={() => {
-                    setPickerOpen(false);
-                    setFlagPickerOpen((v) => !v);
-                  }}
-                  className={cn(
-                    'inline-flex h-full items-center justify-center rounded-r-md px-1 transition-colors cursor-pointer',
-                    flagMeta
-                      ? 'hover:opacity-85'
-                      : 'hover:bg-surface hover:text-foreground',
-                  )}
+                  data-testid="concept-links-toggle-btn"
+                  aria-expanded={linksExpanded}
+                  onClick={() => setLinksExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle/75 px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <ChevronDown
-                    className={cn(
-                      'h-3 w-3 shrink-0 transition-transform duration-150',
-                      flagPickerOpen && 'rotate-180',
-                    )}
-                    strokeWidth={1.75}
-                  />
-                </button>
-              </div>
-            )}
-
-            <FlagPickerPopover
-              open={flagPickerOpen}
-              onOpenChange={setFlagPickerOpen}
-              anchorRef={flagWrapRef}
-              currentColor={flagColor}
-              onSelect={(color) => void setConceptFlag(concept.id, color)}
-            />
-          </div>
-
-          {/* Multi-Group Collection Split Control */}
-          <div ref={collectionPopover.anchorRef} className="relative inline-flex shrink-0 items-center">
-            <div
-              className={cn(
-                'inline-flex h-7 items-center rounded-md border transition-colors',
-                collected
-                  ? 'border-primary/35 bg-primary-soft/75 text-primary'
-                  : 'border-border bg-surface-subtle text-muted-foreground',
-              )}
-            >
-              <button
-                type="button"
-                data-testid="concept-bookmark-toggle"
-                aria-pressed={collected}
-                onClick={handleMainBookmarkClick}
-                title={
-                  inCustomCollectionsOnly
-                    ? locale === 'en'
-                      ? 'In custom collections (click to manage folders)'
-                      : '已加入自定义收藏夹（点击管理分组）'
-                    : inDefaultCollection
-                      ? locale === 'en'
-                        ? 'Remove from Starred collection'
-                        : '移出「重点收藏」'
-                      : locale === 'en'
-                        ? 'Add to Starred collection'
-                        : '一键加入「重点收藏」'
-                }
-                aria-label={
-                  inCustomCollectionsOnly
-                    ? locale === 'en'
-                      ? 'Manage collection folders'
-                      : '管理收藏夹分组'
-                    : inDefaultCollection
-                      ? locale === 'en'
-                        ? 'Remove from Starred collection'
-                        : '移出重点收藏'
-                      : locale === 'en'
-                        ? 'Add to Starred collection'
-                        : '加入重点收藏'
-                }
-                className={cn(
-                  'inline-flex h-full items-center gap-1 rounded-l-md px-1.5 transition-colors cursor-pointer',
-                  collected
-                    ? 'hover:bg-primary/15'
-                    : 'hover:bg-surface hover:text-foreground',
-                )}
-              >
-                <Bookmark className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                {conceptCollectionIds.length > 1 && (
-                  <span className="font-mono text-[10px] font-semibold leading-none tabular-nums">
-                    {conceptCollectionIds.length}
-                  </span>
-                )}
-              </button>
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'h-3.5 w-px',
-                  collected ? 'bg-primary/25' : 'bg-border',
-                )}
-              />
-              <button
-                type="button"
-                data-testid="concept-collection-picker"
-                aria-expanded={pickerOpen}
-                aria-label={
-                  locale === 'en' ? 'Choose collection folders' : '选择收藏夹分组'
-                }
-                title={
-                  locale === 'en'
-                    ? 'Choose or create collection folders'
-                    : '选择或新建收藏夹分组'
-                }
-                onClick={() => {
-                  setFlagPickerOpen(false);
-                  collectionPopover.reposition();
-                  setPickerOpen((v) => !v);
-                }}
-                className={cn(
-                  'inline-flex h-full items-center justify-center rounded-r-md px-1 transition-colors cursor-pointer',
-                  collected
-                    ? 'hover:bg-primary/15'
-                    : 'hover:bg-surface hover:text-foreground',
-                )}
-              >
-                <ChevronDown
-                  className={cn(
-                    'h-3 w-3 shrink-0 transition-transform duration-150',
-                    pickerOpen && 'rotate-180',
-                  )}
-                  strokeWidth={1.75}
-                />
-              </button>
-            </div>
-
-            {pickerOpen &&
-              typeof document !== 'undefined' &&
-              createPortal(
-                <div
-                  ref={collectionPopover.popoverRef}
-                  {...collectionPopover.popoverProps}
-                  data-testid="concept-collection-popover"
-                  className="no-print fixed z-[45] rounded-xl border border-border-strong bg-surface p-2.5 text-left text-foreground shadow-xl dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                    <span className="text-[11px] font-semibold text-foreground">
-                      {locale === 'en' ? 'Add to collections' : '加入收藏夹分组'}
-                    </span>
-                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      {locale === 'en'
-                        ? `${conceptCollectionIds.length}/${collections.length} selected`
-                        : `已选 ${conceptCollectionIds.length}/${collections.length}`}
-                    </span>
-                  </div>
-
-                  <div
-                    style={{ maxHeight: collectionPopover.position.listMaxHeight }}
-                    className="space-y-1 overflow-y-auto sk-scroll-pane pr-0.5"
-                  >
-                    {collections.map((col) => {
-                      const checked = conceptCollectionIds.includes(col.id);
-                      const dotClass = COLLECTION_DOT_CLASS[col.accent ?? 'primary'];
-                      const displayColName =
-                        col.isDefault && locale === 'en' && /[\u4e00-\u9fff]/.test(col.name)
-                          ? 'Starred'
-                          : col.name;
-                      return (
-                        <button
-                          key={col.id}
-                          type="button"
-                          onClick={() => void toggleConceptInCollection(concept.id, col.id)}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer',
-                            checked
-                              ? 'bg-primary-soft/70 text-primary font-medium'
-                              : 'text-foreground/90 hover:bg-surface-subtle',
-                          )}
-                        >
-                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <span
-                              className={cn(
-                                'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                                checked
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-border-strong bg-background',
-                              )}
-                            >
-                              {checked && <Check className="h-2.5 w-2.5" strokeWidth={1.75} />}
-                            </span>
-                            <span
-                              aria-hidden="true"
-                              className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)}
-                            />
-                            <span className="truncate">{displayColName}</span>
-                            {col.isDefault && (
-                              <span className="shrink-0 rounded bg-surface-subtle px-1 py-0.2 text-[9.5px] font-normal text-muted-foreground">
-                                {t('common.default')}
-                              </span>
-                            )}
-                          </span>
-                          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                            {col.conceptIds.length}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <form
-                    onSubmit={(e) => void handleQuickCreateCollection(e)}
-                    className="mt-2 flex items-center gap-1.5 border-t border-border/80 pt-2"
-                  >
-                    <input
-                      type="text"
-                      value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      placeholder={
-                        locale === 'en' ? '+ New collection...' : '+ 新建收藏夹...'
-                      }
-                      aria-label={
-                        locale === 'en' ? 'New collection name' : '新建收藏夹名称'
-                      }
-                      maxLength={32}
-                      className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-                    />
-                    <Button
-                      type="submit"
-                      size="xs"
-                      variant="soft"
-                      disabled={!newFolderName.trim() || creatingFolder}
-                      className="h-7 shrink-0 px-2"
-                      title={
-                        locale === 'en'
-                          ? 'Create collection and add this concept'
-                          : '创建收藏夹并加入当前知识点'
-                      }
-                      aria-label={
-                        locale === 'en' ? 'Create collection' : '创建收藏夹'
-                      }
-                    >
-                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    </Button>
-                  </form>
-
-                  {!inDrawer && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerOpen(false);
-                        navigate({ view: 'collections' });
-                      }}
-                      className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
-                    >
-                      <FolderPlus className="h-3 w-3" strokeWidth={1.75} />
-                      {locale === 'en' ? 'Manage my collections' : '打开我的收藏夹管理'}
-                    </button>
-                  )}
-                </div>,
-                document.body,
-              )}
-          </div>
-
-          {/* Manual Weakness Mark / Resolve Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            data-testid="concept-weakness-toggle"
-            aria-pressed={hasActiveWeakness}
-            className={cn(
-              'h-7 w-7 shrink-0 border',
-              hasActiveWeakness
-                ? 'border-sem-warn/40 bg-sem-warn-soft/55 text-sem-warn hover:bg-sem-warn-soft'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-            onClick={() => {
-              if (hasActiveWeakness) {
-                void resolveConceptWeakness(concept.id);
-                showToast(
-                  locale === 'en'
-                    ? 'Weakness flag cleared for this concept'
-                    : '已解除该知识点的薄弱标记',
-                );
-              } else {
-                void markConceptWeakness(concept.id, {
-                  source: 'manual',
-                  reason:
-                    locale === 'en'
-                      ? 'Manually marked as weak for reinforcement'
-                      : '手动标为薄弱待强化',
-                  boostFsrs: true,
-                  boostLevel: 2,
-                  lowerMasteryTo2: false,
-                });
-                showToast(
-                  locale === 'en'
-                    ? 'Added to weak concepts & boosted spaced-review priority'
-                    : '已加入薄弱知识点本并提升间隔复习优先级',
-                );
-              }
-            }}
-            title={
-              hasActiveWeakness
-                ? locale === 'en'
-                  ? 'Mark as resolved (clear weakness flag)'
-                  : '标为已攻克（解除薄弱待强化标记）'
-                : locale === 'en'
-                  ? 'Mark as weak concept & boost spaced-review priority'
-                  : '标为薄弱知识点并提升间隔复习优先级'
-            }
-            aria-label={
-              hasActiveWeakness
-                ? locale === 'en'
-                  ? 'Clear weakness flag'
-                  : '解除薄弱标记'
-                : locale === 'en'
-                  ? 'Mark as weak concept'
-                  : '标为薄弱知识点'
-            }
-          >
-            {hasActiveWeakness ? (
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            ) : (
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            )}
-          </Button>
-
-          {/* Ask-AI Quick Trigger */}
-          <Button
-            variant="ghost"
-            size="xs"
-            data-testid="concept-ask-ai"
-            className={cn(
-              'h-7 shrink-0 text-primary hover:bg-primary-soft/75 hover:text-primary',
-              inDrawer ? 'w-7 px-0' : 'px-1.5',
-            )}
-            onClick={() =>
-              openAiTutor({ conceptId: concept.id, sourceLabel: conceptDisplayTitle })
-            }
-            title={
-              locale === 'en'
-                ? 'Ask AI Tutor about this concept'
-                : '向 AI 助教提问本知识点'
-            }
-            aria-label={
-              locale === 'en'
-                ? 'Ask AI Tutor about this concept'
-                : '向 AI 助教提问本知识点'
-            }
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            {!inDrawer && (
-              <span className="hidden @[40rem]:inline text-[11px]">
-                {t('study.askAi')}
-              </span>
-            )}
-          </Button>
-        </div>
-      </div>
-
-      {/* Unified Personal Annotation Stream (Handwritten Note + AI Q&A Annotations) */}
-      {noteOpen && (
-        <div
-          ref={notePanelRef}
-          data-testid="concept-note-editor"
-          className={cn(
-            'no-print mt-3 rounded-xl border border-border-strong/75 bg-surface-subtle/35 p-3 space-y-2.5 transition-shadow',
-            highlightedNotePanel && 'ring-2 ring-primary/45 border-primary/45',
-          )}
-        >
-          {/* Unified Section Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <MessageSquareText
-                className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                strokeWidth={1.75}
-              />
-              <span className="text-xs font-semibold text-foreground">
-                {locale === 'en' ? 'Personal Annotations' : '个人批注'}
-              </span>
-              {totalAnnotationCount > 0 && (
-                <span className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
-                  {locale === 'en'
-                    ? `${totalAnnotationCount} total`
-                    : `共 ${totalAnnotationCount} 条`}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              {!handwrittenEditorOpen && (
-                <button
-                  type="button"
-                  data-testid="concept-add-handwritten-btn"
-                  onClick={() => setHandwrittenEditorOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-                >
-                  <PenLine className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>
-                    {hasNote
-                      ? locale === 'en'
-                        ? 'Edit personal note'
-                        : '编辑手写批注'
-                      : locale === 'en'
-                        ? '+ Add personal note'
-                        : '+ 添加手写批注'}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingAnnId(null);
-                  setHandwrittenEditorOpen(false);
-                  setNoteOpen(false);
-                }}
-                className="rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-              >
-                {locale === 'en' ? 'Collapse' : '收起'}
-              </button>
-            </div>
-          </div>
-
-          {!hasNote && !handwrittenEditorOpen && annotationCount === 0 && (
-            <p className="rounded-lg border border-dashed border-border bg-surface/60 px-3 py-2.5 text-xs text-muted-foreground">
-              {locale === 'en'
-                ? 'No personal notes or AI Q&A annotations yet.'
-                : '暂无个人手写批注或 AI 问答批注。'}
-            </p>
-          )}
-
-          {/* Unified Handwritten Note Card */}
-          {(hasNote || handwrittenEditorOpen) && (
-            <div
-              data-testid="concept-handwritten-note-card"
-              className="rounded-lg border border-border bg-surface p-2.5 text-xs space-y-2 transition-shadow"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-1.5 text-[11px]">
-                <label
-                  htmlFor={noteInputId}
-                  className="inline-flex items-center gap-1.5 font-medium text-foreground"
-                >
-                  <PenLine className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>{locale === 'en' ? 'Personal Note' : '手写批注'}</span>
-                  {handwrittenEditorOpen && (
-                    <span className="font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
-                      {locale === 'en'
-                        ? `${note.length} chars · Auto-saved`
-                        : `${note.length} 字 · 自动保存`}
-                    </span>
-                  )}
-                </label>
-                <div className="flex flex-wrap items-center gap-1">
-                  {handwrittenEditorOpen ? (
+                  {linksExpanded ? (
                     <>
-                      {note.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => void setConceptNote(concept.id, '')}
-                          className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          {locale === 'en' ? 'Clear' : '清空'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setHandwrittenEditorOpen(false)}
-                        className="inline-flex items-center gap-0.5 rounded border border-border bg-surface-subtle px-2 py-0.5 font-medium text-foreground hover:bg-surface transition-colors cursor-pointer"
-                      >
-                        <Check className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        {t('common.done')}
-                      </button>
+                      <span>{locale === 'en' ? 'Collapse links' : '收起关联'}</span>
+                      <ChevronUp className="h-3 w-3" strokeWidth={1.75} />
                     </>
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => setHandwrittenEditorOpen(true)}
-                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-                      >
-                        <Edit3 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        {t('common.edit')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void setConceptNote(concept.id, '');
-                          setHandwrittenEditorOpen(false);
-                        }}
-                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        {t('common.delete')}
-                      </button>
+                      <span>
+                        {locale === 'en'
+                          ? `Show ${hiddenCount} more`
+                          : `展开其余 ${hiddenCount} 项`}
+                      </span>
+                      <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
                     </>
                   )}
-                </div>
-              </div>
-
-              {handwrittenEditorOpen ? (
-                <textarea
-                  ref={textareaRef}
-                  id={noteInputId}
-                  value={note}
-                  onChange={(e) => void setConceptNote(concept.id, e.target.value)}
-                  rows={3}
-                  placeholder={
-                    locale === 'en'
-                      ? 'Jot down mnemonics, questions, homework pitfalls, or lecture tips...'
-                      : '记录自己的口诀、疑问、作业踩坑或老师课堂补充...'
-                  }
-                  className="w-full resize-y rounded-md border border-border bg-surface-subtle/40 px-2.5 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-                />
-              ) : (
-                <div className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
-                  {note}
-                </div>
+                </button>
               )}
             </div>
-          )}
+          );
+        })()}
+      </div>
 
-          {/* Unified AI Q&A Annotation Cards */}
-          {annotationCount > 0 && (
-            <div className="space-y-2">
-              {annotations.map((ann) => {
-                const isEditing = editingAnnId === ann.id;
-                const isHighlighted = highlightedAnnId === ann.id;
-                return (
-                  <div
-                    key={ann.id}
-                    data-testid="concept-pdf-annotation"
-                    data-annotation-id={ann.id}
-                    className={cn(
-                      'rounded-lg border border-border bg-surface p-2.5 text-xs space-y-2 transition-shadow',
-                      isHighlighted && 'ring-2 ring-primary/50 border-primary/50',
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-1.5 text-[11px]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Sparkles
-                          className="h-3 w-3 shrink-0 text-primary"
-                          strokeWidth={1.75}
-                        />
-                        <span className="font-medium text-foreground">
-                          {locale === 'en' ? 'AI Q&A Annotation' : 'AI 问答批注'}
-                        </span>
-                        <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                          {formatAnnotationTimestamp(ann.createdAt, locale)}
-                        </span>
-                      </span>
-
-                      {!isEditing && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {ann.sourceThreadId && (
-                            <button
-                              type="button"
-                              data-testid="annotation-open-thread-btn"
-                              onClick={() => handleOpenSourceThread(ann.sourceThreadId!)}
-                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-                              title={
-                                locale === 'en'
-                                  ? 'Open original conversation in AI Tutor'
-                                  : '切换 AI 助教至该条批注对应的原对话'
-                              }
-                            >
-                              <History className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                              {locale === 'en' ? 'Source chat' : '回看原对话'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            data-testid="annotation-edit-btn"
-                            onClick={() => beginEditAnnotation(ann)}
-                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-                          >
-                            <Edit3 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            {t('common.edit')}
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="annotation-delete-btn"
-                            onClick={() => void handleDeleteAnnotation(ann.id)}
-                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            {t('common.delete')}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {isEditing ? (
-                      <form
-                        onSubmit={(e) => void handleSaveEditedAnnotation(e, ann.id)}
-                        className="space-y-2"
-                      >
-                        <div className="space-y-1">
-                          <label className="text-[10.5px] font-medium text-muted-foreground">
-                            {locale === 'en'
-                              ? 'Quoted excerpt (optional)'
-                              : '摘录原文（可选）'}
-                          </label>
-                          <input
-                            type="text"
-                            value={annQuoteDraft}
-                            onChange={(e) => setAnnQuoteDraft(e.target.value)}
-                            placeholder={
-                              locale === 'en'
-                                ? 'Highlighted sentence or definition from the notes...'
-                                : '原笔记中划选的句子或定义...'
-                            }
-                            className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10.5px] font-medium text-muted-foreground">
-                            {locale === 'en'
-                              ? 'Original question Q (optional)'
-                              : '原提问 Q（可选）'}
-                          </label>
-                          <input
-                            type="text"
-                            value={annQuestionDraft}
-                            onChange={(e) => setAnnQuestionDraft(e.target.value)}
-                            placeholder={
-                              locale === 'en'
-                                ? 'Question asked to the AI Tutor...'
-                                : '当时向 AI 助教提出的问题...'
-                            }
-                            className="h-7 w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10.5px] font-medium text-muted-foreground">
-                            {locale === 'en'
-                              ? 'AI answer excerpt A (Markdown / $LaTeX$ supported)'
-                              : 'AI 解答摘录 A（支持 Markdown / $LaTeX$）'}
-                          </label>
-                          <textarea
-                            rows={3}
-                            required
-                            value={annAnswerDraft}
-                            onChange={(e) => setAnnAnswerDraft(e.target.value)}
-                            className="w-full resize-y rounded border border-border bg-surface-subtle/50 px-2 py-1.5 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
-                          />
-                        </div>
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => setEditingAnnId(null)}
-                            className="h-6 px-2 text-[11px]"
-                          >
-                            {t('common.cancel')}
-                          </Button>
-                          <Button
-                            type="submit"
-                            size="xs"
-                            variant="outline"
-                            disabled={!annAnswerDraft.trim()}
-                            className="h-6 border-border-strong px-2.5 text-[11px]"
-                          >
-                            <Check className="h-3 w-3" strokeWidth={1.75} />
-                            {locale === 'en' ? 'Save changes' : '保存修改'}
-                          </Button>
-                        </div>
-                      </form>
-                    ) : (
-                      <div className="space-y-2">
-                        {ann.quote && (
-                          <blockquote className="rounded-r border-l-2 border-border-strong bg-surface-subtle/60 px-2.5 py-1 text-[11.5px] leading-snug text-muted-foreground break-words">
-                            {locale === 'en' ? `"${ann.quote}"` : `“${ann.quote}”`}
-                          </blockquote>
-                        )}
-
-                        {ann.question && (
-                          <div className="flex items-baseline gap-1.5 text-xs leading-snug">
-                            <span className="shrink-0 rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] font-semibold text-muted-foreground">
-                              Q
-                            </span>
-                            <span className="min-w-0 font-medium text-foreground break-words">
-                              {ann.question}
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="min-w-0 overflow-x-auto overflow-y-hidden">
-                          <AiMarkdown
-                            content={ann.answerExcerpt}
-                            className="text-xs leading-relaxed space-y-1.5 text-foreground"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {!noteOpen && hasAnyPersonalNote && (
+      {hasAnyPersonalNote && (
         <button
           type="button"
           data-testid="concept-note-preview"
           onClick={() => {
-            setNoteOpen(true);
-            setHandwrittenEditorOpen(hasNote && annotationCount === 0);
+            openConceptAnnotationsDrawer(concept.id, { fromContextDrawer: inDrawer });
           }}
           title={
             locale === 'en'
@@ -1940,25 +1735,55 @@ export function KnowledgeCard({
         </button>
       )}
 
-      {/* Bilingual Body */}
-      <div className="mt-3.5">
-        <BilingualContent
-          enHtml={concept.enHtml}
-          zhHtml={concept.zhHtml}
-          splitRows={concept.splitRows}
-          effectiveLang={effectiveLang}
-          masked={isMasked}
-          revealSignal={revealAllSignal + localRevealSig}
-          hideSignal={hideAllSignal + localHideSig}
-          showColumnHeaders
-          zhToggleLabel={
-            locale === 'en'
-              ? 'Show Chinese translation (Ctrl+F searchable)'
-              : '展开中文精准译文（Ctrl+F 仍可直接检索）'
-          }
-          zhCollapseLabel={
-            locale === 'en' ? 'Hide Chinese translation' : '收起中文精准译文'
-          }
+      {/* Bilingual Body + Container-Aware Shared VerticalActionRail (@container >= 680px right rail; < 680px / inDrawer bottom bar) */}
+      <div
+        className={cn(
+          'mt-3.5 flex flex-col gap-3',
+          !inDrawer && '@[680px]:flex-row @[680px]:items-start',
+        )}
+      >
+        <div className="min-w-0 flex-1">
+          <BilingualContent
+            enHtml={concept.enHtml}
+            zhHtml={concept.zhHtml}
+            splitRows={concept.splitRows}
+            effectiveLang={effectiveLang}
+            conceptId={concept.id}
+            masked={isMasked}
+            revealSignal={revealAllSignal + localRevealSig}
+            hideSignal={hideAllSignal + localHideSig}
+            zhExpandSignal={zhExpandSignal}
+            showColumnHeaders
+            zhToggleLabel={
+              locale === 'en'
+                ? 'Show Chinese translation (Ctrl+F searchable)'
+                : '展开中文精准译文（Ctrl+F 仍可直接检索）'
+            }
+            zhCollapseLabel={
+              locale === 'en' ? 'Hide Chinese translation' : '收起中文精准译文'
+            }
+          />
+        </div>
+
+        {!inDrawer && (
+          <div className="hidden @[680px]:block shrink-0 sticky top-[calc(var(--sk-topbar-h,3rem)+12px)] self-start">
+            <VerticalActionRail
+              orientation="vertical"
+              items={railItems}
+              testId={`concept-action-rail-vertical-${concept.id}`}
+              ariaLabel={locale === 'en' ? 'Concept card actions' : '知识卡快捷动作轨'}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Auto-collapsed Horizontal 5-Button Bar on Narrow Containers (< 680px or inside drawer) */}
+      <div className={cn('mt-3', !inDrawer && '@[680px]:hidden')}>
+        <VerticalActionRail
+          orientation="horizontal"
+          items={railItems}
+          testId={`concept-action-rail-horizontal-${concept.id}`}
+          ariaLabel={locale === 'en' ? 'Concept card actions' : '知识卡快捷动作栏'}
         />
       </div>
 

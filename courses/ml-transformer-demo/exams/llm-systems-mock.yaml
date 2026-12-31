@@ -1,20 +1,22 @@
 id: llm-systems-mock
 courseId: ml-transformer-demo
-title: "LLM Architecture & Inference Systems · Full-Feature Mock Exam"
-subtitle: "覆盖第 1–2 周全部 10 个核心概念 · 全 8 类题型（单选 / 罗马组合 / 多选 / 判断 / 图文多空填空 / 代码追踪 / 简答 / 分小问综合大题）"
+title: "AI301 · Transformer & LLM Inference Full-Feature Mock Exam"
+subtitle: "覆盖第 1–3 周全部 15 个核心概念 · 12 题 · 41 分 · 全 8 类题型与完整难度/考察维度标注"
 modeDefault: practice
-timeLimitMinutes: 35
+timeLimitMinutes: 45
 passingPercent: 70
 instructions: |
-  - **Practice Mode（随堂练习）**：逐题即时判分、展示逐选项中文排错解析，并可在右侧滑出知识抽屉不离场核对公式与概念卡。
-  - **Exam Mode（全真模考）**：开启 35 分钟温和倒计时，隐藏答案直至交卷，交卷后生成知识点与认知维度考情诊断，错题自动入 FSRS 间隔复习队列。
-  - **图文考场交互**：点击图示或流程图上的 **「对照放大」** 可在非阻塞分屏（上下/左右可调）中查看局部细节，同时题干、选项与快捷键（`1–4` / `A–D`、`J/K`、`F`、`X` 划除干扰项）全程实时可用。
+  - **Practice Mode（随堂练习）**：逐题即时判分、展示逐选项中文排错解析，并可在右侧滑出零模糊知识溯源抽屉不离场核对公式与对比矩阵。
+  - **Exam Mode（全真模考）**：开启 45 分钟温和倒计时，交卷后自动生成含客观×主观四象限、难度曲线、改选与误排正解分析的完整考情诊断工作台。
+  - **图文考场交互**：点击图示或流程图上的 **「对照放大」** 可在非阻塞分屏（上下/左右可调）中查看局部细节，同时题干、选项与快捷键（`1–4` / `A–D`、`J/K`、`F`、右键划除干扰项）全程实时可用。
 questions:
   - id: q1
     type: single_choice
     marks: 3
-    estimatedSec: 90
+    estimatedSec: 80
     cognitiveLevel: application
+    difficultyScore: 4
+    assessmentType: visual_data_transfer
     conceptIds: ["attn-scaled-dot"]
     sourceRef: "vaswani2017:sec3.2.1"
     media:
@@ -47,16 +49,17 @@ questions:
         rationaleZh: "干扰项（维度误判）：标量除法 1/sqrt(d_k) 是逐元素操作，完全不改变 Z ∈ R^{n×n} 的张量形状，不会引发矩阵乘法维度冲突。"
     answer: ["A"]
     explanationZh: |
-      **推导链：** 设 $q_i, k_i \stackrel{\text{i.i.d.}}{\sim} (0, 1)$，则点积 $q \cdot k = \sum_{i=1}^{d_k} q_i k_i$ 的方差为 $\mathrm{Var}(q \cdot k) = d_k$。当 $d_k = 256$ 且省略 Step 2 缩放时，点积标准差高达 $\sqrt{256} = 16$，极大 logits 会使 Step 3 的 softmax 概率高度尖锐化（接近 $0$ 或 $1$），其梯度 $p_i(\delta_{ij} - p_j) \to 0$，造成训练早期 **梯度消失（vanishing gradients）**。
-      - **防错锚点：** $1/\sqrt{d_k}$ 既不改张量形状，也不改行和归一性，它的唯一使命是把 logits 方差稳在 $1$，守护 softmax 梯度活性。
+      **推导链：** 设 $q_i, k_i \stackrel{\text{i.i.d.}}{\sim} (0, 1)$，则点积 $q \cdot k = \sum_{i=1}^{d_k} q_i k_i$ 的方差为 $\mathrm{Var}(q \cdot k) = d_k$。当 $d_k = 256$ 且省略 Step 2 缩放时，点积标准差高达 $\sqrt{256} = 16$，极大 logits 会使 Step 3 的 softmax 概率高度尖锐化，造成训练早期 **梯度消失（vanishing gradients）**。
     hints:
       - "先算出独立零均值单位方差向量点积 q·k 的方差随 d_k 如何增长，再看极大输入对 softmax 导数的影响。"
 
   - id: q2
     type: single_choice
     marks: 3
-    estimatedSec: 105
+    estimatedSec: 95
     cognitiveLevel: analysis
+    difficultyScore: 6
+    assessmentType: scenario_selection
     conceptIds: ["inf-prefill-decode", "inf-kv-cache"]
     sourceRef: "kwon2023:sec2"
     media:
@@ -71,31 +74,29 @@ questions:
     options:
       - key: A
         text: "Larger batch sizes shift Phase 1 (Prefill) from memory-bandwidth-bound execution into compute-bound execution."
-        rationaleZh: "干扰项（阶段瓶颈反转）：Phase 1（Prefill）本身就因并行处理 S 个提示词 token 执行密集 GEMM 而处于算力受限（compute-bound）区，与本题诊断的 Phase 2 显存带宽饱和现象相反。"
+        rationaleZh: "干扰项（阶段瓶颈反转）：Phase 1（Prefill）本身就因并行处理 S 个提示词 token 执行密集 GEMM 而处于算力受限区，与本题诊断的 Phase 2 显存带宽饱和现象相反。"
       - key: B
         text: "Phase 2 is constrained by streaming model weights from HBM, so batching amortizes each weight read across more concurrent tokens and raises arithmetic intensity toward the compute roofline."
-        rationaleZh: "正确：Phase 2 每步为单 token 执行 GEMV，算术强度极低（Tensor Core 大量空等 HBM 搬运权重）。增大批大小 B 后，每次从 HBM 读入芯片的共享模型权重可同时服务更多并发请求，显著抬升算术强度并把闲置算力转化为成倍增长的总吞吐量。"
+        rationaleZh: "正确：Phase 2 每步为单 token 执行 GEMV，算术强度极低。增大批大小 B 后，每次从 HBM 读入芯片的共享模型权重可同时服务更多并发请求，显著抬升算术强度并把闲置算力转化为成倍增长的总吞吐量。"
       - key: C
         text: "Batching allows unrelated concurrent requests to share a single constant-size KV-Cache tensor, preventing HBM KV reads from growing with $B$."
-        rationaleZh: "干扰项（近邻概念混淆）：除共享系统前缀（Copy-on-Write）部分外，不同请求的独立上下文仍各自占用独立 KV-Cache，KV 读取量仍随 B 增长；批处理真正摊销的是所有请求共享的「模型权重」读取开销。"
+        rationaleZh: "干扰项（近邻概念混淆）：除共享前缀（Copy-on-Write）部分外，不同请求的独立上下文仍各自占用独立 KV-Cache；批处理真正摊销的是共享的「模型权重」读取开销。"
       - key: D
         text: "Increasing $B$ removes the sequential token dependency within each request so multiple future tokens of the same sequence can be decoded in one forward pass."
-        rationaleZh: "干扰项（并行维度误判）：批处理并行的是「跨请求（batch）」维度，单条请求内部仍必须严格按自回归顺序逐 token 生成（除非引入投机解码 Speculative Decoding 等额外机制）。"
+        rationaleZh: "干扰项（并行维度误判）：批处理并行的是「跨请求」维度，单条请求内部仍必须严格按自回归顺序逐 token 生成（除非引入投机解码等额外机制）。"
     answer: ["B"]
     explanationZh: |
-      **硬件屋顶线（Roofline）诊断链：**
-      1. 监控数据（12% 算力利用 vs. 95% HBM 带宽打满）精准对应 **显存带宽受限（memory-bandwidth-bound）** 状态；
-      2. 在 Phase 2（Decode）中，每步仅生成 $B$ 个新 token 却要完整搬运一次全模型权重，小 $B$ 时算术强度远低于 GPU 屋顶线拐点；
-      3. 将 $B$ 从 $2$ 提到 $16$（只要 HBM 仍装得下 KV-Cache），**一次权重读取可同时服务 16 个 token**，单步耗时尚未受算力拖累，但总吞吐量（tokens/s）近似成倍飙升。
-      - **防错锚点：** 区分 **权重读取被 $B$ 均摊**（真正提速来源）与 **独立请求的 KV-Cache 仍随 $B$ 线性增长**（制约 $B$ 上限的容量边界）。
+      监控数据（12% 算力利用 vs. 95% HBM 带宽打满）精准对应 **显存带宽受限** 状态。将 $B$ 从 $2$ 提到 $16$（只要 HBM 仍装得下 KV-Cache），**一次权重读取可同时服务 16 个 token**，总吞吐量近似成倍飙升。
     hints:
-      - "问自己：增大 batch size B 时，HBM 每次读取的「模型权重」和「各请求独立 KV-Cache」哪个会被所有请求共享摊薄？"
+      - "区分增大 batch size B 时，「模型权重」读取和「各请求独立 KV-Cache」哪个会被所有请求共享摊薄？"
 
   - id: q3
     type: roman_combo
     marks: 3
-    estimatedSec: 120
+    estimatedSec: 110
     cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: boundary_discrimination
     conceptIds: ["attn-causal-mask", "inf-kv-cache", "inf-mha-mqa-gqa", "attn-multi-head"]
     sourceRef: "vaswani2017:sec3.2 · ainslie2023:sec2"
     stem: |
@@ -108,29 +109,27 @@ questions:
     options:
       - key: A
         text: "I and II only"
-        rationaleZh: "正确：陈述 I 与 II 精确成立；陈述 III 错误地认为 GQA 也压缩了 W_Q（实际保留全部 n_q 个查询头），陈述 IV 错误地认为多头拆分会放大参数量 h 倍（实际单头宽度缩为 1/h，总参数量守恒为 4 d_model^2）。"
+        rationaleZh: "正确：陈述 I 与 II 精确成立；陈述 III 错误认为 GQA 也压缩了 W_Q（实际保留全部 n_q 个查询头），陈述 IV 错误认为多头拆分会放大参数量 h 倍（实际单头宽度缩为 1/h，总参数量守恒为 4 d_model^2）。"
       - key: B
         text: "I, II, and III only"
-        rationaleZh: "错误：中了陈述 III 的「范围污染」陷阱——GQA 仅压缩键值投影 W_K 与 W_V 至 n_kv 个头，查询投影 W_Q 仍完整保留 n_q 个头。"
+        rationaleZh: "错误：中了陈述 III 的范围污染陷阱——GQA 仅压缩键值投影 W_K 与 W_V 至 n_kv 个头，查询投影 W_Q 仍完整保留 n_q 个头。"
       - key: C
         text: "I, III, and IV only"
         rationaleZh: "错误：遗漏了完全正确的陈述 II，同时误判了 III 与 IV 两条微细节陷阱。"
       - key: D
         text: "I, II, III, and IV"
-        rationaleZh: "错误：陈述 III（GQA 压缩范围）与陈述 IV（MHA 参数守恒）均存在核心维度反转，并非全真。"
+        rationaleZh: "错误：陈述 III 与陈述 IV 均存在核心维度反转，并非全真。"
     answer: ["A"]
     explanationZh: |
-      逐条拆解四条陈述（含两处经典手术式微改陷阱）：
-      - **I（真）**：$-\infty$ 经 $\exp(-\infty)=0$ 精确清零未来位置，softmax 仍在 $j \le i$ 范围内自动归一化为 $1$；
-      - **II（真）**：因果掩码切断未来到过去的依赖，历史 token 的隐藏状态及 $K, V$ 投影永久不变，这是 KV-Cache 数学等价性的根基；
-      - **III（假 · 单词/范围污染）**：**GQA（分组查询注意力）** 完整保留全部 $n_q$ 个 Query 头（$W_Q$ 维度不变），仅将 $W_K$、$W_V$ 与 KV-Cache 缩减为 $n_{\mathrm{kv}}$；
-      - **IV（假 · 常数不变量反转）**：**MHA（多头注意力）** 将每头维度降为 $d_{\text{model}}/h$，拼接 $h$ 个头后投影总参数量恒为 $4 d_{\text{model}}^2$，并不会放大 $h$ 倍。
+      逐条核对：**I（真）**、**II（真）**；**III（假）** GQA 保留全部 $n_q$ 个 Query 头仅缩减 $W_K/W_V$；**IV（假）** MHA 总投影参数量恒为 $4 d_{\text{model}}^2$ 不随 $h$ 放大。
 
   - id: q4
     type: multi_choice
     marks: 3
-    estimatedSec: 100
+    estimatedSec: 95
     cognitiveLevel: understanding
+    difficultyScore: 5
+    assessmentType: misconception_critique
     conceptIds: ["inf-flash-attention", "attn-complexity"]
     sourceRef: "dao2022:sec3"
     stem: |
@@ -138,29 +137,27 @@ questions:
     options:
       - key: A
         text: "It tiles $Q$, $K$, and $V$ into fast on-chip SRAM so the full $N \\times N$ attention matrix is never materialized in slow HBM."
-        rationaleZh: "正确：IO 感知分块（SRAM tiling）是 FlashAttention 的核心机制，彻底消除了将 N×N 矩阵 S、P 反复读写 HBM 的带宽开销。"
+        rationaleZh: "正确：IO 感知分块（SRAM tiling）是 FlashAttention 的核心机制，彻底消除了将 N×N 矩阵反复读写 HBM 的带宽开销。"
       - key: B
         text: "It maintains running row maxima and normalization denominators via **online softmax**, producing **mathematically exact** standard attention outputs."
-        rationaleZh: "正确：在线 softmax 通过动态更新最大值 m 与归一化因子 l 对局部输出重缩放，保证最终结果与标准注意力数学严格等价（非近似）。"
+        rationaleZh: "正确：在线 softmax 通过动态更新最大值 m 与归一化因子 l 对局部输出重缩放，保证最终结果与标准注意力数学严格等价。"
       - key: C
         text: "It reduces extra HBM activation memory from $O(N^2)$ to $O(N)$ by storing only per-row softmax statistics and recomputing attention blocks in SRAM during backpropagation."
         rationaleZh: "正确：仅保存每行归一化统计量，反向传播按块在高速 SRAM 中重算注意力权重，以极小额外计算换取显存由二次降至线性。"
       - key: D
         text: "It reduces the theoretical floating-point operation count (FLOPs) of self-attention from $O(N^2 d)$ to linear $O(N d)$ by pruning low-weight token pairs."
-        rationaleZh: "错误（核心易错辨析）：FlashAttention 不裁剪任何 token 对，理论浮点运算量仍为 O(N^2 d)；它大幅加速的原因是减少 HBM I/O 读写次数而非降低理论 FLOPs。"
+        rationaleZh: "错误（核心易错辨析）：FlashAttention 不裁剪任何 token 对，理论浮点运算量仍为 O(N^2 d)；它加速的根因是削减 HBM I/O 而非降低理论 FLOPs。"
     answer: ["A", "B", "C"]
     explanationZh: |
-      **FlashAttention** 的三条核心不变量：
-      1. **IO 感知分块（SRAM Tiling）**——避免在 HBM 中落地 $N \times N$ 中间矩阵（A 真）；
-      2. **在线 Softmax（Online Softmax）**——输出**数学精确**，零精度妥协（B 真）；
-      3. **前向省显存 + 反向重算**——HBM 额外显存由 $O(N^2)$ 降至 $O(N)$（C 真）。
-      - **陷阱解剖（D 假）**：不要把 FlashAttention 与稀疏/线性近似注意力混为一谈，它的理论算力仍是 $O(N^2 d)$ FLOPs，但因突破了 HBM 内存墙而实现数倍实测墙钟加速。
+      FlashAttention 三条不变量：**SRAM 分块不落盘 $N \times N$（A）**、**在线 Softmax 数学精确（B）**、**前向省显存至 $O(N)$ + 反向片上重算（C）**。D 混淆了稀疏近似注意力。
 
   - id: q5
     type: true_false
     marks: 2
-    estimatedSec: 60
+    estimatedSec: 50
     cognitiveLevel: understanding
+    difficultyScore: 2
+    assessmentType: concept_definition
     conceptIds: ["inf-kv-cache", "inf-prefill-decode"]
     sourceRef: "kwon2023:sec2"
     stem: |
@@ -168,21 +165,21 @@ questions:
     options:
       - key: T
         text: "True"
-        rationaleZh: "错误：无共享前缀的单次 Prefill 本来就必须把全部 S 个提示词 token 的 Q、K、V 与因果自注意力完整算一遍，KV-Cache 无法减少 Prefill 阶段的 FLOPs。"
+        rationaleZh: "错误：无共享前缀的单次 Prefill 仍必须把全部 S 个提示词 token 的 Q、K、V 与因果自注意力完整算一遍，KV-Cache 无法减少 Prefill 阶段的 FLOPs。"
       - key: F
         text: "False"
         rationaleZh: "正确：启用 KV-Cache 在首次 Prefill 阶段不会减少计算量（反而增加把 K、V 写入 HBM 的存储开销）；它真正大幅削减的是后续 Decode 阶段对历史 token 的重复计算。"
     answer: ["F"]
     explanationZh: |
-      **高频误区拆解：** KV-Cache 的本质是 **「以空间换后续时间」**：
-      - 在无前缀复用的 **Prefill 阶段**：全部 $S$ 个提示词 token 都是首次出现，投影与注意力 FLOPs 一分不少，且需额外将 $K_{1:S}, V_{1:S}$ 写入 HBM；
-      - 在 **Decode 阶段**：生成第 $t$ 个 token 时直接复用缓存的历史 $K, V$，才真正消除了对前 $t-1$ 个 token 的重复线性投影与二次重算。
+      KV-Cache 的本质是「以空间换后续时间」：无前缀复用的首次 Prefill FLOPs 一分不少，收益集中在后续 Decode 步。
 
   - id: q6
     type: fill_blank
     marks: 3
-    estimatedSec: 120
+    estimatedSec: 110
     cognitiveLevel: application
+    difficultyScore: 4
+    assessmentType: visual_data_transfer
     conceptIds: ["inf-prefill-decode", "inf-kv-cache"]
     sourceRef: "kwon2023:sec2"
     media:
@@ -233,18 +230,108 @@ questions:
           - "Time-to-First-Token"
           - "time to first token"
     explanationZh: |
-      结合上方架构图逐空核对双阶段推理的核心系统指标：
-      - **空 (1) `Compute-bound`（算力受限）**：Prefill 一次性对 $[B, S, d_{\text{model}}]$ 执行高算术强度矩阵-矩阵乘（GEMM），瓶颈在 GPU Tensor Core 算力；
-      - **空 (2) `Memory-bandwidth-bound`（显存带宽受限）**：Decode 每步仅处理 $[B, 1, d_{\text{model}}]$（GEMV）却需读取全量权重与历史 KV-Cache，瓶颈在 HBM 显存带宽；
-      - **空 (3) `TTFT`（Time to First Token，首字延迟）**：Prefill 完成并输出首个生成 token $y_1$ 的端到端耗时即为 TTFT，而右侧 Decode 每步耗时则主导单字延迟 TPOT。
+      口诀对照：Prefill 算 GEMM 看算力（**`Compute-bound`**）定首字（**`TTFT`**）；Decode 算 GEMV 看带宽（**`Memory-bandwidth-bound`**）定每字（`TPOT`）。
     hints:
-      - "口诀对照：Prefill 算 GEMM 看算力（Compute-bound）定首字（TTFT）；Decode 算 GEMV 看带宽（Memory-bandwidth-bound）定每字（TPOT）。"
+      - "Prefill 对应 Compute-bound + TTFT；Decode 对应 Memory-bandwidth-bound + TPOT。"
 
   - id: q7
+    type: single_choice
+    marks: 3
+    estimatedSec: 85
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: calculation_trace
+    conceptIds: ["srv-speculative-decoding", "inf-prefill-decode"]
+    sourceRef: "leviathan2023:sec2"
+    media:
+      - id: fig-spec-decode
+        type: image
+        src: "assets/speculative-decoding-pipeline.svg"
+        alt: "Speculative Decoding Draft-Verify Pipeline Diagram"
+        caption: "图 4 · 投机解码草稿提出与目标并行验证流水线（支持点击「对照放大」）"
+        layout: above
+    stem: |
+      Inspect the Speculative Decoding pipeline above. A 70B target model takes $T_p = 30\text{ ms}$ per decode pass, and a 1B draft model takes $T_q = 2.5\text{ ms}$ per draft token with $\gamma = 4$ and average acceptance rate $\alpha = 0.80$ (yielding $\mathbb{E}[\#\text{tokens}] = \frac{1 - 0.8^5}{1 - 0.8} = 3.36$). In the **memory-bandwidth-bound** regime, approximately what net speedup over standard decoding is achieved, and what happens to the output distribution?
+    options:
+      - key: A
+        text: "Approximately $2.52\\times$ faster, while preserving the exact mathematical output distribution $p(x)$ of the 70B target model."
+        rationaleZh: "正确：每轮总耗时 4×2.5 + 30 = 40 ms，平均产出 3.36 个 token，等效 TPOT = 11.9 ms，净加速 30 / 11.9 ≈ 2.52×，且修正拒绝采样+残差重采样严格保持目标分布无损。"
+      - key: B
+        text: "Approximately $2.52\\times$ faster, at the cost of blending 20% of the 1B draft model's lower-quality distribution into the output."
+        rationaleZh: "干扰项（核心误区）：投机解码通过修正拒绝采样与 norm(max(0, p - q)) 残差重采样，保证最终输出分布与 70B 目标模型严格数学一致，绝不混入草稿模型偏差。"
+      - key: C
+        text: "Approximately $4.00\\times$ faster, because all $\\gamma = 4$ draft tokens are always committed before the next target pass."
+        rationaleZh: "干扰项（忽略草稿时间与拒绝率）：草稿模型本身需耗时 4×2.5 = 10 ms，且 α = 0.80 时存在拒绝回滚，期望产出为 3.36 而非 4.00。"
+      - key: D
+        text: "Less than $1.0\\times$ (net slowdown), because verifying 5 candidate tokens requires 5 separate full HBM reads of the 70B weights."
+        rationaleZh: "干扰项（混淆并行验证机制）：目标模型在单次并行前向传播中评估全部 γ+1 = 5 个位置，只需从 HBM 读取一次 70B 权重。"
+    answer: ["A"]
+    explanationZh: |
+      单周期耗时 $= 4 \times 2.5 + 30 = 40\text{ ms}$，产出 $3.36$ tokens，等效 TPOT $\approx 11.9\text{ ms}$，相比 $30\text{ ms}$ 净加速 **$2.52\times$**；由 $\min(p,q) + \max(0, p-q) = p$ 保证严格无损。
+
+  - id: q8
+    type: single_choice
+    marks: 3
+    estimatedSec: 75
+    cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: exception_violation
+    conceptIds: ["srv-prefix-caching", "srv-continuous-batching"]
+    sourceRef: "kwon2023:sec4 · yu2022:sec3"
+    stem: |
+      An engineering team enables **Automatic Prefix Caching (RadixAttention)** for a customer-support Agent with a 4,000-token static policy prompt, yet production telemetry still shows a **0% KV prefix-cache hit rate**. Which change is **MOST LIKELY** violating the prefix-caching invariant?
+    options:
+      - key: A
+        text: "Prepending `Request-ID: <uuid> | Timestamp: <iso>` at Byte 0 before the 4,000-token policy prompt."
+        rationaleZh: "正确：前缀树与内容寻址块哈希从 Byte 0 开始链式计算，把动态 UUID/时间戳放在开头会令第 0 块哈希每次全变，直接击穿整段 4,000 token 前缀缓存。"
+      - key: B
+        text: "Appending each user's unique question at the very end of the 4,000-token static policy prompt."
+        rationaleZh: "干扰项：把动态用户提问放在静态前缀之后是标准正确做法，前 4,000 token 的只读 KV 块依然可以 100% 命中复用。"
+      - key: C
+        text: "Enabling PagedAttention with fixed 16-token physical KV blocks."
+        rationaleZh: "干扰项：固定大小分页块正是 RadixAttention 与自动前缀缓存的底层基石，不会破坏前缀命中。"
+      - key: D
+        text: "Combining prefix caching with Chunked Prefill on cache-miss tails."
+        rationaleZh: "干扰项：仅对未命中的后缀部分做分块预填充完全兼容前缀缓存。"
+    answer: ["A"]
+    explanationZh: |
+      因果注意力下的 KV 块哈希是**前缀敏感的**：只要 Byte 0 发生哪怕 1 个 token 的变化，后续全部块的上下文依赖随之改变，前缀命中率归零。
+
+  - id: q9
+    type: single_choice
+    marks: 3
+    estimatedSec: 85
+    cognitiveLevel: analysis
+    difficultyScore: 9
+    assessmentType: logical_inference
+    conceptIds: ["srv-kv-quantization", "srv-disaggregated-serving", "inf-mha-mqa-gqa"]
+    sourceRef: "zhong2024:sec3 · ainslie2023:sec2"
+    stem: |
+      A cluster runs a 70B GQA model ($n_q = 64, n_{\mathrm{kv}} = 8$) with FP16 KV-Cache and serves mixed workloads of 32K-token RAG documents alongside latency-sensitive interactive chats. Operators simultaneously observe **(i)** frequent decode TPOT spikes whenever a 32K prompt arrives, and **(ii)** KV-Cache OOM caps batch size at $B = 12$. Which **combined** architectural intervention directly resolves both symptoms?
+    options:
+      - key: A
+        text: "Quantize KV-Cache from FP16 to FP8 (per-channel K / per-token V) to double $B_{\\max}$, and enable Chunked Prefill or Prefill-Decode Disaggregation to isolate decode TPOT from long-prompt stalls."
+        rationaleZh: "正确：FP8 KV 量化将单 token KV 字节数 b 由 2 降至 1，直接将 B_max 翻倍化解 OOM；分块预填充或 PD 分离则消除 32K 长提示词对活跃 Decode 批的算力抢占，双管齐下。"
+      - key: B
+        text: "Increase draft length $\\gamma$ in Speculative Decoding from $4$ to $12$ on the existing colocated replicas."
+        rationaleZh: "干扰项：既无法缓解 KV-Cache 显存 OOM，在混布长提示词高算力负载下加长投机步反而加剧算力争抢。"
+      - key: C
+        text: "Revert GQA back to full MHA ($n_{\\mathrm{kv}} = 64$) so each query head accesses an independent KV stream."
+        rationaleZh: "干扰项（方向完全相反）：退回 MHA 会令 KV-Cache 显存膨胀 8 倍，使 OOM 瞬间恶化。"
+      - key: D
+        text: "Switch from Continuous Batching back to Static Request-Level Batching."
+        rationaleZh: "干扰项：静态批处理只会引入严重尾部等待气泡，既不省显存也不降尾延迟。"
+    answer: ["A"]
+    explanationZh: |
+      **双症分治**：显存容量受限（ii）靠 **FP8 KV 量化**直接翻倍 $B_{\max}$；长提示词阻塞解码尾延迟（i）靠 **Chunked Prefill** 或 **PD 分离** 隔离两阶段干扰。
+
+  - id: q10
     type: code_trace
     marks: 4
-    estimatedSec: 180
+    estimatedSec: 170
     cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: trace_execution
     conceptIds: ["attn-causal-mask", "attn-scaled-dot"]
     sourceRef: "vaswani2017:sec3.2.3"
     media:
@@ -277,77 +364,77 @@ questions:
       3. Provide the **exact one-line fix** at Line A and state the resulting corrected row 0 weights.
     referenceAnswerEn: |
       1. **Bug at Line A:** Future positions (`future_mask` where $j > i$) are filled with `0.0` instead of `float("-inf")` prior to softmax.
-      2. **Quantified future leakage:** After Line A, row 0 becomes `[2.0, 0.0]`. Because $\exp(0) = 1 \neq 0$, Line B computes:
-         $$w_{0,1} = \frac{e^{0}}{e^{2} + e^{0}} = \frac{1}{e^{2} + 1} \approx \frac{1}{7.389 + 1} \approx 0.119.$$
-         Thus token 1 attends with **11.9% weight** to future token 2, leaking future information during training and violating the autoregressive factorization $P(x_t \mid x_{<t})$.
-      3. **Exact fix:** Replace Line A with `scores = scores.masked_fill(future_mask, float("-inf"))`. Since $\exp(-\infty) = 0$, the corrected row 0 weights become exactly `[1.0, 0.0]` (zero leakage and exact normalization over valid past tokens).
+      2. **Quantified future leakage:** After Line A, row 0 becomes `[2.0, 0.0]`. Because $\exp(0) = 1 \neq 0$, Line B computes $w_{0,1} = \frac{e^{0}}{e^{2} + e^{0}} = \frac{1}{e^{2} + 1} \approx 0.119$, leaking **11.9%** future weight from token 2 into token 1.
+      3. **Exact fix:** `scores = scores.masked_fill(future_mask, float("-inf"))`, yielding corrected row 0 weights `[1.0, 0.0]`.
     referenceAnswerZh: |
-      1. **Line A 缺陷：** 在 softmax 之前将未来位置（$j > i$ 的 `future_mask`）填成了 `0.0`，而不是 `float("-inf")`。
-      2. **未来权重泄露量化：** 经 Line A 后第 0 行变为 `[2.0, 0.0]`。由于 $\exp(0) = 1 \neq 0$，经 Line B 的 softmax 后，token 1 分配给未来 token 2 的权重为：
-         $$w_{0,1} = \frac{e^0}{e^2 + e^0} = \frac{1}{e^2 + 1} \approx 0.119.$$
-         这意味着 token 1 吸收了约 **11.9%** 的未来 token 2 信息，破坏了自回归条件概率分解 $P(x_t \mid x_{<t})$。
-      3. **精确修复：** 将 Line A 改为 `scores = scores.masked_fill(future_mask, float("-inf"))`。因为 $\exp(-\infty) = 0$，修复后第 0 行权重精确变为 `[1.0, 0.0]`，既彻底阻断未来泄露又保持合法历史权重和为 $1$。
+      1. **Line A 缺陷：** 在 softmax 之前将未来位置（$j > i$）填成了 `0.0` 而非 `float("-inf")`。
+      2. **未来权重泄露量化：** 第 0 行变为 `[2.0, 0.0]`，因 $\exp(0) = 1 \neq 0$，得 $w_{0,1} = \frac{1}{e^2 + 1} \approx 0.119$，token 1 吸收了约 **11.9%** 未来信息。
+      3. **精确修复：** 改为 `scores = scores.masked_fill(future_mask, float("-inf"))`，修复后第 0 行权重精确为 `[1.0, 0.0]`。
     rubric:
       - id: r1
         marks: 1
-        criterionEn: "Correctly identifies that Line A fills masked future logits with 0.0 instead of -inf before softmax."
+        criterionEn: "Identifies that Line A fills masked future logits with 0.0 instead of -inf before softmax."
         criterionZh: "准确指出 Line A 将未来掩码位填成了 0.0 而非 -inf"
       - id: r2
         marks: 2
-        criterionEn: "Explains exp(0) = 1 != 0, computes leaked weight 1 / (e^2 + 1) (~0.119), and notes violation of autoregressive causality."
-        criterionZh: "阐明 exp(0) = 1 != 0，正确推导出泄露权重 1/(e^2+1) ≈ 0.119，并指出其破坏自回归因果性"
+        criterionEn: "Explains exp(0) = 1 != 0, computes leaked weight 1 / (e^2 + 1) (~0.119), and notes causality violation."
+        criterionZh: "阐明 exp(0) = 1 != 0，正确推导出泄露权重 1/(e^2+1) ≈ 0.119 并说明破坏自回归因果性"
       - id: r3
         marks: 1
         criterionEn: "Gives exact fix masked_fill(future_mask, float('-inf')) and states corrected row 0 weights [1.0, 0.0]."
         criterionZh: "给出正确修复代码 float('-inf') 并指出修复后第 0 行权重为 [1.0, 0.0]"
     explanationZh: |
-      切记：**logits 空间的“屏蔽”值是 $-\infty$，绝不是 $0$**。只有在概率空间（经过 softmax 之后）`0` 才代表零关注；而在 logits 空间里 `0` 经指数映射后变为 $e^0 = 1$，会实打实分走可观的注意力权重。
+      切记：**logits 空间的“屏蔽”值是 $-\infty$，绝不是 $0$**。
 
-  - id: q8
+  - id: q11
     type: short_answer
     marks: 5
-    estimatedSec: 210
+    estimatedSec: 200
     cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: comparative_tradeoff
     conceptIds: ["inf-mha-mqa-gqa", "inf-paged-attention", "inf-kv-cache"]
     sourceRef: "ainslie2023:sec2 · kwon2023:sec4"
     stem: |
-      In long-context production LLM serving, GPU HBM capacity and bandwidth typically bottleneck concurrency long before FLOPs run out. Compare how **MHA**, **GQA**, and **PagedAttention** each address (or contribute to) the KV-Cache memory bottleneck, and explain why modern serving stacks (such as vLLM running Llama-3) deploy **GQA and PagedAttention together** rather than treating them as mutually exclusive alternatives.
+      Compare how **MHA**, **GQA**, and **PagedAttention** each address (or contribute to) the KV-Cache memory bottleneck in long-context LLM serving, and explain why production engines deploy **GQA and PagedAttention together** as orthogonal layers.
     referenceAnswerEn: |
-      - **MHA vs. GQA (Model Architecture Layer):** Standard **MHA** maintains a dedicated Key/Value head for every query head ($n_{\mathrm{kv}} = n_q$), maximizing KV-Cache bytes per token and decode HBM traffic. **GQA** shares each KV head pair across $G = n_q / n_{\mathrm{kv}}$ query heads while keeping all $n_q$ query heads intact, reducing both theoretical KV-Cache footprint and per-step KV HBM bandwidth by a factor of $G$ while retaining near-MHA model quality.
-      - **PagedAttention (Runtime Memory Management Layer):** Even with a compact KV representation, conventional static allocators reserve contiguous buffers up to $S_{\max}$ per request, losing 60%–80% of HBM to internal fragmentation and unused reservation. **PagedAttention** partitions sequence KV-Caches into fixed-size logical blocks mapped via a **Block Table** onto non-contiguous physical blocks allocated on demand, bounding waste to under one block per sequence and enabling **Copy-on-Write** prefix sharing across concurrent requests.
-      - **Why deployed together (Orthogonal Synergy):** GQA shrinks *how many bytes each token requires* at the architectural level, whereas PagedAttention eliminates *wasted empty slots* at the systems memory-allocator level. Combining both multiplies the maximum effective batch size $B$ fitting inside fixed GPU HBM, maximizing decode throughput.
+      - **MHA vs. GQA (Model Architecture):** MHA uses $n_{\mathrm{kv}} = n_q$, maximizing KV memory/bandwidth. GQA shares each KV pair across $G = n_q / n_{\mathrm{kv}}$ query heads while keeping all $n_q$ query heads intact, cutting theoretical KV footprint and decode HBM traffic by $G\times$ with near-MHA quality.
+      - **PagedAttention (Runtime Allocator):** Partitions KV-Cache into fixed-size logical blocks mapped via a **Block Table** onto non-contiguous physical blocks allocated on demand, eliminating 60%–80% static fragmentation waste and enabling Copy-on-Write prefix sharing.
+      - **Orthogonal Synergy:** GQA reduces per-token theoretical bytes while PagedAttention eliminates wasted empty slots; stacking both multiplies maximum effective batch size $B$.
     referenceAnswerZh: |
-      - **MHA 与 GQA（模型架构层）：** 标准 **MHA** 为每个查询头配置独立 K/V 头（$n_{\mathrm{kv}} = n_q$），单 token 的 KV-Cache 体积与解码期 HBM 读取量最大；**GQA** 保留全部 $n_q$ 个查询头，仅让每 $G = n_q / n_{\mathrm{kv}}$ 个查询头共享 1 组 K/V 头，在精度逼近 MHA 的前提下将理论 KV 显存与带宽直接压缩 $G$ 倍。
-      - **PagedAttention（运行时显存管理层）：** 即便单 token 的 KV 体积已缩小，传统静态连续分配器仍需按最大上下文 $S_{\max}$ 预留连续缓冲，造成 60%–80% 的内部碎片与预留浪费。**PagedAttention** 借鉴虚拟内存分页，经由 **块表（Block Table）** 将逻辑块按需映射至非连续物理块，把每请求浪费压至不足 1 块，并支持 **写时复制（Copy-on-Write）** 共享系统提示词前缀。
-      - **为何联合部署（正交协同）：** GQA 缩减的是「每个有效 token 的理论字节数」，PagedAttention 消除的是「未用预留槽位的系统碎片」；二者作用于完全正交的层次，联合使用可在固定 HBM 显存内成倍叠加最大有效并发批大小 $B$。
+      - **MHA vs. GQA（模型架构层）：** MHA 每查询头独享 K/V 头显存开销最大；GQA 保留全部 $n_q$ 查询头、每 $G = n_q / n_{\mathrm{kv}}$ 组共享 1 组 K/V，将理论显存与带宽压缩 $G$ 倍且逼近 MHA 精度。
+      - **PagedAttention（运行时显存管理层）：** 通过**块表（Block Table）**将固定大小逻辑块按需映射至非连续物理块，消除 60%–80% 静态预留碎片并支持写时复制前缀共享。
+      - **正交协同：** GQA 缩减单 token 理论体积，PagedAttention 消灭空闲槽位碎片，二者叠加成倍放大最大并发批大小 $B$。
     rubric:
       - id: r1
         marks: 2
-        criterionEn: "Contrasts MHA (n_kv = n_q baseline) against GQA (G = n_q / n_kv sharing reducing KV memory and HBM traffic by G times with near-MHA quality)."
-        criterionZh: "清晰对比 MHA 基线与 GQA 分组共享机制（按 G = n_q / n_kv 缩减显存与带宽且保持近 MHA 精度）"
+        criterionEn: "Contrasts MHA baseline against GQA (G = n_q / n_kv reduction in KV bytes & HBM traffic with near-MHA quality)."
+        criterionZh: "清晰对比 MHA 基线与 GQA 分组共享机制（压缩 G 倍显存与带宽且逼近 MHA 精度）"
       - id: r2
         marks: 2
-        criterionEn: "Explains PagedAttention's non-contiguous fixed-size physical blocks, Block Table mapping, fragmentation elimination, and Copy-on-Write prefix sharing."
-        criterionZh: "阐明 PagedAttention 的固定大小非连续物理块、块表映射、消除碎片以及写时复制前缀共享机制"
+        criterionEn: "Explains PagedAttention's non-contiguous physical blocks, Block Table mapping, fragmentation elimination, and CoW prefix sharing."
+        criterionZh: "阐明 PagedAttention 的非连续物理块、块表映射、消除碎片与写时复制前缀共享"
       - id: r3
         marks: 1
-        criterionEn: "Articulates orthogonal complementarity (architecture-level per-token reduction vs. runtime-level fragmentation elimination) multiplying effective batch size."
-        criterionZh: "点出二者正交互补（架构层缩小单 token 体积 + 运行时消除空闲碎片）共同放大有效批大小 B"
+        criterionEn: "Articulates orthogonal complementarity multiplying effective batch size B."
+        criterionZh: "点出架构层与运行时层正交互补共同放大有效批大小 B"
     explanationZh: |
-      高分答题框架：**「架构层（MHA vs. GQA 缩减单 token 字节） + 系统层（PagedAttention 消灭碎片与共享前缀） + 联合乘数效应（正交叠加最大批大小 $B$）」**。
+      高分框架：**架构层（GQA 缩单 token 字节）+ 系统层（PagedAttention 消灭碎片与共享前缀）+ 乘数协同**。
 
-  - id: q9
+  - id: q12
     type: composite
     marks: 6
-    estimatedSec: 270
+    estimatedSec: 250
     cognitiveLevel: analysis
+    difficultyScore: 10
+    assessmentType: scenario_calculation
     conceptIds: ["inf-kv-cache", "inf-mha-mqa-gqa", "inf-prefill-decode"]
     sourceRef: "ainslie2023:sec2 · kwon2023:sec2"
     stem: |
-      An inference server deploys a FP16 ($2\text{ Bytes/element}$) **GQA** decoder-only LLM on a single **24 GiB** GPU with the following architecture parameters:
+      An inference server deploys a FP16 ($2\text{ Bytes/element}$) **GQA** decoder-only LLM on a single **24 GiB** GPU with:
       - Layers $L = 32$, Query heads $n_q = 32$, KV heads $n_{\mathrm{kv}} = 8$ ($G = 4$), head width $d_h = 128$.
-      - Model weights occupy **14.0 GiB** and runtime overhead occupies **2.0 GiB**, leaving an exact **8.0 GiB** HBM budget for the KV-Cache.
-      - Every active request has total sequence length (prompt + generation) $S = 2048$ tokens, and PagedAttention eliminates fragmentation waste.
+      - Model weights occupy **14.0 GiB** and runtime overhead occupies **2.0 GiB**, leaving an exact **8.0 GiB** HBM budget for KV-Cache.
+      - Every active request has total sequence length $S = 2048$ tokens, with zero fragmentation under PagedAttention.
 
       Answer both sub-parts **(a)** and **(b)** below.
     parts:
@@ -356,59 +443,44 @@ questions:
         marks: 2
         kind: fill_blank
         prompt: |
-          Using $\text{KV Bytes} = 2 \cdot L \cdot n_{\mathrm{kv}} \cdot d_h \cdot S \cdot B \cdot b$ (with $1\text{ GiB} = 2^{30}\text{ Bytes}$), compute:
-          1. The total KV-Cache memory footprint (in **GiB**) for a batch of **$B = 4$** concurrent requests;
-          2. The **maximum concurrent batch size $B_{\max}$** supported within the **8.0 GiB** KV-Cache budget.
+          Using $\text{KV Bytes} = 2 \cdot L \cdot n_{\mathrm{kv}} \cdot d_h \cdot S \cdot B \cdot b$ ($1\text{ GiB} = 2^{30}\text{ Bytes}$), compute:
+          1. Total KV-Cache memory footprint (in **GiB**) for a batch of **$B = 4$** concurrent requests;
+          2. Maximum concurrent batch size **$B_{\max}$** within the **8.0 GiB** KV-Cache budget.
         blanks:
           - id: b-gib
             label: "B = 4 并发请求时的总 KV-Cache 显存占用（单位 GiB）"
             marks: 1
             placeholder: "例如：1.0 GiB"
             hint: "先算单请求 GiB，再乘以 B = 4"
-            acceptedAnswers:
-              - "1"
-              - "1.0"
-              - "1 GiB"
-              - "1.0 GiB"
-              - "1GiB"
-              - "1.0GiB"
+            acceptedAnswers: ["1", "1.0", "1 GiB", "1.0 GiB", "1GiB", "1.0GiB"]
           - id: b-max
             label: "8.0 GiB KV-Cache 预算下的最大并发批大小 B_max"
             marks: 1
             placeholder: "例如：32"
             hint: "用 8.0 GiB 除以单请求显存占用"
-            acceptedAnswers:
-              - "32"
-              - "32 requests"
+            acceptedAnswers: ["32", "32 requests"]
       - id: b
         label: "(b)"
         marks: 4
         kind: short_answer
+        difficultyScore: 9
+        assessmentType: solution_design
         prompt: |
-          An equivalent **MHA** baseline ($n_{\mathrm{kv}} = 32$) consumes $1.0\text{ GiB}$ per request and caps concurrency at $B_{\max} = 8$ on the same GPU. From the perspective of **arithmetic intensity** and **memory-bandwidth-bound decoding**, explain **(1)** the two compounding ways GQA boosts decode throughput (tokens/s) over MHA, and **(2)** how the hardware bottleneck shifts if batch size continues growing beyond the GPU's roofline ridge point.
+          An equivalent **MHA** baseline ($n_{\mathrm{kv}} = 32$) caps concurrency at $B_{\max} = 8$ on the same GPU. From the perspective of **arithmetic intensity** and **memory-bandwidth-bound decoding**, explain **(1)** the two compounding ways GQA boosts decode throughput over MHA, and **(2)** how the hardware bottleneck shifts once $B$ crosses the roofline ridge point.
         referenceAnswerEn: |
-          1. **Two compounding throughput gains:**
-             - **Direct HBM KV traffic reduction:** Each GQA request stores and streams $4\times$ fewer KV bytes per decode step than MHA ($0.25\text{ GiB}$ vs. $1.0\text{ GiB}$), directly relieving HBM bandwidth pressure per token.
-             - **Weight-read amortization via $4\times$ larger batching:** Because GQA raises $B_{\max}$ from $8$ to $32$ within the same $8.0\text{ GiB}$ cache budget, every step's mandatory **14.0 GiB** model-weight read from HBM is amortized across $4\times$ more concurrent tokens, sharply raising arithmetic intensity and aggregate tokens/s throughput.
-          2. **Roofline transition beyond the ridge point:** As batch size $B$ grows further, arithmetic intensity (FLOPs per HBM byte transferred) increases until it crosses the hardware **roofline ridge point**. Beyond that point, linear projection GEMMs transition from **memory-bandwidth-bound** to **compute-bound**: additional batching no longer yields linear throughput speedups and instead increases per-step latency (**TPOT**) proportionally to $B$.
+          1. **Two compounding gains:** (i) $4\times$ less per-request KV HBM traffic ($0.25$ vs. $1.0\text{ GiB}$); (ii) $4\times$ larger $B_{\max}$ ($8 \to 32$) amortizing the mandatory $14.0\text{ GiB}$ model-weight read across $4\times$ more concurrent tokens, raising arithmetic intensity.
+          2. **Roofline transition:** Beyond the GPU roofline ridge point, Decode shifts from **memory-bandwidth-bound** to **compute-bound**; further batching stops scaling throughput linearly and increases per-step latency (**TPOT**) proportionally to $B$.
         referenceAnswerZh: |
-          1. **两条协同吞吐增益路径：**
-             - **直接削减 KV 带宽负载：** GQA 使单请求每步从 HBM 读取的 KV-Cache 字节数降至 MHA 的 $1/4$（$0.25\text{ GiB}$ vs. $1.0\text{ GiB}$），直接减轻单 token 访存开销；
-             - **4 倍批大小摊销模型权重读取：** 在同样 $8.0\text{ GiB}$ 显存预算下，GQA 将最大并发批大小从 $8$ 放宽至 $32$，使每步必须搬运的 **14.0 GiB** 模型权重均摊到 $4\times$ 多的并发 token 上，显著抬升算术强度与总 tokens/s 吞吐。
-          2. **越过屋顶线拐点后的瓶颈转变：** 随着批大小 $B$ 继续增大，解码算术强度不断升高，一旦越过 GPU 的 **屋顶线拐点（roofline ridge point）**，矩阵运算将从 **显存带宽受限（memory-bandwidth-bound）** 过渡为 **算力受限（compute-bound）**——此时继续增大 $B$ 无法再获得线性吞吐提升，反而会使单步延迟（**TPOT**）随 $B$ 线性恶化。
+          1. **两条协同吞吐增益：** ① 单请求 KV 访存降至 MHA 的 $1/4$（$0.25$ vs. $1.0\text{ GiB}$）；② 最大并发扩至 $4\times$（$8 \to 32$），把每步必读的 $14.0\text{ GiB}$ 权重摊薄到 $4\times$ 并发 token 上。
+          2. **越过屋顶线拐点：** 跨过算力拐点后由**显存带宽受限**转为**算力受限**，继续增大 $B$ 不再线性提速，反而令单字延迟（**TPOT**）随 $B$ 线性恶化。
         rubric:
           - id: b-r1
             marks: 2
-            criterionEn: "Explains both gains: 4x smaller per-request KV HBM traffic AND 4x larger B_max (8 -> 32) amortizing the 14.0 GiB model-weight read to raise arithmetic intensity."
-            criterionZh: "完整说明两条协同收益：单请求 KV 读取降为 1/4 + 最大批大小扩至 4 倍（8→32）大幅摊销 14.0 GiB 权重读取并提高算术强度"
+            criterionEn: "Explains both gains: 4x smaller KV traffic AND 4x larger B_max (8 -> 32) amortizing the 14.0 GiB model-weight read."
+            criterionZh: "说明双收益：单请求 KV 读取降为 1/4 + 最大批大小扩至 4 倍摊销 14.0 GiB 权重读取"
           - id: b-r2
             marks: 2
-            criterionEn: "Identifies the roofline ridge-point transition from memory-bandwidth-bound to compute-bound, where further batching stops scaling throughput linearly and degrades TPOT."
-            criterionZh: "准确指出越过屋顶线拐点后由显存带宽受限转为算力受限，继续增大 B 不再线性提速且拉长单步延迟（TPOT）"
+            criterionEn: "Identifies roofline transition from memory-bandwidth-bound to compute-bound where further batching degrades TPOT."
+            criterionZh: "指出跨过屋顶线拐点后转为算力受限且继续扩容会拉长 TPOT"
     explanationZh: |
-      **分步精确验算（小问 a）：**
-      - 单 token 全模型字节数：$2 \times 32 \times 8 \times 128 \times 2 = 2^{17}\text{ Bytes} = 128\text{ KiB}$；
-      - 单请求（$S = 2048 = 2^{11}$）显存占用：$2^{17} \times 2^{11} = 2^{28}\text{ Bytes} = 256\text{ MiB} = \mathbf{0.25\text{ GiB}}$；
-      - $B = 4$ 并发请求总 KV-Cache：$4 \times 0.25\text{ GiB} = \mathbf{1.0\text{ GiB}}$；
-      - $8.0\text{ GiB}$ 预算下最大并发批大小：$B_{\max} = 8.0 / 0.25 = \mathbf{32}$。
-      - **系统洞察（小问 b）：** GQA 不仅把单条请求的 KV 带宽砍成 $1/4$，更通过扩容 $B_{\max}$（$8 \to 32$）盘活了原本受权重搬运拖累的闲置算力，直到跨过屋顶线拐点进入算力受限区。
+      单请求显存 $= 2 \times 32 \times 8 \times 128 \times 2048 \times 2 = 2^{28}\text{ B} = 0.25\text{ GiB}$，故 $B = 4$ 占 **$1.0\text{ GiB}$**，$B_{\max} = 8.0 / 0.25 = \mathbf{32}$。

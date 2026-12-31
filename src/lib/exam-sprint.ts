@@ -40,8 +40,130 @@ function parseValidIsoDateParts(dateIso: string): [number, number, number] | nul
   return [year, month, day];
 }
 
+function parseValidExamDateTimeParts(
+  raw: string,
+): { year: number; month: number; day: number; hour: number; minute: number; isLegacyDateOnly: boolean } | null {
+  const trimmed = raw.trim();
+  const dateOnly = parseValidIsoDateParts(trimmed);
+  if (dateOnly) {
+    return {
+      year: dateOnly[0],
+      month: dateOnly[1],
+      day: dateOnly[2],
+      hour: 9,
+      minute: 0,
+      isLegacyDateOnly: true,
+    };
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(trimmed);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  const probe = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (
+    probe.getFullYear() !== year ||
+    probe.getMonth() !== month - 1 ||
+    probe.getDate() !== day ||
+    probe.getHours() !== hour ||
+    probe.getMinutes() !== minute
+  ) {
+    return null;
+  }
+  return { year, month, day, hour, minute, isLegacyDateOnly: false };
+}
+
+export function isValidExamDateTime(raw: string): boolean {
+  return parseValidExamDateTimeParts(raw) !== null;
+}
+
+export function isLegacyDateOnlyExam(raw: string): boolean {
+  const parts = parseValidExamDateTimeParts(raw);
+  return Boolean(parts && parts.isLegacyDateOnly);
+}
+
+/**
+ * Parses `YYYY-MM-DDTHH:mm` (or legacy `YYYY-MM-DD` defaulting to local 09:00) into epoch ms,
+ * explicitly validating Y/M/D/H/m components to reject invalid calendar dates and DST anomalies.
+ */
+export function parseExamDateTimeMs(raw: string): number | null {
+  const parts = parseValidExamDateTimeParts(raw);
+  if (!parts) return null;
+  const d = new Date(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0, 0);
+  const ms = d.getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Exact remaining hours until exam timestamp (negative when exam has passed, null when unset/invalid).
+ */
+export function getRemainingHoursUntilExam(raw: string, nowMs = Date.now()): number | null {
+  const targetMs = parseExamDateTimeMs(raw);
+  if (targetMs === null || !Number.isFinite(nowMs)) return null;
+  return (targetMs - nowMs) / 3_600_000;
+}
+
+export function formatRemainingExamTime(raw: string, nowMs = Date.now(), isEn = false): string {
+  const hrs = getRemainingHoursUntilExam(raw, nowMs);
+  if (hrs === null) return '';
+  if (hrs <= 0) {
+    return isEn ? 'Exam time passed' : '考试时间已过';
+  }
+  if (hrs < 1) {
+    const mins = Math.max(1, Math.round(hrs * 60));
+    return isEn ? `${mins}m left` : `距开考 ${mins} 分钟`;
+  }
+  if (hrs < 24) {
+    const rounded = Math.round(hrs * 10) / 10;
+    return isEn ? `${rounded}h left` : `距开考 ${rounded} 小时`;
+  }
+  const days = Math.floor(hrs / 24);
+  const remH = Math.round(hrs - days * 24);
+  if (remH === 0 || days >= 10) {
+    return isEn ? `${days}d left` : `距开考 ${days} 天`;
+  }
+  return isEn ? `${days}d ${remH}h left` : `距开考 ${days} 天 ${remH} 小时`;
+}
+
+export function toLocalDateTimeInputValue(raw: string): string {
+  const parts = parseValidExamDateTimeParts(raw);
+  if (!parts) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}`;
+}
+
+export function buildExamDateTimePreset(
+  kind: '3h' | '6h' | 'tomorrow_9am' | '3d' | '7d',
+  nowMs = Date.now(),
+): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (kind === '3h') return fmt(new Date(nowMs + 3 * 3_600_000));
+  if (kind === '6h') return fmt(new Date(nowMs + 6 * 3_600_000));
+  if (kind === 'tomorrow_9am') {
+    const d = new Date(nowMs);
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    return fmt(d);
+  }
+  if (kind === '3d') {
+    const d = new Date(nowMs);
+    d.setDate(d.getDate() + 3);
+    d.setHours(9, 0, 0, 0);
+    return fmt(d);
+  }
+  const d = new Date(nowMs);
+  d.setDate(d.getDate() + 7);
+  d.setHours(9, 0, 0, 0);
+  return fmt(d);
+}
+
 function isValidIsoCalendarDate(dateIso: string): boolean {
-  return parseValidIsoDateParts(dateIso) !== null;
+  return parseValidExamDateTimeParts(dateIso) !== null;
 }
 
 function readAllExamDates(): Record<string, string> {
@@ -140,14 +262,14 @@ export function saveCourseExamDate(courseId: string, dateIso: string): void {
 /**
  * Exact local-calendar day delta between `nowMs` and `dateIso` (`0` all day on exam day,
  * `1` all day before exam day, `-1` the day after, `null` for invalid calendar dates).
+ * Accepts both `YYYY-MM-DD` and `YYYY-MM-DDTHH:mm` while preserving exact calendar-day semantics.
  */
 export function getDaysUntilExam(dateIso: string, nowMs = Date.now()): number | null {
-  const parts = parseValidIsoDateParts(dateIso);
+  const parts = parseValidExamDateTimeParts(dateIso);
   if (!parts) return null;
-  const [y, m, d] = parts;
   const now = new Date(nowMs);
   if (!Number.isFinite(now.getTime())) return null;
-  const targetUtcDay = Date.UTC(y, m - 1, d);
+  const targetUtcDay = Date.UTC(parts.year, parts.month - 1, parts.day);
   const todayUtcDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   return Math.round((targetUtcDay - todayUtcDay) / (24 * 60 * 60 * 1000));
 }
@@ -168,10 +290,8 @@ export function computeSprintCappedQueue(
 ): StoredFsrsCard[] {
   const nowMs = options.nowMs ?? Date.now();
   const cap = Math.max(5, Math.min(80, options.dailyCap ?? 30));
-  const examMs =
-    options.examDateIso && /^\d{4}-\d{2}-\d{2}$/.test(options.examDateIso)
-      ? new Date(`${options.examDateIso}T23:59:59`).getTime()
-      : nowMs + 7 * 24 * 60 * 60 * 1000;
+  const parsedExamMs = options.examDateIso ? parseExamDateTimeMs(options.examDateIso) : null;
+  const examMs = parsedExamMs !== null ? parsedExamMs : nowMs + 7 * 24 * 60 * 60 * 1000;
 
   // Exclude manually paused cards (scheduled > 5 years in future)
   const FIVE_YEARS_MS = 5 * 365 * 24 * 60 * 60 * 1000;

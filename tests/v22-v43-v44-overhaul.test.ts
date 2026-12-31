@@ -325,7 +325,7 @@ function makeCourseFixture(): CompiledCourse {
   };
 }
 
-test('V22-1: sk_enc_v2 single-derivation vault, 6-slot Write-Only isolation, lock read-only gate & secret-only clear', async () => {
+test('V22-1: sk_enc_v2 single-derivation vault, 7-slot Write-Only isolation, lock read-only gate & secret-only clear', async () => {
   installMockStorage('https:');
 
   // Single PBKDF2 key session encrypts/decrypts multiple slots cleanly
@@ -374,6 +374,7 @@ test('V22-1: sk_enc_v2 single-derivation vault, 6-slot Write-Only isolation, loc
     ],
     activeProfileId: 'p1',
     embedding: { ...def.embedding, apiKey: 'sk-emb-secret-0003' },
+    rerank: { ...def.rerank, apiKey: 'sk-rerank-secret-0007' },
     imageGen: { ...def.imageGen, apiKey: 'sk-img-secret-0004' },
     webSearch: { ...def.webSearch, apiKey: 'sk-web-secret-0005' },
   };
@@ -383,10 +384,13 @@ test('V22-1: sk_enc_v2 single-derivation vault, 6-slot Write-Only isolation, loc
   assert.ok(!uiStr.includes('sk-main-plain-secret-0001'));
   assert.ok(!uiStr.includes('sk-pool-secret-0002'));
   assert.ok(!uiStr.includes('sk-emb-secret-0003'));
+  assert.ok(!uiStr.includes('sk-rerank-secret-0007'));
   assert.ok(!uiStr.includes('sk-img-secret-0004'));
   assert.ok(!uiStr.includes('sk-web-secret-0005'));
   assert.ok(!uiStr.includes('super-secret-token-9999'));
   assert.equal(uiDto.profiles['p1'].primaryKey.status, 'persisted_locked');
+  assert.equal(uiDto.rerankApiKey.status, 'persisted_locked');
+  assert.equal(uiDto.config.rerank.apiKey, '');
   assert.equal(uiDto.profiles['p1'].customHeaders.hasSensitive, true);
 
   // Onboarding prompt checks (local with secret -> true; session -> false)
@@ -419,7 +423,7 @@ test('V22-1: sk_enc_v2 single-derivation vault, 6-slot Write-Only isolation, loc
   const dupLocked = await duplicateProfileSafely('p1');
   assert.equal(dupLocked.ok, false);
 
-  // Unlock with wrong password fails; right password restores all 6 slots cleanly
+  // Unlock with wrong password fails; right password restores all 7 slots cleanly
   const badUnlock = await unlockAiVault('wrong-pass');
   assert.equal(badUnlock.ok, false);
   const goodUnlock = await unlockAiVault('my-vault-pass');
@@ -427,15 +431,17 @@ test('V22-1: sk_enc_v2 single-derivation vault, 6-slot Write-Only isolation, loc
   assert.equal(isAiVaultLocked(), false);
   const unlocked = loadAiConfig();
   assert.equal(unlocked.profiles[0].apiKey, 'sk-main-plain-secret-0001');
+  assert.equal(unlocked.rerank.apiKey, 'sk-rerank-secret-0007');
   assert.equal(unlocked.webSearch.apiKey, 'sk-web-secret-0005');
 
-  // Forgotten-password recovery clears ONLY the 6 secret slots, keeping profile names & public headers intact
+  // Forgotten-password recovery clears ONLY the 7 secret slots, keeping profile names & public headers intact
   lockAiVaultInMemory();
   const cleared = clearAllVaultSecretsOnly();
   assert.equal(cleared.vaultEncrypted, false);
   assert.equal(cleared.profiles[0].apiKey, '');
   assert.equal(cleared.profiles[0].apiKeys.length, 0);
   assert.equal(cleared.embedding.apiKey, '');
+  assert.equal(cleared.rerank.apiKey, '');
   assert.equal(cleared.imageGen.apiKey, '');
   assert.equal(cleared.webSearch.apiKey, '');
   assert.equal(cleared.profiles[0].name, 'Primary Test Channel');
@@ -1917,17 +1923,48 @@ test('V22-14: FlashcardSession single-entry unified filter & live localized conc
     path.join(rootDir, 'src', 'components', 'retention', 'FlashcardSession.tsx'),
     'utf8',
   );
-  // Old fragmented bars must be eliminated
+  const inlinePanelSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      'src',
+      'components',
+      'retention',
+      'flashcards',
+      'FlashcardInlineFilterPanel.tsx',
+    ),
+    'utf8',
+  );
+  // Old fragmented bars and legacy shadow-sm filter panel must be eliminated
   assert.equal(src.includes('data-testid="fsrs-filtered-cram-panel"'), false);
   assert.equal(src.includes('data-testid="flashcard-unified-filter-bar"'), false);
-  // New true single-entry toggle + unified panel must exist
-  assert.ok(src.includes('data-testid="flashcard-unified-filter-toggle"'));
-  assert.ok(src.includes('data-testid="flashcard-unified-filter-panel"'));
-  assert.ok(src.includes('data-testid="flashcard-hide-low-importance-btn"'));
-  // Rhythm presets must live inside Deck Options panel (after fsrs-deck-settings-panel, before unified filter row)
+  assert.equal(src.includes('data-testid="flashcard-unified-filter-panel"'), false);
+  // New shared C10 Carrier B: FlashcardInlineFilterPanel + InlineCollapsibleFilterBar + UnifiedFilterTrigger + FilterSection
+  assert.ok(src.includes('<FlashcardInlineFilterPanel'));
+  assert.ok(inlinePanelSrc.includes('<InlineCollapsibleFilterBar'));
+  assert.ok(inlinePanelSrc.includes('<UnifiedFilterTrigger'));
+  assert.ok(inlinePanelSrc.includes('variant="inline-expand"'));
+  assert.ok(inlinePanelSrc.includes('data-testid="flashcard-unified-filter-toggle"'));
+  assert.ok(inlinePanelSrc.includes('collapsedRowTestId="flashcard-unified-filter-row"'));
+  assert.ok(inlinePanelSrc.includes('panelTestId="flashcard-unified-filter-body"'));
+  assert.ok(inlinePanelSrc.includes('<FilterSection'));
+  assert.ok(inlinePanelSrc.includes('data-testid="flashcard-hide-low-importance-btn"'));
+  // 5-color flag filter must use FilterCheckbox (zero raw pill buttons) and card flags must use FlagPickerPopover
+  assert.ok(
+    /<FilterCheckbox[\s\S]{0,240}data-testid=\{`flashcard-signal-flag-\$\{color\}`\}/.test(
+      inlinePanelSrc,
+    ),
+    'Flashcard 5-color flag filter must render via <FilterCheckbox>',
+  );
+  assert.ok(src.includes('<FlagPickerPopover'));
+  assert.ok(src.includes('notifyFlagFeedback'));
+  // Collapsed filter strip keeps queue-mode radiogroup + inline sprint date pill + cram curve-protection toggle
+  assert.ok(inlinePanelSrc.includes('data-testid="flashcard-scope-radiogroup"'));
+  assert.ok(inlinePanelSrc.includes('data-testid="flashcard-sprint-exam-date-pill"'));
+  assert.ok(inlinePanelSrc.includes('data-testid="fsrs-cram-reschedule-toggle"'));
+  // Rhythm presets must live inside Deck Options panel (after fsrs-deck-settings-panel, before FlashcardInlineFilterPanel)
   const settingsIdx = src.indexOf('data-testid="fsrs-deck-settings-panel"');
   const rhythmIdx = src.indexOf('data-testid="fsrs-rhythm-presets"');
-  const filterRowIdx = src.indexOf('data-testid="flashcard-unified-filter-row"');
+  const filterRowIdx = src.indexOf('<FlashcardInlineFilterPanel');
   assert.ok(settingsIdx > 0 && rhythmIdx > settingsIdx && filterRowIdx > rhythmIdx);
   // Concept cards must live-render localized cues via buildConceptCardFrontHtml(linkedConcept, locale)
   assert.ok(src.includes('buildConceptCardFrontHtml(linkedConcept, locale)'));

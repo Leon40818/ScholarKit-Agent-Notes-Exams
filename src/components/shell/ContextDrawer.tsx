@@ -5,6 +5,7 @@ import {
   BookOpen,
   Layers,
   Maximize2,
+  MessageSquare,
   Minimize2,
   PanelRight,
   Sparkles,
@@ -16,17 +17,25 @@ import {
   DRAWER_TABLET_SPLIT_MIN_WIDTH,
   useDrawerLayout,
   useStudy,
+  type RightPanelTab,
 } from '@/engine/study-context';
 import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
+import { UnderlineTabs, type UnderlineTabItem } from '@/components/ui/underline-tabs';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
 import { ComparisonMatrix } from '@/components/study/ComparisonMatrix';
+import { ConceptAnnotationsPanel } from '@/components/study/ConceptAnnotationsPanel';
 import { AiTutorPanel } from '@/components/ai/AiTutorPanel';
 import { cn } from '@/lib/utils';
 
 export function ContextDrawer() {
   const {
     drawerConceptId,
+    annotationsDrawerConceptId,
+    annotationsFocusIds,
+    clearAnnotationsFocus,
+    activeConceptId,
+    getConceptAnnotations,
     drawerOpen,
     drawerHistory,
     tabletDrawerMode,
@@ -48,14 +57,21 @@ export function ContextDrawer() {
     viewportTier,
   } = useDrawerLayout();
   const { locale, t, pickText } = useI18n();
+  const isEn = locale === 'en';
 
   const record = drawerConceptId ? activeCourse.concepts[drawerConceptId] : null;
+  const annConceptId = annotationsDrawerConceptId ?? drawerConceptId ?? activeConceptId;
+  const annCount = annConceptId ? getConceptAnnotations(annConceptId).length : 0;
+  const isContextTab = rightPanelTab === 'context';
+  const isAnnotationsTab = rightPanelTab === 'annotations';
   const isAiTab = rightPanelTab === 'ai';
+
   const [dragging, setDragging] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [collapsedForLocate, setCollapsedForLocate] = useState(false);
   const contextBodyRef = useRef<HTMLDivElement>(null);
-  const contextTabRef = useRef<HTMLButtonElement>(null);
-  const aiTabRef = useRef<HTMLButtonElement>(null);
+  const scrollTopByConceptRef = useRef<Map<string, number>>(new Map());
+  const prevConceptIdRef = useRef<string | null>(null);
 
   const isDesktop = viewportTier === 'desktop';
   const isTablet = viewportTier === 'tablet';
@@ -79,16 +95,40 @@ export function ContextDrawer() {
     };
   }, [dragging, endResize]);
 
+  // Preserve scroll position per drawerConceptId across tab switches (only reset to 0 on brand-new concept!)
   useEffect(() => {
     if (!drawerOpen) {
       endResize();
       setMobileExpanded(false);
+      setCollapsedForLocate(false);
       return;
     }
-    if (!isAiTab) {
-      contextBodyRef.current?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    const prevId = prevConceptIdRef.current;
+    if (prevId && contextBodyRef.current) {
+      scrollTopByConceptRef.current.set(prevId, contextBodyRef.current.scrollTop);
     }
-  }, [drawerOpen, drawerConceptId, isAiTab, endResize]);
+    if (drawerConceptId !== prevId) {
+      prevConceptIdRef.current = drawerConceptId;
+      if (isContextTab && contextBodyRef.current) {
+        const saved = drawerConceptId ? scrollTopByConceptRef.current.get(drawerConceptId) ?? 0 : 0;
+        contextBodyRef.current.scrollTo({ top: saved, behavior: 'instant' as ScrollBehavior });
+      }
+    }
+  }, [drawerOpen, drawerConceptId, isContextTab, endResize]);
+
+  // First Escape exits excerpt focus back to all annotations; second Escape closes drawer (handled globally)
+  useEffect(() => {
+    if (!drawerOpen || !isAnnotationsTab || !annotationsFocusIds?.length) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearAnnotationsFocus();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [drawerOpen, isAnnotationsTab, annotationsFocusIds, clearAnnotationsFocus]);
 
   if (!drawerOpen) return null;
 
@@ -146,22 +186,38 @@ export function ContextDrawer() {
     }
   };
 
-  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const next = isAiTab ? 'context' : 'ai';
-      setRightPanelTab(next);
-      (next === 'ai' ? aiTabRef.current : contextTabRef.current)?.focus();
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      setRightPanelTab('context');
-      contextTabRef.current?.focus();
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      setRightPanelTab('ai');
-      aiTabRef.current?.focus();
-    }
-  };
+  const drawerTabItems: readonly UnderlineTabItem<RightPanelTab>[] = [
+    {
+      id: 'context',
+      tabId: 'sk-tab-context',
+      panelId: 'sk-tabpanel-context',
+      'data-testid': 'drawer-tab-context',
+      icon: <BookOpen className="h-3.5 w-3.5" />,
+      label: t('ai.sourceTab'),
+    },
+    {
+      id: 'annotations',
+      tabId: 'sk-tab-annotations',
+      panelId: 'sk-tabpanel-annotations',
+      'data-testid': 'drawer-tab-annotations',
+      icon: <MessageSquare className="h-3.5 w-3.5" />,
+      label: isEn ? 'Notes' : '批注',
+      badge:
+        annCount > 0 ? (
+          <span className="rounded-full bg-primary-soft px-1.5 py-0.2 font-mono text-[10px] font-semibold text-primary tabular-nums">
+            {annCount}
+          </span>
+        ) : undefined,
+    },
+    {
+      id: 'ai',
+      tabId: 'sk-tab-ai',
+      panelId: 'sk-tabpanel-ai',
+      'data-testid': 'drawer-tab-ai',
+      icon: <Sparkles className="h-3.5 w-3.5" />,
+      label: t('ai.panelTitle'),
+    },
+  ];
 
   const seedConceptRecord =
     aiContextSeed?.conceptId ? activeCourse.concepts[aiContextSeed.conceptId] : null;
@@ -181,6 +237,22 @@ export function ContextDrawer() {
       : 'push';
 
   return (
+    <>
+    {collapsedForLocate && (
+      <div
+        data-testid="drawer-collapsed-locate-bar"
+        className="no-print fixed bottom-4 left-1/2 z-[var(--z-drawer)] -translate-x-1/2"
+      >
+        <button
+          type="button"
+          onClick={() => setCollapsedForLocate(false)}
+          className="inline-flex items-center gap-2 rounded-full border border-primary/45 bg-surface/96 px-4 py-2 text-xs font-semibold text-foreground shadow-xl backdrop-blur-md hover:border-primary hover:text-primary cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5 text-primary" strokeWidth={2} />
+          <span>{isEn ? 'Return to annotations' : '返回评论批注'}</span>
+        </button>
+      </div>
+    )}
     <aside
       role="complementary"
       aria-label={isAiTab ? t('ai.panelTitle') : t('ai.sourceTab')}
@@ -190,9 +262,11 @@ export function ContextDrawer() {
       data-viewport-tier={viewportTier}
       data-drawer-layout={drawerLayoutAttr}
       data-mobile-sheet-expanded={isMobile ? (mobileExpanded ? 'true' : 'false') : undefined}
+      hidden={collapsedForLocate}
       style={drawerInlineStyle}
       className={cn(
         'no-print fixed z-40 flex bg-surface text-foreground',
+        collapsedForLocate && 'hidden',
         isMobile
           ? cn(
               'inset-x-0 bottom-0 flex-col rounded-t-2xl border-t border-border-strong shadow-[0_-10px_32px_rgba(0,0,0,0.22)] pb-[env(safe-area-inset-bottom)] transition-[height] duration-200 ease-out',
@@ -264,57 +338,17 @@ export function ContextDrawer() {
           </button>
         )}
 
-        {/* Single-Row Accessible Dual-Tab Header */}
+        {/* Single-Row Accessible 3-Tab Header (Context | Annotations | AI) */}
         <div className="flex min-w-0 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface px-3 pt-1">
-          <div
-            role="tablist"
-            aria-label={locale === 'en' ? 'Side panel tabs' : '右侧辅助面板切换'}
-            className="flex min-w-0 flex-1 items-center gap-0.5"
-          >
-            <button
-              ref={contextTabRef}
-              type="button"
-              role="tab"
-              id="sk-tab-context"
-              aria-selected={!isAiTab}
-              aria-controls="sk-tabpanel-context"
-              tabIndex={!isAiTab ? 0 : -1}
-              data-testid="drawer-tab-context"
-              onClick={() => setRightPanelTab('context')}
-              onKeyDown={handleTabKeyDown}
-              className={cn(
-                'relative inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                !isAiTab
-                  ? 'border-primary text-primary font-semibold'
-                  : 'border-transparent text-muted-foreground hover:border-border-strong hover:text-foreground',
-              )}
-            >
-              <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              {t('ai.sourceTab')}
-            </button>
-
-            <button
-              ref={aiTabRef}
-              type="button"
-              role="tab"
-              id="sk-tab-ai"
-              aria-selected={isAiTab}
-              aria-controls="sk-tabpanel-ai"
-              tabIndex={isAiTab ? 0 : -1}
-              data-testid="drawer-tab-ai"
-              onClick={() => setRightPanelTab('ai')}
-              onKeyDown={handleTabKeyDown}
-              className={cn(
-                'relative inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                isAiTab
-                  ? 'border-primary text-primary font-semibold'
-                  : 'border-transparent text-muted-foreground hover:border-border-strong hover:text-foreground',
-              )}
-            >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              {t('ai.panelTitle')}
-            </button>
-          </div>
+          <UnderlineTabs<RightPanelTab>
+            items={drawerTabItems}
+            value={rightPanelTab}
+            onChange={setRightPanelTab}
+            ariaLabel={locale === 'en' ? 'Side panel tabs' : '右侧辅助面板切换'}
+            size="md"
+            hideBottomBorder
+            className="min-w-0 flex-1"
+          />
 
           <div className="mb-1 flex shrink-0 items-center gap-1">
             {/* Tablet (768-1279px) Overlay vs Split Mode Toggle */}
@@ -416,10 +450,10 @@ export function ContextDrawer() {
           role="tabpanel"
           id="sk-tabpanel-context"
           aria-labelledby="sk-tab-context"
-          hidden={isAiTab}
+          hidden={!isContextTab}
           className={cn(
             'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-            isAiTab ? 'hidden' : 'flex',
+            isContextTab ? 'flex' : 'hidden',
           )}
         >
           {record && (
@@ -499,7 +533,23 @@ export function ContextDrawer() {
           </div>
         </div>
 
-        {/* TabPanel 2: AI Tutor (kept mounted across tab switches so chat messages never reset!) */}
+        {/* TabPanel 2: Unified Concept & Excerpt Annotations (kept mounted across tab switches!) */}
+        <div
+          role="tabpanel"
+          id="sk-tabpanel-annotations"
+          aria-labelledby="sk-tab-annotations"
+          hidden={!isAnnotationsTab}
+          className={cn(
+            'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+            isAnnotationsTab ? 'flex' : 'hidden',
+          )}
+        >
+          <ConceptAnnotationsPanel
+            onCollapseForLocate={() => setCollapsedForLocate(true)}
+          />
+        </div>
+
+        {/* TabPanel 3: AI Tutor (kept mounted across tab switches so chat messages never reset!) */}
         <div
           role="tabpanel"
           id="sk-tabpanel-ai"
@@ -514,5 +564,6 @@ export function ContextDrawer() {
         </div>
       </div>
     </aside>
+    </>
   );
 }

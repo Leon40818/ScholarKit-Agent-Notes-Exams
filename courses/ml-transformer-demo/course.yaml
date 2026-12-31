@@ -1,12 +1,15 @@
 id: ml-transformer-demo
 code: "AI301"
 semester: "2026 Fall"
+kbType: course
+languagePolicy: bilingual
+examDate: "2027-01-15"
 title:
   en: "Transformer Architecture & LLM Inference Systems"
   zh: "Transformer 架构与大模型推理系统"
 description:
-  en: "Publication-grade bilingual showcase covering Scaled Dot-Product Attention, Multi-Head & Causal Masking, Positional Encodings, Prefill vs. Decode bottlenecks, KV-Cache sizing, GQA, FlashAttention, and PagedAttention with active-recall clozes and an 8-type mock exam."
-  zh: "聚焦 Transformer 注意力核心机理与现代大模型推理系统优化（Prefill/Decode 瓶颈分化、KV-Cache 显存核算、GQA、FlashAttention 与 PagedAttention）的双语主动回忆讲义与全题型模拟考示范课。"
+  en: "Flagship v4.8 bilingual showcase covering Scaled Dot-Product Attention, Multi-Head & Causal Masking, RoPE, Prefill/Decode rooflines, KV-Cache sizing, GQA, FlashAttention, PagedAttention, Continuous Batching, Speculative Decoding, KV Quantization, and PD Disaggregation — complete with paired bilingual widgets, 6 typed semantic relations, and dual multi-type mock exams."
+  zh: "ScholarKit 最新旗舰双语示范课：系统贯通缩放点积注意力、多头/因果掩码、RoPE、Prefill/Decode 屋顶线、KV-Cache 显存核算、GQA、FlashAttention、PagedAttention、连续批处理、投机解码、KV 量化与 PD 分离架构；全面演示全双语教学块、6 类语义关系图谱与双套全题型模拟考。"
 defaultLanguageMode: en_zh
 sources:
   - id: vaswani2017
@@ -25,6 +28,18 @@ sources:
     label: "Kwon et al. (2023) · PagedAttention (vLLM)"
     url: "https://arxiv.org/abs/2309.06180"
     description: "Virtual-memory-inspired non-contiguous KV-cache block paging eliminating fragmentation and enabling copy-on-write prefix sharing (SOSP 2023)."
+  - id: leviathan2023
+    label: "Leviathan et al. (2023) · Speculative Decoding"
+    url: "https://arxiv.org/abs/2211.17192"
+    description: "Fast lossless autoregressive decoding using a small draft model verified in parallel by the target LLM via modified rejection sampling (ICML 2023)."
+  - id: yu2022
+    label: "Yu et al. (2022) · Orca & Continuous Batching"
+    url: "https://www.usenix.org/conference/osdi22/presentation/yu"
+    description: "Iteration-level scheduling allowing completed sequences to exit immediately and new prompts to join mid-batch (OSDI 2022)."
+  - id: zhong2024
+    label: "Zhong et al. (2024) · DistServe (PD Disaggregation)"
+    url: "https://arxiv.org/abs/2401.09670"
+    description: "Disaggregating prefill and decode computation onto separate GPU pools to eliminate inter-phase interference and tighten TTFT/TPOT SLOs (OSDI 2024)."
 glossary:
   - id: scaled-dot-product
     en: "Scaled Dot-Product Attention"
@@ -96,3 +111,38 @@ glossary:
     shortDefZh: "借鉴操作系统虚拟内存分页的 KV-Cache 管理机制，通过块表将序列键值映射至非连续固定大小物理显存块，彻底消除碎片并支持前缀共享。"
     conceptId: inf-paged-attention
     moduleId: mod-02-llm-inference
+  - id: continuous-batching
+    en: "Continuous (Iteration-Level) Batching"
+    zh: "连续批处理（迭代级调度）"
+    shortDefEn: "Serving scheduler that swaps finished requests out and admits queued requests at every single decode iteration instead of waiting for the longest sequence in a static batch."
+    shortDefZh: "在每一次解码迭代边界即刻释放已结束请求并插入新请求的动态调度策略，彻底消除静态批处理等待最长序列的尾部气泡。"
+    conceptId: srv-continuous-batching
+    moduleId: mod-03-serving-frontier
+  - id: speculative-decoding
+    en: "Speculative Decoding"
+    zh: "投机解码"
+    shortDefEn: "Lossless acceleration method where a fast draft model proposes gamma candidate tokens that the target LLM verifies in a single parallel forward pass using rejection sampling."
+    shortDefZh: "由轻量草稿模型快速生成 gamma 个候选 token、目标大模型在单次并行前向传播中完成验证并通过拒绝采样保持精确目标分布的无损加速技术。"
+    conceptId: srv-speculative-decoding
+    moduleId: mod-03-serving-frontier
+  - id: kv-quantization
+    en: "FP8 / INT8 KV-Cache Quantization"
+    zh: "KV-Cache 低精度量化"
+    shortDefEn: "Compressing cached Key and Value tensors from 16-bit floats to 8-bit or 4-bit representations with per-channel/per-token scaling to cut HBM capacity and bandwidth by 2x–4x."
+    shortDefZh: "将缓存中的 Key 与 Value 张量从 16 位浮点压缩至 8 位或 4 位并配合通道/Token 级缩放因子，将 KV 显存占用与搬运带宽压缩 2 至 4 倍。"
+    conceptId: srv-kv-quantization
+    moduleId: mod-03-serving-frontier
+  - id: prefix-caching
+    en: "Automatic Prefix Caching (RadixAttention)"
+    zh: "自动前缀缓存（基数树注意力）"
+    shortDefEn: "Indexing immutable KV-Cache blocks by token-prefix hash or radix tree so multi-turn chats and shared system prompts bypass redundant prefill computation."
+    shortDefZh: "按 token 前缀哈希或基数树索引只读 KV-Cache 块，使多轮对话历史与共享系统提示词零重算直接命中缓存，大幅压低 TTFT。"
+    conceptId: srv-prefix-caching
+    moduleId: mod-03-serving-frontier
+  - id: pd-disaggregation
+    en: "Prefill-Decode Disaggregation"
+    zh: "PD 分离推理架构"
+    shortDefEn: "Separating compute-bound prefill instances from memory-bandwidth-bound decode instances with high-speed KV transfer so long prompts never stall active decode TPOT."
+    shortDefZh: "将算力受限的 Prefill 节点与显存带宽受限的 Decode 节点物理隔离并通过高速互联传输 KV-Cache，杜绝长提示词预填充阻塞正在解码请求的尾延迟。"
+    conceptId: srv-disaggregated-serving
+    moduleId: mod-03-serving-frontier

@@ -1,9 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpRight,
   BookOpen,
   Eye,
   Focus,
+  Info,
   Map as MapIcon,
   Maximize2,
   Minimize2,
@@ -83,6 +85,8 @@ export function GraphLockedNodeBar({
     <div
       data-graph-hud="true"
       data-testid={testId}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       className="absolute bottom-14 sm:bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] sm:max-w-[92%] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3 py-2 sm:px-3.5 shadow-xl backdrop-blur-md text-xs"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -165,6 +169,8 @@ export interface GraphViewportShellProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onExitFullscreen: () => void;
+  /** When false (e.g. a node is locked or isolated), Escape clears selection first instead of exiting fullscreen. */
+  canExitFullscreenOnEscape?: boolean;
   scale: number;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -175,6 +181,8 @@ export interface GraphViewportShellProps {
   onToggleWheelMode?: () => void;
   showMinimap: boolean;
   onShowMinimap: () => void;
+  infoTitle?: string;
+  infoContent?: React.ReactNode;
   toolbar?: React.ReactNode;
   sidebar?: React.ReactNode;
   children: React.ReactNode;
@@ -186,12 +194,13 @@ export interface GraphViewportShellProps {
  * Shared Graph Viewport Shell enforcing 100% parity between Prerequisite DAG and Semantic Bubble Network:
  * - Drawer-aware fullscreen (`sk-drawer-aware-fixed-top`)
  * - Global `Escape` key exits fullscreen cleanly
- * - Consistent bottom-right zoom/fit/100%/minimap/wheel-mode/fullscreen HUD
+ * - Consistent bottom-right zoom/fit/100%/minimap/wheel-mode/info/fullscreen HUD
  */
 export function GraphViewportShell({
   isFullscreen,
   onToggleFullscreen,
   onExitFullscreen,
+  canExitFullscreenOnEscape = true,
   scale,
   onZoomIn,
   onZoomOut,
@@ -202,6 +211,8 @@ export function GraphViewportShell({
   onToggleWheelMode,
   showMinimap,
   onShowMinimap,
+  infoTitle,
+  infoContent,
   toolbar,
   sidebar,
   children,
@@ -210,18 +221,40 @@ export function GraphViewportShell({
 }: GraphViewportShellProps) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
+  const [infoOpen, setInfoOpen] = useState(false);
+
+  // Escape closes info modal first before fullscreen exit
+  useEffect(() => {
+    if (!infoOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        setInfoOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [infoOpen]);
 
   useEffect(() => {
     if (!isFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (
+          !canExitFullscreenOnEscape ||
+          infoOpen ||
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        ) {
+          return;
+        }
         e.preventDefault();
         onExitFullscreen();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullscreen, onExitFullscreen]);
+  }, [isFullscreen, onExitFullscreen, infoOpen, canExitFullscreenOnEscape]);
 
   return (
     <div
@@ -254,8 +287,28 @@ export function GraphViewportShell({
           {/* Unified Bottom-Right Floating Zoom & View Controls HUD */}
           <div
             data-graph-hud="true"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-surface/94 p-1 shadow-lg backdrop-blur-sm"
           >
+            {infoContent && (
+              <>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={infoOpen ? 'secondary' : 'ghost'}
+                  data-testid="graph-info-btn"
+                  aria-expanded={infoOpen}
+                  onClick={() => setInfoOpen((v) => !v)}
+                  title={isEn ? 'Graph legend, metrics & controls' : '图例、指标口径与操作说明'}
+                  className="h-7 px-2 text-[11px]"
+                >
+                  <Info className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">{isEn ? 'Guide' : '说明'}</span>
+                </Button>
+                <div className="h-4 w-px bg-border mx-0.5" />
+              </>
+            )}
             {!showMinimap && (
               <Button
                 type="button"
@@ -386,6 +439,54 @@ export function GraphViewportShell({
 
         {sidebar}
       </div>
+
+      {/* Unified Graph Legend & Controls Info Dialog */}
+      {infoOpen &&
+        infoContent &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-testid="graph-info-dialog-backdrop"
+            className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1.5px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setInfoOpen(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={infoTitle ?? (isEn ? 'Graph Legend & Guide' : '图谱图例与指标说明')}
+              data-testid="graph-info-dialog"
+              className="w-full max-w-xl max-h-[82dvh] flex flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <Info className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                  <span>{infoTitle ?? (isEn ? 'Graph Legend & Guide' : '图谱图例与指标说明')}</span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="graph-info-close-btn"
+                  onClick={() => setInfoOpen(false)}
+                  aria-label={isEn ? 'Close guide' : '关闭说明'}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-4 py-3.5 text-xs leading-relaxed text-foreground/90 space-y-3.5">
+                {infoContent}
+              </div>
+              <div className="flex justify-end border-t border-border px-4 py-2.5 bg-surface-subtle/40">
+                <Button size="xs" variant="default" onClick={() => setInfoOpen(false)}>
+                  {isEn ? 'Got it' : '知道了'}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

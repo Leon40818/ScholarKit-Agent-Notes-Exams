@@ -5,20 +5,26 @@ import type {
   CompiledQuestion,
   DifficultyBand,
   MasteryStatus,
+  SubjectiveAssessmentType,
 } from '@schema/index';
 import type {
+  ConceptProgressRecord,
   ConfidenceLevel,
   ExamAttemptRecord,
   QuestionResponse,
   StoredFsrsCard,
+  WrongItemRecord,
 } from '@/engine/db';
+import { deserializeCard } from '@/engine/fsrs';
 import {
   ASSESSMENT_TYPE_META,
   DIFFICULTY_BAND_META,
   DIFFICULTY_BAND_ORDER,
+  SUBJECTIVE_ASSESSMENT_LIST,
   getDifficultyBand,
   inferFallbackDifficultyScore,
 } from '@/lib/exam-taxonomy';
+import { normalizeFlagColor } from '@/lib/flags';
 import { computeCourseTopology } from '@/lib/concept-topology';
 import {
   computeAdaptiveSignalProfile,
@@ -1667,7 +1673,7 @@ export function aggregateDiagnostics(input: {
       for (const cid of cIds) {
         const st = getConceptStatus(cid);
         if (st !== 'unassessed') {
-          ratedSum += masteryToScore(st);
+          ratedSum += masteryToScore(st) * 20;
           ratedCount++;
         }
       }
@@ -1838,7 +1844,7 @@ export function aggregateDiagnostics(input: {
         scorePct: cScorePct,
         gapScore: Math.max(0, 100 - cScorePct),
         masteryStatus,
-        masteryScore: masteryToScore(masteryStatus),
+        masteryScore: masteryToScore(masteryStatus) * 20,
         missedQuestionIds: acc.missedQuestionIds,
         questionIds: acc.questionIds,
         avgActiveSec: acc.questionIds.length > 0 ? Math.round(acc.activeSec / acc.questionIds.length) : 0,
@@ -2426,5 +2432,703 @@ export function compareAttempts(params: {
     newlyMasteredQuestionIds,
     newlyMissedQuestionIds,
     persistentMissedQuestionIds,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// v4.5 T4: Objective vs. Subjective Cross-Exam 4-Quadrant Diagnostic Matrix
+// ---------------------------------------------------------------------------
+
+export type ObjSubQuadrantKey =
+  | 'q1_recognition_illusion' // 看得懂、写不出
+  | 'q2_detail_trap'          // 懂原理、踩细节坑
+  | 'q3_true_mastery'         // 真正吃透
+  | 'q4_concept_gap'          // 底层概念断层
+  | 'developing_mixed';       // 进阶巩固中 (55%-75% middle band / small delta)
+
+export type Q1SubjectiveSubtype =
+  | 'recall_incomplete' // 有印象但背不完整 (scenario_recall_definition)
+  | 'step_omission'     // 步骤算漏 (scenario_calculation, trace_execution)
+  | 'transfer_failure'; // 换场景不会用 (comparative_tradeoff, diagnosis_and_fix, solution_design, proof_and_argument)
+
+export interface ObjSubQuadrantMeta {
+  key: ObjSubQuadrantKey;
+  labelZh: string;
+  labelEn: string;
+  descZh: string;
+  descEn: string;
+}
+
+export const OBJ_SUB_QUADRANT_META: Record<ObjSubQuadrantKey, ObjSubQuadrantMeta> = {
+  q1_recognition_illusion: {
+    key: 'q1_recognition_illusion',
+    labelZh: '看得懂、写不出',
+    labelEn: 'Recognize, Cannot Reproduce',
+    descZh: '选择题表现优秀，但大题独立作答失分偏高，需强化主动默写与踩分步骤。',
+    descEn: 'Strong on MCQs but drops on open responses; drill active recall and rubric steps.',
+  },
+  q2_detail_trap: {
+    key: 'q2_detail_trap',
+    labelZh: '懂原理、踩细节坑',
+    labelEn: 'Knows Theory, Trips on Traps',
+    descZh: '大题思路扎实，但选择题常掉入边界条件或文字陷阱，需细核易混选项。',
+    descEn: 'Solid on open questions but trips on objective edge cases and wording traps.',
+  },
+  q3_true_mastery: {
+    key: 'q3_true_mastery',
+    labelZh: '真正吃透',
+    labelEn: 'Truly Mastered',
+    descZh: '选择题与大题均稳定 ≥ 75%，已形成可迁移的扎实掌握。',
+    descEn: 'Consistently ≥ 75% across both objective and subjective formats.',
+  },
+  q4_concept_gap: {
+    key: 'q4_concept_gap',
+    labelZh: '底层概念断层',
+    labelEn: 'Core Concept Gap',
+    descZh: '选择与大题得分率双低（≤ 55%），建议优先回到知识卡重学底层机制。',
+    descEn: 'Low scores on both objective and subjective items; revisit the core concept card first.',
+  },
+  developing_mixed: {
+    key: 'developing_mixed',
+    labelZh: '进阶巩固中',
+    labelEn: 'Developing & Consolidating',
+    descZh: '处于 55%–75% 巩固过渡带或两侧差值温和，继续正常练习即可稳步提分。',
+    descEn: 'In the 55%–75% consolidation zone or small gap; continue steady practice.',
+  },
+};
+
+export const Q1_SUBTYPE_META: Record<Q1SubjectiveSubtype, { labelZh: string; labelEn: string }> = {
+  recall_incomplete: { labelZh: '有印象但背不完整', labelEn: 'Incomplete Recall' },
+  step_omission: { labelZh: '步骤算漏', labelEn: 'Missed Derivation Steps' },
+  transfer_failure: { labelZh: '换场景不会用', labelEn: 'Scenario Transfer Gap' },
+};
+
+export interface ObjSubConceptPoint {
+  conceptId: string;
+  titleZh: string;
+  titleEn: string;
+  moduleId: string;
+  objPct: number;
+  subPct: number;
+  gapPct: number; // objPct - subPct
+  objCount: number;
+  subCount: number;
+  objEarned: number;
+  objTotal: number;
+  subEarned: number;
+  subTotal: number;
+  lowSample: boolean;
+  strongAlert: boolean;
+  quadrant: ObjSubQuadrantKey;
+  q1Subtype?: Q1SubjectiveSubtype;
+  dominantSubType?: SubjectiveAssessmentType;
+}
+
+export interface ObjSubMatrixResult {
+  points: ObjSubConceptPoint[];
+  unlocked: boolean; // points.length >= 2
+  ungradedSubjectiveCount: number;
+  countsByQuadrant: Record<ObjSubQuadrantKey, number>;
+  summaryMarkdown: string;
+}
+
+const SUBJECTIVE_ASSESSMENT_SET = new Set<string>(SUBJECTIVE_ASSESSMENT_LIST);
+
+/**
+ * Determines whether a subjective question or rubric-bearing composite part has actually
+ * been self-graded by the student (P0 guard against ungraded 0-mark drafts fabricating Q1).
+ */
+export function isSubjectiveResponseGraded(
+  resp: QuestionResponse | undefined,
+  partId?: string,
+): boolean {
+  if (!resp) return false;
+  if (resp.rubricSelfGraded === true) return true;
+  if (resp.rubricSelfGraded === false) return false;
+
+  // Legacy compatibility when rubricSelfGraded is undefined.
+  // For composite sub-parts, NEVER fall back to whole-question `resp.earnedMarks > 0`,
+  // because an auto-graded fill_blank sibling part would falsely mark an ungraded rubric part as 0-point graded!
+  if (partId) {
+    if ((resp.partEarnedMarks?.[partId] ?? 0) > 0) return true;
+    if ((resp.partCheckedRubricIds?.[partId]?.length ?? 0) > 0) return true;
+    return false;
+  }
+  if ((resp.earnedMarks ?? 0) > 0) return true;
+  if ((resp.checkedRubricIds?.length ?? 0) > 0) return true;
+  if (
+    resp.partCheckedRubricIds &&
+    Object.values(resp.partCheckedRubricIds).some((arr) => Array.isArray(arr) && arr.length > 0)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function classifyQ1Subtype(type?: SubjectiveAssessmentType): Q1SubjectiveSubtype {
+  if (type === 'scenario_recall_definition') return 'recall_incomplete';
+  if (type === 'scenario_calculation' || type === 'trace_execution') return 'step_omission';
+  return 'transfer_failure';
+}
+
+function classifyObjSubQuadrant(objPct: number, subPct: number): ObjSubQuadrantKey {
+  const diff = objPct - subPct;
+  if (objPct >= 75 && subPct <= 55 && diff >= 25) return 'q1_recognition_illusion';
+  if (objPct <= 55 && subPct >= 75 && diff <= -25) return 'q2_detail_trap';
+  if (objPct >= 75 && subPct >= 75) return 'q3_true_mastery';
+  if (objPct <= 55 && subPct <= 55) return 'q4_concept_gap';
+  return 'developing_mixed';
+}
+
+function hasSubjectiveGradingParts(q: CompiledQuestion): boolean {
+  if (q.type === 'short_answer') return true;
+  if (q.type === 'code_trace') return Boolean(q.rubric && q.rubric.length > 0);
+  if (q.type === 'fill_blank') {
+    return Boolean(
+      (q.assessmentType && SUBJECTIVE_ASSESSMENT_SET.has(q.assessmentType)) ||
+        (q.rubric && q.rubric.length > 0),
+    );
+  }
+  return false;
+}
+
+/**
+ * Pure cross-exam Objective vs. Subjective 4-quadrant diagnostic matrix (v4.5 T4).
+ * - Deduplicates by canonical `(examId, questionId)` (and composite part) keeping the latest valid attempt
+ * - Excludes ungraded subjective responses via `isSubjectiveResponseGraded` (tracks `ungradedSubjectiveCount`)
+ * - Excludes auto-graded `part.kind === 'fill_blank'` parts from subjective bucket (routes them to objective)
+ * - Exhaustive 5-state classification + low-sample guard (`objCount < 2 || subCount < 2`)
+ */
+export function computeObjectiveVsSubjectiveMatrix(input: {
+  course: CompiledCourse;
+  attempts: readonly ExamAttemptRecord[];
+}): ObjSubMatrixResult {
+  const { course, attempts } = input;
+  const sortedNewestFirst = [...attempts]
+    .filter((a) => a.courseId === course.meta.id && a.totalMarks > 0)
+    .sort(
+      (a, b) =>
+        Date.parse(b.finishedAt ?? b.startedAt) - Date.parse(a.finishedAt ?? a.startedAt),
+    );
+
+  // Deduplicate by canonical item key (latest response wins)
+  const seenObjectiveKeys = new Set<string>();
+  const seenSubjectiveKeys = new Set<string>();
+  const seenUngradedKeys = new Set<string>();
+
+  interface ConceptBucket {
+    objEarned: number;
+    objTotal: number;
+    objCount: number;
+    subEarned: number;
+    subTotal: number;
+    subCount: number;
+    subLossByType: Map<SubjectiveAssessmentType, number>;
+  }
+  const buckets = new Map<string, ConceptBucket>();
+  const ensureBucket = (cid: string): ConceptBucket => {
+    let b = buckets.get(cid);
+    if (!b) {
+      b = {
+        objEarned: 0,
+        objTotal: 0,
+        objCount: 0,
+        subEarned: 0,
+        subTotal: 0,
+        subCount: 0,
+        subLossByType: new Map(),
+      };
+      buckets.set(cid, b);
+    }
+    return b;
+  };
+
+  for (const att of sortedNewestFirst) {
+    const qs = resolveAttemptQuestions(att, course);
+    for (const q of qs) {
+      const resp = att.responses[q.id];
+      if (!resp) continue;
+      const canonicalExamId = q.examId || att.examId;
+      const conceptIds = q.conceptIds.filter((cid) => Boolean(course.concepts[cid]));
+      if (conceptIds.length === 0) continue;
+
+      if (q.type === 'composite' && q.parts && q.parts.length > 0) {
+        for (const part of q.parts) {
+          const partMarks = Math.max(0, part.marks);
+          if (partMarks <= 0) continue;
+          const partKey = `${canonicalExamId}::${q.id}::part::${part.id}`;
+          if (part.kind === 'fill_blank') {
+            if (seenObjectiveKeys.has(partKey)) continue;
+            seenObjectiveKeys.add(partKey);
+            const earned = Math.max(0, Math.min(partMarks, resp.partEarnedMarks?.[part.id] ?? 0));
+            for (const cid of conceptIds) {
+              const b = ensureBucket(cid);
+              b.objEarned += earned;
+              b.objTotal += partMarks;
+              b.objCount += 1;
+            }
+          } else {
+            // Only rubric-bearing subjective parts (fill_blank already routed to objective above)
+            const hasRubric = Boolean(part.rubric && part.rubric.length > 0);
+            if (!hasRubric) {
+              continue;
+            }
+            if (seenSubjectiveKeys.has(partKey) || seenUngradedKeys.has(partKey)) continue;
+            if (!isSubjectiveResponseGraded(resp, part.id)) {
+              seenUngradedKeys.add(partKey);
+              continue;
+            }
+            seenSubjectiveKeys.add(partKey);
+            const earned = Math.max(0, Math.min(partMarks, resp.partEarnedMarks?.[part.id] ?? 0));
+            const lost = Math.max(0, partMarks - earned);
+            const subType =
+              part.assessmentType && SUBJECTIVE_ASSESSMENT_SET.has(part.assessmentType)
+                ? (part.assessmentType as SubjectiveAssessmentType)
+                : q.assessmentType && SUBJECTIVE_ASSESSMENT_SET.has(q.assessmentType)
+                  ? (q.assessmentType as SubjectiveAssessmentType)
+                  : undefined;
+            for (const cid of conceptIds) {
+              const b = ensureBucket(cid);
+              b.subEarned += earned;
+              b.subTotal += partMarks;
+              b.subCount += 1;
+              if (subType && lost > 0) {
+                b.subLossByType.set(subType, (b.subLossByType.get(subType) ?? 0) + lost);
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      const itemKey = `${canonicalExamId}::${q.id}`;
+      const marks = Math.max(0, q.marks);
+      if (marks <= 0) continue;
+
+      if (hasSubjectiveGradingParts(q)) {
+        if (seenSubjectiveKeys.has(itemKey) || seenUngradedKeys.has(itemKey)) continue;
+        if (!isSubjectiveResponseGraded(resp)) {
+          seenUngradedKeys.add(itemKey);
+          continue;
+        }
+        seenSubjectiveKeys.add(itemKey);
+        const earned = Math.max(0, Math.min(marks, resp.earnedMarks ?? 0));
+        const lost = Math.max(0, marks - earned);
+        const subType =
+          q.assessmentType && SUBJECTIVE_ASSESSMENT_SET.has(q.assessmentType)
+            ? (q.assessmentType as SubjectiveAssessmentType)
+            : undefined;
+        for (const cid of conceptIds) {
+          const b = ensureBucket(cid);
+          b.subEarned += earned;
+          b.subTotal += marks;
+          b.subCount += 1;
+          if (subType && lost > 0) {
+            b.subLossByType.set(subType, (b.subLossByType.get(subType) ?? 0) + lost);
+          }
+        }
+      } else if (isObjectiveType(q.type) || q.type === 'fill_blank' || q.type === 'code_trace') {
+        if (seenObjectiveKeys.has(itemKey)) continue;
+        seenObjectiveKeys.add(itemKey);
+        const earned = Math.max(0, Math.min(marks, resp.earnedMarks ?? 0));
+        for (const cid of conceptIds) {
+          const b = ensureBucket(cid);
+          b.objEarned += earned;
+          b.objTotal += marks;
+          b.objCount += 1;
+        }
+      }
+    }
+  }
+
+  const countsByQuadrant: Record<ObjSubQuadrantKey, number> = {
+    q1_recognition_illusion: 0,
+    q2_detail_trap: 0,
+    q3_true_mastery: 0,
+    q4_concept_gap: 0,
+    developing_mixed: 0,
+  };
+
+  const points: ObjSubConceptPoint[] = [];
+  for (const [cid, b] of buckets.entries()) {
+    if (b.objCount < 1 || b.subCount < 1 || b.objTotal <= 0 || b.subTotal <= 0) continue;
+    const entry = course.concepts[cid];
+    if (!entry) continue;
+    const objPct = Math.round((b.objEarned / b.objTotal) * 100);
+    const subPct = Math.round((b.subEarned / b.subTotal) * 100);
+    const quadrant = classifyObjSubQuadrant(objPct, subPct);
+    const lowSample = b.objCount < 2 || b.subCount < 2;
+    const strongAlert =
+      !lowSample &&
+      (quadrant === 'q1_recognition_illusion' ||
+        quadrant === 'q2_detail_trap' ||
+        quadrant === 'q4_concept_gap');
+
+    let dominantSubType: SubjectiveAssessmentType | undefined;
+    let maxLoss = -1;
+    for (const [st, loss] of b.subLossByType.entries()) {
+      if (loss > maxLoss) {
+        maxLoss = loss;
+        dominantSubType = st;
+      }
+    }
+    const q1Subtype =
+      quadrant === 'q1_recognition_illusion' ? classifyQ1Subtype(dominantSubType) : undefined;
+
+    countsByQuadrant[quadrant] += 1;
+    points.push({
+      conceptId: cid,
+      titleZh: entry.concept.titleZh,
+      titleEn: entry.concept.titleEn,
+      moduleId: entry.concept.moduleId,
+      objPct,
+      subPct,
+      gapPct: objPct - subPct,
+      objCount: b.objCount,
+      subCount: b.subCount,
+      objEarned: Number(b.objEarned.toFixed(2)),
+      objTotal: Number(b.objTotal.toFixed(2)),
+      subEarned: Number(b.subEarned.toFixed(2)),
+      subTotal: Number(b.subTotal.toFixed(2)),
+      lowSample,
+      strongAlert,
+      quadrant,
+      q1Subtype,
+      dominantSubType,
+    });
+  }
+
+  points.sort((a, b) => Math.abs(b.gapPct) - Math.abs(a.gapPct) || a.subPct - b.subPct);
+
+  // Build concise <= 1800 char markdown digest for AI study pack export
+  const unlocked = points.length >= 2;
+  const lines: string[] = [];
+  if (unlocked) {
+    lines.push('### 跨卷「选择题 vs 大题」四象限诊断摘要');
+    lines.push(
+      `- 交集知识点：${points.length} 个（看得懂写不出 ${countsByQuadrant.q1_recognition_illusion} · 懂原理踩细节坑 ${countsByQuadrant.q2_detail_trap} · 真正吃透 ${countsByQuadrant.q3_true_mastery} · 底层概念断层 ${countsByQuadrant.q4_concept_gap} · 进阶巩固中 ${countsByQuadrant.developing_mixed}）`,
+    );
+    const prioritized = points
+      .filter((p) => p.quadrant !== 'q3_true_mastery' && p.quadrant !== 'developing_mixed')
+      .slice(0, 8);
+    for (const p of prioritized) {
+      const qLabel = OBJ_SUB_QUADRANT_META[p.quadrant].labelZh;
+      const subHint = p.q1Subtype ? `（${Q1_SUBTYPE_META[p.q1Subtype].labelZh}）` : '';
+      const sampleTag = p.lowSample ? ' [低样本]' : '';
+      lines.push(
+        `- **${p.titleZh}** [${qLabel}${subHint}]${sampleTag}：选择 ${p.objPct}% (${p.objCount}题) vs 大题 ${p.subPct}% (${p.subCount}题)`,
+      );
+    }
+    if (seenUngradedKeys.size > 0) {
+      lines.push(`- 注：另有 ${seenUngradedKeys.size} 道大题尚未自评，未计入上述统计。`);
+    }
+  }
+  const summaryMarkdown = lines.join('\n').slice(0, 1800);
+
+  return {
+    points,
+    unlocked,
+    ungradedSubjectiveCount: seenUngradedKeys.size,
+    countsByQuadrant,
+    summaryMarkdown,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// v4.5 D1–D6: Streamlined Cross-Dimensional Study Insights
+// ---------------------------------------------------------------------------
+
+export type LongitudinalTransitionState = 'conquered' | 'relapsed' | 'persistent';
+
+export interface LongitudinalConceptTransition {
+  conceptId: string;
+  titleZh: string;
+  titleEn: string;
+  state: LongitudinalTransitionState;
+  attemptCount: number;
+  firstMissedPct: number;
+  latestPct: number;
+  history: ConceptLongitudinalPoint[];
+}
+
+export interface StaminaCrossExamSummary {
+  qualifyingExamCount: number;
+  collapseCount: number;
+  collapsedTitles: string[];
+  shouldWarn: boolean;
+}
+
+export interface CrossDimStudyInsights {
+  /** D1: 背熟了，但换问法会错 — stability >= 14d or memoryScore >= 75 (reps>=3), latest exam <= 50% */
+  d1TransferGapIds: Set<string>;
+  /** D2: 听懂了，独立做还错 — >= 3 AI asks strictly BEFORE a submitted exam with <= 55% */
+  d2FluencyIllusionIds: Set<string>;
+  /** D3: 错题攻克转化 — conquered / relapsed / persistent (pass line >= 75%, >=2 attempts w/ prior miss) */
+  d3Transitions: LongitudinalConceptTransition[];
+  /** D4a: 漏标的高危考点 — unflagged & (unresolved wrong OR latest exam <= 50%) */
+  d4UnflaggedHighRiskIds: Set<string>;
+  /** D4b: 已掌握可撤红旗 — red flag & >= 2 consecutive exams >= 80% AFTER flaggedAt */
+  d4RemovableRedFlagIds: Set<string>;
+  /** D5: 后半段掉速提醒 — reuses endCollapseDetected on non-custom exams (>=8q, >=75% completion) */
+  d5Stamina: StaminaCrossExamSummary;
+  /** Real historical exam mark share % per concept for D6 display (~X%) */
+  conceptExamMarkSharePct: Map<string, number>;
+}
+
+/**
+ * D6: Real-weight priority score fusing concept-importance, score gap, lapses & DAG downstream impact.
+ * Never fabricates repair minutes.
+ */
+export function computeD6PriorityScore(input: {
+  importanceScore: number; // 0-100 from concept-importance
+  examScorePct: number | null;
+  masteryScore: number; // 0-100
+  totalLapses: number;
+  downstreamCount: number;
+}): number {
+  const importanceWeight = Math.max(10, Math.min(100, input.importanceScore)) / 100;
+  const scoreGap =
+    input.examScorePct !== null
+      ? Math.max(0, 100 - input.examScorePct)
+      : input.masteryScore > 0
+        ? Math.max(0, 100 - input.masteryScore) * 0.65
+        : 35;
+  const lapseWeight = Math.min(25, input.totalLapses * 5) * 0.45;
+  const downstreamMultiplier = 1 + 0.15 * Math.min(4, Math.max(0, input.downstreamCount));
+  return Number(((scoreGap * importanceWeight + lapseWeight) * downstreamMultiplier).toFixed(1));
+}
+
+export function computeCrossDimStudyInsights(input: {
+  course: CompiledCourse;
+  attempts: readonly ExamAttemptRecord[];
+  conceptProgress: Record<string, ConceptProgressRecord>;
+  fsrsCards: readonly StoredFsrsCard[];
+  wrongItems: readonly WrongItemRecord[];
+  getConceptStatus: (conceptId: string) => MasteryStatus;
+}): CrossDimStudyInsights {
+  const { course, attempts, conceptProgress, fsrsCards, wrongItems, getConceptStatus } = input;
+  const courseId = course.meta.id;
+
+  const courseAttemptsAsc = [...attempts]
+    .filter((a) => a.courseId === courseId && a.totalMarks > 0)
+    .sort(
+      (a, b) =>
+        Date.parse(a.finishedAt ?? a.startedAt) - Date.parse(b.finishedAt ?? b.startedAt),
+    );
+
+  // Per-concept historical exam mark share (~X%) across course exams
+  const totalExamMarksByConcept = new Map<string, number>();
+  let totalCourseExamMarks = 0;
+  for (const exam of course.exams) {
+    for (const q of exam.questions) {
+      totalCourseExamMarks += Math.max(0, q.marks);
+      const uniqueCids = Array.from(new Set(q.conceptIds));
+      if (uniqueCids.length === 0) continue;
+      const share = Math.max(0, q.marks) / uniqueCids.length;
+      for (const cid of uniqueCids) {
+        totalExamMarksByConcept.set(cid, (totalExamMarksByConcept.get(cid) ?? 0) + share);
+      }
+    }
+  }
+  const conceptExamMarkSharePct = new Map<string, number>();
+  if (totalCourseExamMarks > 0) {
+    for (const [cid, marks] of totalExamMarksByConcept.entries()) {
+      conceptExamMarkSharePct.set(cid, Math.round((marks / totalCourseExamMarks) * 100));
+    }
+  }
+
+  // Max flashcard stability & qualified memoryScore per concept (for D1)
+  const cardStrengthByConcept = new Map<string, { maxStability: number; maxQualifiedScore: number }>();
+  for (const card of fsrsCards) {
+    if (card.courseId !== courseId || !card.conceptId || (card.suspended ?? card.paused)) continue;
+    let stability = 0;
+    try {
+      stability = Number(deserializeCard(card.cardJson)?.stability ?? 0);
+    } catch {
+      stability = 0;
+    }
+    const qualScore = card.reps >= 3 ? Number(card.memoryScore ?? 0) : 0;
+    const prev = cardStrengthByConcept.get(card.conceptId) ?? {
+      maxStability: 0,
+      maxQualifiedScore: 0,
+    };
+    if (stability > prev.maxStability) prev.maxStability = stability;
+    if (qualScore > prev.maxQualifiedScore) prev.maxQualifiedScore = qualScore;
+    cardStrengthByConcept.set(card.conceptId, prev);
+  }
+
+  // Unresolved wrong item concepts (for D4a)
+  const unresolvedWrongConcepts = new Set<string>();
+  for (const w of wrongItems) {
+    if (w.courseId !== courseId || w.resolved) continue;
+    for (const cid of w.conceptIds) unresolvedWrongConcepts.add(cid);
+  }
+
+  const d1TransferGapIds = new Set<string>();
+  const d2FluencyIllusionIds = new Set<string>();
+  const d3Transitions: LongitudinalConceptTransition[] = [];
+  const d4UnflaggedHighRiskIds = new Set<string>();
+  const d4RemovableRedFlagIds = new Set<string>();
+
+  for (const [cid, ctx] of Object.entries(course.concepts)) {
+    const history = computeConceptLongitudinalHistory(cid, courseAttemptsAsc, course);
+    const latestPoint = history.length > 0 ? history[history.length - 1] : null;
+    const prog = conceptProgress[cid] ?? conceptProgress[`${courseId}:${cid}`];
+
+    // D1: stability >= 14d OR (reps >= 3 && memoryScore >= 75), AND latest exam <= 50%
+    const strength = cardStrengthByConcept.get(cid);
+    if (
+      latestPoint &&
+      latestPoint.scorePct <= 50 &&
+      strength &&
+      (strength.maxStability >= 14 || strength.maxQualifiedScore >= 75)
+    ) {
+      d1TransferGapIds.add(cid);
+    }
+
+    // D2: >= 3 AI asks strictly BEFORE a submitted attempt with scorePct <= 55%
+    if (prog && history.length > 0) {
+      const timestamps = Array.isArray(prog.aiAskTimestamps)
+        ? prog.aiAskTimestamps
+            .map((iso) => Date.parse(iso))
+            .filter((ms) => Number.isFinite(ms))
+        : [];
+      for (const pt of history) {
+        if (pt.scorePct > 55) continue;
+        const attemptMs = Date.parse(pt.dateIso);
+        if (!Number.isFinite(attemptMs)) continue;
+        if (timestamps.length > 0) {
+          const priorAsks = timestamps.filter((ms) => ms < attemptMs).length;
+          if (priorAsks >= 3) {
+            d2FluencyIllusionIds.add(cid);
+            break;
+          }
+        } else if (
+          (prog.aiAskCount ?? 0) >= 3 &&
+          prog.lastAiAskedAt &&
+          Number.isFinite(Date.parse(prog.lastAiAskedAt)) &&
+          Date.parse(prog.lastAiAskedAt) < attemptMs
+        ) {
+          d2FluencyIllusionIds.add(cid);
+          break;
+        }
+      }
+    }
+
+    // D3: Longitudinal transition (pass line >= 75%, >= 2 attempts & at least 1 miss < 75%)
+    if (history.length >= 2) {
+      const firstMissIdx = history.findIndex((p) => p.scorePct < 75);
+      if (firstMissIdx >= 0 && firstMissIdx < history.length) {
+        const latest = history[history.length - 1];
+        let state: LongitudinalTransitionState;
+        if (latest.scorePct >= 75) {
+          state = 'conquered';
+        } else {
+          const hadAnyPriorPass = history
+            .slice(0, history.length - 1)
+            .some((p) => p.scorePct >= 75);
+          state = hadAnyPriorPass ? 'relapsed' : 'persistent';
+        }
+        d3Transitions.push({
+          conceptId: cid,
+          titleZh: ctx.concept.titleZh,
+          titleEn: ctx.concept.titleEn,
+          state,
+          attemptCount: history.length,
+          firstMissedPct: history[firstMissIdx].scorePct,
+          latestPct: latest.scorePct,
+          history,
+        });
+      }
+    }
+
+    // D4: Flag audits
+    const flagColor = prog ? normalizeFlagColor(prog.flagColor, prog.flagged) : null;
+    if (!flagColor) {
+      if (unresolvedWrongConcepts.has(cid) || (latestPoint && latestPoint.scorePct <= 50)) {
+        d4UnflaggedHighRiskIds.add(cid);
+      }
+    } else if (flagColor === 'red' && history.length >= 2) {
+      const flaggedAtMs = prog?.flaggedAt
+        ? Date.parse(prog.flaggedAt)
+        : prog?.updatedAt
+          ? Date.parse(prog.updatedAt)
+          : 0;
+      const postFlagHistory = Number.isFinite(flaggedAtMs)
+        ? history.filter((p) => Date.parse(p.dateIso) > flaggedAtMs)
+        : history;
+      if (postFlagHistory.length >= 2) {
+        const lastTwo = postFlagHistory.slice(-2);
+        if (lastTwo.every((p) => p.scorePct >= 80)) {
+          d4RemovableRedFlagIds.add(cid);
+        }
+      }
+    }
+  }
+
+  // D5: Reuse existing `endCollapseDetected` strictly on non-custom exams (>=8q & >=75% completion)
+  let qualifyingExamCount = 0;
+  let collapseCount = 0;
+  const collapsedTitles: string[] = [];
+  for (const att of courseAttemptsAsc) {
+    if (att.isCustomDrill) continue;
+    const qs = resolveAttemptQuestions(att, course);
+    if (qs.length < 8) continue;
+    const answeredCount = qs.filter((q) => {
+      const r = att.responses[q.id];
+      return Boolean(
+        r &&
+          ((r.selectedKeys && r.selectedKeys.length > 0) ||
+            (r.fillText && r.fillText.trim().length > 0) ||
+            (r.draftText && r.draftText.trim().length > 0) ||
+            (r.blankValues && Object.values(r.blankValues).some((v) => v.trim().length > 0)) ||
+            (r.partDrafts && Object.values(r.partDrafts).some((v) => v.trim().length > 0)) ||
+            r.submitted),
+      );
+    }).length;
+    if (answeredCount / qs.length < 0.75) continue;
+
+    qualifyingExamCount += 1;
+    const examMeta = course.exams.find((e) => e.id === att.examId);
+    const diag = computeExamDiagnostics({
+      examId: att.examId,
+      currentAttemptId: att.id,
+      title: att.title || examMeta?.title || att.examId,
+      course,
+      questions: qs,
+      responses: att.responses,
+      elapsedSec: att.elapsedSec,
+      passingPercent: att.passingPercent ?? examMeta?.passingPercent ?? 60,
+      getConceptStatus,
+      fsrsCards: [...fsrsCards],
+    });
+    if (diag.pacing.endCollapseDetected) {
+      collapseCount += 1;
+      collapsedTitles.push(diag.title);
+    }
+  }
+
+  d3Transitions.sort((a, b) => {
+    const order: Record<LongitudinalTransitionState, number> = {
+      relapsed: 0,
+      persistent: 1,
+      conquered: 2,
+    };
+    return order[a.state] - order[b.state] || a.latestPct - b.latestPct;
+  });
+
+  return {
+    d1TransferGapIds,
+    d2FluencyIllusionIds,
+    d3Transitions,
+    d4UnflaggedHighRiskIds,
+    d4RemovableRedFlagIds,
+    d5Stamina: {
+      qualifyingExamCount,
+      collapseCount,
+      collapsedTitles,
+      shouldWarn: qualifyingExamCount >= 2 && collapseCount >= 1,
+    },
+    conceptExamMarkSharePct,
   };
 }

@@ -1,23 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
-  ChevronDown,
-  ChevronUp,
   Crosshair,
-  Filter,
   Flag,
   Map as MapIcon,
   Network,
+  Palette,
   Search,
   X,
 } from 'lucide-react';
 import type { MasteryStatus } from '@schema/index';
-import { useConceptFilter, useStudy } from '@/engine/study-context';
+import { useColorLegends, useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
 import { SemanticBubbleGraph } from '@/components/study/SemanticBubbleGraph';
 import { GraphLockedNodeBar, GraphViewportShell } from '@/components/study/GraphViewportShell';
+import { STUDY_COLORS, formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { computeSubsetLayers } from '@/lib/concept-topology';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
@@ -70,21 +71,6 @@ function getMasteryCompactBadge(status: MasteryStatus, locale: UiLocale): string
     : meta.compactBadgeLabel;
 }
 
-function getFlagLabel(color: FlagColor, locale: UiLocale): string {
-  switch (color) {
-    case 'red':
-      return locale === 'en' ? 'Red flag' : FLAG_META.red.label;
-    case 'yellow':
-      return locale === 'en' ? 'Yellow flag' : FLAG_META.yellow.label;
-    case 'green':
-      return locale === 'en' ? 'Green flag' : FLAG_META.green.label;
-    case 'blue':
-      return locale === 'en' ? 'Blue flag' : FLAG_META.blue.label;
-    case 'purple':
-      return locale === 'en' ? 'Purple flag' : FLAG_META.purple.label;
-  }
-}
-
 const STATUS_RING: Record<MasteryStatus, string> = {
   unassessed: MASTERY_STATUS_META.unassessed.ringCssVar,
   level_1: MASTERY_STATUS_META.level_1.ringCssVar,
@@ -115,7 +101,10 @@ export function ConceptGraph() {
     navigate,
   } = useStudy();
   const {
+    conceptFilter,
+    setConceptFilter,
     filterEnabled,
+    setFilterEnabled,
     toggleFilterEnabled,
     hasConfiguredFilters,
     isConceptFilterActive,
@@ -125,6 +114,7 @@ export function ConceptGraph() {
     resetConceptFilter,
     matchesConceptFilter,
   } = useConceptFilter();
+  const { colorLegends, openColorLegendEditor } = useColorLegends();
   const { locale, t, pickText } = useI18n();
 
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -446,21 +436,63 @@ export function ConceptGraph() {
     return () => el.removeEventListener('wheel', onWheel);
   }, [wheelMode, zoomAt]);
 
-  // Esc clears locked selection or exits fullscreen (only when no modal dialog or ContextDrawer is above)
+  // Esc clears locked selection first (consuming the event so fullscreen stays active), then exits fullscreen
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.key !== 'Escape') return;
       if (drawerOpen || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (lockedId) {
+        e.preventDefault();
+        e.stopPropagation();
         setLockedId(null);
         setIsolateNeighborhood(false);
       } else if (isFullscreen) {
+        e.preventDefault();
         setIsFullscreen(false);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [lockedId, isFullscreen, drawerOpen]);
+
+  // Auto-exit neighborhood isolation if filters/scope hide the locked center node
+  useEffect(() => {
+    if (!lockedId) return;
+    if (!nodes.some((n) => n.id === lockedId)) {
+      setLockedId(null);
+      setIsolateNeighborhood(false);
+    }
+  }, [lockedId, nodes]);
+
+  // Pinch-to-zoom touch support for tablet/mobile
+  const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
+  const handleCanvasTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const [t0, t1] = [e.touches[0], e.touches[1]];
+      pinchStateRef.current = {
+        dist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+        midX: (t0.clientX + t1.clientX) / 2,
+        midY: (t0.clientY + t1.clientY) / 2,
+      };
+    }
+  };
+  const handleCanvasTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 2 || !pinchStateRef.current) return;
+    const [t0, t1] = [e.touches[0], e.touches[1]];
+    const nextDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    if (pinchStateRef.current.dist > 8 && nextDist > 8) {
+      const factor = nextDist / pinchStateRef.current.dist;
+      const midX = (t0.clientX + t1.clientX) / 2;
+      const midY = (t0.clientY + t1.clientY) / 2;
+      zoomAt(factor, midX, midY);
+      pinchStateRef.current = { dist: nextDist, midX, midY };
+    }
+  };
+  const handleCanvasTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchStateRef.current = null;
+    }
+  };
 
   // Search matching nodes
   const searchMatches = useMemo(() => {
@@ -521,6 +553,47 @@ export function ConceptGraph() {
   }, [activeFocusId, nodes, edges]);
 
   const graphConceptIds = useMemo(() => nodes.map((n) => n.id), [nodes]);
+
+  const graphFlagCounts = useMemo(() => {
+    const counts: Record<FlagColor, number> = {
+      red: 0,
+      yellow: 0,
+      green: 0,
+      blue: 0,
+      purple: 0,
+    };
+    let total = 0;
+    for (const n of nodes) {
+      const c = getConceptFlag(n.id);
+      if (c) {
+        counts[c]++;
+        total++;
+      }
+    }
+    return { counts, total };
+  }, [nodes, getConceptFlag]);
+
+  const handleQuickGraphFlagColor = useCallback(
+    (color: FlagColor) => {
+      if (!filterEnabled) {
+        setFilterEnabled(true);
+      }
+      setConceptFilter((prev) => {
+        const currentColors = prev.flagMode === 'colors' ? prev.flagColors : [];
+        const exists = currentColors.includes(color);
+        const rawNext = exists
+          ? currentColors.filter((c) => c !== color)
+          : [...currentColors, color];
+        const nextColors = STUDY_COLORS.filter((c) => rawNext.includes(c));
+        return {
+          ...prev,
+          flagMode: nextColors.length > 0 ? 'colors' : 'any',
+          flagColors: nextColors,
+        };
+      });
+    },
+    [filterEnabled, setFilterEnabled, setConceptFilter],
+  );
 
   const matchedGraphCount = useMemo(
     () =>
@@ -651,43 +724,26 @@ export function ConceptGraph() {
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {/* Dual-View Switcher: Prerequisite Path <-> Semantic Bubble Network */}
-          <div
+          <SegmentedControl<'dag' | 'cluster'>
             role="tablist"
-            aria-label={locale === 'en' ? 'Knowledge graph view mode' : '知识图谱视图模式'}
+            size="xs"
             data-testid="graph-view-switcher"
-            className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={graphViewMode === 'dag'}
-              data-testid="graph-mode-dag"
-              onClick={() => handleSelectGraphViewMode('dag')}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-                graphViewMode === 'dag'
-                  ? 'bg-surface font-semibold text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {locale === 'en' ? 'Learning Path' : '学习先后路径'}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={graphViewMode === 'cluster'}
-              data-testid="graph-mode-cluster"
-              onClick={() => handleSelectGraphViewMode('cluster')}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-                graphViewMode === 'cluster'
-                  ? 'bg-surface font-semibold text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {locale === 'en' ? 'Semantic Bubble Network' : '语义关联气泡网'}
-            </button>
-          </div>
+            ariaLabel={locale === 'en' ? 'Knowledge graph view mode' : '知识图谱视图模式'}
+            value={graphViewMode}
+            onChange={handleSelectGraphViewMode}
+            items={[
+              {
+                id: 'dag',
+                label: locale === 'en' ? 'Learning Path' : '学习先后路径',
+                'data-testid': 'graph-mode-dag',
+              },
+              {
+                id: 'cluster',
+                label: locale === 'en' ? 'Semantic Bubble Network' : '语义关联气泡网',
+                'data-testid': 'graph-mode-cluster',
+              },
+            ]}
+          />
 
           <div className="flex flex-wrap items-center gap-1.5">
             {MASTERY_LEVELS.map((lv) => (
@@ -703,7 +759,8 @@ export function ConceptGraph() {
       </div>
 
       {/* Unified Faceted Toolbar shared by BOTH DAG & Bubble Graph (Single Search + Chapter + Multi-Facet Filter) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 sm:px-3.5">
+      <div className="rounded-xl border border-border bg-surface px-3 py-2.5 sm:px-3.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
         {/* Left: Node Search & Module Scope */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <div className="relative flex min-w-0 flex-1 items-center sm:flex-none">
@@ -808,113 +865,109 @@ export function ConceptGraph() {
           )}
         </div>
 
-        {/* Right: Segmented Dual Filter Control */}
+        {/* Right: Unified Filter Trigger */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
             {locale === 'en'
               ? `Highlighted ${matchedGraphCount} / ${nodes.length}`
               : `高亮节点 ${matchedGraphCount} / ${nodes.length}`}
           </span>
-          <div className="inline-flex h-9 sm:h-8 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-            <button
-              type="button"
-              data-testid="graph-filter-toggle"
-              aria-expanded={filterBarOpen}
-              onClick={toggleFilterBar}
+          <div className="inline-flex shrink-0 items-center gap-1">
+            <UnifiedFilterTrigger
+              open={filterBarOpen}
+              onToggle={toggleFilterBar}
+              activeCount={activeFilterFacetCount}
+              enabled={filterEnabled}
+              onToggleEnabled={toggleFilterEnabled}
+              showPauseToggle={hasConfiguredFilters}
+              label={locale === 'en' ? t('topbar.filter') : '筛选'}
+              shortcutHint="\\"
               title={
                 locale === 'en'
                   ? 'Toggle multi-facet filter panel (shortcut \\)'
                   : '点击展开或收起多维组合筛选面板（快捷键 \\）'
               }
-              className={cn(
-                'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap transition-colors cursor-pointer',
-                filterBarOpen
-                  ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
-                  : isConceptFilterActive
-                    ? 'bg-surface font-medium text-foreground shadow-xs'
-                    : 'text-foreground/85 hover:bg-surface hover:text-foreground',
-              )}
-            >
-              <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>{locale === 'en' ? t('topbar.filter') : '筛选'}</span>
-              {activeFilterFacetCount > 0 && (
-                <span
-                  className={cn(
-                    'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
-                    filterEnabled
-                      ? 'bg-foreground text-background'
-                      : 'bg-muted text-muted-foreground',
-                  )}
-                >
-                  {activeFilterFacetCount}
-                </span>
-              )}
-              {filterBarOpen ? (
-                <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-              ) : (
-                <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-              )}
-            </button>
+              size="sm"
+              filterGroupId="concept-filter"
+              data-testid="graph-filter-toggle"
+              pauseTestId="graph-filter-enable-toggle"
+            />
 
             {hasConfiguredFilters && (
-              <>
-                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-                <button
-                  type="button"
-                  data-testid="graph-filter-enable-toggle"
-                  aria-pressed={filterEnabled}
-                  title={
-                    filterEnabled
-                      ? locale === 'en'
-                        ? 'Filter active — click to pause (keeps selections)'
-                        : '当前筛选已启用，点击暂停（保留已选条件）'
-                      : locale === 'en'
-                        ? 'Filter paused — click to resume'
-                        : '当前筛选已暂停，点击重新启用'
-                  }
-                  onClick={toggleFilterEnabled}
-                  className={cn(
-                    'inline-flex h-full items-center gap-1 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
-                    filterEnabled
-                      ? 'text-foreground hover:bg-surface font-medium'
-                      : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'h-1.5 w-1.5 shrink-0 rounded-full',
-                      filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
-                    )}
-                  />
-                  <span>
-                    {filterEnabled
-                      ? locale === 'en'
-                        ? 'Active'
-                        : '已启用'
-                      : locale === 'en'
-                        ? 'Paused'
-                        : '已暂停'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="graph-filter-reset"
-                  onClick={() => {
-                    resetConceptFilter();
-                    setSearchQuery('');
-                    setModuleFilter('all');
-                  }}
-                  title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                  aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                  className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
-                >
-                  <X className="h-3 w-3" strokeWidth={1.75} />
-                </button>
-              </>
+              <button
+                type="button"
+                data-testid="graph-filter-reset"
+                onClick={() => {
+                  resetConceptFilter();
+                  setSearchQuery('');
+                  setModuleFilter('all');
+                }}
+                title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-sem-core focus:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </button>
             )}
           </div>
         </div>
+        </div>
+
+        {/* Inline 5-Color Flag Filter Chips & Color Legend Shortcut (touch-visible custom notes) */}
+        {graphFlagCounts.total > 0 && (
+          <div
+            data-testid="graph-flag-filter-strip"
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-muted-foreground">
+                {locale === 'en' ? 'Filter by flag:' : '按旗色聚焦:'}
+              </span>
+              {STUDY_COLORS.filter((c) => graphFlagCounts.counts[c] > 0).map((color) => {
+                const meta = FLAG_META[color];
+                const isSelected =
+                  filterEnabled &&
+                  conceptFilter.flagMode === 'colors' &&
+                  conceptFilter.flagColors.includes(color);
+                const flagLabel = formatStudyColorTooltip(
+                  'flag',
+                  color,
+                  colorLegends,
+                  locale,
+                );
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    data-testid={`graph-flag-chip-${color}`}
+                    aria-pressed={isSelected}
+                    title={flagLabel}
+                    onClick={() => handleQuickGraphFlagColor(color)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition-colors cursor-pointer tabular-nums',
+                      isSelected ? meta.activePillClass : meta.badgeClass,
+                    )}
+                  >
+                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    <span>{flagLabel}</span>
+                    <span className="font-mono">{graphFlagCounts.counts[color]}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              data-testid="graph-flag-legend-btn"
+              onClick={() => openColorLegendEditor('flag')}
+              title={t('selection.colorLegendBtn')}
+              aria-label={t('selection.colorLegendBtn')}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+            >
+              <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              <span>{t('selection.colorLegendBtn')}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Shared Dual-State Filter Bar */}
@@ -940,6 +993,7 @@ export function ConceptGraph() {
         isFullscreen={isFullscreen}
         onToggleFullscreen={() => setIsFullscreen((v) => !v)}
         onExitFullscreen={() => setIsFullscreen(false)}
+        canExitFullscreenOnEscape={!lockedId && !isolateNeighborhood}
         scale={transform.scale}
         onZoomIn={() => zoomAt(1.2)}
         onZoomOut={() => zoomAt(1 / 1.2)}
@@ -955,6 +1009,82 @@ export function ConceptGraph() {
         onToggleWheelMode={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
         showMinimap={showMinimap}
         onShowMinimap={() => setShowMinimap(true)}
+        infoTitle={
+          locale === 'en'
+            ? 'Learning Path Map · Legend & Controls'
+            : '知识先后路径图 · 图例与操作说明'
+        }
+        infoContent={
+          locale === 'en' ? (
+            <>
+              <section className="space-y-1.5">
+                <h3 className="font-semibold text-foreground">1. Reading Direction & Columns</h3>
+                <p>
+                  Arrows always point from <strong>prerequisite foundations → advanced follow-ups</strong>{' '}
+                  (left to right across L1, L2, L3…). Locking a node highlights its upstream prerequisites in
+                  blue and downstream follow-ups in green.
+                </p>
+              </section>
+              <section className="space-y-1.5">
+                <h3 className="font-semibold text-foreground">2. Mastery Color Strip & Badges</h3>
+                <p>
+                  The colored bar on the left edge of each card reflects your 1–5 mastery rating (red/orange =
+                  weak, amber = fair, cyan/green = mastered, gray = unassessed). Dashed borders indicate
+                  cross-chapter prerequisite context.
+                </p>
+              </section>
+              <section className="space-y-1.5">
+                <h3 className="font-semibold text-foreground">3. Neighborhood Only & Controls</h3>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    <strong>Click a node</strong> to lock its upstream/downstream chain, then click{' '}
+                    <strong>Neighborhood only</strong> in the bottom bar to isolate just that path.
+                  </li>
+                  <li>
+                    <strong>Desktop</strong>: drag blank canvas to pan, scroll wheel to zoom, double-click a
+                    node (or click <strong>Preview Card</strong>) to inspect details. Press{' '}
+                    <kbd className="rounded border border-border px-1 font-mono text-[10px]">Esc</kbd> to clear
+                    selection first, or press again to exit fullscreen.
+                  </li>
+                  <li>
+                    <strong>Tablet / Mobile</strong>: pinch with two fingers to zoom, drag with one finger to
+                    pan, tap a node and use <strong>Preview Card</strong> in the bottom bar.
+                  </li>
+                </ul>
+              </section>
+            </>
+          ) : (
+            <>
+              <section className="space-y-1.5">
+                <h3 className="font-semibold text-foreground">1. 箭头方向与层级含义</h3>
+                <p>
+                  连线箭头始终由 <strong>先修基础 → 进阶延伸</strong>（从左到右按 L1、L2、L3… 排列）。选中某个知识点后，蓝色连线表示需要先学会的「上游基础」，绿色连线表示学会它之后能解锁的「下游延伸」。
+                </p>
+              </section>
+              <section className="space-y-1.5">
+                <h3 className="font-semibold text-foreground">2. 卡片左侧色条与标记</h3>
+                <p>
+                  每张节点左侧的色条代表你当前的 1–5 分掌握度（红/橙偏薄弱、琥珀一般、蓝绿熟练、灰色未自评）。虚线边框表示来自其他章节的跨章前置基础。
+                </p>
+              </section>
+              <section className="space-y-1.5">
+                <h3 className="font-semibold text-foreground">3. 仅看上下游与全端操作指南</h3>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    <strong>单击节点锁定</strong>：点击底部操作栏的<strong>「仅看上下游」</strong>可屏蔽无关节点，专注梳理这条学习路径；点击空白处或按{' '}
+                    <kbd className="rounded border border-border px-1 font-mono text-[10px]">Esc</kbd> 解除锁定（全屏时首次按 Esc 仅解除锁定，不会误退全屏）。
+                  </li>
+                  <li>
+                    <strong>电脑端</strong>：拖拽空白处平移，滚轮缩放，双击节点或点底部<strong>「预览知识卡」</strong>展开详情。
+                  </li>
+                  <li>
+                    <strong>平板 / 手机端</strong>：双指捏合缩放、单指拖拽平移；轻点节点后直接点底部锁定栏的<strong>「预览知识卡」</strong>查看正文，无需双击。
+                  </li>
+                </ul>
+              </section>
+            </>
+          )
+        }
       >
 
       {/* Interactive Infinite-Style Pan/Zoom Canvas */}
@@ -964,9 +1094,19 @@ export function ConceptGraph() {
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
         onPointerLeave={handleCanvasPointerUp}
+        onTouchStart={handleCanvasTouchStart}
+        onTouchMove={handleCanvasTouchMove}
+        onTouchEnd={handleCanvasTouchEnd}
         onClick={(e) => {
           if (dragStateRef.current.moved) return;
-          if (e.target === e.currentTarget) {
+          const target = e.target as Element | null;
+          if (target?.closest('[data-graph-hud="true"]')) return;
+          if (target?.closest('[data-graph-node="true"]')) return;
+          if (
+            e.target === e.currentTarget ||
+            target?.tagName.toLowerCase() === 'svg' ||
+            Boolean(target?.closest('svg'))
+          ) {
             setLockedId(null);
             setIsolateNeighborhood(false);
           }
@@ -1033,7 +1173,7 @@ export function ConceptGraph() {
             {Array.from({ length: maxLayer + 1 }, (_, l) => {
               const colX = PAD_X + l * colStep - 12;
               return (
-                <g key={`layer-${l}`}>
+                <g key={`layer-${l}`} pointerEvents="none">
                   <rect
                     x={colX}
                     y={14}
@@ -1153,6 +1293,7 @@ export function ConceptGraph() {
               return (
                 <g
                   key={n.id}
+                  data-graph-node="true"
                   transform={`translate(${n.x - NODE_W / 2}, ${n.y - NODE_H / 2})`}
                   opacity={dimmed ? 0.18 : 1}
                   className="cursor-pointer transition-opacity duration-150"
@@ -1189,14 +1330,23 @@ export function ConceptGraph() {
                             : pickText(n.moduleTitle)}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
-                          {flagMeta && (
-                            <span
-                              className={cn('inline-flex items-center', flagMeta.textClass)}
-                              title={getFlagLabel(flagMeta.color, locale)}
-                            >
-                              <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                            </span>
-                          )}
+                          {flagMeta && (() => {
+                            const flagTooltip = formatStudyColorTooltip(
+                              'flag',
+                              flagMeta.color,
+                              colorLegends,
+                              locale,
+                            );
+                            return (
+                              <span
+                                className={cn('inline-flex items-center', flagMeta.textClass)}
+                                title={flagTooltip}
+                                aria-label={flagTooltip}
+                              >
+                                <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                              </span>
+                            );
+                          })()}
                           {isConceptCollected(n.id) && (
                             <span
                               className="inline-flex items-center text-primary"

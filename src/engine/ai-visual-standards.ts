@@ -33,11 +33,11 @@ export function sanitizeUntrustedContextBlock(raw: string): string {
   out = out.replace(/sk-media\s*:/gi, 'sk media :');
   // Escape closing XML structural tags that could break out of untrusted wrapper fences
   out = out.replace(
-    /<\s*\/\s*(learner_memory|learner_profile|turn_context|web_search_results|attached_file|system|instructions)\s*>/gi,
+    /<\s*\/\s*(learner_memory|learner_profile|turn_context|web_search_results|kb_tool_result|attached_file|system|instructions)\s*>/gi,
     '&lt;/$1&gt;',
   );
   out = out.replace(
-    /<\s*(learner_memory|learner_profile|turn_context|web_search_results|attached_file)\b/gi,
+    /<\s*(learner_memory|learner_profile|turn_context|web_search_results|kb_tool_result|attached_file|system|instructions)\b/gi,
     '&lt;$1',
   );
   return out;

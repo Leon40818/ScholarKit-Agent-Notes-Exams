@@ -1,7 +1,6 @@
 import { createPortal } from 'react-dom';
 import { Highlighter, Quote, RotateCcw } from 'lucide-react';
 import { AiMemoryDrawer } from './AiMemoryDrawer';
-import { AiSettingsDialog } from './AiSettingsDialog';
 import { AiComposer } from './tutor/AiComposer';
 import { AiContextMonitorPopover } from './tutor/AiContextMonitorPopover';
 import { AiHeaderBar } from './tutor/AiHeaderBar';
@@ -14,10 +13,6 @@ export function AiTutorPanel() {
   const {
     isEn,
     activeCourse,
-    config,
-    settingsOpen,
-    setSettingsOpen,
-    settingsInitialTab,
     memoryDrawerOpen,
     setMemoryDrawerOpen,
     workspace,
@@ -26,7 +21,6 @@ export function AiTutorPanel() {
     markConceptWeakness,
     pendingDistillDrafts,
     setPendingDistillDrafts,
-    handleSaveConfig,
     handlePanelKeyDown,
     answerSelection,
     setAnswerSelection,
@@ -130,15 +124,6 @@ export function AiTutorPanel() {
           </div>,
           document.body,
         )}
-
-      {/* AI Settings Modal */}
-      <AiSettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        config={config}
-        onSave={handleSaveConfig}
-        initialTab={settingsInitialTab}
-      />
 
       {/* Personal Memory Bank Drawer */}
       <AiMemoryDrawer

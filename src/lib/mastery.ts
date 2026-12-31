@@ -241,6 +241,16 @@ export function masteryToScore(status: MasteryStatus): number {
   }
 }
 
+export function scoreToMasteryStatus(score: number): MasteryStatus {
+  const s = Math.round(score);
+  if (s === 1) return 'level_1';
+  if (s === 2) return 'level_2';
+  if (s === 3) return 'level_3';
+  if (s === 4) return 'level_4';
+  if (s === 5) return 'level_5';
+  return 'unassessed';
+}
+
 export function isWeakMastery(status: MasteryStatus): boolean {
   return status === 'level_1' || status === 'level_2' || status === 'level_3';
 }

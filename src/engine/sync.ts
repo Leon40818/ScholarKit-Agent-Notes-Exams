@@ -1,5 +1,7 @@
 import {
   ALL_PROGRESS_SECTIONS,
+  FSRS_SETTING_KINDS,
+  STUDY_DECORATION_SETTING_KINDS,
   TIER1_PROGRESS_SECTIONS,
   applyLoadFilters,
   isProgressSectionKey,
@@ -8,10 +10,16 @@ import {
   replaceAllProgress,
   resolveImportSections,
   sanitizeStoredFsrsCard,
+  stripEphemeralCachePayloadsFromThread,
   type ConceptProgressRecord,
   type ProgressImportSnapshot,
   type ProgressSectionKey,
+  type UserSettingRecord,
 } from './db';
+import {
+  STUDY_COLOR_LEGENDS_SETTING_KEY,
+  STUDY_COLOR_LEGENDS_SETTING_KIND,
+} from '@/lib/annotation-colors';
 import { normalizeQuestionTelemetry } from '@/lib/exam-telemetry';
 import {
   getLiveCombinedSnapshot,
@@ -93,6 +101,7 @@ export async function buildModularSnapshotPayload(
     sections: requested,
     courseId: options?.courseId,
     stripReasoning: options?.stripReasoning,
+    stripEphemeralCachePayloads: true,
     conceptIdsFilter: options?.conceptIdsFilter,
     filterDescription: options?.filterDescription,
   };
@@ -184,8 +193,38 @@ export async function buildModularSnapshotPayload(
     payloadObj.aiMemories = snapshot.aiMemories ?? [];
   }
 
-  if (sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets')) {
-    payloadObj.userSettings = snapshot.userSettings ?? [];
+  const hasFsrs = sectionSet.has('fsrs');
+  const hasPresets =
+    sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets');
+
+  if (hasMastery || hasFlags || hasFsrs || hasPresets) {
+    const routedSettingsByKey = new Map<string, UserSettingRecord>();
+    for (const s of snapshot.userSettings ?? []) {
+      const isFsrsSetting = FSRS_SETTING_KINDS.has(s.kind);
+      const isDecorationSetting = STUDY_DECORATION_SETTING_KINDS.has(s.kind);
+      const isColorLegend =
+        s.kind === STUDY_COLOR_LEGENDS_SETTING_KIND ||
+        s.key === STUDY_COLOR_LEGENDS_SETTING_KEY;
+
+      if (hasMastery && isDecorationSetting) {
+        routedSettingsByKey.set(s.key, s);
+        continue;
+      }
+      if (hasFlags && isColorLegend) {
+        routedSettingsByKey.set(s.key, s);
+        continue;
+      }
+      if (hasFsrs && (isFsrsSetting || isDecorationSetting)) {
+        routedSettingsByKey.set(s.key, s);
+        continue;
+      }
+      if (hasPresets && !isFsrsSetting && !isDecorationSetting) {
+        routedSettingsByKey.set(s.key, s);
+      }
+    }
+    if (routedSettingsByKey.size > 0 || hasPresets) {
+      payloadObj.userSettings = Array.from(routedSettingsByKey.values());
+    }
   }
 
   if (sectionSet.has('analytics_logs')) {
@@ -195,7 +234,7 @@ export async function buildModularSnapshotPayload(
   }
 
   if (sectionSet.has('ai_threads')) {
-    payloadObj.aiThreads = snapshot.aiThreads ?? [];
+    payloadObj.aiThreads = (snapshot.aiThreads ?? []).map(stripEphemeralCachePayloadsFromThread);
   }
 
   const json = JSON.stringify(payloadObj, null, 2);
@@ -332,11 +371,18 @@ export async function syncToBoundFile(): Promise<boolean> {
           }
           const loadSnapshot = isLocalFileOnlyActive()
             ? getLiveCombinedSnapshot()
-            : loadAllProgress({ includeAiThreads: false });
+            : loadAllProgress({ includeAiThreads: false, stripEphemeralCachePayloads: true });
           void loadSnapshot
             .then(async (snapshot) => {
+              const cleanSnapshot =
+                snapshot.aiThreads && snapshot.aiThreads.length > 0
+                  ? {
+                      ...snapshot,
+                      aiThreads: snapshot.aiThreads.map(stripEphemeralCachePayloadsFromThread),
+                    }
+                  : snapshot;
               const writable = await handle.createWritable();
-              await writable.write(JSON.stringify(snapshot));
+              await writable.write(JSON.stringify(cleanSnapshot));
               await writable.close();
               return true;
             })

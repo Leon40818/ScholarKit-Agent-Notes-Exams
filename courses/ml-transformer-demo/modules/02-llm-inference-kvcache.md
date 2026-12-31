@@ -38,7 +38,7 @@ In Week 1 we saw that causal masking guarantees past token representations never
 
 ![Prefill vs Decode and KV-Cache Architecture](../assets/kv-cache-prefill-decode.svg)
 
-::::concept{id="inf-prefill-decode" titleEn="Prefill vs. Decode Phases & Arithmetic Intensity" titleZh="预填充与解码阶段及算术强度分化" priority="core" prereqs="attn-causal-mask,attn-complexity" src="kwon2023:sec2" reason="决定 LLM 服务调度策略、批处理扩容与 TTFT/TPOT 延迟调优的底层屋顶线原理"}
+::::concept{id="inf-prefill-decode" titleEn="Prefill vs. Decode Phases & Arithmetic Intensity" titleZh="预填充与解码阶段及算术强度分化" priority="core" importance="95" prereqs="attn-causal-mask,attn-complexity" relations="extends:attn-complexity" src="kwon2023:sec2" reason="决定 LLM 服务调度策略、批处理扩容与 TTFT/TPOT 延迟调优的底层屋顶线原理"}
 :::en
 - **:term[Prefill phase]{id="prefill-phase"}:** Processes all $S$ prompt tokens in parallel (`[B, S, d_model]`) via dense matrix-matrix multiplication (**GEMM**), yielding high arithmetic intensity (FLOPs per byte). It is ==compute-bound::阶段 1 硬件瓶颈== and directly governs ==TTFT (Time to First Token)::首字延迟指标==.
 - **:term[Decode phase]{id="decode-phase"}:** Generates one token per step (`[B, 1, d_model]`) via matrix-vector operations (**GEMV**) that must stream full model weights and cached $K, V$ tensors from GPU HBM. Because arithmetic intensity is low, it is ==memory-bandwidth-bound::阶段 2 硬件瓶颈== and directly governs ==TPOT (Time Per Output Token)::单字生成延迟==.
@@ -51,7 +51,7 @@ In Week 1 we saw that causal masking guarantees past token representations never
 :::
 ::::
 
-::::concept{id="inf-kv-cache" titleEn="KV-Cache Mechanism & Exact Memory Footprint" titleZh="KV-Cache 机制与精确显存公式" priority="core" prereqs="attn-causal-mask,inf-prefill-decode" src="kwon2023:sec2" reason="必考显存容量核算公式，且是评估最大并发批大小的核心约束"}
+::::concept{id="inf-kv-cache" titleEn="KV-Cache Mechanism & Exact Memory Footprint" titleZh="KV-Cache 机制与精确显存公式" priority="core" importance="98" prereqs="attn-causal-mask,inf-prefill-decode" relations="implements:attn-causal-mask" src="kwon2023:sec2" reason="必考显存容量核算公式，且是评估最大并发批大小的核心约束"}
 :::en
 - **Computational savings:** By persisting historical Key and Value tensors in GPU HBM, :term[KV-Cache]{id="kv-cache"} avoids re-projecting all prior tokens at every decode step; each new token only projects $q_t, k_t, v_t$, appends $(k_t, v_t)$, and attends $q_t$ over the cached sequence.
 - **Exact capacity formula:** Across $L$ transformer layers, $n_{\mathrm{kv}}$ KV heads per layer, head width $d_h$, total sequence length $S$, batch size $B$, and precision width $b$ bytes per element (e.g., $2$ bytes for FP16/BF16): $\text{KV Bytes} =$ ==$2 \cdot L \cdot n_{\mathrm{kv}} \cdot d_h \cdot S \cdot B \cdot b$::精确字节公式==.
@@ -66,14 +66,14 @@ In Week 1 we saw that causal masking guarantees past token representations never
 
 ::::bilingual
 :::en
-The PyTorch snippet below illustrates one autoregressive decode step appending $(k_t, v_t)$ to the per-layer KV-Cache and expanding KV heads to match $n_q$ query heads under GQA:
+The PyTorch snippet below illustrates one autoregressive decode step appending $(k_t, v_t)$ to the per-layer KV-Cache and aligning GQA KV heads with $n_q$ query heads (Lines 14–20 highlighted):
 :::
 :::zh
-下方 PyTorch 代码展示了单步自回归解码如何将新投影的 $(k_t, v_t)$ 追加进本层 KV-Cache，并在 GQA 下将 KV 头与 $n_q$ 个查询头对齐计算注意力：
+下方 PyTorch 代码展示了单步自回归解码如何将新投影的 $(k_t, v_t)$ 追加进本层 KV-Cache，并在 GQA 下将 KV 头与 $n_q$ 个查询头对齐计算注意力（高亮第 14–20 行）：
 :::
 ::::
 
-```python
+```python {14-20} showLineNumbers
 import math
 import torch
 import torch.nn.functional as F
@@ -112,7 +112,7 @@ While KV-Cache eliminates redundant decode projections, its HBM footprint grows 
 :::
 ::::
 
-::::concept{id="inf-mha-mqa-gqa" titleEn="MHA vs. MQA vs. GQA (Grouped-Query Attention)" titleZh="多头、多查询与分组查询注意力对比" priority="core" prereqs="attn-multi-head,inf-kv-cache" src="ainslie2023:sec2" reason="现代开源大模型标配架构选择，直接决定 KV-Cache 压缩比与最大并发批大小"}
+::::concept{id="inf-mha-mqa-gqa" titleEn="MHA vs. MQA vs. GQA (Grouped-Query Attention)" titleZh="多头、多查询与分组查询注意力对比" priority="core" importance="92" prereqs="attn-multi-head,inf-kv-cache" relations="extends:attn-multi-head,contrasts:attn-multi-head" src="ainslie2023:sec2" reason="现代开源大模型标配架构选择，直接决定 KV-Cache 压缩比与最大并发批大小"}
 :::en
 - **Architecture spectrum:** All three variants retain full $n_q$ query heads ($W_Q$ unchanged) and vary only the number of Key/Value head pairs $n_{\mathrm{kv}}$: **MHA** uses $n_{\mathrm{kv}} = n_q$; **MQA** uses $n_{\mathrm{kv}} = 1$; **:term[GQA]{id="gqa"}** uses $1 < n_{\mathrm{kv}} < n_q$ with group ratio $G = n_q / n_{\mathrm{kv}}$.
 - **Memory & bandwidth compression:** Sharing each KV head pair across $G$ query heads reduces both KV-Cache capacity and per-step KV HBM read volume by a factor of ==$G = n_q / n_{\mathrm{kv}}$::压缩倍数公式==.
@@ -125,7 +125,8 @@ While KV-Cache eliminates redundant decode projections, its HBM footprint grows 
 :::
 ::::
 
-:::compare{title="MHA vs. GQA vs. MQA · 注意力头共享机制全面对比" concepts="inf-mha-mqa-gqa,inf-kv-cache"}
+::::compare{titleEn="MHA vs. GQA vs. MQA Comparison Matrix" titleZh="多头、分组查询与多查询注意力全面对比" concepts="inf-mha-mqa-gqa,inf-kv-cache"}
+:::en
 | Comparison Dimension | MHA (Multi-Head) | GQA (Grouped-Query) | MQA (Multi-Query) |
 | :--- | :--- | :--- | :--- |
 | [!] **KV Head Count ($n_{\mathrm{kv}}$)** | $n_{\mathrm{kv}} = n_q$ (1 KV per Q) | $1 < n_{\mathrm{kv}} < n_q$ ($G$ Qs per KV) | $n_{\mathrm{kv}} = 1$ (all Qs share 1 KV) |
@@ -134,15 +135,35 @@ While KV-Cache eliminates redundant decode projections, its HBM footprint grows 
 | **Query Projection ($W_Q$)** | Full $n_q \cdot d_h$ output width | Full $n_q \cdot d_h$ (unchanged) | Full $n_q \cdot d_h$ (unchanged) |
 | **Quality vs. Stability** | Highest reference quality | **Near-MHA quality** (Llama-3 / Qwen standard) | Slight quality drop; harder to stabilize |
 :::
+:::zh
+| 对比维度 | MHA（多头注意力） | GQA（分组查询注意力） | MQA（多查询注意力） |
+| :--- | :--- | :--- | :--- |
+| [!] **KV 头数量 ($n_{\mathrm{kv}}$)** | $n_{\mathrm{kv}} = n_q$（每 Q 独享 1 组 KV） | $1 < n_{\mathrm{kv}} < n_q$（每 $G$ 个 Q 共享 1 组 KV） | $n_{\mathrm{kv}} = 1$（全部 Q 共享 1 组 KV） |
+| [!] **KV-Cache 压缩倍数** | $1\times$（基线） | **缩减 $G = n_q / n_{\mathrm{kv}}$ 倍** | **缩减 $n_q$ 倍**（极致压缩） |
+| [!] **解码 HBM KV 访存流量** | 最高（极早卡死并发批大小） | **较低**（显著放大 $B$ 与吞吐） | 理论最低 |
+| **查询投影矩阵 ($W_Q$)** | 完整 $n_q \cdot d_h$ 输出宽度 | 完整 $n_q \cdot d_h$（保持不变） | 完整 $n_q \cdot d_h$（保持不变） |
+| **模型质量与训练稳定性** | 最高参考基线 | **逼近 MHA 质量**（Llama-3 / Qwen 标配） | 质量略有下滑；训练较难稳定 |
+:::
+::::
 
-:::example{title="Worked Calculation: 7B GQA Model KV-Cache Footprint · 7B GQA 模型显存精确核算" kind="worked" fade="true" concepts="inf-kv-cache,inf-mha-mqa-gqa"}
+::::example{titleEn="Worked Calculation: 7B GQA Model KV-Cache Footprint" titleZh="7B GQA 模型 KV-Cache 显存精确核算" kind="worked" fade="true" concepts="inf-kv-cache,inf-mha-mqa-gqa"}
+:::en
 Calculate the exact FP16 ($b = 2\text{ Bytes}$) KV-Cache footprint for a Llama-style 7B GQA model with $L = 32$ layers, $n_q = 32$ query heads, $n_{\mathrm{kv}} = 8$ KV heads ($G = 4$), head width $d_h = 128$, sequence length $S = 4096$, and batch size $B = 4$.
 
 1. **Per-Token, Per-Layer KV Bytes:** Multiply K+V factor ($2$), KV heads ($n_{\mathrm{kv}} = 8$), head dimension ($d_h = 128$), and FP16 size ($2\text{ B}$): $2 \times 8 \times 128 \times 2 = 4{,}096\text{ Bytes} = 4\text{ KiB}$.
 2. **Per-Token Across All 32 Layers:** Multiply by $L = 32$ layers: $32 \times 4\text{ KiB} = 128\text{ KiB/token}$.
 3. **Single Request ($S = 4096$ Tokens):** Multiply by sequence length: $4096 \times 128\text{ KiB} = 524{,}288\text{ KiB} = 512\text{ MiB} = 0.5\text{ GiB/request}$.
-4. **Full Batch ($B = 4$ Requests) & MHA Contrast:** Multiply by $B = 4$ to obtain **$2.0\text{ GiB}$** total KV-Cache ($2^{31}\text{ Bytes}$). Under equivalent MHA ($n_{\mathrm{kv}} = 32$), the same batch would consume $4\times$ as much (**$8.0\text{ GiB}$**).
+4. **Full Batch ($B = 4$) & MHA Contrast:** Multiply by $B = 4$ to obtain **$2.0\text{ GiB}$** total KV-Cache ($2^{31}\text{ Bytes}$). Under equivalent MHA ($n_{\mathrm{kv}} = 32$), the same batch would consume $4\times$ as much (**$8.0\text{ GiB}$**).
 :::
+:::zh
+计算一个 Llama 风格 7B GQA 模型在 FP16（$b = 2\text{ B}$）下的精确 KV-Cache 占用：层数 $L = 32$，查询头 $n_q = 32$，KV 头 $n_{\mathrm{kv}} = 8$（$G = 4$），单头维 $d_h = 128$，序列长 $S = 4096$，批大小 $B = 4$。
+
+1. **单 Token 单层 KV 字节数：** 将 K+V 系数（$2$）、KV 头数（$n_{\mathrm{kv}} = 8$）、单头维度（$d_h = 128$）与 FP16 字节数（$2\text{ B}$）相乘：$2 \times 8 \times 128 \times 2 = 4{,}096\text{ B} = 4\text{ KiB}$。
+2. **单 Token 全模型 32 层：** 乘以层数 $L = 32$，得 $32 \times 4\text{ KiB} = 128\text{ KiB/token}$。
+3. **单条请求（$S = 4096$）：** 乘以序列长度，得 $4096 \times 128\text{ KiB} = 512\text{ MiB} = 0.5\text{ GiB/请求}$。
+4. **整批并发（$B = 4$）与 MHA 对比：** 乘以 $B = 4$ 得总 KV-Cache 为 **$2.0\text{ GiB}$**；若换为等效 MHA（$n_{\mathrm{kv}} = 32$），同配置显存将暴涨 $4\times$ 至 **$8.0\text{ GiB}$**。
+:::
+::::
 
 ## 3. Systems-Level HBM Optimizations: FlashAttention & PagedAttention · 系统级显存优化
 
@@ -155,7 +176,7 @@ GQA 等架构改进降低了 KV-Cache 的*理论*体积，但系统层面仍残�
 :::
 ::::
 
-::::concept{id="inf-flash-attention" titleEn="FlashAttention: IO-Aware Tiling & Online Softmax" titleZh="FlashAttention：IO 感知分块与在线 Softmax" priority="important" prereqs="attn-scaled-dot,attn-complexity" src="dao2022:sec3" reason="消除长序列 HBM 读写瓶颈的事实标准内核，常考精确性、FLOPs 不变与 O(N) 显存"}
+::::concept{id="inf-flash-attention" titleEn="FlashAttention: IO-Aware Tiling & Online Softmax" titleZh="FlashAttention：IO 感知分块与在线 Softmax" priority="important" importance="87" prereqs="attn-scaled-dot,attn-complexity" relations="implements:attn-scaled-dot,contrasts:inf-paged-attention" src="dao2022:sec3" reason="消除长序列 HBM 读写瓶颈的事实标准内核，常考精确性、FLOPs 不变与 O(N) 显存"}
 :::en
 - **GPU memory hierarchy insight:** On modern GPUs, on-chip **SRAM** is orders of magnitude faster than off-chip **HBM** (e.g., ~19 TB/s vs. ~2–3 TB/s) but holds only tens of megabytes. Standard attention wastes time shuttling $N \times N$ matrices ($S$ and $P$) back and forth to HBM.
 - **Tiling + online softmax:** :term[FlashAttention]{id="flash-attention"} loads small tiles of $Q, K, V$ into SRAM, fuses matmul/scale/mask/softmax/value aggregation in one kernel, and uses ==online softmax::核心数值技巧== (tracking running row maximum $m$ and normalizer $\ell$) to rescale partial outputs without ever storing the $N \times N$ matrix in HBM.
@@ -168,7 +189,7 @@ GQA 等架构改进降低了 KV-Cache 的*理论*体积，但系统层面仍残�
 :::
 ::::
 
-::::concept{id="inf-paged-attention" titleEn="PagedAttention & Virtual-Memory KV Block Tables" titleZh="PagedAttention 与虚拟内存 KV 分页管理" priority="important" prereqs="inf-kv-cache,inf-mha-mqa-gqa" src="kwon2023:sec4" reason="vLLM 等现代推理引擎核心机制，重点理解非连续物理块映射与写时复制前缀共享"}
+::::concept{id="inf-paged-attention" titleEn="PagedAttention & Virtual-Memory KV Block Tables" titleZh="PagedAttention 与虚拟内存 KV 分页管理" priority="important" importance="90" prereqs="inf-kv-cache,inf-mha-mqa-gqa" relations="implements:inf-kv-cache,relates:inf-flash-attention" src="kwon2023:sec4" reason="vLLM 等现代推理引擎核心机制，重点理解非连续物理块映射与写时复制前缀共享"}
 :::en
 - **Fragmentation problem:** Because output length is unknown at request arrival, pre-allocating a contiguous KV buffer of size $S_{\max}$ per sequence causes massive ==internal fragmentation::传统静态分配缺陷== and reservation waste (often 60%–80% unused HBM).
 - **OS virtual-memory paging:** :term[PagedAttention]{id="paged-attention"} splits each sequence's KV-Cache into fixed-size logical blocks (e.g., 16 tokens/block) mapped via a per-request **==Block Table::核心映射数据结构==** to ==non-contiguous physical blocks::物理存储特征== allocated strictly on demand, bounding memory waste to less than one block per sequence.
@@ -205,20 +226,41 @@ graph LR
   LA2 -->|Block Table A| P3
 ```
 
-:::pitfall{title="易错警示：大模型推理优化中的三大高频误区"}
-1. **显存核算双漏项：** 误判时常忘记 KV-Cache 需同时存 Key 和 Value（漏乘系数 $2$），或直接拿查询头数 $n_q$ 代入 GQA 模型——这会导致估算偏差 $2\times$ 甚至 $4\times$ 以上。**防错判据：** 写公式必先写清 $2 \cdot L \cdot n_{\mathrm{kv}} \cdot d_h \cdot S \cdot B \cdot b$ 七项因子并逐项核对。
-2. **混淆 Prefill 与 Decode 的受限类型与 KV-Cache 作用：** 误以为“KV-Cache 能降低无共享前缀单次 Prefill 的 FLOPs”或“Decode 是算力受限”。**防错判据：** Prefill 是一次性大矩阵 GEMM（算力受限，KV-Cache 只写不省算力）；Decode 是单步 GEMV（显存带宽受限，KV-Cache 省重复投影但带来 HBM 读取压力）。
-3. **误将 FlashAttention 当作稀疏/近似注意力：** 误以为显存从 $O(N^2)$ 降到 $O(N)$ 必然牺牲精度或把 FLOPs 降成线性 $O(Nd)$。**防错判据：** FlashAttention 是 **IO 感知精确算子**，FLOPs 仍是 $O(N^2 d)$，优化的是 HBM 读写次数与显存占用，精度零妥协。
+::::pitfall{titleEn="Three High-Frequency Misconceptions in LLM Inference Optimization" titleZh="易错警示：大模型推理优化中的三大高频误区"}
+:::en
+1. **Double Omission in KV-Cache Sizing:** Forgetting the factor of $2$ (for both K and V) or substituting $n_q$ instead of $n_{\mathrm{kv}}$ in a GQA model under- or over-estimates HBM by $2\times$–$4\times$. Always write all seven factors: $2 \cdot L \cdot n_{\mathrm{kv}} \cdot d_h \cdot S \cdot B \cdot b$.
+2. **Swapping Prefill/Decode Bottlenecks:** Believing KV-Cache reduces FLOPs on an unshared Prefill or that Decode is compute-bound. Prefill is compute-bound GEMM (KV-Cache only writes); Decode is memory-bandwidth-bound GEMV.
+3. **Treating FlashAttention as Approximate:** Assuming $O(N)$ memory means sparse approximation or linear $O(Nd)$ FLOPs. FlashAttention is **mathematically exact** with $O(N^2 d)$ FLOPs, accelerating execution by cutting HBM I/O.
 :::
+:::zh
+1. **显存核算双漏项：** 容易忘记同时存 K 与 V 的系数 $2$，或把查询头 $n_q$ 直接代入 GQA 模型导致 $2\times$–$4\times$ 偏差。写公式必核对七项因子：$2 \cdot L \cdot n_{\mathrm{kv}} \cdot d_h \cdot S \cdot B \cdot b$。
+2. **混淆 Prefill 与 Decode 受限类型：** 误以为 KV-Cache 能减少无共享前缀的单次 Prefill FLOPs 或 Decode 是算力受限。Prefill 是算力受限 GEMM（KV 只写不省算力）；Decode 才是显存带宽受限 GEMV。
+3. **误将 FlashAttention 当作近似注意力：** 误以为 $O(N)$ 显存必然牺牲精度或把 FLOPs 降成 $O(Nd)$。FlashAttention 是 **IO 感知精确算子**，FLOPs 仍为 $O(N^2 d)$，精度零妥协。
+:::
+::::
 
-:::condition{title="协同部署边界：为什么生产级 LLM 引擎同时启用 GQA + FlashAttention + PagedAttention？"}
-三项技术作用于完全正交的维度，互不替代：
-- **GQA（模型架构层）：** 训练/权重量化前即确定，将每 token 的理论 KV 字节数压缩 $G = n_q / n_{\mathrm{kv}}$ 倍；
+::::condition{titleEn="Orthogonal Synergy: Why Production Stacks Enable GQA + FlashAttention + PagedAttention Together" titleZh="协同部署边界：为什么生产引擎同时启用 GQA + FlashAttention + PagedAttention？"}
+:::en
+These three techniques optimize orthogonal layers and multiply each other rather than competing:
+- **GQA (Model Architecture):** Cuts theoretical KV bytes per token by $G = n_q / n_{\mathrm{kv}}$ before deployment.
+- **FlashAttention (Operator Kernel):** Eliminates $O(N^2)$ HBM read/write traffic during long-context prefill and training.
+- **PagedAttention (Runtime Allocator):** Eliminates 60%–80% static-reservation fragmentation during concurrent decode and unlocks Copy-on-Write prefix sharing.
+:::
+:::zh
+三项技术作用于完全正交的维度，互不替代而呈乘数叠加：
+- **GQA（模型架构层）：** 训练/部署前即将每 token 的理论 KV 字节数压缩 $G = n_q / n_{\mathrm{kv}}$ 倍；
 - **FlashAttention（算子内核层）：** 在长上下文 Prefill 与训练期消除 $O(N^2)$ HBM 读写与显存峰值；
-- **PagedAttention（运行时内存管理层）：** 在动态多并发 Decode 期消除按最大长度预分配的显存碎片并支持多请求前缀共享，把剩余 HBM 真正转化为有效批大小 $B$。
+- **PagedAttention（运行时显存管理层）：** 在动态多并发 Decode 期消除预分配碎片并支持多请求前缀共享，把剩余 HBM 真正转化为有效批大小 $B$。
 :::
+::::
 
-:::intuition{title="中文直觉：用「操作系统虚拟内存」与「餐厅后厨」串联推理系统"}
-- **Prefill vs. Decode 像后厨备菜与零点上菜：** Prefill 是开餐前一次性切好一整箱蔬菜（刀功算力拉满，决定顾客多久吃到第一口菜 = TTFT）；Decode 是每来一张零散加菜小票就得跑回冷库把全套调料搬出来只炒一盘菜（时间全花在来回搬运路上 = HBM 显存带宽受限，决定每道菜间隔 = TPOT）。
-- **PagedAttention 就是 GPU 版的 OS 虚拟内存分页：** 操作系统从不要求每个进程在物理内存里占满一整块连续的 16 GB 空间，而是按 4 KB 页表动态映射物理页框；PagedAttention 把完全相同的页表哲学搬到了 KV-Cache 显存池里。
+::::intuition{titleEn="OS Virtual Memory & Restaurant Kitchen Analogies" titleZh="直觉类比：用「操作系统虚拟内存」与「餐厅后厨」串联推理系统"}
+:::en
+- **Prefill vs. Decode = Prep vs. A-la-Carte:** Prefill chops an entire crate of vegetables in one burst (compute-bound, sets TTFT); Decode walks back to the cold room for the whole spice rack to cook one dish per ticket (HBM bandwidth-bound, sets TPOT).
+- **PagedAttention = GPU Virtual Memory:** Just as an OS never demands a single contiguous 16 GB RAM slab per process and instead maps 4 KB pages via page tables, PagedAttention brings identical page-table indirection to GPU KV-Cache pools.
 :::
+:::zh
+- **Prefill vs. Decode 像后厨备菜与零点上菜：** Prefill 是开餐前一次性切好一整箱蔬菜（算力拉满，决定首字延迟 TTFT）；Decode 是每来一张零散加菜小票就跑冷库搬全套调料只炒一盘菜（显存带宽受限，决定单字延迟 TPOT）。
+- **PagedAttention 就是 GPU 版的 OS 虚拟内存分页：** 操作系统从不要求每个进程占满一整块连续 16 GB 物理内存，而是按 4 KB 页表动态映射物理页框；PagedAttention 把完全相同的页表哲学搬进了 KV-Cache 显存池。
+:::
+::::

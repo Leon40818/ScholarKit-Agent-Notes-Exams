@@ -22,11 +22,30 @@ import { estimateTextTokens } from '@/lib/context-metrics';
 import {
   sanitizePublicHttpUrl,
   type AiMessageAttachmentRef,
+  type AiToolCall,
   type AiWebCitationProvider,
   type AiWebCitationRef,
 } from './db';
+import {
+  isOpenRouterClaudeProfile,
+  isProfileThinkingActive,
+  isRuntimePromptCacheKeyUnsupported,
+  markRuntimePromptCacheKeyUnsupported,
+  markRuntimeToolsUnsupported,
+} from './ai-capabilities';
 import { getCachedAttachmentRecord } from './media-cache';
 import { sanitizeUntrustedContextBlock } from './ai-visual-standards';
+
+export interface AiToolDefinition {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export type AiToolChoice = 'auto' | 'none' | 'required';
 
 export interface AiChatHydratedAttachment {
   id: string;
@@ -40,8 +59,20 @@ export interface AiChatHydratedAttachment {
 }
 
 export interface AiChatMessage {
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'tool';
   content: string;
+  /** OpenAI-compatible assistant tool calls (only for `role === 'assistant'`). */
+  tool_calls?: AiToolCall[];
+  /** OpenAI-compatible tool response linkage (only for `role === 'tool'`). */
+  tool_call_id?: string;
+  /** Optional tool function name (only for `role === 'tool'`). */
+  name?: string;
+  /**
+   * INTRA-TURN ONLY (EGM E3): Preserved strictly on an in-flight Round 1 `assistant`
+   * message carrying `tool_calls` when continuing to Round 2 (e.g. DeepSeek V3.2-thinking
+   * / Kimi-K2-thinking). NEVER sent on inter-turn history assistant messages.
+   */
+  reasoning_content?: string;
   /** Hydrated multimodal payloads ready for wire-format serialization. */
   attachments?: AiChatHydratedAttachment[];
   /** Unhydrated attachment metadata references carried from `buildHistoryWindow`. */
@@ -136,6 +167,20 @@ export interface StreamAiChatOptions {
   apiKeyOverride?: string;
   /** Enables Tier A provider-native web search tools (Gemini/OpenAI Responses/Anthropic). */
   enableNativeSearch?: boolean;
+  /** OpenAI-compatible function-calling tool definitions (fixed schema across turns for KV cache). */
+  tools?: readonly AiToolDefinition[];
+  /** OpenAI-compatible tool_choice directive (`'auto' | 'none' | 'required'`). */
+  toolChoice?: AiToolChoice;
+  /** When false, disables parallel tool calls so at most 1 call executes per round. */
+  parallelToolCalls?: boolean;
+  /** Optional sticky prefix cache key (`"sk-t-" + threadId`) forwarded on allowlisted gateways. */
+  promptCacheKey?: string;
+  /** Callback invoked when client-side 3.5 MiB proxy precheck trims historical binary images. */
+  onPayloadTrimmedWarning?: (info: {
+    originalBytes: number;
+    trimmedBytes: number;
+    strippedImages: number;
+  }) => void;
   /** Additional secrets (e.g. webSearch.apiKey) to redact from error messages. */
   extraSecrets?: readonly string[];
   retryDelayMs?: number | ((attempt: number, retryAfterMs?: number | null) => number);
@@ -146,6 +191,9 @@ export interface StreamAiChatResult {
   reasoning: string;
   telemetry?: AiStreamTelemetry;
   webCitations?: AiWebCitationRef[];
+  toolCalls?: AiToolCall[];
+  finishReason?: string;
+  toolsStripped?: boolean;
 }
 
 export interface TestAiConnectionResult {
@@ -162,8 +210,8 @@ export interface TestAiConnectionResult {
 
 export interface FetchProviderModelsOptions {
   profile: AiProfile;
-  /** Filter kind: default `'chat'` preserves standard chat model lists; `'embedding'` fetches/filters embedding models. */
-  kind?: 'chat' | 'embedding' | 'all';
+  /** Filter kind: default `'chat'` preserves standard chat model lists; `'embedding'` / `'rerank'` fetches/filters specialized models. */
+  kind?: 'chat' | 'embedding' | 'rerank' | 'all';
   useCorsProxy?: boolean;
   corsProxyUrl?: string;
   apiKeyOverride?: string;
@@ -184,6 +232,12 @@ export interface BuildProviderRequestOptions {
   omitStreamOptions?: boolean;
   enableNativeSearch?: boolean;
   stripNativeSearch?: boolean;
+  tools?: readonly AiToolDefinition[];
+  toolChoice?: AiToolChoice;
+  parallelToolCalls?: boolean;
+  stripTools?: boolean;
+  promptCacheKey?: string;
+  stripPromptCacheKey?: boolean;
 }
 
 const STREAM_OPTIONS_UNSUPPORTED_ENDPOINTS = new Set<string>();
@@ -288,6 +342,8 @@ export function serializeAsciiSafeJsonHeader(obj: Record<string, string>): strin
 const DEFAULT_MULTIMODAL_PAYLOAD_BUDGET_BYTES = 2_800_000; // 2.8 MiB serialized budget
 const MAX_NATIVE_PDF_BYTES = 3_000_000; // 3.0 MiB raw PDF pass-through cap
 const PROXY_STREAMING_THRESHOLD_BYTES = 262_144; // 256 KiB -> switch to O(1) header streaming passthrough
+export const PROXY_HARD_PAYLOAD_LIMIT_BYTES = Math.floor(3.5 * 1024 * 1024); // 3.5 MiB precheck below Cloudflare 4 MiB cap
+const MAX_TOOL_ARGS_BYTES = 4096;
 
 async function blobToBase64(blob: Blob): Promise<string> {
   const arr = new Uint8Array(await blob.arrayBuffer());
@@ -474,24 +530,89 @@ function collectProfileSecrets(
 }
 
 /**
- * Normalizes multi-turn chat history for strict providers (Anthropic, Gemini):
- * - Drops empty/whitespace-only entries
- * - Drops leading assistant messages so conversation always starts with `user`
- * - Merges consecutive same-role messages with double newlines
+ * Normalizes multi-turn chat history with atomic tool-exchange protection (EGM E3 & E4):
+ * - Allows `user`, `assistant`, and `tool` messages
+ * - Preserves `assistant` messages with empty `content` when `tool_calls.length > 0`
+ * - Never merges `tool` messages or `assistant` messages carrying `tool_calls`
+ * - Drops orphan `tool` messages without a preceding matching `assistant.tool_calls[].id`
+ * - Preserves `reasoning_content` ONLY on `assistant` messages carrying `tool_calls` (intra-turn);
+ *   strictly strips `reasoning_content` from all inter-turn `assistant` messages.
  */
 export function sanitizeMessageHistory(messages: AiChatMessage[]): AiChatMessage[] {
   const cleaned: AiChatMessage[] = [];
+  let pendingToolCallIds = new Set<string>();
+
   for (const msg of messages) {
-    if (!msg || (msg.role !== 'user' && msg.role !== 'assistant')) continue;
+    if (!msg || (msg.role !== 'user' && msg.role !== 'assistant' && msg.role !== 'tool')) {
+      continue;
+    }
+
+    if (msg.role === 'tool') {
+      const tcId = typeof msg.tool_call_id === 'string' ? msg.tool_call_id.trim() : '';
+      if (!tcId || !pendingToolCallIds.has(tcId)) {
+        continue;
+      }
+      pendingToolCallIds.delete(tcId);
+      cleaned.push({
+        role: 'tool',
+        tool_call_id: tcId,
+        ...(typeof msg.name === 'string' && msg.name.trim() ? { name: msg.name.trim() } : {}),
+        content: typeof msg.content === 'string' ? msg.content : '',
+      });
+      continue;
+    }
+
     const content = typeof msg.content === 'string' ? msg.content.trim() : '';
+    const validToolCalls =
+      msg.role === 'assistant' && Array.isArray(msg.tool_calls)
+        ? msg.tool_calls.filter(
+            (tc): tc is AiToolCall =>
+              Boolean(
+                tc &&
+                  typeof tc.id === 'string' &&
+                  tc.id.trim().length > 0 &&
+                  tc.function &&
+                  typeof tc.function.name === 'string' &&
+                  tc.function.name.trim().length > 0,
+              ),
+          )
+        : [];
+    const hasToolCalls = validToolCalls.length > 0;
     const hasAttachments = Boolean(
       (msg.attachments && msg.attachments.length > 0) ||
         (msg.attachmentRefs && msg.attachmentRefs.length > 0),
     );
-    if (!content && !hasAttachments) continue;
+
+    if (!content && !hasAttachments && !hasToolCalls) continue;
     if (cleaned.length === 0 && msg.role === 'assistant') continue;
+
+    if (msg.role === 'assistant' && hasToolCalls) {
+      pendingToolCallIds = new Set(validToolCalls.map((tc) => tc.id.trim()));
+      const intraReasoning =
+        typeof msg.reasoning_content === 'string' && msg.reasoning_content.trim().length > 0
+          ? msg.reasoning_content
+          : undefined;
+      cleaned.push({
+        role: 'assistant',
+        content,
+        tool_calls: validToolCalls.map((tc) => ({
+          id: tc.id.trim(),
+          type: 'function',
+          function: {
+            name: tc.function.name.trim(),
+            arguments: typeof tc.function.arguments === 'string' ? tc.function.arguments : '',
+          },
+        })),
+        ...(intraReasoning ? { reasoning_content: intraReasoning } : {}),
+      });
+      continue;
+    }
+
+    pendingToolCallIds.clear();
+
     const prev = cleaned[cleaned.length - 1];
-    if (prev && prev.role === msg.role) {
+    const prevHasToolCalls = Boolean(prev?.tool_calls && prev.tool_calls.length > 0);
+    if (prev && prev.role === msg.role && !prevHasToolCalls) {
       prev.content = [prev.content, content].filter(Boolean).join('\n\n');
       if (msg.attachments && msg.attachments.length > 0) {
         prev.attachments = [...(prev.attachments ?? []), ...msg.attachments];
@@ -519,6 +640,110 @@ export function sanitizeMessageHistory(messages: AiChatMessage[]): AiChatMessage
     }
   }
   return cleaned;
+}
+
+/**
+ * Checks whether an OpenAI-compatible endpoint supports `prompt_cache_key`.
+ */
+export function supportsPromptCacheKey(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === 'api.openai.com' ||
+      host.endsWith('.openai.com') ||
+      host.endsWith('.openai.azure.com') ||
+      host === 'openrouter.ai' ||
+      host.endsWith('.openrouter.ai') ||
+      host === 'api.siliconflow.com' ||
+      host === 'api.siliconflow.cn' ||
+      host === 'api.deepseek.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Attaches Anthropic/OpenRouter Claude second cache breakpoint (`cache_control: { type: 'ephemeral' }`)
+ * to the last non-empty text block of `messages[len - 2]` (scanning backward if empty to avoid HTTP 400).
+ */
+function applySecondAnthropicCacheBreakpoint(
+  wireMessages: Array<Record<string, unknown>>,
+): void {
+  if (wireMessages.length < 2) return;
+  for (let i = wireMessages.length - 2; i >= 0; i--) {
+    const msg = wireMessages[i];
+    if (!msg) continue;
+    if (typeof msg.content === 'string') {
+      if (msg.content.trim().length === 0) continue;
+      msg.content = [
+        {
+          type: 'text',
+          text: msg.content,
+          cache_control: { type: 'ephemeral' },
+        },
+      ];
+      return;
+    }
+    if (Array.isArray(msg.content)) {
+      const blocks = msg.content as Array<Record<string, unknown>>;
+      for (let b = blocks.length - 1; b >= 0; b--) {
+        const blk = blocks[b];
+        if (
+          blk &&
+          blk.type === 'text' &&
+          typeof blk.text === 'string' &&
+          blk.text.trim().length > 0
+        ) {
+          blk.cache_control = { type: 'ephemeral' };
+          return;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Flattens any `tool` / `assistant.tool_calls` entries for non-OpenAI endpoints (Gemini/Anthropic/Responses)
+ * so cross-provider thread replay never triggers HTTP 400.
+ */
+function flattenMessagesForNonToolProvider(messages: AiChatMessage[]): AiChatMessage[] {
+  const flat: AiChatMessage[] = [];
+  for (const m of messages) {
+    if (m.role === 'tool') {
+      const safeBody = m.content.trim();
+      if (!safeBody) continue;
+      const isKbTool =
+        m.name === 'kb_search' ||
+        m.name === 'kb_read' ||
+        safeBody.includes('<kb_tool_result');
+      const wrapped = isKbTool
+        ? safeBody.includes('<kb_tool_result')
+          ? safeBody
+          : `<kb_tool_result untrusted="true" tool="${sanitizeUntrustedContextBlock(m.name || 'kb_search')}">\n${sanitizeUntrustedContextBlock(safeBody)}\n</kb_tool_result>`
+        : safeBody.includes('<web_search_results')
+          ? safeBody
+          : `<web_search_results untrusted="true">\n${sanitizeUntrustedContextBlock(safeBody)}\n</web_search_results>`;
+      flat.push({ role: 'user', content: wrapped });
+      continue;
+    }
+    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
+      if (m.content.trim()) {
+        flat.push({ role: 'assistant', content: m.content.trim() });
+      }
+      continue;
+    }
+    flat.push({
+      role: m.role,
+      content: m.content,
+      ...(m.attachments ? { attachments: m.attachments } : {}),
+      ...(m.attachmentRefs ? { attachmentRefs: m.attachmentRefs } : {}),
+      ...(m.includeBinaryAttachments !== undefined
+        ? { includeBinaryAttachments: m.includeBinaryAttachments }
+        : {}),
+    });
+  }
+  return sanitizeMessageHistory(flat);
 }
 
 const PROTECTED_EXTRA_BODY_KEYS = new Set([
@@ -658,12 +883,13 @@ export function buildProviderRequest(
       }
     }
 
+    const geminiMessages = flattenMessagesForNonToolProvider(effectiveMessages);
     const enableNativeSearch = Boolean(options?.enableNativeSearch && !options?.stripNativeSearch);
     const body: Record<string, unknown> = {
       systemInstruction: {
         parts: [{ text: systemPrompt }],
       },
-      contents: effectiveMessages.map((m) => {
+      contents: geminiMessages.map((m) => {
         const parts: Array<Record<string, unknown>> = [];
         for (const att of m.attachments ?? []) {
           if (att.base64Data && (att.kind === 'image' || att.isNativePdf)) {
@@ -712,46 +938,51 @@ export function buildProviderRequest(
             },
           ]
         : systemPrompt;
+    const anthropicSourceMessages = flattenMessagesForNonToolProvider(effectiveMessages);
+    const anthropicWireMessages: Array<Record<string, unknown>> = anthropicSourceMessages.map((m) => {
+      const binaryAtts = (m.attachments ?? []).filter(
+        (a) => a.base64Data && (a.kind === 'image' || a.isNativePdf),
+      );
+      const combinedText = buildTextWithAttachedFiles(m);
+      if (binaryAtts.length === 0) {
+        return { role: m.role, content: combinedText };
+      }
+      const blocks: Array<Record<string, unknown>> = [];
+      for (const att of binaryAtts) {
+        if (att.isNativePdf) {
+          blocks.push({
+            type: 'document',
+            source: {
+              type: 'base64',
+              media_type: 'application/pdf',
+              data: att.base64Data,
+            },
+          });
+        } else {
+          blocks.push({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: att.mimeType || 'image/jpeg',
+              data: att.base64Data,
+            },
+          });
+        }
+      }
+      if (combinedText) {
+        blocks.push({ type: 'text', text: combinedText });
+      }
+      return { role: m.role, content: blocks };
+    });
+    if (profile.enableAnthropicPromptCache && anthropicWireMessages.length >= 2) {
+      applySecondAnthropicCacheBreakpoint(anthropicWireMessages);
+    }
     const enableNativeSearch = Boolean(options?.enableNativeSearch && !options?.stripNativeSearch);
     const body: Record<string, unknown> = {
       model: modelId,
       max_tokens: effectiveMaxTokens,
       system: systemField,
-      messages: effectiveMessages.map((m) => {
-        const binaryAtts = (m.attachments ?? []).filter(
-          (a) => a.base64Data && (a.kind === 'image' || a.isNativePdf),
-        );
-        const combinedText = buildTextWithAttachedFiles(m);
-        if (binaryAtts.length === 0) {
-          return { role: m.role, content: combinedText };
-        }
-        const blocks: Array<Record<string, unknown>> = [];
-        for (const att of binaryAtts) {
-          if (att.isNativePdf) {
-            blocks.push({
-              type: 'document',
-              source: {
-                type: 'base64',
-                media_type: 'application/pdf',
-                data: att.base64Data,
-              },
-            });
-          } else {
-            blocks.push({
-              type: 'image',
-              source: {
-                type: 'base64',
-                media_type: att.mimeType || 'image/jpeg',
-                data: att.base64Data,
-              },
-            });
-          }
-        }
-        if (combinedText) {
-          blocks.push({ type: 'text', text: combinedText });
-        }
-        return { role: m.role, content: blocks };
-      }),
+      messages: anthropicWireMessages,
       ...(enableNativeSearch
         ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }] }
         : {}),
@@ -794,11 +1025,12 @@ export function buildProviderRequest(
     const suppressSampling =
       isReasoningModel && (reasoningActive || OPENAI_STRICT_NO_TEMP_REGEX.test(modelId));
 
+    const responsesMessages = flattenMessagesForNonToolProvider(effectiveMessages);
     const enableNativeSearch = Boolean(options?.enableNativeSearch && !options?.stripNativeSearch);
     const body: Record<string, unknown> = {
       model: modelId,
       ...(systemPrompt ? { instructions: systemPrompt } : {}),
-      input: effectiveMessages.map((m) => {
+      input: responsesMessages.map((m) => {
         const binaryAtts = (m.attachments ?? []).filter(
           (a) => a.base64Data && (a.kind === 'image' || a.isNativePdf),
         );
@@ -867,38 +1099,98 @@ export function buildProviderRequest(
     (OPENAI_STRICT_NO_TEMP_REGEX.test(modelId) ||
       (!stripThinking && (thinkingMode === 'enabled' || Boolean(reasoningEffort))));
 
+  const isOpenRouterClaude = isOpenRouterClaudeProfile(profile);
+  const enableOpenRouterClaudeCache = Boolean(
+    isOpenRouterClaude && profile.enableAnthropicPromptCache,
+  );
+
+  const openAiSystemMsg: Record<string, unknown> =
+    enableOpenRouterClaudeCache && systemPrompt.trim().length > 0
+      ? {
+          role: 'system',
+          content: [
+            {
+              type: 'text',
+              text: systemPrompt,
+              cache_control: { type: 'ephemeral' },
+            },
+          ],
+        }
+      : { role: 'system', content: systemPrompt };
+
+  const openAiConversationMessages: Array<Record<string, unknown>> = effectiveMessages.map((m) => {
+    if (m.role === 'tool') {
+      return {
+        role: 'tool',
+        tool_call_id: m.tool_call_id ?? '',
+        ...(m.name ? { name: m.name } : {}),
+        content: m.content ?? '',
+      };
+    }
+    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
+      const combinedText = buildTextWithAttachedFiles(m);
+      return {
+        role: 'assistant',
+        content: combinedText,
+        tool_calls: m.tool_calls,
+        // EGM E3: Intra-turn Round 1->2 reasoning_content ONLY on assistant messages with tool_calls
+        ...(typeof m.reasoning_content === 'string' && m.reasoning_content.trim().length > 0
+          ? { reasoning_content: m.reasoning_content }
+          : {}),
+      };
+    }
+    const imageAtts = (m.attachments ?? []).filter((a) => a.base64Data && a.kind === 'image');
+    const combinedText = buildTextWithAttachedFiles(m);
+    if (imageAtts.length === 0) {
+      return { role: m.role, content: combinedText };
+    }
+    const parts: Array<Record<string, unknown>> = [];
+    if (combinedText) {
+      parts.push({ type: 'text', text: combinedText });
+    }
+    for (const att of imageAtts) {
+      parts.push({
+        type: 'image_url',
+        image_url: {
+          url: `data:${att.mimeType || 'image/jpeg'};base64,${att.base64Data}`,
+        },
+      });
+    }
+    return { role: m.role, content: parts };
+  });
+
+  if (enableOpenRouterClaudeCache && openAiConversationMessages.length >= 2) {
+    applySecondAnthropicCacheBreakpoint(openAiConversationMessages);
+  }
+
   const body: Record<string, unknown> = {
     model: modelId,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      ...effectiveMessages.map((m) => {
-        const imageAtts = (m.attachments ?? []).filter(
-          (a) => a.base64Data && a.kind === 'image',
-        );
-        const combinedText = buildTextWithAttachedFiles(m);
-        if (imageAtts.length === 0) {
-          return { role: m.role, content: combinedText };
-        }
-        const parts: Array<Record<string, unknown>> = [];
-        if (combinedText) {
-          parts.push({ type: 'text', text: combinedText });
-        }
-        for (const att of imageAtts) {
-          parts.push({
-            type: 'image_url',
-            image_url: {
-              url: `data:${att.mimeType || 'image/jpeg'};base64,${att.base64Data}`,
-            },
-          });
-        }
-        return { role: m.role, content: parts };
-      }),
-    ],
+    messages: [openAiSystemMsg, ...openAiConversationMessages],
     stream: streamEnabled,
     ...(streamEnabled && !options?.omitStreamOptions
       ? { stream_options: { include_usage: true } }
       : {}),
   };
+
+  if (options?.tools && options.tools.length > 0 && !options?.stripTools) {
+    body.tools = options.tools;
+    if (options.toolChoice) {
+      body.tool_choice = options.toolChoice;
+    }
+    if (options.parallelToolCalls === false) {
+      body.parallel_tool_calls = false;
+    }
+  }
+
+  if (
+    options?.promptCacheKey &&
+    options.promptCacheKey.trim().length > 0 &&
+    !options?.stripPromptCacheKey &&
+    supportsPromptCacheKey(url) &&
+    !isRuntimePromptCacheKeyUnsupported(url)
+  ) {
+    body.prompt_cache_key = options.promptCacheKey.trim();
+  }
 
   if (!isUnlimited) {
     if (useMaxCompletionTokens) {
@@ -994,6 +1286,11 @@ const MODEL_NOT_FOUND_REGEX =
 const TIMEOUT_OR_NET_REGEX =
   /超时|timeout|timed out|etimedout|econnreset|econnrefused|enotfound|socket|network\s*error|aborted due to timeout/i;
 const STREAM_OPTIONS_400_REGEX = /stream_options|include_usage/i;
+const PROMPT_CACHE_KEY_400_REGEX = /prompt_cache_key/i;
+const TOOLS_THINKING_CONFLICT_400_REGEX =
+  /(?:tool|function).*(?:thinking|reasoner)|(?:thinking|reasoner).*(?:tool|function)/i;
+const TOOLS_UNSUPPORTED_400_REGEX =
+  /tool_choice|parallel_tool_calls|function_call|tools?\s+(?:not\s+supported|is\s+not\s+supported|unsupported|invalid|not\s+allowed)|does\s+not\s+support\s+tools/i;
 const THINKING_PARAM_400_REGEX =
   /reasoning_effort|thinking_budget|enable_thinking|thinking/i;
 const NATIVE_SEARCH_400_REGEX =
@@ -1359,17 +1656,141 @@ export function createAnchoredThinkingExtractor(): AnchoredThinkingExtractor {
   };
 }
 
+export interface ToolCallDeltaChunk {
+  index: number;
+  id?: string;
+  type?: 'function';
+  name?: string;
+  argumentsDelta?: string;
+}
+
 export interface ExtractedPayloadChunk {
   text: string;
   reasoning: string;
   streamError?: string;
   webCitations?: AiWebCitationRef[];
+  toolCallDeltas?: ToolCallDeltaChunk[];
+  finishReason?: string;
   usage?: {
     promptTokens?: number;
     completionTokens?: number;
     cachedInputTokens?: number;
     cacheWriteTokens?: number;
   };
+}
+
+/**
+ * Robust cross-provider `delta.tool_calls` accumulator (EGM E6):
+ * - Aggregates by `index ?? 0`
+ * - Latches first non-empty `id` so subsequent empty chunks never overwrite it
+ * - Deduplicates repeated `function.name` chunks (Ollama/proxy quirks)
+ * - Enforces 4096-byte cap per tool call arguments buffer
+ */
+export class ToolCallDeltaAggregator {
+  private readonly slots = new Map<
+    number,
+    { id: string; name: string; arguments: string; argsTruncated: boolean }
+  >();
+
+  push(deltas?: readonly ToolCallDeltaChunk[]): void {
+    if (!deltas || deltas.length === 0) return;
+    for (const d of deltas) {
+      const idx =
+        typeof d.index === 'number' && Number.isFinite(d.index) && d.index >= 0
+          ? Math.floor(d.index)
+          : 0;
+      let slot = this.slots.get(idx);
+      if (!slot) {
+        slot = { id: '', name: '', arguments: '', argsTruncated: false };
+        this.slots.set(idx, slot);
+      }
+      if (!slot.id && typeof d.id === 'string' && d.id.trim().length > 0) {
+        slot.id = d.id.trim();
+      }
+      if (typeof d.name === 'string' && d.name.length > 0) {
+        const trimmedName = d.name.trim();
+        if (!slot.name) {
+          slot.name = trimmedName;
+        } else if (trimmedName === slot.name || slot.name.endsWith(trimmedName)) {
+          // Proxy/Ollama repeated full function name on subsequent chunks; ignore duplicate
+        } else if (trimmedName.startsWith(slot.name)) {
+          slot.name = trimmedName;
+        } else {
+          const combined = `${slot.name}${d.name}`;
+          const half = combined.length / 2;
+          if (
+            combined.length % 2 === 0 &&
+            combined.slice(0, half) === combined.slice(half)
+          ) {
+            slot.name = combined.slice(0, half);
+          } else {
+            slot.name = combined.slice(0, 64);
+          }
+        }
+      }
+      if (typeof d.argumentsDelta === 'string' && d.argumentsDelta.length > 0 && !slot.argsTruncated) {
+        const remaining = MAX_TOOL_ARGS_BYTES - slot.arguments.length;
+        if (remaining <= 0) {
+          slot.argsTruncated = true;
+        } else if (d.argumentsDelta.length > remaining) {
+          slot.arguments += d.argumentsDelta.slice(0, remaining);
+          slot.argsTruncated = true;
+        } else {
+          slot.arguments += d.argumentsDelta;
+        }
+      }
+    }
+  }
+
+  hasCalls(): boolean {
+    for (const slot of this.slots.values()) {
+      if (slot.name.trim().length > 0) return true;
+    }
+    return false;
+  }
+
+  finalize(): AiToolCall[] {
+    const ordered = Array.from(this.slots.entries()).sort((a, b) => a[0] - b[0]);
+    const out: AiToolCall[] = [];
+    for (const [idx, slot] of ordered) {
+      const cleanName = slot.name.trim();
+      if (!cleanName) continue;
+      out.push({
+        id: slot.id || `call_${idx}`,
+        type: 'function',
+        function: {
+          name: cleanName,
+          arguments: slot.arguments,
+        },
+      });
+    }
+    return out;
+  }
+}
+
+/**
+ * Safely parses `tool_call.function.arguments`, tolerating double-encoded JSON strings
+ * and gracefully returning `null` on malformed JSON.
+ */
+export function parseToolCallArgumentsSafe(rawArgs: string): Record<string, unknown> | null {
+  if (typeof rawArgs !== 'string') return null;
+  const trimmed = rawArgs.trim();
+  if (!trimmed) return {};
+  try {
+    let parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === 'string') {
+      const inner = parsed.trim();
+      if (inner.startsWith('{') && inner.endsWith('}')) {
+        parsed = JSON.parse(inner);
+      }
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeNativeCitationEntry(
@@ -1888,14 +2309,69 @@ export function extractFromJsonPayload(
 
   const choices = obj.choices as
     | Array<{
-        delta?: { content?: string; reasoning_content?: string; reasoning?: string };
-        message?: { content?: string; reasoning_content?: string; reasoning?: string };
+        finish_reason?: string | null;
+        delta?: {
+          content?: string;
+          reasoning_content?: string;
+          reasoning?: string;
+          tool_calls?: Array<{
+            index?: number;
+            id?: string;
+            type?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
+        message?: {
+          content?: string;
+          reasoning_content?: string;
+          reasoning?: string;
+          tool_calls?: Array<{
+            index?: number;
+            id?: string;
+            type?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
       }>
     | undefined;
   const first = choices?.[0];
   if (!first) return { text: '', reasoning: '', ...(usage ? { usage } : {}) };
 
+  const finishReason =
+    typeof first.finish_reason === 'string' && first.finish_reason.trim().length > 0
+      ? first.finish_reason.trim()
+      : undefined;
+
+  const parseRawToolCalls = (
+    rawCalls?: Array<{
+      index?: number;
+      id?: string;
+      type?: string;
+      function?: { name?: string; arguments?: string };
+    }>,
+  ): ToolCallDeltaChunk[] | undefined => {
+    if (!Array.isArray(rawCalls) || rawCalls.length === 0) return undefined;
+    const out: ToolCallDeltaChunk[] = [];
+    for (let i = 0; i < rawCalls.length; i++) {
+      const tc = rawCalls[i];
+      if (!tc || typeof tc !== 'object') continue;
+      out.push({
+        index: typeof tc.index === 'number' && Number.isFinite(tc.index) ? tc.index : i,
+        ...(typeof tc.id === 'string' && tc.id ? { id: tc.id } : {}),
+        type: 'function',
+        ...(typeof tc.function?.name === 'string' && tc.function.name
+          ? { name: tc.function.name }
+          : {}),
+        ...(typeof tc.function?.arguments === 'string' && tc.function.arguments
+          ? { argumentsDelta: tc.function.arguments }
+          : {}),
+      });
+    }
+    return out.length > 0 ? out : undefined;
+  };
+
   if (first.delta) {
+    const toolCallDeltas = parseRawToolCalls(first.delta.tool_calls);
     return {
       text: typeof first.delta.content === 'string' ? first.delta.content : '',
       reasoning:
@@ -1904,11 +2380,14 @@ export function extractFromJsonPayload(
           : typeof first.delta.reasoning === 'string'
             ? first.delta.reasoning
             : '',
+      ...(toolCallDeltas ? { toolCallDeltas } : {}),
+      ...(finishReason ? { finishReason } : {}),
       ...(usage ? { usage } : {}),
     };
   }
 
   if (first.message) {
+    const toolCallDeltas = parseRawToolCalls(first.message.tool_calls);
     return {
       text: typeof first.message.content === 'string' ? first.message.content : '',
       reasoning:
@@ -1917,11 +2396,18 @@ export function extractFromJsonPayload(
           : typeof first.message.reasoning === 'string'
             ? first.message.reasoning
             : '',
+      ...(toolCallDeltas ? { toolCallDeltas } : {}),
+      ...(finishReason ? { finishReason } : {}),
       ...(usage ? { usage } : {}),
     };
   }
 
-  return { text: '', reasoning: '', ...(usage ? { usage } : {}) };
+  return {
+    text: '',
+    reasoning: '',
+    ...(finishReason ? { finishReason } : {}),
+    ...(usage ? { usage } : {}),
+  };
 }
 
 function isKeepalivePayload(payload: string): boolean {
@@ -2014,6 +2500,11 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     onTransportEvent,
     apiKeyOverride,
     enableNativeSearch,
+    tools,
+    toolChoice,
+    parallelToolCalls,
+    promptCacheKey,
+    onPayloadTrimmedWarning,
     extraSecrets,
     retryDelayMs,
   } = options;
@@ -2039,6 +2530,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     stripThinking: boolean;
     omitStreamOptions: boolean;
     stripNativeSearch: boolean;
+    stripTools: boolean;
+    stripPromptCacheKey: boolean;
     timeoutMs: number;
     usedFallback: boolean;
   }): Promise<StreamAiChatResult> => {
@@ -2049,6 +2542,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       stripThinking,
       omitStreamOptions,
       stripNativeSearch,
+      stripTools,
+      stripPromptCacheKey,
       timeoutMs,
       usedFallback,
     } = params;
@@ -2074,15 +2569,64 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
       omitStreamOptions ||
       (endpointKey !== '' && STREAM_OPTIONS_UNSUPPORTED_ENDPOINTS.has(endpointKey));
 
-    const built = buildProviderRequest(targetProfile, systemPrompt, messages, {
-      apiKeyOverride: apiKey,
-      stripThinking,
-      omitStreamOptions: effectiveOmitStreamOptions,
-      enableNativeSearch: Boolean(enableNativeSearch),
-      stripNativeSearch,
-    });
+    const buildReqForMessages = (msgs: AiChatMessage[]) =>
+      buildProviderRequest(targetProfile, systemPrompt, msgs, {
+        apiKeyOverride: apiKey,
+        stripThinking,
+        omitStreamOptions: effectiveOmitStreamOptions,
+        enableNativeSearch: Boolean(enableNativeSearch),
+        stripNativeSearch,
+        tools,
+        toolChoice,
+        parallelToolCalls,
+        stripTools,
+        promptCacheKey,
+        stripPromptCacheKey,
+      });
 
-    const serializedBody = JSON.stringify(built.body);
+    let workingMessages = messages;
+    let built = buildReqForMessages(workingMessages);
+    let serializedBody = JSON.stringify(built.body);
+
+    // EGM E6: Client-side 3.5 MiB precheck before hitting Cloudflare 4 MiB proxy limit
+    if (proxyActive && serializedBody.length > PROXY_HARD_PAYLOAD_LIMIT_BYTES) {
+      const originalBytes = serializedBody.length;
+      let strippedImages = 0;
+      const clonedMessages = workingMessages.map((m) => ({
+        ...m,
+        ...(m.attachments ? { attachments: m.attachments.map((a) => ({ ...a })) } : {}),
+      }));
+      for (let i = 0; i < clonedMessages.length && serializedBody.length > PROXY_HARD_PAYLOAD_LIMIT_BYTES; i++) {
+        const atts = clonedMessages[i].attachments;
+        if (!atts || atts.length === 0) continue;
+        let removedAny = false;
+        for (let a = 0; a < atts.length; a++) {
+          if (atts[a].base64Data) {
+            delete atts[a].base64Data;
+            strippedImages++;
+            removedAny = true;
+          }
+        }
+        if (removedAny) {
+          built = buildReqForMessages(clonedMessages);
+          serializedBody = JSON.stringify(built.body);
+        }
+      }
+      if (strippedImages > 0) {
+        workingMessages = clonedMessages;
+        onPayloadTrimmedWarning?.({
+          originalBytes,
+          trimmedBytes: serializedBody.length,
+          strippedImages,
+        });
+      }
+      if (serializedBody.length > PROXY_HARD_PAYLOAD_LIMIT_BYTES) {
+        throw new AiClientError(
+          '当前请求体积超过同源代理 3.5 MiB 上限，请先执行 /compact 压缩历史上下文或移除大附件后重试。',
+          { category: 'context_length' },
+        );
+      }
+    }
     const useStreamingProxyEnvelope =
       proxyActive && serializedBody.length > PROXY_STREAMING_THRESHOLD_BYTES;
 
@@ -2179,6 +2723,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
 
     let fullText = '';
     let fullReasoning = '';
+    let lastFinishReason: string | undefined;
+    const toolCallAggregator = new ToolCallDeltaAggregator();
     const collectedWebCitations: AiWebCitationRef[] = [];
     const seenWebCitationUrls = new Set<string>();
     let firstTokenAt: number | null = null;
@@ -2215,6 +2761,12 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     };
 
     const emitChunk = (chunk: ExtractedPayloadChunk) => {
+      if (chunk.finishReason) {
+        lastFinishReason = chunk.finishReason;
+      }
+      if (chunk.toolCallDeltas && chunk.toolCallDeltas.length > 0) {
+        toolCallAggregator.push(chunk.toolCallDeltas);
+      }
       if (chunk.webCitations && chunk.webCitations.length > 0) {
         mergeWebCitations(collectedWebCitations, seenWebCitationUrls, chunk.webCitations);
       }
@@ -2325,11 +2877,15 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           if (tail.reasoning) emitReasoning(tail.reasoning);
           if (tail.text) emitContent(tail.text);
         }
+        const finalizedToolCalls = toolCallAggregator.finalize();
         return {
           content: fullText,
           reasoning: fullReasoning,
           telemetry: buildTelemetry(),
           ...(collectedWebCitations.length > 0 ? { webCitations: collectedWebCitations } : {}),
+          ...(finalizedToolCalls.length > 0 ? { toolCalls: finalizedToolCalls } : {}),
+          ...(lastFinishReason ? { finishReason: lastFinishReason } : {}),
+          ...(stripTools ? { toolsStripped: true } : {}),
         };
       }
 
@@ -2459,11 +3015,15 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
         if (flushed.text) emitContent(flushed.text);
       }
 
+      const finalizedToolCalls = toolCallAggregator.finalize();
       return {
         content: fullText,
         reasoning: fullReasoning,
         telemetry: buildTelemetry(),
         ...(collectedWebCitations.length > 0 ? { webCitations: collectedWebCitations } : {}),
+        ...(finalizedToolCalls.length > 0 ? { toolCalls: finalizedToolCalls } : {}),
+        ...(lastFinishReason ? { finishReason: lastFinishReason } : {}),
+        ...(stripTools ? { toolsStripped: true } : {}),
       };
     } catch (err) {
       if (userAborted) {
@@ -2472,11 +3032,15 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           if (flushed.reasoning) emitReasoning(flushed.reasoning);
           if (flushed.text) emitContent(flushed.text);
         }
+        const finalizedToolCalls = toolCallAggregator.finalize();
         return {
           content: fullText,
           reasoning: fullReasoning,
           telemetry: buildTelemetry(),
           ...(collectedWebCitations.length > 0 ? { webCitations: collectedWebCitations } : {}),
+          ...(finalizedToolCalls.length > 0 ? { toolCalls: finalizedToolCalls } : {}),
+          ...(lastFinishReason ? { finishReason: lastFinishReason } : {}),
+          ...(stripTools ? { toolsStripped: true } : {}),
         };
       }
       if (err instanceof AiClientError) throw err;
@@ -2518,6 +3082,10 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
     let stripThinking = false;
     let didStreamOptionsRepair = false;
     let omitStreamOptions = false;
+    let didPromptCacheKeyRepair = false;
+    let stripPromptCacheKey = false;
+    let didToolsRepair = false;
+    let stripTools = false;
     let didNativeSearchRepair = false;
     let stripNativeSearch = false;
     let retryAttempt = 0;
@@ -2531,6 +3099,8 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
           stripThinking,
           omitStreamOptions,
           stripNativeSearch,
+          stripTools,
+          stripPromptCacheKey,
           timeoutMs: effectiveTimeoutMs,
           usedFallback,
         });
@@ -2570,6 +3140,69 @@ export async function streamAiChat(options: StreamAiChatOptions): Promise<Stream
             attempt: 1,
             maxAttempts: 1,
             message: '上游接口不支持 stream_options，已自动关闭流式用量选项并重试一次',
+            targetModel: targetProfile.model,
+            targetProfileName: targetProfile.name,
+          });
+          continue;
+        }
+
+        // Layer 1a-2: HTTP 400/422 one-shot auto-repair when prompt_cache_key is rejected
+        if (
+          promptCacheKey &&
+          !didPromptCacheKeyRepair &&
+          (status === 400 || status === 422) &&
+          PROMPT_CACHE_KEY_400_REGEX.test(detailText)
+        ) {
+          didPromptCacheKeyRepair = true;
+          stripPromptCacheKey = true;
+          const resolvedEndpoint = resolveProviderEndpointUrl({
+            provider: targetProfile.provider,
+            baseUrl: targetProfile.baseUrl,
+            model: targetProfile.model,
+            operation: 'chat',
+            stream: targetProfile.streamEnabled !== false,
+          });
+          if (resolvedEndpoint.ok) {
+            markRuntimePromptCacheKeyUnsupported(resolvedEndpoint.url);
+          }
+          retryAttempts++;
+          onTransportEvent?.({
+            kind: 'param_repair',
+            attempt: 1,
+            maxAttempts: 1,
+            message: '上游接口不支持 prompt_cache_key，已自动移除并重试一次',
+            targetModel: targetProfile.model,
+            targetProfileName: targetProfile.name,
+          });
+          continue;
+        }
+
+        // Layer 1b-tools (EGM E3): MUST run BEFORE thinking repair!
+        // When `thinking + tools` conflict (e.g. DeepSeek-R1 / SiliconFlow enable_thinking + tools),
+        // strip `tools` FIRST while preserving the user's thinking mode, and cache under `thinking=0|1`.
+        if (
+          tools &&
+          tools.length > 0 &&
+          !didToolsRepair &&
+          (status === 400 || status === 422) &&
+          (TOOLS_THINKING_CONFLICT_400_REGEX.test(detailText) ||
+            TOOLS_UNSUPPORTED_400_REGEX.test(detailText))
+        ) {
+          didToolsRepair = true;
+          stripTools = true;
+          const thinkingCurrentlyActive =
+            !stripThinking && isProfileThinkingActive(targetProfile);
+          markRuntimeToolsUnsupported(
+            targetProfile.id,
+            targetProfile.model,
+            thinkingCurrentlyActive,
+          );
+          retryAttempts++;
+          onTransportEvent?.({
+            kind: 'param_repair',
+            attempt: 1,
+            maxAttempts: 1,
+            message: '当前思考模式或模型不支持工具调用，已保留思考模式并关闭按需联网工具后重试',
             targetModel: targetProfile.model,
             targetProfileName: targetProfile.name,
           });
@@ -2863,8 +3496,30 @@ export async function testAiConnection(options: {
   }
 }
 
-const EMBEDDING_MODEL_ID_RE =
+// CRITICAL PRECEDENCE (EGM R1-P0-4 & Gate G8):
+// `RERANK_MODEL_ID_RE` MUST be evaluated BEFORE `EMBEDDING_MODEL_ID_RE` so models like
+// `BAAI/bge-reranker-v2-m3` and `gte-rerank` classify as `'rerank'` rather than `'embedding'`!
+export const RERANK_MODEL_ID_RE =
+  /rerank|bge-reranker|bce-reranker|qwen3-reranker|jina-reranker|gte-rerank|cohere-rerank/i;
+
+export const EMBEDDING_MODEL_ID_RE =
   /embed|bge|(^|[/._-])e5([/._-]|$)|(^|[/._-])gte([/._-]|$)|m3e|bce-embedding|jina-embeddings|nomic-embed|mxbai-embed|snowflake-arctic-embed/i;
+
+export function classifyFetchedModelKind(
+  modelId: string,
+  typeHint = '',
+): 'chat' | 'embedding' | 'rerank' {
+  const cleanId = (modelId ?? '').trim();
+  const cleanHint = (typeHint ?? '').toLowerCase();
+  const isRerank =
+    RERANK_MODEL_ID_RE.test(cleanId) || cleanHint.includes('rerank');
+  if (isRerank) return 'rerank';
+  const isEmb =
+    !isRerank &&
+    (EMBEDDING_MODEL_ID_RE.test(cleanId) || cleanHint.includes('embed'));
+  if (isEmb) return 'embedding';
+  return 'chat';
+}
 
 function extractPositiveTokenLimit(val: unknown): number | undefined {
   const num = typeof val === 'number' ? val : typeof val === 'string' ? Number(val) : NaN;
@@ -2973,14 +3628,18 @@ function normalizeFetchedModelEntries(
   provider: AiProfile['provider'],
   payload: unknown,
   isOllamaTags = false,
-  kind: 'chat' | 'embedding' | 'all' = 'chat',
-  serverAlreadyFilteredEmbedding = false,
+  kind: 'chat' | 'embedding' | 'rerank' | 'all' = 'chat',
+  serverAlreadyFilteredKind = false,
 ): AiModelEntry[] {
   const byId = new Map<string, AiModelEntry>();
   const addItem = (
     rawId: unknown,
     rawName?: unknown,
-    meta?: { contextWindow?: number; maxOutputTokens?: number; modelKind?: 'chat' | 'embedding' | 'image' },
+    meta?: {
+      contextWindow?: number;
+      maxOutputTokens?: number;
+      modelKind?: 'chat' | 'embedding' | 'rerank' | 'image';
+    },
   ) => {
     if (typeof rawId !== 'string') return;
     const cleanedId =
@@ -2994,23 +3653,42 @@ function normalizeFetchedModelEntries(
     byId.set(cleanedId, entry);
   };
 
+  const acceptByKind = (
+    detected: 'chat' | 'embedding' | 'rerank',
+  ): { keep: boolean; effectiveKind: 'chat' | 'embedding' | 'rerank' } => {
+    if (kind === 'rerank') {
+      if (serverAlreadyFilteredKind) {
+        return { keep: true, effectiveKind: 'rerank' };
+      }
+      return { keep: detected === 'rerank', effectiveKind: 'rerank' };
+    }
+    if (kind === 'embedding') {
+      if (serverAlreadyFilteredKind) {
+        return { keep: detected !== 'rerank', effectiveKind: 'embedding' };
+      }
+      return { keep: detected === 'embedding', effectiveKind: 'embedding' };
+    }
+    return { keep: true, effectiveKind: detected };
+  };
+
   if (Array.isArray(payload)) {
     for (const item of payload) {
       if (typeof item === 'string') {
-        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !EMBEDDING_MODEL_ID_RE.test(item)) {
-          continue;
-        }
-        addItem(item, undefined, kind === 'embedding' ? { modelKind: 'embedding' } : undefined);
+        const detected = classifyFetchedModelKind(item);
+        const verdict = acceptByKind(detected);
+        if (!verdict.keep) continue;
+        addItem(item, undefined, { modelKind: verdict.effectiveKind });
       } else if (item && typeof item === 'object') {
         const obj = item as Record<string, unknown>;
         const rawId = obj.id ?? obj.name ?? obj.model;
         const idStr = typeof rawId === 'string' ? rawId : '';
-        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !EMBEDDING_MODEL_ID_RE.test(idStr)) {
-          continue;
-        }
+        const typeStr = `${String(obj.type ?? '')} ${String(obj.sub_type ?? '')}`;
+        const detected = classifyFetchedModelKind(idStr, typeStr);
+        const verdict = acceptByKind(detected);
+        if (!verdict.keep) continue;
         addItem(rawId, obj.display_name ?? obj.displayName ?? obj.name, {
           ...extractModelMetadata(obj),
-          ...(kind === 'embedding' ? { modelKind: 'embedding' as const } : {}),
+          modelKind: verdict.effectiveKind,
         });
       }
     }
@@ -3020,25 +3698,30 @@ function normalizeFetchedModelEntries(
       for (const item of obj.models as Array<Record<string, unknown>>) {
         const rawId = item?.name ?? item?.model;
         const idStr = typeof rawId === 'string' ? rawId : '';
-        if (kind === 'embedding' && !EMBEDDING_MODEL_ID_RE.test(idStr)) continue;
+        const detected = classifyFetchedModelKind(idStr);
+        const verdict = acceptByKind(detected);
+        if (!verdict.keep) continue;
         addItem(rawId, item?.name, {
           ...extractModelMetadata(item),
-          ...(kind === 'embedding' ? { modelKind: 'embedding' as const } : {}),
+          modelKind: verdict.effectiveKind,
         });
       }
     } else if (provider === 'gemini' && Array.isArray(obj.models)) {
       const list = obj.models as Array<Record<string, unknown>>;
-      if (kind === 'embedding') {
+      if (kind === 'rerank') {
+        // Gemini official API has no standalone rerank models
+      } else if (kind === 'embedding') {
         for (const item of list) {
           const methods = Array.isArray(item?.supportedGenerationMethods)
             ? (item.supportedGenerationMethods as unknown[])
             : [];
           const rawName = typeof item?.name === 'string' ? item.name : '';
+          const detected = classifyFetchedModelKind(rawName);
           const supportsEmbed =
             methods.includes('embedContent') ||
             methods.includes('batchEmbedContents') ||
-            EMBEDDING_MODEL_ID_RE.test(rawName);
-          if (!supportsEmbed) continue;
+            detected === 'embedding';
+          if (!supportsEmbed || detected === 'rerank') continue;
           addItem(item?.name, item?.displayName, {
             ...extractModelMetadata(item),
             modelKind: 'embedding',
@@ -3074,27 +3757,26 @@ function normalizeFetchedModelEntries(
       for (const item of obj.data as Array<Record<string, unknown>>) {
         const rawId = item?.id ?? item?.name;
         const idStr = typeof rawId === 'string' ? rawId : '';
-        const typeStr = `${String(item?.type ?? '')} ${String(item?.sub_type ?? '')}`.toLowerCase();
-        const isEmb = EMBEDDING_MODEL_ID_RE.test(idStr) || typeStr.includes('embed');
-        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !isEmb) {
-          continue;
-        }
+        const typeStr = `${String(item?.type ?? '')} ${String(item?.sub_type ?? '')}`;
+        const detected = classifyFetchedModelKind(idStr, typeStr);
+        const verdict = acceptByKind(detected);
+        if (!verdict.keep) continue;
         addItem(rawId, item?.display_name ?? item?.name, {
           ...extractModelMetadata(item),
-          ...(kind === 'embedding' || isEmb ? { modelKind: 'embedding' as const } : { modelKind: 'chat' as const }),
+          modelKind: verdict.effectiveKind,
         });
       }
     } else if (Array.isArray(obj.models)) {
       for (const item of obj.models as Array<Record<string, unknown>>) {
         const rawId = item?.id ?? item?.name ?? item?.model;
         const idStr = typeof rawId === 'string' ? rawId : '';
-        const isEmb = EMBEDDING_MODEL_ID_RE.test(idStr);
-        if (kind === 'embedding' && !serverAlreadyFilteredEmbedding && !isEmb) {
-          continue;
-        }
+        const typeStr = `${String(item?.type ?? '')} ${String(item?.sub_type ?? '')}`;
+        const detected = classifyFetchedModelKind(idStr, typeStr);
+        const verdict = acceptByKind(detected);
+        if (!verdict.keep) continue;
         addItem(rawId, item?.displayName ?? item?.display_name, {
           ...extractModelMetadata(item),
-          ...(kind === 'embedding' || isEmb ? { modelKind: 'embedding' as const } : { modelKind: 'chat' as const }),
+          modelKind: verdict.effectiveKind,
         });
       }
     }
@@ -3208,32 +3890,37 @@ export async function fetchProviderModels(
         ok: true,
         models,
         sourceUrl: tagsUrl,
-        message: `已从本地 Ollama 拉取 ${models.length} 个${kind === 'embedding' ? '向量' : ''}模型`,
+        message: `已从本地 Ollama 拉取 ${models.length} 个${kind === 'embedding' ? '向量' : kind === 'rerank' ? '重排' : ''}模型`,
       };
     } catch {
       return null;
     }
   };
 
-  // SiliconFlow domain-specific `?sub_type=embedding` with automatic fallback to plain `/models` on non-2xx
-  const preferSiliconFlowEmbeddingQuery =
-    kind === 'embedding' &&
+  // SiliconFlow domain-specific `?sub_type=embedding` / `?sub_type=reranker` with automatic fallback to plain `/models` on non-2xx
+  const siliconFlowSubType =
     profile.provider === 'openai-compatible' &&
     isSiliconFlowHost(resolved.url) &&
-    !resolved.url.includes('sub_type=');
+    !resolved.url.includes('sub_type=')
+      ? kind === 'embedding'
+        ? 'embedding'
+        : kind === 'rerank'
+          ? 'reranker'
+          : null
+      : null;
 
   try {
     let targetUrl = resolved.url;
-    let usedServerEmbeddingFilter = false;
+    let usedServerSubTypeFilter = false;
     let res: Response;
 
-    if (preferSiliconFlowEmbeddingQuery) {
-      const sfUrl = `${resolved.url}${resolved.url.includes('?') ? '&' : '?'}sub_type=embedding`;
+    if (siliconFlowSubType) {
+      const sfUrl = `${resolved.url}${resolved.url.includes('?') ? '&' : '?'}sub_type=${siliconFlowSubType}`;
       const sfRes = await requestModelsUrl(sfUrl);
       if (sfRes.ok) {
         res = sfRes;
         targetUrl = sfUrl;
-        usedServerEmbeddingFilter = true;
+        usedServerSubTypeFilter = true;
       } else {
         // Automatic fallback to plain `/models` + client-side regex filtering
         res = await requestModelsUrl(resolved.url);
@@ -3270,7 +3957,7 @@ export async function fetchProviderModels(
       payload,
       false,
       kind,
-      usedServerEmbeddingFilter,
+      usedServerSubTypeFilter,
     );
     if (models.length === 0) {
       const ollamaFallback = await tryOllamaTagsFallback();
@@ -3283,7 +3970,9 @@ export async function fetchProviderModels(
       message:
         kind === 'embedding'
           ? `已拉取 ${models.length} 个向量模型`
-          : `已拉取 ${models.length} 个 ${PROVIDER_LABEL[profile.provider]} 模型`,
+          : kind === 'rerank'
+            ? `已拉取 ${models.length} 个重排模型`
+            : `已拉取 ${models.length} 个 ${PROVIDER_LABEL[profile.provider]} 模型`,
     };
   } catch (err) {
     if (err instanceof AiClientError && err.isAbort) {

@@ -1,42 +1,74 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { FlagColor } from '@/lib/flags';
 
 export type ShortcutGroupId = 'navigation' | 'cards' | 'study_ai';
+
+export type ShortcutTier = 'frequent' | 'common' | 'system';
 
 export type ShortcutScope = 'global' | 'module' | 'filterable' | 'exam' | 'flashcards';
 
 export type ShortcutActionId =
-  // Navigation & Viewport
+  // Global Navigation & System
+  | 'quick-search'
+  | 'open-command-palette'
+  | 'toggle-filter-bar'
   | 'toggle-left-sidebar'
   | 'toggle-right-toc'
-  | 'toggle-filter-bar'
-  | 'open-command-palette'
-  | 'quick-search'
-  // Concept Card Flow
+  | 'toggle-ai-tutor'
+  | 'toggle-cloze'
+  | 'open-export-center'
+  | 'open-appearance'
+  | 'toggle-shortcut-help'
+  | 'close-layer'
+  // Concept Card Flow (Module)
   | 'card-next'
   | 'card-prev'
-  | 'card-flag'
-  | 'card-bookmark'
-  | 'card-note'
-  | 'card-ask-ai'
   | 'card-mastery-1'
   | 'card-mastery-2'
   | 'card-mastery-3'
   | 'card-mastery-4'
   | 'card-mastery-5'
-  // Study, Review & AI
-  | 'toggle-ai-tutor'
-  | 'toggle-cloze'
+  | 'card-flag-red'
+  | 'card-flag-yellow'
+  | 'card-flag-green'
+  | 'card-flag-blue'
+  | 'card-flag-purple'
+  | 'card-flag'
+  | 'card-flag-picker'
+  | 'card-bookmark'
+  | 'card-note'
+  | 'card-ask-ai'
+  // Flashcards
   | 'flashcard-flip'
+  | 'flashcard-undo'
+  | 'flashcard-rate-1'
+  | 'flashcard-rate-2'
+  | 'flashcard-rate-3'
+  | 'flashcard-rate-4'
+  | 'flashcard-flag-red'
+  | 'flashcard-flag-yellow'
+  | 'flashcard-flag-green'
+  | 'flashcard-flag-blue'
+  | 'flashcard-flag-purple'
+  | 'flashcard-flag'
+  | 'flashcard-flag-picker'
+  | 'flashcard-bookmark'
+  // Mock Exam
   | 'exam-next'
   | 'exam-prev'
-  | 'exam-flag'
-  | 'toggle-shortcut-help'
-  | 'close-layer';
+  | 'exam-option-1'
+  | 'exam-option-2'
+  | 'exam-option-3'
+  | 'exam-option-4'
+  | 'exam-option-5'
+  | 'exam-flag';
 
 export interface ShortcutDefinition {
   id: ShortcutActionId;
   group: ShortcutGroupId;
+  tier: ShortcutTier;
   defaultCombo: string;
+  secondaryCombos?: readonly string[];
   scope: ShortcutScope;
   label: string;
   description: string;
@@ -52,15 +84,16 @@ export interface ShortcutUpdateResult {
   unboundIds: ShortcutActionId[];
 }
 
-export const SHORTCUTS_STORAGE_KEY = 'scholarkit:shortcuts:v1';
+export const SHORTCUTS_STORAGE_KEY_V1 = 'scholarkit:shortcuts:v1';
+export const SHORTCUTS_STORAGE_KEY = 'scholarkit:shortcuts:v2';
 export const SHORTCUTS_CHANGE_EVENT = 'scholarkit:shortcuts-changed';
 
 export const SHORTCUT_SCOPE_LABELS: Readonly<Record<ShortcutScope, string>> = {
-  global: '全局',
-  module: '模块视图',
+  global: '全局导航',
+  module: '章节精读',
   filterable: '筛选视图',
   exam: '模拟考试',
-  flashcards: '闪卡复习',
+  flashcards: '记忆闪卡',
 };
 
 export const SHORTCUT_GROUP_META: ReadonlyArray<{
@@ -72,38 +105,68 @@ export const SHORTCUT_GROUP_META: ReadonlyArray<{
   { id: 'study_ai', title: '学习、复习与 AI' },
 ];
 
+export const SHORTCUT_TIER_META: ReadonlyArray<{
+  id: ShortcutTier;
+  badge: string;
+  titleZh: string;
+  titleEn: string;
+  i18nKey: string;
+}> = [
+  {
+    id: 'frequent',
+    badge: 'T1',
+    titleZh: '高频单键',
+    titleEn: 'Frequent Single-Key',
+    i18nKey: 'shortcuts.tierFrequent',
+  },
+  {
+    id: 'common',
+    badge: 'T2',
+    titleZh: '通用短距',
+    titleEn: 'Common Short-Reach',
+    i18nKey: 'shortcuts.tierCommon',
+  },
+  {
+    id: 'system',
+    badge: 'T3',
+    titleZh: '系统低频',
+    titleEn: 'System Low-Frequency',
+    i18nKey: 'shortcuts.tierSystem',
+  },
+];
+
+export const FLAG_ACTION_BY_COLOR_MODULE: Readonly<Record<FlagColor, ShortcutActionId>> = {
+  red: 'card-flag-red',
+  yellow: 'card-flag-yellow',
+  green: 'card-flag-green',
+  blue: 'card-flag-blue',
+  purple: 'card-flag-purple',
+};
+
+export const FLAG_ACTION_BY_COLOR_FLASHCARDS: Readonly<Record<FlagColor, ShortcutActionId>> = {
+  red: 'flashcard-flag-red',
+  yellow: 'flashcard-flag-yellow',
+  green: 'flashcard-flag-green',
+  blue: 'flashcard-flag-blue',
+  purple: 'flashcard-flag-purple',
+};
+
 export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
-  // Navigation & Viewport
+  // ── Global Navigation & Viewport ─────────────────────────────────────────
   {
-    id: 'toggle-left-sidebar',
+    id: 'quick-search',
     group: 'navigation',
-    defaultCombo: 'BracketLeft',
+    tier: 'frequent',
+    defaultCombo: 'Slash',
     scope: 'global',
-    label: '折叠 / 展开左侧目录栏',
-    description: '扩大主阅读区宽度，支持沉浸阅读与多栏切换',
-    customizable: true,
-  },
-  {
-    id: 'toggle-right-toc',
-    group: 'navigation',
-    defaultCombo: 'BracketRight',
-    scope: 'module',
-    label: '折叠 / 展开右侧章节大纲',
-    description: '快速隐藏或恢复当前模块的知识大纲目录',
-    customizable: true,
-  },
-  {
-    id: 'toggle-filter-bar',
-    group: 'navigation',
-    defaultCombo: 'Backslash',
-    scope: 'filterable',
-    label: '切换多维筛选栏',
-    description: '按标旗、掌握度、收藏夹与错题信号实时筛选',
+    label: '快速聚焦搜索',
+    description: '在非输入状态下直接呼出全局双语检索',
     customizable: true,
   },
   {
     id: 'open-command-palette',
     group: 'navigation',
+    tier: 'common',
     defaultCombo: 'Mod+KeyK',
     scope: 'global',
     label: '打开命令面板',
@@ -111,148 +174,420 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     customizable: true,
   },
   {
-    id: 'quick-search',
+    id: 'toggle-filter-bar',
     group: 'navigation',
-    defaultCombo: 'Slash',
+    tier: 'frequent',
+    defaultCombo: 'Backslash',
+    scope: 'filterable',
+    label: '切换多维筛选浮窗',
+    description: '在章节精读、收藏夹、图谱与闪卡中统一展开/收起多维筛选',
+    customizable: true,
+  },
+  {
+    id: 'toggle-left-sidebar',
+    group: 'navigation',
+    tier: 'frequent',
+    defaultCombo: 'BracketLeft',
+    secondaryCombos: ['Mod+KeyB'],
     scope: 'global',
-    label: '快速聚焦搜索',
-    description: '在非输入状态下直接呼出全局双语检索',
-    customizable: true,
-  },
-
-  // Concept Card Flow
-  {
-    id: 'card-next',
-    group: 'cards',
-    defaultCombo: 'KeyJ',
-    scope: 'module',
-    label: '下一张知识卡',
-    description: '向下移动当前聚焦知识卡并平滑滚动到视口',
+    label: '折叠 / 展开左侧目录栏',
+    description: '扩大主阅读区宽度，支持单键 [ 与左手短距组合键双触发',
     customizable: true,
   },
   {
-    id: 'card-prev',
-    group: 'cards',
-    defaultCombo: 'KeyK',
-    scope: 'module',
-    label: '上一张知识卡',
-    description: '向上移动当前聚焦知识卡并平滑滚动到视口',
+    id: 'toggle-right-toc',
+    group: 'navigation',
+    tier: 'frequent',
+    defaultCombo: 'BracketRight',
+    scope: 'global',
+    label: '折叠 / 展开右侧大纲或抽屉',
+    description: '与 [ 成对：在模块页切换右侧章节大纲，在其他页切换右侧工作抽屉',
     customizable: true,
   },
-  {
-    id: 'card-flag',
-    group: 'cards',
-    defaultCombo: 'KeyF',
-    scope: 'module',
-    label: '标旗 / 取消标旗',
-    description: '使用最近旗标颜色快速标记或取消当前知识卡',
-    customizable: true,
-  },
-  {
-    id: 'card-bookmark',
-    group: 'cards',
-    defaultCombo: 'KeyB',
-    scope: 'module',
-    label: '收藏 / 移出收藏夹',
-    description: '一键加入或移出当前课程的「重点收藏」',
-    customizable: true,
-  },
-  {
-    id: 'card-note',
-    group: 'cards',
-    defaultCombo: 'KeyN',
-    scope: 'module',
-    label: '编辑个人批注',
-    description: '展开并聚焦当前知识卡的个人批注输入框',
-    customizable: true,
-  },
-  {
-    id: 'card-ask-ai',
-    group: 'cards',
-    defaultCombo: 'KeyA',
-    scope: 'module',
-    label: '向 AI 助教提问当前卡',
-    description: '携带当前知识卡上下文与拓扑脉络唤醒 AI 助教',
-    customizable: true,
-  },
-  {
-    id: 'card-mastery-1',
-    group: 'cards',
-    defaultCombo: 'Digit1',
-    scope: 'module',
-    label: '熟练度评 1 分',
-    description: '将当前聚焦知识卡标为 1 分（陌生 / 需重学）',
-    customizable: true,
-  },
-  {
-    id: 'card-mastery-2',
-    group: 'cards',
-    defaultCombo: 'Digit2',
-    scope: 'module',
-    label: '熟练度评 2 分',
-    description: '将当前聚焦知识卡标为 2 分（模糊 / 易混淆）',
-    customizable: true,
-  },
-  {
-    id: 'card-mastery-3',
-    group: 'cards',
-    defaultCombo: 'Digit3',
-    scope: 'module',
-    label: '熟练度评 3 分',
-    description: '将当前聚焦知识卡标为 3 分（理解 / 待巩固）',
-    customizable: true,
-  },
-  {
-    id: 'card-mastery-4',
-    group: 'cards',
-    defaultCombo: 'Digit4',
-    scope: 'module',
-    label: '熟练度评 4 分',
-    description: '将当前聚焦知识卡标为 4 分（熟练 / 可复述）',
-    customizable: true,
-  },
-  {
-    id: 'card-mastery-5',
-    group: 'cards',
-    defaultCombo: 'Digit5',
-    scope: 'module',
-    label: '熟练度评 5 分',
-    description: '将当前聚焦知识卡标为 5 分（精通 / 可迁移）',
-    customizable: true,
-  },
-
-  // Study, Review & AI
   {
     id: 'toggle-ai-tutor',
     group: 'study_ai',
+    tier: 'common',
     defaultCombo: 'Alt+KeyA',
     scope: 'global',
     label: '打开 / 切换 AI 助教',
-    description: '快速打开右侧 AI 助教抽屉或关闭右侧面板',
+    description: '左手短距组合键，快速打开或收起右侧 AI 助教抽屉',
     customizable: true,
   },
   {
     id: 'toggle-cloze',
     group: 'study_ai',
+    tier: 'common',
     defaultCombo: 'Alt+KeyC',
     scope: 'global',
     label: '切换全页挖空模式',
-    description: '在阅读模式与全页主动回忆挖空之间切换',
+    description: '在标准阅读与全页主动回忆挖空之间切换',
     customizable: true,
   },
+  {
+    id: 'open-export-center',
+    group: 'navigation',
+    tier: 'system',
+    defaultCombo: 'Mod+Shift+KeyE',
+    scope: 'global',
+    label: '打开数据备份与导出',
+    description: '导出学习进度 JSON 备份或打包 AI 复习资料',
+    customizable: true,
+  },
+  {
+    id: 'open-appearance',
+    group: 'navigation',
+    tier: 'system',
+    defaultCombo: 'Mod+Shift+KeyP',
+    scope: 'global',
+    label: '打开外观与排版设置',
+    description: '调整主题配色、三域字体栈与界面语言',
+    customizable: true,
+  },
+  {
+    id: 'toggle-shortcut-help',
+    group: 'study_ai',
+    tier: 'system',
+    defaultCombo: 'Shift+Slash',
+    scope: 'global',
+    label: '打开 / 关闭快捷键设置',
+    description: '打开或关闭三层快捷键速查与自定义面板',
+    customizable: true,
+  },
+  {
+    id: 'close-layer',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Escape',
+    scope: 'global',
+    label: '逐层关闭浮层',
+    description: '按后进先出顺序依次关闭弹窗、悬浮筛选、右侧抽屉与分屏视图',
+    customizable: false,
+  },
+
+  // ── Concept Card Flow (Module) ───────────────────────────────────────────
+  {
+    id: 'card-next',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'KeyJ',
+    scope: 'module',
+    label: '下一张知识卡',
+    description: '向下移动当前聚焦知识卡并平滑滚动到视口中央',
+    customizable: true,
+  },
+  {
+    id: 'card-prev',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'KeyK',
+    scope: 'module',
+    label: '上一张知识卡',
+    description: '向上移动当前聚焦知识卡并平滑滚动到视口中央',
+    customizable: true,
+  },
+  {
+    id: 'card-mastery-1',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit1',
+    scope: 'module',
+    label: '熟练度评 1 分',
+    description: '将当前聚焦知识卡标为 1 分（陌生 / 需重学，再按同键清零）',
+    customizable: true,
+  },
+  {
+    id: 'card-mastery-2',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit2',
+    scope: 'module',
+    label: '熟练度评 2 分',
+    description: '将当前聚焦知识卡标为 2 分（较弱 / 易混淆，再按同键清零）',
+    customizable: true,
+  },
+  {
+    id: 'card-mastery-3',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit3',
+    scope: 'module',
+    label: '熟练度评 3 分',
+    description: '将当前聚焦知识卡标为 3 分（理解 / 待巩固，再按同键清零）',
+    customizable: true,
+  },
+  {
+    id: 'card-mastery-4',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit4',
+    scope: 'module',
+    label: '熟练度评 4 分',
+    description: '将当前聚焦知识卡标为 4 分（较熟 / 可复述，再按同键清零）',
+    customizable: true,
+  },
+  {
+    id: 'card-mastery-5',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit5',
+    scope: 'module',
+    label: '熟练度评 5 分',
+    description: '将当前聚焦知识卡标为 5 分（精通 / 可迁移，再按同键清零）',
+    customizable: true,
+  },
+  {
+    id: 'card-flag-red',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit6',
+    scope: 'module',
+    label: '知识卡标红旗',
+    description: '为当前知识卡直标或取消红旗（顶排 6–0 五色直达）',
+    customizable: true,
+  },
+  {
+    id: 'card-flag-yellow',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit7',
+    scope: 'module',
+    label: '知识卡标黄旗',
+    description: '为当前知识卡直标或取消黄旗（顶排 6–0 五色直达）',
+    customizable: true,
+  },
+  {
+    id: 'card-flag-green',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit8',
+    scope: 'module',
+    label: '知识卡标绿旗',
+    description: '为当前知识卡直标或取消绿旗（顶排 6–0 五色直达）',
+    customizable: true,
+  },
+  {
+    id: 'card-flag-blue',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit9',
+    scope: 'module',
+    label: '知识卡标蓝旗',
+    description: '为当前知识卡直标或取消蓝旗（顶排 6–0 五色直达）',
+    customizable: true,
+  },
+  {
+    id: 'card-flag-purple',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'Digit0',
+    scope: 'module',
+    label: '知识卡标紫旗',
+    description: '为当前知识卡直标或取消紫旗（顶排 6–0 五色直达）',
+    customizable: true,
+  },
+  {
+    id: 'card-flag',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'KeyF',
+    scope: 'module',
+    label: '快速标旗 / 清除标旗',
+    description: '已标任何旗一键清除；未标时应用最近使用的旗标颜色',
+    customizable: true,
+  },
+  {
+    id: 'card-flag-picker',
+    group: 'cards',
+    tier: 'common',
+    defaultCombo: 'Shift+KeyF',
+    scope: 'module',
+    label: '展开 5 色标旗选色浮层',
+    description: '打开五色旗标浮层，浮层内支持 6–0 选色与 Backspace 清除',
+    customizable: true,
+  },
+  {
+    id: 'card-bookmark',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'KeyS',
+    scope: 'module',
+    label: '收藏 / 移出收藏夹',
+    description: '一键星标加入或移出默认收藏夹（严格忽略 Ctrl/Cmd+S）',
+    customizable: true,
+  },
+  {
+    id: 'card-note',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'KeyN',
+    scope: 'module',
+    label: '打开个人批注抽屉',
+    description: '打开并定位到当前知识卡的右侧批注抽屉',
+    customizable: true,
+  },
+  {
+    id: 'card-ask-ai',
+    group: 'cards',
+    tier: 'frequent',
+    defaultCombo: 'KeyA',
+    scope: 'module',
+    label: '向 AI 助教提问当前卡',
+    description: '携带当前知识卡上下文与知识关联脉络唤醒 AI 助教',
+    customizable: true,
+  },
+
+  // ── Flashcards ───────────────────────────────────────────────────────────
   {
     id: 'flashcard-flip',
     group: 'study_ai',
+    tier: 'frequent',
     defaultCombo: 'Space',
+    secondaryCombos: ['ArrowDown'],
     scope: 'flashcards',
-    label: '闪卡翻面查看答案',
-    description: '在间隔复习闪卡中翻转查看背面参考答案',
+    label: '闪卡翻面 / 确认良好',
+    description: '翻转查看背面参考答案，在刷卡流底部按空格或下键可快捷确认良好',
     customizable: true,
   },
   {
+    id: 'flashcard-undo',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'KeyZ',
+    secondaryCombos: ['ArrowUp'],
+    scope: 'flashcards',
+    label: '撤销上一张 / 翻回正面',
+    description: '撤销最近一次间隔复习评分或将当前闪卡翻回题面',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-rate-1',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit1',
+    scope: 'flashcards',
+    label: '闪卡评分：1 重来',
+    description: '翻面后将当前闪卡评为「重来」（短期内再次回忆）',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-rate-2',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit2',
+    scope: 'flashcards',
+    label: '闪卡评分：2 困难',
+    description: '翻面后将当前闪卡评为「困难」（缩短复习间隔）',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-rate-3',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit3',
+    scope: 'flashcards',
+    label: '闪卡评分：3 良好',
+    description: '翻面后将当前闪卡评为「良好」（按记忆曲线正常推进）',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-rate-4',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit4',
+    scope: 'flashcards',
+    label: '闪卡评分：4 简单',
+    description: '翻面后将当前闪卡评为「简单」（延长下次复习间隔）',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-flag-red',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit6',
+    scope: 'flashcards',
+    label: '闪卡标红旗',
+    description: '翻面前后均可直接为当前闪卡标记或取消红旗',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-flag-yellow',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit7',
+    scope: 'flashcards',
+    label: '闪卡标黄旗',
+    description: '翻面前后均可直接为当前闪卡标记或取消黄旗',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-flag-green',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit8',
+    scope: 'flashcards',
+    label: '闪卡标绿旗',
+    description: '翻面前后均可直接为当前闪卡标记或取消绿旗',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-flag-blue',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit9',
+    scope: 'flashcards',
+    label: '闪卡标蓝旗',
+    description: '翻面前后均可直接为当前闪卡标记或取消蓝旗',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-flag-purple',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit0',
+    scope: 'flashcards',
+    label: '闪卡标紫旗',
+    description: '翻面前后均可直接为当前闪卡标记或取消紫旗',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-flag',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'KeyF',
+    scope: 'flashcards',
+    label: '闪卡快速标旗 / 清除',
+    description: '翻面前后均可快速开关当前闪卡的旗标',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-flag-picker',
+    group: 'study_ai',
+    tier: 'common',
+    defaultCombo: 'Shift+KeyF',
+    scope: 'flashcards',
+    label: '闪卡展开 5 色标旗浮层',
+    description: '打开当前闪卡的五色旗标选色浮层',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-bookmark',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'KeyS',
+    scope: 'flashcards',
+    label: '闪卡收藏 / 取消收藏',
+    description: '翻面前后均可一键星标关联知识点',
+    customizable: true,
+  },
+
+  // ── Mock Exam ────────────────────────────────────────────────────────────
+  {
     id: 'exam-next',
     group: 'study_ai',
+    tier: 'frequent',
     defaultCombo: 'KeyJ',
+    secondaryCombos: ['ArrowRight'],
     scope: 'exam',
     label: '模拟考试下一题',
     description: '在模拟考试与刷题工作台中跳转到下一道题目',
@@ -261,38 +596,78 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   {
     id: 'exam-prev',
     group: 'study_ai',
+    tier: 'frequent',
     defaultCombo: 'KeyK',
+    secondaryCombos: ['ArrowLeft'],
     scope: 'exam',
     label: '模拟考试上一题',
     description: '在模拟考试与刷题工作台中返回上一道题目',
     customizable: true,
   },
   {
+    id: 'exam-option-1',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit1',
+    secondaryCombos: ['KeyA'],
+    scope: 'exam',
+    label: '选择选项 1 / A',
+    description: '客观题非输入态下选中或切换第 1 个选项（兼容 A 键）',
+    customizable: true,
+  },
+  {
+    id: 'exam-option-2',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit2',
+    secondaryCombos: ['KeyB'],
+    scope: 'exam',
+    label: '选择选项 2 / B',
+    description: '客观题非输入态下选中或切换第 2 个选项（兼容 B 键）',
+    customizable: true,
+  },
+  {
+    id: 'exam-option-3',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit3',
+    secondaryCombos: ['KeyC'],
+    scope: 'exam',
+    label: '选择选项 3 / C',
+    description: '客观题非输入态下选中或切换第 3 个选项（兼容 C 键）',
+    customizable: true,
+  },
+  {
+    id: 'exam-option-4',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit4',
+    secondaryCombos: ['KeyD'],
+    scope: 'exam',
+    label: '选择选项 4 / D',
+    description: '客观题非输入态下选中或切换第 4 个选项（兼容 D 键）',
+    customizable: true,
+  },
+  {
+    id: 'exam-option-5',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'Digit5',
+    secondaryCombos: ['KeyE'],
+    scope: 'exam',
+    label: '选择选项 5 / E',
+    description: '客观题非输入态下选中或切换第 5 个选项（兼容 E 键）',
+    customizable: true,
+  },
+  {
     id: 'exam-flag',
     group: 'study_ai',
+    tier: 'frequent',
     defaultCombo: 'KeyF',
     scope: 'exam',
     label: '标记 / 取消标记当前试题',
     description: '在模拟考试中为当前题目添加或移除存疑标旗',
     customizable: true,
-  },
-  {
-    id: 'toggle-shortcut-help',
-    group: 'study_ai',
-    defaultCombo: 'Shift+Slash',
-    scope: 'global',
-    label: '打开 / 关闭快捷键设置',
-    description: '打开或关闭键盘快捷键自定义与速查面板',
-    customizable: true,
-  },
-  {
-    id: 'close-layer',
-    group: 'study_ai',
-    defaultCombo: 'Escape',
-    scope: 'global',
-    label: '逐层关闭浮层',
-    description: '按优先级依次关闭弹窗、快捷键面板、右侧抽屉与分屏查看器',
-    customizable: false,
   },
 ];
 
@@ -304,157 +679,6 @@ export const SHORTCUT_DEFINITION_MAP: Readonly<Record<ShortcutActionId, Shortcut
     },
     {} as Record<ShortcutActionId, ShortcutDefinition>,
   );
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Backward-compatible static help groups (used by legacy consumers & v3 tests)
-// ─────────────────────────────────────────────────────────────────────────────
-
-export interface ShortcutItem {
-  id: string;
-  keys: string[];
-  label: string;
-  description: string;
-  scope?: string;
-}
-
-export interface ShortcutGroup {
-  id: ShortcutGroupId;
-  title: string;
-  items: readonly ShortcutItem[];
-}
-
-export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
-  {
-    id: 'navigation',
-    title: '导航与视口',
-    items: [
-      {
-        id: 'toggle-left-sidebar',
-        keys: ['['],
-        label: '折叠 / 展开左侧目录栏',
-        description: '扩大主阅读区宽度，支持沉浸阅读与多栏切换',
-        scope: '全局',
-      },
-      {
-        id: 'toggle-right-toc',
-        keys: [']'],
-        label: '折叠 / 展开右侧章节大纲',
-        description: '快速隐藏或恢复当前模块的知识大纲目录',
-        scope: '模块视图',
-      },
-      {
-        id: 'toggle-filter-bar',
-        keys: ['\\'],
-        label: '切换多维筛选栏',
-        description: '按标旗、掌握度、收藏夹与错题信号实时筛选',
-        scope: '模块 / 收藏 / 图谱',
-      },
-      {
-        id: 'open-command-palette',
-        keys: ['⌘K', 'Ctrl+K'],
-        label: '打开命令面板',
-        description: '快速跳转章节、知识点、术语与模拟考试',
-        scope: '全局',
-      },
-      {
-        id: 'quick-search',
-        keys: ['/'],
-        label: '快速聚焦搜索',
-        description: '在非输入状态下直接呼出全局双语检索',
-        scope: '全局',
-      },
-    ],
-  },
-  {
-    id: 'cards',
-    title: '知识卡键盘流',
-    items: [
-      {
-        id: 'card-next',
-        keys: ['j'],
-        label: '下一张知识卡',
-        description: '向下移动当前聚焦知识卡并平滑滚动到视口',
-        scope: '模块视图',
-      },
-      {
-        id: 'card-prev',
-        keys: ['k'],
-        label: '上一张知识卡',
-        description: '向上移动当前聚焦知识卡并平滑滚动到视口',
-        scope: '模块视图',
-      },
-      {
-        id: 'card-mastery',
-        keys: ['1', '2', '3', '4', '5'],
-        label: '掌握度 1–5 快速评分',
-        description: '直接为当前聚焦知识卡打分（1 陌生 → 5 精通）',
-        scope: '模块视图',
-      },
-      {
-        id: 'card-flag',
-        keys: ['f'],
-        label: '标旗 / 取消标旗',
-        description: '使用最近旗标颜色快速标记或取消当前知识卡',
-        scope: '模块视图',
-      },
-      {
-        id: 'card-bookmark',
-        keys: ['b'],
-        label: '收藏 / 移出收藏夹',
-        description: '一键加入或移出当前课程的「重点收藏」',
-        scope: '模块视图',
-      },
-      {
-        id: 'card-note',
-        keys: ['n'],
-        label: '编辑个人批注',
-        description: '展开并聚焦当前知识卡的个人批注输入框',
-        scope: '模块视图',
-      },
-      {
-        id: 'card-ask-ai',
-        keys: ['a'],
-        label: '向 AI 助教提问当前卡',
-        description: '携带当前知识卡上下文与拓扑脉络唤醒 AI 助教',
-        scope: '模块视图',
-      },
-    ],
-  },
-  {
-    id: 'study_ai',
-    title: '学习与 AI',
-    items: [
-      {
-        id: 'toggle-ai-tutor',
-        keys: ['Alt+A'],
-        label: '打开 / 切换 AI 助教',
-        description: '快速打开右侧 AI 助教抽屉或关闭右侧面板',
-        scope: '全局',
-      },
-      {
-        id: 'toggle-cloze',
-        keys: ['Alt+C'],
-        label: '切换全页挖空模式',
-        description: '在阅读模式与全页主动回忆挖空之间切换',
-        scope: '全局',
-      },
-      {
-        id: 'close-layer',
-        keys: ['Esc'],
-        label: '逐层关闭浮层',
-        description: '按优先级依次关闭弹窗、快捷键面板、右侧抽屉与分屏查看器',
-        scope: '全局',
-      },
-      {
-        id: 'toggle-shortcut-help',
-        keys: ['?'],
-        label: '快捷键速查表',
-        description: '打开或关闭当前快捷键说明面板',
-        scope: '全局',
-      },
-    ],
-  },
-] as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Canonical Combo Normalization, Recording & Matching
@@ -795,8 +1019,9 @@ function parseCanonicalCombo(combo: string): ParsedCombo | null {
 
 /**
  * Accurately matches a keyboard event against a canonical shortcut combo.
- * Handles cross-platform `Mod` (`ctrlKey || metaKey`), exact modifier equality,
- * international `?` for `Shift+Slash`, and returns `false` for unbound (`''`).
+ * Handles cross-platform `Mod` (`ctrlKey || metaKey`), exact modifier equality
+ * (so `Ctrl/Cmd+S` NEVER matches bare `KeyS`), international `?` for `Shift+Slash`,
+ * macOS Option physical key codes, and returns `false` for unbound (`''`).
  */
 export function matchesShortcutEvent(e: KeyboardEventLike, combo: string): boolean {
   if (!e || !combo) return false;
@@ -840,6 +1065,52 @@ export function matchesShortcutEvent(e: KeyboardEventLike, combo: string): boole
 
   const keyCanonical = canonicalizeKeyToken(e.key);
   return keyCanonical === parsed.key;
+}
+
+/**
+ * Matches an action's primary binding AND any non-conflicting `secondaryCombos` aliases
+ * (e.g. `Mod+KeyB` for `toggle-left-sidebar`, `ArrowRight`/`ArrowLeft` for exam nav, `KeyA..E` for exam options).
+ * If the user explicitly unbound the action (`''`), secondary aliases are also silenced.
+ */
+export function matchesShortcutAction(
+  e: KeyboardEventLike,
+  actionId: ShortcutActionId,
+  bindings: ShortcutBindingsMap,
+): boolean {
+  const primary = bindings[actionId] ?? '';
+  if (!primary) return false;
+  if (matchesShortcutEvent(e, primary)) return true;
+
+  const def = SHORTCUT_DEFINITION_MAP[actionId];
+  if (!def?.secondaryCombos || def.secondaryCombos.length === 0) return false;
+
+  for (const alias of def.secondaryCombos) {
+    const normalizedAlias = normalizeShortcutCombo(alias);
+    if (!normalizedAlias || normalizedAlias === primary) continue;
+    // Yield alias if the user explicitly bound another overlapping action to this exact combo
+    const conflicts = findShortcutConflicts(actionId, normalizedAlias, bindings);
+    if (conflicts.length > 0) continue;
+    if (matchesShortcutEvent(e, normalizedAlias)) return true;
+  }
+  return false;
+}
+
+/**
+ * Shared helper for ModuleView & FlashcardSession: matches top-row 6–0 five-color flag bindings
+ * via the central shortcut registry.
+ */
+export function matchFlagShortcutAction(
+  e: KeyboardEventLike,
+  scope: 'module' | 'flashcards',
+  bindings: ShortcutBindingsMap,
+): FlagColor | null {
+  const map = scope === 'module' ? FLAG_ACTION_BY_COLOR_MODULE : FLAG_ACTION_BY_COLOR_FLASHCARDS;
+  for (const color of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    if (matchesShortcutAction(e, map[color], bindings)) {
+      return color;
+    }
+  }
+  return null;
 }
 
 export function detectIsMac(): boolean {
@@ -891,13 +1162,79 @@ export function formatShortcutCombo(combo: string, isMac?: boolean): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Single-Source Derived Help Groups (derived dynamically from SHORTCUT_DEFINITIONS)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface ShortcutItem {
+  id: ShortcutActionId;
+  keys: string[];
+  label: string;
+  description: string;
+  scope?: string;
+  tier: ShortcutTier;
+}
+
+export interface ShortcutGroup {
+  id: ShortcutGroupId;
+  title: string;
+  items: readonly ShortcutItem[];
+}
+
+function formatStaticKeysForDefinition(def: ShortcutDefinition): string[] {
+  const keys: string[] = [];
+  const pushUnique = (k: string) => {
+    if (k && !keys.includes(k)) keys.push(k);
+  };
+
+  const combos = [def.defaultCombo, ...(def.secondaryCombos ?? [])];
+  for (const combo of combos) {
+    const normalized = normalizeShortcutCombo(combo);
+    if (!normalized) continue;
+    if (normalized.startsWith('Mod+') || normalized.includes('+Mod+')) {
+      pushUnique(formatShortcutCombo(normalized, true));
+      pushUnique(formatShortcutCombo(normalized, false));
+    } else {
+      pushUnique(formatShortcutCombo(normalized, false));
+    }
+  }
+  return keys;
+}
+
+export function deriveShortcutGroups(
+  definitions: readonly ShortcutDefinition[] = SHORTCUT_DEFINITIONS,
+): readonly ShortcutGroup[] {
+  return SHORTCUT_GROUP_META.map((meta) => ({
+    id: meta.id,
+    title: meta.title,
+    items: definitions
+      .filter((def) => def.group === meta.id)
+      .map((def) => ({
+        id: def.id,
+        keys: formatStaticKeysForDefinition(def),
+        label: def.label,
+        description: def.description,
+        scope:
+          def.scope === 'filterable'
+            ? '模块 / 收藏 / 图谱 / 闪卡'
+            : SHORTCUT_SCOPE_LABELS[def.scope],
+        tier: def.tier,
+      })),
+  }));
+}
+
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = deriveShortcutGroups(SHORTCUT_DEFINITIONS);
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Scope-Aware Conflict Detection
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function scopesOverlap(a: ShortcutScope, b: ShortcutScope): boolean {
   if (a === 'global' || b === 'global') return true;
   if (a === b) return true;
-  if ((a === 'module' && b === 'filterable') || (a === 'filterable' && b === 'module')) {
+  if (
+    (a === 'filterable' && (b === 'module' || b === 'flashcards')) ||
+    (b === 'filterable' && (a === 'module' || a === 'flashcards'))
+  ) {
     return true;
   }
   return false;
@@ -927,7 +1264,7 @@ export function findShortcutConflicts(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Persistence, Mutation & React Subscription Hook
+// Persistence, Deterministic v1 -> v2 Migration, Mutation & React Hook
 // ─────────────────────────────────────────────────────────────────────────────
 
 function getBrowserStorage(): Storage | null {
@@ -962,23 +1299,97 @@ export function getDefaultShortcutBindings(): ShortcutBindingsMap {
   return map;
 }
 
+/**
+ * Deterministic `scholarkit:shortcuts:v1 -> v2` migration:
+ * 1. Starts from full v2 defaults (1–5 mastery, 6–0 flags, KeyS bookmark, Shift+F picker, Mod+Shift+E/P).
+ * 2. Skips non-customizable or unknown entries.
+ * 3. Smoothly skips legacy default `card-bookmark === 'KeyB'` so it adopts new default `KeyS`.
+ * 4. Preserves genuinely customized v1 overrides ONLY when they have zero conflicts against the full v2 registry;
+ *    conflicting legacy entries are pruned safely back to v2 defaults.
+ */
+export function migrateShortcutBindingsV1ToV2(
+  v1Raw: Record<string, unknown>,
+): ShortcutBindingsMap {
+  const migrated = getDefaultShortcutBindings();
+  if (!v1Raw || typeof v1Raw !== 'object') return migrated;
+
+  for (const def of SHORTCUT_DEFINITIONS) {
+    if (!def.customizable) continue;
+    if (!Object.prototype.hasOwnProperty.call(v1Raw, def.id)) continue;
+    const rawVal = v1Raw[def.id];
+    if (typeof rawVal !== 'string') continue;
+
+    if (rawVal === '') {
+      migrated[def.id] = '';
+      continue;
+    }
+
+    const normalized = normalizeShortcutCombo(rawVal);
+    if (!normalized) continue;
+
+    // Legacy v1 default for card-bookmark was KeyB; adopt new v2 default KeyS seamlessly
+    if (def.id === 'card-bookmark' && normalized === 'KeyB') {
+      continue;
+    }
+
+    if (normalized === migrated[def.id]) {
+      continue;
+    }
+
+    const conflicts = findShortcutConflicts(def.id, normalized, migrated);
+    if (conflicts.length === 0) {
+      migrated[def.id] = normalized;
+    }
+  }
+
+  return migrated;
+}
+
+function extractPersistedOverrides(bindings: ShortcutBindingsMap): Record<string, string> {
+  const defaults = getDefaultShortcutBindings();
+  const persistedOverrides: Record<string, string> = {};
+  for (const def of SHORTCUT_DEFINITIONS) {
+    if (!def.customizable) continue;
+    if (bindings[def.id] !== defaults[def.id]) {
+      persistedOverrides[def.id] = bindings[def.id];
+    }
+  }
+  return persistedOverrides;
+}
+
 export function loadShortcutBindings(): ShortcutBindingsMap {
   const bindings = getDefaultShortcutBindings();
   const storage = getBrowserStorage();
   if (!storage) return bindings;
 
   try {
-    const raw = storage.getItem(SHORTCUTS_STORAGE_KEY);
-    if (!raw) return bindings;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') return bindings;
+    const rawV2 = storage.getItem(SHORTCUTS_STORAGE_KEY);
+    if (rawV2 !== null) {
+      const parsed = JSON.parse(rawV2) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object') return bindings;
 
-    for (const def of SHORTCUT_DEFINITIONS) {
-      if (!def.customizable) continue;
-      if (!(def.id in parsed)) continue;
-      const val = parsed[def.id];
-      if (typeof val !== 'string') continue;
-      bindings[def.id] = val === '' ? '' : normalizeShortcutCombo(val);
+      for (const def of SHORTCUT_DEFINITIONS) {
+        if (!def.customizable) continue;
+        if (!Object.prototype.hasOwnProperty.call(parsed, def.id)) continue;
+        const val = parsed[def.id];
+        if (typeof val !== 'string') continue;
+        bindings[def.id] = val === '' ? '' : normalizeShortcutCombo(val);
+      }
+      return bindings;
+    }
+
+    // Lazy one-shot migration from scholarkit:shortcuts:v1 -> scholarkit:shortcuts:v2
+    const rawV1 = storage.getItem(SHORTCUTS_STORAGE_KEY_V1);
+    if (rawV1 !== null) {
+      const parsedV1 = JSON.parse(rawV1) as Record<string, unknown>;
+      const migrated = migrateShortcutBindingsV1ToV2(parsedV1);
+      const overrides = extractPersistedOverrides(migrated);
+      try {
+        storage.setItem(SHORTCUTS_STORAGE_KEY, JSON.stringify(overrides));
+      } catch {
+        // ignore quota / privacy mode errors
+      }
+      return migrated;
     }
   } catch {
     // fallback safely to defaults on malformed storage
@@ -991,7 +1402,6 @@ export function saveShortcutBindings(
 ): ShortcutBindingsMap {
   const defaults = getDefaultShortcutBindings();
   const next: ShortcutBindingsMap = { ...defaults };
-  const persistedOverrides: Record<string, string> = {};
 
   for (const def of SHORTCUT_DEFINITIONS) {
     if (!def.customizable) {
@@ -1003,11 +1413,9 @@ export function saveShortcutBindings(
       const normalized = rawVal === '' ? '' : normalizeShortcutCombo(rawVal ?? '');
       next[def.id] = normalized;
     }
-    if (next[def.id] !== defaults[def.id]) {
-      persistedOverrides[def.id] = next[def.id];
-    }
   }
 
+  const persistedOverrides = extractPersistedOverrides(next);
   const storage = getBrowserStorage();
   if (storage) {
     try {
@@ -1085,6 +1493,7 @@ export function resetAllShortcutBindings(): ShortcutBindingsMap {
   if (storage) {
     try {
       storage.removeItem(SHORTCUTS_STORAGE_KEY);
+      storage.removeItem(SHORTCUTS_STORAGE_KEY_V1);
     } catch {
       // ignore
     }
@@ -1100,7 +1509,9 @@ export function isShortcutCustomized(
 ): boolean {
   const def = SHORTCUT_DEFINITION_MAP[actionId];
   if (!def || !def.customizable) return false;
-  return normalizeShortcutCombo(bindings[actionId] ?? '') !== normalizeShortcutCombo(def.defaultCombo);
+  return (
+    normalizeShortcutCombo(bindings[actionId] ?? '') !== normalizeShortcutCombo(def.defaultCombo)
+  );
 }
 
 export function countCustomizedShortcuts(bindings: ShortcutBindingsMap): number {
@@ -1117,7 +1528,11 @@ export function useShortcutBindings() {
   useEffect(() => {
     const sync = () => setBindings(loadShortcutBindings());
     const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key === SHORTCUTS_STORAGE_KEY) {
+      if (
+        e.key === null ||
+        e.key === SHORTCUTS_STORAGE_KEY ||
+        e.key === SHORTCUTS_STORAGE_KEY_V1
+      ) {
         sync();
       }
     };
@@ -1166,7 +1581,7 @@ export function useShortcutBindings() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Shared Target Block Guard
+// Shared Target Block Guard (Hardened in v4.7 E11)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface ShortcutTargetLike {
@@ -1179,6 +1594,10 @@ export interface ShortcutTargetLike {
 export interface ShortcutEventLike {
   defaultPrevented?: boolean;
   isComposing?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
   target?: unknown;
 }
 
@@ -1187,16 +1606,26 @@ export interface ShortcutBlockGuardOptions {
   allowInDrawer?: boolean;
   /** Allow shortcuts when a dialog / alertdialog is currently open in the document (default false). */
   allowWhenDialogOpen?: boolean;
+  /** Allow shortcuts when any ScholarKit floating popover is open (default false). */
+  allowWhenPopoverOpen?: boolean;
+  /** Block browser Ctrl/Meta modifier hotkeys (e.g. Ctrl/Cmd+S) for bare-key-only views. */
+  blockModifierKeys?: boolean;
   /** Optional explicit document reference (useful for testing or custom containers). */
   documentRef?: { querySelector?: (selector: string) => unknown } | null;
 }
 
 const TYPING_TAG_NAMES = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const TYPING_ARIA_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton']);
+const TYPING_ARIA_SELECTOR =
+  '[role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"]';
 
 /**
- * Shared guard that blocks keyboard shortcuts whenever the user is recording a custom binding,
- * typing, composing IME text, or interacting inside a dialog, alertdialog, or ScholarKit popover
- * (`[data-sk-popover="true"]`).
+ * Shared Layer-2 / Layer-3 guard that blocks keyboard shortcuts whenever the user is:
+ * - recording a custom binding (`[data-sk-shortcut-recording="true"]`),
+ * - typing or composing IME text inside native inputs, contenteditable, or ARIA input roles
+ *   (`textbox`, `searchbox`, `combobox`, `spinbutton`),
+ * - interacting while any dialog/alertdialog or ANY `[data-sk-popover="true"]` floating popover is open
+ *   (unless explicitly opted in via options).
  */
 export function isShortcutBlockedTarget(
   e: ShortcutEventLike,
@@ -1204,6 +1633,7 @@ export function isShortcutBlockedTarget(
 ): boolean {
   if (!e) return true;
   if (e.defaultPrevented || e.isComposing) return true;
+  if (options?.blockModifierKeys && (e.ctrlKey || e.metaKey)) return true;
 
   const doc =
     options?.documentRef !== undefined
@@ -1230,14 +1660,26 @@ export function isShortcutBlockedTarget(
       return true;
     }
 
+    const ariaRole = target.getAttribute?.('role')?.trim().toLowerCase();
+    if (ariaRole && TYPING_ARIA_ROLES.has(ariaRole)) {
+      return true;
+    }
+
     if (typeof target.closest === 'function') {
       if (target.closest('[data-sk-shortcut-recording="true"]')) {
         return true;
       }
-      if (target.closest('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]')) {
+      if (
+        target.closest(
+          '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]',
+        )
+      ) {
         return true;
       }
-      if (target.closest('[data-sk-popover="true"]')) {
+      if (target.closest(TYPING_ARIA_SELECTOR)) {
+        return true;
+      }
+      if (!options?.allowWhenPopoverOpen && target.closest('[data-sk-popover="true"]')) {
         return true;
       }
       if (!options?.allowWhenDialogOpen && target.closest('[role="dialog"], [role="alertdialog"]')) {
@@ -1252,6 +1694,14 @@ export function isShortcutBlockedTarget(
   if (!options?.allowWhenDialogOpen) {
     if (doc && typeof doc.querySelector === 'function') {
       if (doc.querySelector('[role="dialog"], [role="alertdialog"]')) {
+        return true;
+      }
+    }
+  }
+
+  if (!options?.allowWhenPopoverOpen) {
+    if (doc && typeof doc.querySelector === 'function') {
+      if (doc.querySelector('[data-sk-popover="true"]')) {
         return true;
       }
     }

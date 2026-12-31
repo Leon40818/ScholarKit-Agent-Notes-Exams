@@ -11,8 +11,12 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "dev": "tsx packages/compiler/index.ts build && vite",
+    "dev:demo": "tsx packages/compiler/index.ts build && vite --open /demo-analytics.html",
     "build:studio": "tsx packages/compiler/index.ts build && vite build",
     "build:portable": "tsx packages/compiler/index.ts portable && vite build --config vite.portable.config.ts",
+    "build:demo:edge": "tsx packages/compiler/index.ts build && vite build --mode demo-web",
+    "build:demo:offline": "tsx scripts/build-analytics-demo.ts",
+    "build:demo": "pnpm run build:demo:edge && pnpm run build:demo:offline",
     "build": "pnpm run build:studio && pnpm run build:portable",
     "preview": "vite preview"
   },

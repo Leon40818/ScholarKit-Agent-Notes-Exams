@@ -79,6 +79,9 @@
   --flag-purple: oklch(0.495 0.19 302);
   --flag-purple-soft: oklch(0.96 0.034 302);
   --ring: oklch(0.55 0.16 262);
+  --sk-focus-ring: color-mix(in oklch, var(--ring) 72%, transparent);
+  --sk-focus-ring-width: 2px;
+  --sk-focus-ring-offset: 2px;
 
   --sk-font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --sk-font-serif: "Source Serif 4", "Newsreader", "Noto Serif SC", "Songti SC", Georgia, serif;
@@ -92,6 +95,48 @@
   --sk-code-inline-fg: #2F5CE0;
   --sk-diagram-bg: #FFFFFF;
   --sk-strong-fg: #141923;
+
+  /* Global Layout & Z-Index Scale Tokens (v4.7) */
+  --sk-topbar-h: 3rem;
+  --z-sticky-strip: 20;
+  --z-topbar: 40;
+  --z-drawer: 40;
+  --z-filter-popover: 45;
+  --z-selection-bar: 46;
+  --z-nested-popover: 48;
+  --z-modal: 50;
+  --z-tooltip: 55;
+  --z-toast: 60;
+
+  /* Spacing & Form Rhythm Scale Tokens (v4.6 · Contract C9 — 4px Grid & 1:2:3 Gestalt Ratio) */
+  --sk-space-field-help: 0.375rem;   /* 6px: control -> helper text */
+  --sk-space-field-label: 0.5rem;    /* 8px: label -> control (1x) */
+  --sk-space-field-gap: 1rem;        /* 16px: field group <-> field group (2x) */
+  --sk-space-section-gap: 1.5rem;    /* 24px: section <-> section (3x) */
+  --sk-panel-pad: 1.25rem;           /* 20px: outer panel padding */
+  --sk-inset-pad-x: 1rem;            /* 16px: inner inset horizontal padding */
+  --sk-inset-pad-y: 0.875rem;        /* 14px: inner inset vertical padding */
+
+  /* Unified 5-Color Study Highlight, Wavy Annotation & Rich-Text Foreground Tokens (v4.8 · WCAG AA) */
+  --hl-red: rgba(254, 205, 211, 0.78);
+  --hl-yellow: rgba(253, 230, 138, 0.80);
+  --hl-green: rgba(167, 243, 208, 0.76);
+  --hl-blue: rgba(191, 219, 254, 0.78);
+  --hl-purple: rgba(221, 214, 254, 0.80);
+
+  --sk-ann-red: #E11D48;
+  --sk-ann-yellow: #D97706;
+  --sk-ann-green: #059669;
+  --sk-ann-blue: #2563EB;
+  --sk-ann-purple: #7C3AED;
+  --sk-ann-violet: var(--sk-ann-purple);
+  --sk-ann-rose: var(--sk-ann-red);
+
+  --sk-fg-red: #BE123C;
+  --sk-fg-yellow: #B45309;
+  --sk-fg-green: #047857;
+  --sk-fg-blue: #1D4ED8;
+  --sk-fg-purple: #6D28D9;
 }
 
 /* Dark Mode — Nord Polar Night & Frost */
@@ -131,11 +176,33 @@
   --flag-purple: #B48EAD;
   --flag-purple-soft: #423B4B;
   --ring: #88C0D0;
+  --sk-focus-ring: color-mix(in srgb, var(--ring) 78%, transparent);
   --sk-code-bg: #272C36;
   --sk-code-inline-bg: #2B313D;
   --sk-code-inline-fg: #88C0D0;
   --sk-diagram-bg: #303744;
   --sk-strong-fg: #ECEFF4;
+
+  /* Unified 5-Color Study Highlight, Wavy Annotation & Rich-Text Foreground Tokens (v4.8 · Dark Low-Glare WCAG AA) */
+  --hl-red: rgba(244, 63, 94, 0.28);
+  --hl-yellow: rgba(251, 191, 36, 0.26);
+  --hl-green: rgba(16, 185, 129, 0.28);
+  --hl-blue: rgba(59, 130, 246, 0.28);
+  --hl-purple: rgba(139, 92, 246, 0.30);
+
+  --sk-ann-red: #FB7185;
+  --sk-ann-yellow: #FBBF24;
+  --sk-ann-green: #34D399;
+  --sk-ann-blue: #60A5FA;
+  --sk-ann-purple: #A78BFA;
+  --sk-ann-violet: var(--sk-ann-purple);
+  --sk-ann-rose: var(--sk-ann-red);
+
+  --sk-fg-red: #FDA4AF;
+  --sk-fg-yellow: #FCD34D;
+  --sk-fg-green: #6EE7B7;
+  --sk-fg-blue: #93C5FD;
+  --sk-fg-purple: #C4B5FD;
 }
 
 html[data-font="serif"] {
@@ -292,6 +359,51 @@ select:not([multiple]) {
 
 .sk-safe-bottom {
   padding-bottom: calc(var(--sk-pb, 0px) + env(safe-area-inset-bottom, 0px));
+}
+
+/* Contract C9: Unified 3-Zone Modal Skeleton & Form Field Input (Tier 1 Dialog/Form Layer ONLY) */
+@layer components {
+  .sk-modal-header {
+    padding: 1rem 3rem 1rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .sk-modal-body {
+    padding: 1.25rem 1.5rem;
+  }
+  .sk-modal-footer {
+    --sk-pb: 1rem;
+    padding: 1rem 1.5rem;
+    padding-bottom: calc(var(--sk-pb, 1rem) + env(safe-area-inset-bottom, 0px));
+    gap: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .sk-field-input {
+    height: 2.5rem;
+    padding-inline: 0.875rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border);
+    background-color: var(--surface);
+    color: var(--foreground);
+    font-size: 0.8125rem;
+  }
+  .sk-field-input:focus {
+    border-color: var(--primary);
+    outline: none;
+  }
+  .sk-focus-ring:focus {
+    outline: none;
+  }
+  .sk-focus-ring:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 var(--sk-focus-ring-width, 2px) var(--sk-focus-ring, var(--ring));
+  }
+  .sk-focus-ring-inset:focus {
+    outline: none;
+  }
+  .sk-focus-ring-inset:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 var(--sk-focus-ring-width, 2px) var(--sk-focus-ring, var(--ring));
+  }
 }
 
 @media (min-width: 768px) {
@@ -598,6 +710,7 @@ select:not([multiple]) {
   border-left: 3px solid var(--border-strong);
   color: var(--muted-foreground);
 }
+.sk-table-wrap,
 .sk-prose .sk-table-wrap {
   width: 100%;
   max-width: 100%;
@@ -606,15 +719,19 @@ select:not([multiple]) {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
 }
+.sk-table-wrap > table,
 .sk-prose table {
   width: 100%;
   border-collapse: collapse;
   margin-block: 1em;
   font-size: 0.9rem;
 }
+.sk-table-wrap > table,
 .sk-prose .sk-table-wrap > table {
   margin-block: 0;
 }
+.sk-table-wrap th,
+.sk-table-wrap td,
 .sk-prose th,
 .sk-prose td {
   padding: 0.55rem 0.75rem;
@@ -622,14 +739,18 @@ select:not([multiple]) {
   text-align: left;
   vertical-align: top;
 }
+.sk-table-wrap th,
+.sk-table-wrap td,
 .sk-prose .sk-table-wrap th,
 .sk-prose .sk-table-wrap td {
   min-width: 6.5rem;
 }
+.sk-table-wrap th,
 .sk-prose th {
   font-weight: 600;
   background-color: var(--surface-subtle);
 }
+.dark .sk-table-wrap th,
 .dark .sk-prose th {
   background-color: var(--surface-subtle, #3B4252);
   color: var(--sk-strong-fg, #E5E9F0);
@@ -701,6 +822,7 @@ select:not([multiple]) {
 
 .sk-cloze-masked .sk-cloze:not([data-revealed="true"]) > * {
   visibility: hidden;
+  pointer-events: none;
 }
 
 .sk-cloze-masked .sk-cloze:not([data-revealed="true"])::after {
@@ -748,6 +870,78 @@ select:not([multiple]) {
   color: var(--sk-strong-fg, #ECEFF4);
 }
 
+/* Custom Inline Cloze Preserved-Highlight 3-State Tokens (v4.8 · Restores Original Highlight Instead of Green) */
+.sk-cloze-hl-red,
+.sk-cloze[data-cloze-color="red"] {
+  --sk-cloze-hl-bg: var(--hl-red);
+  --sk-cloze-hl-accent: var(--sk-ann-red);
+}
+.sk-cloze-hl-yellow,
+.sk-cloze[data-cloze-color="yellow"] {
+  --sk-cloze-hl-bg: var(--hl-yellow);
+  --sk-cloze-hl-accent: var(--sk-ann-yellow);
+}
+.sk-cloze-hl-green,
+.sk-cloze[data-cloze-color="green"] {
+  --sk-cloze-hl-bg: var(--hl-green);
+  --sk-cloze-hl-accent: var(--sk-ann-green);
+}
+.sk-cloze-hl-blue,
+.sk-cloze[data-cloze-color="blue"] {
+  --sk-cloze-hl-bg: var(--hl-blue);
+  --sk-cloze-hl-accent: var(--sk-ann-blue);
+}
+.sk-cloze-hl-purple,
+.sk-cloze[data-cloze-color="purple"] {
+  --sk-cloze-hl-bg: var(--hl-purple);
+  --sk-cloze-hl-accent: var(--sk-ann-purple);
+}
+
+/* 1) Unmasked reading state: full original highlight background + 1.5px dashed bottom accent */
+.sk-cloze-hl-red,
+.sk-cloze-hl-yellow,
+.sk-cloze-hl-green,
+.sk-cloze-hl-blue,
+.sk-cloze-hl-purple,
+.sk-cloze[data-cloze-color],
+.dark .sk-cloze.sk-cloze-hl-red,
+.dark .sk-cloze.sk-cloze-hl-yellow,
+.dark .sk-cloze.sk-cloze-hl-green,
+.dark .sk-cloze.sk-cloze-hl-blue,
+.dark .sk-cloze.sk-cloze-hl-purple,
+.dark .sk-cloze[data-cloze-color] {
+  background: var(--sk-cloze-hl-bg);
+  border-bottom: 1.5px dashed var(--sk-cloze-hl-accent);
+}
+
+/* 2) Masked recall state: 45% color-mix + 1px dashed border + 3px left accent bar + matching hint label */
+.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"]),
+.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):not([data-revealed="true"]) {
+  background: color-mix(in srgb, var(--sk-cloze-hl-bg) 45%, var(--surface));
+  border: 1px dashed var(--sk-cloze-hl-accent);
+  border-left: 3px solid var(--sk-cloze-hl-accent);
+}
+.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"])::after {
+  color: var(--sk-cloze-hl-accent);
+}
+.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"]):hover,
+.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):not([data-revealed="true"]):hover {
+  background: color-mix(in srgb, var(--sk-cloze-hl-bg) 62%, var(--surface));
+  border-color: var(--sk-cloze-hl-accent);
+  border-left: 3px solid var(--sk-cloze-hl-accent);
+}
+
+/* 3) Revealed state ([data-revealed="true"]): restores original highlight bg var(--hl-*) instead of green */
+.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color])[data-revealed="true"],
+.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color])[data-revealed="true"] {
+  background: var(--sk-cloze-hl-bg);
+  border: 1px solid color-mix(in srgb, var(--sk-cloze-hl-accent) 55%, transparent);
+  color: var(--foreground);
+}
+.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color])[data-revealed="true"] {
+  color: var(--sk-strong-fg, #ECEFF4);
+}
+
 /* Inline Bilingual Term Trigger */
 .sk-term {
   display: inline;
@@ -786,6 +980,379 @@ select:not([multiple]) {
 }
 
 /* Print-Friendly Academic Sheet */
+/* ───────────────────────────────────────────────────────────────────────────
+ * T6 & v4.8 Unified 5-Color Study Highlights, Strict-CSP Static Native Wavy
+ * Annotation Underlines, Clipboard-Clean `::after` Badges, Breathing Pulse &
+ * Flashcard Rich-Text Typography (Zero inline `data:` URI)
+ * ─────────────────────────────────────────────────────────────────────────── */
+.sk-hl-red,
+.sk-hl-yellow,
+.sk-hl-green,
+.sk-hl-blue,
+.sk-hl-purple {
+  color: inherit;
+  border-radius: 3px;
+  padding-inline: 0.125rem;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: background-color 140ms ease;
+}
+.sk-hl-red {
+  background-color: var(--hl-red);
+}
+.sk-hl-red:hover {
+  background-color: color-mix(in srgb, var(--hl-red) 82%, var(--sk-ann-red) 18%);
+}
+.sk-hl-yellow {
+  background-color: var(--hl-yellow);
+}
+.sk-hl-yellow:hover {
+  background-color: color-mix(in srgb, var(--hl-yellow) 82%, var(--sk-ann-yellow) 18%);
+}
+.sk-hl-green {
+  background-color: var(--hl-green);
+}
+.sk-hl-green:hover {
+  background-color: color-mix(in srgb, var(--hl-green) 82%, var(--sk-ann-green) 18%);
+}
+.sk-hl-blue {
+  background-color: var(--hl-blue);
+}
+.sk-hl-blue:hover {
+  background-color: color-mix(in srgb, var(--hl-blue) 82%, var(--sk-ann-blue) 18%);
+}
+.sk-hl-purple {
+  background-color: var(--hl-purple);
+}
+.sk-hl-purple:hover {
+  background-color: color-mix(in srgb, var(--hl-purple) 82%, var(--sk-ann-purple) 18%);
+}
+
+.sk-ann-wave-red,
+.sk-ann-wave-yellow,
+.sk-ann-wave-green,
+.sk-ann-wave-blue,
+.sk-ann-wave-purple,
+.sk-ann-wave-violet,
+.sk-ann-wave-rose {
+  position: relative;
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-thickness: 1.35px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: auto;
+  cursor: pointer;
+  border-radius: 0.2rem;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.sk-ann-wave-red {
+  text-decoration-color: var(--sk-ann-red);
+}
+.sk-ann-wave-yellow {
+  text-decoration-color: var(--sk-ann-yellow);
+}
+.sk-ann-wave-green {
+  text-decoration-color: var(--sk-ann-green);
+}
+.sk-ann-wave-blue {
+  text-decoration-color: var(--sk-ann-blue);
+}
+.sk-ann-wave-purple {
+  text-decoration-color: var(--sk-ann-purple);
+}
+.sk-ann-wave-violet {
+  text-decoration-color: var(--sk-ann-violet);
+}
+.sk-ann-wave-rose {
+  text-decoration-color: var(--sk-ann-rose);
+}
+
+.sk-ann-wave-red:hover {
+  background-color: color-mix(in srgb, var(--sk-ann-red) 12%, transparent);
+}
+.sk-ann-wave-yellow:hover {
+  background-color: color-mix(in srgb, var(--sk-ann-yellow) 12%, transparent);
+}
+.sk-ann-wave-green:hover {
+  background-color: color-mix(in srgb, var(--sk-ann-green) 12%, transparent);
+}
+.sk-ann-wave-blue:hover {
+  background-color: color-mix(in srgb, var(--sk-ann-blue) 12%, transparent);
+}
+.sk-ann-wave-purple:hover {
+  background-color: color-mix(in srgb, var(--sk-ann-purple) 12%, transparent);
+}
+.sk-ann-wave-violet:hover {
+  background-color: color-mix(in srgb, var(--sk-ann-violet) 12%, transparent);
+}
+.sk-ann-wave-rose:hover {
+  background-color: color-mix(in srgb, var(--sk-ann-rose) 12%, transparent);
+}
+
+@keyframes sk-ann-breathe {
+  0%, 100% {
+    opacity: 0.14;
+  }
+  50% {
+    opacity: 0.34;
+  }
+}
+
+.sk-ann-pulse {
+  isolation: isolate;
+}
+.sk-ann-pulse::before {
+  content: "";
+  position: absolute;
+  inset: -1px -2px;
+  z-index: -1;
+  border-radius: 0.25rem;
+  pointer-events: none;
+  background-color: var(--sk-ann-blue);
+  opacity: 0.24;
+  animation: sk-ann-breathe 1.6s ease-in-out infinite;
+}
+.sk-ann-wave-red.sk-ann-pulse::before {
+  background-color: var(--sk-ann-red);
+}
+.sk-ann-wave-yellow.sk-ann-pulse::before {
+  background-color: var(--sk-ann-yellow);
+}
+.sk-ann-wave-green.sk-ann-pulse::before {
+  background-color: var(--sk-ann-green);
+}
+.sk-ann-wave-blue.sk-ann-pulse::before {
+  background-color: var(--sk-ann-blue);
+}
+.sk-ann-wave-purple.sk-ann-pulse::before {
+  background-color: var(--sk-ann-purple);
+}
+.sk-ann-wave-violet.sk-ann-pulse::before {
+  background-color: var(--sk-ann-violet);
+}
+.sk-ann-wave-rose.sk-ann-pulse::before {
+  background-color: var(--sk-ann-rose);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-ann-pulse::before {
+    animation: none !important;
+    opacity: 0.24;
+  }
+}
+
+/* Clipboard-clean trailing annotation count badge rendered strictly via CSS ::after */
+.sk-ann-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: super;
+  margin-left: 0.2rem;
+  padding: 0 0.34rem;
+  min-width: 1.15rem;
+  height: 1.05rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--sk-ann-blue) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-blue) 12%, var(--surface));
+  color: var(--sk-ann-blue);
+  font-family: var(--sk-font-sans);
+  font-size: 0.65rem;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+.sk-ann-badge[data-color="red"] {
+  border-color: color-mix(in srgb, var(--sk-ann-red) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-red) 12%, var(--surface));
+  color: var(--sk-ann-red);
+}
+.sk-ann-badge[data-color="yellow"] {
+  border-color: color-mix(in srgb, var(--sk-ann-yellow) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-yellow) 12%, var(--surface));
+  color: var(--sk-ann-yellow);
+}
+.sk-ann-badge[data-color="green"] {
+  border-color: color-mix(in srgb, var(--sk-ann-green) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-green) 12%, var(--surface));
+  color: var(--sk-ann-green);
+}
+.sk-ann-badge[data-color="blue"] {
+  border-color: color-mix(in srgb, var(--sk-ann-blue) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-blue) 12%, var(--surface));
+  color: var(--sk-ann-blue);
+}
+.sk-ann-badge[data-color="purple"] {
+  border-color: color-mix(in srgb, var(--sk-ann-purple) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-purple) 12%, var(--surface));
+  color: var(--sk-ann-purple);
+}
+.sk-ann-badge[data-color="violet"] {
+  border-color: color-mix(in srgb, var(--sk-ann-violet) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-violet) 12%, var(--surface));
+  color: var(--sk-ann-violet);
+}
+.sk-ann-badge[data-color="rose"] {
+  border-color: color-mix(in srgb, var(--sk-ann-rose) 40%, var(--border));
+  background: color-mix(in srgb, var(--sk-ann-rose) 12%, var(--surface));
+  color: var(--sk-ann-rose);
+}
+.sk-ann-badge::after {
+  content: attr(data-badge-label);
+}
+.sk-ann-badge:hover,
+.sk-ann-badge:focus-visible {
+  transform: translateY(-1px) scale(1.06);
+  background: color-mix(in srgb, currentColor 20%, var(--surface));
+  border-color: currentColor;
+}
+
+/* Flashcard Studio Rich-Text Utilities: 5-Color Text Foreground, Wavy Underline & Pure-CSS Checklist */
+.sk-fg-red {
+  color: var(--sk-fg-red);
+}
+.sk-fg-yellow {
+  color: var(--sk-fg-yellow);
+}
+.sk-fg-green {
+  color: var(--sk-fg-green);
+}
+.sk-fg-blue {
+  color: var(--sk-fg-blue);
+}
+.sk-fg-purple {
+  color: var(--sk-fg-purple);
+}
+
+.sk-md-wavy {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--primary);
+  text-decoration-thickness: 1.35px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: auto;
+}
+
+.sk-checklist,
+.sk-prose ul.sk-checklist {
+  list-style: none;
+  padding-left: 0.2rem;
+  margin-block: 0.65em;
+}
+.sk-checklist > li,
+.sk-prose ul.sk-checklist > li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-block: 0.35em;
+}
+.sk-checklist > li[data-checked="true"] {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+}
+.sk-check-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 0.95rem;
+  height: 0.95rem;
+  border-radius: 0.25rem;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--surface);
+  transform: translateY(0.14em);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.sk-checklist > li[data-checked="true"] > .sk-check-box {
+  border-color: var(--sem-ok);
+  background-color: var(--sem-ok);
+}
+.sk-checklist > li[data-checked="true"] > .sk-check-box::after {
+  content: "";
+  width: 0.28rem;
+  height: 0.5rem;
+  border-right: 1.75px solid #ffffff;
+  border-bottom: 1.75px solid #ffffff;
+  transform: translateY(-0.04rem) rotate(45deg);
+}
+
+/* ───────────────────────────────────────────────────────────────────────────
+ * T7: Compositor-Only Codex Starry Capsule Effort Slider (Zero data: URIs)
+ * ─────────────────────────────────────────────────────────────────────────── */
+@keyframes sk-codex-twinkle-a {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+@keyframes sk-codex-twinkle-b {
+  0%, 100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.sk-codex-slider-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  will-change: transform;
+  transform: translate3d(calc(var(--sk-slider-pct, 0%) - 100%), 0, 0);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sk-codex-slider-fill[data-dragging="true"] {
+  transition: none;
+}
+
+.sk-codex-slider-stars::before,
+.sk-codex-slider-stars::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.sk-codex-slider-stars[data-active="true"]::before {
+  background-image:
+    radial-gradient(circle 1.3px at 14% 34%, rgba(255, 255, 255, 0.92) 0, transparent 100%),
+    radial-gradient(circle 1.1px at 31% 68%, rgba(255, 255, 255, 0.8) 0, transparent 100%),
+    radial-gradient(circle 1.4px at 52% 28%, rgba(255, 255, 255, 0.95) 0, transparent 100%),
+    radial-gradient(circle 1.1px at 73% 64%, rgba(255, 255, 255, 0.85) 0, transparent 100%),
+    radial-gradient(circle 1.3px at 88% 36%, rgba(255, 255, 255, 0.9) 0, transparent 100%);
+  animation: sk-codex-twinkle-a 2.4s ease-in-out infinite;
+}
+
+.sk-codex-slider-stars[data-active="true"]::after {
+  background-image:
+    radial-gradient(circle 1.1px at 22% 58%, rgba(224, 242, 254, 0.88) 0, transparent 100%),
+    radial-gradient(circle 1.3px at 43% 40%, rgba(255, 255, 255, 0.9) 0, transparent 100%),
+    radial-gradient(circle 1px at 64% 72%, rgba(233, 213, 255, 0.9) 0, transparent 100%),
+    radial-gradient(circle 1.3px at 81% 28%, rgba(255, 255, 255, 0.92) 0, transparent 100%),
+    radial-gradient(circle 1px at 94% 62%, rgba(224, 242, 254, 0.85) 0, transparent 100%);
+  animation: sk-codex-twinkle-b 3.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-codex-slider-stars[data-active="true"]::before,
+  .sk-codex-slider-stars[data-active="true"]::after {
+    animation: none !important;
+    opacity: 0.45;
+  }
+}
+
 /* Shiki Enhanced Code Blocks: Line Numbers, Highlighted Lines & Diff Styling */
 pre.sk-code-linenos code {
   counter-reset: sk-code-line;

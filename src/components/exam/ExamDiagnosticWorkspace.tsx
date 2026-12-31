@@ -1273,7 +1273,7 @@ export function ExamDiagnosticWorkspace({
       {(isFiltered || state.zone3Stage.kind === 'type_drill' || state.zone3Stage.kind === 'concept_profile') && (
         <div
           data-testid="workspace-sticky-scope-bar"
-          className="sticky top-12 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-surface/95 px-4 py-2.5 shadow-sm backdrop-blur-md"
+          className="sticky top-[calc(var(--sk-topbar-h,3rem)+6px)] z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-surface/95 px-4 py-2.5 shadow-sm backdrop-blur-md"
         >
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="font-semibold text-primary">

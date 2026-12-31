@@ -15,6 +15,7 @@ import {
   listAiMemories,
   listAiThreads,
   listUserSettings,
+  stripEphemeralCachePayloadsFromThread,
   upsertAiMemory,
   upsertAiThread,
   upsertUserSetting,
@@ -25,6 +26,7 @@ import {
   type ProgressSnapshot,
   type UserSettingRecord,
 } from './db';
+import { sanitizeUntrustedContextBlock } from './ai-visual-standards';
 import {
   LOCAL_SNAPSHOT_HYDRATE_EVENT,
   getLastHydratedLocalSnapshot,
@@ -53,6 +55,20 @@ export const HISTORY_CHAR_BUDGETS: Record<AiContextDepth, number> = {
   deep: 11000,
 };
 
+/** Course-level LRU cache retention limits (EGM E2). */
+export const MAX_CACHED_THREADS_PER_COURSE = 5;
+export const CACHE_PAYLOAD_MAX_AGE_MS = 72 * 3600 * 1000;
+
+export interface BuildHistoryWindowOptions {
+  /**
+   * When true (default, OpenAI-compatible tool-capable endpoints), replays
+   * `assistant.frozenToolExchange` natively as `assistant(tool_calls) -> tool -> assistant`.
+   * When false (Anthropic/Gemini/Responses or non-tool models), deterministically folds tool
+   * exchanges into `<web_search_results untrusted="true">` text to prevent HTTP 400 (EGM E4).
+   */
+  supportsToolReplay?: boolean;
+}
+
 export interface HistoryWindowResult {
   historyMessages: AiChatMessage[];
   deliveredConceptIds: string[];
@@ -71,17 +87,150 @@ const COMPACTION_REHYDRATION_ACK =
   '已承接上方压缩水合上下文，我将基于你的学习目标与未解要点继续讲解。';
 
 /**
- * Slices recent valid conversation turns within the depth-specific history budget,
- * respects both `context_divider` and `compaction_anchor` boundaries (injecting stable
- * KV-cache-friendly rehydrated compaction prefixes), runs `sanitizeMessageHistory`, and
- * returns the Window-Scoped Concept Delivery Ledger (`deliveredConceptIds`) including
- * all concept pointers carried by the active compaction anchor.
+ * Deferred GC for `/compact` (EGM E2):
+ * Strips ephemeral cache replay payloads from messages strictly BEFORE the latest context
+ * boundary ONLY after the user has committed at least one new `user` turn AFTER that boundary
+ * (or when the boundary is an irreversible `context_divider`).
+ * When a `compaction_anchor` has NO subsequent user turn yet, pre-anchor payloads are preserved
+ * 100% intact so `handleUndoCompaction` restores the exact frozen KV prefix.
+ */
+export function prunePreBoundaryCachePayloads(thread: AiThreadRecord): AiThreadRecord {
+  const msgs = thread.messages ?? [];
+  let lastBoundaryIdx = -1;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const k = msgs[i]?.kind;
+    if (k === 'context_divider' || k === 'compaction_anchor') {
+      lastBoundaryIdx = i;
+      break;
+    }
+  }
+  if (lastBoundaryIdx <= 0) return thread;
+
+  const boundaryKind = msgs[lastBoundaryIdx]?.kind;
+  const hasCommittedPostBoundaryUserTurn = msgs
+    .slice(lastBoundaryIdx + 1)
+    .some((m) => m.role === 'user' && m.kind !== 'context_divider' && m.kind !== 'compaction_anchor');
+
+  if (boundaryKind === 'compaction_anchor' && !hasCommittedPostBoundaryUserTurn) {
+    // Protect handleUndoCompaction: do NOT GC pre-anchor frozenModelPayload yet!
+    return thread;
+  }
+
+  let changed = false;
+  const nextMessages = msgs.map((m, idx) => {
+    if (idx >= lastBoundaryIdx) return m;
+    if (
+      m.frozenModelPayload === undefined &&
+      m.deliveredConceptIdsInPayload === undefined &&
+      m.frozenToolExchange === undefined
+    ) {
+      return m;
+    }
+    changed = true;
+    const {
+      frozenModelPayload: _droppedPayload,
+      deliveredConceptIdsInPayload: _droppedDelivered,
+      frozenToolExchange: _droppedToolExchange,
+      ...rest
+    } = m;
+    return rest;
+  });
+
+  if (!changed) return thread;
+  return {
+    ...thread,
+    messages: nextMessages,
+    messageCount: nextMessages.length,
+  };
+}
+
+/**
+ * Course-level 5-thread / 72-hour LRU compaction for ephemeral KV-cache replay payloads (EGM E2).
+ * Keeps frozen payloads ONLY on the 5 most recently updated threads per course within 72h
+ * (while preserving un-committed `/compact` anchors for Undo), and strips stale threads cleanly.
+ */
+export function compactAiThreadCachePayloads(
+  threads: readonly AiThreadRecord[],
+  nowMs: number = Date.now(),
+): AiThreadRecord[] {
+  const byCourse = new Map<string, AiThreadRecord[]>();
+  for (const t of threads) {
+    const list = byCourse.get(t.courseId) ?? [];
+    list.push(t);
+    byCourse.set(t.courseId, list);
+  }
+
+  const keepCacheIds = new Set<string>();
+  for (const list of byCourse.values()) {
+    const ranked = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
+    let kept = 0;
+    for (const t of ranked) {
+      if (kept >= MAX_CACHED_THREADS_PER_COURSE) break;
+      const ageMs = nowMs - (t.updatedAt || 0);
+      if (ageMs <= CACHE_PAYLOAD_MAX_AGE_MS) {
+        keepCacheIds.add(t.id);
+        kept++;
+      }
+    }
+  }
+
+  return threads.map((t) =>
+    keepCacheIds.has(t.id)
+      ? prunePreBoundaryCachePayloads(t)
+      : stripEphemeralCachePayloadsFromThread(t),
+  );
+}
+
+function foldToolExchangeForNonToolProvider(
+  rounds: NonNullable<AiMessageRecord['frozenToolExchange']>,
+): string {
+  const blocks: string[] = [];
+  for (const round of rounds) {
+    for (const res of round.toolResults ?? []) {
+      const body = (res.content ?? '').trim();
+      if (!body) continue;
+      const toolName = (res.name || '').trim();
+      const isKbTool =
+        toolName === 'kb_search' ||
+        toolName === 'kb_read' ||
+        body.includes('<kb_tool_result');
+      if (isKbTool) {
+        if (body.includes('<kb_tool_result')) {
+          blocks.push(body);
+        } else {
+          blocks.push(
+            `<kb_tool_result untrusted="true" tool="${sanitizeUntrustedContextBlock(toolName || 'kb_search')}">\n${sanitizeUntrustedContextBlock(body)}\n</kb_tool_result>`,
+          );
+        }
+      } else if (body.includes('<web_search_results')) {
+        blocks.push(body);
+      } else {
+        blocks.push(
+          `<web_search_results untrusted="true" tool="${sanitizeUntrustedContextBlock(toolName || 'web_search')}">\n${sanitizeUntrustedContextBlock(body)}\n</web_search_results>`,
+        );
+      }
+    }
+  }
+  return blocks.join('\n\n');
+}
+
+/**
+ * Append-Only Frozen Prefix History Window Builder (B7 + EGM E4 & E7):
+ * - NEVER truncates earlier turns from the head before a `context_divider` or `compaction_anchor`
+ *   so KV Prefix Cache stays 100% byte-identical across turns (`droppedTurnCount === 0`).
+ * - Replays `user.frozenModelPayload` verbatim when present (zero `<turn_context>` drop!).
+ * - Aggregates `deliveredConceptIds` strictly from `compaction_anchor.conceptPointers` +
+ *   `user.deliveredConceptIdsInPayload` (single source of truth; never guesses from `assistant.citedConcepts`).
+ * - Replays `assistant.frozenToolExchange` natively on tool-capable OpenAI channels, or folds it
+ *   into `<web_search_results>` text on heterogeneous / non-tool providers.
  */
 export function buildHistoryWindow(
   messages: readonly AiMessageRecord[],
-  contextDepth: AiContextDepth = 'standard',
+  _contextDepth: AiContextDepth = 'standard',
+  options?: BuildHistoryWindowOptions,
 ): HistoryWindowResult {
-  const budget = HISTORY_CHAR_BUDGETS[contextDepth] ?? HISTORY_CHAR_BUDGETS.standard;
+  const supportsToolReplay = options?.supportsToolReplay !== false;
+
   // Scan backward to find the latest context boundary (`context_divider` or `compaction_anchor`)
   let lastBoundaryIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -106,7 +255,10 @@ export function buildHistoryWindow(
       m.kind !== 'compaction_anchor' &&
       !m.error &&
       !m.errorInfo &&
-      (m.content.trim().length > 0 || (m.attachments && m.attachments.length > 0)),
+      (m.content.trim().length > 0 ||
+        Boolean(m.frozenModelPayload && m.frozenModelPayload.trim().length > 0) ||
+        Boolean(m.frozenToolExchange && m.frozenToolExchange.length > 0) ||
+        (m.attachments && m.attachments.length > 0)),
   );
 
   const historyTurnsTotalSinceBoundary = valid.filter((m) => m.role === 'user').length;
@@ -144,37 +296,13 @@ export function buildHistoryWindow(
     };
   }
 
-  const verbatimBudget = activeAnchor
-    ? Math.max(1200, budget - compactionChars)
-    : budget;
-  const pickedReverse: AiMessageRecord[] = [];
-  let charSum = 0;
-
-  for (let i = valid.length - 1; i >= 0; i--) {
-    const msg = valid[i];
-    const formattedContent =
-      msg.role === 'user'
-        ? formatUserMessageForModel(msg.content.trim(), msg.quotedExcerpts)
-        : stripTaskProtocols(msg.content.trim(), 'history');
-    const len = formattedContent.length;
-    if (pickedReverse.length >= 2 && charSum + len > verbatimBudget) {
-      break;
-    }
-    pickedReverse.push(msg);
-    charSum += len;
-    if (charSum >= verbatimBudget && pickedReverse.length >= 2) {
-      break;
-    }
-  }
-
-  const windowRecords = pickedReverse.reverse();
-  // Drop orphan leading assistant records BEFORE collecting deliveredConceptIds
-  // so the Concept Delivery Ledger matches the exact messages kept in historyMessages!
+  // Strictly Append-Only: keep ALL valid records after the latest boundary without head-slicing!
+  // Drop orphan leading assistant records BEFORE collecting deliveredConceptIds.
   let firstUserIdx = 0;
-  while (firstUserIdx < windowRecords.length && windowRecords[firstUserIdx].role === 'assistant') {
+  while (firstUserIdx < valid.length && valid[firstUserIdx].role === 'assistant') {
     firstUserIdx++;
   }
-  const activeWindowRecords = windowRecords.slice(firstUserIdx);
+  const activeWindowRecords = valid.slice(firstUserIdx);
 
   // Sliding binary window: only the most recent 2 user turns with images/native PDFs keep binary payloads
   const binaryEligibleIndices = new Set<number>();
@@ -192,37 +320,83 @@ export function buildHistoryWindow(
   }
 
   let estimatedAttachmentTokens = 0;
-  const rawChat: AiChatMessage[] = [
-    ...compactionPrefix,
-    ...activeWindowRecords.map((m, idx) => {
+  const rawChat: AiChatMessage[] = [...compactionPrefix];
+
+  for (let idx = 0; idx < activeWindowRecords.length; idx++) {
+    const m = activeWindowRecords[idx];
+    if (m.role === 'user') {
       const includeBinary = binaryEligibleIndices.has(idx);
       if (includeBinary && m.attachments) {
         const imgCount = m.attachments.filter((a) => a.kind === 'image').length;
         estimatedAttachmentTokens += imgCount * 1000;
       }
-      return {
-        role: m.role,
-        content:
-          m.role === 'user'
-            ? formatUserMessageForModel(m.content.trim(), m.quotedExcerpts)
-            : stripTaskProtocols(m.content.trim(), 'history'),
+      const userContent =
+        typeof m.frozenModelPayload === 'string' && m.frozenModelPayload.trim().length > 0
+          ? m.frozenModelPayload
+          : formatUserMessageForModel(m.content.trim(), m.quotedExcerpts);
+      rawChat.push({
+        role: 'user',
+        content: userContent,
         ...(m.attachments && m.attachments.length > 0
           ? {
               attachmentRefs: m.attachments,
               includeBinaryAttachments: includeBinary,
             }
           : {}),
-      };
-    }),
-  ];
-  const historyMessages = sanitizeMessageHistory(rawChat);
-
-  for (const rec of activeWindowRecords) {
-    for (const c of rec.citedConcepts ?? []) {
-      if (c.conceptId) deliveredSet.add(c.conceptId);
+      });
+      // Single source of truth for deliveredConceptIds (EGM E7)
+      for (const cid of m.deliveredConceptIdsInPayload ?? []) {
+        if (cid) deliveredSet.add(cid);
+      }
+    } else {
+      const finalAssistantText = stripTaskProtocols(m.content.trim(), 'history');
+      if (m.frozenToolExchange && m.frozenToolExchange.length > 0) {
+        if (supportsToolReplay) {
+          for (const round of m.frozenToolExchange) {
+            if (round.toolCalls && round.toolCalls.length > 0) {
+              rawChat.push({
+                role: 'assistant',
+                content: round.assistantContent ?? '',
+                tool_calls: round.toolCalls.map((tc) => ({
+                  id: tc.id,
+                  type: 'function',
+                  function: {
+                    name: tc.function.name,
+                    arguments: tc.function.arguments,
+                  },
+                })),
+              });
+              for (const tr of round.toolResults ?? []) {
+                rawChat.push({
+                  role: 'tool',
+                  tool_call_id: tr.toolCallId,
+                  ...(tr.name ? { name: tr.name } : {}),
+                  content: tr.content,
+                });
+              }
+            }
+          }
+          if (finalAssistantText) {
+            rawChat.push({ role: 'assistant', content: finalAssistantText });
+          }
+        } else {
+          // Heterogeneous provider fallback (EGM E4): fold tool results into deterministic text context
+          const folded = foldToolExchangeForNonToolProvider(m.frozenToolExchange);
+          const combined = [folded, finalAssistantText].filter(Boolean).join('\n\n');
+          if (combined) {
+            rawChat.push({ role: 'assistant', content: combined });
+          }
+        }
+      } else {
+        rawChat.push({
+          role: 'assistant',
+          content: finalAssistantText,
+        });
+      }
     }
   }
 
+  const historyMessages = sanitizeMessageHistory(rawChat);
   const usedChars = historyMessages.reduce((sum, m) => sum + m.content.length, 0);
   const historyTurnsKept = activeWindowRecords.filter((m) => m.role === 'user').length;
   const droppedTurnCount = Math.max(0, historyTurnsTotalSinceBoundary - historyTurnsKept);
@@ -493,7 +667,8 @@ export function useAiWorkspace(
       }));
 
       return {
-        aiThreads: Array.from(mergedThreadsById.values()),
+        // EGM E2: Strip ephemeral KV-cache replay payloads at export/sync provider boundary
+        aiThreads: Array.from(mergedThreadsById.values()).map(stripEphemeralCachePayloadsFromThread),
         aiMemories: Array.from(mergedMemoriesById.values()),
         userSettings: [...presetSettings, ...macroSettings],
       };
@@ -627,30 +802,50 @@ export function useAiWorkspace(
 
   const persistThreadIfEnabled = useCallback(
     async (thread: AiThreadRecord): Promise<AiThreadRecord> => {
-      const compacted = compactAiThreadReasoning(thread);
+      const compacted = prunePreBoundaryCachePayloads(compactAiThreadReasoning(thread));
       if (isLocalFileOnlyActive()) {
         const current = PRIVACY_THREADS_BY_COURSE.get(compacted.courseId) ?? [];
         const exists = current.some((t) => t.id === compacted.id);
-        const next = sortThreads(
-          exists
-            ? current.map((t) => (t.id === compacted.id ? compacted : t))
-            : [compacted, ...current],
-        );
+        const merged = exists
+          ? current.map((t) => (t.id === compacted.id ? compacted : t))
+          : [compacted, ...current];
+        const next = sortThreads(compactAiThreadCachePayloads(merged));
         PRIVACY_THREADS_BY_COURSE.set(compacted.courseId, next);
-        return compacted;
+        return next.find((t) => t.id === compacted.id) ?? compacted;
       }
       if (isThreadPersistenceEnabled) {
-        return upsertAiThread(compacted);
+        const saved = await upsertAiThread(compacted);
+        // Course-level 5-thread / 72h LRU cleanup for older persisted threads (EGM E2)
+        const peers = threadsRef.current.filter((t) => t.courseId === saved.courseId);
+        const mergedPeers = peers.some((t) => t.id === saved.id)
+          ? peers.map((t) => (t.id === saved.id ? saved : t))
+          : [saved, ...peers];
+        const lruCompacted = compactAiThreadCachePayloads(mergedPeers);
+        for (const candidate of lruCompacted) {
+          if (candidate.id === saved.id) continue;
+          const prev = peers.find((p) => p.id === candidate.id);
+          if (
+            prev &&
+            (prev.frozenSystemPrompt !== candidate.frozenSystemPrompt ||
+              prev.messages.some(
+                (pm, idx) =>
+                  pm.frozenModelPayload !== candidate.messages[idx]?.frozenModelPayload ||
+                  pm.frozenToolExchange !== candidate.messages[idx]?.frozenToolExchange,
+              ))
+          ) {
+            void upsertAiThread(candidate).catch(() => undefined);
+          }
+        }
+        return saved;
       }
       const current = SESSION_MEMORY_THREADS.get(compacted.courseId) ?? [];
       const exists = current.some((t) => t.id === compacted.id);
-      const next = sortThreads(
-        exists
-          ? current.map((t) => (t.id === compacted.id ? compacted : t))
-          : [compacted, ...current],
-      );
+      const merged = exists
+        ? current.map((t) => (t.id === compacted.id ? compacted : t))
+        : [compacted, ...current];
+      const next = sortThreads(compactAiThreadCachePayloads(merged));
       SESSION_MEMORY_THREADS.set(compacted.courseId, next);
-      return compacted;
+      return next.find((t) => t.id === compacted.id) ?? compacted;
     },
     [isThreadPersistenceEnabled],
   );
@@ -721,6 +916,26 @@ export function useAiWorkspace(
               ...(m.quotedExcerpts
                 ? { quotedExcerpts: m.quotedExcerpts.map((q) => ({ ...q })) }
                 : {}),
+              ...(m.selectionAnchors
+                ? { selectionAnchors: m.selectionAnchors.map((a) => ({ ...a })) }
+                : {}),
+              ...(m.deliveredConceptIdsInPayload
+                ? { deliveredConceptIdsInPayload: [...m.deliveredConceptIdsInPayload] }
+                : {}),
+              ...(m.frozenToolExchange
+                ? {
+                    frozenToolExchange: m.frozenToolExchange.map((r) => ({
+                      assistantContent: r.assistantContent,
+                      toolCalls: r.toolCalls.map((tc) => ({
+                        id: tc.id,
+                        type: 'function' as const,
+                        function: { ...tc.function },
+                      })),
+                      toolResults: r.toolResults.map((tr) => ({ ...tr })),
+                    })),
+                  }
+                : {}),
+              ...(m.cacheDiagnosis ? { cacheDiagnosis: { ...m.cacheDiagnosis } } : {}),
               id: `${m.id}-fork-${idx}`,
             }));
       const record: AiThreadRecord = {
@@ -734,6 +949,12 @@ export function useAiWorkspace(
         promptModeId: options?.promptModeId ?? source.promptModeId ?? DEFAULT_PROMPT_MODE_ID,
         pinned: Boolean(options?.pinned),
         ...(source.disableImageGen ? { disableImageGen: true } : {}),
+        ...(options?.copyMessages !== false && source.frozenSystemPrompt
+          ? { frozenSystemPrompt: source.frozenSystemPrompt }
+          : {}),
+        ...(options?.copyMessages !== false && source.frozenSystemPromptMeta
+          ? { frozenSystemPromptMeta: { ...source.frozenSystemPromptMeta } }
+          : {}),
         messages: copiedMessages,
         messageCount: copiedMessages.length,
         createdAt: now,

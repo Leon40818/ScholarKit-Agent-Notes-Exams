@@ -8,7 +8,7 @@ title:
   zh: "自注意力机制与 Transformer 核心架构"
 summary:
   en: "How Scaled Dot-Product Attention, Multi-Head subspaces, causal masking, and positional encodings replace sequential recurrence with parallel global token interaction."
-  zh: "深入剖析缩放点积注意力、多头子空间分解、自回归因果掩码、位置编码以及二次复杂度权衡，建立现代大模型底层架构的完整直觉与数学直觉。"
+  zh: "深入剖析缩放点积注意力、多头子空间分解、自回归因果掩码、位置编码以及二次复杂度权衡，建立现代大模型底层架构的完整直觉与数学推导。"
 objectives:
   - "Derive the variance scaling factor 1/sqrt(d_k) in Scaled Dot-Product Attention and explain how omitting it destabilizes softmax gradients."
   - "Explain why Multi-Head Attention projects Q, K, and V into h parallel subspaces without inflating parameter count or FLOPs relative to a single full-width head."
@@ -46,7 +46,7 @@ graph LR
   AG --> WO["Concat Heads & Linear W_O"]
 ```
 
-::::concept{id="attn-scaled-dot" titleEn="Scaled Dot-Product Attention" titleZh="缩放点积注意力" priority="core" src="vaswani2017:sec3.2.1" reason="Transformer 的核心计算原语，方差缩放是高频推导与梯度稳定考点"}
+::::concept{id="attn-scaled-dot" titleEn="Scaled Dot-Product Attention" titleZh="缩放点积注意力" priority="core" importance="96" src="vaswani2017:sec3.2.1" reason="Transformer 的核心计算原语，方差缩放是高频推导与梯度稳定考点"}
 :::en
 - **Core formulation:** Given query matrix $Q \in \mathbb{R}^{n \times d_k}$, key matrix $K \in \mathbb{R}^{m \times d_k}$, and value matrix $V \in \mathbb{R}^{m \times d_v}$, :term[Scaled Dot-Product Attention]{id="scaled-dot-product"} computes: $$\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V$$
 - **Variance stabilization:** If components of $q, k \in \mathbb{R}^{d_k}$ are i.i.d. with mean $0$ and variance $1$, their dot product $q \cdot k$ has variance ==$d_k$::未缩放点积方差==; dividing by ==$\sqrt{d_k}$::缩放因子== restores unit variance ($\mathrm{Var} = 1$).
@@ -59,17 +59,22 @@ graph LR
 :::
 ::::
 
-:::proof{title="方差缩放因子 1 / sqrt(d_k) 的严格推导 · Proof of Variance Scaling"}
+::::proof{titleEn="Proof of Variance Scaling 1 / sqrt(d_k)" titleZh="方差缩放因子 1 / sqrt(d_k) 的严格推导"}
+:::en
+Let $q = (q_1, \dots, q_{d_k})$ and $k = (k_1, \dots, k_{d_k})$ have mutually independent components with $\mathbb{E}[q_i] = \mathbb{E}[k_i] = 0$ and $\mathrm{Var}(q_i) = \mathrm{Var}(k_i) = 1$.
+
+1. **Zero Mean:** By linearity and independence, $\mathbb{E}[q \cdot k] = \sum_{i=1}^{d_k} \mathbb{E}[q_i]\,\mathbb{E}[k_i] = 0$.
+2. **Variance Growth ($d_k$):** Since the terms $q_i k_i$ are independent with zero mean, $\mathrm{Var}(q \cdot k) = \sum_{i=1}^{d_k} \mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2] = \sum_{i=1}^{d_k} 1 \cdot 1 = d_k$.
+3. **Unit Variance Restoration:** Dividing by standard deviation $\sqrt{d_k}$ yields $\mathrm{Var}(q \cdot k / \sqrt{d_k}) = \frac{1}{d_k}\mathrm{Var}(q \cdot k) = 1$. Because the softmax Jacobian is $J = \mathrm{diag}(p) - p p^\top$, unscaled logits drive $p_j \to 1$ and $J \to 0$, causing vanishing gradients.
+:::
+:::zh
 设 $q = (q_1, \dots, q_{d_k})$ 与 $k = (k_1, \dots, k_{d_k})$ 的各个分量相互独立，且满足 $\mathbb{E}[q_i] = \mathbb{E}[k_i] = 0$ 与 $\mathrm{Var}(q_i) = \mathrm{Var}(k_i) = 1$。
 
-1. **均值计算**：由线性性与独立性，
-   $$\mathbb{E}[q \cdot k] = \sum_{i=1}^{d_k} \mathbb{E}[q_i]\,\mathbb{E}[k_i] = 0.$$
-2. **方差计算**：因各项 $q_i k_i$ 彼此独立且均值为零，
-   $$\mathrm{Var}(q \cdot k) = \sum_{i=1}^{d_k} \mathrm{Var}(q_i k_i) = \sum_{i=1}^{d_k} \mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2] = \sum_{i=1}^{d_k} 1 \cdot 1 = d_k.$$
-3. **缩放恢复单位方差**：将点积除以标准差 $\sqrt{d_k}$ 得
-   $$\mathrm{Var}\!\left(\frac{q \cdot k}{\sqrt{d_k}}\right) = \frac{1}{d_k}\mathrm{Var}(q \cdot k) = 1.$$
-由于 softmax 的雅可比矩阵为 $J = \mathrm{diag}(p) - p p^\top$，若未缩放导致某项概率 $p_j \to 1$ 而其余 $p_{r \neq j} \to 0$，则 $J \to 0$，梯度彻底消失。
+1. **零均值验证：** 由线性性与独立性，得 $\mathbb{E}[q \cdot k] = \sum_{i=1}^{d_k} \mathbb{E}[q_i]\,\mathbb{E}[k_i] = 0$。
+2. **方差按 $d_k$ 膨胀：** 因各项 $q_i k_i$ 彼此独立且均值为零，故 $\mathrm{Var}(q \cdot k) = \sum_{i=1}^{d_k} \mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2] = \sum_{i=1}^{d_k} 1 \cdot 1 = d_k$。
+3. **恢复单位方差：** 将点积除以标准差 $\sqrt{d_k}$ 得 $\mathrm{Var}(q \cdot k / \sqrt{d_k}) = \frac{1}{d_k}\mathrm{Var}(q \cdot k) = 1$。由于 softmax 雅可比矩阵为 $J = \mathrm{diag}(p) - p p^\top$，若未缩放导致某项概率 $p_j \to 1$，则 $J \to 0$，梯度彻底消失。
 :::
+::::
 
 ## 2. Multi-Head Subspaces & Causal Masking · 多头子空间与自回归因果掩码
 
@@ -82,7 +87,7 @@ A single attention map computes only one weighted average over values, which for
 :::
 ::::
 
-::::concept{id="attn-multi-head" titleEn="Multi-Head Attention (MHA)" titleZh="多头注意力机制" priority="core" prereqs="attn-scaled-dot" src="vaswani2017:sec3.2.2" reason="现代 Transformer 标准组件，且是理解后续 MQA/GQA 显存压缩的直接基线"}
+::::concept{id="attn-multi-head" titleEn="Multi-Head Attention (MHA)" titleZh="多头注意力机制" priority="core" importance="88" prereqs="attn-scaled-dot" relations="extends:attn-scaled-dot" src="vaswani2017:sec3.2.2" reason="现代 Transformer 标准组件，且是理解后续 MQA/GQA 显存压缩的直接基线"}
 :::en
 - **Parallel subspace projection:** :term[Multi-Head Attention]{id="multi-head-attention"} projects inputs into $h$ independent heads of width $d_k = d_v = d_{\text{model}} / h$, computes attention in parallel, concatenates all heads, and mixes them via $W^O$: $$\text{MHA}(Q,K,V) = \text{Concat}(\text{head}_1, \dots, \text{head}_h)\,W^O$$
 - **Constant cost invariant:** Because each head shrinks width by a factor of ==$1/h$::单头宽度比例==, total projection parameter count ($4\,d_{\text{model}}^2$) and total attention FLOPs remain ==equivalent to a single full-dimensional head::参数与计算量不变量==.
@@ -95,7 +100,7 @@ A single attention map computes only one weighted average over values, which for
 :::
 ::::
 
-::::concept{id="attn-causal-mask" titleEn="Causal (Autoregressive) Attention Masking" titleZh="自回归因果注意力掩码" priority="core" prereqs="attn-scaled-dot" src="vaswani2017:sec3.2.3" reason="决定 Decoder 训练无信息泄露，同时也是推理阶段启用 KV-Cache 的数学前提"}
+::::concept{id="attn-causal-mask" titleEn="Causal (Autoregressive) Attention Masking" titleZh="自回归因果注意力掩码" priority="core" importance="94" prereqs="attn-scaled-dot" relations="extends:attn-scaled-dot,contrasts:attn-multi-head" src="vaswani2017:sec3.2.3" reason="决定 Decoder 训练无信息泄露，同时也是推理阶段启用 KV-Cache 的数学前提"}
 :::en
 - **Autoregressive constraint:** When predicting $P(x_t \mid x_{<t})$, position $i$ may attend only to positions $j \le i$; all future positions $j > i$ are strictly forbidden.
 - **Exact mask placement:** An upper-triangular :term[causal mask]{id="causal-mask"} sets entries with $j > i$ to ==$-\infty$::非法未来位置填充值== **strictly ==before softmax::掩码生效时机==**, so $\exp(-\infty) = 0$ yields exact zero future weights while valid history weights still sum to $1$.
@@ -110,14 +115,14 @@ A single attention map computes only one weighted average over values, which for
 
 ::::bilingual
 :::en
-The PyTorch implementation below shows the exact execution order—project/scale, mask strictly **before** softmax using `float("-inf")`, then aggregate values:
+The PyTorch implementation below highlights the critical masking boundary (Lines 16–22): scale first, fill upper-triangular future entries with `float("-inf")` **strictly before** `F.softmax`, then aggregate values:
 :::
 :::zh
-下方 PyTorch 实现展示了精确的计算顺序——先缩放点积，再在 **softmax 之前** 用 `float("-inf")` 屏蔽上三角未来位置，最后对值矩阵加权求和：
+下方 PyTorch 实现高亮标出了关键掩码边界（第 16–22 行）：先缩放点积，再在 **`F.softmax` 之前** 用 `float("-inf")` 屏蔽上三角未来位置，最后对值矩阵加权求和：
 :::
 ::::
 
-```python
+```python {16-22} showLineNumbers
 import math
 import torch
 import torch.nn.functional as F
@@ -148,34 +153,67 @@ def scaled_dot_product_attention(
     return output, weights
 ```
 
-:::compare{title="Bidirectional Self-Attention vs. Causal Self-Attention vs. Cross-Attention · 三类注意力核心辨析" concepts="attn-scaled-dot,attn-multi-head,attn-causal-mask"}
+::::compare{titleEn="Bidirectional Self-Attention vs. Causal Self-Attention vs. Cross-Attention" titleZh="三类注意力核心辨析" concepts="attn-scaled-dot,attn-multi-head,attn-causal-mask"}
+:::en
 | Comparison Dimension | Bidirectional Self-Attention | Causal Self-Attention | Cross-Attention |
 | :--- | :--- | :--- | :--- |
 | [!] **Source of Q, K, V** | All three from the **same encoder sequence** | All three from the **same decoder sequence** | **Q** from decoder; **K, V** from encoder memory |
-| [!] **Attention Mask** | Padding mask only (full $n \times n$ visibility) | **Upper-triangular $-\infty$ causal mask** ($j \le i$ only) | Padding mask on source keys (no causal restriction on source) |
+| [!] **Attention Mask** | Padding mask only (full $n \times n$ visibility) | **Upper-triangular $-\infty$ causal mask** ($j \le i$ only) | Padding mask on source keys (no causal restriction) |
 | [!] **Incremental KV-Cache** | Not applicable (full sequence encoded once) | **Append-only growing KV-Cache** across decode steps | **Static KV-Cache** computed once from encoder output |
 | **Representative Models** | BERT, RoBERTa, ViT encoders | GPT, Llama, Qwen decoder-only LLMs | Original Transformer, T5, Whisper encoder-decoder |
 :::
+:::zh
+| 对比维度 | 双向自注意力 | 因果自注意力 | 交叉注意力 |
+| :--- | :--- | :--- | :--- |
+| [!] **Q、K、V 来源** | 三者均来自**同一编码器序列** | 三者均来自**同一解码器序列** | **Q** 来自解码器；**K、V** 来自编码器记忆 |
+| [!] **注意力掩码** | 仅 Padding 掩码（全 $n \times n$ 可见） | **上三角 $-\infty$ 因果掩码**（仅 $j \le i$ 可见） | 仅源序列 Padding 掩码（对源端无因果限制） |
+| [!] **增量 KV-Cache** | 不适用（整段序列一次编码） | 解码步**持续追加增长的 KV-Cache** | 编码器输出一次算完的**静态 KV-Cache** |
+| **典型代表模型** | BERT、RoBERTa、ViT 编码器 | GPT、Llama、Qwen 纯解码器大模型 | 原始 Transformer、T5、Whisper 编解码器 |
+:::
+::::
 
-:::example{title="Worked Numerical Trace: 2-Token Causal Attention (d_k = 4) · 因果缩放点积注意力手算追踪" kind="worked" fade="true" concepts="attn-scaled-dot,attn-causal-mask"}
+::::example{titleEn="Worked Numerical Trace: 2-Token Causal Attention (d_k = 4)" titleZh="因果缩放点积注意力手算追踪（d_k = 4）" kind="worked" fade="true" concepts="attn-scaled-dot,attn-causal-mask"}
+:::en
 Suppose a single causal head has $n = 2$ tokens, head dimension $d_k = 4$ (so $\sqrt{d_k} = 2$), and projected matrices:
 $$Q = \begin{bmatrix} 2 & 0 & 0 & 0 \\ 1 & 1 & 0 & 0 \end{bmatrix}, \quad K = \begin{bmatrix} 2 & 0 & 0 & 0 \\ 0 & 2 & 0 & 0 \end{bmatrix}, \quad V = \begin{bmatrix} 10 & 0 \\ 0 & 20 \end{bmatrix}.$$
 
 1. **Compute Raw Dot Products ($Q K^\top$):** Multiply each query row by each key row to obtain $Q K^\top = \begin{bmatrix} 4 & 0 \\ 2 & 2 \end{bmatrix}$.
 2. **Divide by $\sqrt{d_k} = 2$:** Scale every entry to stabilize variance, giving $S = \frac{Q K^\top}{2} = \begin{bmatrix} 2 & 0 \\ 1 & 1 \end{bmatrix}$.
 3. **Apply Upper-Triangular Causal Mask ($j > i \to -\infty$):** Entry $(1, 2)$ corresponds to token 1 attending to future token 2, so replace it with $-\infty$: $\tilde{S} = \begin{bmatrix} 2 & -\infty \\ 1 & 1 \end{bmatrix}$.
-4. **Row-Wise Softmax & Value Aggregation:** Row 1 yields $\text{softmax}([2, -\infty]) = [1,\, 0] \implies \text{out}_1 = 1 \cdot [10, 0] + 0 \cdot [0, 20] = [10, 0]$ (zero future leakage). Row 2 yields $\text{softmax}([1, 1]) = [0.5,\, 0.5] \implies \text{out}_2 = 0.5 \cdot [10, 0] + 0.5 \cdot [0, 20] = [5, 10]$.
+4. **Row-Wise Softmax & Value Aggregation:** Row 1 yields $\text{softmax}([2, -\infty]) = [1,\, 0] \implies \text{out}_1 = [10, 0]$ (zero future leakage). Row 2 yields $\text{softmax}([1, 1]) = [0.5,\, 0.5] \implies \text{out}_2 = [5, 10]$.
 :::
+:::zh
+设单个因果注意力头处理 $n = 2$ 个 token，单头维度 $d_k = 4$（即 $\sqrt{d_k} = 2$），投影后矩阵为：
+$$Q = \begin{bmatrix} 2 & 0 & 0 & 0 \\ 1 & 1 & 0 & 0 \end{bmatrix}, \quad K = \begin{bmatrix} 2 & 0 & 0 & 0 \\ 0 & 2 & 0 & 0 \end{bmatrix}, \quad V = \begin{bmatrix} 10 & 0 \\ 0 & 20 \end{bmatrix}.$$
 
-:::pitfall{title="易错警示：用 0 替代 -inf 或在 Softmax 后加掩码的双重陷阱"}
-- **典型误判表现：** 不少学习者认为“屏蔽未来位置只需把上三角分数清零（`masked_fill(mask, 0.0)`）”，或者“先做完 softmax 再把未来概率乘以 0”。
-- **真实错因与反例：** ① 若在 softmax 前填 `0.0`，由于 $\exp(0) = 1 \neq 0$，未来 token 依然会分走显著概率权重（例如 logits `[2.0, 0.0]` 经 softmax 后未来位置权重高达 $\frac{1}{e^2+1} \approx 11.9\%$），导致严重的未来信息泄露；② 若在 softmax 之后乘 `0/1` 掩码而不重新归一化，则合法历史位置的权重之和将严格小于 $1$，扭曲输出尺度。
-- **防错判据：** 牢记因果掩码两要素——**位置在 softmax 之前**，**屏蔽值必须为 $-\infty$**（使 $\exp(-\infty) = 0$）。
+1. **计算原始点积（$Q K^\top$）：** 逐行计算查询与键的内积，得 $Q K^\top = \begin{bmatrix} 4 & 0 \\ 2 & 2 \end{bmatrix}$。
+2. **除以缩放因子 $\sqrt{d_k} = 2$：** 将全部元素缩放以稳方差，得 $S = \frac{Q K^\top}{2} = \begin{bmatrix} 2 & 0 \\ 1 & 1 \end{bmatrix}$。
+3. **施加因果掩码（$j > i \to -\infty$）：** 元素 $(1, 2)$ 代表 token 1 窥探未来 token 2，须替换为 $-\infty$，得 $\tilde{S} = \begin{bmatrix} 2 & -\infty \\ 1 & 1 \end{bmatrix}$。
+4. **按行 Softmax 与值向量加权：** 第 1 行得 $\text{softmax}([2, -\infty]) = [1,\, 0] \implies \text{out}_1 = [10, 0]$（零未来泄露）；第 2 行得 $\text{softmax}([1, 1]) = [0.5,\, 0.5] \implies \text{out}_2 = [5, 10]$。
 :::
+::::
 
-:::intuition{title="中文直觉：用「多专家并发检索图书馆」理解 Q/K/V 与多头注意力"}
-把一段上下文想象成图书馆书架上的许多书籍：每本书封面的索引标签是 **Key**，书里承载的知识正文是 **Value**，而你此刻要查的问题是 **Query**。单头注意力就像只派一位读者按单一标准挑书；**多头注意力** 则是同时派出 $h$ 位专长各异的专家（语法专家、指代专家、实体专家），各自在更精炼的特征子空间里查表汇总，最后把结论拼合起来——既没增加总人手成本，又能同时看清句子的多层结构。
+::::pitfall{titleEn="Double Trap: Masking with 0.0 or Applying Mask After Softmax" titleZh="易错警示：用 0 替代 -inf 或在 Softmax 后加掩码的双重陷阱"}
+:::en
+- **Common Mistake:** Assuming future positions can be hidden by setting upper-triangular logits to `0.0` (`masked_fill(mask, 0.0)`), or multiplying softmax probabilities by a `0/1` mask afterwards.
+- **Why Both Fail:** (1) Since $\exp(0) = 1 \neq 0$, logits `[2.0, 0.0]` still allocate $\frac{1}{e^2 + 1} \approx 11.9\%$ attention weight to the forbidden future token. (2) Zeroing probabilities after softmax without renormalizing leaves valid weights summing to strictly less than $1$, distorting output magnitude.
+- **Verification Rule:** Causal masking requires two invariants together: **strictly before softmax**, using **$-\infty$**.
 :::
+:::zh
+- **典型误判表现：** 误以为屏蔽未来位置只需把上三角分数清零（`masked_fill(mask, 0.0)`），或者先做完 softmax 再乘 `0/1` 掩码。
+- **真实错因与反例：** ① 若在 softmax 前填 `0.0`，由于 $\exp(0) = 1 \neq 0$，logits `[2.0, 0.0]` 经 softmax 后未来位置权重仍高达 $\frac{1}{e^2+1} \approx 11.9\%$，造成严重信息泄露；② 若在 softmax 之后乘 `0/1` 掩码而不重归一化，合法历史权重和将严格小于 $1$，扭曲输出幅度。
+- **防错判据：** 牢记因果掩码两要素——**位置在 softmax 之前**，**屏蔽值必须为 $-\infty$**。
+:::
+::::
+
+::::intuition{titleEn="Library Retrieval Analogy for Q/K/V and Multi-Head Attention" titleZh="直觉类比：用「多专家并发检索图书馆」理解 Q/K/V 与多头注意力"}
+:::en
+Imagine context tokens as books on library shelves: each spine index is a **Key**, the book's contents are the **Value**, and your question is the **Query**. Single-head attention dispatches one generalist reader using one rubric; **Multi-Head Attention** dispatches $h$ specialists (syntax, coreference, entity roles) in smaller subspaces concurrently and concatenates their findings—keeping total staffing cost unchanged while capturing multi-layered structure.
+:::
+:::zh
+把上下文想象成书架上的书籍：每本书封面的索引标签是 **Key**，书里承载的知识正文是 **Value**，你此刻查的问题是 **Query**。单头注意力就像只派一位通才按单一标准挑书；**多头注意力**则是同时派出 $h$ 位专长各异的专家（语法、指代、实体关系）在更精炼的子空间并发检索再拼接结论——总人手成本不变，却能同时看清句子的多层结构。
+:::
+::::
 
 ## 3. Positional Encodings & Complexity Scaling · 位置编码与复杂度权衡
 
@@ -188,7 +226,7 @@ Because matrix multiplication and row-wise softmax treat input tokens as an unor
 :::
 ::::
 
-::::concept{id="attn-positional" titleEn="Permutation Equivariance & Positional Encodings (Sinusoidal vs. RoPE)" titleZh="置换等变性与位置编码（正弦与旋转位置编码）" priority="important" prereqs="attn-scaled-dot" src="vaswani2017:sec3.5" reason="理解为何纯自注意力缺乏顺序感知，以及现代大模型普遍采用 RoPE 的核心动因"}
+::::concept{id="attn-positional" titleEn="Permutation Equivariance & Positional Encodings (Sinusoidal vs. RoPE)" titleZh="置换等变性与位置编码（正弦与旋转位置编码）" priority="important" importance="74" prereqs="attn-scaled-dot" relations="relates:attn-scaled-dot" src="vaswani2017:sec3.5" reason="理解为何纯自注意力缺乏顺序感知，以及现代大模型普遍采用 RoPE 的核心动因"}
 :::en
 - **Order blindness:** Without position signals, unmasked self-attention is ==permutation-equivariant::无位置编码时的代数性质== ($f(\Pi X) = \Pi f(X)$), meaning it cannot encode token order by itself.
 - **Sinusoidal encoding (Vaswani 2017):** Adds deterministic multi-frequency $\sin/\cos$ vectors directly to token embeddings at the input layer so relative shifts correspond to linear transformations.
@@ -201,7 +239,7 @@ Because matrix multiplication and row-wise softmax treat input tokens as an unor
 :::
 ::::
 
-::::concept{id="attn-complexity" titleEn="Self-Attention Complexity & Path-Length Trade-Off" titleZh="自注意力复杂度与信号路径权衡" priority="background" prereqs="attn-scaled-dot,attn-multi-head" src="vaswani2017:sec4" reason="揭示标准自注意力在长上下文下的二次算力与显存瓶颈，直接引出第 2 周的推理系统优化"}
+::::concept{id="attn-complexity" titleEn="Self-Attention Complexity & Path-Length Trade-Off" titleZh="自注意力复杂度与信号路径权衡" priority="background" importance="62" prereqs="attn-scaled-dot,attn-multi-head" relations="relates:attn-multi-head" src="vaswani2017:sec4" reason="揭示标准自注意力在长上下文下的二次算力与显存瓶颈，直接引出第 2 周的推理系统优化"}
 :::en
 - **Time complexity per layer:** Combining linear Q/K/V/O projections ($O(n d^2)$) and pairwise attention multiplication ($O(n^2 d)$) yields total cost ==$O(n^2 d + n d^2)$::单层总时间复杂度== for sequence length $n$ and hidden width $d = d_{\text{model}}$.
 - **Memory & path length:** Materializing the full attention matrix requires ==$O(n^2)$::标准注意力矩阵显存== activation memory per head, in exchange for ==$O(1)$::任意两 token 最长信号路径== maximum signal path length and full parallelizability across sequence length (vs. $O(n)$ sequential steps in RNNs).
@@ -214,8 +252,15 @@ Because matrix multiplication and row-wise softmax treat input tokens as an unor
 :::
 ::::
 
-:::condition{title="适用边界与过渡：何时 $O(n^2)$ 会成为系统级瓶颈？"}
-当上下文长度 $n$ 从数百扩展到 $32\text{K}$–$128\text{K}$ 且进入在线大模型推理部署时，单靠算法公式本身无法解决两大硬件现实问题：
-1. **标准注意力对慢速 GPU HBM 的 $O(n^2)$ 读写墙**（将在第 2 周通过 **FlashAttention** 分块片上融合彻底化解）；
-2. **自回归逐 token 生成阶段的显存容量与带宽墙**（将在第 2 周通过 **KV-Cache**、**GQA** 与 **PagedAttention** 系统级协同优化解决）。
+::::condition{titleEn="Transition Boundary: When Does O(n^2) Become a Systems Bottleneck?" titleZh="适用边界与过渡：何时 O(n^2) 会成为系统级瓶颈？"}
+:::en
+As context windows stretch from hundreds to $32\text{K}$–$128\text{K}$ tokens in production serving, pure algorithmic formulas hit two physical GPU walls:
+1. **The $O(n^2)$ HBM I/O wall** of standard attention (solved in Week 2 by **FlashAttention** SRAM tiling);
+2. **The autoregressive decode memory-capacity & bandwidth wall** (solved in Weeks 2–3 by **KV-Cache**, **GQA**, **PagedAttention**, and **Speculative Decoding**).
 :::
+:::zh
+当上下文长度从数百扩展到 $32\text{K}$–$128\text{K}$ 且进入在线大模型推理部署时，单靠算法公式本身无法突破两道物理硬件墙：
+1. **标准注意力对慢速 GPU HBM 的 $O(n^2)$ 读写墙**（第 2 周通过 **FlashAttention** 分块片上融合化解）；
+2. **自回归逐 token 生成的显存容量与带宽墙**（第 2–3 周通过 **KV-Cache**、**GQA**、**PagedAttention** 与 **投机解码**协同化解）。
+:::
+::::

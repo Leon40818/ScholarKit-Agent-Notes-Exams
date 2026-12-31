@@ -31,11 +31,18 @@ import {
   resolveModelCapabilityMatrix,
   supportsProviderNativeSearch,
 } from './ai-capabilities';
-import { redactSecrets, streamAiChat, type AiChatMessage } from './ai-client';
+import {
+  parseToolCallArgumentsSafe,
+  redactSecrets,
+  streamAiChat,
+  type AiChatMessage,
+  type AiToolDefinition,
+} from './ai-client';
 import { sanitizeUntrustedContextBlock } from './ai-visual-standards';
 import {
   sanitizePublicHttpUrl,
   type AiSearchTurnMeta,
+  type AiToolCall,
   type AiVideoSourceType,
   type AiWebCitationRef,
   type AiWebMediaItem,
@@ -43,6 +50,141 @@ import {
 
 const SEARCH_REQUEST_TIMEOUT_MS = 8_000;
 const REWRITE_RACE_TIMEOUT_MS = 1_200;
+
+/** Hard cap for autonomous model-initiated search rounds per user turn (EGM E6). */
+export const MAX_SEARCH_ROUNDS = 1;
+
+/** Stable OpenAI function-calling schema for autonomous web search (Byte-0 KV-cache invariant). */
+export const WEB_SEARCH_TOOL_DEF: AiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'web_search',
+    description:
+      'Search the public web ONLY when the learner asks for recent real-world facts, official documentation, external examples, or external images/videos missing from <turn_context>. Do NOT call for course definitions or concepts already covered in <turn_context>.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Concise search query (<=12 words)' },
+        need_media: {
+          type: 'boolean',
+          description: 'True ONLY if the learner explicitly asks for external images or videos',
+        },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+const FIREWALL_URL_QUERY_RE = /https?:\/\/[^\s]+\?/i;
+const FIREWALL_KEY_PREFIX_RE =
+  /(?:^|[\s"'=:,;({\[])(?:sk-[A-Za-z0-9_-]{8,}|tvly-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{12,})/i;
+const FIREWALL_HEX_TOKEN_RE = /\b[A-Fa-f0-9]{32,}\b/;
+const FIREWALL_HIGH_ENTROPY_B64_RE = /(?<![A-Za-z0-9])[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9])/;
+const FIREWALL_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
+const FIREWALL_INTERNAL_XML_RE =
+  /<\s*\/?\s*(?:learner_memory|learner_profile|turn_context|attached_file|web_search_results|visual_standards)\b/i;
+
+function containsHighEntropySecretToken(text: string): boolean {
+  if (FIREWALL_HEX_TOKEN_RE.test(text)) return true;
+  const matches = text.match(new RegExp(FIREWALL_HIGH_ENTROPY_B64_RE.source, 'g'));
+  if (!matches) return false;
+  for (const token of matches) {
+    const hasDigit = /\d/.test(token);
+    const hasSpecialB64 = /[+/=]/.test(token);
+    const hasMixedCase = /[a-z]/.test(token) && /[A-Z]/.test(token);
+    // Block base64/key-like blobs (>=32 chars with digits/base64 punctuation or mixed-case+digit)
+    if (hasSpecialB64 || (hasDigit && (hasMixedCase || token.length >= 32))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export type WebSearchToolValidationResult =
+  | { ok: true; query: string; needMedia: boolean }
+  | {
+      ok: false;
+      reason: 'disallowed_tool_name' | 'invalid_arguments' | 'blocked_by_privacy_firewall';
+      blockedJson: string;
+    };
+
+/**
+ * Privacy & security firewall evaluated BEFORE executing `runTierBWebSearch` for a model-issued
+ * `tool_call` (EGM E6): restricts tool name to `web_search`, clamps query <= 160 chars, blocks
+ * URL query strings, API keys/secrets, high-entropy base64/hex tokens, emails, and internal XML tags.
+ */
+export function validateWebSearchToolCall(
+  call: AiToolCall,
+  secrets: readonly string[] = [],
+): WebSearchToolValidationResult {
+  const fnName = (call?.function?.name ?? '').trim();
+  if (fnName !== 'web_search') {
+    return {
+      ok: false,
+      reason: 'disallowed_tool_name',
+      blockedJson: JSON.stringify({ error: 'disallowed_tool_name' }),
+    };
+  }
+
+  const parsed = parseToolCallArgumentsSafe(call.function.arguments ?? '');
+  if (!parsed || typeof parsed.query !== 'string') {
+    return {
+      ok: false,
+      reason: 'invalid_arguments',
+      blockedJson: JSON.stringify({ error: 'invalid_web_search_arguments' }),
+    };
+  }
+
+  const rawQuery = parsed.query.replace(/\s+/g, ' ').trim();
+  if (!rawQuery) {
+    return {
+      ok: false,
+      reason: 'invalid_arguments',
+      blockedJson: JSON.stringify({ error: 'empty_search_query' }),
+    };
+  }
+
+  // Check explicit user secrets before redaction so exfiltration attempts are hard-blocked
+  for (const secret of secrets) {
+    const cleanSecret = (secret ?? '').trim();
+    if (cleanSecret.length >= 8 && rawQuery.includes(cleanSecret)) {
+      return {
+        ok: false,
+        reason: 'blocked_by_privacy_firewall',
+        blockedJson: JSON.stringify({ error: 'blocked_by_privacy_firewall' }),
+      };
+    }
+  }
+
+  if (
+    FIREWALL_URL_QUERY_RE.test(rawQuery) ||
+    FIREWALL_KEY_PREFIX_RE.test(rawQuery) ||
+    FIREWALL_EMAIL_RE.test(rawQuery) ||
+    FIREWALL_INTERNAL_XML_RE.test(rawQuery) ||
+    containsHighEntropySecretToken(rawQuery)
+  ) {
+    return {
+      ok: false,
+      reason: 'blocked_by_privacy_firewall',
+      blockedJson: JSON.stringify({ error: 'blocked_by_privacy_firewall' }),
+    };
+  }
+
+  const safeQuery = redactSecrets(rawQuery, [...secrets]).slice(0, 160).trim();
+  if (!safeQuery) {
+    return {
+      ok: false,
+      reason: 'blocked_by_privacy_firewall',
+      blockedJson: JSON.stringify({ error: 'blocked_by_privacy_firewall' }),
+    };
+  }
+
+  return {
+    ok: true,
+    query: safeQuery,
+    needMedia: Boolean(parsed.need_media),
+  };
+}
 
 export type SearchExecutionPlan =
   | {
@@ -641,6 +783,7 @@ export async function runTierBWebSearch(params: {
   forceTextOnly?: boolean;
   aiConfig: AiConfigState;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<WebSearchExecutionResult> {
   const ws = params.aiConfig.webSearch;
   if (!ws || !isTierBSearchReady(ws)) {
@@ -668,6 +811,7 @@ export async function runTierBWebSearch(params: {
     useCorsProxy: Boolean(params.aiConfig.useCorsProxy),
     corsProxyUrl: params.aiConfig.corsProxyUrl,
     signal: params.signal,
+    timeoutMs: params.timeoutMs,
   };
 
   if (ws.provider === 'tavily') {

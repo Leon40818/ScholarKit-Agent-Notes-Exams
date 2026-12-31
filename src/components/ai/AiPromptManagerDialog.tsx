@@ -59,6 +59,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { LinearSwitch } from '@/components/ui/filter-checkbox';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -421,9 +422,9 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
         data-testid="ai-prompt-manager-dialog"
         className="flex max-h-[88dvh] w-[min(94vw,46rem)] max-w-none flex-col overflow-hidden p-0"
       >
-        {/* Header + 3 Tabs */}
-        <div className="border-b border-border bg-surface-subtle/60 px-5 pt-4 pb-3 space-y-3">
-          <div className="pr-7">
+        {/* Header + 3 Tabs (C9 .sk-modal-header) */}
+        <div className="sk-modal-header bg-surface-subtle/60 pb-0 space-y-2.5">
+          <div>
             <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <SlidersHorizontal className="h-4 w-4 text-primary" strokeWidth={1.75} />
               <span>
@@ -439,40 +440,37 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
             </DialogDescription>
           </div>
 
-          <div role="tablist" className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['agents', isEn ? 'Roles & Visual Spec' : '专家角色与规范', Sparkles],
-                ['macros', isEn ? 'Slash Macros (/)' : '/ 快捷宏', Terminal],
-                ['selection', isEn ? 'Selection Toolbar' : '划词工具栏', Wand2],
-              ] as const
-            ).map(([tabId, label, Icon]) => {
-              const active = activeTab === tabId;
-              return (
-                <button
-                  key={tabId}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`prompt-manager-tab-${tabId}`}
-                  onClick={() => setActiveTab(tabId)}
-                  className={cn(
-                    'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer',
-                    active
-                      ? 'border-primary bg-primary-soft/50 text-foreground'
-                      : 'border-border bg-surface text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <UnderlineTabs<PromptManagerTab>
+            items={[
+              {
+                id: 'agents',
+                label: isEn ? 'Roles & Visual Spec' : '专家角色与规范',
+                icon: <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'prompt-manager-tab-agents',
+              },
+              {
+                id: 'macros',
+                label: isEn ? 'Slash Macros (/)' : '/ 快捷宏',
+                icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'prompt-manager-tab-macros',
+              },
+              {
+                id: 'selection',
+                label: isEn ? 'Selection Toolbar' : '划词工具栏',
+                icon: <Wand2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'prompt-manager-tab-selection',
+              },
+            ]}
+            value={activeTab}
+            onChange={setActiveTab}
+            ariaLabel={isEn ? 'AI Customization Workbench tabs' : 'AI 自定义工作台页签'}
+            size="md"
+            hideBottomBorder
+          />
         </div>
 
-        {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane px-5 pt-5 space-y-4 sk-safe-bottom [--sk-pb:1.25rem]">
+        {/* Scrollable Tab Body (C9 .sk-modal-body) */}
+        <div className="sk-modal-body flex-1 overflow-y-auto sk-scroll-pane space-y-5 sk-safe-bottom [--sk-pb:1.25rem]">
           {/* ─── TAB 1: AGENTS & READ-ONLY VISUAL STANDARDS ─── */}
           {activeTab === 'agents' && (
             <div className="space-y-4">

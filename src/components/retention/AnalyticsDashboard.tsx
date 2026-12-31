@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isShowcaseDemoEnabled } from '@/demo/showcase-seed';
 import {
   Activity,
+  AlertTriangle,
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
@@ -13,6 +15,7 @@ import {
   Copy,
   Download,
   FileText,
+  Flag,
   Flame,
   HardDrive,
   Info,
@@ -23,6 +26,7 @@ import {
   Square,
   Target,
   Trash2,
+  TrendingDown,
   X,
 } from 'lucide-react';
 import type { CompiledCourse } from '@schema/index';
@@ -46,6 +50,7 @@ import { streamAiChat } from '@/engine/ai-client';
 import { AI_MEMORY_CHANGE_EVENT, AI_WORKSPACE_RELOAD_EVENT } from '@/engine/ai-store';
 import { downloadMarkdownFile } from '@/engine/export-ai-pack';
 import { computeCardMaturityBreakdown } from '@/lib/fsrs-session';
+import { fuzzyMatchesText } from '@/lib/fuzzy-search';
 import { useStudy } from '@/engine/study-context';
 import {
   buildAnalyticsSnapshot,
@@ -55,10 +60,17 @@ import {
   type LearningDiagnosticsPack,
 } from '@/lib/learning-analytics';
 import {
+  OBJ_SUB_QUADRANT_META,
+  Q1_SUBTYPE_META,
   compareAttempts,
+  computeCrossDimStudyInsights,
+  computeD6PriorityScore,
   computeExamDiagnostics,
+  computeObjectiveVsSubjectiveMatrix,
   resolveAttemptQuestions,
+  type ObjSubQuadrantKey,
 } from '@/lib/exam-diagnostics';
+import { getCourseConceptImportanceMap } from '@/lib/concept-importance';
 import { computeCourseTopology } from '@/lib/concept-topology';
 import { masteryToScore } from '@/lib/mastery';
 import {
@@ -76,6 +88,7 @@ import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT } from '@/components/shell/ExportCenterDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn, formatTimer } from '@/lib/utils';
 
@@ -453,10 +466,70 @@ function DeltaMetricCard({
 }
 
 // ---------------------------------------------------------------------------
-// Main AnalyticsDashboard View
+// Main AnalyticsDashboard View & Controlled Focus Tour Contract (v4.7 B2)
 // ---------------------------------------------------------------------------
 
-export function AnalyticsDashboard() {
+export type AnalyticsTabId = 'overview' | 'exams' | 'weak_topics';
+
+export type AnalyticsAnchorId =
+  | 'obj-sub-matrix'
+  | 'transitions-stamina'
+  | 'blindspots-flags'
+  | 'priority-board';
+
+export type WeakTopicFilterKey =
+  | 'all'
+  | 'priority'
+  | 'exam_missed'
+  | 'high_lapse'
+  | 'illusion'
+  | 'flag_audit';
+
+export interface AnalyticsFocusSection {
+  tab: AnalyticsTabId;
+  /**
+   * Optional preset filter for `weak_topics` tab.
+   * Accepts canonical filter keys (`all` | `priority` | `exam_missed` | `high_lapse` | `illusion` | `flag_audit`)
+   * as well as plain-language aliases (`false_mastery` -> `illusion`, `exam_roi` -> `priority`).
+   */
+  weakPresetFilter?: string;
+  anchorId: AnalyticsAnchorId;
+  nonce: number;
+}
+
+export interface AnalyticsDashboardProps {
+  focusSection?: AnalyticsFocusSection | null;
+}
+
+const FOCUS_HIGHLIGHT_CLASS =
+  'ring-2 ring-primary/70 ring-offset-2 ring-offset-background shadow-md';
+
+function resolveWeakPresetFilter(raw?: string): WeakTopicFilterKey | null {
+  if (!raw) return null;
+  switch (raw) {
+    case 'all':
+      return 'all';
+    case 'priority':
+    case 'exam_roi':
+    case 'priority_board':
+      return 'priority';
+    case 'illusion':
+    case 'false_mastery':
+    case 'blindspots':
+      return 'illusion';
+    case 'flag_audit':
+    case 'flags':
+      return 'flag_audit';
+    case 'exam_missed':
+      return 'exam_missed';
+    case 'high_lapse':
+      return 'high_lapse';
+    default:
+      return null;
+  }
+}
+
+export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardProps = {}) {
   const { locale, t, pickText } = useI18n();
   const isEn = locale === 'en';
   const {
@@ -470,6 +543,7 @@ export function AnalyticsDashboard() {
     wrongItems,
     localMountStatus,
     getConceptStatus,
+    setConceptFlag,
     markConceptWeakness,
     openConceptDrawer,
     navigate,
@@ -480,10 +554,23 @@ export function AnalyticsDashboard() {
     openAiTutor,
   } = useStudy();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'exams' | 'weak_topics'>('overview');
+  const [activeTab, setActiveTab] = useState<AnalyticsTabId>(
+    () => focusSection?.tab ?? 'overview',
+  );
   const [openedAttemptId, setOpenedAttemptId] = useState<string | null>(null);
   const [compareAttemptIds, setCompareAttemptIds] = useState<string[]>([]);
-  const [weakTopicFilter, setWeakTopicFilter] = useState<'all' | 'priority' | 'exam_missed' | 'high_lapse'>('all');
+  const [objSubFilter, setObjSubFilter] = useState<'all' | ObjSubQuadrantKey>('all');
+  const [weakTopicFilter, setWeakTopicFilter] = useState<WeakTopicFilterKey>(
+    () => resolveWeakPresetFilter(focusSection?.weakPresetFilter) ?? 'all',
+  );
+  const [highlightedAnchor, setHighlightedAnchor] = useState<AnalyticsAnchorId | null>(null);
+  const lastSyncedFocusNonceRef = useRef<number | null>(null);
+  const lastHandledFocusNonceRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const [aiThreads, setAiThreads] = useState<AiThreadRecord[]>([]);
   const [aiMemories, setAiMemories] = useState<AiMemoryRecord[]>([]);
@@ -557,6 +644,82 @@ export function AnalyticsDashboard() {
       return next.length === prev.length ? prev : next;
     });
   }, [studyReports]);
+
+  // Stage 1: Sync tab, archive view, and preset filter whenever a new focusSection nonce arrives
+  useEffect(() => {
+    if (!focusSection) return;
+    if (lastSyncedFocusNonceRef.current === focusSection.nonce) return;
+    lastSyncedFocusNonceRef.current = focusSection.nonce;
+
+    setActiveTab(focusSection.tab);
+    if (focusSection.tab === 'exams') {
+      setOpenedAttemptId(null);
+    }
+    if (focusSection.tab === 'weak_topics') {
+      const mapped = resolveWeakPresetFilter(focusSection.weakPresetFilter);
+      if (mapped) {
+        setWeakTopicFilter(mapped);
+      }
+    }
+  }, [focusSection]);
+
+  // Stage 2: Smooth-scroll & flash 2s highlight ring ONLY after the target tab/view has committed in DOM.
+  // Marking lastHandledFocusNonceRef inside the rAF callback also keeps this StrictMode-safe.
+  useEffect(() => {
+    if (!focusSection) return;
+    if (lastHandledFocusNonceRef.current === focusSection.nonce) return;
+    if (activeTab !== focusSection.tab) return;
+    if (focusSection.tab === 'exams' && openedAttemptId !== null) return;
+    const expectedWeakFilter =
+      focusSection.tab === 'weak_topics'
+        ? resolveWeakPresetFilter(focusSection.weakPresetFilter)
+        : null;
+    if (expectedWeakFilter && weakTopicFilter !== expectedWeakFilter) return;
+
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        if (lastHandledFocusNonceRef.current === focusSection.nonce) return;
+        lastHandledFocusNonceRef.current = focusSection.nonce;
+
+        if (highlightTimerRef.current !== null) {
+          window.clearTimeout(highlightTimerRef.current);
+          highlightTimerRef.current = null;
+        }
+
+        const target = document.querySelector<HTMLElement>(
+          `[data-analytics-anchor="${focusSection.anchorId}"]`,
+        );
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setHighlightedAnchor(focusSection.anchorId);
+          highlightTimerRef.current = window.setTimeout(() => {
+            setHighlightedAnchor((cur) => (cur === focusSection.anchorId ? null : cur));
+            highlightTimerRef.current = null;
+          }, 2000);
+        } else {
+          showToastRef.current(tRef.current('analytics.demo.missingSignalToast'));
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [focusSection, activeTab, openedAttemptId, weakTopicFilter]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeProfile = useMemo(() => getActiveAiProfile(aiConfig), [aiConfig]);
   const hasReadyAiProfile = useMemo(() => isProfileReady(activeProfile), [activeProfile]);
@@ -833,7 +996,35 @@ export function AnalyticsDashboard() {
     });
   }, [compareAttemptIds, courseAttemptsSorted, activeCourse, getConceptStatus, fsrsCards]);
 
-  // Tab 3: Course-wide weak topics ledger (Exam Score x Mastery x Flashcard Strength x DAG Impact)
+  // T4 Cross-Exam Objective vs. Subjective 4-Quadrant Matrix + D1–D6 Streamlined Insights
+  const objSubMatrix = useMemo(
+    () =>
+      computeObjectiveVsSubjectiveMatrix({
+        course: activeCourse,
+        attempts: courseAttemptsSorted,
+      }),
+    [activeCourse, courseAttemptsSorted],
+  );
+
+  const crossDimInsights = useMemo(
+    () =>
+      computeCrossDimStudyInsights({
+        course: activeCourse,
+        attempts: courseAttemptsSorted,
+        conceptProgress,
+        fsrsCards,
+        wrongItems,
+        getConceptStatus,
+      }),
+    [activeCourse, courseAttemptsSorted, conceptProgress, fsrsCards, wrongItems, getConceptStatus],
+  );
+
+  const filteredObjSubPoints = useMemo(() => {
+    if (objSubFilter === 'all') return objSubMatrix.points;
+    return objSubMatrix.points.filter((p) => p.quadrant === objSubFilter);
+  }, [objSubMatrix.points, objSubFilter]);
+
+  // Tab 3: Course-wide weak topics ledger (D6 real-weight priority + D1/D2/D4 insight signals)
   interface CourseWeakTopicRow {
     conceptId: string;
     titleZh: string;
@@ -842,16 +1033,22 @@ export function AnalyticsDashboard() {
     examScorePct: number | null;
     examMissedCount: number;
     examTotalCount: number;
+    examMarkSharePct: number;
     masteryScore: number;
     cardCount: number;
     dueCardCount: number;
     totalLapses: number;
     downstreamCount: number;
     priorityScore: number;
+    hasD1TransferGap: boolean;
+    hasD2FluencyIllusion: boolean;
+    d4UnflaggedHighRisk: boolean;
+    d4RemovableRedFlag: boolean;
   }
 
   const courseWeakTopicRows: CourseWeakTopicRow[] = useMemo(() => {
     const topo = computeCourseTopology(activeCourse);
+    const importanceMap = getCourseConceptImportanceMap(activeCourse);
     const examAcc = new Map<string, { earned: number; total: number; missed: number; count: number }>();
     for (const att of courseAttemptsSorted) {
       const qs = resolveAttemptQuestions(att, activeCourse);
@@ -885,7 +1082,7 @@ export function AnalyticsDashboard() {
       const ex = examAcc.get(cid);
       const examScorePct = ex && ex.total > 0 ? Math.round((ex.earned / ex.total) * 100) : null;
       const masteryStatus = getConceptStatus(cid);
-      const masteryScore = masteryToScore(masteryStatus);
+      const masteryScore = masteryToScore(masteryStatus) * 20;
       const cardInfo = cardsByConcept.get(cid) ?? { count: 0, due: 0, lapses: 0 };
       const downstreamCount = topo.directChildren.get(cid)?.length ?? 0;
       const mod = modMap.get(ctx.concept.moduleId);
@@ -899,11 +1096,14 @@ export function AnalyticsDashboard() {
             : mod.meta.title.zh
         : ctx.concept.moduleId;
 
-      const examGap = examScorePct !== null ? Math.max(0, 100 - examScorePct) * 0.6 : 0;
-      const masteryGap = masteryScore > 0 ? Math.max(0, 100 - masteryScore) * 0.25 : 10;
-      const lapseWeight = Math.min(30, cardInfo.lapses * 6);
-      const dagBonus = downstreamCount >= 2 && (examGap > 15 || masteryScore < 75) ? downstreamCount * 4 : 0;
-      const priorityScore = Number((examGap + masteryGap + lapseWeight + dagBonus).toFixed(1));
+      const importanceScore = importanceMap.get(cid)?.score ?? 50;
+      const priorityScore = computeD6PriorityScore({
+        importanceScore,
+        examScorePct,
+        masteryScore,
+        totalLapses: cardInfo.lapses,
+        downstreamCount,
+      });
 
       return {
         conceptId: cid,
@@ -913,15 +1113,20 @@ export function AnalyticsDashboard() {
         examScorePct,
         examMissedCount: ex?.missed ?? 0,
         examTotalCount: ex?.count ?? 0,
+        examMarkSharePct: crossDimInsights.conceptExamMarkSharePct.get(cid) ?? 0,
         masteryScore,
         cardCount: cardInfo.count,
         dueCardCount: cardInfo.due,
         totalLapses: cardInfo.lapses,
         downstreamCount,
         priorityScore,
+        hasD1TransferGap: crossDimInsights.d1TransferGapIds.has(cid),
+        hasD2FluencyIllusion: crossDimInsights.d2FluencyIllusionIds.has(cid),
+        d4UnflaggedHighRisk: crossDimInsights.d4UnflaggedHighRiskIds.has(cid),
+        d4RemovableRedFlag: crossDimInsights.d4RemovableRedFlagIds.has(cid),
       };
     });
-  }, [activeCourse, courseAttemptsSorted, fsrsCards, getConceptStatus, isEn]);
+  }, [activeCourse, courseAttemptsSorted, fsrsCards, getConceptStatus, isEn, crossDimInsights]);
 
   const filteredWeakTopics = useMemo(() => {
     switch (weakTopicFilter) {
@@ -931,6 +1136,10 @@ export function AnalyticsDashboard() {
         return courseWeakTopicRows.filter((r) => r.examMissedCount > 0);
       case 'high_lapse':
         return courseWeakTopicRows.filter((r) => r.totalLapses > 0);
+      case 'illusion':
+        return courseWeakTopicRows.filter((r) => r.hasD1TransferGap || r.hasD2FluencyIllusion);
+      case 'flag_audit':
+        return courseWeakTopicRows.filter((r) => r.d4UnflaggedHighRisk || r.d4RemovableRedFlag);
       default:
         return courseWeakTopicRows;
     }
@@ -1024,11 +1233,59 @@ export function AnalyticsDashboard() {
         header: isEn ? 'Concept' : '知识点',
         sortBy: (r) => (isEn ? r.titleEn : r.titleZh),
         cell: (r) => (
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-1">
             <div className="truncate font-medium text-foreground">
               {isEn ? r.titleEn : r.titleZh}
             </div>
-            <div className="text-[10.5px] text-muted-foreground">{r.moduleLabel}</div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+              <span>{r.moduleLabel}</span>
+              {r.examMarkSharePct > 0 && (
+                <span className="font-mono text-foreground/75">
+                  · {isEn ? `~${r.examMarkSharePct}% exam share` : `历卷占比 ~${r.examMarkSharePct}%`}
+                </span>
+              )}
+              {r.hasD1TransferGap && (
+                <span
+                  data-testid="insight-d1-badge"
+                  title={
+                    isEn
+                      ? 'Flashcard feels solid, yet recent exam score <= 50% — drill variations & comparison tables.'
+                      : '闪卡已背熟但考场换问法得分 ≤ 50% — 建议改练变式与对照表'
+                  }
+                  className="inline-flex items-center rounded-full border border-sem-warn/45 bg-sem-warn-soft/55 px-1.5 py-0.25 text-[10px] font-medium text-sem-warn"
+                >
+                  {isEn ? 'Memorized, Missed on Exam' : '背熟了，但换问法会错'}
+                </span>
+              )}
+              {r.hasD2FluencyIllusion && (
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    data-testid="insight-d2-badge"
+                    className="inline-flex items-center rounded-full border border-sem-core/45 bg-sem-core-soft/55 px-1.5 py-0.25 text-[10px] font-medium text-sem-core"
+                  >
+                    {isEn ? 'Asked AI, Still Missed' : '听懂了，独立做还错'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="insight-d2-quiz-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openAiTutor({
+                        conceptId: r.conceptId,
+                        promptPreset: isEn
+                          ? `I asked about "${r.titleEn}" several times before my exam yet still scored low. Quiz me backwards with 2 short diagnostic questions (don't reveal answers until I reply) to test whether I truly grasp the mechanism.`
+                          : `知识点「${r.titleZh}」我考前问过 AI 多次但独立做题还是失分。请反向出 2 道短小精悍的追问/变式题考考我（先不要直接给答案），帮我暴露真正的思维卡点。`,
+                        startNewThread: false,
+                      });
+                    }}
+                    className="inline-flex items-center gap-0.5 rounded border border-primary/40 bg-primary-soft/45 px-1.5 py-0.25 text-[10px] font-medium text-primary hover:bg-primary-soft/80 cursor-pointer"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    {isEn ? 'Quiz Me' : '让 AI 反向考考我'}
+                  </button>
+                </span>
+              )}
+            </div>
           </div>
         ),
       },
@@ -1106,7 +1363,7 @@ export function AnalyticsDashboard() {
       },
       {
         id: 'priority',
-        header: isEn ? 'Priority' : '综合优先级',
+        header: isEn ? 'Best-Value Priority' : '考前最划算顺序',
         align: 'right',
         sortBy: (r) => r.priorityScore,
         cell: (r) => (
@@ -1188,101 +1445,100 @@ export function AnalyticsDashboard() {
             </p>
           </div>
 
-          <button
-            type="button"
-            data-testid="analytics-mount-status-pill"
-            onClick={openLocalMountDialog}
-            className={cn(
-              'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors cursor-pointer',
-              isLocalMountedGranted
-                ? 'border-sem-ok/35 bg-sem-ok-soft/45 text-foreground hover:bg-sem-ok-soft/75'
-                : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground hover:bg-surface-subtle',
+          <div className="flex flex-wrap items-center gap-2">
+            {isShowcaseDemoEnabled() && (
+              <a
+                href="./demo.html"
+                data-testid="analytics-open-sandbox-link"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-primary/35 bg-primary-soft/60 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary-soft transition-colors"
+                title={
+                  isEn
+                    ? 'Open 3-persona interactive analytics & exam diagnostics sandbox'
+                    : '打开三学生画像对比分析与考情报表沙箱（桌面冲刺 / 触屏降级 / 考前急救）'
+                }
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{isEn ? '3-Persona Sandbox' : '三画像对比沙箱'}</span>
+              </a>
             )}
-            title={
-              isEn
-                ? 'Manage local file sync and backup settings'
-                : '管理本地文件挂载与备份设置'
-            }
-          >
-            <span
-              aria-hidden="true"
+            <button
+              type="button"
+              data-testid="analytics-mount-status-pill"
+              onClick={openLocalMountDialog}
               className={cn(
-                'h-2 w-2 rounded-full shrink-0',
-                isLocalMountedGranted ? 'bg-sem-ok' : 'bg-primary',
+                'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors cursor-pointer',
+                isLocalMountedGranted
+                  ? 'border-sem-ok/35 bg-sem-ok-soft/45 text-foreground hover:bg-sem-ok-soft/75'
+                  : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground hover:bg-surface-subtle',
               )}
-            />
-            <HardDrive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="max-w-[220px] truncate">
-              {isLocalMountedGranted
-                ? isEn
-                  ? `Local file synced: ${localMountStatus.fileName ?? '.scholarkit.json'}`
-                  : `已同步本地文件：${localMountStatus.fileName ?? '.scholarkit.json'}`
-                : isEn
-                  ? 'Saved locally in this browser'
-                  : '学习数据已安全保存在本机浏览器'}
-            </span>
-          </button>
+              title={
+                isEn
+                  ? 'Manage local file sync and backup settings'
+                  : '管理本地文件挂载与备份设置'
+              }
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-2 w-2 rounded-full shrink-0',
+                  isLocalMountedGranted ? 'bg-sem-ok' : 'bg-primary',
+                )}
+              />
+              <HardDrive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="max-w-[220px] truncate">
+                {isLocalMountedGranted
+                  ? isEn
+                    ? `Local file synced: ${localMountStatus.fileName ?? '.scholarkit.json'}`
+                    : `已同步本地文件：${localMountStatus.fileName ?? '.scholarkit.json'}`
+                  : isEn
+                    ? 'Saved locally in this browser'
+                    : '学习数据已安全保存在本机浏览器'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* 3-Tab Unified Analytics Center Switcher */}
-        <div
-          role="tablist"
-          aria-label={isEn ? 'Analytics sections' : '分析中心视图切换'}
-          className="flex flex-wrap items-center gap-1.5 border-t border-border/80 pt-3"
-        >
-          {(
-            [
-              {
-                id: 'overview',
-                icon: BarChart3,
-                label: isEn ? 'Global Overview' : '全局学习概览',
-                count: null,
-              },
-              {
-                id: 'exams',
-                icon: ClipboardCheck,
-                label: isEn ? 'Exam Diagnostic Archive' : '测验诊断档案',
-                count: courseAttemptsSorted.length,
-              },
-              {
-                id: 'weak_topics',
-                icon: Target,
-                label: isEn ? 'Course Weak Topics' : '全课薄弱点总表',
-                count: courseWeakTopicRows.filter((r) => r.priorityScore >= 30).length,
-              },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`analytics-tab-${tab.id}`}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  if (tab.id !== 'exams') setOpenedAttemptId(null);
-                }}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                  active
-                    ? 'border-primary bg-primary-soft text-primary'
-                    : 'border-border bg-surface-subtle/40 text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>{tab.label}</span>
-                {tab.count !== null && (
-                  <span className="rounded-full bg-surface px-1.5 py-0.2 font-mono text-[10.5px] tabular-nums text-muted-foreground">
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <UnderlineTabs<AnalyticsTabId>
+          items={[
+            {
+              id: 'overview',
+              icon: <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+              label: isEn ? 'Global Overview' : '全局学习概览',
+              'data-testid': 'analytics-tab-overview',
+            },
+            {
+              id: 'exams',
+              icon: <ClipboardCheck className="h-3.5 w-3.5" strokeWidth={1.75} />,
+              label: isEn ? 'Exam Diagnostic Archive' : '测验诊断档案',
+              badge: (
+                <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                  {courseAttemptsSorted.length}
+                </span>
+              ),
+              'data-testid': 'analytics-tab-exams',
+            },
+            {
+              id: 'weak_topics',
+              icon: <Target className="h-3.5 w-3.5" strokeWidth={1.75} />,
+              label: isEn ? 'Course Weak Topics' : '全课薄弱点总表',
+              badge: (
+                <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                  {courseWeakTopicRows.filter((r) => r.priorityScore >= 30).length}
+                </span>
+              ),
+              'data-testid': 'analytics-tab-weak_topics',
+            },
+          ]}
+          value={activeTab}
+          onChange={(next) => {
+            setActiveTab(next);
+            if (next !== 'exams') setOpenedAttemptId(null);
+          }}
+          ariaLabel={isEn ? 'Analytics sections' : '分析中心视图切换'}
+          size="md"
+          className="pt-1"
+        />
 
         {/* Cold-start transparency notice when fsrsReviewLogs is empty (Tab 1 only) */}
         {activeTab === 'overview' && fsrsReviewLogs.length === 0 && (
@@ -1353,7 +1609,7 @@ export function AnalyticsDashboard() {
                   )
                 }
                 searchPredicate={(r, q) =>
-                  `${r.title} ${r.dateStr} ${r.attempt.examId}`.toLowerCase().includes(q)
+                  fuzzyMatchesText(q, `${r.title} ${r.dateStr} ${r.attempt.examId}`)
                 }
                 onRowClick={(r) => setOpenedAttemptId(r.attempt.id)}
                 rightControls={
@@ -1503,6 +1759,410 @@ export function AnalyticsDashboard() {
                   </div>
                 </section>
               )}
+
+              {/* T4 Ungraded Subjective Notice (P0 guard against 0-mark ungraded drafts) */}
+              {objSubMatrix.ungradedSubjectiveCount > 0 && (
+                <div
+                  data-testid="obj-sub-ungraded-notice"
+                  className="flex items-center gap-2 rounded-xl border border-sem-warn/40 bg-sem-warn-soft/30 px-4 py-2.5 text-xs text-foreground"
+                >
+                  <Info className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                  <span>
+                    {isEn
+                      ? `${objSubMatrix.ungradedSubjectiveCount} subjective response(s) have not been self-graded yet. Complete rubric checks to include them in cross-exam comparisons.`
+                      : `有 ${objSubMatrix.ungradedSubjectiveCount} 道大题尚未自评，完成评分点核对后自动纳入跨卷对比（不会按 0 分误判）。`}
+                  </span>
+                </div>
+              )}
+
+              {/* T4 Cross-Exam Objective vs. Subjective 4-Quadrant Diagnostic Panel (unlocked when >= 2 overlap concepts) */}
+              {objSubMatrix.unlocked && (
+                <div
+                  data-analytics-anchor="obj-sub-matrix"
+                  className={cn(
+                    'scroll-mt-24 space-y-2 rounded-xl transition-shadow duration-300',
+                    highlightedAnchor === 'obj-sub-matrix' && FOCUS_HIGHLIGHT_CLASS,
+                  )}
+                >
+                  {/* 3-Second Plain-Language Reading Guide (specs/05 §2.2) */}
+                  <div
+                    data-testid="obj-sub-matrix-read-guide"
+                    className="flex items-center gap-2 rounded-lg border border-primary/25 bg-primary-soft/25 px-3.5 py-2 text-xs text-foreground"
+                  >
+                    <Info
+                      className="h-3.5 w-3.5 shrink-0 text-primary"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>{t('analytics.matrix.readGuide')}</span>
+                  </div>
+
+                  <section
+                    data-testid="obj-sub-matrix-panel"
+                    className="rounded-xl border border-border bg-surface p-5 space-y-4"
+                  >
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Target className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                        <h2 className="text-sm font-semibold text-foreground">
+                          {isEn
+                            ? 'Cross-Exam: Objective vs. Subjective Diagnosis'
+                            : '跨卷「选择题 vs 大题」四象限诊断'}
+                        </h2>
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {isEn
+                          ? `Comparing ${objSubMatrix.points.length} overlapping concepts across objective and self-graded subjective questions (deduplicated by latest valid response).`
+                          : `对比 ${objSubMatrix.points.length} 个同时考过选择题与已自评大题的知识点（按题号取最近一次有效作答去重）。`}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                      {(
+                        [
+                          ['all', isEn ? `All (${objSubMatrix.points.length})` : `全部 (${objSubMatrix.points.length})`],
+                          [
+                            'q1_recognition_illusion',
+                            `${isEn ? OBJ_SUB_QUADRANT_META.q1_recognition_illusion.labelEn : OBJ_SUB_QUADRANT_META.q1_recognition_illusion.labelZh} (${objSubMatrix.countsByQuadrant.q1_recognition_illusion})`,
+                          ],
+                          [
+                            'q2_detail_trap',
+                            `${isEn ? OBJ_SUB_QUADRANT_META.q2_detail_trap.labelEn : OBJ_SUB_QUADRANT_META.q2_detail_trap.labelZh} (${objSubMatrix.countsByQuadrant.q2_detail_trap})`,
+                          ],
+                          [
+                            'q4_concept_gap',
+                            `${isEn ? OBJ_SUB_QUADRANT_META.q4_concept_gap.labelEn : OBJ_SUB_QUADRANT_META.q4_concept_gap.labelZh} (${objSubMatrix.countsByQuadrant.q4_concept_gap})`,
+                          ],
+                          [
+                            'q3_true_mastery',
+                            `${isEn ? OBJ_SUB_QUADRANT_META.q3_true_mastery.labelEn : OBJ_SUB_QUADRANT_META.q3_true_mastery.labelZh} (${objSubMatrix.countsByQuadrant.q3_true_mastery})`,
+                          ],
+                          [
+                            'developing_mixed',
+                            `${isEn ? OBJ_SUB_QUADRANT_META.developing_mixed.labelEn : OBJ_SUB_QUADRANT_META.developing_mixed.labelZh} (${objSubMatrix.countsByQuadrant.developing_mixed})`,
+                          ],
+                        ] as Array<['all' | ObjSubQuadrantKey, string]>
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setObjSubFilter(key)}
+                          className={cn(
+                            'rounded-md border px-2 py-0.5 transition-colors cursor-pointer',
+                            objSubFilter === key
+                              ? 'border-primary bg-primary-soft/60 text-primary font-medium'
+                              : 'border-border bg-surface-subtle/50 text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                    {/* Responsive 4-Quadrant Scatter SVG */}
+                    <div className="lg:col-span-5 rounded-lg border border-border bg-surface-subtle/30 p-3">
+                      <svg
+                        viewBox="0 0 260 220"
+                        className="w-full h-auto select-none"
+                        role="img"
+                        aria-label={
+                          isEn
+                            ? 'Objective vs subjective score scatter plot'
+                            : '选择题与大题得分率散点图'
+                        }
+                      >
+                        {/* Plot area x: 34..244 (w=210), y: 14..184 (h=170) */}
+                        <rect
+                          x={34}
+                          y={14}
+                          width={210}
+                          height={170}
+                          rx={4}
+                          className="fill-surface stroke-border"
+                          strokeWidth={1}
+                        />
+                        {/* Middle transition band (55%-75%) soft neutral shading */}
+                        <rect
+                          x={34 + 0.55 * 210}
+                          y={14}
+                          width={0.2 * 210}
+                          height={170}
+                          className="fill-muted/25"
+                        />
+                        <rect
+                          x={34}
+                          y={14 + (1 - 0.75) * 170}
+                          width={210}
+                          height={0.2 * 170}
+                          className="fill-muted/25"
+                        />
+                        {/* 55% & 75% dashed thresholds */}
+                        <line
+                          x1={34 + 0.55 * 210}
+                          y1={14}
+                          x2={34 + 0.55 * 210}
+                          y2={184}
+                          stroke="currentColor"
+                          strokeOpacity={0.22}
+                          strokeDasharray="3 3"
+                        />
+                        <line
+                          x1={34 + 0.75 * 210}
+                          y1={14}
+                          x2={34 + 0.75 * 210}
+                          y2={184}
+                          stroke="currentColor"
+                          strokeOpacity={0.28}
+                          strokeDasharray="3 3"
+                        />
+                        <line
+                          x1={34}
+                          y1={14 + (1 - 0.55) * 170}
+                          x2={244}
+                          y2={14 + (1 - 0.55) * 170}
+                          stroke="currentColor"
+                          strokeOpacity={0.22}
+                          strokeDasharray="3 3"
+                        />
+                        <line
+                          x1={34}
+                          y1={14 + (1 - 0.75) * 170}
+                          x2={244}
+                          y2={14 + (1 - 0.75) * 170}
+                          stroke="currentColor"
+                          strokeOpacity={0.28}
+                          strokeDasharray="3 3"
+                        />
+
+                        {/* Quadrant corner captions */}
+                        <text x={40} y={26} className="fill-primary text-[8px] font-medium">
+                          {isEn ? 'Q2 Detail Trap' : '懂原理·踩细节坑'}
+                        </text>
+                        <text x={198} y={26} className="fill-sem-ok text-[8px] font-medium">
+                          {isEn ? 'Q3 Mastered' : '真正吃透'}
+                        </text>
+                        <text x={40} y={178} className="fill-sem-core text-[8px] font-medium">
+                          {isEn ? 'Q4 Concept Gap' : '底层概念断层'}
+                        </text>
+                        <text x={176} y={178} className="fill-sem-warn text-[8px] font-medium">
+                          {isEn ? 'Q1 Can Recognize Only' : '看得懂·写不出'}
+                        </text>
+
+                        {/* Axis labels */}
+                        <text x={139} y={208} textAnchor="middle" className="fill-muted-foreground text-[9px]">
+                          {isEn ? 'Objective Score (%) →' : '选择题得分率 (%) →'}
+                        </text>
+                        <text
+                          x={11}
+                          y={99}
+                          textAnchor="middle"
+                          transform="rotate(-90 11 99)"
+                          className="fill-muted-foreground text-[9px]"
+                        >
+                          {isEn ? 'Subjective (%) →' : '大题得分率 (%) →'}
+                        </text>
+
+                        {filteredObjSubPoints.map((pt) => {
+                          const cx = 34 + (Math.max(0, Math.min(100, pt.objPct)) / 100) * 210;
+                          const cy = 184 - (Math.max(0, Math.min(100, pt.subPct)) / 100) * 170;
+                          const colorClass =
+                            pt.quadrant === 'q1_recognition_illusion'
+                              ? 'fill-sem-warn stroke-sem-warn'
+                              : pt.quadrant === 'q2_detail_trap'
+                                ? 'fill-primary stroke-primary'
+                                : pt.quadrant === 'q3_true_mastery'
+                                  ? 'fill-sem-ok stroke-sem-ok'
+                                  : pt.quadrant === 'q4_concept_gap'
+                                    ? 'fill-sem-core stroke-sem-core'
+                                    : 'fill-slate-400 stroke-slate-500';
+                          return (
+                            <g
+                              key={pt.conceptId}
+                              onClick={() => openConceptDrawer(pt.conceptId)}
+                              className="cursor-pointer"
+                            >
+                              <title>
+                                {`${isEn ? pt.titleEn : pt.titleZh}: ${isEn ? 'Obj' : '选择'} ${pt.objPct}% (${pt.objCount}) vs ${isEn ? 'Sub' : '大题'} ${pt.subPct}% (${pt.subCount})${pt.lowSample ? (isEn ? ' [Low sample]' : ' [低样本]') : ''}`}
+                              </title>
+                              <circle
+                                cx={cx}
+                                cy={cy}
+                                r={pt.lowSample ? 4.5 : 6}
+                                className={colorClass}
+                                fillOpacity={pt.lowSample ? 0.35 : 0.85}
+                                strokeWidth={1.5}
+                              />
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+
+                    {/* Concept Diagnostic List */}
+                    <div className="lg:col-span-7 space-y-2 max-h-[260px] overflow-y-auto sk-scroll-pane pr-1">
+                      {filteredObjSubPoints.map((pt) => {
+                        const qMeta = OBJ_SUB_QUADRANT_META[pt.quadrant];
+                        const badgeVariant =
+                          pt.quadrant === 'q3_true_mastery'
+                            ? 'ok'
+                            : pt.quadrant === 'q1_recognition_illusion'
+                              ? 'warn'
+                              : pt.quadrant === 'q4_concept_gap'
+                                ? 'core'
+                                : pt.quadrant === 'q2_detail_trap'
+                                  ? 'primary'
+                                  : 'neutral';
+                        return (
+                          <button
+                            key={pt.conceptId}
+                            type="button"
+                            data-testid={`obj-sub-row-${pt.conceptId}`}
+                            onClick={() => openConceptDrawer(pt.conceptId)}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/35 px-3 py-2 text-left text-xs hover:border-primary/45 hover:bg-surface-subtle/70 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium text-foreground truncate">
+                                  {isEn ? pt.titleEn : pt.titleZh}
+                                </span>
+                                <Badge variant={badgeVariant} className="text-[10px]">
+                                  {isEn ? qMeta.labelEn : qMeta.labelZh}
+                                </Badge>
+                                {pt.q1Subtype && (
+                                  <span className="rounded border border-sem-warn/40 bg-sem-warn-soft/35 px-1.5 py-0.25 text-[10px] text-sem-warn">
+                                    {isEn
+                                      ? Q1_SUBTYPE_META[pt.q1Subtype].labelEn
+                                      : Q1_SUBTYPE_META[pt.q1Subtype].labelZh}
+                                  </span>
+                                )}
+                                {pt.lowSample && (
+                                  <span className="rounded border border-border bg-surface px-1.5 py-0.25 text-[10px] text-muted-foreground">
+                                    {isEn ? 'Low sample (n=1)' : '低样本 (n=1)'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="shrink-0 font-mono text-[11px] tabular-nums text-right">
+                              <span className="text-foreground">
+                                {isEn ? 'Obj' : '选'} {pt.objPct}%
+                              </span>
+                              <span className="mx-1 text-muted-foreground">vs</span>
+                              <span
+                                className={cn(
+                                  'font-semibold',
+                                  pt.subPct >= 75
+                                    ? 'text-sem-ok'
+                                    : pt.subPct <= 55
+                                      ? 'text-sem-core'
+                                      : 'text-sem-warn',
+                                )}
+                              >
+                                {isEn ? 'Sub' : '大'} {pt.subPct}%
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {filteredObjSubPoints.length === 0 && (
+                        <p className="py-6 text-center text-xs text-muted-foreground">
+                          {isEn ? 'No concepts in this quadrant.' : '该象限下暂无知识点。'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  </section>
+                </div>
+              )}
+
+              {/* Error Recovery & Late-Stage Stamina Anchor (D5 + D3 grouped under single focus target) */}
+              {(crossDimInsights.d5Stamina.shouldWarn || crossDimInsights.d3Transitions.length > 0) && (
+                <div
+                  data-analytics-anchor="transitions-stamina"
+                  className={cn(
+                    'scroll-mt-24 space-y-4 rounded-xl transition-shadow duration-300',
+                    highlightedAnchor === 'transitions-stamina' && FOCUS_HIGHLIGHT_CLASS,
+                  )}
+                >
+                  {/* D5 Cross-Exam Late-Stage Stamina Warning (reuses endCollapseDetected on full non-custom exams) */}
+                  {crossDimInsights.d5Stamina.shouldWarn && (
+                    <div
+                      data-testid="analytics-d5-stamina-banner"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-core/35 bg-sem-core-soft/25 px-4 py-3 text-xs"
+                    >
+                      <div className="flex items-center gap-2 text-sem-core font-medium">
+                        <TrendingDown className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                        <span>
+                          {isEn
+                            ? `Late-exam stamina drop detected in ${crossDimInsights.d5Stamina.collapseCount} of ${crossDimInsights.d5Stamina.qualifyingExamCount} full exams (${crossDimInsights.d5Stamina.collapsedTitles.join(', ')}). Pace your first half to protect final-third accuracy.`
+                            : `后半段掉速提醒：近 ${crossDimInsights.d5Stamina.qualifyingExamCount} 场完整测验中有 ${crossDimInsights.d5Stamina.collapseCount} 场出现后半段正确率骤降（${crossDimInsights.d5Stamina.collapsedTitles.join('、')}），建议考场前半段控制节奏、预留复查时间。`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* D3 Longitudinal Error Conversion Ledger (Conquered / Relapsed / Persistent) */}
+                  {crossDimInsights.d3Transitions.length > 0 && (
+                    <section
+                      data-testid="analytics-d3-transitions"
+                      className="rounded-xl border border-border bg-surface p-5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-sm font-semibold text-foreground">
+                            {isEn
+                              ? 'Error Conversion Across Exams'
+                              : '错题攻克转化（已攻克 / 又回潮 / 持续卡壳）'}
+                          </h2>
+                          <p className="text-xs text-muted-foreground">
+                            {isEn
+                              ? 'Tracks concepts tested ≥ 2 times with a prior miss (< 75%), using 75% as the mastery bar.'
+                              : '追踪在 ≥ 2 场测验中曾失分（< 75%）的知识点最新表现（达标线 ≥ 75%）。'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {crossDimInsights.d3Transitions.slice(0, 12).map((tr) => (
+                          <button
+                            key={tr.conceptId}
+                            type="button"
+                            onClick={() => openConceptDrawer(tr.conceptId)}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors cursor-pointer',
+                              tr.state === 'conquered'
+                                ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-sem-ok hover:bg-sem-ok-soft/60'
+                                : tr.state === 'relapsed'
+                                  ? 'border-sem-warn/45 bg-sem-warn-soft/45 text-sem-warn hover:bg-sem-warn-soft/75'
+                                  : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core hover:bg-sem-core-soft/60',
+                            )}
+                          >
+                            <span className="font-semibold">
+                              {tr.state === 'conquered'
+                                ? isEn
+                                  ? 'Conquered'
+                                  : '已攻克'
+                                : tr.state === 'relapsed'
+                                  ? isEn
+                                    ? 'Relapsed'
+                                    : '又回潮'
+                                  : isEn
+                                    ? 'Persistent'
+                                    : '持续卡壳'}
+                            </span>
+                            <span className="text-foreground font-medium">
+                              {isEn ? tr.titleEn : tr.titleZh}
+                            </span>
+                            <span className="font-mono text-[10.5px] opacity-80">
+                              {tr.firstMissedPct}% → {tr.latestPct}%
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1511,13 +2171,119 @@ export function AnalyticsDashboard() {
       {/* TAB 3: Course-Wide Weak Topics Ledger */}
       {activeTab === 'weak_topics' && (
         <div data-testid="analytics-weak-topics-tab" className="space-y-4">
-          <DataLedgerTable<CourseWeakTopicRow>
-            id="course-weak-topics"
+          {/* D4 Flag Audit & False Mastery Focus Anchor */}
+          {crossDimInsights.d4UnflaggedHighRiskIds.size > 0 ||
+          crossDimInsights.d4RemovableRedFlagIds.size > 0 ? (
+            <section
+              data-testid="analytics-d4-flag-audit"
+              data-analytics-anchor="blindspots-flags"
+              className={cn(
+                'scroll-mt-24 rounded-xl border border-border bg-surface p-4 space-y-2.5 text-xs transition-shadow duration-300',
+                highlightedAnchor === 'blindspots-flags' && FOCUS_HIGHLIGHT_CLASS,
+              )}
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                <Flag className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
+                <span>{isEn ? 'Smart Flag Audit' : '考前红旗巡检'}</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {Array.from(crossDimInsights.d4UnflaggedHighRiskIds)
+                  .slice(0, 5)
+                  .map((cid) => {
+                    const c = activeCourse.concepts[cid]?.concept;
+                    if (!c) return null;
+                    return (
+                      <div
+                        key={`unflagged-${cid}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sem-core/35 bg-sem-core-soft/25 px-2.5 py-1"
+                      >
+                        <AlertTriangle className="h-3 w-3 text-sem-core" strokeWidth={1.75} />
+                        <span className="text-sem-core font-medium">
+                          {isEn ? 'Unflagged Risk:' : '漏标高危考点：'}
+                        </span>
+                        <span className="text-foreground">
+                          {isEn ? c.titleEn : c.titleZh}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void setConceptFlag(cid, 'red');
+                            showToast(isEn ? 'Added red flag' : '已补标红旗');
+                          }}
+                          className="ml-1 rounded border border-sem-core/40 bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-sem-core hover:bg-sem-core-soft cursor-pointer"
+                        >
+                          {isEn ? '+ Red Flag' : '一键补红旗'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                {Array.from(crossDimInsights.d4RemovableRedFlagIds)
+                  .slice(0, 5)
+                  .map((cid) => {
+                    const c = activeCourse.concepts[cid]?.concept;
+                    if (!c) return null;
+                    return (
+                      <div
+                        key={`removable-${cid}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sem-ok/40 bg-sem-ok-soft/25 px-2.5 py-1"
+                      >
+                        <Check className="h-3 w-3 text-sem-ok" strokeWidth={1.75} />
+                        <span className="text-sem-ok font-medium">
+                          {isEn ? 'Ready to Clear Red Flag:' : '已掌握可撤红旗：'}
+                        </span>
+                        <span className="text-foreground">
+                          {isEn ? c.titleEn : c.titleZh}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void setConceptFlag(cid, null);
+                            showToast(isEn ? 'Cleared red flag' : '已撤除红旗减负');
+                          }}
+                          className="ml-1 rounded border border-sem-ok/40 bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-sem-ok hover:bg-sem-ok-soft cursor-pointer"
+                        >
+                          {isEn ? 'Clear Flag' : '一键撤红旗'}
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            </section>
+          ) : crossDimInsights.d1TransferGapIds.size > 0 ||
+            crossDimInsights.d2FluencyIllusionIds.size > 0 ? (
+            <section
+              data-testid="analytics-blindspots-summary"
+              data-analytics-anchor="blindspots-flags"
+              className={cn(
+                'scroll-mt-24 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-warn/40 bg-sem-warn-soft/25 px-4 py-3 text-xs transition-shadow duration-300',
+                highlightedAnchor === 'blindspots-flags' && FOCUS_HIGHLIGHT_CLASS,
+              )}
+            >
+              <div className="flex items-center gap-2 text-foreground">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                <span>
+                  {isEn
+                    ? `Detected ${crossDimInsights.d1TransferGapIds.size + crossDimInsights.d2FluencyIllusionIds.size} false-fluency alert(s) below — drill variations or let AI quiz you backwards.`
+                    : `下方共识别出 ${crossDimInsights.d1TransferGapIds.size + crossDimInsights.d2FluencyIllusionIds.size} 个「背熟或问过 AI 仍失分」盲区，建议重点刷变式题或点击「让 AI 反向考考我」。`}
+                </span>
+              </div>
+            </section>
+          ) : null}
+
+          <div
+            data-analytics-anchor="priority-board"
+            className={cn(
+              'scroll-mt-24 rounded-xl transition-shadow duration-300',
+              highlightedAnchor === 'priority-board' && FOCUS_HIGHLIGHT_CLASS,
+            )}
+          >
+            <DataLedgerTable<CourseWeakTopicRow>
+              id="course-weak-topics"
             title={isEn ? 'Course-Wide Weak Topics Ledger' : '全课薄弱知识点总表'}
             subtitle={
               isEn
-                ? 'Combines exam performance, note self-ratings, flashcard lapses, and prerequisite impact across the entire course.'
-                : '综合全课程历次考分、笔记自评、闪卡遗忘与上游依赖权重排序，一目了然定位最该补强的知识点。'
+                ? 'Ranked by Best-Value Exam Priority (real historical exam weight × score gap × downstream impact), highlighting transfer & fluency illusions.'
+                : '默认按「考前最划算复习顺序」（历卷真实考频权重 × 失分缺口 × 下游带动系数）排序，直接点亮「背熟了但换问法会错」「听懂了独立做还错」等高价值提醒。'
             }
             rows={filteredWeakTopics}
             getRowId={(r) => r.conceptId}
@@ -1525,14 +2291,16 @@ export function AnalyticsDashboard() {
             defaultSort={{ columnId: 'priority', dir: 'desc' }}
             defaultPageSize={10}
             searchPredicate={(r, q) =>
-              `${r.titleZh} ${r.titleEn} ${r.moduleLabel} ${r.conceptId}`.toLowerCase().includes(q)
+              fuzzyMatchesText(q, `${r.titleZh} ${r.titleEn} ${r.moduleLabel} ${r.conceptId}`)
             }
             leftControls={
               <div className="inline-flex flex-wrap rounded-md border border-border bg-surface p-0.5 text-[11px]">
                 {(
                   [
                     ['all', isEn ? 'All' : '全部'],
-                    ['priority', isEn ? 'High Priority' : '优先补强'],
+                    ['priority', isEn ? 'High Priority' : '考前最划算'],
+                    ['illusion', isEn ? 'False Fluency' : '背熟/问过仍错'],
+                    ['flag_audit', isEn ? 'Flag Audit' : '标旗巡检'],
                     ['exam_missed', isEn ? 'Exam Missed' : '考过失分'],
                     ['high_lapse', isEn ? 'Card Lapses' : '有闪卡遗忘'],
                   ] as const
@@ -1578,7 +2346,8 @@ export function AnalyticsDashboard() {
               ) : null
             }
             onRowClick={(r) => openConceptDrawer(r.conceptId)}
-          />
+            />
+          </div>
         </div>
       )}
 

@@ -38,6 +38,157 @@ export interface RuntimeCapabilityProfile {
   modelCaps: ModelCapabilityMatrix;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// v4.7 Runtime Capability Overrides & OpenAI Tool / OpenRouter Claude Guards
+// ─────────────────────────────────────────────────────────────────────────────
+
+const RUNTIME_CAPS_STORAGE_KEY = 'scholarkit:ai-runtime-caps:v1';
+
+interface PersistedRuntimeCapabilities {
+  unsupportedTools: string[];
+  unsupportedPromptCacheKeyEndpoints: string[];
+}
+
+const KNOWN_NON_TOOL_REASONING_MODEL_RE =
+  /(?:^|[/:-])(?:deepseek-r1(?:-distill[^/]*)?|qwq-32b-preview)(?:$|[-._:])/i;
+
+const OPENROUTER_CLAUDE_MODEL_RE = /^(?:anthropic\/)?claude-/i;
+
+const runtimeUnsupportedToolsSet = new Set<string>();
+const runtimeUnsupportedPromptCacheKeySet = new Set<string>();
+let runtimeCapsHydrated = false;
+
+function hydrateRuntimeCapsIfNeeded(): void {
+  if (runtimeCapsHydrated) return;
+  runtimeCapsHydrated = true;
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(RUNTIME_CAPS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<PersistedRuntimeCapabilities> | null;
+    if (!parsed || typeof parsed !== 'object') return;
+    if (Array.isArray(parsed.unsupportedTools)) {
+      for (const k of parsed.unsupportedTools) {
+        if (typeof k === 'string' && k.trim()) runtimeUnsupportedToolsSet.add(k.trim());
+      }
+    }
+    if (Array.isArray(parsed.unsupportedPromptCacheKeyEndpoints)) {
+      for (const k of parsed.unsupportedPromptCacheKeyEndpoints) {
+        if (typeof k === 'string' && k.trim()) runtimeUnsupportedPromptCacheKeySet.add(k.trim());
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function persistRuntimeCaps(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const payload: PersistedRuntimeCapabilities = {
+      unsupportedTools: Array.from(runtimeUnsupportedToolsSet).slice(-128),
+      unsupportedPromptCacheKeyEndpoints: Array.from(runtimeUnsupportedPromptCacheKeySet).slice(-64),
+    };
+    localStorage.setItem(RUNTIME_CAPS_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function isKnownNonToolReasoningModel(modelId: string): boolean {
+  const clean = (modelId ?? '').trim();
+  if (!clean) return false;
+  return KNOWN_NON_TOOL_REASONING_MODEL_RE.test(clean);
+}
+
+export function isOpenRouterClaudeProfile(
+  profile: Pick<AiProfile, 'provider' | 'baseUrl' | 'model'>,
+): boolean {
+  if (profile.provider !== 'openai-compatible') return false;
+  const base = (profile.baseUrl ?? '').trim().toLowerCase();
+  if (!base.includes('openrouter.ai')) return false;
+  return OPENROUTER_CLAUDE_MODEL_RE.test((profile.model ?? '').trim());
+}
+
+export function isProfileThinkingActive(
+  profile: Pick<AiProfile, 'model' | 'thinkingMode' | 'thinkingBudget' | 'reasoningEffort'>,
+): boolean {
+  if (profile.thinkingMode === 'enabled') return true;
+  if (profile.thinkingMode === 'disabled') return false;
+  if (typeof profile.thinkingBudget === 'number' && profile.thinkingBudget > 0) return true;
+  if (typeof profile.reasoningEffort === 'string' && profile.reasoningEffort.trim().length > 0) {
+    return true;
+  }
+  return isKnownNonToolReasoningModel(profile.model);
+}
+
+export function makeToolsCapabilityKey(
+  profileId: string,
+  model: string,
+  isThinkingActive: boolean,
+): string {
+  return `${(profileId ?? '').trim()}::${(model ?? '').trim().toLowerCase()}::thinking=${isThinkingActive ? 1 : 0}`;
+}
+
+export function isRuntimeToolsUnsupported(
+  profileId: string,
+  model: string,
+  isThinkingActive: boolean,
+): boolean {
+  hydrateRuntimeCapsIfNeeded();
+  return runtimeUnsupportedToolsSet.has(makeToolsCapabilityKey(profileId, model, isThinkingActive));
+}
+
+export function markRuntimeToolsUnsupported(
+  profileId: string,
+  model: string,
+  isThinkingActive: boolean,
+): void {
+  hydrateRuntimeCapsIfNeeded();
+  runtimeUnsupportedToolsSet.add(makeToolsCapabilityKey(profileId, model, isThinkingActive));
+  persistRuntimeCaps();
+}
+
+export function isRuntimePromptCacheKeyUnsupported(endpointKey: string): boolean {
+  hydrateRuntimeCapsIfNeeded();
+  const clean = (endpointKey ?? '').trim().toLowerCase();
+  return clean !== '' && runtimeUnsupportedPromptCacheKeySet.has(clean);
+}
+
+export function markRuntimePromptCacheKeyUnsupported(endpointKey: string): void {
+  hydrateRuntimeCapsIfNeeded();
+  const clean = (endpointKey ?? '').trim().toLowerCase();
+  if (!clean) return;
+  runtimeUnsupportedPromptCacheKeySet.add(clean);
+  persistRuntimeCaps();
+}
+
+export function resetRuntimeCapabilityOverrides(): void {
+  runtimeUnsupportedToolsSet.clear();
+  runtimeUnsupportedPromptCacheKeySet.clear();
+  runtimeCapsHydrated = true;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(RUNTIME_CAPS_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function supportsOpenAiFunctionTools(
+  profile: Pick<
+    AiProfile,
+    'id' | 'provider' | 'model' | 'thinkingMode' | 'thinkingBudget' | 'reasoningEffort'
+  >,
+): boolean {
+  if (profile.provider !== 'openai-compatible') return false;
+  if (isKnownNonToolReasoningModel(profile.model)) return false;
+  const thinkingActive = isProfileThinkingActive(profile);
+  if (isRuntimeToolsUnsupported(profile.id, profile.model, thinkingActive)) return false;
+  return true;
+}
+
 const KNOWN_TEXT_ONLY_MODEL_RE =
   /^(?:.*\/)?(?:deepseek-(?:chat|reasoner|r1|v2|v3)|qwen(?:2(?:\.5)?|3)?-(?:turbo|plus|max|coder|qwq|\d+b-instruct)|qwq|o1-mini|gpt-3\.5|text-embedding|bge-|mistral-(?:small|medium|large)|codestral|llama-3(?:\.1)?-\d+b|gemma-2|phi-3)(?:[-._:]|$)/i;
 

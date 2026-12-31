@@ -1,10 +1,11 @@
 import { createPortal } from 'react-dom';
 import {
   Flame,
+  RefreshCw,
   X,
   Zap,
 } from 'lucide-react';
-import { HISTORY_CHAR_BUDGETS } from '@/engine/ai-store';
+import { RAG_DEPTH_BUDGETS } from '@/engine/ai-rag';
 import {
   formatCompactTokens,
   formatContextUsedPercent,
@@ -12,6 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 import {
   CONTEXT_BUCKET_TONE_CLASS,
+  formatPlainLanguageCacheStatus,
   formatSec,
   formatWarmthCountdown,
 } from './helpers';
@@ -29,8 +31,10 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
     contextMonitorMetrics,
     dualCacheMetrics,
     latestAssistantTelemetry,
+    persistedThreadMessages,
     activeHistoryWindow,
     activeCompactionAnchorMsg,
+    workspace,
     isStreaming,
     isCompacting,
     profileReady,
@@ -38,7 +42,25 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
     canInsertDivider,
     handleRunCompaction,
     handleInsertContextDivider,
+    handleRefreshSystemPrompt,
   } = ctrl;
+
+  const latestAssistantMsg = (() => {
+    for (let i = persistedThreadMessages.length - 1; i >= 0; i--) {
+      const m = persistedThreadMessages[i];
+      if (m.role === 'assistant') return m;
+    }
+    return undefined;
+  })();
+  const latestAssistantDiagnosis = latestAssistantMsg?.cacheDiagnosis;
+  const latestRetrievalMeta =
+    latestAssistantMsg?.retrievalTelemetry ?? latestAssistantMsg?.retrievalMeta;
+  const latestKbToolCount = latestAssistantMsg?.kbToolTrace?.length ?? 0;
+  const plainCacheStatus = formatPlainLanguageCacheStatus(
+    latestAssistantDiagnosis,
+    latestAssistantTelemetry ?? undefined,
+    t,
+  );
 
   return (
     <>
@@ -111,7 +133,7 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
               <div className="grid grid-cols-2 gap-1.5 text-[10.5px] tabular-nums">
                 <div className="rounded-md border border-border bg-surface-subtle/45 px-2 py-1">
                   <div className="text-muted-foreground">
-                    {isEn ? 'To 75% compact line' : '距 75% 压缩线'}
+                    {isEn ? 'To 72% compact line' : '距 72% 压缩建议线'}
                   </div>
                   <div className="font-mono font-semibold text-foreground">
                     {contextMonitorMetrics.hasActiveContextData
@@ -159,8 +181,8 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
                 </div>
                 <span
                   aria-hidden="true"
-                  title={isEn ? '75% compaction threshold' : '75% 压缩建议线'}
-                  style={{ left: '75%' }}
+                  title={isEn ? '72% compaction threshold' : '72% 压缩建议线'}
+                  style={{ left: '72%' }}
                   className="pointer-events-none absolute inset-y-0 w-px bg-foreground/60"
                 />
               </div>
@@ -252,6 +274,34 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
                     : '—'}
                 </span>
               </div>
+              {plainCacheStatus && (
+                <div
+                  data-testid="ai-popover-cache-diagnosis"
+                  title={t('ai.cache.tooltipProviderNote')}
+                  className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/50 pt-1 text-[10px]"
+                >
+                  <span
+                    className={cn(
+                      'font-medium',
+                      plainCacheStatus.tone === 'ok'
+                        ? 'text-sem-ok'
+                        : plainCacheStatus.tone === 'warn'
+                          ? 'text-sem-warn'
+                          : 'text-muted-foreground',
+                    )}
+                  >
+                    {plainCacheStatus.label}
+                  </span>
+                  {latestAssistantDiagnosis?.prefixHash && (
+                    <span className="font-mono text-muted-foreground">
+                      #{latestAssistantDiagnosis.prefixHash}
+                    </span>
+                  )}
+                </div>
+              )}
+              <p className="text-[9.5px] leading-snug text-muted-foreground">
+                {t('ai.cache.tooltipProviderNote')}
+              </p>
             </div>
 
             {/* 4. Collapsible Audit Details */}
@@ -276,7 +326,7 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
                 <div className="border-t border-border/60 pt-1.5 space-y-0.5 text-muted-foreground">
                   <div className="flex items-center justify-between">
                     <span>
-                      {isEn ? 'Kept turns / turns since boundary' : '窗口保留轮次 / 边界后总轮次'}
+                      {isEn ? 'Append-only kept turns' : 'Append-Only 保留活跃轮次'}
                     </span>
                     <span className="font-mono text-foreground">
                       {activeHistoryWindow.historyTurnsKept} /{' '}
@@ -284,20 +334,44 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>{isEn ? 'Earlier turns slid out' : '已滑出窗口早期轮次'}</span>
+                    <span>{isEn ? 'Per-turn RAG injection cap' : '单轮新增 RAG 注入上限'}</span>
                     <span className="font-mono text-foreground">
-                      {isEn
-                        ? `${activeHistoryWindow.droppedTurnCount} turns`
-                        : `${activeHistoryWindow.droppedTurnCount} 轮`}
+                      {RAG_DEPTH_BUDGETS[config.contextDepth]}
+                      {isEn ? ' chars' : ' 字'} ({config.contextDepth})
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>{isEn ? 'History char budget' : '当前深度历史字符预算'}</span>
+                    <span>{isEn ? 'Frozen prefix replay chars' : '冻结历史回放字符数'}</span>
                     <span className="font-mono text-foreground">
-                      {activeHistoryWindow.usedChars} / {HISTORY_CHAR_BUDGETS[config.contextDepth]}
+                      {activeHistoryWindow.usedChars}
                       {isEn ? ' chars' : ' 字'}
                     </span>
                   </div>
+                  {latestRetrievalMeta && (
+                    <div className="flex items-center justify-between">
+                      <span>{isEn ? 'Latest note filtering' : '最近一轮笔记筛选'}</span>
+                      <span className="font-mono text-foreground">
+                        {isEn
+                          ? `${latestRetrievalMeta.keptCount} kept / ${latestRetrievalMeta.filteredCount} ignored`
+                          : `参考 ${latestRetrievalMeta.keptCount} 段 / 忽略 ${latestRetrievalMeta.filteredCount} 段`}
+                      </span>
+                    </div>
+                  )}
+                  {latestKbToolCount > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span>{isEn ? 'Local note lookups' : 'AI 自主翻查笔记'}</span>
+                      <span className="font-mono text-foreground">
+                        {isEn ? `${latestKbToolCount}x` : `${latestKbToolCount} 次`}
+                      </span>
+                    </div>
+                  )}
+                  {latestRetrievalMeta?.rerank?.persistentError && (
+                    <div className="rounded border border-sem-danger/30 bg-sem-danger-soft/40 px-2 py-1 text-[10px] text-sem-danger">
+                      {t('ai.rag.rerankConfigAlert', {
+                        status: latestRetrievalMeta.rerank.httpStatus ?? 404,
+                      })}
+                    </div>
+                  )}
                   {activeCompactionAnchorMsg?.compaction && (
                     <div className="flex items-center justify-between">
                       <span>{isEn ? 'Active compaction anchor' : '活跃压缩锚点'}</span>
@@ -367,17 +441,33 @@ export function AiContextMonitorPopover({ ctrl }: { ctrl: AiTutorController }) {
                       : '本地极速压缩 (0 Token)'}
                 </Button>
               </div>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                data-testid="ai-popover-clear-context-btn"
-                disabled={!canInsertDivider}
-                onClick={() => void handleInsertContextDivider()}
-                className="h-7 px-2 text-[11px] text-muted-foreground"
-              >
-                {t('ai.clearContext')}
-              </Button>
+              <div className="flex items-center gap-1">
+                {workspace.activeThread?.frozenSystemPrompt && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    data-testid="ai-popover-refresh-sysprompt-btn"
+                    disabled={isStreaming}
+                    onClick={() => void handleRefreshSystemPrompt()}
+                    className="h-7 px-2 text-[11px] text-muted-foreground"
+                  >
+                    <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                    {t('ai.cache.refreshSystemPrompt')}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="ai-popover-clear-context-btn"
+                  disabled={!canInsertDivider}
+                  onClick={() => void handleInsertContextDivider()}
+                  className="h-7 px-2 text-[11px] text-muted-foreground"
+                >
+                  {t('ai.clearContext')}
+                </Button>
+              </div>
             </div>
           </div>,
           document.body,

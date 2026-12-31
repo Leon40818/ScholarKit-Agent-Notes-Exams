@@ -1083,10 +1083,30 @@ test('4. fine-grained filter export: Red Flag + Mastery=3 in loadAllProgress, sy
 // ─────────────────────────────────────────────────────────────────────────────
 
 test('5. shortcuts & responsive drawer layout math: strict guard + Tablet 1024px leaves >= 520px reading area', () => {
-  // Verify canonical shortcut groups
+  // Verify single-source derived v2 shortcut groups (1–5 mastery, 6–0 flags, S star bookmark)
   assert.equal(SHORTCUT_GROUPS.length, 3);
   const allKeys = SHORTCUT_GROUPS.flatMap((g) => g.items.flatMap((item) => item.keys));
-  for (const requiredKey of ['[', ']', '\\', '/', 'j', 'k', 'f', 'b', 'n', 'a', 'Alt+A', 'Alt+C', 'Esc', '?']) {
+  for (const requiredKey of [
+    '[',
+    ']',
+    '\\',
+    '/',
+    'J',
+    'K',
+    'F',
+    'Shift+F',
+    'S',
+    'N',
+    'A',
+    '1',
+    '5',
+    '6',
+    '0',
+    'Alt+A',
+    'Alt+C',
+    'Esc',
+    '?',
+  ]) {
     assert.ok(allKeys.includes(requiredKey), `Missing shortcut key: ${requiredKey}`);
   }
 

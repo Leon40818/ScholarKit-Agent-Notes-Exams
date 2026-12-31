@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Brain,
   Check,
@@ -16,6 +17,7 @@ import {
   type ThinkingDialLevel,
 } from '@/engine/ai-thinking';
 import { DIAL_LEVELS, EffortVisualSlider } from '@/components/ui/effort-visual-slider';
+import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { renderCapabilityIcon } from './helpers';
 import type { AiTutorController } from './useAiTutorController';
 import { cn } from '@/lib/utils';
@@ -43,7 +45,17 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
     setSettingsOpen,
   } = ctrl;
 
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { anchorRef, popoverRef, popoverProps } = useAnchoredPopover({
+    open: modelSwitcherOpen,
+    onOpenChange: setModelSwitcherOpen,
+    preferredWidth: 360,
+    minWidth: 260,
+    estimatedHeight: 420,
+    listChromeHeight: 210,
+    align: 'start',
+    offset: 8,
+    margin: 10,
+  });
 
   const activeModelEntry = useMemo(
     () =>
@@ -68,26 +80,6 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
     [activeProfile, thinkingCap, isEn],
   );
 
-  useEffect(() => {
-    if (!modelSwitcherOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current?.contains(e.target as Node)) return;
-      setModelSwitcherOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setModelSwitcherOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [modelSwitcherOpen, setModelSwitcherOpen]);
-
   const effortBadgeLabel = useMemo(() => {
     if (thinkingCap.tier === 'always_on_fixed') {
       return isEn ? 'Deep' : '固定推理';
@@ -99,7 +91,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
   }, [thinkingCap, currentDialLevel, isEn]);
 
   return (
-    <div ref={containerRef} className="inline-flex min-w-0 items-center">
+    <div ref={anchorRef} className="inline-flex min-w-0 items-center">
       <button
         type="button"
         data-testid="ai-quick-model-switcher"
@@ -138,14 +130,18 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
         <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
       </button>
 
-      {modelSwitcherOpen && (
-        <div
-          data-testid="ai-quick-model-popover"
-          data-sk-popover="true"
-          className="absolute bottom-full left-0 z-40 mb-2 w-[min(360px,100%)] rounded-xl border border-border-strong bg-surface p-2.5 shadow-2xl space-y-2.5"
-        >
+      {modelSwitcherOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-testid="ai-quick-model-popover"
+            data-sk-popover={popoverProps['data-sk-popover']}
+            style={popoverProps.style}
+            className="fixed z-[var(--z-filter-popover)] flex max-h-[min(75dvh,480px)] flex-col rounded-xl border border-border-strong bg-surface p-2.5 shadow-2xl space-y-2.5"
+          >
           {/* Search Bar */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <Search
               className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
               strokeWidth={1.75}
@@ -166,7 +162,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
           </div>
 
           {/* Provider-Grouped Model List */}
-          <div className="max-h-52 overflow-y-auto sk-scroll-pane space-y-2 pr-0.5">
+          <div className="min-h-0 flex-1 overflow-y-auto sk-scroll-pane space-y-2 pr-0.5">
             {quickModelGroups.length === 0 ? (
               <div className="py-5 text-center text-[11px] text-muted-foreground">
                 {isEn ? 'No matching models found' : '未找到匹配的模型'}
@@ -244,7 +240,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
             data-testid="ai-thinking-effort-panel"
             data-thinking-tier={thinkingCap.tier}
             data-thinking-disabled={thinkingCap.disabled ? 'true' : 'false'}
-            className="rounded-lg border border-border bg-surface-subtle/50 p-2 space-y-1.5"
+            className="shrink-0 rounded-lg border border-border bg-surface-subtle/50 p-2 space-y-1.5"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-foreground">
@@ -269,6 +265,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
               stops={DIAL_LEVELS}
               allowedValues={thinkingCap.disabled ? [] : thinkingCap.allowedLevels}
               disabled={thinkingCap.disabled}
+              modelLabel={compactModelDisplayName(activeProfile.model)}
               hideHeader
               compact
               stopTestIdPrefix="ai-thinking-dial"
@@ -286,7 +283,7 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
           </div>
 
           {/* Footer Link */}
-          <div className="flex items-center justify-between border-t border-border/75 pt-1.5">
+          <div className="flex shrink-0 items-center justify-between border-t border-border/75 pt-1.5">
             <span className="text-[10.5px] text-muted-foreground">
               {isEn ? 'Keys stay in browser storage only' : '密钥仅存于浏览器本地'}
             </span>
@@ -303,8 +300,9 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
               <span>{isEn ? 'Manage APIs ->' : '管理 API 与拉取模型 →'}</span>
             </button>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   );
 }

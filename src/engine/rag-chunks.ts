@@ -374,6 +374,7 @@ export function buildUserNotePassageChunks(
       {
         conceptId: string;
         userNote?: string;
+        note?: string;
         annotations?: ReadonlyArray<{
           id: string;
           quote?: string;
@@ -393,7 +394,7 @@ export function buildUserNotePassageChunks(
     const titleZh = conceptRec.concept.titleZh || conceptRec.concept.titleEn;
     const titleEn = conceptRec.concept.titleEn;
 
-    const noteText = (rec.userNote ?? '').trim();
+    const noteText = (rec.userNote ?? rec.note ?? '').trim();
     if (noteText.length >= 6) {
       const combined = `${titleZh} ${titleEn} 个人笔记\n${noteText}`;
       out.push({
@@ -448,6 +449,70 @@ interface IndexedChunkDoc {
   length: number;
 }
 
+function indexSinglePassageChunk(chunk: PassageChunk): IndexedChunkDoc {
+  const titleTokens = tokenizeHybridText(`${chunk.title} ${chunk.titleEn ?? ''}`);
+  const bodyTokens = tokenizeHybridText(`${chunk.textZh} ${chunk.textEn}`);
+  const tf = new Map<string, number>();
+  // Give title tokens 2.2x weight in BM25+ term frequency
+  for (const t of titleTokens) {
+    tf.set(t, (tf.get(t) ?? 0) + 2.2);
+  }
+  for (const t of bodyTokens) {
+    tf.set(t, (tf.get(t) ?? 0) + 1);
+  }
+  const tokenSet = new Set(tf.keys());
+  const length = titleTokens.length + bodyTokens.length;
+  return { chunk, tf, tokenSet, length };
+}
+
+export interface UserNoteMiniIndex {
+  signature: string;
+  docs: IndexedChunkDoc[];
+  df: Map<string, number>;
+  chunkById: Map<string, PassageChunk>;
+}
+
+const userNoteMiniIndexCache = new Map<string, UserNoteMiniIndex>();
+const MAX_NOTE_MINI_INDEX_CACHE = 12;
+
+/**
+ * Lightweight memoized mini-index for `user_note` extraChunks keyed by `(courseId, contentHashes)`
+ * so repeated queries / tool calls never re-tokenize unchanged personal notes.
+ */
+export function getMemoizedUserNoteMiniIndex(
+  courseId: string,
+  extraChunks: readonly PassageChunk[],
+): UserNoteMiniIndex {
+  const signature = extraChunks.map((c) => `${c.chunkId}:${c.contentHash}`).join('|');
+  const cacheKey = `${courseId}::${signature}`;
+  const hit = userNoteMiniIndexCache.get(cacheKey);
+  if (hit) {
+    userNoteMiniIndexCache.delete(cacheKey);
+    userNoteMiniIndexCache.set(cacheKey, hit);
+    return hit;
+  }
+
+  const docs: IndexedChunkDoc[] = [];
+  const df = new Map<string, number>();
+  const chunkById = new Map<string, PassageChunk>();
+  for (const chunk of extraChunks) {
+    const doc = indexSinglePassageChunk(chunk);
+    docs.push(doc);
+    chunkById.set(chunk.chunkId, chunk);
+    for (const term of doc.tokenSet) {
+      df.set(term, (df.get(term) ?? 0) + 1);
+    }
+  }
+
+  const built: UserNoteMiniIndex = { signature, docs, df, chunkById };
+  if (userNoteMiniIndexCache.size >= MAX_NOTE_MINI_INDEX_CACHE) {
+    const oldest = userNoteMiniIndexCache.keys().next().value;
+    if (oldest !== undefined) userNoteMiniIndexCache.delete(oldest);
+  }
+  userNoteMiniIndexCache.set(cacheKey, built);
+  return built;
+}
+
 /**
  * Pure offline BM25+ inverted index with multi-hop graph diffusion & MMR diversity selection.
  */
@@ -468,30 +533,21 @@ export class CoursePassageIndex {
 
     let totalLen = 0;
     for (const chunk of this.chunks) {
-      const titleTokens = tokenizeHybridText(`${chunk.title} ${chunk.titleEn ?? ''}`);
-      const bodyTokens = tokenizeHybridText(`${chunk.textZh} ${chunk.textEn}`);
-      const tf = new Map<string, number>();
-      // Give title tokens 2.2x weight in BM25+ term frequency
-      for (const t of titleTokens) {
-        tf.set(t, (tf.get(t) ?? 0) + 2.2);
-      }
-      for (const t of bodyTokens) {
-        tf.set(t, (tf.get(t) ?? 0) + 1);
-      }
-      const tokenSet = new Set(tf.keys());
-      for (const term of tokenSet) {
+      const doc = indexSinglePassageChunk(chunk);
+      for (const term of doc.tokenSet) {
         this.df.set(term, (this.df.get(term) ?? 0) + 1);
       }
-      const length = titleTokens.length + bodyTokens.length;
-      totalLen += length;
-      this.docs.push({ chunk, tf, tokenSet, length });
+      totalLen += doc.length;
+      this.docs.push(doc);
     }
     this.avgLen = this.docs.length > 0 ? totalLen / this.docs.length : 1;
   }
 
   /**
-   * Executes BM25+ lexical scoring + Top-3 multi-hop graph diffusion + optional
+   * Executes BM25+ lexical scoring + optional multi-hop graph diffusion + optional
    * Tier 1/2 semantic vector RRF fusion + MMR deduplication + low-confidence guard.
+   * Supports `extraChunks` (`user_note` chunks) via memoized `UserNoteMiniIndex` so
+   * personal notes participate equally in BM25+, vector RRF, and downstream Rerank.
    */
   retrieve(
     query: string,
@@ -499,16 +555,38 @@ export class CoursePassageIndex {
       topK?: number;
       focusConceptIds?: ReadonlySet<string>;
       semanticScores?: ReadonlyMap<string, number>;
+      extraChunks?: readonly PassageChunk[];
+      allowGraphDiffusion?: boolean;
       mmrLambda?: number;
     },
   ): HybridRetrievalResult {
     const topK = options?.topK ?? 8;
     const mmrLambda = options?.mmrLambda ?? 0.72;
+    const allowGraphDiffusion = options?.allowGraphDiffusion !== false;
     const queryTokens = Array.from(new Set(tokenizeHybridText(query)));
-    const N = this.docs.length;
+
+    const uniqueExtraChunks = (options?.extraChunks ?? []).filter(
+      (ch) => !this.chunkById.has(ch.chunkId),
+    );
+    const noteMini =
+      uniqueExtraChunks.length > 0
+        ? getMemoizedUserNoteMiniIndex(this.course.meta.id, uniqueExtraChunks)
+        : null;
+    const allDocs =
+      noteMini && noteMini.docs.length > 0 ? [...this.docs, ...noteMini.docs] : this.docs;
+
+    const N = allDocs.length;
     if (N === 0) {
       return { hits: [], lowConfidence: true, topRawBm25: 0, usedVectorFusion: false };
     }
+
+    const effectiveAvgLen =
+      this.docs.length > 0
+        ? this.avgLen
+        : Math.max(
+            1,
+            allDocs.reduce((sum, d) => sum + d.length, 0) / Math.max(1, allDocs.length),
+          );
 
     const k1 = 1.5;
     const b = 0.75;
@@ -519,16 +597,17 @@ export class CoursePassageIndex {
     let bestMatchedTermCount = 0;
 
     if (queryTokens.length > 0) {
-      for (const doc of this.docs) {
+      for (const doc of allDocs) {
         let score = 0;
         let matchedTerms = 0;
         for (const qt of queryTokens) {
           const f = doc.tf.get(qt);
           if (!f) continue;
           matchedTerms++;
-          const docFreq = this.df.get(qt) ?? 1;
+          const docFreq =
+            (this.df.get(qt) ?? 0) + (noteMini ? (noteMini.df.get(qt) ?? 0) : 0) || 1;
           const idf = Math.log((N + 1) / docFreq) + 0.1;
-          const norm = 1 - b + (b * doc.length) / Math.max(1, this.avgLen);
+          const norm = 1 - b + (b * doc.length) / Math.max(1, effectiveAvgLen);
           score += idf * (((f * (k1 + 1)) / (f + k1 * norm)) + delta);
         }
         if (score > 0) {
@@ -539,42 +618,46 @@ export class CoursePassageIndex {
       }
     }
 
-    // Top-3 Multi-hop typed graph diffusion over prerequisite & shared-parent topology
-    const graphBoostByConcept = new Map<string, number>();
-    const topSeedConcepts: string[] = [];
-    if (options?.focusConceptIds) {
-      for (const cid of options.focusConceptIds) {
-        if (this.course.concepts[cid]) topSeedConcepts.push(cid);
-      }
-    }
     const sortedBm25 = Array.from(bm25Scores.entries()).sort((a, b2) => b2[1] - a[1]);
-    for (const [chunkId] of sortedBm25.slice(0, 6)) {
-      const ch = this.chunkById.get(chunkId);
-      if (ch?.conceptId && !topSeedConcepts.includes(ch.conceptId)) {
-        topSeedConcepts.push(ch.conceptId);
-      }
-      if (topSeedConcepts.length >= 4) break;
-    }
 
-    for (const seedCid of topSeedConcepts.slice(0, 3)) {
-      const topo = getConceptTopologyNeighborhood(this.course, seedCid, {
-        maxAncestorHops: 2,
-        maxDescendantHops: 2,
-        maxSharedParentSiblings: 3,
-        maxSameLayerPeers: 2,
-      });
-      if (!topo) continue;
-      for (const cid of topo.directParents) {
-        graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.35));
+    // Top-3 Multi-hop typed graph diffusion over prerequisite & shared-parent topology
+    // (strictly tie-break / gentle boost ONLY on chunks that already have lexical or vector evidence!)
+    const graphBoostByConcept = new Map<string, number>();
+    if (allowGraphDiffusion) {
+      const topSeedConcepts: string[] = [];
+      if (options?.focusConceptIds) {
+        for (const cid of options.focusConceptIds) {
+          if (this.course.concepts[cid]) topSeedConcepts.push(cid);
+        }
       }
-      for (const cid of topo.directChildren) {
-        graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.25));
+      for (const [chunkId] of sortedBm25.slice(0, 6)) {
+        const ch = this.chunkById.get(chunkId) ?? noteMini?.chunkById.get(chunkId);
+        if (ch?.conceptId && !topSeedConcepts.includes(ch.conceptId)) {
+          topSeedConcepts.push(ch.conceptId);
+        }
+        if (topSeedConcepts.length >= 4) break;
       }
-      for (const cid of topo.sharedParentSiblings) {
-        graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.3));
-      }
-      for (const cid of topo.ancestorChain) {
-        graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.18));
+
+      for (const seedCid of topSeedConcepts.slice(0, 3)) {
+        const topo = getConceptTopologyNeighborhood(this.course, seedCid, {
+          maxAncestorHops: 2,
+          maxDescendantHops: 2,
+          maxSharedParentSiblings: 3,
+          maxSameLayerPeers: 2,
+        });
+        if (!topo) continue;
+        for (const cid of topo.directParents) {
+          graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.35));
+        }
+        for (const cid of topo.directChildren) {
+          graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.25));
+        }
+        for (const cid of topo.sharedParentSiblings) {
+          graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.3));
+        }
+        for (const cid of topo.ancestorChain) {
+          graphBoostByConcept.set(cid, Math.max(graphBoostByConcept.get(cid) ?? 0, 0.18));
+        }
       }
     }
 
@@ -583,8 +666,9 @@ export class CoursePassageIndex {
     const usedVectorFusion = Boolean(semanticScores && semanticScores.size > 0);
     const vectorRankMap = new Map<string, number>();
     if (usedVectorFusion && semanticScores) {
+      const validChunkIds = new Set(allDocs.map((d) => d.chunk.chunkId));
       const rankedVec = Array.from(semanticScores.entries())
-        .filter(([, s]) => Number.isFinite(s) && s > 0.15)
+        .filter(([cid, s]) => validChunkIds.has(cid) && Number.isFinite(s) && s > 0.25)
         .sort((a, b2) => b2[1] - a[1]);
       rankedVec.forEach(([cid], i) => vectorRankMap.set(cid, i + 1));
     }
@@ -592,7 +676,10 @@ export class CoursePassageIndex {
     const bm25RankMap = new Map<string, number>();
     sortedBm25.forEach(([cid], i) => bm25RankMap.set(cid, i + 1));
 
+    // Hybrid RRF (k = 60, alpha = 0.55 vector / 0.45 bm25)
     const RRF_K = 60;
+    const ALPHA_BM25 = 0.45;
+    const ALPHA_VECTOR = 0.55;
     const candidates: Array<{
       doc: IndexedChunkDoc;
       bm25Score: number;
@@ -601,28 +688,31 @@ export class CoursePassageIndex {
       rawScore: number;
     }> = [];
 
-    for (const doc of this.docs) {
+    for (const doc of allDocs) {
       const cid = doc.chunk.chunkId;
       const bm25Score = bm25Scores.get(cid) ?? 0;
       const bm25Rank = bm25RankMap.get(cid);
       const vecRank = vectorRankMap.get(cid);
       const vectorScore = semanticScores?.get(cid) ?? 0;
 
-      let graphBoost = 0;
-      for (const conceptId of doc.chunk.conceptIds) {
-        const gb = graphBoostByConcept.get(conceptId) ?? 0;
-        if (gb > graphBoost) graphBoost = gb;
-      }
+      // R1 FIX: NEVER admit zero-relevance chunks (`bm25Score === 0 && vecRank === undefined`) solely via graphBoost!
+      if (bm25Score === 0 && vecRank === undefined) continue;
 
-      if (bm25Score === 0 && vecRank === undefined && graphBoost === 0) continue;
+      let graphBoost = 0;
+      if (allowGraphDiffusion) {
+        for (const conceptId of doc.chunk.conceptIds) {
+          const gb = graphBoostByConcept.get(conceptId) ?? 0;
+          if (gb > graphBoost) graphBoost = gb;
+        }
+      }
 
       let fused = 0;
-      if (bm25Rank !== undefined) fused += 1.0 / (RRF_K + bm25Rank);
-      if (vecRank !== undefined) fused += 1.15 / (RRF_K + vecRank);
+      if (bm25Rank !== undefined) fused += ALPHA_BM25 / (RRF_K + bm25Rank);
+      if (vecRank !== undefined) fused += ALPHA_VECTOR / (RRF_K + vecRank);
       if (topRawBm25 > 0 && bm25Score > 0) {
-        fused += 0.015 * (bm25Score / topRawBm25);
+        fused += 0.008 * (bm25Score / topRawBm25);
       }
-      fused += graphBoost * 0.012;
+      fused += graphBoost * 0.006;
 
       candidates.push({
         doc,

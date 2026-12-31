@@ -12,6 +12,21 @@
 export const VAULT_CIPHERTEXT_PREFIX = 'sk_enc_v2:';
 const PBKDF2_ITERATIONS = 150_000;
 
+export function validateVaultPassphrase(
+  passphrase: string,
+): { ok: true; value: string } | { ok: false; error: string } {
+  if (typeof passphrase !== 'string') {
+    return { ok: false, error: '请输入至少 4 位本地保护密码。' };
+  }
+  if (/[\u0000-\u001F\u007F]/.test(passphrase)) {
+    return { ok: false, error: '保护密码不能包含换行或控制字符。' };
+  }
+  if (passphrase.trim().length < 4) {
+    return { ok: false, error: '保护密码至少需要 4 个非空白字符。' };
+  }
+  return { ok: true, value: passphrase };
+}
+
 export interface VaultKeySession {
   saltB64: string;
   key: CryptoKey;
@@ -93,8 +108,9 @@ export async function createVaultKeySession(
   existingSaltB64?: string,
   usages: KeyUsage[] = ['encrypt', 'decrypt'],
 ): Promise<VaultKeySession> {
-  if (!passphrase || passphrase.length < 4) {
-    throw new Error('Passphrase must be at least 4 characters.');
+  const checked = validateVaultPassphrase(passphrase);
+  if (!checked.ok) {
+    throw new Error('Passphrase must be at least 4 non-whitespace characters without control chars.');
   }
   let salt: Uint8Array;
   let saltB64: string;
@@ -174,8 +190,9 @@ export async function encryptSecretWithPassphrase(
   passphrase: string,
 ): Promise<string> {
   if (!plaintext) return '';
-  if (!passphrase || passphrase.length < 4) {
-    throw new Error('Passphrase must be at least 4 characters.');
+  const checked = validateVaultPassphrase(passphrase);
+  if (!checked.ok) {
+    throw new Error('Passphrase must be at least 4 non-whitespace characters without control chars.');
   }
   if (isEncryptedSecret(plaintext)) return plaintext;
   const subtle = getSubtleCrypto();

@@ -14,6 +14,7 @@ import {
   FolderSync,
   HardDrive,
   Package,
+  Palette,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -56,7 +57,12 @@ import {
   importProgressFromFile,
   supportsFileSystemAccess,
 } from '@/engine/sync';
-import { useConceptFilter, useStudy, type ExportCenterTab } from '@/engine/study-context';
+import {
+  useColorLegends,
+  useConceptFilter,
+  useStudy,
+  type ExportCenterTab,
+} from '@/engine/study-context';
 import {
   DEFAULT_CONCEPT_FILTER,
   cloneConceptFilter,
@@ -72,7 +78,12 @@ import {
   IMPORTANCE_TIERS,
   IMPORTANCE_TIER_META,
 } from '@/lib/concept-importance';
-import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import {
+  STUDY_COLORS,
+  formatStudyColorTooltip,
+  type StudyColorLegends,
+} from '@/lib/annotation-colors';
+import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { MASTERY_LEVELS } from '@/lib/mastery';
 import {
@@ -84,6 +95,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { cn } from '@/lib/utils';
 
 export type ExportCenterDialogTab = ExportCenterTab | 'local_mount';
@@ -197,14 +209,6 @@ const AI_TEMPLATES: Array<{
   },
 ];
 
-const EN_FLAG_LABELS: Record<FlagColor, string> = {
-  red: 'Red Flag',
-  yellow: 'Yellow Flag',
-  green: 'Green Flag',
-  blue: 'Blue Flag',
-  purple: 'Purple Flag',
-};
-
 const EN_MASTERY_LABELS: Record<MasteryLevel, string> = {
   1: 'Unfamiliar',
   2: 'Weak',
@@ -287,16 +291,18 @@ function summarizeGranularFilter(
   moduleTitleMap: Map<string, string>,
   collectionNameMap: Map<string, string>,
   locale: UiLocale,
+  colorLegends: StudyColorLegends,
 ): string {
   const isEn = locale === 'en';
   const parts: string[] = [];
   if (filter.flagMode === 'any_flagged') parts.push(isEn ? 'All Flagged' : '全部已标旗');
   else if (filter.flagMode === 'unflagged') parts.push(isEn ? 'Unflagged' : '未标旗');
   else if (filter.flagMode === 'colors' && filter.flagColors.length > 0) {
+    const orderedColors = STUDY_COLORS.filter((c) => filter.flagColors.includes(c));
     parts.push(
-      filter.flagColors
-        .map((c) => (isEn ? EN_FLAG_LABELS[c] : FLAG_META[c].label))
-        .join('/'),
+      orderedColors
+        .map((c) => formatStudyColorTooltip('flag', c, colorLegends, locale))
+        .join(' / '),
     );
   }
 
@@ -423,6 +429,7 @@ export function ExportCenterDialog({
     isConceptFilterActive: isPageFilterActive,
     courseFilterEnv,
   } = useConceptFilter();
+  const { colorLegends, openColorLegendEditor } = useColorLegends();
   const { locale, t, pickText } = useI18n();
   const isEn = locale === 'en';
 
@@ -592,8 +599,16 @@ export function ExportCenterDialog({
         moduleTitleMap,
         collectionNameMap,
         locale,
+        colorLegends,
       ),
-    [granularFilter, granularModuleIds, moduleTitleMap, collectionNameMap, locale],
+    [
+      granularFilter,
+      granularModuleIds,
+      moduleTitleMap,
+      collectionNameMap,
+      locale,
+      colorLegends,
+    ],
   );
 
   const handleImportActivePageFilter = () => {
@@ -1048,8 +1063,8 @@ export function ExportCenterDialog({
         data-testid="export-center-dialog"
         className="w-[min(95vw,46rem)] max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
-        {/* Header + 3-Tab Switcher */}
-        <div className="border-b border-border bg-surface-subtle/50 px-4 sm:px-5 pt-4 pb-3 pr-12">
+        {/* Header + 3-Tab Switcher (C9 .sk-modal-header) */}
+        <div className="sk-modal-header bg-surface-subtle/50 pb-0">
           <DialogTitle className="flex items-center gap-2 text-base">
             <Database className="h-4 w-4 text-primary" />
             {t('export.title')}
@@ -1058,70 +1073,43 @@ export function ExportCenterDialog({
             {t('export.subtitle')}
           </DialogDescription>
 
-          <div
-            role="tablist"
-            aria-label={t('export.title')}
-            className="mt-3 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'json'}
-              data-testid="export-tab-json"
-              onClick={() => setActiveTab('json')}
-              className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
-                activeTab === 'json'
-                  ? 'border-border/80 bg-surface text-foreground font-semibold shadow-xs'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Database className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              {t('export.tabJson')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'ai_pack'}
-              data-testid="export-tab-ai-pack"
-              onClick={() => setActiveTab('ai_pack')}
-              className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
-                activeTab === 'ai_pack'
-                  ? 'border-border/80 bg-surface text-foreground font-semibold shadow-xs'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              {t('export.tabAiPack')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'local_mount'}
-              data-testid="export-tab-local-mount"
-              onClick={() => setActiveTab('local_mount')}
-              className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 py-1 transition-colors cursor-pointer',
-                activeTab === 'local_mount'
-                  ? 'border-border-strong/75 bg-surface text-foreground font-semibold shadow-xs'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <HardDrive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>{isEn ? 'Storage & Local Mount' : '保存方式与挂载'}</span>
-              {isMountedGranted && (
-                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-ok" />
-              )}
-              {isMountPending && (
-                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-warn" />
-              )}
-            </button>
-          </div>
+          <UnderlineTabs<ExportCenterDialogTab>
+            items={[
+              {
+                id: 'json',
+                label: t('export.tabJson'),
+                icon: <Database className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'export-tab-json',
+              },
+              {
+                id: 'ai_pack',
+                label: t('export.tabAiPack'),
+                icon: <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'export-tab-ai-pack',
+              },
+              {
+                id: 'local_mount',
+                label: isEn ? 'Storage & Local Mount' : '保存方式与挂载',
+                icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                badge: isMountedGranted ? (
+                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-ok" />
+                ) : isMountPending ? (
+                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sem-warn" />
+                ) : undefined,
+                'data-testid': 'export-tab-local-mount',
+              },
+            ]}
+            value={activeTab}
+            onChange={setActiveTab}
+            ariaLabel={t('export.title')}
+            size="md"
+            hideBottomBorder
+            className="mt-3"
+          />
         </div>
 
-        {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 pt-4 space-y-4 sk-safe-bottom [--sk-pb:1.25rem]">
+        {/* Scrollable Tab Body (C9 .sk-modal-body) */}
+        <div className="sk-modal-body flex-1 overflow-y-auto sk-scroll-pane space-y-5">
           {activeTab === 'json' ? (
             <div role="tabpanel" aria-label={t('export.tabJson')} className="space-y-4">
               {/* Privacy & Partial Merge Guarantee Banner */}
@@ -1482,28 +1470,37 @@ export function ExportCenterDialog({
                     </label>
                     {includeFlagged && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {FLAG_COLORS.map((color) => {
+                        {STUDY_COLORS.map((color) => {
                           const meta = FLAG_META[color];
                           const active = selectedFlagColors.includes(color);
+                          const flagLabel = formatStudyColorTooltip(
+                            'flag',
+                            color,
+                            colorLegends,
+                            locale,
+                          );
                           return (
                             <FilterCheckbox
                               key={color}
                               size="xs"
+                              data-testid={`ai-pack-flag-color-${color}`}
                               checked={active}
                               onChange={() =>
-                                setSelectedFlagColors((prev) =>
-                                  prev.includes(color)
+                                setSelectedFlagColors((prev) => {
+                                  const next = prev.includes(color)
                                     ? prev.filter((c) => c !== color)
-                                    : [...prev, color],
-                                )
+                                    : [...prev, color];
+                                  return STUDY_COLORS.filter((c) => next.includes(c));
+                                })
                               }
+                              title={flagLabel}
                               icon={
                                 <Flag
                                   className={cn('h-3 w-3 shrink-0', meta.textClass)}
                                   strokeWidth={1.75}
                                 />
                               }
-                              label={isEn ? EN_FLAG_LABELS[color] : meta.label}
+                              label={flagLabel}
                             />
                           );
                         })}
@@ -1512,6 +1509,16 @@ export function ExportCenterDialog({
                             {isEn ? 'All colors' : '默认全色'}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          data-testid="ai-pack-flag-legend-btn"
+                          onClick={() => openColorLegendEditor('flag')}
+                          title={t('selection.colorLegendBtn')}
+                          aria-label={t('selection.colorLegendBtn')}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-primary transition-colors cursor-pointer"
+                        >
+                          <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -2066,8 +2073,8 @@ export function ExportCenterDialog({
           )}
         </div>
 
-        {/* Sticky Dialog Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-surface-subtle/60 px-4 sm:px-5 pt-3 sk-safe-bottom [--sk-pb:1rem]">
+        {/* Sticky Dialog Footer (C9 .sk-modal-footer) */}
+        <div className="sk-modal-footer flex shrink-0 items-center justify-between bg-surface-subtle/60">
           <span className="text-[11px] text-muted-foreground">
             {activeTab === 'local_mount'
               ? isMountedGranted
@@ -2129,7 +2136,8 @@ function GranularExportFilterSection({
   onImportActivePageFilter: () => void;
   onReset: () => void;
 }) {
-  const { locale, pickText } = useI18n();
+  const { locale, t, pickText } = useI18n();
+  const { colorLegends, openColorLegendEditor } = useColorLegends();
   const isEn = locale === 'en';
   const toggleFlagSpecial = (mode: 'any_flagged' | 'unflagged') => {
     onChangeFilter((prev) => ({
@@ -2142,9 +2150,10 @@ function GranularExportFilterSection({
   const toggleFlagColor = (color: FlagColor) => {
     onChangeFilter((prev) => {
       const current = prev.flagMode === 'colors' ? prev.flagColors : [];
-      const next = current.includes(color)
+      const rawNext = current.includes(color)
         ? current.filter((c) => c !== color)
         : [...current, color];
+      const next = STUDY_COLORS.filter((c) => rawNext.includes(c));
       return {
         ...prev,
         flagMode: next.length > 0 ? 'colors' : 'any',
@@ -2436,8 +2445,21 @@ function GranularExportFilterSection({
             {/* 1. Flag Colors */}
             <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
               <legend className="sr-only">{isEn ? 'Flag Colors' : '旗帜色标'}</legend>
-              <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                {isEn ? 'Flag Colors' : '旗帜色标'}
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  {isEn ? 'Flag Colors' : '旗帜色标'}
+                </span>
+                <button
+                  type="button"
+                  data-testid="export-granular-flag-legend-btn"
+                  onClick={() => openColorLegendEditor('flag')}
+                  title={t('selection.colorLegendBtn')}
+                  aria-label={t('selection.colorLegendBtn')}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+                >
+                  <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span>{t('selection.colorLegendBtn')}</span>
+                </button>
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <FilterCheckbox
@@ -2454,10 +2476,16 @@ function GranularExportFilterSection({
                   label={isEn ? 'Unflagged' : '未标旗'}
                 />
                 <span aria-hidden="true" className="mx-0.5 hidden sm:inline-block h-3.5 w-px bg-border" />
-                {FLAG_COLORS.map((color) => {
+                {STUDY_COLORS.map((color) => {
                   const meta = FLAG_META[color];
                   const active =
                     filter.flagMode === 'colors' && filter.flagColors.includes(color);
+                  const flagLabel = formatStudyColorTooltip(
+                    'flag',
+                    color,
+                    colorLegends,
+                    locale,
+                  );
                   return (
                     <FilterCheckbox
                       key={color}
@@ -2465,13 +2493,14 @@ function GranularExportFilterSection({
                       data-testid={`export-granular-flag-${color}`}
                       checked={active}
                       onChange={() => toggleFlagColor(color)}
+                      title={flagLabel}
                       icon={
                         <Flag
                           className={cn('h-3 w-3 shrink-0', meta.textClass)}
                           strokeWidth={1.75}
                         />
                       }
-                      label={isEn ? EN_FLAG_LABELS[color] : meta.label}
+                      label={flagLabel}
                     />
                   );
                 })}

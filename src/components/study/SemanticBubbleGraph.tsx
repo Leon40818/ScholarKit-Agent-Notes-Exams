@@ -230,6 +230,8 @@ export function SemanticBubbleGraph({
   // Per-node manual drag overrides
   const [nodeOverrides, setNodeOverrides] = useState<Record<string, { x: number; y: number }>>({});
   const [transform, setTransform] = useState({ tx: 0, ty: 0, scale: 1 });
+  const preIsolateTransformRef = useRef<{ tx: number; ty: number; scale: number } | null>(null);
+  const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const minimapRef = useRef<SVGSVGElement>(null);
   const minimapDraggingRef = useRef(false);
@@ -322,10 +324,32 @@ export function SemanticBubbleGraph({
     setNodeOverrides({});
     setLockedId(null);
     setHoveredId(null);
+    setIsolateNeighborhood(false);
+    preIsolateTransformRef.current = null;
     setSidebarSearch('');
     setSidebarTiers([]);
     setSidebarGroupFilter('all');
   }, [activeCourse.meta.id]);
+
+  // Esc clears locked selection / isolation before allowing fullscreen exit
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (isolateNeighborhood || lockedId) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isolateNeighborhood && preIsolateTransformRef.current) {
+          setTransform(preIsolateTransformRef.current);
+          preIsolateTransformRef.current = null;
+        }
+        setIsolateNeighborhood(false);
+        setLockedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isolateNeighborhood, lockedId]);
 
   useEffect(() => {
     if (!hasCourseExams && sizeMetric === 'exam_freq') {
@@ -336,8 +360,8 @@ export function SemanticBubbleGraph({
     }
   }, [hasCourseExams, sizeMetric, rankingSortBy]);
 
-  // Fit network cleanly to container viewport
-  const fitViewport = useCallback(() => {
+  // Fit full network cleanly to container viewport
+  const fitFullViewport = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
     const w = el.clientWidth || 960;
@@ -351,10 +375,39 @@ export function SemanticBubbleGraph({
     setTransform({ tx, ty, scale });
   }, [network.worldWidth, network.worldHeight]);
 
-  useEffect(() => {
-    const raf = window.requestAnimationFrame(fitViewport);
-    return () => window.cancelAnimationFrame(raf);
-  }, [fitViewport, isFullscreen, showRankingSidebar]);
+  // Fit a specific set of nodes (used for neighborhood isolation auto-centering)
+  const fitNodesToViewport = useCallback((targetNodes: readonly SemanticNetworkNode[]) => {
+    const el = containerRef.current;
+    if (!el || targetNodes.length === 0) return;
+    const w = el.clientWidth || 960;
+    const h = el.clientHeight || 580;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of targetNodes) {
+      const pad = Math.max(44, n.baseRadius + 28);
+      if (n.x - pad < minX) minX = n.x - pad;
+      if (n.x + pad > maxX) maxX = n.x + pad;
+      if (n.y - pad < minY) minY = n.y - pad;
+      if (n.y + pad > maxY) maxY = n.y + pad;
+    }
+    const boxW = Math.max(180, maxX - minX);
+    const boxH = Math.max(160, maxY - minY);
+    // Reserve bottom space for locked node bar
+    const usableH = Math.max(200, h - 84);
+    const scale = Math.min(
+      1.45,
+      Math.max(0.45, Math.min((w - 56) / boxW, (usableH - 36) / boxH)),
+    );
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    setTransform({
+      scale,
+      tx: Math.round(w / 2 - cx * scale),
+      ty: Math.round(usableH / 2 - cy * scale + 10),
+    });
+  }, []);
 
   const maxExamQuestions = useMemo(
     () =>
@@ -422,12 +475,149 @@ export function SemanticBubbleGraph({
     [visibleNodes],
   );
 
+  const visibleEdges = useMemo(() => {
+    const inView = network.edges.filter(
+      (e) =>
+        e.weight >= edgeThreshold &&
+        visibleNodeMap.has(e.source) &&
+        visibleNodeMap.has(e.target),
+    );
+    // Cap per-node displayed edges at Top-4 to keep VOSviewer aesthetics crisp (no hairball)
+    const countByNode = new Map<string, number>();
+    const kept: SemanticNetworkEdge[] = [];
+    for (const e of inView) {
+      const cs = countByNode.get(e.source) ?? 0;
+      const ct = countByNode.get(e.target) ?? 0;
+      if (cs < 4 || ct < 4) {
+        kept.push(e);
+        countByNode.set(e.source, cs + 1);
+        countByNode.set(e.target, ct + 1);
+      }
+    }
+    return kept;
+  }, [network.edges, edgeThreshold, visibleNodeMap]);
+
+  // Strictly locked neighborhood isolation (never drifts on mouse hover!)
+  const isolatedSubgraph = useMemo(() => {
+    if (!isolateNeighborhood || !lockedId || !visibleNodeMap.has(lockedId)) return null;
+    const nodeIds = new Set<string>([lockedId]);
+    const edgeKeys = new Set<string>();
+    for (const e of visibleEdges) {
+      if (e.source === lockedId || e.target === lockedId) {
+        nodeIds.add(e.source);
+        nodeIds.add(e.target);
+        edgeKeys.add(`${e.source}__${e.target}`);
+      }
+    }
+    return { centerId: lockedId, nodeIds, edgeKeys };
+  }, [isolateNeighborhood, lockedId, visibleEdges, visibleNodeMap]);
+
+  const displayedNodes = useMemo(
+    () =>
+      isolatedSubgraph
+        ? visibleNodes.filter((n) => isolatedSubgraph.nodeIds.has(n.id))
+        : visibleNodes,
+    [isolatedSubgraph, visibleNodes],
+  );
+
+  const displayedEdges = useMemo(
+    () =>
+      isolatedSubgraph
+        ? visibleEdges.filter((e) => isolatedSubgraph.edgeKeys.has(`${e.source}__${e.target}`))
+        : visibleEdges,
+    [isolatedSubgraph, visibleEdges],
+  );
+
+  const displayedNodesRef = useRef<SemanticNetworkNode[]>(displayedNodes);
+  displayedNodesRef.current = displayedNodes;
+
+  const fitViewport = useCallback(() => {
+    if (isolatedSubgraph && displayedNodesRef.current.length > 0) {
+      fitNodesToViewport(displayedNodesRef.current);
+    } else {
+      fitFullViewport();
+    }
+  }, [isolatedSubgraph, fitNodesToViewport, fitFullViewport]);
+
+  // Auto-exit isolation and restore viewport if active filters hide the locked center node
+  useEffect(() => {
+    if (isolateNeighborhood && lockedId && !visibleNodeMap.has(lockedId)) {
+      setIsolateNeighborhood(false);
+      setLockedId(null);
+      if (preIsolateTransformRef.current) {
+        setTransform(preIsolateTransformRef.current);
+        preIsolateTransformRef.current = null;
+      } else {
+        fitFullViewport();
+      }
+    }
+  }, [isolateNeighborhood, lockedId, visibleNodeMap, fitFullViewport]);
+
+  // Auto-fit when layout shell changes (course switch, fullscreen, sidebar toggle) — never overwrites user drag or isolation restore!
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      if (isolatedSubgraph && displayedNodesRef.current.length > 0) {
+        fitNodesToViewport(displayedNodesRef.current);
+      } else {
+        fitFullViewport();
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCourse.meta.id, isFullscreen, showRankingSidebar]);
+
+  // Auto-center ONLY when entering isolation or switching center inside isolation;
+  // exiting isolation cleanly preserves preIsolateTransformRef without fitFullViewport clobbering it!
+  const isolatedCenterId = isolatedSubgraph?.centerId ?? null;
+  useEffect(() => {
+    if (!isolatedCenterId) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (displayedNodesRef.current.length > 0) {
+        fitNodesToViewport(displayedNodesRef.current);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isolatedCenterId, fitNodesToViewport]);
+
+  const handleToggleIsolate = useCallback(() => {
+    setIsolateNeighborhood((prev) => {
+      if (!prev) {
+        if (!preIsolateTransformRef.current) {
+          preIsolateTransformRef.current = transform;
+        }
+        return true;
+      }
+      if (preIsolateTransformRef.current) {
+        setTransform(preIsolateTransformRef.current);
+        preIsolateTransformRef.current = null;
+      }
+      return false;
+    });
+  }, [transform]);
+
+  const handleExitIsolation = useCallback(() => {
+    setIsolateNeighborhood(false);
+    if (preIsolateTransformRef.current) {
+      setTransform(preIsolateTransformRef.current);
+      preIsolateTransformRef.current = null;
+    }
+  }, []);
+
+  const handleClearLocked = useCallback(() => {
+    setLockedId(null);
+    setIsolateNeighborhood(false);
+    if (preIsolateTransformRef.current) {
+      setTransform(preIsolateTransformRef.current);
+      preIsolateTransformRef.current = null;
+    }
+  }, []);
+
   // Combine global graph searchQuery and Ranking Sidebar live search so canvas AND ranking rows stay 100% synced
   const combinedSearchQuery = (sidebarSearch.trim() || searchQuery.trim());
 
-  // Build ranked items for the right-side interactive Ranking Sidebar (synced 100% with visibleNodes + combined search)
+  // Build ranked items for the right-side interactive Ranking Sidebar (synced 100% with displayedNodes + combined search)
   const rankedItems = useMemo(() => {
-    const baseItems: BubbleRankedNodeItem[] = visibleNodes.map((node) => {
+    const baseItems: BubbleRankedNodeItem[] = displayedNodes.map((node) => {
       const masteryStatus = getConceptStatus(node.id);
       return {
         node,
@@ -443,7 +633,7 @@ export function SemanticBubbleGraph({
       sortDir: rankingSortDir,
     });
   }, [
-    visibleNodes,
+    displayedNodes,
     getConceptStatus,
     importanceMap,
     personalWeaknessMap,
@@ -469,6 +659,7 @@ export function SemanticBubbleGraph({
     sidebarGroupFilter,
     rankingSortBy,
     rankingSortDir,
+    isolatedSubgraph?.centerId,
   ]);
 
   // Bidirectional canvas -> sidebar scroll & pagination sync:
@@ -499,35 +690,13 @@ export function SemanticBubbleGraph({
     }
   }, [hoveredId, showRankingSidebar]);
 
-  const visibleEdges = useMemo(() => {
-    const inView = network.edges.filter(
-      (e) =>
-        e.weight >= edgeThreshold &&
-        visibleNodeMap.has(e.source) &&
-        visibleNodeMap.has(e.target),
-    );
-    // Cap per-node displayed edges at Top-4 to keep VOSviewer aesthetics crisp (no hairball)
-    const countByNode = new Map<string, number>();
-    const kept: SemanticNetworkEdge[] = [];
-    for (const e of inView) {
-      const cs = countByNode.get(e.source) ?? 0;
-      const ct = countByNode.get(e.target) ?? 0;
-      if (cs < 4 || ct < 4) {
-        kept.push(e);
-        countByNode.set(e.source, cs + 1);
-        countByNode.set(e.target, ct + 1);
-      }
-    }
-    return kept;
-  }, [network.edges, edgeThreshold, visibleNodeMap]);
-
   const activeFocusId = hoveredId ?? lockedId;
 
   const focusedNeighborhood = useMemo(() => {
     if (!activeFocusId) return null;
     const neighborIds = new Set<string>([activeFocusId]);
     const incidentEdges: SemanticNetworkEdge[] = [];
-    for (const e of visibleEdges) {
+    for (const e of displayedEdges) {
       if (e.source === activeFocusId) {
         neighborIds.add(e.target);
         incidentEdges.push(e);
@@ -538,7 +707,7 @@ export function SemanticBubbleGraph({
     }
     incidentEdges.sort((a, b) => b.weight - a.weight);
     return { neighborIds, incidentEdges };
-  }, [activeFocusId, visibleEdges]);
+  }, [activeFocusId, displayedEdges]);
 
   const getBubbleRadius = useCallback(
     (node: SemanticNetworkNode): number => {
@@ -625,6 +794,8 @@ export function SemanticBubbleGraph({
   const focusNodeOnCanvas = useCallback(
     (node: SemanticNetworkNode) => {
       setLockedId(node.id);
+      // When already isolated, keep preIsolateTransformRef intact and let the isolation effect re-center the new subgraph
+      if (isolateNeighborhood) return;
       const el = containerRef.current;
       const w = el?.clientWidth || viewportSize.w;
       const h = el?.clientHeight || viewportSize.h;
@@ -637,7 +808,7 @@ export function SemanticBubbleGraph({
         };
       });
     },
-    [viewportSize.w, viewportSize.h],
+    [isolateNeighborhood, viewportSize.w, viewportSize.h],
   );
 
   // Sync external search Locate jumps cleanly into the bubble canvas
@@ -729,6 +900,53 @@ export function SemanticBubbleGraph({
     dragRef.current = null;
   };
 
+  // Pinch-to-zoom touch support for tablet / mobile
+  const handleTouchStartCanvas = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      dragRef.current = null;
+      const [t0, t1] = [e.touches[0], e.touches[1]];
+      pinchStateRef.current = {
+        dist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+        midX: (t0.clientX + t1.clientX) / 2,
+        midY: (t0.clientY + t1.clientY) / 2,
+      };
+    }
+  };
+
+  const handleTouchMoveCanvas = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 2 || !pinchStateRef.current) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const [t0, t1] = [e.touches[0], e.touches[1]];
+    const nextDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    if (pinchStateRef.current.dist > 8 && nextDist > 8) {
+      const factor = nextDist / pinchStateRef.current.dist;
+      const rect = el.getBoundingClientRect();
+      const mx = (t0.clientX + t1.clientX) / 2 - rect.left;
+      const my = (t0.clientY + t1.clientY) / 2 - rect.top;
+      setTransform((prev) => {
+        const nextScale = Math.min(2.4, Math.max(0.28, prev.scale * factor));
+        const ratio = nextScale / prev.scale;
+        return {
+          scale: nextScale,
+          tx: mx - (mx - prev.tx) * ratio,
+          ty: my - (my - prev.ty) * ratio,
+        };
+      });
+      pinchStateRef.current = {
+        dist: nextDist,
+        midX: (t0.clientX + t1.clientX) / 2,
+        midY: (t0.clientY + t1.clientY) / 2,
+      };
+    }
+  };
+
+  const handleTouchEndCanvas = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchStateRef.current = null;
+    }
+  };
+
   const panFromMinimapEvent = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = minimapRef.current;
     if (!svg) return;
@@ -748,7 +966,7 @@ export function SemanticBubbleGraph({
   const visibleLabelIds = useMemo(() => {
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
     const allowed = new Set<string>();
-    const ranked = [...visibleNodes].sort((a, b) => {
+    const ranked = [...displayedNodes].sort((a, b) => {
       const aFocus = a.id === activeFocusId ? 3 : focusedNeighborhood?.neighborIds.has(a.id) ? 2 : 0;
       const bFocus = b.id === activeFocusId ? 3 : focusedNeighborhood?.neighborIds.has(b.id) ? 2 : 0;
       if (aFocus !== bFocus) return bFocus - aFocus;
@@ -762,7 +980,7 @@ export function SemanticBubbleGraph({
     for (const node of ranked) {
       const isFocused = node.id === activeFocusId;
       const isNeighbor = focusedNeighborhood?.neighborIds.has(node.id) ?? false;
-      const isDimmed = focusedNeighborhood !== null && !isNeighbor;
+      const isDimmed = !isolatedSubgraph && focusedNeighborhood !== null && !isNeighbor;
       if (isDimmed) continue;
 
       const r = getBubbleRadius(node);
@@ -779,7 +997,7 @@ export function SemanticBubbleGraph({
         bottom: sy + h * 0.25,
       };
 
-      if (!isFocused) {
+      if (!isFocused && !isolatedSubgraph) {
         let collides = false;
         for (let i = 0; i < placed.length; i++) {
           const p = placed[i];
@@ -796,7 +1014,8 @@ export function SemanticBubbleGraph({
     }
     return allowed;
   }, [
-    visibleNodes,
+    displayedNodes,
+    isolatedSubgraph,
     activeFocusId,
     focusedNeighborhood,
     importanceMap,
@@ -911,6 +1130,28 @@ export function SemanticBubbleGraph({
           </button>
         )}
       </div>
+
+      {/* Isolation Sync Banner */}
+      {isolatedSubgraph && lockedNode && (
+        <div
+          data-testid="bubble-isolate-banner"
+          className="flex items-center justify-between gap-2 border-b border-primary/25 bg-primary-soft/40 px-3 py-1.5 text-[11px]"
+        >
+          <span className="truncate text-foreground">
+            {isEn
+              ? `Neighbors of "${lockedNode.titleEn}" (${Math.max(0, isolatedSubgraph.nodeIds.size - 1)})`
+              : `当前仅看「${lockedNode.titleZh}」的 ${Math.max(0, isolatedSubgraph.nodeIds.size - 1)} 个近邻`}
+          </span>
+          <button
+            type="button"
+            data-testid="bubble-isolate-restore-btn"
+            onClick={handleExitIsolation}
+            className="shrink-0 font-semibold text-primary underline underline-offset-2 hover:opacity-80 cursor-pointer"
+          >
+            {isEn ? 'Full graph' : '恢复全图'}
+          </button>
+        </div>
+      )}
 
       {/* Live Search + Hide Low Importance + Tier Chips + Group Filter */}
       <div className="space-y-2 border-b border-border/75 px-3 py-2">
@@ -1042,7 +1283,7 @@ export function SemanticBubbleGraph({
               {isEn ? 'Personal Weakness Heat' : '个人薄弱热度'}
             </option>
             <option value="hub">
-              {isEn ? 'Graph Hub / Unlocks' : '图谱枢纽 / 后续解锁'}
+              {isEn ? 'Connection Centrality / Unlocks' : '关联中心度 / 下游带动'}
             </option>
             <option value="mastery">
               {isEn ? 'Mastery (Weakest First)' : '掌握度（薄弱优先）'}
@@ -1245,6 +1486,7 @@ export function SemanticBubbleGraph({
       isFullscreen={isFullscreen}
       onToggleFullscreen={() => setIsFullscreen((v) => !v)}
       onExitFullscreen={() => setIsFullscreen(false)}
+      canExitFullscreenOnEscape={!lockedId && !isolateNeighborhood}
       scale={transform.scale}
       onZoomIn={() => setTransform((p) => ({ ...p, scale: Math.min(2.4, p.scale * 1.2) }))}
       onZoomOut={() => setTransform((p) => ({ ...p, scale: Math.max(0.28, p.scale * 0.82) }))}
@@ -1261,13 +1503,80 @@ export function SemanticBubbleGraph({
       onFitView={fitViewport}
       onResetLayout={() => {
         setNodeOverrides({});
+        preIsolateTransformRef.current = null;
         setIsolateNeighborhood(false);
-        fitViewport();
+        fitFullViewport();
       }}
       wheelMode={wheelMode}
       onToggleWheelMode={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
       showMinimap={showMinimap}
       onShowMinimap={() => setShowMinimap(true)}
+      infoTitle={
+        isEn
+          ? 'Semantic Bubble Network · Legend & Metric Guide'
+          : '语义关联气泡网 · 图例与指标说明'
+      }
+      infoContent={
+        isEn ? (
+          <>
+            <section className="space-y-1.5">
+              <h3 className="font-semibold text-foreground">1. All 6 Bubble Size Metrics</h3>
+              <ul className="list-disc pl-4 space-y-1">
+                <li><strong>Importance Score (0–100)</strong>: Objective exam weight combining syllabus priority, mock exam coverage, connection centrality, and prerequisite depth.</li>
+                <li><strong>Exam Frequency</strong>: Number of linked practice/mock exam questions.</li>
+                <li><strong>Personal Weakness Heat</strong>: Your mistakes, flashcard lapses, low mastery ratings, and AI questions.</li>
+                <li><strong>Connection Centrality</strong>: How densely a concept bridges other concepts across the course.</li>
+                <li><strong>Mastery Gap</strong>: Larger bubbles highlight concepts with lower self-rated mastery (1–5).</li>
+                <li><strong>Downstream Unlock Impact</strong>: How many follow-up concepts depend on learning this one first.</li>
+              </ul>
+            </section>
+            <section className="space-y-1.5">
+              <h3 className="font-semibold text-foreground">2. Bubble Colors, S–D Scale & Link Strength (0%–100%)</h3>
+              <ul className="list-disc pl-4 space-y-1">
+                <li><strong>3 Color Modes</strong>: Auto Topic Clusters (semantic communities), Course Chapter, or 1–5 Mastery Heat.</li>
+                <li><strong>S–D Tier Scale</strong>: S (≥80 Must-know), A (65–79 High-yield), B (45–64 Core), C (25–44 Supporting), D (&lt;25 Background).</li>
+                <li><strong>Link Strength (0%–100%)</strong>: Weighted score from direct prerequisites/contrasts, shared comparison tables, worked examples, co-occurring exam questions, shared prerequisite foundations, and semantic similarity. Drag the threshold slider to show only stronger links.</li>
+              </ul>
+            </section>
+            <section className="space-y-1.5">
+              <h3 className="font-semibold text-foreground">3. Controls Across Desktop, Tablet & Mobile</h3>
+              <ul className="list-disc pl-4 space-y-1">
+                <li><strong>Desktop</strong>: Click a bubble to lock it and use <strong>Neighbors only</strong> to isolate its immediate cluster; drag blank canvas to pan, drag a bubble to rearrange, scroll to zoom, or double-click / click <strong>Preview Card</strong>.</li>
+                <li><strong>Tablet / Mobile</strong>: Pinch with two fingers to zoom, drag with one finger to pan, tap a bubble and press <strong>Preview Card</strong> in the bottom bar (no double-tap needed).</li>
+              </ul>
+            </section>
+          </>
+        ) : (
+          <>
+            <section className="space-y-1.5">
+              <h3 className="font-semibold text-foreground">1. 全部 6 种气泡大小口径</h3>
+              <ul className="list-disc pl-4 space-y-1">
+                <li><strong>考频重要度（0–100，默认）</strong>：综合大纲优先级、模拟卷出现频次、关联中心度与知识链深度算出的客观重要度。</li>
+                <li><strong>模拟卷出题数</strong>：该知识点在课程模拟卷与练习题中被考到的题目数量。</li>
+                <li><strong>个人薄弱热度</strong>：结合你的错题、闪卡遗忘、低熟练度评分与高频追问计算的个人薄弱信号。</li>
+                <li><strong>关联中心度</strong>：该知识点与全课其他知识点相互连接的紧密程度，越大说明越是承上启下的核心枢纽。</li>
+                <li><strong>掌握缺口</strong>：按你当前的 1–5 分自评计算，尚未吃透的考点气泡更大。</li>
+                <li><strong>下游带动数</strong>：学会它之后能直接或间接解锁的后续知识点数量，越大说明越值得优先打牢。</li>
+              </ul>
+            </section>
+            <section className="space-y-1.5">
+              <h3 className="font-semibold text-foreground">2. 3 种配色、S–D 重要度标尺与关联度（0%–100%）</h3>
+              <ul className="list-disc pl-4 space-y-1">
+                <li><strong>3 种配色模式</strong>：自动主题分组（语义相近归为同色星团）、所属章节、1–5 掌握度热力。</li>
+                <li><strong>S–D 五档标尺</strong>：S（≥80 必考重中之重）、A（65–79 高频核心）、B（45–64 常规重点）、C（25–44 辅助延伸）、D（&lt;25 背景了解）。</li>
+                <li><strong>关联度 0%–100% 与阈值滑块</strong>：综合先修依赖、易混对比、同对比表/同例题/同考题共现、共同前置基础与文本语义相似度得出；向右拖动「关联阈值」滑块只保留更强关联，让图面更清爽。</li>
+              </ul>
+            </section>
+            <section className="space-y-1.5">
+              <h3 className="font-semibold text-foreground">3. 全端操作指南（电脑 / 平板 / 手机）</h3>
+              <ul className="list-disc pl-4 space-y-1">
+                <li><strong>电脑端</strong>：单击气泡锁定并可点击底部<strong>「仅看近邻」</strong>专注看周围关联圈（再点榜单内近邻可平滑切换中心）；拖拽空白处平移、拖拽单个气泡微调位置、滚轮缩放；双击气泡或点底部<strong>「预览知识卡」</strong>展开正文。</li>
+                <li><strong>平板 / 手机端</strong>：双指捏合缩放、单指拖拽平移；轻点气泡后，直接点底部锁定栏的<strong>「预览知识卡」</strong>即可查看，无需双击。</li>
+              </ul>
+            </section>
+          </>
+        )
+      }
       sidebar={rankingSidebarNode}
       toolbar={
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs">
@@ -1297,10 +1606,10 @@ export function SemanticBubbleGraph({
                 <option value="weakness">
                   {isEn ? 'Personal Weakness Heat' : '个人薄弱热度（错题/遗忘）'}
                 </option>
-                <option value="hub">{isEn ? 'Graph Hub Centrality' : '图谱枢纽度'}</option>
+                <option value="hub">{isEn ? 'Connection Centrality' : '关联中心度'}</option>
                 <option value="gap">{isEn ? 'Mastery Gap' : '掌握度缺口'}</option>
                 <option value="downstream">
-                  {isEn ? 'Downstream Unlock Impact' : '后续解锁影响'}
+                  {isEn ? 'Downstream Unlock Impact' : '下游带动数'}
                 </option>
               </select>
             </label>
@@ -1335,8 +1644,8 @@ export function SemanticBubbleGraph({
                 onChange={(e) => setEdgeThreshold(Number(e.target.value))}
                 className="h-1.5 w-24 accent-primary cursor-pointer"
               />
-              <span className="w-8 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                {edgeThreshold.toFixed(2)}
+              <span className="w-9 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {Math.round(edgeThreshold * 100)}%
               </span>
             </label>
           </div>
@@ -1362,8 +1671,8 @@ export function SemanticBubbleGraph({
             )}
             <span>
               {isEn
-                ? `${visibleNodes.length} bubbles · ${visibleEdges.length} links · ${network.clusters.length} groups`
-                : `${visibleNodes.length} 气泡 · ${visibleEdges.length} 关联 · ${network.clusters.length} 主题组`}
+                ? `${displayedNodes.length} bubbles · ${displayedEdges.length} links · ${network.clusters.length} groups`
+                : `${displayedNodes.length} 气泡 · ${displayedEdges.length} 关联 · ${network.clusters.length} 主题组`}
             </span>
             <Button
               type="button"
@@ -1391,13 +1700,18 @@ export function SemanticBubbleGraph({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
-        onClick={() => {
+        onTouchStart={handleTouchStartCanvas}
+        onTouchMove={handleTouchMoveCanvas}
+        onTouchEnd={handleTouchEndCanvas}
+        onClick={(e) => {
+          if ((e.target as HTMLElement | null)?.closest('[data-graph-hud="true"], [data-bubble-hud="true"]')) {
+            return;
+          }
           if (suppressNextClickRef.current) {
             suppressNextClickRef.current = false;
             return;
           }
-          setLockedId(null);
-          setIsolateNeighborhood(false);
+          handleClearLocked();
         }}
         className={cn(
           'relative w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle/40 select-none touch-none',
@@ -1409,8 +1723,9 @@ export function SemanticBubbleGraph({
           className="h-full w-full cursor-grab active:cursor-grabbing"
         >
           <g transform={`translate(${transform.tx}, ${transform.ty}) scale(${transform.scale})`}>
-            {/* Soft Translucent Cluster Halos & Watermark Labels */}
+            {/* Soft Translucent Cluster Halos & Watermark Labels (hidden cleanly in neighborhood isolation mode) */}
             {colorMetric === 'cluster' &&
+              !isolatedSubgraph &&
               network.clusters.map((cluster) => {
                 const fill = isDark ? cluster.darkColorHex : cluster.colorHex;
                 const dimmed =
@@ -1449,14 +1764,15 @@ export function SemanticBubbleGraph({
               })}
 
             {/* Curved Weighted Semantic Links */}
-            {visibleEdges.map((edge) => {
+            {displayedEdges.map((edge) => {
               const s = visibleNodeMap.get(edge.source);
               const t = visibleNodeMap.get(edge.target);
               if (!s || !t) return null;
               const isHighlighted =
-                focusedNeighborhood !== null &&
-                (edge.source === activeFocusId || edge.target === activeFocusId);
-              const isDimmed = focusedNeighborhood !== null && !isHighlighted;
+                isolatedSubgraph !== null ||
+                (focusedNeighborhood !== null &&
+                  (edge.source === activeFocusId || edge.target === activeFocusId));
+              const isDimmed = !isolatedSubgraph && focusedNeighborhood !== null && !isHighlighted;
               const midX = (s.x + t.x) / 2;
               const midY = (s.y + t.y) / 2;
               const dx = t.x - s.x;
@@ -1482,19 +1798,16 @@ export function SemanticBubbleGraph({
             })}
 
             {/* Semantic Bubbles + Crisp Collision-Free Labels */}
-            {visibleNodes.map((node) => {
+            {displayedNodes.map((node) => {
               const r = getBubbleRadius(node);
               const fill = getBubbleColor(node);
               const isFocused = node.id === activeFocusId;
               const isNeighbor = focusedNeighborhood?.neighborIds.has(node.id) ?? false;
               const isSearchHit = searchMatchIdSet?.has(node.id) ?? false;
-              if (isolateNeighborhood && lockedId && focusedNeighborhood && !isNeighbor) {
-                return null;
-              }
               const isDimmed =
-                (focusedNeighborhood !== null && !isNeighbor) ||
+                (!isolatedSubgraph && focusedNeighborhood !== null && !isNeighbor) ||
                 (searchMatchIdSet !== null && !isSearchHit);
-              const showLabel = visibleLabelIds.has(node.id) || isSearchHit;
+              const showLabel = visibleLabelIds.has(node.id) || isSearchHit || Boolean(isolatedSubgraph);
               const labelText = isEn ? node.titleEn : node.titleZh;
               const shortLabel = labelText.length > 14 ? `${labelText.slice(0, 13)}…` : labelText;
 
@@ -1520,6 +1833,15 @@ export function SemanticBubbleGraph({
                       return;
                     }
                     lockOriginRef.current = 'canvas';
+                    if (isolateNeighborhood) {
+                      // Clicking another neighbor inside isolation keeps preIsolateTransformRef and re-centers on the clicked neighbor
+                      if (lockedId === node.id) {
+                        handleExitIsolation();
+                      } else {
+                        setLockedId(node.id);
+                      }
+                      return;
+                    }
                     setLockedId((prev) => (prev === node.id ? null : node.id));
                   }}
                   onDoubleClick={(e) => {
@@ -1566,10 +1888,12 @@ export function SemanticBubbleGraph({
         </svg>
 
         {/* Interactive Overview Minimap (Click / Drag to Pan) */}
-        {showMinimap && !lockedNode && visibleNodes.length > 0 && (
+        {showMinimap && !lockedNode && displayedNodes.length > 0 && (
           <div
             data-testid="bubble-minimap"
             data-bubble-hud="true"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             className="hidden sm:block absolute bottom-14 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/75 px-2 py-1 text-[10px] text-muted-foreground">
@@ -1610,7 +1934,7 @@ export function SemanticBubbleGraph({
                 }
               }}
             >
-              {visibleNodes.map((n) => (
+              {displayedNodes.map((n) => (
                 <circle
                   key={`mm-${n.id}`}
                   cx={n.x}
@@ -1692,7 +2016,11 @@ export function SemanticBubbleGraph({
                   <span className="font-medium text-foreground">
                     {isEn ? other.titleEn : other.titleZh}
                   </span>{' '}
-                  <span className="font-mono text-primary">({e.weight.toFixed(2)})</span>
+                  <span className="font-mono text-primary">
+                    {isEn
+                      ? `${Math.round(e.weight * 100)}% match`
+                      : `关联度 ${Math.round(e.weight * 100)}%`}
+                  </span>
                   <div className="text-[10px] text-muted-foreground">{evStr}</div>
                 </div>
               );
@@ -1721,7 +2049,8 @@ export function SemanticBubbleGraph({
                 : `最强关联 ${lockedTopNeighbors.length} 项`
             }
             subChips={lockedTopNeighbors.map(
-              ({ node, edge }) => `${isEn ? node.titleEn : node.titleZh} · ${edge.weight.toFixed(2)}`,
+              ({ node, edge }) =>
+                `${isEn ? node.titleEn : node.titleZh} · ${Math.round(edge.weight * 100)}%`,
             )}
             onOpenCard={() => openConceptDrawer(lockedNode.id)}
             onJumpModule={() =>
@@ -1732,16 +2061,13 @@ export function SemanticBubbleGraph({
               })
             }
             isolateActive={isolateNeighborhood}
-            onToggleIsolate={() => setIsolateNeighborhood((v) => !v)}
+            onToggleIsolate={handleToggleIsolate}
             isolateLabelZh="仅看近邻"
             isolateLabelEn="Neighbors only"
             onAskAi={() => handleAskAiExplainCluster(lockedNode)}
             askAiLabelZh="AI 关联提问"
             askAiLabelEn="Ask AI"
-            onClear={() => {
-              setLockedId(null);
-              setIsolateNeighborhood(false);
-            }}
+            onClear={handleClearLocked}
           />
         )}
       </div>

@@ -166,7 +166,7 @@ export function ExamShareStudioDialog({
         data-testid="exam-share-studio-dialog"
         className="flex max-h-[90vh] max-w-4xl flex-col overflow-hidden p-0"
       >
-        <div className="border-b border-border px-5 py-4">
+        <div className="sk-modal-header">
           <div className="flex items-center gap-2 text-xs font-medium text-primary">
             <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>{isEn ? 'Exam Report Share & Export Studio' : '成绩战报分享与离线导出工坊'}</span>
@@ -181,7 +181,7 @@ export function ExamShareStudioDialog({
           </DialogDescription>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto px-5 pt-5 sk-safe-bottom [--sk-pb:1.25rem] lg:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="sk-modal-body grid flex-1 grid-cols-1 gap-5 overflow-y-auto sk-safe-bottom [--sk-pb:1.25rem] lg:grid-cols-[280px_minmax(0,1fr)]">
           {/* Controls Column */}
           <div className="space-y-4">
             <div className="space-y-2">

@@ -16,9 +16,10 @@ const buttonVariants = cva(
         soft: 'bg-primary-soft text-primary hover:opacity-90',
       },
       size: {
-        default: 'h-9 px-3.5 py-0',
-        sm: 'h-8 px-2.5 py-0 text-xs',
-        xs: 'h-7 px-2 py-0 text-xs',
+        default: 'h-9 px-4 py-0 gap-2',
+        sm: 'h-8 px-3.5 py-0 text-xs gap-1.5',
+        xs: 'h-7 px-2.5 py-0 text-xs gap-1.5',
+        '2xs': 'h-6 px-2 py-0 text-[11px] gap-1',
         icon: 'h-8 w-8 p-0',
       },
     },

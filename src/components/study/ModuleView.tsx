@@ -17,17 +17,19 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { CompiledBilingualBlock, CompiledModule, LanguageMode, MasteryStatus } from '@schema/index';
-import { useConceptFilter, useStudy } from '@/engine/study-context';
+import { useConceptFilter, useStudy, useToast } from '@/engine/study-context';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { MASTERY_STATUS_META, computeMasterySummary } from '@/lib/mastery';
 import {
   isShortcutBlockedTarget,
-  matchesShortcutEvent,
+  matchFlagShortcutAction,
+  matchesShortcutAction,
   useShortcutBindings,
   type ShortcutActionId,
 } from '@/lib/shortcuts';
+import { notifyFlagFeedback } from './FlagPickerPopover';
 import { ConceptFilterBar } from './ConceptFilterBar';
 import { KnowledgeCard } from './KnowledgeCard';
 import { BilingualContent } from './BilingualContent';
@@ -35,12 +37,6 @@ import { WorkedExample } from './WorkedExample';
 import { ComparisonMatrix } from './ComparisonMatrix';
 import { Callout, DiagramBlock } from './CalloutAndDiagram';
 import { RichHtml } from './RichHtml';
-import {
-  TEXT_HIGHLIGHTS_CHANGE_EVENT,
-  applyTextHighlightsToContainer,
-  loadCourseTextHighlights,
-  removeTextHighlight,
-} from '@/lib/text-highlights';
 import {
   PERSONAL_CARDS_CHANGE_EVENT,
   deletePersonalCard,
@@ -160,6 +156,9 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     setClozeEnabled,
     getConceptStatus,
     setConceptMastery,
+    getConceptFlag,
+    setConceptFlag,
+    lastUsedFlagColor,
     toggleConceptInDefaultCollection,
     activeConceptId,
     setActiveConceptId,
@@ -172,6 +171,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     showToast,
     navigate,
   } = useStudy();
+  const { clearToast } = useToast();
   const {
     cramPriorityFilter,
     setCramPriorityFilter,
@@ -452,57 +452,8 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     return items.sort((a, b) => b.date.localeCompare(a.date));
   }, [timelineView, visibleBlocks, locale]);
 
-  // Restore persisted offline text highlights inside this module and allow Alt+Click or double-click to clear
-  useEffect(() => {
-    const container = contentStreamRef.current;
-    if (!container) return;
-
-    const repaint = () => {
-      const records = loadCourseTextHighlights(activeCourse.meta.id, module.meta.id);
-      applyTextHighlightsToContainer(container, records, locale === 'en');
-    };
-
-    const rafId = window.requestAnimationFrame(repaint);
-
-    const onChange = () => repaint();
-    const onClick = (e: MouseEvent) => {
-      if (!e.altKey) return;
-      const mark = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-        'mark[data-sk-highlight-id]',
-      );
-      if (!mark) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const id = mark.getAttribute('data-sk-highlight-id');
-      if (id) {
-        removeTextHighlight(id);
-        showToast(locale === 'en' ? 'Removed highlight' : '已移除文本高亮');
-      }
-    };
-    const onDblClick = (e: MouseEvent) => {
-      const mark = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-        'mark[data-sk-highlight-id]',
-      );
-      if (!mark) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const id = mark.getAttribute('data-sk-highlight-id');
-      if (id) {
-        removeTextHighlight(id);
-        showToast(locale === 'en' ? 'Removed highlight' : '已移除文本高亮');
-      }
-    };
-
-    window.addEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onChange);
-    container.addEventListener('click', onClick);
-    container.addEventListener('dblclick', onDblClick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onChange);
-      container.removeEventListener('click', onClick);
-      container.removeEventListener('dblclick', onDblClick);
-    };
-  }, [activeCourse.meta.id, module.meta.id, visibleBlocks.length, languageMode, locale, showToast]);
+  // Note (v4.5 T6.4): Offline text highlights & wavy excerpt annotations are now rendered in a single
+  // offscreen pass inside <RichHtml>, eliminating live-DOM mutation and React removeChild crashes.
 
   // Clear stale activeConceptId when switching modules or when filtered out
   useEffect(() => {
@@ -511,7 +462,8 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     }
   }, [activeConceptId, visibleConceptIds, setActiveConceptId]);
 
-  // Fast Module Card Keyboard Flow: j/k navigate, 1-5 rate, b bookmark, f flag, n note, a ask AI
+  // Fast Module Card Keyboard Flow (Layer 2 bubble):
+  // j/k navigate, 1-5 mastery, 6-0 five-color flags, f quick flag/clear, Shift+F picker, s bookmark, n note, a ask AI
   useEffect(() => {
     if (route.view !== 'module' || visibleConceptIds.length === 0) return;
 
@@ -547,7 +499,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isShortcutBlockedTarget(e)) return;
 
-      if (matchesShortcutEvent(e, shortcutBindings['card-next'])) {
+      if (matchesShortcutAction(e, 'card-next', shortcutBindings)) {
         e.preventDefault();
         const curIdx = activeConceptId ? visibleConceptIds.indexOf(activeConceptId) : -1;
         const nextIdx =
@@ -562,7 +514,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (matchesShortcutEvent(e, shortcutBindings['card-prev'])) {
+      if (matchesShortcutAction(e, 'card-prev', shortcutBindings)) {
         e.preventDefault();
         const curIdx = activeConceptId ? visibleConceptIds.indexOf(activeConceptId) : -1;
         const prevIdx =
@@ -579,7 +531,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
       for (let levelNum = 1; levelNum <= 5; levelNum++) {
         const actionId = `card-mastery-${levelNum}` as ShortcutActionId;
-        if (matchesShortcutEvent(e, shortcutBindings[actionId])) {
+        if (matchesShortcutAction(e, actionId, shortcutBindings)) {
           e.preventDefault();
           const targetId = resolveTargetConceptId();
           if (!targetId) return;
@@ -604,7 +556,45 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         }
       }
 
-      if (matchesShortcutEvent(e, shortcutBindings['card-bookmark'])) {
+      // Top-row 6–0 direct 5-color flag toggle (same color clears, other color switches)
+      const directFlagColor = matchFlagShortcutAction(e, 'module', shortcutBindings);
+      if (directFlagColor) {
+        e.preventDefault();
+        const targetId = resolveTargetConceptId();
+        if (!targetId) return;
+        const prevColor = getConceptFlag(targetId);
+        const nextColor = prevColor === directFlagColor ? null : directFlagColor;
+        void setConceptFlag(targetId, nextColor);
+        notifyFlagFeedback(prevColor, nextColor, { locale, showToast, clearToast });
+        return;
+      }
+
+      // Shift+F opens the 5-color flag picker popover on the focused card
+      if (matchesShortcutAction(e, 'card-flag-picker', shortcutBindings)) {
+        e.preventDefault();
+        const targetId = resolveTargetConceptId();
+        if (!targetId) return;
+        window.dispatchEvent(
+          new CustomEvent('scholarkit:concept-card-action', {
+            detail: { conceptId: targetId, action: 'flag-picker' },
+          }),
+        );
+        return;
+      }
+
+      // F quick-toggles flag: clears if flagged, otherwise applies lastUsedFlagColor ?? 'red'
+      if (matchesShortcutAction(e, 'card-flag', shortcutBindings)) {
+        e.preventDefault();
+        const targetId = resolveTargetConceptId();
+        if (!targetId) return;
+        const prevColor = getConceptFlag(targetId);
+        const nextColor = prevColor ? null : (lastUsedFlagColor ?? 'red');
+        void setConceptFlag(targetId, nextColor);
+        notifyFlagFeedback(prevColor, nextColor, { locale, showToast, clearToast });
+        return;
+      }
+
+      if (matchesShortcutAction(e, 'card-bookmark', shortcutBindings)) {
         e.preventDefault();
         const targetId = resolveTargetConceptId();
         if (!targetId) return;
@@ -612,19 +602,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (matchesShortcutEvent(e, shortcutBindings['card-flag'])) {
-        e.preventDefault();
-        const targetId = resolveTargetConceptId();
-        if (!targetId) return;
-        window.dispatchEvent(
-          new CustomEvent('scholarkit:concept-card-action', {
-            detail: { conceptId: targetId, action: 'flag' },
-          }),
-        );
-        return;
-      }
-
-      if (matchesShortcutEvent(e, shortcutBindings['card-note'])) {
+      if (matchesShortcutAction(e, 'card-note', shortcutBindings)) {
         e.preventDefault();
         const targetId = resolveTargetConceptId();
         if (!targetId) return;
@@ -636,7 +614,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         return;
       }
 
-      if (matchesShortcutEvent(e, shortcutBindings['card-ask-ai'])) {
+      if (matchesShortcutAction(e, 'card-ask-ai', shortcutBindings)) {
         e.preventDefault();
         const targetId = resolveTargetConceptId();
         if (!targetId) return;
@@ -660,10 +638,14 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     setActiveConceptId,
     getConceptStatus,
     setConceptMastery,
+    getConceptFlag,
+    setConceptFlag,
+    lastUsedFlagColor,
     toggleConceptInDefaultCollection,
     activeCourse.concepts,
     openAiTutor,
     showToast,
+    clearToast,
     locale,
     pickText,
   ]);
