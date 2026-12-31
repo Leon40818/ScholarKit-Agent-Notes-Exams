@@ -17,6 +17,7 @@ export function AiTutorPanel() {
     config,
     settingsOpen,
     setSettingsOpen,
+    settingsInitialTab,
     memoryDrawerOpen,
     setMemoryDrawerOpen,
     workspace,
@@ -130,12 +131,13 @@ export function AiTutorPanel() {
           document.body,
         )}
 
-      {/* BYOK Settings Modal */}
+      {/* AI Settings Modal */}
       <AiSettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         config={config}
         onSave={handleSaveConfig}
+        initialTab={settingsInitialTab}
       />
 
       {/* Personal Memory Bank Drawer */}

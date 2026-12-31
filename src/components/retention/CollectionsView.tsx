@@ -25,6 +25,8 @@ import type { CollectionAccent } from '@/engine/db';
 import { DEFAULT_COLLECTION_NAME, useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { useListView } from '@/hooks/useListView';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
 import {
@@ -577,8 +579,8 @@ export function CollectionsView() {
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {locale === 'en'
-              ? 'Organize high-yield topics, easily confused concepts, and cram lists into custom groups, then launch scoped FSRS flashcards or targeted exams in one click.'
-              : '将高频考点、易混概念与考前冲刺清单按主题分组归档，一键发起本组 FSRS 记忆卡抽背或按考点组卷刷题。'}
+              ? 'Organize high-yield topics, easily confused concepts, and cram lists into custom groups, then launch scoped flashcards or targeted exams in one click.'
+              : '将高频考点、易混概念与考前冲刺清单按主题分组归档，一键发起本组记忆卡抽背或按考点组卷刷题。'}
           </p>
         </div>
 
@@ -952,7 +954,7 @@ export function CollectionsView() {
               <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
               {locale === 'en'
                 ? `Study Group Flashcards (${matchingFsrsCards.length})`
-                : `仅抽本组 FSRS 记忆卡 (${matchingFsrsCards.length} 张)`}
+                : `仅抽本组记忆卡 (${matchingFsrsCards.length} 张)`}
             </Button>
             <Button
               size="sm"
@@ -1057,7 +1059,10 @@ export function CollectionsView() {
                   <button
                     type="button"
                     data-testid="collections-filter-reset"
-                    onClick={resetConceptFilter}
+                    onClick={() => {
+                      resetConceptFilter();
+                      setDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+                    }}
                     title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
                     aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
                     className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
@@ -1224,141 +1229,222 @@ export function CollectionsView() {
           </Button>
         </div>
       ) : (
-        <div className="space-y-5">
-          {(() => {
-            const showDateHeaders = sortMode === 'recent' || sortMode === 'oldest';
-            let lastGroupKey = '';
-            return visibleIds.map((cid) => {
-              const rec = activeCourse.concepts[cid];
-              if (!rec) return null;
-              const modMeta = moduleMetaMap.get(rec.concept.moduleId);
-              const memberColIds = getConceptCollectionIds(cid);
-              const itemFlagColor = getConceptFlag(cid);
-              const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
-              const activeColDisplayName = activeCollection
-                ? getCollectionDisplayName(activeCollection, locale)
-                : '';
-              const itemTs = itemTimestampMap.get(cid);
-              const relDate = formatShortRelativeDate(itemTs, locale);
-              const group = showDateHeaders ? getDateGroupBucket(itemTs, locale) : null;
-              const emitHeader = Boolean(group && group.key !== lastGroupKey);
-              if (group) lastGroupKey = group.key;
-
-              return (
-                <div key={cid} className="space-y-1.5">
-                  {emitHeader && group && (
-                    <div className="flex items-center gap-2 pt-1 text-[11px] font-medium text-muted-foreground">
-                      <span>{group.label}</span>
-                      <span className="h-px flex-1 bg-border/60" />
-                    </div>
-                  )}
-                  <div className="no-print flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
-                    <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                      <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
-                        {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
-                      </span>
-                      <span>{pickText(rec.moduleTitle)}</span>
-                      {relDate && (
-                        <span
-                          title={relDate.full}
-                          className="inline-flex items-center gap-1 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
-                        >
-                          <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                          {relDate.short}
-                        </span>
-                      )}
-                      {itemFlagColor && itemFlagMeta && (
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
-                            itemFlagMeta.badgeClass,
-                          )}
-                        >
-                          <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                          {getFlagLabel(itemFlagColor, locale)}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigate({
-                            view: 'module',
-                            moduleId: rec.concept.moduleId,
-                            anchor: `concept-${cid}`,
-                          })
-                        }
-                        className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline cursor-pointer"
-                      >
-                        {locale === 'en' ? 'Jump to Module' : '前往本章定位'}
-                        <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {isVirtualCollected &&
-                        memberColIds.map((colId) => {
-                          const col = collectionLookup.get(colId);
-                          if (!col) return null;
-                          return (
-                            <button
-                              key={colId}
-                              type="button"
-                              onClick={() => handleSelectGroup(colId)}
-                              className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10.5px] text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
-                            >
-                              <span
-                                aria-hidden="true"
-                                className={cn(
-                                  'h-1.5 w-1.5 rounded-full',
-                                  ACCENT_DOT_MAP[col.accent ?? 'primary'],
-                                )}
-                              />
-                              {getCollectionDisplayName(col, locale)}
-                            </button>
-                          );
-                        })}
-
-                      {activeCollection && (
-                        <button
-                          type="button"
-                          onClick={() => void toggleConceptInCollection(cid, activeCollection.id)}
-                          className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
-                          title={
-                            locale === 'en'
-                              ? `Remove from "${activeColDisplayName}"`
-                              : `从「${activeColDisplayName}」移出此知识点`
-                          }
-                        >
-                          <X className="h-3 w-3" strokeWidth={1.75} />
-                          {locale === 'en' ? 'Remove' : '移出本组'}
-                        </button>
-                      )}
-
-                      {isVirtualFlagged && (
-                        <button
-                          type="button"
-                          onClick={() => void setConceptFlag(cid, null)}
-                          className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
-                        >
-                          <FlagOff className="h-3 w-3" strokeWidth={1.75} />
-                          {locale === 'en' ? 'Clear Flag' : '取消标旗'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <KnowledgeCard
-                    concept={rec.concept}
-                    inDrawer={false}
-                    revealAllSignal={clozeRevealSignal}
-                    hideAllSignal={clozeHideSignal}
-                  />
-                </div>
-              );
-            });
-          })()}
-        </div>
+        <PaginatedConceptCardsList
+          visibleIds={visibleIds}
+          sortMode={sortMode}
+          activeCourse={activeCourse}
+          moduleMetaMap={moduleMetaMap}
+          getConceptCollectionIds={getConceptCollectionIds}
+          getConceptFlag={getConceptFlag}
+          activeCollection={activeCollection}
+          itemTimestampMap={itemTimestampMap}
+          locale={locale}
+          pickText={pickText}
+          navigate={navigate}
+          isVirtualCollected={isVirtualCollected}
+          isVirtualFlagged={isVirtualFlagged}
+          collectionLookup={collectionLookup}
+          handleSelectGroup={handleSelectGroup}
+          toggleConceptInCollection={toggleConceptInCollection}
+          setConceptFlag={setConceptFlag}
+          clozeRevealSignal={clozeRevealSignal}
+          clozeHideSignal={clozeHideSignal}
+        />
       )}
+    </div>
+  );
+}
+
+function PaginatedConceptCardsList({
+  visibleIds,
+  sortMode,
+  activeCourse,
+  moduleMetaMap,
+  getConceptCollectionIds,
+  getConceptFlag,
+  activeCollection,
+  itemTimestampMap,
+  locale,
+  pickText,
+  navigate,
+  isVirtualCollected,
+  isVirtualFlagged,
+  collectionLookup,
+  handleSelectGroup,
+  toggleConceptInCollection,
+  setConceptFlag,
+  clozeRevealSignal,
+  clozeHideSignal,
+}: {
+  visibleIds: string[];
+  sortMode: CollectionSortMode;
+  activeCourse: ReturnType<typeof useStudy>['activeCourse'];
+  moduleMetaMap: Map<string, { order: number; week?: number; title: { en: string; zh: string } }>;
+  getConceptCollectionIds: (cid: string) => string[];
+  getConceptFlag: (cid: string) => ReturnType<ReturnType<typeof useStudy>['getConceptFlag']>;
+  activeCollection: ReturnType<typeof useStudy>['collections'][number] | null;
+  itemTimestampMap: Map<string, string | undefined>;
+  locale: 'zh-CN' | 'en';
+  pickText: (b: { en?: string; zh?: string }) => string;
+  navigate: ReturnType<typeof useStudy>['navigate'];
+  isVirtualCollected: boolean;
+  isVirtualFlagged: boolean;
+  collectionLookup: Map<string, ReturnType<typeof useStudy>['collections'][number]>;
+  handleSelectGroup: (id: string) => void;
+  toggleConceptInCollection: ReturnType<typeof useStudy>['toggleConceptInCollection'];
+  setConceptFlag: ReturnType<typeof useStudy>['setConceptFlag'];
+  clozeRevealSignal: number;
+  clozeHideSignal: number;
+}) {
+  const listView = useListView({
+    items: visibleIds,
+    initialPageSize: 10,
+  });
+
+  const showDateHeaders = sortMode === 'recent' || sortMode === 'oldest';
+  let lastGroupKey = '';
+
+  return (
+    <div className="space-y-5">
+      {listView.pageItems.map((cid) => {
+        const rec = activeCourse.concepts[cid];
+        if (!rec) return null;
+        const modMeta = moduleMetaMap.get(rec.concept.moduleId);
+        const memberColIds = getConceptCollectionIds(cid);
+        const itemFlagColor = getConceptFlag(cid);
+        const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
+        const activeColDisplayName = activeCollection
+          ? getCollectionDisplayName(activeCollection, locale)
+          : '';
+        const itemTs = itemTimestampMap.get(cid);
+        const relDate = formatShortRelativeDate(itemTs, locale);
+        const group = showDateHeaders ? getDateGroupBucket(itemTs, locale) : null;
+        const emitHeader = Boolean(group && group.key !== lastGroupKey);
+        if (group) lastGroupKey = group.key;
+
+        return (
+          <div key={cid} className="space-y-1.5">
+            {emitHeader && group && (
+              <div className="flex items-center gap-2 pt-1 text-[11px] font-medium text-muted-foreground">
+                <span>{group.label}</span>
+                <span className="h-px flex-1 bg-border/60" />
+              </div>
+            )}
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
+                  {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
+                </span>
+                <span>{pickText(rec.moduleTitle)}</span>
+                {relDate && (
+                  <span
+                    title={relDate.full}
+                    className="inline-flex items-center gap-1 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                  >
+                    <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                    {relDate.short}
+                  </span>
+                )}
+                {itemFlagColor && itemFlagMeta && (
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
+                      itemFlagMeta.badgeClass,
+                    )}
+                  >
+                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    {getFlagLabel(itemFlagColor, locale)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      view: 'module',
+                      moduleId: rec.concept.moduleId,
+                      anchor: `concept-${cid}`,
+                    })
+                  }
+                  className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline cursor-pointer"
+                >
+                  {locale === 'en' ? 'Jump to Module' : '前往本章定位'}
+                  <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isVirtualCollected &&
+                  memberColIds.map((colId) => {
+                    const col = collectionLookup.get(colId);
+                    if (!col) return null;
+                    return (
+                      <button
+                        key={colId}
+                        type="button"
+                        onClick={() => handleSelectGroup(colId)}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10.5px] text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'h-1.5 w-1.5 rounded-full',
+                            ACCENT_DOT_MAP[col.accent ?? 'primary'],
+                          )}
+                        />
+                        {getCollectionDisplayName(col, locale)}
+                      </button>
+                    );
+                  })}
+
+                {activeCollection && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleConceptInCollection(cid, activeCollection.id)}
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
+                    title={
+                      locale === 'en'
+                        ? `Remove from "${activeColDisplayName}"`
+                        : `从「${activeColDisplayName}」移出此知识点`
+                    }
+                  >
+                    <X className="h-3 w-3" strokeWidth={1.75} />
+                    {locale === 'en' ? 'Remove' : '移出本组'}
+                  </button>
+                )}
+
+                {isVirtualFlagged && (
+                  <button
+                    type="button"
+                    onClick={() => void setConceptFlag(cid, null)}
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sem-core/40 hover:bg-sem-core-soft/50 hover:text-sem-core transition-colors cursor-pointer"
+                  >
+                    <FlagOff className="h-3 w-3" strokeWidth={1.75} />
+                    {locale === 'en' ? 'Clear Flag' : '取消标旗'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <KnowledgeCard
+              concept={rec.concept}
+              inDrawer={false}
+              revealAllSignal={clozeRevealSignal}
+              hideAllSignal={clozeHideSignal}
+            />
+          </div>
+        );
+      })}
+      <ListPaginationBar
+        testId="collections-pagination"
+        totalItems={listView.filteredCount}
+        page={listView.page}
+        totalPages={listView.totalPages}
+        pageSize={listView.pageSize}
+        startIndex={listView.startIndex}
+        endIndex={listView.endIndex}
+        onPageChange={listView.setPage}
+        onPageSizeChange={listView.setPageSize}
+      />
     </div>
   );
 }

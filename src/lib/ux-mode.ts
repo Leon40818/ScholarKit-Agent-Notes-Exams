@@ -96,6 +96,14 @@ export const JARGON_PLAIN_MAP: readonly PlainLanguageTermMapping[] = [
   { key: 'prereq_dag', standardZh: '学习先后路径图', advancedZh: '先修依赖 DAG 图谱', standardEn: 'Learning Path Map', advancedEn: 'Prerequisite DAG' },
   { key: 'leech', standardZh: '反复卡壳难记卡', advancedZh: 'Leech 水蛭卡', standardEn: 'Stubborn Card', advancedEn: 'Leech Card' },
   { key: 'bury', standardZh: '跳过到明天', advancedZh: 'Bury 今日搁置', standardEn: 'Skip Until Tomorrow', advancedEn: 'Bury Today' },
+  // Unified plain-language analytics terms (identical clear phrasing in both modes — never leak OLAP/GMAT/GRE/psychometric jargon)
+  { key: 'loss_breakdown', standardZh: '失分原因分布', advancedZh: '失分原因分布', standardEn: 'Score Loss Breakdown', advancedEn: 'Score Loss Breakdown' },
+  { key: 'true_mastery', standardZh: '真实掌握率（不含蒙对）', advancedZh: '真实掌握率（不含蒙对）', standardEn: 'True Mastery (Excl. Guesses)', advancedEn: 'True Mastery (Excl. Guesses)' },
+  { key: 'genuine_effort', standardZh: '认真作答比例', advancedZh: '认真作答比例', standardEn: 'Engaged Answer Rate', advancedEn: 'Engaged Answer Rate' },
+  { key: 'cross_matrix', standardZh: '双维交叉表现表', advancedZh: '双维交叉表现表', standardEn: 'Cross-Performance Matrix', advancedEn: 'Cross-Performance Matrix' },
+  { key: 'calibration', standardZh: '信心准不准与改答案得失', advancedZh: '信心准不准与改答案得失', standardEn: 'Confidence & Answer-Change Audit', advancedEn: 'Confidence & Answer-Change Audit' },
+  { key: 'root_cause', standardZh: '需先补牢的前置知识', advancedZh: '需先补牢的前置知识', standardEn: 'Foundational Prerequisites to Fix First', advancedEn: 'Foundational Prerequisites to Fix First' },
+  { key: 'pacing_pulse', standardZh: '全卷题序用时节奏', advancedZh: '全卷题序用时节奏', standardEn: 'Question-by-Question Pacing', advancedEn: 'Question-by-Question Pacing' },
 ] as const;
 
 const JARGON_BY_KEY = new Map<string, PlainLanguageTermMapping>(

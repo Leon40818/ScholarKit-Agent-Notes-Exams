@@ -37,6 +37,8 @@ import {
   SheetContent,
 } from '@/components/ui/dialog';
 import { FilterCheckbox, FormFieldHeader } from '@/components/ui/filter-checkbox';
+import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { useListView } from '@/hooks/useListView';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -220,15 +222,13 @@ export function AiMemoryDrawer({
 
   const filteredConceptOptions = useMemo(() => {
     const q = conceptSearch.trim().toLowerCase();
-    if (!q) return allCourseConcepts.slice(0, 24);
-    return allCourseConcepts
-      .filter(
-        (c) =>
-          c.titleZh.toLowerCase().includes(q) ||
-          c.titleEn.toLowerCase().includes(q) ||
-          c.id.toLowerCase().includes(q),
-      )
-      .slice(0, 24);
+    if (!q) return allCourseConcepts;
+    return allCourseConcepts.filter(
+      (c) =>
+        c.titleZh.toLowerCase().includes(q) ||
+        c.titleEn.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q),
+    );
   }, [allCourseConcepts, conceptSearch]);
 
   const countsByKind = useMemo(() => {
@@ -267,6 +267,11 @@ export function AiMemoryDrawer({
       return haystack.includes(q);
     });
   }, [memories, kindFilter, searchQuery, course.concepts]);
+
+  const memoryListView = useListView({
+    items: filteredMemories,
+    initialPageSize: 10,
+  });
 
   const openCreateForm = () => {
     setForm(createEmptyForm());
@@ -814,7 +819,7 @@ export function AiMemoryDrawer({
                                 boostFsrs: checked,
                               }))
                             }
-                            label={isEn ? 'Boost FSRS priority' : '提升关联 FSRS 复习权重'}
+                            label={isEn ? 'Boost review priority' : '提升关联复习权重'}
                           />
                         </div>
                       )}
@@ -1147,7 +1152,7 @@ export function AiMemoryDrawer({
                         boostFsrs: checked,
                       }))
                     }
-                    label={isEn ? 'Boost FSRS priority' : '提升关联 FSRS 复习权重'}
+                    label={isEn ? 'Boost review priority' : '提升关联复习权重'}
                   />
                 </div>
               )}
@@ -1226,7 +1231,7 @@ export function AiMemoryDrawer({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredMemories.map((m) => {
+              {memoryListView.pageItems.map((m) => {
                 const cooled = isMemoryCooled(
                   m,
                   getConceptStatus,
@@ -1463,6 +1468,17 @@ export function AiMemoryDrawer({
                   </article>
                 );
               })}
+              <ListPaginationBar
+                testId="ai-memory-pagination"
+                totalItems={memoryListView.filteredCount}
+                page={memoryListView.page}
+                totalPages={memoryListView.totalPages}
+                pageSize={memoryListView.pageSize}
+                startIndex={memoryListView.startIndex}
+                endIndex={memoryListView.endIndex}
+                onPageChange={memoryListView.setPage}
+                onPageSizeChange={memoryListView.setPageSize}
+              />
             </div>
           )}
         </div>

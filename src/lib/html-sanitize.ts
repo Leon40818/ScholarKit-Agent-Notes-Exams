@@ -128,6 +128,7 @@ const ALLOWED_GLOBAL_HTML_ATTRS = new Set<string>([
   'data-revealed',
   'data-term-id',
   'data-language',
+  'data-sk-recall-cues',
   'style',
 ]);
 

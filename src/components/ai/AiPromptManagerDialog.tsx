@@ -434,7 +434,7 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
             </DialogTitle>
             <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
               {isEn
-                ? 'Synced across IndexedDB & Local-File-Only backups; contains zero API keys.'
+                ? 'Synced across local browser storage & mounted file backups; contains zero API keys.'
                 : '配置自动随学习进度备份与本地隐私文件同步，不含任何 API 密钥。'}
             </DialogDescription>
           </div>
@@ -472,7 +472,7 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto sk-scroll-pane px-5 pt-5 space-y-4 sk-safe-bottom [--sk-pb:1.25rem]">
           {/* ─── TAB 1: AGENTS & READ-ONLY VISUAL STANDARDS ─── */}
           {activeTab === 'agents' && (
             <div className="space-y-4">

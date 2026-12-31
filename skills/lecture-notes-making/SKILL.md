@@ -19,9 +19,9 @@ description: Create weekly self-study course handbooks or exam revision collecti
 
 1. **确定课程与周次。** 检查当前工作区的 `outputs/course.yaml` 与 `outputs/modules/`；一周或一主题一份 `.md` 源稿，同周多份课件合并。首次初始化课程目录与构建命令见[课程维护约定](references/course-workflow.md)。
 2. **先 OCR，再读文本（可选 OCR 桥接）。** 若工作区同级安装了[PDF阅读技能](../pdf-image-reader/SKILL.md)，执行 `scripts/prepare_lecture.py <原PDF> --workspace <任务工作区根目录>`，按顺序完成 `prepare → extract` 并将阅读产物收纳到 `<课件名>.ocr/`。返回 `text_ready` 后先读 `index_file` 和分页 `text_file`，仅在文本暴露图表、复杂公式、乱码或待核引文时对指定页 `render` 查看或调用[图像细查技能](../image-detail-inspector/SKILL.md)。未读/未核实范围必须披露。
-3. **确定教学范围与重点。** 围绕本章核心问题确定概念依赖与教学顺序；优先级（`core` / `important` / `background`）区分教师强调与整理判断，并主动查阅指定教材或可靠公开文档。
+3. **确定教学范围与重点。** 围绕本章核心问题确定概念依赖与教学顺序；优先级（`core` / `important` / `background`）区分教师强调与整理判断，并支持可选 `importance="0-100"` 量化重要度属性（对应 5 档：`S 85–100 必考核心` / `A 70–84 高频重点` / `B 55–69 常规常考` / `C 40–54 补充细节` / `D 0–39 低重要度`；省略时引擎自动按大纲权重 + 模拟卷实证考频 + 图谱枢纽 + 教学密度客观量化），主动查阅指定教材或可靠公开文档。
 4. **编写 ScholarKit Schema v1.2 记忆/理解/辨析双语讲义。** 必读[双语与讲解规范](references/knowledge-writing.md)、[内容分层规范](references/learning-layers.md)与[双语呈现规范](references/bilingual-presentation.md)，以[周讲义模板](templates/week.md)为起点编写 `outputs/modules/<NN>-<slug>.md`：
-   - **原子概念卡（Atomic Card Discipline）**：每张 `::::concept` 聚焦单一核心机制/概念，英文正文建议 **≤ 140 词**（考前速记单卡总字符 ≤ 1,200），支持可选 `memoryAnchor="一句话口诀"` 作为记忆锚点；超载时拆分为多张通过 `prereqs` / `relations` 互联的原子卡，绝不堆砌巨型长卡。
+   - **原子概念卡（Atomic Card Discipline）**：每张 `::::concept` 聚焦单一核心机制/概念，英文正文建议 **≤ 140 词**（考前速记单卡总字符 ≤ 1,200），支持可选 `memoryAnchor="一句话口诀"` 作为记忆锚点及可选 `importance="0-100"` 显式量化分（支持全站「隐藏低重要度 C/D」筛选）；超载时拆分为多张通过 `prereqs` / `relations` 互联的原子卡，绝不堆砌巨型长卡。
    - **精准主动回忆挖空（Precision Cloze）**：每张 `::::concept` 挖 **2–4 空**、单空 **≤ 4 英文词**（仅挖决定性判据、关键术语、公式核心项），FSRS 以主语种单份抽卡，严禁整句挖空或全章清零挖空凑低均值。
    - **核心机制直觉三步弧（Intuition Arc）**：凡含 ≥ 3 个核心概念的机制章节，配置 **2–3 个双语 `::::intuition` 块**，遵循「生活锚点 → 映射机制 → 边界失效点」三步法建立深度理解，绝不省略直觉直接抛公式。
    - **精炼近邻辨析矩阵（Scannable `::::compare`）**：列数 **≤ 4 列**、单格中位 **≤ 10 英文词**，首列 `[!]` 行写清 **1 条二元决策规则**；`::::compare` / `::::example` / `::::pitfall` / `::::condition` / `::::intuition` / `::::proof` / `::::note` 全块统一 `::::` 外层 + `:::en` / `:::zh` 双语成对子块。

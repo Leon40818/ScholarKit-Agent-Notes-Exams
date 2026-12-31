@@ -10,12 +10,12 @@ import {
 import { PROVIDER_LABEL, isProfileReady } from '@/engine/ai-config';
 import {
   THINKING_DIAL_LABELS,
-  THINKING_DIAL_LEVELS,
   formatThinkingParamPreview,
   profileToDialLevel,
   resolveThinkingCapability,
   type ThinkingDialLevel,
 } from '@/engine/ai-thinking';
+import { DIAL_LEVELS, EffortVisualSlider } from '@/components/ui/effort-visual-slider';
 import { renderCapabilityIcon } from './helpers';
 import type { AiTutorController } from './useAiTutorController';
 import { cn } from '@/lib/utils';
@@ -264,40 +264,16 @@ export function ComposerModelSwitcher({ ctrl }: { ctrl: AiTutorController }) {
               </span>
             </div>
 
-            <div
-              role="radiogroup"
-              aria-label={isEn ? 'Thinking effort level' : '思考强度档位'}
-              className="grid grid-cols-6 gap-1"
-            >
-              {THINKING_DIAL_LEVELS.map((level: ThinkingDialLevel) => {
-                const isAllowed =
-                  !thinkingCap.disabled && thinkingCap.allowedLevels.includes(level);
-                const isSelected = !thinkingCap.disabled && currentDialLevel === level;
-                return (
-                  <button
-                    key={level}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    disabled={!isAllowed}
-                    data-testid={`ai-thinking-dial-${level}`}
-                    onClick={() => handleSelectThinkingDialLevel(level, thinkingCap)}
-                    className={cn(
-                      'h-6 rounded-md border text-[10.5px] font-medium transition-colors',
-                      isSelected
-                        ? 'border-primary bg-primary text-primary-foreground shadow-xs'
-                        : isAllowed
-                          ? 'border-border bg-surface text-foreground hover:bg-surface-subtle cursor-pointer'
-                          : 'border-border/50 bg-surface/40 text-muted-foreground/45 cursor-not-allowed',
-                    )}
-                  >
-                    {isEn
-                      ? THINKING_DIAL_LABELS[level].shortEn
-                      : THINKING_DIAL_LABELS[level].shortZh}
-                  </button>
-                );
-              })}
-            </div>
+            <EffortVisualSlider<ThinkingDialLevel>
+              value={currentDialLevel}
+              stops={DIAL_LEVELS}
+              allowedValues={thinkingCap.disabled ? [] : thinkingCap.allowedLevels}
+              disabled={thinkingCap.disabled}
+              hideHeader
+              compact
+              stopTestIdPrefix="ai-thinking-dial"
+              onChange={(level) => handleSelectThinkingDialLevel(level, thinkingCap)}
+            />
 
             {thinkingCap.disabled && (
               <p

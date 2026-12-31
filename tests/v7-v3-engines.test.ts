@@ -350,7 +350,10 @@ test('1. context-metrics: null guards, exact formatting, weighted session cache 
   assert.equal(inferModelContextLimit('llama-3.3-70b').limitTokens, 32_000);
   const overridden = inferModelContextLimit('gpt-4o-mini', 64_000);
   assert.equal(overridden.limitTokens, 64_000);
-  assert.equal(overridden.inferred, false);
+  assert.equal(overridden.source, 'manual');
+  const measured = inferModelContextLimit('gpt-4o-mini', null, 256_000);
+  assert.equal(measured.limitTokens, 256_000);
+  assert.equal(measured.source, 'measured');
 
   // Turn cache hit rate: missing cachedInputTokens -> null (NEVER 0%)
   assert.equal(
@@ -1224,7 +1227,7 @@ test('5. learning-analytics: retrievability formula, zero-cold-start NaN safety,
   const reportPrompt = buildDiagnosticsReportPrompt(pack, 'exam_sprint');
   assert.ok(reportPrompt.userPrompt.includes('"trueRetentionPct":50'));
   const mdOut = formatDiagnosticsPackMarkdown(pack, 'fsrs_tuning');
-  assert.ok(mdOut.includes('FSRS 记忆曲线'));
+  assert.ok(mdOut.includes('记忆曲线与复习节奏调优报告'));
 
   // 5d. Older snapshot without analytics_logs imports cleanly without wiping local analytics!
   const currentWithAnalytics: ProgressSnapshot = {

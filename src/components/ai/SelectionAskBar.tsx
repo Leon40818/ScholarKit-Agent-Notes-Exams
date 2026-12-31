@@ -535,8 +535,8 @@ export function SelectionAskBar() {
       dismiss();
       showToast(
         isEn
-          ? `Added personal cloze card to FSRS deck ("${label}")`
-          : `已加入 FSRS 个人挖空闪卡（「${label}」）`,
+          ? `Added personal cloze card to flashcard deck ("${label}")`
+          : `已加入个人挖空记忆卡（「${label}」）`,
       );
     } finally {
       setSavingOfflineAction(false);
@@ -682,8 +682,8 @@ export function SelectionAskBar() {
             onClick={() => void handleCreatePersonalClozeCard()}
             title={
               isEn
-                ? 'Add selected excerpt as a personal FSRS cloze flashcard'
-                : '将划选内容加入个人 FSRS 挖空闪卡'
+                ? 'Add selected excerpt as a personal cloze flashcard'
+                : '将划选内容加入个人挖空记忆卡'
             }
             className="inline-flex min-h-[30px] items-center gap-1 rounded-md px-2 py-1 font-medium text-foreground hover:bg-surface transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >

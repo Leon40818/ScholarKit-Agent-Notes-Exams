@@ -1,8 +1,11 @@
 import type { AiMessageRecord, AiMessageTelemetry } from '@/engine/db';
+import { MAX_CONTEXT_WINDOW_TOKENS, MIN_CONTEXT_WINDOW_TOKENS } from '@/engine/ai-config';
+
+export type ContextLimitSource = 'manual' | 'measured' | 'inferred';
 
 export interface ModelContextLimitInfo {
   limitTokens: number;
-  inferred: boolean;
+  source: ContextLimitSource;
   label: string;
 }
 
@@ -109,41 +112,55 @@ export function formatCompactTokens(n: number | null | undefined): string {
 export function inferModelContextLimit(
   modelId: string,
   customOverride?: number | null,
+  measuredContextWindow?: number | null,
 ): ModelContextLimitInfo {
   if (
     typeof customOverride === 'number' &&
     Number.isFinite(customOverride) &&
-    customOverride > 0
+    customOverride >= MIN_CONTEXT_WINDOW_TOKENS
   ) {
-    const limitTokens = Math.round(customOverride);
+    const limitTokens = Math.round(Math.min(MAX_CONTEXT_WINDOW_TOKENS, customOverride));
     return {
       limitTokens,
-      inferred: false,
+      source: 'manual',
       label: `自定义 ${formatCompactTokens(limitTokens)}`,
+    };
+  }
+
+  if (
+    typeof measuredContextWindow === 'number' &&
+    Number.isFinite(measuredContextWindow) &&
+    measuredContextWindow >= MIN_CONTEXT_WINDOW_TOKENS
+  ) {
+    const limitTokens = Math.round(Math.min(MAX_CONTEXT_WINDOW_TOKENS, measuredContextWindow));
+    return {
+      limitTokens,
+      source: 'measured',
+      label: `接口实测 ${formatCompactTokens(limitTokens)}`,
     };
   }
 
   const normalized = typeof modelId === 'string' ? modelId.trim().toLowerCase() : '';
 
   if (/gemini[-_/.]?(?:1\.5|2(?:\.\d+)?|3(?:\.\d+)?)/i.test(normalized)) {
-    return { limitTokens: 1_000_000, inferred: true, label: 'Gemini 1M' };
+    return { limitTokens: 1_000_000, source: 'inferred', label: 'Gemini 1M' };
   }
   if (/claude[-_/.]?(?:3[.-]?[57]|4|sonnet-4|opus-4|haiku-4)/i.test(normalized) || /claude/i.test(normalized)) {
-    return { limitTokens: 200_000, inferred: true, label: 'Claude 200K' };
+    return { limitTokens: 200_000, source: 'inferred', label: 'Claude 200K' };
   }
   if (/(?:gpt-4o|gpt-4\.1|gpt-5|(?:^|[/:-])o[134](?:$|[-._:]))/i.test(normalized)) {
-    return { limitTokens: 128_000, inferred: true, label: 'OpenAI 128K' };
+    return { limitTokens: 128_000, source: 'inferred', label: 'OpenAI 128K' };
   }
   if (/deepseek|1214/i.test(normalized)) {
-    return { limitTokens: 128_000, inferred: true, label: 'DeepSeek 128K' };
+    return { limitTokens: 128_000, source: 'inferred', label: 'DeepSeek 128K' };
   }
   if (/qwen(?:2\.5|3|-|\/)|qwq/i.test(normalized)) {
-    return { limitTokens: 128_000, inferred: true, label: 'Qwen 128K' };
+    return { limitTokens: 128_000, source: 'inferred', label: 'Qwen 128K' };
   }
   if (/llama|ollama|mistral|gemma|phi|local/i.test(normalized)) {
-    return { limitTokens: 32_000, inferred: true, label: 'Llama/Ollama 32K' };
+    return { limitTokens: 32_000, source: 'inferred', label: 'Llama/Ollama 32K' };
   }
-  return { limitTokens: 128_000, inferred: true, label: '默认 128K' };
+  return { limitTokens: 128_000, source: 'inferred', label: '默认 128K' };
 }
 
 /**

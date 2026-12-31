@@ -406,7 +406,7 @@ export function buildSemanticConceptNetwork(
   const rawTf = new Map<string, Map<string, number>>();
   for (const entry of conceptEntries) {
     const c = entry.concept;
-    const text = `${c.titleZh} ${c.titleEn} ${c.plainTextZh.slice(0, 600)} ${c.plainTextEn.slice(0, 600)}`;
+    const text = `${c.titleZh ?? ''} ${c.titleEn ?? ''} ${(c.plainTextZh ?? '').slice(0, 600)} ${(c.plainTextEn ?? '').slice(0, 600)}`;
     const tokens = tokenizeHybridText(text);
     const tf = new Map<string, number>();
     for (const tok of tokens) {

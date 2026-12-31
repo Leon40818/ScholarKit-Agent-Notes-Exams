@@ -11,7 +11,6 @@ import {
   Copy,
   ExternalLink,
   Eye,
-  EyeOff,
   Gauge,
   Infinity as InfinityIcon,
   KeyRound,
@@ -37,19 +36,22 @@ import {
 import {
   AI_PRESET_TEMPLATES,
   DEFAULT_CORS_PROXY_URL,
+  MAX_CONTEXT_WINDOW_TOKENS,
   PROVIDER_LABEL,
   allowsEmptyApiKey,
+  clearAllVaultSecretsOnly,
   createModelEntry,
   createProfileFromPreset,
   deriveModelGroupName,
   deriveProxyHealthUrl,
   disableAiVaultEncryption,
+  duplicateProfileSafely,
   enableAiVaultEncryption,
-  getEnabledApiKeys,
+  getSanitizedAiConfigForUi,
   isAiVaultLocked,
   isAiVaultUnlocked,
   isHttpOrigin,
-  isProfileReady,
+  isSensitiveHeaderName,
   loadAiConfig,
   lockAiVaultInMemory,
   maskApiKey,
@@ -60,10 +62,13 @@ import {
   probeSameOriginProxy,
   resolveChatKeyPortal,
   saveAiConfigAsync,
+  saveAiConfigWithSecretPatches,
+  shouldPromptVaultOnboarding,
   unlockAiVault,
   validateAiBaseUrl,
   validateCorsProxyUrl,
   type AiApiKeyEntry,
+  type AiConfigSecretPatches,
   type AiConfigState,
   type AiContextDepth,
   type AiModelCapability,
@@ -72,24 +77,33 @@ import {
   type AiPresetTemplate,
   type AiProfile,
   type AiProvider,
-  type AiReasoningEffort,
   type AiStorageMode,
   type AiThinkingMode,
+  type ProfileSecretUiSummary,
+  type SanitizedAiConfigSnapshot,
+  type SecretSlotIntent,
+  type SecretSlotSummary,
 } from '@/engine/ai-config';
 import {
   checkProfileKeysHealth,
   fetchProviderModels,
+  probeModelContextMetadata,
+  probeOllamaModelContextWindow,
   type ProfileHealthCheckSummary,
 } from '@/engine/ai-client';
+import { isWebCryptoVaultSupported } from '@/lib/crypto-vault';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { AiMediaEmbeddingSettingsTab } from './AiMediaEmbeddingSettingsTab';
 import { formatCompactTokens, inferModelContextLimit } from '@/lib/context-metrics';
 import { useI18n } from '@/lib/i18n';
@@ -129,77 +143,12 @@ const CAPABILITY_META: ReadonlyArray<{
   { key: 'free', labelZh: '免费额度', labelEn: 'Free Tier', Icon: Sparkles },
 ];
 
-const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
-  value: AiReasoningEffort;
-  labelZh: string;
-  labelEn: string;
-}> = [
-  { value: '', labelZh: '默认（不传）', labelEn: 'Default (omit)' },
-  { value: 'minimal', labelZh: 'minimal', labelEn: 'minimal' },
-  { value: 'low', labelZh: 'low', labelEn: 'low' },
-  { value: 'medium', labelZh: 'medium', labelEn: 'medium' },
-  { value: 'high', labelZh: 'high', labelEn: 'high' },
-  { value: 'max', labelZh: 'max', labelEn: 'max' },
-];
-
 const DEFAULT_BASE_URL_BY_PROVIDER: Record<AiProvider, string> = {
   'openai-compatible': 'https://api.openai.com/v1',
   'openai-responses': 'https://api.openai.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
   anthropic: 'https://api.anthropic.com',
 };
-
-function syncPrimaryKeyToPool(
-  existingPool: readonly AiApiKeyEntry[],
-  nextRawKey: string,
-): { apiKey: string; apiKeys: AiApiKeyEntry[] } {
-  const trimmed = nextRawKey.trim();
-  const cloned = existingPool.map((item) => ({ ...item }));
-
-  if (!trimmed) {
-    if (cloned.length <= 1) {
-      return { apiKey: '', apiKeys: [] };
-    }
-    const firstEnabledIdx = cloned.findIndex((entry) => entry.enabled);
-    if (firstEnabledIdx >= 0) {
-      cloned.splice(firstEnabledIdx, 1);
-    }
-    const nextEnabled = cloned.find((entry) => entry.enabled);
-    return { apiKey: nextEnabled?.key ?? '', apiKeys: cloned };
-  }
-
-  const dupIdx = cloned.findIndex((entry) => entry.key === trimmed);
-  if (dupIdx >= 0) {
-    cloned[dupIdx] = { ...cloned[dupIdx], enabled: true };
-    const nextEnabled = cloned.find((entry) => entry.enabled);
-    return { apiKey: nextEnabled?.key ?? trimmed, apiKeys: cloned };
-  }
-
-  const firstEnabledIdx = cloned.findIndex((entry) => entry.enabled);
-  if (firstEnabledIdx >= 0) {
-    cloned[firstEnabledIdx] = { ...cloned[firstEnabledIdx], key: trimmed };
-  } else if (cloned.length > 0) {
-    cloned[0] = { ...cloned[0], key: trimmed, enabled: true };
-  } else {
-    cloned.push({
-      id: `key-${Date.now().toString(36)}`,
-      key: trimmed,
-      label: '默认 Key',
-      enabled: true,
-    });
-  }
-
-  const firstEnabled = cloned.find((entry) => entry.enabled);
-  return {
-    apiKey: firstEnabled ? firstEnabled.key : '',
-    apiKeys: cloned,
-  };
-}
-
-function deriveActiveApiKeyFromPool(pool: readonly AiApiKeyEntry[]): string {
-  const firstEnabled = pool.find((entry) => entry.enabled && entry.key.trim().length > 0);
-  return firstEnabled ? firstEnabled.key.trim() : '';
-}
 
 function getInputClassName(hasError?: boolean): string {
   return cn(
@@ -215,21 +164,29 @@ export function AiSettingsDialog({
   onOpenChange,
   config,
   onSave,
+  initialTab,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   config: AiConfigState;
   onSave: (next: AiConfigState) => void;
+  initialTab?: SettingsTabId;
 }) {
   const { locale, t } = useI18n();
   const isEn = locale === 'en';
-  const [draft, setDraft] = useState<AiConfigState>(config);
+  const [sanitizedSnap, setSanitizedSnap] = useState<SanitizedAiConfigSnapshot>(() =>
+    getSanitizedAiConfigForUi(),
+  );
+  const [draft, setDraft] = useState<AiConfigState>(() => sanitizedSnap.config);
+  const [secretPatches, setSecretPatches] = useState<AiConfigSecretPatches>({});
+  const [newSensitiveHeaderName, setNewSensitiveHeaderName] = useState('');
+  const [newSensitiveHeaderValue, setNewSensitiveHeaderValue] = useState('');
+
   const [activeTab, setActiveTab] = useState<SettingsTabId>('connection');
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [presetCategory, setPresetCategory] = useState<PresetCategoryFilter>('all');
   const [presetCreateMode, setPresetCreateMode] = useState(false);
 
-  const [showKey, setShowKey] = useState(false);
   const [multiKeyPoolOpen, setMultiKeyPoolOpen] = useState(false);
   const [multiKeyInput, setMultiKeyInput] = useState('');
 
@@ -252,6 +209,7 @@ export function AiSettingsDialog({
   const [testing, setTesting] = useState(false);
   const [healthSummary, setHealthSummary] = useState<ProfileHealthCheckSummary | null>(null);
   const [testErrorBanner, setTestErrorBanner] = useState<string | null>(null);
+  const [auth401HelpOpen, setAuth401HelpOpen] = useState(false);
 
   // Local WebCrypto passphrase vault UI state (passphrase never persisted)
   const [vaultPassphrase, setVaultPassphrase] = useState('');
@@ -259,6 +217,16 @@ export function AiSettingsDialog({
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultFeedback, setVaultFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [vaultTick, setVaultTick] = useState(0);
+  const [confirmClearSecrets, setConfirmClearSecrets] = useState(false);
+
+  // Gentle post-save passphrase onboarding & skip-risk confirmation
+  const [vaultOnboardingStep, setVaultOnboardingStep] = useState<'idle' | 'prompt' | 'skip_confirm'>('idle');
+  const [onboardingPass, setOnboardingPass] = useState('');
+  const [onboardingPassConfirm, setOnboardingPassConfirm] = useState('');
+  const [onboardingError, setOnboardingError] = useState<string | null>(null);
+  const pendingSavedConfigRef = useRef<AiConfigState | null>(null);
+
+  const webCryptoSupported = isWebCryptoVaultSupported();
   const vaultLocked = useMemo(() => {
     void vaultTick;
     return isAiVaultLocked();
@@ -274,7 +242,22 @@ export function AiSettingsDialog({
   const wasOpenRef = useRef<boolean>(false);
   const httpOrigin = isHttpOrigin();
 
-  // Sync draft & reset active tab ONLY on closed -> open transition (never kick user off Transport tab on vault events)
+  const refreshSanitizedFromStore = (preserveActiveProfileId?: string) => {
+    const snap = getSanitizedAiConfigForUi();
+    setSanitizedSnap(snap);
+    setDraft(
+      preserveActiveProfileId && snap.config.profiles.some((p) => p.id === preserveActiveProfileId)
+        ? { ...snap.config, activeProfileId: preserveActiveProfileId }
+        : snap.config,
+    );
+    setSecretPatches({});
+    setNewSensitiveHeaderName('');
+    setNewSensitiveHeaderValue('');
+    setVaultTick((n) => n + 1);
+    return snap;
+  };
+
+  // Sync sanitized draft ONLY on closed -> open transition (real persisted keys NEVER enter React state)
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
@@ -284,19 +267,28 @@ export function AiSettingsDialog({
       fetchModelsAbortRef.current = null;
       setTesting(false);
       setFetchingModels(false);
+      setVaultOnboardingStep('idle');
+      setOnboardingPass('');
+      setOnboardingPassConfirm('');
+      setOnboardingError(null);
+      setConfirmClearSecrets(false);
       return;
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
+    const snap = getSanitizedAiConfigForUi();
     const nextActive =
-      config.profiles.find((p) => p.id === config.activeProfileId) ?? config.profiles[0];
-    setDraft(config);
-    setActiveTab('connection');
+      snap.config.profiles.find((p) => p.id === snap.config.activeProfileId) ?? snap.config.profiles[0];
+    setSanitizedSnap(snap);
+    setDraft(snap.config);
+    setSecretPatches({});
+    setNewSensitiveHeaderName('');
+    setNewSensitiveHeaderValue('');
+    setActiveTab(initialTab ?? (snap.vaultLocked ? 'transport' : 'connection'));
     setSidebarSearch('');
     setPresetCategory('all');
     setPresetCreateMode(false);
-    setShowKey(false);
-    setMultiKeyPoolOpen((nextActive?.apiKeys?.length ?? 0) > 1);
+    setMultiKeyPoolOpen((snap.profiles[nextActive?.id]?.apiKeys.length ?? 0) > 1);
     setMultiKeyInput('');
     setModelSearch('');
     setNewModelIdInput('');
@@ -304,10 +296,152 @@ export function AiSettingsDialog({
     setFetchModelsFeedback(null);
     setHealthSummary(null);
     setTestErrorBanner(null);
-  }, [open, config]);
+    setAuth401HelpOpen(false);
+    setVaultOnboardingStep('idle');
+    setVaultTick((n) => n + 1);
+  }, [open, config, initialTab]);
 
   const activeProfile =
     draft.profiles.find((p) => p.id === draft.activeProfileId) ?? draft.profiles[0];
+  const activeSecretSummary: ProfileSecretUiSummary = sanitizedSnap.profiles[activeProfile.id] ?? {
+    primaryKey: { status: vaultLocked ? 'vault_locked' : 'empty', maskedPreview: '', tailHint: '', length: 0 },
+    apiKeys: [],
+    customHeaders: { entries: [], nonSensitiveJson: '', hasSensitive: false, lockedEncrypted: false },
+  };
+  const activeProfileSecretPatch = secretPatches.profiles?.[activeProfile.id];
+  const activePrimaryKeyIntent: SecretSlotIntent = activeProfileSecretPatch?.primaryKey ?? {
+    action: 'keep',
+  };
+
+  const getProfileEffectiveKeyCount = (profileId: string): { enabled: number; total: number } => {
+    const pPatch = secretPatches.profiles?.[profileId];
+    if (pPatch?.apiKeys) {
+      const live = pPatch.apiKeys.filter((e) => {
+        if (e.intent.action === 'clear') return false;
+        if (e.intent.action === 'replace') return e.intent.value.trim().length > 0;
+        const summary = sanitizedSnap.profiles[profileId]?.apiKeys.find((k) => k.id === e.id);
+        return summary ? summary.secret.status !== 'empty' : false;
+      });
+      return { enabled: live.filter((e) => e.enabled).length, total: live.length };
+    }
+    const summary = sanitizedSnap.profiles[profileId];
+    if (pPatch?.primaryKey?.action === 'replace' && pPatch.primaryKey.value.trim()) {
+      const baseTotal = summary?.apiKeys.length ?? 0;
+      const baseEnabled = summary?.apiKeys.filter((e) => e.enabled && e.secret.status !== 'empty').length ?? 0;
+      return { enabled: Math.max(1, baseEnabled), total: Math.max(1, baseTotal) };
+    }
+    if (pPatch?.primaryKey?.action === 'clear') {
+      const baseTotal = summary?.apiKeys.length ?? 0;
+      return { enabled: Math.max(0, baseTotal - 1), total: Math.max(0, baseTotal - 1) };
+    }
+    const pool = summary?.apiKeys ?? [];
+    if (pool.length > 0) {
+      return {
+        enabled: pool.filter((e) => e.enabled && e.secret.status !== 'empty').length,
+        total: pool.length,
+      };
+    }
+    const hasPrimary = summary?.primaryKey.status !== 'empty';
+    return { enabled: hasPrimary ? 1 : 0, total: hasPrimary ? 1 : 0 };
+  };
+
+  const isDraftProfileReady = (p: AiProfile): boolean => {
+    if (!p.baseUrl.trim() || !p.model.trim()) return false;
+    if (allowsEmptyApiKey(p)) return true;
+    return getProfileEffectiveKeyCount(p.id).enabled > 0;
+  };
+
+  // Builds a transient runtime config ONLY inside async probe/test calls (never persisted to React state/DOM)
+  const buildTransientRuntimeConfig = (): AiConfigState => {
+    const live = loadAiConfig();
+    const realById = new Map(live.profiles.map((p) => [p.id, p]));
+    const applyIntent = (prevVal: string, intent?: SecretSlotIntent) => {
+      if (!intent || intent.action === 'keep') return prevVal;
+      if (intent.action === 'clear') return '';
+      return intent.value.trim();
+    };
+    const profiles: AiProfile[] = draft.profiles.map((dp) => {
+      const rp = realById.get(dp.id);
+      const pp = secretPatches.profiles?.[dp.id];
+      let nextPool: AiApiKeyEntry[] = rp ? [...rp.apiKeys] : [];
+      let nextKey = rp?.apiKey ?? '';
+      if (pp?.apiKeys) {
+        const realMap = new Map((rp?.apiKeys ?? []).map((e) => [e.id, e]));
+        nextPool = pp.apiKeys
+          .map((ep) => ({
+            id: ep.id,
+            label: ep.label,
+            enabled: ep.enabled,
+            key: applyIntent(realMap.get(ep.id)?.key ?? '', ep.intent),
+          }))
+          .filter((e) => Boolean(e.key));
+        nextKey = nextPool.find((e) => e.enabled)?.key ?? '';
+      }
+      if (pp?.primaryKey && pp.primaryKey.action !== 'keep') {
+        nextKey = applyIntent(nextKey, pp.primaryKey);
+        if (nextKey) {
+          if (nextPool.length > 0) {
+            const firstIdx = nextPool.findIndex((e) => e.enabled);
+            if (firstIdx >= 0) nextPool[firstIdx] = { ...nextPool[firstIdx], key: nextKey };
+            else nextPool.unshift({ id: 'key-primary', label: '默认 Key', enabled: true, key: nextKey });
+          } else {
+            nextPool = [{ id: 'key-primary', label: '默认 Key', enabled: true, key: nextKey }];
+          }
+        } else {
+          nextPool = nextPool.slice(1);
+          nextKey = nextPool.find((e) => e.enabled)?.key ?? '';
+        }
+      }
+      // Combine non-sensitive custom headers + real sensitive headers + unsaved sensitive patches
+      const prevParsed = parseCustomHeadersJson(rp?.customHeadersJson ?? '');
+      const nextHeadersObj: Record<string, string> = {};
+      const draftNonSens = parseCustomHeadersJson(dp.customHeadersJson ?? '');
+      if (draftNonSens.ok && draftNonSens.value) {
+        Object.assign(nextHeadersObj, draftNonSens.value);
+      }
+      if (prevParsed.ok && prevParsed.value) {
+        for (const [hk, hv] of Object.entries(prevParsed.value)) {
+          if (!isSensitiveHeaderName(hk)) continue;
+          const resolvedH = applyIntent(hv, pp?.customHeaders?.sensitivePatches?.[hk]);
+          if (resolvedH) nextHeadersObj[hk] = resolvedH;
+        }
+      }
+      for (const [hk, hi] of Object.entries(pp?.customHeaders?.sensitivePatches ?? {})) {
+        if (!isSensitiveHeaderName(hk)) continue;
+        if (hi.action === 'replace' && hi.value.trim()) nextHeadersObj[hk] = hi.value.trim();
+        else if (hi.action === 'clear') delete nextHeadersObj[hk];
+      }
+      return {
+        ...dp,
+        apiKey: nextKey,
+        apiKeys: nextPool,
+        customHeadersJson:
+          Object.keys(nextHeadersObj).length > 0 ? JSON.stringify(nextHeadersObj) : '',
+      };
+    });
+    return {
+      ...draft,
+      profiles,
+      embedding: draft.embedding
+        ? {
+            ...draft.embedding,
+            apiKey: applyIntent(live.embedding?.apiKey ?? '', secretPatches.embeddingApiKey),
+          }
+        : live.embedding,
+      imageGen: draft.imageGen
+        ? {
+            ...draft.imageGen,
+            apiKey: applyIntent(live.imageGen?.apiKey ?? '', secretPatches.imageGenApiKey),
+          }
+        : live.imageGen,
+      webSearch: draft.webSearch
+        ? {
+            ...draft.webSearch,
+            apiKey: applyIntent(live.webSearch?.apiKey ?? '', secretPatches.webSearchApiKey),
+          }
+        : live.webSearch,
+    };
+  };
 
   const [maxTokensInput, setMaxTokensInput] = useState<string>(String(activeProfile.maxTokens));
   const [contextWindowInput, setContextWindowInput] = useState<string>(
@@ -493,32 +627,51 @@ export function AiSettingsDialog({
     updateActiveProfile(patch);
   };
 
-  const handleDuplicateProfile = (source: AiProfile) => {
-    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-    const copy: AiProfile = {
-      ...source,
-      id: `${source.id.slice(0, 20)}-copy-${suffix}`,
-      name: isEn ? `${source.name} Copy` : `${source.name} 副本`,
-      apiKeys: (source.apiKeys ?? []).map((entry, idx) => ({
-        ...entry,
-        id: `key-${suffix}-${idx + 1}`,
-      })),
-      models: (source.models ?? []).map((m) => ({
-        ...m,
-        capabilities: m.capabilities ? [...m.capabilities] : undefined,
-      })),
-      fallbackProfileId: source.fallbackProfileId === source.id ? null : source.fallbackProfileId,
-    };
+  const updateProfileSecretPatch = (
+    profileId: string,
+    updater: (prev: NonNullable<AiConfigSecretPatches['profiles']>[string] | undefined) => NonNullable<AiConfigSecretPatches['profiles']>[string],
+  ) => {
     clearTestFeedback();
-    setDraft((prev) => ({
+    setAuth401HelpOpen(false);
+    setSecretPatches((prev) => ({
       ...prev,
-      activeProfileId: copy.id,
-      profiles: [...prev.profiles, copy],
+      profiles: {
+        ...(prev.profiles ?? {}),
+        [profileId]: updater(prev.profiles?.[profileId]),
+      },
     }));
+  };
+
+  const handleDuplicateProfile = async (source: AiProfile) => {
+    if (vaultLocked) {
+      setVaultFeedback({
+        ok: false,
+        msg: isEn
+          ? 'Unlock the passphrase vault before duplicating profiles.'
+          : '访问密码锁定中，请先解锁后再复制配置。',
+      });
+      setActiveTab('transport');
+      return;
+    }
+    const res = await duplicateProfileSafely(
+      source.id,
+      isEn ? `${source.name} Copy` : `${source.name} 副本`,
+    );
+    if (!res.ok) {
+      setTestErrorBanner(res.error);
+      return;
+    }
+    clearTestFeedback();
+    onSave(res.config);
+    refreshSanitizedFromStore(res.profileId);
   };
 
   const handleDeleteProfile = (profileId: string) => {
     if (draft.profiles.length <= 1) return;
+    if (vaultLocked) {
+      setActiveTab('transport');
+      return;
+    }
     clearTestFeedback();
     setDraft((prev) => {
       const remaining = prev.profiles
@@ -532,74 +685,108 @@ export function AiSettingsDialog({
     });
   };
 
-  // Multi-key pool handlers
-  const handlePrimaryApiKeyChange = (raw: string) => {
-    const { apiKey, apiKeys } = syncPrimaryKeyToPool(activeProfile.apiKeys ?? [], raw);
-    updateActiveProfile({ apiKey, apiKeys });
+  // Write-Only Multi-Key Pool helpers (real persisted keys never enter React state)
+  const ensurePoolPatchBase = (profileId: string) => {
+    const existingPatch = secretPatches.profiles?.[profileId]?.apiKeys;
+    if (existingPatch) return [...existingPatch];
+    const fromSummary = sanitizedSnap.profiles[profileId]?.apiKeys ?? [];
+    return fromSummary.map((item) => ({
+      id: item.id,
+      label: item.label,
+      enabled: item.enabled,
+      intent: { action: 'keep' } as SecretSlotIntent,
+    }));
+  };
+
+  const handlePrimaryKeyIntentChange = (next: SecretSlotIntent) => {
+    updateProfileSecretPatch(activeProfile.id, (prev) => ({
+      ...(prev ?? {}),
+      primaryKey: next,
+    }));
   };
 
   const handleImportMultiKeys = () => {
+    if (vaultLocked) return;
     const parsed = parseMultiApiKeysInput(multiKeyInput);
     if (parsed.length === 0) return;
-    const existing = activeProfile.apiKeys ?? [];
-    const seen = new Set(existing.map((e) => e.key));
-    const additions: AiApiKeyEntry[] = [];
-    let count = existing.length;
+    const basePool = ensurePoolPatchBase(activeProfile.id);
+    let count = basePool.length;
     for (const rawKey of parsed) {
-      if (seen.has(rawKey)) continue;
-      seen.add(rawKey);
       count++;
-      additions.push({
+      basePool.push({
         id: `key-${Date.now().toString(36)}-${count}-${Math.random().toString(36).slice(2, 5)}`,
-        key: rawKey,
         label: count === 1 ? '默认 Key' : `Key ${count}`,
         enabled: true,
+        intent: { action: 'replace', value: rawKey },
       });
     }
-    if (additions.length === 0) {
-      setMultiKeyInput('');
-      return;
-    }
-    const nextPool = [...existing, ...additions];
-    updateActiveProfile({
-      apiKeys: nextPool,
-      apiKey: deriveActiveApiKeyFromPool(nextPool),
-    });
+    updateProfileSecretPatch(activeProfile.id, (prev) => ({
+      ...(prev ?? {}),
+      apiKeys: basePool,
+    }));
     setMultiKeyInput('');
     setMultiKeyPoolOpen(true);
   };
 
   const handleToggleKeyEntry = (keyId: string, enabled: boolean) => {
-    const nextPool = (activeProfile.apiKeys ?? []).map((entry) =>
-      entry.id === keyId ? { ...entry, enabled } : entry,
-    );
-    setDraft((prev) => ({
-      ...prev,
-      profiles: prev.profiles.map((p) =>
-        p.id === activeProfile.id
-          ? {
-              ...p,
-              apiKeys: nextPool,
-              apiKey: deriveActiveApiKeyFromPool(nextPool),
-            }
-          : p,
-      ),
+    if (vaultLocked) return;
+    const basePool = ensurePoolPatchBase(activeProfile.id);
+    updateProfileSecretPatch(activeProfile.id, (prev) => ({
+      ...(prev ?? {}),
+      apiKeys: basePool.map((entry) => (entry.id === keyId ? { ...entry, enabled } : entry)),
     }));
   };
 
   const handleRenameKeyEntry = (keyId: string, label: string) => {
-    const nextPool = (activeProfile.apiKeys ?? []).map((entry) =>
-      entry.id === keyId ? { ...entry, label: label.slice(0, 48) } : entry,
-    );
-    updateActiveProfile({ apiKeys: nextPool });
+    if (vaultLocked) return;
+    const basePool = ensurePoolPatchBase(activeProfile.id);
+    updateProfileSecretPatch(activeProfile.id, (prev) => ({
+      ...(prev ?? {}),
+      apiKeys: basePool.map((entry) =>
+        entry.id === keyId ? { ...entry, label: label.slice(0, 48) } : entry,
+      ),
+    }));
   };
 
   const handleDeleteKeyEntry = (keyId: string) => {
-    const nextPool = (activeProfile.apiKeys ?? []).filter((entry) => entry.id !== keyId);
-    updateActiveProfile({
-      apiKeys: nextPool,
-      apiKey: deriveActiveApiKeyFromPool(nextPool),
-    });
+    if (vaultLocked) return;
+    const basePool = ensurePoolPatchBase(activeProfile.id);
+    updateProfileSecretPatch(activeProfile.id, (prev) => ({
+      ...(prev ?? {}),
+      apiKeys: basePool.filter((entry) => entry.id !== keyId),
+    }));
+  };
+
+  const handleSensitiveHeaderIntentChange = (headerName: string, next: SecretSlotIntent) => {
+    if (vaultLocked) return;
+    updateProfileSecretPatch(activeProfile.id, (prev) => ({
+      ...(prev ?? {}),
+      customHeaders: {
+        nonSensitiveJson: activeProfile.customHeadersJson,
+        sensitivePatches: {
+          ...(prev?.customHeaders?.sensitivePatches ?? {}),
+          [headerName]: next,
+        },
+      },
+    }));
+  };
+
+  const handleAddSensitiveHeader = () => {
+    if (vaultLocked) return;
+    const name = newSensitiveHeaderName.trim();
+    const val = newSensitiveHeaderValue.trim();
+    if (!name || !val) return;
+    if (!isSensitiveHeaderName(name)) {
+      // Non-sensitive header goes directly into ordinary JSON headers
+      const parsed = parseCustomHeadersJson(activeProfile.customHeadersJson ?? '');
+      const obj = parsed.ok && parsed.value ? { ...parsed.value } : {};
+      obj[name] = val;
+      updateActiveProfile({ customHeadersJson: JSON.stringify(obj, null, 2) });
+    } else {
+      handleSensitiveHeaderIntentChange(name, { action: 'replace', value: val });
+    }
+    setNewSensitiveHeaderName('');
+    setNewSensitiveHeaderValue('');
   };
 
   // Max tokens & Thinking budget handlers
@@ -658,7 +845,7 @@ export function AiSettingsDialog({
     const parsed = Number(trimmed);
     if (Number.isFinite(parsed) && parsed >= 1024) {
       updateActiveProfile({
-        contextWindowOverride: Math.round(Math.min(4_000_000, parsed)),
+        contextWindowOverride: Math.round(Math.min(MAX_CONTEXT_WINDOW_TOKENS, parsed)),
       });
     }
   };
@@ -676,7 +863,7 @@ export function AiSettingsDialog({
       setContextWindowInput('');
       return;
     }
-    const clamped = Math.round(Math.min(4_000_000, Math.max(1024, parsed)));
+    const clamped = Math.round(Math.min(MAX_CONTEXT_WINDOW_TOKENS, Math.max(1024, parsed)));
     updateActiveProfile({ contextWindowOverride: clamped });
     setContextWindowInput(String(clamped));
   };
@@ -763,8 +950,12 @@ export function AiSettingsDialog({
     setFetchingModels(true);
     setFetchModelsFeedback(null);
     try {
+      const runtimeCfg = buildTransientRuntimeConfig();
+      const runtimeProfile =
+        runtimeCfg.profiles.find((p) => p.id === activeProfile.id) ?? activeProfile;
       const res = await fetchProviderModels({
-        profile: activeProfile,
+        profile: runtimeProfile,
+        kind: 'chat',
         useCorsProxy: httpOrigin && draft.useCorsProxy,
         corsProxyUrl: proxyUrlValidation.ok ? proxyUrlValidation.url : DEFAULT_CORS_PROXY_URL,
         signal: controller.signal,
@@ -777,7 +968,16 @@ export function AiSettingsDialog({
         for (const fetched of res.models) {
           seen.add(fetched.id);
           const prev = existingById.get(fetched.id);
-          merged.push(prev ? { ...fetched, capabilities: prev.capabilities ?? fetched.capabilities } : fetched);
+          merged.push(
+            prev
+              ? {
+                  ...fetched,
+                  capabilities: prev.capabilities ?? fetched.capabilities,
+                  contextWindow: fetched.contextWindow ?? prev.contextWindow,
+                  maxOutputTokens: fetched.maxOutputTokens ?? prev.maxOutputTokens,
+                }
+              : fetched,
+          );
         }
         for (const prev of activeProfile.models ?? []) {
           if (!seen.has(prev.id)) {
@@ -827,31 +1027,63 @@ export function AiSettingsDialog({
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [activeProfile.models, modelSearch]);
 
-  // Health check handler
-  const handleTestConnection = async () => {
+  const handleSelectCatalogModel = (modelId: string) => {
+    const cleaned = modelId.trim();
+    if (!cleaned) return;
+    updateActiveProfile({ model: cleaned });
+    const existingEntry = (activeProfile.models ?? []).find((m) => m.id === cleaned);
+    if (!existingEntry?.contextWindow) {
+      const targetProfileId = activeProfile.id;
+      const runtimeCfg = buildTransientRuntimeConfig();
+      const runtimeProfile =
+        runtimeCfg.profiles.find((p) => p.id === targetProfileId) ?? activeProfile;
+      void probeOllamaModelContextWindow(runtimeProfile, cleaned).then((probedCtx) => {
+        if (!probedCtx) return;
+        setDraft((prev) => ({
+          ...prev,
+          profiles: prev.profiles.map((p) => {
+            if (p.id !== targetProfileId) return p;
+            const list = p.models ?? [];
+            const exists = list.some((m) => m.id === cleaned);
+            return {
+              ...p,
+              models: exists
+                ? list.map((m) =>
+                    m.id === cleaned ? { ...m, contextWindow: probedCtx } : m,
+                  )
+                : [{ ...createModelEntry(cleaned), contextWindow: probedCtx }, ...list],
+            };
+          }),
+        }));
+      });
+    }
+  };
+
+  // Health check handler (returns ok + updated draft snapshot so "Test & Save" never drops probed Ollama contextWindow)
+  const handleTestConnection = async (): Promise<{ ok: boolean; draftSnapshot?: AiConfigState }> => {
     if (testing) {
       testAbortRef.current?.abort();
-      return;
+      return { ok: false };
     }
     if (!baseUrlValidation.ok) {
       setTestErrorBanner(baseUrlValidation.error);
       setHealthSummary(null);
-      return;
+      return { ok: false };
     }
     if (!extraBodyValidation.ok) {
       setTestErrorBanner(extraBodyValidation.error);
       setHealthSummary(null);
-      return;
+      return { ok: false };
     }
     if (!customHeadersValidation.ok) {
       setTestErrorBanner(customHeadersValidation.error);
       setHealthSummary(null);
-      return;
+      return { ok: false };
     }
     if (httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok) {
       setTestErrorBanner(proxyUrlValidation.error);
       setHealthSummary(null);
-      return;
+      return { ok: false };
     }
 
     const controller = new AbortController();
@@ -859,9 +1091,13 @@ export function AiSettingsDialog({
     setTesting(true);
     setHealthSummary(null);
     setTestErrorBanner(null);
+    setAuth401HelpOpen(false);
     try {
+      const runtimeCfg = buildTransientRuntimeConfig();
+      const runtimeProfile =
+        runtimeCfg.profiles.find((p) => p.id === activeProfile.id) ?? activeProfile;
       const summary = await checkProfileKeysHealth({
-        profile: activeProfile,
+        profile: runtimeProfile,
         useCorsProxy: httpOrigin && draft.useCorsProxy,
         corsProxyUrl: proxyUrlValidation.ok ? proxyUrlValidation.url : DEFAULT_CORS_PROXY_URL,
         signal: controller.signal,
@@ -872,21 +1108,89 @@ export function AiSettingsDialog({
             ? 'No active API key is configured, and this endpoint does not allow keyless access.'
             : '当前配置未填写可用的 API Key，且该端点不允许免 Key 访问',
         );
-      } else {
-        setHealthSummary(summary);
+        return { ok: false };
       }
+      setHealthSummary(summary);
+      const hasAuthFail = summary.results.some((r) => !r.ok && r.category === 'auth');
+      setAuth401HelpOpen(hasAuthFail);
+
+      let updatedDraftSnapshot: AiConfigState = draft;
+      // On successful connection (local Ollama OR any cloud provider), auto-fill real contextWindow/maxOutputTokens ONCE
+      // whenever the active model lacks a measured contextWindow (NEVER overwriting user's manual contextWindowOverride).
+      if (summary.passedCount > 0 && !controller.signal.aborted) {
+        const targetModelId = runtimeProfile.model.trim();
+        const normModel = (s: string) => s.trim().toLowerCase().replace(/^models\//, '');
+        const targetNorm = normModel(targetModelId);
+        const existingModelEntry = (activeProfile.models ?? []).find(
+          (m) => m.id.trim() === targetModelId || normModel(m.id) === targetNorm,
+        );
+        const alreadyMeasured = Boolean(
+          existingModelEntry?.contextWindow && existingModelEntry.contextWindow > 0,
+        );
+        if (targetModelId && !alreadyMeasured) {
+          const probedMeta = await probeModelContextMetadata({
+            profile: runtimeProfile,
+            modelId: targetModelId,
+            useCorsProxy: httpOrigin && draft.useCorsProxy,
+            corsProxyUrl: proxyUrlValidation.ok ? proxyUrlValidation.url : DEFAULT_CORS_PROXY_URL,
+            signal: controller.signal,
+          });
+          if (
+            !controller.signal.aborted &&
+            probedMeta &&
+            (probedMeta.contextWindow || probedMeta.maxOutputTokens)
+          ) {
+            const applyMeta = (prev: AiConfigState): AiConfigState => ({
+              ...prev,
+              profiles: prev.profiles.map((p) => {
+                if (p.id !== activeProfile.id) return p;
+                const existing = p.models ?? [];
+                const targetId = p.model.trim();
+                const targetIdNorm = normModel(targetId);
+                const hasTarget = existing.some(
+                  (m) => m.id.trim() === targetId || normModel(m.id) === targetIdNorm,
+                );
+                const nextModels = hasTarget
+                  ? existing.map((m) =>
+                      m.id.trim() === targetId || normModel(m.id) === targetIdNorm
+                        ? {
+                            ...m,
+                            ...(probedMeta.contextWindow ? { contextWindow: probedMeta.contextWindow } : {}),
+                            ...(probedMeta.maxOutputTokens && !m.maxOutputTokens
+                              ? { maxOutputTokens: probedMeta.maxOutputTokens }
+                              : {}),
+                          }
+                        : m,
+                    )
+                  : [
+                      {
+                        ...createModelEntry(targetId),
+                        ...(probedMeta.contextWindow ? { contextWindow: probedMeta.contextWindow } : {}),
+                        ...(probedMeta.maxOutputTokens ? { maxOutputTokens: probedMeta.maxOutputTokens } : {}),
+                      },
+                      ...existing,
+                    ];
+                return { ...p, models: nextModels };
+              }),
+            });
+            updatedDraftSnapshot = applyMeta(draft);
+            setDraft(applyMeta);
+          }
+        }
+      }
+      return { ok: summary.passedCount > 0, draftSnapshot: updatedDraftSnapshot };
     } finally {
       setTesting(false);
       testAbortRef.current = null;
     }
   };
 
-  const handleSaveSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const commitSaveWithPatches = async (draftOverride?: AiConfigState): Promise<boolean> => {
+    const effectiveDraft = draftOverride ?? draft;
     if (!baseUrlValidation.ok) {
       setActiveTab('connection');
       setTestErrorBanner(baseUrlValidation.error);
-      return;
+      return false;
     }
     if (!customHeadersValidation.ok || !extraBodyValidation.ok) {
       setActiveTab('thinking');
@@ -897,30 +1201,99 @@ export function AiSettingsDialog({
             ? extraBodyValidation.error
             : null,
       );
-      return;
+      return false;
     }
-    if (httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok) {
+    if (httpOrigin && effectiveDraft.useCorsProxy && !proxyUrlValidation.ok) {
       setActiveTab('transport');
       setTestErrorBanner(proxyUrlValidation.error);
-      return;
+      return false;
     }
-    if (draft.vaultEncrypted && isAiVaultUnlocked()) {
-      setVaultBusy(true);
-      try {
-        await saveAiConfigAsync(draft);
-      } finally {
-        setVaultBusy(false);
+
+    const prevRealConfig = loadAiConfig();
+    // Reconcile latest nonSensitiveJson for EVERY profile that carries customHeaders secret patches
+    const reconciledProfilePatches: NonNullable<AiConfigSecretPatches['profiles']> = {
+      ...(secretPatches.profiles ?? {}),
+    };
+    for (const dp of effectiveDraft.profiles) {
+      const existingPatch = reconciledProfilePatches[dp.id];
+      if (existingPatch?.customHeaders) {
+        reconciledProfilePatches[dp.id] = {
+          ...existingPatch,
+          customHeaders: {
+            nonSensitiveJson: dp.customHeadersJson,
+            sensitivePatches: existingPatch.customHeaders.sensitivePatches ?? {},
+          },
+        };
       }
-      onOpenChange(false);
-      return;
     }
-    onSave(draft);
-    onOpenChange(false);
+    const patchesWithNonSensitive: AiConfigSecretPatches = {
+      ...secretPatches,
+      profiles: reconciledProfilePatches,
+    };
+
+    setVaultBusy(true);
+    try {
+      const res = await saveAiConfigWithSecretPatches(effectiveDraft, patchesWithNonSensitive);
+      if (!res.ok) {
+        setActiveTab('transport');
+        setVaultFeedback({ ok: false, msg: res.message });
+        return false;
+      }
+      onSave(res.config);
+      if (shouldPromptVaultOnboarding(prevRealConfig, res.config, res.secretMutated)) {
+        pendingSavedConfigRef.current = res.config;
+        setOnboardingPass('');
+        setOnboardingPassConfirm('');
+        setOnboardingError(null);
+        setVaultOnboardingStep('prompt');
+        refreshSanitizedFromStore(activeProfile.id);
+        return true;
+      }
+      refreshSanitizedFromStore(activeProfile.id);
+      onOpenChange(false);
+      return true;
+    } finally {
+      setVaultBusy(false);
+    }
   };
 
+  const handleSaveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await commitSaveWithPatches();
+  };
+
+  const handleTestAndSave = async () => {
+    const res = await handleTestConnection();
+    if (!res.ok) {
+      // Keep unsaved editing state unlocked so user can fix 401/typos immediately!
+      return;
+    }
+    await commitSaveWithPatches(res.draftSnapshot);
+  };
+
+  const hasPendingNewSecret = useMemo(() => {
+    if (secretPatches.embeddingApiKey?.action === 'replace' && secretPatches.embeddingApiKey.value.trim()) return true;
+    if (secretPatches.imageGenApiKey?.action === 'replace' && secretPatches.imageGenApiKey.value.trim()) return true;
+    if (secretPatches.webSearchApiKey?.action === 'replace' && secretPatches.webSearchApiKey.value.trim()) return true;
+    for (const pp of Object.values(secretPatches.profiles ?? {})) {
+      if (pp.primaryKey?.action === 'replace' && pp.primaryKey.value.trim()) return true;
+      if (pp.apiKeys?.some((k) => k.intent.action === 'replace' && k.intent.value.trim())) return true;
+      if (
+        pp.customHeaders &&
+        Object.values(pp.customHeaders.sensitivePatches).some(
+          (intent) => intent.action === 'replace' && intent.value.trim(),
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [secretPatches]);
+
   const localEmptyKeyAllowed = allowsEmptyApiKey(activeProfile);
-  const enabledKeys = getEnabledApiKeys(activeProfile);
-  const totalKeysCount = activeProfile.apiKeys?.length ?? 0;
+  const { enabled: enabledKeysCount, total: totalKeysCount } = getProfileEffectiveKeyCount(
+    activeProfile.id,
+  );
   const isUnlimitedMaxTokens = activeProfile.maxTokens === -1;
   const supportsReasoningEffort =
     activeProfile.provider === 'openai-compatible' ||
@@ -949,7 +1322,7 @@ export function AiSettingsDialog({
             </DialogTitle>
             <span className="inline-flex h-5 items-center gap-1 rounded border border-border bg-surface-subtle px-1.5 text-[10.5px] font-medium leading-none text-muted-foreground">
               <ShieldCheck className="h-3 w-3 shrink-0 text-sem-ok" strokeWidth={1.75} />
-              <span>{isEn ? 'BYOK · Local Browser Only' : 'BYOK 仅存本机浏览器'}</span>
+              <span>{isEn ? 'Your Own Keys · Local Browser Only' : '自有密钥 · 仅存本机浏览器'}</span>
             </span>
           </div>
           <DialogDescription className="mt-1 text-xs leading-snug text-muted-foreground">
@@ -1007,7 +1380,7 @@ export function AiSettingsDialog({
                 ) : (
                   filteredProfiles.map(({ profile, matchedModelId }) => {
                     const selected = profile.id === activeProfile.id;
-                    const ready = isProfileReady(profile);
+                    const ready = isDraftProfileReady(profile);
                     return (
                       <div
                         key={profile.id}
@@ -1067,12 +1440,21 @@ export function AiSettingsDialog({
                         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                           <button
                             type="button"
-                            onClick={() => handleDuplicateProfile(profile)}
-                            title={isEn ? 'Duplicate profile' : '复制此配置'}
+                            disabled={vaultLocked}
+                            onClick={() => void handleDuplicateProfile(profile)}
+                            title={
+                              vaultLocked
+                                ? isEn
+                                  ? 'Unlock vault to duplicate'
+                                  : '请先解锁访问密码再复制配置'
+                                : isEn
+                                  ? 'Duplicate profile'
+                                  : '复制此配置'
+                            }
                             aria-label={
                               isEn ? `Duplicate profile ${profile.name}` : `复制配置 ${profile.name}`
                             }
-                            className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                           >
                             <Copy className="h-3 w-3" strokeWidth={1.75} />
                           </button>
@@ -1156,7 +1538,7 @@ export function AiSettingsDialog({
                   <span
                     className={cn(
                       'h-1.5 w-1.5 rounded-full',
-                      isProfileReady(activeProfile) ? 'bg-sem-ok' : 'bg-border-strong',
+                      isDraftProfileReady(activeProfile) ? 'bg-sem-ok' : 'bg-border-strong',
                     )}
                     aria-hidden="true"
                   />
@@ -1167,7 +1549,7 @@ export function AiSettingsDialog({
               </div>
 
               {/* Scrollable Tab Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-5 py-4 space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-5 pt-4 space-y-4 sk-safe-bottom [--sk-pb:1.25rem]">
                 {/* ================= TAB 1: 连接与密钥 ================= */}
                 {activeTab === 'connection' && (
                   <>
@@ -1240,37 +1622,92 @@ export function AiSettingsDialog({
                             activeProfile.baseUrl.replace(/\/+$/, '') ===
                               preset.baseUrl.replace(/\/+$/, '');
                           return (
-                            <button
+                            <div
                               key={preset.key}
-                              type="button"
-                              data-testid={`ai-preset-${preset.key}`}
-                              onClick={() => handleSelectPreset(preset)}
-                              title={preset.description}
                               className={cn(
-                                'group flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer',
+                                'group relative flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors',
                                 isSelected
                                   ? 'border-foreground/35 bg-surface text-foreground shadow-xs ring-1 ring-primary/25'
                                   : 'border-border bg-surface/70 text-foreground hover:border-border-strong hover:bg-surface',
                               )}
                             >
-                              <div className="flex w-full items-center justify-between gap-1">
-                                <span className="truncate text-xs font-semibold leading-tight">
-                                  {preset.label}
+                              <button
+                                type="button"
+                                data-testid={`ai-preset-${preset.key}`}
+                                onClick={() => handleSelectPreset(preset)}
+                                title={preset.description}
+                                className="flex w-full flex-col items-start text-left cursor-pointer pr-5"
+                              >
+                                <div className="flex w-full items-center gap-1">
+                                  <span className="truncate text-xs font-semibold leading-tight">
+                                    {preset.label}
+                                  </span>
+                                  {isSelected && (
+                                    <Check
+                                      className="h-3 w-3 shrink-0 text-primary"
+                                      strokeWidth={2}
+                                    />
+                                  )}
+                                </div>
+                                <span className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                                  {preset.badge}
                                 </span>
-                                {isSelected && (
-                                  <Check
-                                    className="h-3 w-3 shrink-0 text-primary"
-                                    strokeWidth={2}
-                                  />
-                                )}
-                              </div>
-                              <span className="mt-0.5 truncate text-[10px] text-muted-foreground">
-                                {preset.badge}
-                              </span>
-                            </button>
+                              </button>
+                              {preset.docsUrl && (
+                                <a
+                                  href={preset.docsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-testid={`ai-preset-key-link-${preset.key}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  title={
+                                    preset.allowsEmptyKey
+                                      ? isEn
+                                        ? `Download ${preset.label}`
+                                        : `前往下载 ${preset.label}`
+                                      : isEn
+                                        ? `Get ${preset.label} API Key`
+                                        : `直达获取 ${preset.label} API Key`
+                                  }
+                                  aria-label={
+                                    isEn
+                                      ? `Open ${preset.label} API Key page`
+                                      : `打开 ${preset.label} API Key 页面`
+                                  }
+                                  className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground/75 hover:bg-primary-soft/50 hover:text-primary transition-colors"
+                                >
+                                  <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                                </a>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
+
+                      {/* Quick Portal Strip for Current Selected Provider */}
+                      {(() => {
+                        const activePortal = resolveChatKeyPortal(activeProfile);
+                        if (!activePortal) return null;
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+                            <span>
+                              {isEn
+                                ? `Need a key for "${activeProfile.name}"? Open its official console directly:`
+                                : `还没有「${activeProfile.name}」的密钥？直达官方控制台获取：`}
+                            </span>
+                            <a
+                              href={activePortal.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="ai-preset-active-key-bar"
+                              className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary-soft/35 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-soft/60 transition-colors"
+                            >
+                              <span>{isEn ? activePortal.labelEn : activePortal.labelZh}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            </a>
+                          </div>
+                        );
+                      })()}
                     </section>
 
                     {/* Core Connection Fields — Strict 2-Col Alignment */}
@@ -1444,12 +1881,12 @@ export function AiSettingsDialog({
                                     <span className="text-[11px] text-muted-foreground tabular-nums">
                                       {totalKeysCount > 1
                                         ? isEn
-                                          ? `Key Pool: ${enabledKeys.length}/${totalKeysCount}`
-                                          : `Key 池：${enabledKeys.length}/${totalKeysCount}`
-                                        : enabledKeys.length === 1
+                                          ? `Key Pool: ${enabledKeysCount}/${totalKeysCount}`
+                                          : `Key 池：${enabledKeysCount}/${totalKeysCount}`
+                                        : enabledKeysCount === 1
                                           ? isEn
-                                            ? 'Set'
-                                            : '已填写'
+                                            ? 'Protected'
+                                            : '已保护'
                                           : isEn
                                             ? 'Not set'
                                             : '未填写'}
@@ -1472,50 +1909,25 @@ export function AiSettingsDialog({
                             />
                           );
                         })()}
-                        <div className="relative flex items-center">
-                          <input
-                            id="ai-profile-apikey"
-                            data-testid="ai-setting-apikey"
-                            type={showKey ? 'text' : 'password'}
-                            autoComplete="off"
-                            spellCheck={false}
-                            value={activeProfile.apiKey}
-                            onChange={(e) => handlePrimaryApiKeyChange(e.target.value)}
-                            placeholder={
-                              localEmptyKeyAllowed
-                                ? isEn
-                                  ? 'Optional (no key needed for local model)'
-                                  : '可留空（本地模型无需密钥）'
-                                : 'sk-...'
-                            }
-                            className={cn(getInputClassName(), 'pr-9 font-mono')}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowKey((v) => !v)}
-                            aria-label={
-                              showKey
-                                ? isEn
-                                  ? 'Hide API Key'
-                                  : '隐藏 API Key'
-                                : isEn
-                                  ? 'Show API Key'
-                                  : '显示 API Key'
-                            }
-                            className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
-                          >
-                            {showKey ? (
-                              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            )}
-                          </button>
-                        </div>
+                        <WriteOnlySecretInput
+                          testId="ai-setting-apikey"
+                          summary={activeSecretSummary.primaryKey}
+                          intent={activePrimaryKeyIntent}
+                          onIntentChange={handlePrimaryKeyIntentChange}
+                          onRequestUnlock={() => setActiveTab('transport')}
+                          placeholder={
+                            localEmptyKeyAllowed
+                              ? isEn
+                                ? 'Optional (no key needed for local model)'
+                                : '可留空（本地模型无需密钥）'
+                              : undefined
+                          }
+                        />
                         {!localEmptyKeyAllowed && (
                           <p className="text-[10.5px] leading-relaxed text-muted-foreground">
                             {isEn
-                              ? 'Tip: Create a dedicated sub-key with a monthly spend cap for browser study use.'
-                              : '安全建议：新建带月度消费上限的子 Key 专供网页学习使用；密钥仅存于本机浏览器。'}
+                              ? 'Key protection: once saved, raw plaintext is never displayed in the page again.'
+                              : '密钥保护：保存后界面仅保留不可反查尾号，绝不再回显明文；建议创建带月度额度的专用子 Key。'}
                           </p>
                         )}
 
@@ -1540,101 +1952,149 @@ export function AiSettingsDialog({
                             </span>
                             <span className="text-[11px] font-normal text-muted-foreground tabular-nums">
                               {isEn
-                                ? `${enabledKeys.length}/${totalKeysCount} enabled · auto-rotates on 401/429`
-                                : `已启用 ${enabledKeys.length} / ${totalKeysCount}，401/429 自动轮换`}
+                                ? `${enabledKeysCount}/${totalKeysCount} enabled · auto-rotates on 401/429`
+                                : `已启用 ${enabledKeysCount} / ${totalKeysCount}，401/429 自动轮换`}
                             </span>
                           </button>
 
                           {multiKeyPoolOpen && (
                             <div className="border-t border-border/80 px-3 py-2.5 space-y-2.5">
-                              {/* Batch paste & import */}
-                              <div className="space-y-1.5">
-                                <textarea
-                                  rows={2}
-                                  spellCheck={false}
-                                  data-testid="ai-multikey-batch-input"
-                                  value={multiKeyInput}
-                                  onChange={(e) => setMultiKeyInput(e.target.value)}
-                                  placeholder={
-                                    isEn
-                                      ? 'Paste multiple API keys (comma or newline separated, auto-deduplicated)...'
-                                      : '批量粘贴多个 API Key（支持逗号或换行分隔，自动去重）…'
-                                  }
-                                  className="w-full resize-y rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-                                />
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[10.5px] text-muted-foreground">
+                              {vaultLocked ? (
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sem-warn/40 bg-sem-warn-soft/35 px-3 py-2 text-xs">
+                                  <span className="inline-flex items-center gap-1.5 text-foreground">
+                                    <Lock className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
                                     {isEn
-                                      ? 'Requests round-robin through enabled keys and fail over on 401/429.'
-                                      : '每次请求按轮询顺序分配已启用 Key，遇 401/429 自动切换下一把。'}
+                                      ? 'Key pool is read-only while vault is locked.'
+                                      : '访问密码锁定中，多 Key 池当前为只读状态，请先解锁再增删改。'}
                                   </span>
                                   <Button
                                     type="button"
                                     size="xs"
                                     variant="outline"
-                                    data-testid="ai-multikey-import-btn"
-                                    disabled={!multiKeyInput.trim()}
-                                    onClick={handleImportMultiKeys}
-                                    className="h-7 shrink-0 px-2.5 text-[11px]"
+                                    onClick={() => setActiveTab('transport')}
                                   >
-                                    <Plus className="h-3 w-3" strokeWidth={1.75} />
-                                    {isEn ? 'Import to Pool' : '导入至 Key 池'}
+                                    <Unlock className="h-3 w-3" strokeWidth={1.75} />
+                                    {isEn ? 'Unlock' : '前往解锁'}
                                   </Button>
                                 </div>
-                              </div>
-
-                              {/* Key Pool Entries */}
-                              {(activeProfile.apiKeys ?? []).length > 0 && (
-                                <div className="space-y-1.5">
-                                  {activeProfile.apiKeys.map((entry) => (
-                                    <div
-                                      key={entry.id}
-                                      data-testid={`ai-key-entry-${entry.id}`}
-                                      className={cn(
-                                        'flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs',
-                                        entry.enabled
-                                          ? 'border-border bg-surface'
-                                          : 'border-border/60 bg-surface-subtle/40 opacity-65',
-                                      )}
-                                    >
-                                      <LinearSwitch
-                                        size="xs"
-                                        checked={entry.enabled}
-                                        onCheckedChange={(checked) =>
-                                          handleToggleKeyEntry(entry.id, checked)
-                                        }
-                                        aria-label={
-                                          isEn
-                                            ? `Enable or disable ${entry.label}`
-                                            : `启用或停用 ${entry.label}`
-                                        }
-                                      />
-                                      <input
-                                        type="text"
-                                        value={entry.label}
-                                        onChange={(e) =>
-                                          handleRenameKeyEntry(entry.id, e.target.value)
-                                        }
-                                        aria-label={isEn ? 'Key label' : 'Key 标签'}
-                                        className="h-7 w-28 rounded border border-border/80 bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                                      />
-                                      <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
-                                        {maskApiKey(entry.key)}
-                                      </code>
-                                      <button
+                              ) : (
+                                <>
+                                  {/* Batch paste & import */}
+                                  <div className="space-y-1.5">
+                                    <textarea
+                                      rows={2}
+                                      spellCheck={false}
+                                      data-1p-ignore="true"
+                                      data-testid="ai-multikey-batch-input"
+                                      value={multiKeyInput}
+                                      onChange={(e) => setMultiKeyInput(e.target.value)}
+                                      placeholder={
+                                        isEn
+                                          ? 'Paste multiple API keys (comma or newline separated)...'
+                                          : '批量粘贴多个新 API Key（支持逗号或换行分隔，保存后自动锁密）…'
+                                      }
+                                      className="w-full resize-y rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                                    />
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[10.5px] text-muted-foreground">
+                                        {isEn
+                                          ? 'Requests round-robin through enabled keys and fail over on 401/429.'
+                                          : '每次请求按轮询顺序分配已启用 Key，遇 401/429 自动切换下一把。'}
+                                      </span>
+                                      <Button
                                         type="button"
-                                        onClick={() => handleDeleteKeyEntry(entry.id)}
-                                        aria-label={
-                                          isEn ? `Remove ${entry.label}` : `删除 ${entry.label}`
-                                        }
-                                        title={isEn ? 'Remove key' : '移除此 Key'}
-                                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
+                                        size="xs"
+                                        variant="outline"
+                                        data-testid="ai-multikey-import-btn"
+                                        disabled={!multiKeyInput.trim()}
+                                        onClick={handleImportMultiKeys}
+                                        className="h-7 shrink-0 px-2.5 text-[11px]"
                                       >
-                                        <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                                      </button>
+                                        <Plus className="h-3 w-3" strokeWidth={1.75} />
+                                        {isEn ? 'Import to Pool' : '导入至 Key 池'}
+                                      </Button>
                                     </div>
-                                  ))}
-                                </div>
+                                  </div>
+
+                                  {/* Sanitized Write-Only Key Pool Entries */}
+                                  {(() => {
+                                    const poolRows = activeProfileSecretPatch?.apiKeys
+                                      ? activeProfileSecretPatch.apiKeys.map((entry) => {
+                                          const summaryMatch = activeSecretSummary.apiKeys.find(
+                                            (k) => k.id === entry.id,
+                                          );
+                                          const preview =
+                                            entry.intent.action === 'replace'
+                                              ? `${maskApiKey(entry.intent.value)} (${isEn ? 'unsaved' : '待保存'})`
+                                              : summaryMatch?.secret.maskedPreview || '••••';
+                                          return {
+                                            id: entry.id,
+                                            label: entry.label,
+                                            enabled: entry.enabled,
+                                            preview,
+                                          };
+                                        })
+                                      : activeSecretSummary.apiKeys.map((k) => ({
+                                          id: k.id,
+                                          label: k.label,
+                                          enabled: k.enabled,
+                                          preview: k.secret.maskedPreview || '••••',
+                                        }));
+                                    if (poolRows.length === 0) return null;
+                                    return (
+                                      <div className="space-y-1.5">
+                                        {poolRows.map((entry) => (
+                                          <div
+                                            key={entry.id}
+                                            data-testid={`ai-key-entry-${entry.id}`}
+                                            className={cn(
+                                              'flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs',
+                                              entry.enabled
+                                                ? 'border-border bg-surface'
+                                                : 'border-border/60 bg-surface-subtle/40 opacity-65',
+                                            )}
+                                          >
+                                            <LinearSwitch
+                                              size="xs"
+                                              checked={entry.enabled}
+                                              onCheckedChange={(checked) =>
+                                                handleToggleKeyEntry(entry.id, checked)
+                                              }
+                                              aria-label={
+                                                isEn
+                                                  ? `Enable or disable ${entry.label}`
+                                                  : `启用或停用 ${entry.label}`
+                                              }
+                                            />
+                                            <input
+                                              type="text"
+                                              value={entry.label}
+                                              onChange={(e) =>
+                                                handleRenameKeyEntry(entry.id, e.target.value)
+                                              }
+                                              aria-label={isEn ? 'Key label' : 'Key 标签'}
+                                              className="h-7 w-28 rounded border border-border/80 bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                                            />
+                                            <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                                              {entry.preview}
+                                            </code>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleDeleteKeyEntry(entry.id)}
+                                              aria-label={
+                                                isEn ? `Remove ${entry.label}` : `删除 ${entry.label}`
+                                              }
+                                              title={isEn ? 'Remove key' : '移除此 Key'}
+                                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
+                                            >
+                                              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    );
+                                  })()}
+                                </>
                               )}
                             </div>
                           )}
@@ -1737,80 +2197,102 @@ export function AiSettingsDialog({
                         </div>
                       )}
 
-                      {/* Row B2: Context Window Override | Effective Window */}
+                      {/* Row B2: Measured Effective Window + Collapsible Manual Context Window Override */}
                       {(() => {
+                        const measuredCtx = (activeProfile.models ?? []).find(
+                          (m) => m.id.trim() === activeProfile.model.trim(),
+                        )?.contextWindow;
                         const effectiveLimit = inferModelContextLimit(
                           activeProfile.model,
                           activeProfile.contextWindowOverride,
+                          measuredCtx,
                         );
+                        const sourceLabel =
+                          effectiveLimit.source === 'manual'
+                            ? isEn
+                              ? 'manual override'
+                              : '手动覆盖'
+                            : effectiveLimit.source === 'measured'
+                              ? isEn
+                                ? 'measured from API'
+                                : '接口实测'
+                              : isEn
+                                ? 'auto inferred'
+                                : '按名称推断';
                         return (
-                          <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
-                            <div className="space-y-1.5">
-                              <FormFieldHeader
-                                label={
-                                  isEn
-                                    ? 'Context Window Override (Tokens)'
-                                    : '上下文窗口上限覆盖 (Token)'
-                                }
-                                htmlFor="ai-profile-context-window"
-                                action={
-                                  activeProfile.contextWindowOverride != null ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        updateActiveProfile({ contextWindowOverride: null });
-                                        setContextWindowInput('');
-                                      }}
-                                      className="inline-flex h-5 items-center rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
-                                    >
-                                      {isEn ? 'Auto-detect' : '恢复自动推断'}
-                                    </button>
-                                  ) : null
-                                }
-                              />
-                              <input
-                                id="ai-profile-context-window"
-                                data-testid="ai-setting-context-window-override"
-                                type="number"
-                                min={1024}
-                                max={4000000}
-                                step={1024}
-                                value={contextWindowInput}
-                                onChange={(e) => handleContextWindowChange(e.target.value)}
-                                onBlur={handleContextWindowBlur}
-                                placeholder={
-                                  isEn
-                                    ? 'Leave blank to auto-detect, e.g. 128000'
-                                    : '留空则按模型自动推断，如 128000'
-                                }
-                                className={cn(getInputClassName(), 'font-mono tabular-nums')}
-                              />
+                          <div className="space-y-2.5">
+                            <div className="flex h-9 items-center justify-between gap-2 rounded-md border border-border/75 bg-surface-subtle/35 px-3 text-xs">
+                              <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                                <Gauge className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                                <span className="truncate font-medium text-foreground">
+                                  {isEn ? 'Context Window' : '当前生效窗口上限'} · {effectiveLimit.label}
+                                </span>
+                              </span>
+                              <span
+                                data-testid="ai-effective-context-limit"
+                                data-limit-source={effectiveLimit.source}
+                                className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
+                              >
+                                {formatCompactTokens(effectiveLimit.limitTokens)} ({sourceLabel})
+                              </span>
                             </div>
 
-                            <div className="space-y-1.5">
-                              <FormFieldHeader
-                                label={isEn ? 'Effective Window Limit' : '当前生效窗口上限'}
-                              />
-                              <div className="flex h-9 items-center justify-between gap-2 rounded-md border border-border/75 bg-surface-subtle/35 px-3 text-xs">
-                                <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                                  <Gauge className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                                  <span className="truncate font-medium text-foreground">
-                                    {effectiveLimit.label}
-                                  </span>
-                                </span>
-                                <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                                  {formatCompactTokens(effectiveLimit.limitTokens)} (
-                                  {effectiveLimit.inferred
-                                    ? isEn
-                                      ? 'auto'
-                                      : '自动推断'
-                                    : isEn
-                                      ? 'override'
-                                      : '手动覆盖'}
-                                  )
-                                </span>
+                            <CollapsibleAdvancedSection
+                              testId="ai-advanced-context-override"
+                              title={
+                                isEn
+                                  ? 'Manual Context Window Override'
+                                  : '手动覆盖上下文窗口上限（开发者参数）'
+                              }
+                              badge={activeProfile.contextWindowOverride != null ? formatCompactTokens(activeProfile.contextWindowOverride) : undefined}
+                              description={
+                                isEn
+                                  ? 'Leave blank to use measured / auto-detected window without overriding turn depth budgets.'
+                                  : '通常保持留空（拉取模型或测试连通后会自动记录实测上限，且不会绕过常规对话预算）。'
+                              }
+                            >
+                              <div className="space-y-1.5">
+                                <FormFieldHeader
+                                  label={
+                                    isEn
+                                      ? 'Context Window Override (Tokens)'
+                                      : '自定义窗口上限 (Token)'
+                                  }
+                                  htmlFor="ai-profile-context-window"
+                                  action={
+                                    activeProfile.contextWindowOverride != null ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          updateActiveProfile({ contextWindowOverride: null });
+                                          setContextWindowInput('');
+                                        }}
+                                        className="inline-flex h-5 items-center rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                                      >
+                                        {isEn ? 'Clear override' : '清除覆盖'}
+                                      </button>
+                                    ) : null
+                                  }
+                                />
+                                <input
+                                  id="ai-profile-context-window"
+                                  data-testid="ai-setting-context-window-override"
+                                  type="number"
+                                  min={1024}
+                                  max={MAX_CONTEXT_WINDOW_TOKENS}
+                                  step={1024}
+                                  value={contextWindowInput}
+                                  onChange={(e) => handleContextWindowChange(e.target.value)}
+                                  onBlur={handleContextWindowBlur}
+                                  placeholder={
+                                    isEn
+                                      ? 'Leave blank to auto-detect, e.g. 128000'
+                                      : '留空则自动使用实测或推断上限，如 128000'
+                                  }
+                                  className={cn(getInputClassName(), 'font-mono tabular-nums')}
+                                />
                               </div>
-                            </div>
+                            </CollapsibleAdvancedSection>
                           </div>
                         );
                       })()}
@@ -1967,7 +2449,7 @@ export function AiSettingsDialog({
                                           >
                                             <button
                                               type="button"
-                                              onClick={() => updateActiveProfile({ model: entry.id })}
+                                              onClick={() => handleSelectCatalogModel(entry.id)}
                                               className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
                                             >
                                               <span
@@ -2048,21 +2530,20 @@ export function AiSettingsDialog({
                       </div>
                     </section>
 
-                    {/* Opt-in Sampling Parameters — Strict 2-Col h-9 Alignment */}
-                    <section className="rounded-xl border border-border bg-surface p-4 space-y-3.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-foreground">
-                          {isEn
-                            ? 'Sampling Parameters (opt-in)'
-                            : '采样参数（默认不传，按需显式开启）'}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {isEn
-                            ? 'Disabled fields are omitted to avoid reasoning-model errors'
-                            : '关闭时请求省略对应字段，避免推理模型报错'}
-                        </span>
-                      </div>
-
+                    {/* Opt-in Sampling Parameters (Collapsed in Standard Mode) */}
+                    <CollapsibleAdvancedSection
+                      testId="ai-advanced-sampling"
+                      title={
+                        isEn
+                          ? 'Sampling Parameters (Temperature / Top-P / Penalties)'
+                          : '采样参数微调（温度 / Top-P / 重复惩罚）'
+                      }
+                      description={
+                        isEn
+                          ? 'Disabled fields are omitted so reasoning models never error on unsupported sampling params.'
+                          : '默认全部由模型自动决定，仅在需要微调创造性或输出风格时展开调整。'
+                      }
+                    >
                       {/* Row B2: Temperature | Top-P */}
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
@@ -2288,7 +2769,7 @@ export function AiSettingsDialog({
                           className="w-full resize-y rounded-md border border-border bg-surface px-2.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                         />
                       </div>
-                    </section>
+                    </CollapsibleAdvancedSection>
                   </>
                 )}
 
@@ -2409,11 +2890,10 @@ export function AiSettingsDialog({
                             </p>
                           </div>
 
-                          {/* Right Col: reasoning_effort */}
+                          {/* Right Col: Tactile EffortVisualSlider */}
                           {supportsReasoningEffort && (
-                            <div className="space-y-1.5">
+                            <div className="space-y-2">
                               <FormFieldHeader
-                                htmlFor="ai-profile-reasoning-effort"
                                 label={
                                   <>
                                     {isEn ? 'Reasoning Effort' : '推理强度'} (
@@ -2421,44 +2901,18 @@ export function AiSettingsDialog({
                                   </>
                                 }
                               />
-                              <select
-                                id="ai-profile-reasoning-effort"
-                                data-testid="ai-setting-reasoning-effort"
+                              <EffortVisualSlider
+                                testId="ai-setting-reasoning-effort"
                                 value={activeProfile.reasoningEffort}
-                                onChange={(e) =>
-                                  updateActiveProfile({
-                                    reasoningEffort: e.target.value as AiReasoningEffort,
-                                  })
+                                hideHeader
+                                onChange={(nextEffort) =>
+                                  updateActiveProfile({ reasoningEffort: nextEffort })
                                 }
-                                className={cn(getInputClassName(), 'font-mono')}
-                              >
-                                {REASONING_EFFORT_OPTIONS.map((opt) => (
-                                  <option key={opt.value || 'default'} value={opt.value}>
-                                    {isEn ? opt.labelEn : opt.labelZh}
-                                  </option>
-                                ))}
-                              </select>
-                              <div className="flex h-7 items-center rounded-md border border-border/75 bg-surface-subtle/35 px-2.5 text-[11px] text-muted-foreground">
-                                {activeProfile.reasoningEffort ? (
-                                  <span>
-                                    {isEn ? 'Active tier: ' : '当前挡位：'}
-                                    <code className="font-mono font-semibold text-foreground">
-                                      {activeProfile.reasoningEffort}
-                                    </code>
-                                    {isEn ? ' (sent with request)' : '（随请求发送）'}
-                                  </span>
-                                ) : (
-                                  <span>
-                                    {isEn
-                                      ? 'Active tier: default (omits reasoning_effort)'
-                                      : '当前挡位：默认（请求不传 reasoning_effort）'}
-                                  </span>
-                                )}
-                              </div>
+                              />
                               <p className="text-[11px] leading-4 text-muted-foreground">
                                 {isEn
                                   ? 'For OpenAI o-series / GPT-5 and compatible gateways supporting reasoning_effort.'
-                                  : '适配 OpenAI o 系列 / GPT-5 与支持 reasoning_effort 的兼容网关。'}
+                                  : '适配 OpenAI o 系列 / GPT-5 与支持 reasoning_effort 的兼容网关（支持点击或拖拽滑块）。'}
                               </p>
                             </div>
                           )}
@@ -2564,157 +3018,271 @@ export function AiSettingsDialog({
                       )}
                     </section>
 
-                    {/* Custom Headers JSON */}
-                    <section className="rounded-xl border border-border bg-surface p-4 space-y-2">
-                      <FormFieldHeader
-                        label={
-                          <span className="inline-flex items-center gap-1.5">
-                            <Code2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                            <span>
-                              {isEn ? 'Custom HTTP Headers' : '自定义 HTTP 请求头'} (
-                              <code className="font-mono text-[11px]">customHeaders</code> JSON)
-                            </span>
+                    {/* Custom Headers (Write-Only Sensitive Headers + Non-Sensitive JSON) & Extra Body JSON */}
+                    <CollapsibleAdvancedSection
+                      testId="ai-advanced-headers-extrabody"
+                      title={
+                        isEn
+                          ? 'Custom HTTP Headers & Extra Request Body'
+                          : '自定义请求头与额外参数（开发者选项）'
+                      }
+                      badge={
+                        activeSecretSummary.customHeaders.hasSensitive ||
+                        activeProfile.customHeadersJson.trim() ||
+                        activeProfile.extraBodyJson.trim()
+                          ? isEn
+                            ? 'Configured'
+                            : '已配置'
+                          : undefined
+                      }
+                      description={
+                        isEn
+                          ? 'Sensitive auth headers (Authorization / Token / Key / Secret) are hidden after saving and encrypted locally.'
+                          : '鉴权类请求头（含 Auth / Token / Key / Secret）自动享受保存后防反查与本地加密保护，不会明文回显。'
+                      }
+                    >
+                      {/* Slot 6: Write-Only Sensitive Custom Headers */}
+                      <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <KeyRound className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                            {isEn
+                              ? 'Sensitive Auth Headers (Hidden After Save)'
+                              : '敏感鉴权请求头（保存后防反查保护）'}
                           </span>
-                        }
-                        htmlFor="ai-profile-custom-headers"
-                        action={
-                          activeProfile.customHeadersJson.trim() ? (
-                            <Badge variant={customHeadersValidation.ok ? 'default' : 'core'}>
-                              {customHeadersValidation.ok
-                                ? isEn
-                                  ? 'Configured'
-                                  : '已配置'
-                                : isEn
-                                  ? 'Invalid JSON'
-                                  : 'JSON 语法错误'}
-                            </Badge>
-                          ) : null
-                        }
-                      />
-                      <textarea
-                        id="ai-profile-custom-headers"
-                        data-testid="ai-setting-custom-headers"
-                        rows={3}
-                        spellCheck={false}
-                        value={activeProfile.customHeadersJson}
-                        onChange={(e) =>
-                          updateActiveProfile({ customHeadersJson: e.target.value })
-                        }
-                        placeholder='{"X-Title": "ScholarKit"}'
-                        className={cn(
-                          'w-full resize-y rounded-md border bg-surface px-2.5 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none',
-                          !customHeadersValidation.ok
-                            ? 'border-sem-core focus:border-sem-core'
-                            : 'border-border focus:border-primary',
-                        )}
-                      />
-                      {!customHeadersValidation.ok && (
-                        <p
-                          data-testid="ai-setting-custom-headers-error"
-                          className="text-[11px] text-sem-core"
-                        >
-                          {customHeadersValidation.error}
-                        </p>
-                      )}
-                      <p className="text-[11px] text-muted-foreground">
-                        {isEn ? (
-                          <>
-                            Useful for OpenRouter (<code className="font-mono">X-Title</code>) or
-                            gateway auth headers; restricted headers like{' '}
-                            <code className="font-mono">Host</code> /{' '}
-                            <code className="font-mono">Cookie</code> are blocked automatically.
-                          </>
-                        ) : (
-                          <>
-                            适用于 OpenRouter (<code className="font-mono">X-Title</code>) 或企业网关鉴权头；出于安全限制自动禁止覆盖{' '}
-                            <code className="font-mono">Host</code> /{' '}
-                            <code className="font-mono">Cookie</code> 等敏感头。
-                          </>
-                        )}
-                      </p>
-                    </section>
+                          <span className="text-[10.5px] text-muted-foreground">
+                            /auth|key|token|secret|signature|bearer/i
+                          </span>
+                        </div>
 
-                    {/* Extra Body JSON */}
-                    <section className="rounded-xl border border-border bg-surface p-4 space-y-2">
-                      <FormFieldHeader
-                        label={
-                          <span className="inline-flex items-center gap-1.5">
-                            <Code2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                            <span>
-                              {isEn ? 'Extra Request Body' : '自定义请求体参数'} (
-                              <code className="font-mono text-[11px]">extra_body</code> JSON)
+                        {vaultLocked && activeSecretSummary.customHeaders.lockedEncrypted ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sem-warn/40 bg-sem-warn-soft/35 px-2.5 py-1.5 text-xs">
+                            <span className="inline-flex items-center gap-1.5 text-foreground">
+                              <Lock className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
+                              {isEn
+                                ? 'Encrypted custom headers are locked.'
+                                : '加密的自定义请求头已锁定，解锁后可管理。'}
                             </span>
-                          </span>
-                        }
-                        htmlFor="ai-profile-extrabody"
-                        action={
-                          activeProfile.extraBodyJson.trim() ? (
-                            <Badge variant={extraBodyValidation.ok ? 'default' : 'core'}>
-                              {extraBodyValidation.ok
-                                ? isEn
-                                  ? 'Configured'
-                                  : '已配置'
-                                : isEn
-                                  ? 'Invalid JSON'
-                                  : 'JSON 语法错误'}
-                            </Badge>
-                          ) : null
-                        }
-                      />
-                      <textarea
-                        id="ai-profile-extrabody"
-                        data-testid="ai-setting-extrabody"
-                        rows={3}
-                        spellCheck={false}
-                        value={activeProfile.extraBodyJson}
-                        onChange={(e) => updateActiveProfile({ extraBodyJson: e.target.value })}
-                        placeholder='{"seed": 42}'
-                        className={cn(
-                          'w-full resize-y rounded-md border bg-surface px-2.5 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none',
-                          !extraBodyValidation.ok
-                            ? 'border-sem-core focus:border-sem-core'
-                            : 'border-border focus:border-primary',
-                        )}
-                      />
-                      {!extraBodyValidation.ok && (
-                        <p
-                          data-testid="ai-setting-extrabody-error"
-                          className="text-[11px] text-sem-core"
-                        >
-                          {extraBodyValidation.error}
-                        </p>
-                      )}
-                      <p className="text-[11px] text-muted-foreground">
-                        {isEn ? (
-                          <>
-                            Shallow-merged into the JSON request body while protecting{' '}
-                            <code className="font-mono">messages</code> /{' '}
-                            <code className="font-mono">contents</code> /{' '}
-                            <code className="font-mono">input</code> /{' '}
-                            <code className="font-mono">stream</code>.
-                          </>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => setActiveTab('transport')}
+                            >
+                              {isEn ? 'Unlock' : '前往解锁'}
+                            </Button>
+                          </div>
                         ) : (
                           <>
-                            合法 JSON 对象将浅合并进请求体（自动保护{' '}
-                            <code className="font-mono">messages</code> /{' '}
-                            <code className="font-mono">contents</code> /{' '}
-                            <code className="font-mono">input</code> /{' '}
-                            <code className="font-mono">stream</code> 不被覆盖）。
+                            {(() => {
+                              const persistedSens = activeSecretSummary.customHeaders.entries.filter(
+                                (e) => e.sensitive,
+                              );
+                              const pendingSensPatches =
+                                activeProfileSecretPatch?.customHeaders?.sensitivePatches ?? {};
+                              const allSensKeys = Array.from(
+                                new Set([
+                                  ...persistedSens.map((e) => e.key),
+                                  ...Object.keys(pendingSensPatches),
+                                ]),
+                              );
+                              if (allSensKeys.length === 0) return null;
+                              return (
+                                <div className="space-y-2">
+                                  {allSensKeys.map((hKey) => {
+                                    const persisted = persistedSens.find((e) => e.key === hKey);
+                                    const summary: SecretSlotSummary = persisted
+                                      ? {
+                                          status: vaultLocked ? 'vault_locked' : 'persisted_locked',
+                                          maskedPreview: persisted.maskedValue || '••••',
+                                          tailHint: persisted.tailHint || '',
+                                          length: 12,
+                                        }
+                                      : { status: 'empty', maskedPreview: '', tailHint: '', length: 0 };
+                                    const intent: SecretSlotIntent = pendingSensPatches[hKey] ?? {
+                                      action: 'keep',
+                                    };
+                                    return (
+                                      <div key={hKey} className="space-y-1">
+                                        <span className="font-mono text-[11px] font-medium text-foreground">
+                                          {hKey}
+                                        </span>
+                                        <WriteOnlySecretInput
+                                          testId={`ai-setting-sensitive-header-${hKey}`}
+                                          summary={summary}
+                                          intent={intent}
+                                          onIntentChange={(next) =>
+                                            handleSensitiveHeaderIntentChange(hKey, next)
+                                          }
+                                          onRequestUnlock={() => setActiveTab('transport')}
+                                          compact
+                                          placeholder="Bearer ..."
+                                        />
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
+
+                            {!vaultLocked && (
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.4fr_auto] pt-1">
+                                <input
+                                  type="text"
+                                  data-testid="ai-sensitive-header-name-input"
+                                  value={newSensitiveHeaderName}
+                                  onChange={(e) => setNewSensitiveHeaderName(e.target.value)}
+                                  placeholder="X-Gateway-Token"
+                                  className={cn(getInputClassName(), 'font-mono')}
+                                />
+                                <input
+                                  type="password"
+                                  autoComplete="new-password"
+                                  data-1p-ignore="true"
+                                  data-testid="ai-sensitive-header-value-input"
+                                  value={newSensitiveHeaderValue}
+                                  onChange={(e) => setNewSensitiveHeaderValue(e.target.value)}
+                                  placeholder={isEn ? 'Secret value...' : '鉴权密钥值（保存后不可反查）'}
+                                  className={cn(getInputClassName(), 'font-mono')}
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  data-testid="ai-sensitive-header-add-btn"
+                                  disabled={!newSensitiveHeaderName.trim() || !newSensitiveHeaderValue.trim()}
+                                  onClick={handleAddSensitiveHeader}
+                                >
+                                  <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  {isEn ? 'Add' : '添加'}
+                                </Button>
+                              </div>
+                            )}
                           </>
                         )}
-                      </p>
-                    </section>
+                      </div>
+
+                      {/* Ordinary Non-Sensitive Custom Headers JSON */}
+                      <div className="space-y-1.5">
+                        <FormFieldHeader
+                          label={
+                            <span className="inline-flex items-center gap-1.5">
+                              <Code2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                              <span>
+                                {isEn ? 'Ordinary Custom Headers' : '普通自定义请求头'} (JSON)
+                              </span>
+                            </span>
+                          }
+                          htmlFor="ai-profile-custom-headers"
+                          action={
+                            activeProfile.customHeadersJson.trim() ? (
+                              <Badge variant={customHeadersValidation.ok ? 'default' : 'core'}>
+                                {customHeadersValidation.ok
+                                  ? isEn
+                                    ? 'Valid'
+                                    : '已配置'
+                                  : isEn
+                                    ? 'Invalid JSON'
+                                    : 'JSON 语法错误'}
+                              </Badge>
+                            ) : null
+                          }
+                        />
+                        <textarea
+                          id="ai-profile-custom-headers"
+                          data-testid="ai-setting-custom-headers"
+                          rows={2}
+                          spellCheck={false}
+                          value={activeProfile.customHeadersJson}
+                          onChange={(e) =>
+                            updateActiveProfile({ customHeadersJson: e.target.value })
+                          }
+                          placeholder='{"X-Title": "ScholarKit"}'
+                          className={cn(
+                            'w-full resize-y rounded-md border bg-surface px-2.5 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none',
+                            !customHeadersValidation.ok
+                              ? 'border-sem-core focus:border-sem-core'
+                              : 'border-border focus:border-primary',
+                          )}
+                        />
+                        {!customHeadersValidation.ok && (
+                          <p
+                            data-testid="ai-setting-custom-headers-error"
+                            className="text-[11px] text-sem-core"
+                          >
+                            {customHeadersValidation.error}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Extra Body JSON */}
+                      <div className="space-y-1.5 border-t border-border/70 pt-3">
+                        <FormFieldHeader
+                          label={
+                            <span className="inline-flex items-center gap-1.5">
+                              <Code2 className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                              <span>
+                                {isEn ? 'Extra Request Body' : '自定义请求体参数'} (
+                                <code className="font-mono text-[11px]">extra_body</code> JSON)
+                              </span>
+                            </span>
+                          }
+                          htmlFor="ai-profile-extrabody"
+                          action={
+                            activeProfile.extraBodyJson.trim() ? (
+                              <Badge variant={extraBodyValidation.ok ? 'default' : 'core'}>
+                                {extraBodyValidation.ok
+                                  ? isEn
+                                    ? 'Configured'
+                                    : '已配置'
+                                  : isEn
+                                    ? 'Invalid JSON'
+                                    : 'JSON 语法错误'}
+                              </Badge>
+                            ) : null
+                          }
+                        />
+                        <textarea
+                          id="ai-profile-extrabody"
+                          data-testid="ai-setting-extrabody"
+                          rows={2}
+                          spellCheck={false}
+                          value={activeProfile.extraBodyJson}
+                          onChange={(e) => updateActiveProfile({ extraBodyJson: e.target.value })}
+                          placeholder='{"seed": 42}'
+                          className={cn(
+                            'w-full resize-y rounded-md border bg-surface px-2.5 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none',
+                            !extraBodyValidation.ok
+                              ? 'border-sem-core focus:border-sem-core'
+                              : 'border-border focus:border-primary',
+                          )}
+                        />
+                        {!extraBodyValidation.ok && (
+                          <p
+                            data-testid="ai-setting-extrabody-error"
+                            className="text-[11px] text-sem-core"
+                          >
+                            {extraBodyValidation.error}
+                          </p>
+                        )}
+                      </div>
+                    </CollapsibleAdvancedSection>
                   </>
                 )}
 
                 {/* ================= TAB 4: 传输与隐私 ================= */}
                 {activeTab === 'transport' && (
                   <>
-                    {/* Transport Reliability & Fallback Strategy */}
-                    <section className="rounded-xl border border-border bg-surface p-4 space-y-3.5">
-                      <span className="block text-xs font-semibold text-foreground">
-                        {isEn ? 'Transport Reliability & Failover' : '传输可靠性与故障降级'}
-                      </span>
+                    {/* Transport Reliability & Failover (Collapsed in Standard Mode) */}
+                    <CollapsibleAdvancedSection
+                      testId="ai-advanced-transport"
+                      title={isEn ? 'Transport Reliability & Failover' : '传输可靠性与故障切换'}
+                      description={
+                        isEn
+                          ? 'Configure streaming, timeout, retries, and automatic fallback provider/model.'
+                          : '配置流式输出、超时时间、自动重试与故障降级备用渠道。'
+                      }
+                    >
 
                       {/* Row T1: Stream Enabled | Timeout Sec */}
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
@@ -2805,33 +3373,59 @@ export function AiSettingsDialog({
                         </div>
                       </div>
 
-                      {/* Row T3: Fallback Profile | Fallback Model */}
+                      {/* Row T3: Fallback Profile (with Empty-State Guidance + Quick Add) | Fallback Model */}
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
                         <div className="space-y-1.5">
                           <FormFieldHeader
                             label={isEn ? 'Fallback Profile' : '故障降级备用渠道'}
                             htmlFor="ai-profile-fallback-profile"
                           />
-                          <select
-                            id="ai-profile-fallback-profile"
-                            data-testid="ai-setting-fallback-profile"
-                            value={activeProfile.fallbackProfileId ?? ''}
-                            onChange={(e) =>
-                              updateActiveProfile({
-                                fallbackProfileId: e.target.value || null,
-                              })
-                            }
-                            className={getInputClassName()}
-                          >
-                            <option value="">
-                              {isEn ? 'Disabled (no cross-profile failover)' : '不启用跨渠道降级'}
-                            </option>
-                            {otherProfiles.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {isEn ? `${p.name} (${p.model})` : `${p.name}（${p.model}）`}
+                          {otherProfiles.length === 0 ? (
+                            <div
+                              data-testid="ai-fallback-empty-guidance"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border bg-surface-subtle/40 px-2.5 py-2 text-[11px] text-muted-foreground"
+                            >
+                              <span>
+                                {isEn
+                                  ? 'Only 1 profile configured. Add a 2nd provider to enable automatic failover.'
+                                  : '当前仅有 1 个配置，添加第 2 个备用服务商即可启用故障切换。'}
+                              </span>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                data-testid="ai-fallback-quick-add-btn"
+                                onClick={() => {
+                                  setPresetCreateMode(true);
+                                  setActiveTab('connection');
+                                }}
+                              >
+                                <Plus className="h-3 w-3" strokeWidth={1.75} />
+                                {isEn ? '+ Add Backup Provider' : '+ 新增备用渠道'}
+                              </Button>
+                            </div>
+                          ) : (
+                            <select
+                              id="ai-profile-fallback-profile"
+                              data-testid="ai-setting-fallback-profile"
+                              value={activeProfile.fallbackProfileId ?? ''}
+                              onChange={(e) =>
+                                updateActiveProfile({
+                                  fallbackProfileId: e.target.value || null,
+                                })
+                              }
+                              className={getInputClassName()}
+                            >
+                              <option value="">
+                                {isEn ? 'Disabled (no cross-profile failover)' : '不启用跨渠道降级'}
                               </option>
-                            ))}
-                          </select>
+                              {otherProfiles.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {isEn ? `${p.name} (${p.model})` : `${p.name}（${p.model}）`}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
 
                         <div className="space-y-1.5">
@@ -2860,7 +3454,7 @@ export function AiSettingsDialog({
                           />
                         </div>
                       </div>
-                    </section>
+                    </CollapsibleAdvancedSection>
 
                     {/* Context Depth & Personal Memory */}
                     <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
@@ -2968,13 +3562,13 @@ export function AiSettingsDialog({
                           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                             <AlertTriangle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
                             {isEn
-                              ? 'Auto-Log Weaknesses & Boost FSRS on Repeated Questions'
-                              : 'AI 发现误区/高频追问时自动加入薄弱本并提权 FSRS'}
+                              ? 'Auto-Log Weaknesses & Boost Review Priority on Repeated Questions'
+                              : 'AI 发现误区/高频追问时自动加入薄弱本并提升复习优先级'}
                           </div>
                           <p className="text-[11px] leading-relaxed text-muted-foreground">
                             {isEn
-                              ? 'Off by default (shows a confirmation strip instead). When enabled, automatically adds repeated-ask concepts to Weaknesses and boosts FSRS priority with one-click undo.'
-                              : '默认关闭（仅在卡壳或提炼误区时弹出可勾选确认条）；开启后将自动写入薄弱知识点本并提升 FSRS 复习优先级，且仍支持一键撤销且不降低熟练度。'}
+                              ? 'Off by default (shows a confirmation strip instead). When enabled, automatically adds repeated-ask concepts to Weaknesses and boosts spaced-review priority with one-click undo.'
+                              : '默认关闭（仅在卡壳或提炼误区时弹出可勾选确认条）；开启后将自动写入薄弱知识点本并提升间隔复习优先级，且仍支持一键撤销且不降低熟练度。'}
                           </p>
                         </div>
                         <LinearSwitch
@@ -2986,8 +3580,8 @@ export function AiSettingsDialog({
                           }
                           aria-label={
                             isEn
-                              ? 'Auto-log weaknesses and boost FSRS on repeated questions'
-                              : 'AI 发现误区或高频追问时自动加入薄弱本并提权 FSRS'
+                              ? 'Auto-log weaknesses and boost review priority on repeated questions'
+                              : 'AI 发现误区或高频追问时自动加入薄弱本并提升复习优先级'
                           }
                         />
                       </div>
@@ -3070,24 +3664,24 @@ export function AiSettingsDialog({
                       </div>
                     </section>
 
-                    {/* Storage Mode & Privacy Guarantee */}
-                    <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
+                    {/* Storage Mode & Local Telemetry Privacy */}
+                    <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                           <ShieldCheck className="h-4 w-4 text-sem-ok" strokeWidth={1.75} />
-                          {isEn ? 'Key Storage & Privacy Isolation' : '密钥保存位置与隐私隔离'}
+                          {isEn ? 'Key Storage & Privacy Isolation' : '密钥保存方式与隐私隔离'}
                         </span>
                         <div
                           role="radiogroup"
-                          aria-label={isEn ? 'API key storage mode' : 'API Key 存储方式'}
+                          aria-label={isEn ? 'API key storage mode' : 'API Key 保存方式'}
                           className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
                         >
                           {(
                             [
-                              ['local', isEn ? 'Persistent (localStorage)' : '持久保存 (localStorage)'],
+                              ['local', isEn ? 'Remember in browser' : '保存在本机浏览器'],
                               [
                                 'session',
-                                isEn ? 'This Tab Only (sessionStorage)' : '仅当前标签页 (sessionStorage)',
+                                isEn ? 'Clear on tab close (Public PC)' : '关闭网页自动清空（公用电脑）',
                               ],
                             ] as Array<[AiStorageMode, string]>
                           ).map(([mode, label]) => (
@@ -3096,12 +3690,17 @@ export function AiSettingsDialog({
                               type="button"
                               role="radio"
                               aria-checked={draft.storageMode === mode}
+                              disabled={vaultLocked}
                               data-testid={`ai-storage-${mode}`}
-                              onClick={() =>
-                                setDraft((prev) => ({ ...prev, storageMode: mode }))
-                              }
+                              onClick={() => {
+                                if (vaultLocked) return;
+                                setDraft((prev) => ({ ...prev, storageMode: mode }));
+                              }}
                               className={cn(
-                                'rounded-md px-2.5 py-1 text-[11px] transition-colors cursor-pointer whitespace-nowrap',
+                                'rounded-md px-2.5 py-1 text-[11px] transition-colors whitespace-nowrap',
+                                vaultLocked
+                                  ? 'opacity-50 cursor-not-allowed'
+                                  : 'cursor-pointer',
                                 draft.storageMode === mode
                                   ? 'bg-surface font-semibold text-foreground shadow-xs'
                                   : 'text-muted-foreground hover:text-foreground',
@@ -3114,38 +3713,39 @@ export function AiSettingsDialog({
                       </div>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
                         {isEn
-                          ? 'API keys stay strictly in browser storage and are stripped from JSON progress backups. Switching storage modes immediately clears the other store.'
-                          : 'API Key 仅存本机浏览器，导出进度备份时自动剔除；切换保存位置时会立即清除另一存储区中的旧副本。'}
+                          ? 'API keys stay strictly in browser storage and are never included in exported JSON backups. Switching modes immediately wipes the opposite store.'
+                          : 'API Key 仅保存在本机浏览器，导出进度备份时永久剥离；切换模式会立刻清除另一存储区中的旧副本。'}
                       </p>
 
-                      {/* 1-Click Public Computer Mode toggle */}
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/45 px-3 py-2">
-                        <div>
+                      {/* Opt-out Local Behavioral Exam Telemetry Toggle */}
+                      <div className="flex items-start justify-between gap-3 border-t border-border/75 pt-3">
+                        <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="text-xs font-medium text-foreground">
-                            {isEn ? 'Public Computer Mode' : '公用电脑模式（关闭网页自动清空 Key）'}
-                          </div>
-                          <div className="text-[10.5px] text-muted-foreground">
                             {isEn
-                              ? 'Stores keys strictly in sessionStorage so closing the tab wipes all credentials.'
-                              : '一键切换为仅当前标签页内存会话存储，离开关闭网页即刻清除密钥。'}
+                              ? 'Local Exam Pacing & Habit Signals (100% Local)'
+                              : '本地做题节奏与习惯分析（100% 本地计算）'}
                           </div>
+                          <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+                            {isEn
+                              ? 'Records lightweight per-question focus time, eliminations, and option hesitation locally (no screen recording, zero upload) to improve exam diagnostics.'
+                              : '仅在本地记录单题净用时、排除法与选项纠结摘要（不录屏、不上传），用于考后找出卡壳与盲区；随时可一键关闭。'}
+                          </p>
                         </div>
                         <LinearSwitch
                           size="sm"
-                          data-testid="ai-public-computer-mode-switch"
-                          checked={draft.storageMode === 'session'}
+                          data-testid="ai-setting-exam-telemetry-enabled"
+                          checked={draft.examTelemetryEnabled !== false}
                           onCheckedChange={(checked) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              storageMode: checked ? 'session' : 'local',
-                            }))
+                            setDraft((prev) => ({ ...prev, examTelemetryEnabled: checked }))
                           }
-                          aria-label={isEn ? 'Public computer mode' : '公用电脑模式'}
+                          aria-label={
+                            isEn ? 'Enable local exam pacing signals' : '启用本地做题节奏分析'
+                          }
                         />
                       </div>
                     </section>
 
-                    {/* Optional Local WebCrypto AES-GCM Passphrase Vault */}
+                    {/* Optional Local WebCrypto AES-GCM Passphrase Vault (sk_enc_v2) */}
                     <section
                       data-testid="ai-vault-section"
                       className="rounded-xl border border-border bg-surface p-4 space-y-2.5"
@@ -3159,8 +3759,8 @@ export function AiSettingsDialog({
                           )}
                           <span>
                             {isEn
-                              ? 'Local Passphrase Vault (WebCrypto AES-256-GCM)'
-                              : '本地口令加密保险箱（WebCrypto PBKDF2 + AES-GCM）'}
+                              ? 'Local Key Passphrase Protection'
+                              : '本地访问密码保护（全部 6 处密钥加密）'}
                           </span>
                         </div>
                         <Badge variant={vaultLocked ? 'warn' : draft.vaultEncrypted ? 'ok' : 'neutral'}>
@@ -3173,56 +3773,116 @@ export function AiSettingsDialog({
                                 ? 'Encrypted & Unlocked'
                                 : '已加密保护'
                               : isEn
-                                ? 'Off (Standard)'
-                                : '未开启（默认开箱即用）'}
+                                ? 'Not set'
+                                : '未开启'}
                         </Badge>
                       </div>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {isEn
-                          ? 'Optional defense-in-depth: encrypts all stored API keys with PBKDF2 (150k iters) + AES-256-GCM before writing to Web Storage. Your passphrase stays strictly in tab memory and is never persisted.'
-                          : '可选纵深防护：使用浏览器原生 PBKDF2（15 万次迭代）+ AES-256-GCM 将全部密钥加密成密文再落盘，口令永不存储，关闭标签页即销毁明文内存。'}
+                        {!webCryptoSupported
+                          ? isEn
+                            ? 'Local encryption is unavailable in this file:// browser context. Switch to "Clear on tab close" above for shared computers.'
+                            : '当前 file:// 离线环境浏览器不支持本地加密接口，公用电脑建议直接在上方切换为「关闭网页自动清空」。'
+                          : isEn
+                            ? 'Encrypts all 6 secret slots (including multi-key pools & sensitive auth headers) with a single-pass local key. Your passphrase is never stored; notes and study progress are never locked.'
+                            : '使用访问密码一次性加密全部 6 处密钥（含多 Key 池与敏感鉴权请求头），密码永不落盘。此密码仅保护 AI 密钥，不影响看笔记、错题和复习进度。'}
                       </p>
 
-                      {vaultLocked ? (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="password"
-                            data-testid="ai-vault-unlock-input"
-                            value={vaultPassphrase}
-                            onChange={(e) => setVaultPassphrase(e.target.value)}
-                            placeholder={isEn ? 'Enter vault passphrase...' : '输入保险箱口令解锁…'}
-                            className={cn(getInputClassName(), 'max-w-[240px]')}
-                          />
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            data-testid="ai-vault-unlock-btn"
-                            disabled={vaultBusy || vaultPassphrase.length < 4}
-                            onClick={async () => {
-                              setVaultBusy(true);
-                              setVaultFeedback(null);
-                              const res = await unlockAiVault(vaultPassphrase);
-                              setVaultBusy(false);
-                              if (res.ok) {
-                                setDraft(res.config);
-                                setVaultPassphrase('');
-                                setVaultTick((n) => n + 1);
-                                setVaultFeedback({
-                                  ok: true,
-                                  msg: isEn ? 'Vault unlocked in memory.' : '保险箱已解锁，密钥仅驻留当前页面内存。',
-                                });
-                              } else {
-                                setVaultFeedback({
-                                  ok: false,
-                                  msg: isEn ? 'Incorrect passphrase.' : '口令不正确，无法解密。',
-                                });
-                              }
-                            }}
-                          >
-                            <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            {isEn ? 'Unlock Vault' : '解锁保险箱'}
-                          </Button>
+                      {!webCryptoSupported ? null : vaultLocked ? (
+                        <div className="space-y-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="password"
+                              data-testid="ai-vault-unlock-input"
+                              value={vaultPassphrase}
+                              onChange={(e) => setVaultPassphrase(e.target.value)}
+                              placeholder={isEn ? 'Enter passphrase to unlock...' : '输入访问密码解锁…'}
+                              className={cn(getInputClassName(), 'max-w-[240px]')}
+                            />
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              data-testid="ai-vault-unlock-btn"
+                              disabled={vaultBusy || vaultPassphrase.length < 4}
+                              onClick={async () => {
+                                setVaultBusy(true);
+                                setVaultFeedback(null);
+                                const res = await unlockAiVault(vaultPassphrase);
+                                setVaultBusy(false);
+                                if (res.ok) {
+                                  setVaultPassphrase('');
+                                  refreshSanitizedFromStore(activeProfile.id);
+                                  onSave(res.config);
+                                  setVaultFeedback({
+                                    ok: true,
+                                    msg: isEn
+                                      ? 'Unlocked for this tab.'
+                                      : '已解锁，密钥仅驻留当前页面内存。',
+                                  });
+                                } else {
+                                  setVaultFeedback({
+                                    ok: false,
+                                    msg: isEn ? 'Incorrect passphrase.' : '访问密码不正确，无法解密。',
+                                  });
+                                }
+                              }}
+                            >
+                              <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              {isEn ? 'Unlock' : '解锁'}
+                            </Button>
+                          </div>
+
+                          {/* Zero-panic forgotten passphrase recovery */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-surface-subtle/40 px-2.5 py-2 text-[11px] text-muted-foreground">
+                            <span>
+                              {isEn
+                                ? 'Forgot passphrase? Clearing keys does NOT affect your notes, mistakes, or review progress.'
+                                : '忘记密码？点右侧「清空密钥并重填」，笔记、错题和复习进度完全不受影响。'}
+                            </span>
+                            {!confirmClearSecrets ? (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                data-testid="ai-vault-forgot-clear-btn"
+                                onClick={() => setConfirmClearSecrets(true)}
+                                className="text-sem-core hover:text-sem-core"
+                              >
+                                {isEn ? 'Clear Keys & Re-enter' : '清空密钥并重填'}
+                              </Button>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="destructive"
+                                  data-testid="ai-vault-forgot-clear-confirm-btn"
+                                  onClick={() => {
+                                    const cleaned = clearAllVaultSecretsOnly();
+                                    setConfirmClearSecrets(false);
+                                    onSave(cleaned);
+                                    refreshSanitizedFromStore(activeProfile.id);
+                                    setVaultFeedback({
+                                      ok: true,
+                                      msg: isEn
+                                        ? 'Cleared encrypted keys. Your study data is intact; you can paste new keys now.'
+                                        : '已清空旧密钥与密码锁（学习笔记与进度完好无损），现在可重新填写密钥。',
+                                    });
+                                  }}
+                                >
+                                  {isEn ? 'Confirm Clear Keys' : '确认仅清空密钥'}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => setConfirmClearSecrets(false)}
+                                >
+                                  {t('common.cancel')}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       ) : draft.vaultEncrypted && vaultUnlocked ? (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -3233,9 +3893,7 @@ export function AiSettingsDialog({
                             data-testid="ai-vault-lock-btn"
                             onClick={() => {
                               lockAiVaultInMemory();
-                              setDraft(loadAiConfig());
-                              setShowKey(false);
-                              setVaultTick((n) => n + 1);
+                              refreshSanitizedFromStore(activeProfile.id);
                               setVaultFeedback({
                                 ok: true,
                                 msg: isEn ? 'Locked in memory.' : '已立即清空内存明文并上锁。',
@@ -3253,16 +3911,16 @@ export function AiSettingsDialog({
                             onClick={async () => {
                               setVaultBusy(true);
                               const plain = await disableAiVaultEncryption();
-                              setDraft(plain);
+                              onSave(plain);
+                              refreshSanitizedFromStore(activeProfile.id);
                               setVaultBusy(false);
-                              setVaultTick((n) => n + 1);
                               setVaultFeedback({
                                 ok: true,
-                                msg: isEn ? 'Vault encryption disabled.' : '已关闭本地口令加密。',
+                                msg: isEn ? 'Passphrase protection disabled.' : '已关闭访问密码加密。',
                               });
                             }}
                           >
-                            {isEn ? 'Disable Vault Encryption' : '关闭加密保护'}
+                            {isEn ? 'Disable Passphrase Lock' : '关闭加密保护'}
                           </Button>
                         </div>
                       ) : (
@@ -3272,7 +3930,7 @@ export function AiSettingsDialog({
                             data-testid="ai-vault-new-passphrase"
                             value={vaultPassphrase}
                             onChange={(e) => setVaultPassphrase(e.target.value)}
-                            placeholder={isEn ? 'Set passphrase (min 4 chars)' : '设置主口令（至少 4 位）'}
+                            placeholder={isEn ? 'Set passphrase (min 4 chars)' : '设置访问密码（至少 4 位）'}
                             className={cn(getInputClassName(), 'max-w-[190px]')}
                           />
                           <input
@@ -3280,7 +3938,7 @@ export function AiSettingsDialog({
                             data-testid="ai-vault-confirm-passphrase"
                             value={vaultPassphraseConfirm}
                             onChange={(e) => setVaultPassphraseConfirm(e.target.value)}
-                            placeholder={isEn ? 'Confirm passphrase' : '确认主口令'}
+                            placeholder={isEn ? 'Confirm passphrase' : '确认访问密码'}
                             className={cn(getInputClassName(), 'max-w-[170px]')}
                           />
                           <Button
@@ -3297,16 +3955,20 @@ export function AiSettingsDialog({
                               setVaultBusy(true);
                               setVaultFeedback(null);
                               try {
-                                const enc = await enableAiVaultEncryption(vaultPassphrase, draft);
-                                setDraft(enc);
+                                const runtimeCfg = buildTransientRuntimeConfig();
+                                const enc = await enableAiVaultEncryption(
+                                  vaultPassphrase,
+                                  runtimeCfg,
+                                );
+                                onSave(enc);
                                 setVaultPassphrase('');
                                 setVaultPassphraseConfirm('');
-                                setVaultTick((n) => n + 1);
+                                refreshSanitizedFromStore(activeProfile.id);
                                 setVaultFeedback({
                                   ok: true,
                                   msg: isEn
-                                    ? 'All API keys are now encrypted with AES-256-GCM in Web Storage.'
-                                    : '已启用 AES-256-GCM 加密，硬盘 Web Storage 中不再保存明文 Key。',
+                                    ? 'All 6 secret slots are now encrypted locally.'
+                                    : '已启用单次高速加密保护，浏览器存储中不再留存明文密钥。',
                                 });
                               } catch (err) {
                                 setVaultFeedback({
@@ -3319,7 +3981,7 @@ export function AiSettingsDialog({
                             }}
                           >
                             <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            {isEn ? 'Encrypt & Protect Keys' : '加密保存 API Key'}
+                            {isEn ? 'Encrypt & Protect Keys' : '开启加密保护'}
                           </Button>
                         </div>
                       )}
@@ -3338,14 +4000,26 @@ export function AiSettingsDialog({
                       )}
                     </section>
 
-                    {/* Optional Same-Origin CORS Proxy */}
-                    <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
+                    {/* Optional Same-Origin CORS Proxy (Collapsed in Standard Mode) */}
+                    <CollapsibleAdvancedSection
+                      testId="ai-advanced-cors-proxy"
+                      title={isEn ? 'Same-Origin CORS Proxy' : '同源跨域代理配置（开发者选项）'}
+                      badge={
+                        httpOrigin && draft.useCorsProxy
+                          ? isEn
+                            ? 'Enabled'
+                            : '已启用'
+                          : undefined
+                      }
+                      description={
+                        isEn
+                          ? 'Enable only when a provider blocks direct browser requests on a hosted site.'
+                          : '仅当服务商不支持浏览器直连且当前站点部署了同源代理时展开启用。'
+                      }
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <Server className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                          <span className="text-xs font-semibold text-foreground">
-                            {isEn ? 'Optional Same-Origin CORS Proxy' : '可选同源 CORS 代理'}
-                          </span>
                           {!httpOrigin ? (
                             <Badge variant="neutral">
                               {isEn ? 'Disabled in file:// offline mode' : 'file:// 离线模式已禁用'}
@@ -3409,18 +4083,87 @@ export function AiSettingsDialog({
                           )}
                         </div>
                       )}
-
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {isEn
-                          ? 'Enable on hosted sites with a same-origin proxy when a provider blocks browser CORS; offline single-file bundles connect directly to CORS-enabled or local endpoints.'
-                          : '若目标服务商未开放浏览器 CORS 跨域头，可在已部署同源代理的站点启用此项；离线单文件模式仅支持允许直连的接口或本地服务。'}
-                      </p>
-                    </section>
+                    </CollapsibleAdvancedSection>
                   </>
                 )}
 
                 {activeTab === 'media_rag' && (
-                  <AiMediaEmbeddingSettingsTab draft={draft} setDraft={setDraft} />
+                  <AiMediaEmbeddingSettingsTab
+                    draft={draft}
+                    setDraft={setDraft}
+                    secrets={{
+                      embeddingSummary: sanitizedSnap.embeddingApiKey,
+                      imageGenSummary: sanitizedSnap.imageGenApiKey,
+                      webSearchSummary: sanitizedSnap.webSearchApiKey,
+                      embeddingIntent: secretPatches.embeddingApiKey ?? { action: 'keep' },
+                      imageGenIntent: secretPatches.imageGenApiKey ?? { action: 'keep' },
+                      webSearchIntent: secretPatches.webSearchApiKey ?? { action: 'keep' },
+                      onEmbeddingIntentChange: (next) =>
+                        setSecretPatches((prev) => ({ ...prev, embeddingApiKey: next })),
+                      onImageGenIntentChange: (next) =>
+                        setSecretPatches((prev) => ({ ...prev, imageGenApiKey: next })),
+                      onWebSearchIntentChange: (next) =>
+                        setSecretPatches((prev) => ({ ...prev, webSearchApiKey: next })),
+                      onRequestUnlock: () => setActiveTab('transport'),
+                      resolveTransientRuntimeConfig: buildTransientRuntimeConfig,
+                    }}
+                  />
+                )}
+
+                {/* Dedicated 401 Auth Troubleshooting Card */}
+                {auth401HelpOpen && (
+                  <section
+                    data-testid="ai-401-troubleshoot-card"
+                    className="rounded-xl border border-sem-warn/50 bg-sem-warn-soft/35 p-3.5 text-xs space-y-2"
+                  >
+                    <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                      <AlertTriangle className="h-4 w-4 text-sem-warn" strokeWidth={1.75} />
+                      <span>
+                        {isEn
+                          ? 'Authentication Rejected (HTTP 401) — Quick Checklist'
+                          : '身份验证未通过（401）— 快速排查'}
+                      </span>
+                    </div>
+                    <ul className="space-y-1 pl-4 text-[11px] text-muted-foreground list-disc">
+                      <li>
+                        {isEn ? 'Current endpoint: ' : '当前接口线路：'}
+                        <code className="font-mono text-foreground">{activeProfile.baseUrl}</code>
+                        {isEn
+                          ? ' (check CN vs Global site, e.g. siliconflow.cn vs siliconflow.com)'
+                          : '（请确认国内站与国际站是否与 Key 归属一致，如 siliconflow.cn 与 .com）'}
+                      </li>
+                      {activeSecretSummary.primaryKey.tailHint && (
+                        <li>
+                          {isEn ? 'Saved key tail: ' : '当前保存密钥尾号：'}
+                          <code className="font-mono text-foreground">
+                            ••••{activeSecretSummary.primaryKey.tailHint}
+                          </code>
+                        </li>
+                      )}
+                    </ul>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setActiveTab('connection');
+                          handlePrimaryKeyIntentChange({ action: 'replace', value: '' });
+                        }}
+                      >
+                        <KeyRound className="h-3 w-3" strokeWidth={1.75} />
+                        {isEn ? 'Re-paste API Key' : '重新粘贴密钥'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => setActiveTab('connection')}
+                      >
+                        {isEn ? 'Check Provider & Base URL' : '检查服务商与地址'}
+                      </Button>
+                    </div>
+                  </section>
                 )}
 
                 {/* Multi-Key Connectivity Health Check Result Box */}
@@ -3551,8 +4294,148 @@ export function AiSettingsDialog({
             </div>
           </div>
 
-          {/* Strict Single Primary CTA Footer */}
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/25 px-5 py-3">
+          {/* Gentle Single-Layer Save-Time Passphrase Onboarding Overlay */}
+          {vaultOnboardingStep !== 'idle' && (
+            <div
+              data-testid="ai-vault-onboarding-panel"
+              className="shrink-0 border-t border-primary/35 bg-primary-soft/25 px-5 py-3.5 space-y-2.5"
+            >
+              {vaultOnboardingStep === 'prompt' ? (
+                <>
+                  <div className="flex items-start gap-2">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-xs font-semibold text-foreground">
+                        {isEn
+                          ? 'Protect your saved API keys with a local access password?'
+                          : '为刚保存的 API 密钥设置本地访问密码？'}
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {isEn
+                          ? 'Optional: encrypts all 6 secret slots locally. This password ONLY locks AI keys — viewing notes, flashcards, and exams never asks for it.'
+                          : '开启后全部 6 处密钥以密文保存在浏览器中；日常看笔记、刷题、复盘绝不弹密码，忘记密码也能随时清空密钥重填。'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="password"
+                      data-testid="ai-onboarding-pass-input"
+                      value={onboardingPass}
+                      onChange={(e) => {
+                        setOnboardingPass(e.target.value);
+                        setOnboardingError(null);
+                      }}
+                      placeholder={isEn ? 'Passphrase (min 4 chars)' : '输入访问密码（至少 4 位）'}
+                      className={cn(getInputClassName(), 'max-w-[200px]')}
+                    />
+                    <input
+                      type="password"
+                      data-testid="ai-onboarding-pass-confirm"
+                      value={onboardingPassConfirm}
+                      onChange={(e) => {
+                        setOnboardingPassConfirm(e.target.value);
+                        setOnboardingError(null);
+                      }}
+                      placeholder={isEn ? 'Confirm passphrase' : '确认访问密码'}
+                      className={cn(getInputClassName(), 'max-w-[180px]')}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      data-testid="ai-onboarding-encrypt-btn"
+                      disabled={
+                        vaultBusy ||
+                        onboardingPass.length < 4 ||
+                        onboardingPass !== onboardingPassConfirm
+                      }
+                      onClick={async () => {
+                        setVaultBusy(true);
+                        setOnboardingError(null);
+                        try {
+                          const targetCfg = pendingSavedConfigRef.current ?? loadAiConfig();
+                          const enc = await enableAiVaultEncryption(onboardingPass, targetCfg);
+                          onSave(enc);
+                          setVaultOnboardingStep('idle');
+                          onOpenChange(false);
+                        } catch (err) {
+                          setOnboardingError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setVaultBusy(false);
+                        }
+                      }}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      {isEn ? 'Encrypt & Finish' : '加密保护并完成'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      data-testid="ai-onboarding-later-btn"
+                      onClick={() => setVaultOnboardingStep('skip_confirm')}
+                    >
+                      {isEn ? 'Not now' : '暂不设置'}
+                    </Button>
+                  </div>
+                  {onboardingError && (
+                    <p className="text-[11px] text-sem-core">{onboardingError}</p>
+                  )}
+                </>
+              ) : (
+                <div data-testid="ai-vault-skip-confirm" className="space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-foreground">
+                        {isEn
+                          ? 'Skip passphrase protection?'
+                          : '确认暂不设置本地访问密码？'}
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {isEn
+                          ? 'UI will still hide your keys after save, but anyone with direct browser DevTools access on this device could read localStorage.'
+                          : '界面仍会隐藏明文，但若他人直接操作这台电脑的浏览器开发者工具，仍可能读到 localStorage 中的密钥。'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      data-testid="ai-onboarding-continue-setup-btn"
+                      onClick={() => setVaultOnboardingStep('prompt')}
+                    >
+                      {isEn ? 'Continue setting password' : '继续设置密码'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="ai-onboarding-skip-confirm-btn"
+                      onClick={async () => {
+                        const targetCfg = pendingSavedConfigRef.current ?? loadAiConfig();
+                        const saved = await saveAiConfigAsync({
+                          ...targetCfg,
+                          vaultOnboardingSkipped: true,
+                        });
+                        onSave(saved);
+                        setVaultOnboardingStep('idle');
+                        onOpenChange(false);
+                      }}
+                    >
+                      {isEn ? 'Skip protection & save' : '跳过保护并保存'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Strict Single Primary CTA Footer (Docs link removed; Test & Save prioritized for new keys) */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/25 px-5 pt-3 sk-safe-bottom [--sk-pb:0.85rem]">
             <div className="flex items-center gap-2">
               <Button
                 type="button"
@@ -3572,27 +4455,6 @@ export function AiSettingsDialog({
                   '测试连通性'
                 )}
               </Button>
-              {(() => {
-                const matchedPreset = AI_PRESET_TEMPLATES.find(
-                  (t) =>
-                    t.provider === activeProfile.provider &&
-                    t.baseUrl.replace(/\/+$/, '') ===
-                      activeProfile.baseUrl.replace(/\/+$/, '') &&
-                    t.docsUrl,
-                );
-                if (!matchedPreset?.docsUrl) return null;
-                return (
-                  <a
-                    href={matchedPreset.docsUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="hidden sm:inline-flex h-8 items-center gap-1 text-[11px] leading-none text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    <span>{isEn ? 'API Key Docs' : '获取密钥文档'}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  </a>
-                );
-              })()}
             </div>
 
             <div className="flex items-center gap-2">
@@ -3604,15 +4466,44 @@ export function AiSettingsDialog({
               >
                 {t('common.cancel')}
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                variant="default"
-                data-testid="ai-save-settings-btn"
-                disabled={!canSave}
-              >
-                {isEn ? 'Save Settings' : '保存配置'}
-              </Button>
+              {hasPendingNewSecret ? (
+                <>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="outline"
+                    data-testid="ai-save-settings-btn"
+                    disabled={!canSave || vaultBusy}
+                  >
+                    {isEn ? 'Save Directly' : '直接保存'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    data-testid="ai-test-and-save-btn"
+                    disabled={!canSave || testing || vaultBusy}
+                    onClick={() => void handleTestAndSave()}
+                  >
+                    {testing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                    {isEn ? 'Test & Save' : '测试连接并保存'}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="default"
+                  data-testid="ai-save-settings-btn"
+                  disabled={!canSave || vaultBusy}
+                >
+                  {isEn ? 'Save Settings' : '保存配置'}
+                </Button>
+              )}
             </div>
           </div>
         </form>

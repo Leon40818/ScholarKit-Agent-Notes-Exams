@@ -1239,8 +1239,8 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                           }
                           title={
                             isEn
-                              ? 'Convert this AI reply / variant quiz into a personal FSRS flashcard'
-                              : '一键将本条 AI 解答或变式自测题转存为个人 FSRS 闪卡'
+                              ? 'Convert this AI reply / variant quiz into a personal flashcard'
+                              : '一键将本条 AI 解答或变式自测题转存为个人记忆卡'
                           }
                           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
                         >
@@ -1787,7 +1787,7 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                               prev ? { ...prev, boostFsrs: checked } : prev,
                             )
                           }
-                          label={isEn ? 'Boost FSRS priority' : '提升关联 FSRS 复习权重'}
+                          label={isEn ? 'Boost review priority' : '提升关联复习权重'}
                         />
                       </div>
                     )}

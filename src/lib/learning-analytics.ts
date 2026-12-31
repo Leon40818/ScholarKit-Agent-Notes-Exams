@@ -673,12 +673,14 @@ export function buildAnalyticsSnapshot(
     cursor--;
   }
 
-  // 5. Exam Trend & Bloom Cognitive Stats
+  // 5. Exam Trend & Cognitive Level Stats
   const examMap = new Map(course.exams.map((e) => [e.id, e]));
   const questionByExamAndId = new Map<string, CompiledQuestion>();
+  const questionById = new Map<string, CompiledQuestion>();
   for (const exam of course.exams) {
     for (const q of exam.questions) {
       questionByExamAndId.set(`${exam.id}:${q.id}`, q);
+      if (!questionById.has(q.id)) questionById.set(q.id, q);
     }
   }
 
@@ -692,7 +694,24 @@ export function buildAnalyticsSnapshot(
   const sortedAttempts = [...courseAttempts].sort((a, b) =>
     a.startedAt.localeCompare(b.startedAt),
   );
-  const examTrend: ExamTrendItem[] = sortedAttempts.map((att) => {
+  const officialAttempts = sortedAttempts.filter((a) => !a.isCustomDrill);
+  const trendSource = officialAttempts.length > 0 ? officialAttempts : sortedAttempts;
+
+  for (const att of sortedAttempts) {
+    const submittedResponses = Object.values(att.responses ?? {}).filter((r) => r.submitted);
+    for (const resp of submittedResponses) {
+      const q = questionByExamAndId.get(`${att.examId}:${resp.questionId}`) ?? questionById.get(resp.questionId);
+      const bloomKey = normalizeBloomLevel(q?.cognitiveLevel);
+      if (!bloomKey) continue;
+      bloomBuckets[bloomKey].answered++;
+      const isCorrect =
+        resp.isCorrect === true ||
+        (q && typeof resp.earnedMarks === 'number' && q.marks > 0 && resp.earnedMarks >= q.marks);
+      if (isCorrect) bloomBuckets[bloomKey].correct++;
+    }
+  }
+
+  const examTrend: ExamTrendItem[] = trendSource.map((att) => {
     const exam = examMap.get(att.examId);
     const scorePct =
       att.totalMarks > 0 ? round1(Math.min(100, Math.max(0, (att.earnedMarks / att.totalMarks) * 100))) : 0;
@@ -702,17 +721,6 @@ export function buildAnalyticsSnapshot(
     const guessRatioPct =
       submittedResponses.length > 0 ? round1((guessCount / submittedResponses.length) * 100) : 0;
 
-    for (const resp of submittedResponses) {
-      const q = questionByExamAndId.get(`${att.examId}:${resp.questionId}`);
-      const bloomKey = normalizeBloomLevel(q?.cognitiveLevel);
-      if (!bloomKey) continue;
-      bloomBuckets[bloomKey].answered++;
-      const isCorrect =
-        resp.isCorrect === true ||
-        (q && typeof resp.earnedMarks === 'number' && q.marks > 0 && resp.earnedMarks >= q.marks);
-      if (isCorrect) bloomBuckets[bloomKey].correct++;
-    }
-
     const ts = Date.parse(att.finishedAt ?? att.startedAt);
     const dateLabel = Number.isFinite(ts)
       ? `${pad2(new Date(ts).getMonth() + 1)}/${pad2(new Date(ts).getDate())}`
@@ -721,7 +729,7 @@ export function buildAnalyticsSnapshot(
     return {
       attemptId: att.id,
       examId: att.examId,
-      examTitle: exam?.title ?? att.examId,
+      examTitle: att.title ?? exam?.title ?? att.examId,
       dateLabel,
       scorePct,
       elapsedSec: Math.max(0, Math.round(att.elapsedSec || 0)),
@@ -910,7 +918,7 @@ const REPORT_PRESET_META: Record<
   exam_sprint: {
     title: '考前冲刺诊断报告',
     focusInstruction:
-      '请以“考前 7 天高 ROI 提分冲刺”为目标输出 Markdown 报告：1) 整体备考态势速评；2) 按优先级列出前 3–5 个必攻卡点知识点与对应原因；3) 针对 Bloom 薄弱层级和未解决错题给出定向刷题策略；4) 给出未来 3 天可执行的每日复习清单。',
+      '请以“考前 7 天高 ROI 提分冲刺”为目标输出 Markdown 报告：1) 整体备考态势速评；2) 按优先级列出前 3–5 个必攻卡点知识点与对应原因；3) 针对薄弱考察深度层级和未解决错题给出定向刷题策略；4) 给出未来 3 天可执行的每日复习清单。',
   },
   weekly_review: {
     title: '本周学习复盘报告',
@@ -918,9 +926,9 @@ const REPORT_PRESET_META: Record<
       '请以“本周学习复盘与下周节奏校准”为目标输出 Markdown 报告：1) 本周学习投入、连续天数与掌握率进展；2) 高频 AI 追问/错题/遗忘暴露的隐性卡点；3) 各章节掌握度均衡性诊断；4) 下周 3 条具体可落地的改进建议。',
   },
   fsrs_tuning: {
-    title: 'FSRS 记忆曲线与复习节奏调优报告',
+    title: '记忆曲线与复习节奏调优报告',
     focusInstruction:
-      '请以“FSRS 间隔复习系统调优”为目标输出 Markdown 报告：1) 真实保持率 / 估算可提取度与稳定性分布诊断；2) 未来 7 天与 30 天峰值积压风险评估与削峰建议；3) 高遗忘卡（highLapseTop）重学与卡片拆分建议；4) 每日合理复习量与优先级队列策略。',
+      '请以“间隔复习与记忆曲线调优”为目标输出 Markdown 报告：1) 实测留存率 / 预计记住概率与记忆牢固度分布诊断；2) 未来 7 天与 30 天峰值积压风险评估与削峰建议；3) 高遗忘卡（highLapseTop）重学与卡片拆分建议；4) 每日合理复习量与优先级队列策略。',
   },
 };
 

@@ -14,6 +14,18 @@ export type ReadingMode = z.infer<typeof ReadingModeSchema>;
 export const PrioritySchema = z.enum(['core', 'important', 'background']);
 export type Priority = z.infer<typeof PrioritySchema>;
 
+export const ImportanceTierSchema = z.enum(['S', 'A', 'B', 'C', 'D']);
+export type ImportanceTier = z.infer<typeof ImportanceTierSchema>;
+
+export function importanceScoreToTier(score: number): ImportanceTier {
+  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  if (clamped >= 85) return 'S';
+  if (clamped >= 70) return 'A';
+  if (clamped >= 55) return 'B';
+  if (clamped >= 40) return 'C';
+  return 'D';
+}
+
 export const MasteryStatusSchema = z.enum([
   'unassessed',
   'level_1',
@@ -522,6 +534,8 @@ export interface CompiledConceptBlock {
   titleEn: string;
   titleZh: string;
   priority: Priority;
+  /** Optional explicit 0–100 importance score authored on `::::concept{importance="..."}`. */
+  importance?: number;
   reason?: string;
   prereqs: string[];
   /** Optional typed directed edges (`prereq | extends | contrasts | supersedes | implements | relates`). */

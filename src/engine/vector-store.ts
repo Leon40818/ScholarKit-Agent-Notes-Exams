@@ -185,6 +185,40 @@ export interface ResolvedEmbeddingConfig {
   fingerprint: string;
 }
 
+/**
+ * Detects whether the active chat provider exposes an `/embeddings` (or Gemini `embedContent`) endpoint
+ * so "Reuse chat API" can warn clearly when the active chat provider is Anthropic/DeepSeek/xAI/Moonshot.
+ */
+export function checkChatProfileSupportsEmbeddingReuse(profile: {
+  provider: string;
+  baseUrl: string;
+  name?: string;
+}): { supported: boolean; reasonZh?: string; reasonEn?: string } {
+  const base = (profile.baseUrl || '').toLowerCase();
+  if (profile.provider === 'anthropic' || base.includes('anthropic.com')) {
+    return {
+      supported: false,
+      reasonZh: 'Anthropic Claude 官方接口暂不提供向量模型，请切换为「独立向量接口」（如 SiliconFlow / OpenAI / Gemini / Ollama）。',
+      reasonEn: 'Anthropic does not offer an embeddings endpoint. Switch to Custom Embedding API (e.g. SiliconFlow / OpenAI / Gemini / Ollama).',
+    };
+  }
+  if (base.includes('api.deepseek.com')) {
+    return {
+      supported: false,
+      reasonZh: 'DeepSeek 官方接口暂不提供向量模型，请切换为「独立向量接口」（推荐 SiliconFlow 免费 BAAI/bge-m3 或本机 Ollama）。',
+      reasonEn: 'DeepSeek official API does not expose embeddings. Switch to Custom Embedding API (e.g. SiliconFlow BAAI/bge-m3 or local Ollama).',
+    };
+  }
+  if (base.includes('api.x.ai') || base.includes('moonshot.cn') || base.includes('api.groq.com')) {
+    return {
+      supported: false,
+      reasonZh: '当前聊天服务商暂不提供独立向量接口，请改用「独立向量接口」配置专用向量服务。',
+      reasonEn: 'This chat provider does not expose an embeddings endpoint. Switch to Custom Embedding API.',
+    };
+  }
+  return { supported: true };
+}
+
 /** Suggests the canonical zero-friction embedding model when reusing an active chat provider. */
 export function suggestEmbeddingModelForProfile(profile: {
   provider: string;

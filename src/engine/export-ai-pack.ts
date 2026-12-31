@@ -5,6 +5,7 @@ import {
   type ConceptFilterEnv,
   type ConceptFilterState,
 } from '@/lib/concept-filter';
+import { getCourseConceptImportanceMap } from '@/lib/concept-importance';
 import { FLAG_META, normalizeFlagColor, type FlagColor } from '@/lib/flags';
 import {
   MASTERY_STATUS_META,
@@ -228,6 +229,7 @@ function collectStudyPackData(options: AiStudyPackOptions): CollectedExportData 
       }
     }
 
+    const importanceMap = getCourseConceptImportanceMap(course);
     const filterEnv: ConceptFilterEnv = {
       getStatus: (cid) =>
         normalizeMasteryStatus(getProgressForConcept(courseId, cid, conceptProgress)?.status),
@@ -236,6 +238,8 @@ function collectStudyPackData(options: AiStudyPackOptions): CollectedExportData 
         return p ? normalizeFlagColor(p.flagColor, p.flagged) : null;
       },
       getPriority: (cid): Priority | undefined => course.concepts[cid]?.concept.priority,
+      getImportanceTier: (cid) => importanceMap.get(cid)?.tier,
+      getImportanceScore: (cid) => importanceMap.get(cid)?.score,
       getNote: (cid) => {
         const p = getProgressForConcept(courseId, cid, conceptProgress);
         const note = p?.note?.trim() ?? '';

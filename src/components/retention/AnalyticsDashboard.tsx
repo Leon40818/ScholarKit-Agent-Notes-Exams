@@ -7,11 +7,13 @@ import {
   BarChart3,
   BookOpen,
   Check,
+  ClipboardCheck,
   Clock,
   Columns2,
   Copy,
   Download,
   FileText,
+  Flame,
   HardDrive,
   Info,
   Layers,
@@ -19,6 +21,7 @@ import {
   Save,
   Sparkles,
   Square,
+  Target,
   Trash2,
   X,
 } from 'lucide-react';
@@ -28,6 +31,7 @@ import {
   listAiThreads,
   type AiMemoryRecord,
   type AiThreadRecord,
+  type ExamAttemptRecord,
   type StudyReportPresetId,
   type StudyReportRecord,
 } from '@/engine/db';
@@ -51,6 +55,13 @@ import {
   type LearningDiagnosticsPack,
 } from '@/lib/learning-analytics';
 import {
+  compareAttempts,
+  computeExamDiagnostics,
+  resolveAttemptQuestions,
+} from '@/lib/exam-diagnostics';
+import { computeCourseTopology } from '@/lib/concept-topology';
+import { masteryToScore } from '@/lib/mastery';
+import {
   ActivityHeatmapSvg,
   ExamTrendAndBloomSvg,
   ModuleMasteryBarSvg,
@@ -59,12 +70,14 @@ import {
   StackedForecastBarSvg,
   WeaknessQuadrantSvg,
 } from '@/components/charts/SvgCharts';
+import { ExamDiagnosticWorkspace } from '@/components/exam/ExamDiagnosticWorkspace';
+import { DataLedgerTable, type DataLedgerColumn } from '@/components/ui/data-ledger-table';
 import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT } from '@/components/shell/ExportCenterDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useI18n, type UiLocale } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { cn, formatTimer } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------
 // Constants & Helpers
@@ -79,8 +92,8 @@ const REPORT_PRESETS: Array<{
     id: 'exam_sprint',
     label: { zh: '考前冲刺诊断', en: 'Exam Sprint Diagnosis' },
     desc: {
-      zh: '聚焦高 ROI 卡点、Bloom 短板与未来 3 天冲刺清单',
-      en: 'Focus on high-ROI bottlenecks, Bloom gaps, and a 3-day sprint plan',
+      zh: '聚焦最值得提分的卡点、能力短板与未来 3 天冲刺清单',
+      en: 'Focus on highest-impact gaps, weak skills, and a 3-day sprint plan',
     },
   },
   {
@@ -93,10 +106,10 @@ const REPORT_PRESETS: Array<{
   },
   {
     id: 'fsrs_tuning',
-    label: { zh: 'FSRS 节奏调优', en: 'FSRS Cadence Tuning' },
+    label: { zh: '记忆节奏调优', en: 'Review Cadence Tuning' },
     desc: {
-      zh: '诊断留存曲线、30 天削峰策略与高遗忘卡拆解',
-      en: 'Diagnose retention curves, 30-day peak shaving, and high-lapse cards',
+      zh: '诊断记忆留存曲线、未来 30 天削峰策略与高遗忘卡拆解',
+      en: 'Diagnose retention trends, 30-day load smoothing, and high-lapse cards',
     },
   },
 ];
@@ -456,6 +469,8 @@ export function AnalyticsDashboard() {
     examAttempts,
     wrongItems,
     localMountStatus,
+    getConceptStatus,
+    markConceptWeakness,
     openConceptDrawer,
     navigate,
     saveStudyReport,
@@ -464,6 +479,11 @@ export function AnalyticsDashboard() {
     openExportCenter,
     openAiTutor,
   } = useStudy();
+
+  const [activeTab, setActiveTab] = useState<'overview' | 'exams' | 'weak_topics'>('overview');
+  const [openedAttemptId, setOpenedAttemptId] = useState<string | null>(null);
+  const [compareAttemptIds, setCompareAttemptIds] = useState<string[]>([]);
+  const [weakTopicFilter, setWeakTopicFilter] = useState<'all' | 'priority' | 'exam_missed' | 'high_lapse'>('all');
 
   const [aiThreads, setAiThreads] = useState<AiThreadRecord[]>([]);
   const [aiMemories, setAiMemories] = useState<AiMemoryRecord[]>([]);
@@ -727,11 +747,415 @@ export function AnalyticsDashboard() {
   const isLocalMountedGranted =
     localMountStatus.mounted && localMountStatus.permissionState === 'granted';
 
+  // Tab 2: Course exam attempts ledger + opened historical workspace + 2-attempt delta compare
+  const courseAttemptsSorted = useMemo(() => {
+    return [...examAttempts]
+      .filter((a) => a.courseId === activeCourse.meta.id && a.totalMarks > 0)
+      .sort(
+        (a, b) =>
+          Date.parse(b.finishedAt ?? b.startedAt) - Date.parse(a.finishedAt ?? a.startedAt),
+      );
+  }, [examAttempts, activeCourse.meta.id]);
+
+  interface AttemptArchiveRow {
+    attempt: ExamAttemptRecord;
+    title: string;
+    dateStr: string;
+    questionCount: number;
+    scorePct: number;
+    trueMasteryPct: number;
+    avgActiveSec: number;
+    isCustomDrill: boolean;
+  }
+
+  const attemptArchiveRows: AttemptArchiveRow[] = useMemo(() => {
+    return courseAttemptsSorted.map((att) => {
+      const qs = resolveAttemptQuestions(att, activeCourse);
+      const examMeta = activeCourse.exams.find((e) => e.id === att.examId);
+      const rep = computeExamDiagnostics({
+        examId: att.examId,
+        currentAttemptId: att.id,
+        title: att.title || examMeta?.title || att.examId,
+        course: activeCourse,
+        questions: qs,
+        responses: att.responses,
+        elapsedSec: att.elapsedSec,
+        passingPercent: att.passingPercent ?? examMeta?.passingPercent ?? 60,
+        getConceptStatus,
+        fsrsCards,
+      });
+      const ts = Date.parse(att.finishedAt ?? att.startedAt);
+      const dateStr = Number.isFinite(ts)
+        ? formatReportDate(ts, locale)
+        : (att.finishedAt ?? att.startedAt).slice(0, 16);
+      return {
+        attempt: att,
+        title: rep.title,
+        dateStr,
+        questionCount: rep.questionCount,
+        scorePct: rep.scorePct,
+        trueMasteryPct: rep.trueMasteryPct,
+        avgActiveSec: rep.avgActiveSecPerQuestion,
+        isCustomDrill: Boolean(att.isCustomDrill),
+      };
+    });
+  }, [courseAttemptsSorted, activeCourse, getConceptStatus, fsrsCards, locale]);
+
+  const openedAttemptPayload = useMemo(() => {
+    if (!openedAttemptId) return null;
+    const att = courseAttemptsSorted.find((a) => a.id === openedAttemptId);
+    if (!att) return null;
+    const qs = resolveAttemptQuestions(att, activeCourse);
+    const examMeta = activeCourse.exams.find((e) => e.id === att.examId);
+    return {
+      attempt: att,
+      questions: qs,
+      title: att.title || examMeta?.title || att.examId,
+      passingPercent: att.passingPercent ?? examMeta?.passingPercent ?? 60,
+    };
+  }, [openedAttemptId, courseAttemptsSorted, activeCourse]);
+
+  const attemptComparison = useMemo(() => {
+    if (compareAttemptIds.length !== 2) return null;
+    const a1 = courseAttemptsSorted.find((a) => a.id === compareAttemptIds[0]);
+    const a2 = courseAttemptsSorted.find((a) => a.id === compareAttemptIds[1]);
+    if (!a1 || !a2) return null;
+    const [older, newer] =
+      Date.parse(a1.finishedAt ?? a1.startedAt) <= Date.parse(a2.finishedAt ?? a2.startedAt)
+        ? [a1, a2]
+        : [a2, a1];
+    return compareAttempts({
+      attemptA: older,
+      attemptB: newer,
+      course: activeCourse,
+      getConceptStatus,
+      fsrsCards,
+    });
+  }, [compareAttemptIds, courseAttemptsSorted, activeCourse, getConceptStatus, fsrsCards]);
+
+  // Tab 3: Course-wide weak topics ledger (Exam Score x Mastery x Flashcard Strength x DAG Impact)
+  interface CourseWeakTopicRow {
+    conceptId: string;
+    titleZh: string;
+    titleEn: string;
+    moduleLabel: string;
+    examScorePct: number | null;
+    examMissedCount: number;
+    examTotalCount: number;
+    masteryScore: number;
+    cardCount: number;
+    dueCardCount: number;
+    totalLapses: number;
+    downstreamCount: number;
+    priorityScore: number;
+  }
+
+  const courseWeakTopicRows: CourseWeakTopicRow[] = useMemo(() => {
+    const topo = computeCourseTopology(activeCourse);
+    const examAcc = new Map<string, { earned: number; total: number; missed: number; count: number }>();
+    for (const att of courseAttemptsSorted) {
+      const qs = resolveAttemptQuestions(att, activeCourse);
+      for (const q of qs) {
+        const resp = att.responses[q.id];
+        if (!resp) continue;
+        for (const cid of q.conceptIds) {
+          const cur = examAcc.get(cid) ?? { earned: 0, total: 0, missed: 0, count: 0 };
+          cur.earned += resp.earnedMarks ?? 0;
+          cur.total += q.marks;
+          cur.count += 1;
+          if (!resp.isCorrect) cur.missed += 1;
+          examAcc.set(cid, cur);
+        }
+      }
+    }
+
+    const nowMs = Date.now();
+    const cardsByConcept = new Map<string, { count: number; due: number; lapses: number }>();
+    for (const card of fsrsCards) {
+      if (card.courseId !== activeCourse.meta.id) continue;
+      const cur = cardsByConcept.get(card.conceptId) ?? { count: 0, due: 0, lapses: 0 };
+      cur.count += 1;
+      if (card.dueAt <= nowMs && !(card.suspended ?? card.paused)) cur.due += 1;
+      cur.lapses += card.lapses;
+      cardsByConcept.set(card.conceptId, cur);
+    }
+
+    const modMap = new Map(activeCourse.modules.map((m) => [m.meta.id, m]));
+    return Object.entries(activeCourse.concepts).map(([cid, ctx]) => {
+      const ex = examAcc.get(cid);
+      const examScorePct = ex && ex.total > 0 ? Math.round((ex.earned / ex.total) * 100) : null;
+      const masteryStatus = getConceptStatus(cid);
+      const masteryScore = masteryToScore(masteryStatus);
+      const cardInfo = cardsByConcept.get(cid) ?? { count: 0, due: 0, lapses: 0 };
+      const downstreamCount = topo.directChildren.get(cid)?.length ?? 0;
+      const mod = modMap.get(ctx.concept.moduleId);
+      const moduleLabel = mod
+        ? mod.meta.week != null
+          ? isEn
+            ? `W${mod.meta.week}`
+            : `第${mod.meta.week}周`
+          : isEn
+            ? mod.meta.title.en
+            : mod.meta.title.zh
+        : ctx.concept.moduleId;
+
+      const examGap = examScorePct !== null ? Math.max(0, 100 - examScorePct) * 0.6 : 0;
+      const masteryGap = masteryScore > 0 ? Math.max(0, 100 - masteryScore) * 0.25 : 10;
+      const lapseWeight = Math.min(30, cardInfo.lapses * 6);
+      const dagBonus = downstreamCount >= 2 && (examGap > 15 || masteryScore < 75) ? downstreamCount * 4 : 0;
+      const priorityScore = Number((examGap + masteryGap + lapseWeight + dagBonus).toFixed(1));
+
+      return {
+        conceptId: cid,
+        titleZh: ctx.concept.titleZh,
+        titleEn: ctx.concept.titleEn,
+        moduleLabel,
+        examScorePct,
+        examMissedCount: ex?.missed ?? 0,
+        examTotalCount: ex?.count ?? 0,
+        masteryScore,
+        cardCount: cardInfo.count,
+        dueCardCount: cardInfo.due,
+        totalLapses: cardInfo.lapses,
+        downstreamCount,
+        priorityScore,
+      };
+    });
+  }, [activeCourse, courseAttemptsSorted, fsrsCards, getConceptStatus, isEn]);
+
+  const filteredWeakTopics = useMemo(() => {
+    switch (weakTopicFilter) {
+      case 'priority':
+        return courseWeakTopicRows.filter((r) => r.priorityScore >= 30);
+      case 'exam_missed':
+        return courseWeakTopicRows.filter((r) => r.examMissedCount > 0);
+      case 'high_lapse':
+        return courseWeakTopicRows.filter((r) => r.totalLapses > 0);
+      default:
+        return courseWeakTopicRows;
+    }
+  }, [courseWeakTopicRows, weakTopicFilter]);
+
+  const attemptArchiveColumns: DataLedgerColumn<AttemptArchiveRow>[] = useMemo(
+    () => [
+      {
+        id: 'title',
+        header: isEn ? 'Exam / Drill' : '测验名称',
+        sortBy: (r) => r.title,
+        cell: (r) => (
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate font-medium text-foreground">{r.title}</span>
+            {r.isCustomDrill && (
+              <Badge variant="neutral" className="shrink-0 text-[10px]">
+                {isEn ? 'Drill' : '专项练'}
+              </Badge>
+            )}
+          </div>
+        ),
+      },
+      {
+        id: 'date',
+        header: isEn ? 'Completed' : '完成时间',
+        hideBelow: 'sm',
+        sortBy: (r) => Date.parse(r.attempt.finishedAt ?? r.attempt.startedAt) || 0,
+        cell: (r) => <span className="font-mono text-muted-foreground">{r.dateStr}</span>,
+      },
+      {
+        id: 'score',
+        header: isEn ? 'Score' : '实考得分率',
+        align: 'right',
+        sortBy: (r) => r.scorePct,
+        cell: (r) => (
+          <span
+            className={cn(
+              'font-mono font-semibold',
+              r.scorePct >= 80 ? 'text-sem-ok' : r.scorePct >= 60 ? 'text-sem-warn' : 'text-sem-core',
+            )}
+          >
+            {r.scorePct}% ({r.attempt.earnedMarks}/{r.attempt.totalMarks})
+          </span>
+        ),
+      },
+      {
+        id: 'trueMastery',
+        header: isEn ? 'True Mastery' : '真实掌握率',
+        align: 'right',
+        hideBelow: 'md',
+        sortBy: (r) => r.trueMasteryPct,
+        cell: (r) => <span className="font-mono text-foreground">{r.trueMasteryPct}%</span>,
+      },
+      {
+        id: 'time',
+        header: isEn ? 'Avg Focus' : '均题专注',
+        align: 'right',
+        hideBelow: 'md',
+        sortBy: (r) => r.avgActiveSec,
+        cell: (r) => (
+          <span className="font-mono text-muted-foreground">
+            {r.avgActiveSec}s ({formatTimer(r.attempt.elapsedSec)})
+          </span>
+        ),
+      },
+      {
+        id: 'action',
+        header: isEn ? 'Report' : '诊断',
+        align: 'right',
+        cell: (r) => (
+          <Button
+            size="xs"
+            variant="soft"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpenedAttemptId(r.attempt.id);
+            }}
+          >
+            {isEn ? 'Open' : '查看诊断'}
+          </Button>
+        ),
+      },
+    ],
+    [isEn],
+  );
+
+  const weakTopicColumns: DataLedgerColumn<CourseWeakTopicRow>[] = useMemo(
+    () => [
+      {
+        id: 'concept',
+        header: isEn ? 'Concept' : '知识点',
+        sortBy: (r) => (isEn ? r.titleEn : r.titleZh),
+        cell: (r) => (
+          <div className="min-w-0">
+            <div className="truncate font-medium text-foreground">
+              {isEn ? r.titleEn : r.titleZh}
+            </div>
+            <div className="text-[10.5px] text-muted-foreground">{r.moduleLabel}</div>
+          </div>
+        ),
+      },
+      {
+        id: 'examScore',
+        header: isEn ? 'Exam Score' : '历次考分',
+        align: 'right',
+        sortBy: (r) => r.examScorePct ?? 101,
+        cell: (r) =>
+          r.examScorePct !== null ? (
+            <span
+              className={cn(
+                'font-mono font-semibold',
+                r.examScorePct >= 80
+                  ? 'text-sem-ok'
+                  : r.examScorePct >= 60
+                    ? 'text-sem-warn'
+                    : 'text-sem-core',
+              )}
+            >
+              {r.examScorePct}%
+              <span className="ml-1 text-[10.5px] font-normal text-muted-foreground">
+                ({r.examMissedCount}/{r.examTotalCount})
+              </span>
+            </span>
+          ) : (
+            <span className="font-mono text-muted-foreground">—</span>
+          ),
+      },
+      {
+        id: 'mastery',
+        header: isEn ? 'Note Self-Rate' : '笔记自评',
+        align: 'right',
+        hideBelow: 'sm',
+        sortBy: (r) => r.masteryScore,
+        cell: (r) => (
+          <span className="font-mono text-foreground">
+            {r.masteryScore > 0 ? `${r.masteryScore}%` : '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'lapses',
+        header: isEn ? 'Card Lapses' : '闪卡遗忘',
+        align: 'right',
+        hideBelow: 'md',
+        sortBy: (r) => r.totalLapses,
+        cell: (r) => (
+          <span
+            className={cn(
+              'font-mono',
+              r.totalLapses >= 3 ? 'font-semibold text-sem-core' : 'text-muted-foreground',
+            )}
+          >
+            {r.totalLapses}
+            {r.dueCardCount > 0 && (
+              <span className="ml-1 text-[10.5px] text-sem-warn">
+                ({r.dueCardCount} {isEn ? 'due' : '待复'})
+              </span>
+            )}
+          </span>
+        ),
+      },
+      {
+        id: 'downstream',
+        header: isEn ? 'Unlocks' : '关联下游',
+        align: 'right',
+        hideBelow: 'lg',
+        sortBy: (r) => r.downstreamCount,
+        cell: (r) => (
+          <span className="font-mono text-muted-foreground">
+            {r.downstreamCount > 0 ? `+${r.downstreamCount}` : '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'priority',
+        header: isEn ? 'Priority' : '综合优先级',
+        align: 'right',
+        sortBy: (r) => r.priorityScore,
+        cell: (r) => (
+          <div className="inline-flex items-center gap-1.5">
+            <span className="font-mono font-semibold text-foreground">{r.priorityScore}</span>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={(e) => {
+                e.stopPropagation();
+                openConceptDrawer(r.conceptId);
+              }}
+            >
+              <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Button>
+            <Button
+              size="xs"
+              variant="soft"
+              onClick={async (e) => {
+                e.stopPropagation();
+                await markConceptWeakness(r.conceptId, {
+                  source: 'manual',
+                  reason: isEn ? 'Weak topics ledger boost' : '全课薄弱点总表加入强化',
+                  boostFsrs: true,
+                  boostLevel: 2,
+                  lowerMasteryTo2: false,
+                });
+                showToast(
+                  isEn
+                    ? `Boosted flashcards for ${r.titleEn}`
+                    : `已将「${r.titleZh}」加入今日优先闪卡强化`,
+                );
+              }}
+            >
+              <Flame className="h-3 w-3" strokeWidth={1.75} />
+              {isEn ? 'Boost' : '强化'}
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [isEn, openConceptDrawer, markConceptWeakness, showToast],
+  );
+
   const retentionBadgeMeta =
     analytics.kpis.retentionSource === 'actual'
-      ? { label: isEn ? 'Measured Retention' : '实测 True Retention', variant: 'ok' as const }
+      ? { label: isEn ? 'Measured' : '复习实测', variant: 'ok' as const }
       : analytics.kpis.retentionSource === 'estimated'
-        ? { label: isEn ? 'Est. Retrievability' : '估算可提取度', variant: 'warn' as const }
+        ? { label: isEn ? 'Estimated' : '曲线估算', variant: 'warn' as const }
         : { label: isEn ? 'Pending' : '待积累', variant: 'neutral' as const };
 
   return (
@@ -759,8 +1183,8 @@ export function AnalyticsDashboard() {
             <p className="text-xs sm:text-sm text-muted-foreground">
               {courseDisplayTitle} ·{' '}
               {isEn
-                ? 'Live local aggregation of mastery, FSRS retention curves, exam trends, and weakness quadrants'
-                : '本地实时聚合熟练度、FSRS 复习曲线、模考表现与薄弱象限'}
+                ? 'Unified learning overview, historical exam diagnostic archive, and course-wide weak topics ledger'
+                : '集中查看全局学习趋势、历次测验完整诊断档案与全课薄弱知识点总表'}
             </p>
           </div>
 
@@ -794,14 +1218,74 @@ export function AnalyticsDashboard() {
                   ? `Local file synced: ${localMountStatus.fileName ?? '.scholarkit.json'}`
                   : `已同步本地文件：${localMountStatus.fileName ?? '.scholarkit.json'}`
                 : isEn
-                  ? 'Saved locally in browser IndexedDB'
-                  : '浏览器 IndexedDB 本地保存'}
+                  ? 'Saved locally in this browser'
+                  : '学习数据已安全保存在本机浏览器'}
             </span>
           </button>
         </div>
 
-        {/* Cold-start transparency notice when fsrsReviewLogs is empty */}
-        {fsrsReviewLogs.length === 0 && (
+        {/* 3-Tab Unified Analytics Center Switcher */}
+        <div
+          role="tablist"
+          aria-label={isEn ? 'Analytics sections' : '分析中心视图切换'}
+          className="flex flex-wrap items-center gap-1.5 border-t border-border/80 pt-3"
+        >
+          {(
+            [
+              {
+                id: 'overview',
+                icon: BarChart3,
+                label: isEn ? 'Global Overview' : '全局学习概览',
+                count: null,
+              },
+              {
+                id: 'exams',
+                icon: ClipboardCheck,
+                label: isEn ? 'Exam Diagnostic Archive' : '测验诊断档案',
+                count: courseAttemptsSorted.length,
+              },
+              {
+                id: 'weak_topics',
+                icon: Target,
+                label: isEn ? 'Course Weak Topics' : '全课薄弱点总表',
+                count: courseWeakTopicRows.filter((r) => r.priorityScore >= 30).length,
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`analytics-tab-${tab.id}`}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (tab.id !== 'exams') setOpenedAttemptId(null);
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                  active
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-border bg-surface-subtle/40 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>{tab.label}</span>
+                {tab.count !== null && (
+                  <span className="rounded-full bg-surface px-1.5 py-0.2 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Cold-start transparency notice when fsrsReviewLogs is empty (Tab 1 only) */}
+        {activeTab === 'overview' && fsrsReviewLogs.length === 0 && (
           <div
             data-testid="analytics-cold-start-note"
             className="flex items-start gap-2 rounded-xl border border-border bg-surface-subtle/45 px-3.5 py-2.5 text-xs text-muted-foreground"
@@ -809,12 +1293,298 @@ export function AnalyticsDashboard() {
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
             <p className="leading-relaxed">
               {isEn
-                ? 'No FSRS review logs recorded for this course yet. A cold-start view has been generated from existing card states, concept mastery ratings, errors, and exam data; retention will automatically switch to measured True Retention after your first review.'
-                : '当前课程尚未产生 FSRS 复习流水记录，系统已自动依据既有卡片状态、知识点熟练度、错题与模考数据即时生成冷启动视图；完成首次间隔复习后，记忆保持率将自动切换为实测 True Retention。'}
+                ? 'No flashcard review logs yet. A cold-start view has been built from your existing cards, mastery ratings, errors, and exams; memory retention switches to real measurements after your first review.'
+                : '当前课程尚未产生闪卡复习记录，系统已自动依据现有卡片、知识点自评、错题与测验生成初始视图；完成首次复习后，记忆留存率将自动切换为真实复习统计。'}
             </p>
           </div>
         )}
       </header>
+
+      {/* TAB 2: Exam Diagnostic Archive (Re-open any attempt in full Workspace + 2-Attempt Delta Compare) */}
+      {activeTab === 'exams' && (
+        <div data-testid="analytics-exams-archive-tab" className="space-y-5">
+          {openedAttemptPayload ? (
+            <ExamDiagnosticWorkspace
+              examId={openedAttemptPayload.attempt.examId}
+              currentAttemptId={openedAttemptPayload.attempt.id}
+              title={openedAttemptPayload.title}
+              questions={openedAttemptPayload.questions}
+              responses={openedAttemptPayload.attempt.responses}
+              elapsedSec={openedAttemptPayload.attempt.elapsedSec}
+              passingPercent={openedAttemptPayload.passingPercent}
+              availableAttempts={courseAttemptsSorted}
+              onSelectAttempt={(id) => setOpenedAttemptId(id)}
+              onBack={() => setOpenedAttemptId(null)}
+              onRetryWrong={(wrongQs) => {
+                navigate({
+                  view: 'exam',
+                  examId: openedAttemptPayload.attempt.examId,
+                  customTitle: isEn
+                    ? `${openedAttemptPayload.title} · Weak Items Drill`
+                    : `${openedAttemptPayload.title} · 错题与存疑专项重刷`,
+                  customQuestions: wrongQs,
+                });
+              }}
+            />
+          ) : (
+            <>
+              <DataLedgerTable<AttemptArchiveRow>
+                id="exam-archive"
+                title={isEn ? 'Completed Exam & Drill Archive' : '历史测验诊断档案'}
+                subtitle={
+                  isEn
+                    ? 'Click any record to re-open its full interactive diagnostic workspace, or check any 2 attempts to compare progress.'
+                    : '点击任意一场记录即可重新打开完整考后诊断工作台；勾选任意 2 场即可展开纵向变化对比。'
+                }
+                rows={attemptArchiveRows}
+                getRowId={(r) => r.attempt.id}
+                columns={attemptArchiveColumns}
+                defaultPageSize={10}
+                selectable={true}
+                maxSelection={2}
+                selectedRowIds={compareAttemptIds}
+                onToggleSelectRow={(id) =>
+                  setCompareAttemptIds((prev) =>
+                    prev.includes(id)
+                      ? prev.filter((x) => x !== id)
+                      : prev.length >= 2
+                        ? [prev[1], id]
+                        : [...prev, id],
+                  )
+                }
+                searchPredicate={(r, q) =>
+                  `${r.title} ${r.dateStr} ${r.attempt.examId}`.toLowerCase().includes(q)
+                }
+                onRowClick={(r) => setOpenedAttemptId(r.attempt.id)}
+                rightControls={
+                  compareAttemptIds.length > 0 ? (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setCompareAttemptIds([])}
+                    >
+                      <X className="h-3 w-3" strokeWidth={1.75} />
+                      {isEn
+                        ? `Clear compare (${compareAttemptIds.length}/2)`
+                        : `清空对比 (${compareAttemptIds.length}/2)`}
+                    </Button>
+                  ) : null
+                }
+                emptyTitle={isEn ? 'No completed exam attempts yet' : '暂无已完成的测验记录'}
+                emptyDescription={
+                  isEn
+                    ? 'Finish any mock exam or practice drill to build your diagnostic history here.'
+                    : '完成任意一次模拟考或错题重刷后，完整考情档案会自动归档至此。'
+                }
+              />
+
+              {/* 2-Attempt Longitudinal Delta Comparison */}
+              {attemptComparison && (
+                <section
+                  data-testid="analytics-attempt-compare"
+                  className="rounded-xl border border-primary/40 bg-surface p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                    <div className="flex items-center gap-2">
+                      <Columns2 className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                      <h2 className="text-sm font-semibold text-foreground">
+                        {isEn ? 'Two-Attempt Progress Comparison' : '两场测验纵向进步对比'}
+                      </h2>
+                    </div>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {attemptComparison.attemptA.title} ({attemptComparison.attemptA.dateIso.slice(5, 10)}) →{' '}
+                      {attemptComparison.attemptB.title} ({attemptComparison.attemptB.dateIso.slice(5, 10)})
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <DeltaMetricCard
+                      label={isEn ? 'Exam Score' : '实考得分率'}
+                      prevValue={attemptComparison.attemptA.scorePct}
+                      nextValue={attemptComparison.attemptB.scorePct}
+                      unit="%"
+                      higherIsBetter={true}
+                    />
+                    <DeltaMetricCard
+                      label={isEn ? 'True Mastery' : '真实掌握率'}
+                      prevValue={attemptComparison.attemptA.trueMasteryPct}
+                      nextValue={attemptComparison.attemptB.trueMasteryPct}
+                      unit="%"
+                      higherIsBetter={true}
+                    />
+                    <DeltaMetricCard
+                      label={isEn ? 'Engaged Rate' : '认真作答率'}
+                      prevValue={attemptComparison.attemptA.engagedRatePct}
+                      nextValue={attemptComparison.attemptB.engagedRatePct}
+                      unit="%"
+                      higherIsBetter={true}
+                    />
+                    <DeltaMetricCard
+                      label={isEn ? 'Avg Focus Time' : '均题专注用时'}
+                      prevValue={attemptComparison.attemptA.avgActiveSec}
+                      nextValue={attemptComparison.attemptB.avgActiveSec}
+                      unit="s"
+                      higherIsBetter={false}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+                    {attemptComparison.moduleDeltas.length > 0 && (
+                      <div className="rounded-lg border border-border p-3.5 space-y-2">
+                        <h3 className="font-semibold text-foreground">
+                          {isEn ? 'Unit Score Changes' : '各单元得分率变化'}
+                        </h3>
+                        <div className="space-y-1.5 tabular-nums">
+                          {attemptComparison.moduleDeltas.map((md) => (
+                            <div
+                              key={md.moduleId}
+                              className="flex items-center justify-between gap-2"
+                            >
+                              <span className="truncate text-foreground/90">
+                                {isEn ? md.titleEn : md.titleZh}
+                              </span>
+                              <span className="font-mono shrink-0">
+                                <span className="text-muted-foreground">
+                                  {md.pctA !== null ? `${md.pctA}%` : '—'} →{' '}
+                                  {md.pctB !== null ? `${md.pctB}%` : '—'}
+                                </span>
+                                {md.deltaPct !== null && (
+                                  <strong
+                                    className={cn(
+                                      'ml-2',
+                                      md.deltaPct > 0
+                                        ? 'text-sem-ok'
+                                        : md.deltaPct < 0
+                                          ? 'text-sem-core'
+                                          : 'text-muted-foreground',
+                                    )}
+                                  >
+                                    {md.deltaPct > 0 ? `+${md.deltaPct}%` : `${md.deltaPct}%`}
+                                  </strong>
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="rounded-lg border border-border p-3.5 space-y-2">
+                      <h3 className="font-semibold text-foreground">
+                        {isEn ? 'Shared Question Outcomes' : '相同题目攻克进展'}
+                      </h3>
+                      <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                        <div className="rounded bg-sem-ok-soft/50 p-2.5">
+                          <div className="font-mono text-lg font-bold text-sem-ok">
+                            +{attemptComparison.newlyMasteredQuestionIds.length}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {isEn ? 'Newly Mastered' : '新攻克'}
+                          </div>
+                        </div>
+                        <div className="rounded bg-sem-core-soft/50 p-2.5">
+                          <div className="font-mono text-lg font-bold text-sem-core">
+                            {attemptComparison.newlyMissedQuestionIds.length}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {isEn ? 'Newly Missed' : '新失手'}
+                          </div>
+                        </div>
+                        <div className="rounded bg-sem-warn-soft/50 p-2.5">
+                          <div className="font-mono text-lg font-bold text-sem-warn">
+                            {attemptComparison.persistentMissedQuestionIds.length}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {isEn ? 'Still Missed' : '仍未攻克'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Course-Wide Weak Topics Ledger */}
+      {activeTab === 'weak_topics' && (
+        <div data-testid="analytics-weak-topics-tab" className="space-y-4">
+          <DataLedgerTable<CourseWeakTopicRow>
+            id="course-weak-topics"
+            title={isEn ? 'Course-Wide Weak Topics Ledger' : '全课薄弱知识点总表'}
+            subtitle={
+              isEn
+                ? 'Combines exam performance, note self-ratings, flashcard lapses, and prerequisite impact across the entire course.'
+                : '综合全课程历次考分、笔记自评、闪卡遗忘与上游依赖权重排序，一目了然定位最该补强的知识点。'
+            }
+            rows={filteredWeakTopics}
+            getRowId={(r) => r.conceptId}
+            columns={weakTopicColumns}
+            defaultSort={{ columnId: 'priority', dir: 'desc' }}
+            defaultPageSize={10}
+            searchPredicate={(r, q) =>
+              `${r.titleZh} ${r.titleEn} ${r.moduleLabel} ${r.conceptId}`.toLowerCase().includes(q)
+            }
+            leftControls={
+              <div className="inline-flex flex-wrap rounded-md border border-border bg-surface p-0.5 text-[11px]">
+                {(
+                  [
+                    ['all', isEn ? 'All' : '全部'],
+                    ['priority', isEn ? 'High Priority' : '优先补强'],
+                    ['exam_missed', isEn ? 'Exam Missed' : '考过失分'],
+                    ['high_lapse', isEn ? 'Card Lapses' : '有闪卡遗忘'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setWeakTopicFilter(key)}
+                    className={cn(
+                      'rounded px-2 py-0.5 cursor-pointer transition-colors',
+                      weakTopicFilter === key
+                        ? 'bg-primary-soft font-medium text-primary'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            }
+            rightControls={
+              filteredWeakTopics.length > 0 ? (
+                <Button
+                  size="xs"
+                  variant="soft"
+                  onClick={() => {
+                    const topIds = [...filteredWeakTopics]
+                      .sort((a, b) => b.priorityScore - a.priorityScore)
+                      .slice(0, 8)
+                      .map((r) => r.conceptId);
+                    navigate({
+                      view: 'flashcards',
+                      conceptIds: topIds,
+                      scopeLabel: isEn ? 'Top Weak Topics Sprint' : '全课薄弱点优先闪卡',
+                      initialScope: 'cram',
+                      initialCramFilter: { conceptIds: topIds, rescheduleLongTerm: true },
+                    });
+                  }}
+                >
+                  <Flame className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {isEn ? 'Drill Top 8 Cards' : '刷前 8 个薄弱卡'}
+                </Button>
+              ) : null
+            }
+            onRowClick={(r) => openConceptDrawer(r.conceptId)}
+          />
+        </div>
+      )}
+
+      {/* TAB 1: Global Learning Overview */}
+      {activeTab === 'overview' && (
+        <>
 
       {/* 4-KPI Summary Grid */}
       <section
@@ -865,8 +1635,8 @@ export function AnalyticsDashboard() {
                 : `基于 ${fsrsReviewLogs.length} 次复习实测`
               : analytics.kpis.retentionSource === 'estimated'
                 ? isEn
-                  ? 'Estimated from FSRS stability curve'
-                  : '由 FSRS 稳定性公式推算'
+                  ? 'Estimated from memory curve'
+                  : '由记忆曲线模型推算'
                 : isEn
                   ? 'Starts tracking after your first review'
                   : '完成首轮复习后开始统计'}
@@ -1052,8 +1822,8 @@ export function AnalyticsDashboard() {
               <Sparkles className="h-4 w-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
               <h2 className="text-base font-semibold tracking-tight text-foreground">
                 {isEn
-                  ? 'AI Diagnostic Report (BYOK Deterministic Input)'
-                  : 'AI 深度诊断报告（BYOK 本地精算输入）'}
+                  ? 'AI Diagnostic Report (Local Precision Stats)'
+                  : 'AI 深度诊断报告（本地精准统计）'}
               </h2>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -1206,8 +1976,8 @@ export function AnalyticsDashboard() {
               </div>
               <p>
                 {isEn
-                  ? 'Click "Copy Diagnostics Pack (Markdown)" above to paste into ChatGPT / DeepSeek / Claude / Gemini for a full diagnosis, or configure your BYOK API in the AI Tutor panel.'
-                  : '点击上方「复制诊断数据包 (Markdown)」直接粘贴到 ChatGPT / DeepSeek / Claude / Gemini 获取深度诊断，或在 AI 助教面板中配置 BYOK API。'}
+                  ? 'Click "Copy Diagnostics Pack (Markdown)" above to paste into ChatGPT / DeepSeek / Claude / Gemini for a full diagnosis, or configure your AI API in the AI Tutor panel.'
+                  : '点击上方「复制诊断数据包 (Markdown)」直接粘贴到 ChatGPT / DeepSeek / Claude / Gemini 获取深度诊断，或在 AI 助教面板中配置 AI 接口。'}
               </p>
             </div>
             <Button
@@ -1490,6 +2260,8 @@ export function AnalyticsDashboard() {
           )}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

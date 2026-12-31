@@ -430,7 +430,11 @@ export function MasteryDashboard() {
           >
             <Sparkles className="h-4 w-4 shrink-0" strokeWidth={1.75} />
             <span className="truncate">
-              {`${formatUxTerm('fsrs', interfaceMode, locale)} (${dueFsrsCards.length})`}
+              {`${
+                interfaceMode === 'standard'
+                  ? formatUxTerm('fsrs', 'standard', locale)
+                  : t('nav.flashcards')
+              } (${dueFsrsCards.length})`}
             </span>
           </Button>
           <Button
@@ -579,7 +583,7 @@ export function MasteryDashboard() {
             {dueFsrsCards.length}
           </div>
           <div className="mt-1 text-[11px] text-muted-foreground">
-            {locale === 'en' ? 'Scheduled by FSRS memory curve' : '基于 FSRS 遗忘曲线'}
+            {locale === 'en' ? 'Scheduled by spaced-review memory curve' : '基于智能遗忘曲线'}
           </div>
         </button>
 
@@ -711,8 +715,8 @@ export function MasteryDashboard() {
               <p className="mt-0.5 text-[11.5px] text-muted-foreground">
                 {daysUntilExam !== null
                   ? locale === 'en'
-                    ? 'Capped cram queue (<=30 cards/day) prioritizes weak & due cards without altering FSRS stability.'
-                    : '考前封顶冲刺队列（≤30 张/天）优先复习薄弱与到期卡，绝不破坏底层 FSRS 稳定性。'
+                    ? 'Capped cram queue (<=30 cards/day) prioritizes weak & due cards without altering long-term memory stability.'
+                    : '考前封顶冲刺队列（≤30 张/天）优先复习薄弱与到期卡，绝不破坏长期记忆稳定性。'
                   : locale === 'en'
                     ? 'Set your target exam date to track countdown days and jump into a capped pre-exam flashcard sprint.'
                     : '设置目标考试日期，即可追踪倒计时并一键进入考前封顶冲刺队列。'}
@@ -827,13 +831,8 @@ export function MasteryDashboard() {
         </Button>
       </section>
 
-      {/* Modules & Exams Overview */}
-      <div
-        className={cn(
-          'grid grid-cols-1 gap-6',
-          showAcademicExamChrome && activeCourse.exams.length > 0 ? 'lg:grid-cols-2' : '',
-        )}
-      >
+      {/* Modules & Exams Overview — Symmetric Stacked Flow (C1) */}
+      <div className="space-y-7">
         <section className="space-y-3">
           <h2
             data-testid="dashboard-modules-heading"
@@ -841,13 +840,7 @@ export function MasteryDashboard() {
           >
             {kbCopy.dashboardModulesHeading}
           </h2>
-          <div
-            className={cn(
-              showAcademicExamChrome && activeCourse.exams.length > 0
-                ? 'space-y-3'
-                : 'grid grid-cols-1 gap-3 md:grid-cols-2',
-            )}
-          >
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {activeCourse.modules.map((mod) => {
               const modSummary = computeMasterySummary(
                 mod.conceptIds.map((id) => getConceptStatus(id)),
@@ -918,7 +911,7 @@ export function MasteryDashboard() {
             <h2 className="text-sm font-semibold text-foreground">
               {locale === 'en' ? 'Mock Exams & Practice Sets' : '模拟考试与练习册'}
             </h2>
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {activeCourse.exams.map((exam) => {
                 const examDraft = draftByExamId.get(exam.id);
                 const draftAnswered = examDraft

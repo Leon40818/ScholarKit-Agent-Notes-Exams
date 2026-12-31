@@ -13,6 +13,8 @@ import type {
   RetentionWeekItem,
 } from '@/lib/learning-analytics';
 import { useI18n, type UiLocale } from '@/lib/i18n';
+import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { useListView } from '@/hooks/useListView';
 import { cn } from '@/lib/utils';
 
 type BilingualTitleMap = Record<string, { en?: string; zh?: string }>;
@@ -295,7 +297,7 @@ type HeatmapPalette = 'forest' | 'ocean' | 'amber' | 'violet' | 'slate';
 
 const HEATMAP_METRIC_LABELS: Record<HeatmapMetric, { zh: string; en: string }> = {
   totalActivity: { zh: '综合活跃', en: 'Total Activity' },
-  fsrsReviewed: { zh: 'FSRS 复习', en: 'FSRS Reviews' },
+  fsrsReviewed: { zh: '闪卡复习', en: 'Card Reviews' },
   examQuestions: { zh: '习题数', en: 'Exam Questions' },
   aiTurns: { zh: 'AI 问答', en: 'AI Turns' },
 };
@@ -510,8 +512,8 @@ export function ActivityHeatmapSvg({
       }
       tableHeaders={
         isEn
-          ? ['Date', 'Total Activity', 'FSRS Reviews', 'Questions', 'AI Turns', 'Focus Time']
-          : ['日期', '综合活跃', 'FSRS 复习', '习题数', 'AI 问答', '专注时长']
+          ? ['Date', 'Total Activity', 'Card Reviews', 'Questions', 'AI Turns', 'Focus Time']
+          : ['日期', '综合活跃', '闪卡复习', '习题数', 'AI 问答', '专注时长']
       }
       tableRows={tableRows}
       controls={
@@ -654,7 +656,7 @@ export function ActivityHeatmapSvg({
               </span>
             </div>
             <div className="text-muted-foreground">
-              FSRS {activeDay.fsrsReviewed} · {isEn ? 'Quiz' : '刷题'} {activeDay.examQuestions} ·
+              {isEn ? 'Cards' : '闪卡'} {activeDay.fsrsReviewed} · {isEn ? 'Quiz' : '刷题'} {activeDay.examQuestions} ·
               AI {activeDay.aiTurns}
             </div>
           </div>
@@ -672,7 +674,7 @@ export function ActivityHeatmapSvg({
               </span>
             </div>
             <div className="text-muted-foreground">
-              FSRS {activeWeek.fsrs} · {isEn ? 'Quiz' : '刷题'} {activeWeek.exam} · AI{' '}
+              {isEn ? 'Cards' : '闪卡'} {activeWeek.fsrs} · {isEn ? 'Quiz' : '刷题'} {activeWeek.exam} · AI{' '}
               {activeWeek.ai}
             </div>
           </div>
@@ -743,8 +745,8 @@ export function ActivityHeatmapSvg({
                     role="img"
                     aria-label={
                       isEn
-                        ? `${cell.day.date}: ${metricLabel} ${cell.val}, FSRS ${cell.day.fsrsReviewed}, Questions ${cell.day.examQuestions}, AI ${cell.day.aiTurns}`
-                        : `${cell.day.date}：${metricLabel} ${cell.val}，FSRS ${cell.day.fsrsReviewed}，习题 ${cell.day.examQuestions}，AI ${cell.day.aiTurns}`
+                        ? `${cell.day.date}: ${metricLabel} ${cell.val}, Cards ${cell.day.fsrsReviewed}, Questions ${cell.day.examQuestions}, AI ${cell.day.aiTurns}`
+                        : `${cell.day.date}：${metricLabel} ${cell.val}，闪卡 ${cell.day.fsrsReviewed}，习题 ${cell.day.examQuestions}，AI ${cell.day.aiTurns}`
                     }
                     className="outline-none transition-colors duration-150 motion-reduce:transition-none cursor-pointer"
                     onMouseEnter={() => setActiveIdx(cell.idx)}
@@ -898,7 +900,7 @@ export function StackedForecastBarSvg({
   return (
     <ChartCardShell
       id="forecast-30d"
-      title={isEn ? '30-Day FSRS Due Load Forecast' : '未来 30 天 FSRS 到期负荷预测'}
+      title={isEn ? '30-Day Review Load Forecast' : '未来 30 天到期复习负荷预测'}
       subtitle={
         peakDay.totalDue > 0
           ? isEn
@@ -912,8 +914,8 @@ export function StackedForecastBarSvg({
       emptyTitle={isEn ? 'No cards due in the next 30 days' : '未来 30 天无到期复习卡'}
       emptyDescription={
         isEn
-          ? 'Once you start FSRS spaced repetition, daily review workload and peak days will be projected here.'
-          : '生成或开始 FSRS 间隔复习后，系统会自动预测每日复习压力并标出峰值日。'
+          ? 'Once you start flashcard reviews, daily workload and peak days will be projected here.'
+          : '开始闪卡复习后，系统会自动预测每日复习压力并标出峰值日。'
       }
       tableHeaders={
         isEn
@@ -1010,8 +1012,8 @@ export function StackedForecastBarSvg({
         role="img"
         aria-label={
           isEn
-            ? `30-day FSRS due workload stacked bar chart, peak on ${peakDay.date} with ${peakDay.totalDue} cards`
-            : `未来 30 天 FSRS 复习负荷堆叠柱状图，峰值日为 ${peakDay.date} 共 ${peakDay.totalDue} 张`
+            ? `30-day review workload stacked bar chart, peak on ${peakDay.date} with ${peakDay.totalDue} cards`
+            : `未来 30 天复习负荷堆叠柱状图，峰值日为 ${peakDay.date} 共 ${peakDay.totalDue} 张`
         }
       >
         {/* Horizontal grid lines */}
@@ -1163,7 +1165,7 @@ export function StackedForecastBarSvg({
 }
 
 // ---------------------------------------------------------------------------
-// 3. RetentionLineSvg — Weekly True Retention vs 90% Target + Retrievability Mini-Bar
+// 3. RetentionLineSvg — Weekly Recall Rate vs 90% Target + Estimated Recall Mini-Bar
 // ---------------------------------------------------------------------------
 
 export function RetentionLineSvg({
@@ -1226,15 +1228,15 @@ export function RetentionLineSvg({
   const subtitle =
     retentionSource === 'actual'
       ? isEn
-        ? `Measured True Retention: ${retentionDisplayPct}% (Target baseline 90%)`
-        : `实测 True Retention：${retentionDisplayPct}%（目标基线 90%）`
+        ? `Measured Recall Rate: ${retentionDisplayPct}% (Target baseline 90%)`
+        : `实测记忆留存率：${retentionDisplayPct}%（目标基线 90%）`
       : retentionSource === 'estimated'
         ? isEn
-          ? `No review logs yet — showing estimated retrievability: ${retentionDisplayPct}% (switches to measured curve after first review)`
-          : `当前无复习流水，展示估算可提取度：${retentionDisplayPct}%（完成翻卡后自动切换实测曲线）`
+          ? `No review logs yet — showing estimated recall chance: ${retentionDisplayPct}% (switches to measured curve after first review)`
+          : `当前无复习流水，展示预计记住概率：${retentionDisplayPct}%（完成翻卡后自动切换实测曲线）`
         : isEn
-          ? 'No reviewed cards yet; complete your first FSRS review to generate the memory curve'
-          : '尚无已复习卡片记录，完成首次 FSRS 翻卡后生成记忆曲线';
+          ? 'No reviewed cards yet; complete your first flashcard review to generate the memory curve'
+          : '尚无已复习卡片记录，完成首次闪卡翻卡后生成记忆曲线';
 
   const tableRows: Array<Array<React.ReactNode>> =
     actualPoints.length > 0
@@ -1258,19 +1260,19 @@ export function RetentionLineSvg({
   return (
     <ChartCardShell
       id="retention-curve"
-      title={isEn ? 'True Retention & Estimated Retrievability' : '真实留存率与估算可提取度'}
+      title={isEn ? 'Memory Retention & Estimated Recall' : '真实记忆留存率与预计记住概率'}
       subtitle={subtitle}
       isEmpty={isEmpty}
       emptyTitle={isEn ? 'Waiting for retention samples' : '待积累记忆留存样本'}
       emptyDescription={
         isEn
-          ? 'Complete at least one FSRS review to track weekly True Retention and estimated retrievability distribution.'
-          : '完成至少一次 FSRS 复习后，此处将按周追踪 True Retention 并展示卡片估算可提取度分布。'
+          ? 'Complete at least one flashcard review to track weekly recall retention and estimated memory distribution.'
+          : '完成至少一次闪卡复习后，此处将按周追踪真实留存率并展示卡片预计记住概率分布。'
       }
       tableHeaders={
         actualPoints.length > 0
           ? isEn
-            ? ['Week Start', 'Reviews', 'Passed', 'True Retention']
+            ? ['Week Start', 'Reviews', 'Passed', 'Recall Rate']
             : ['周起始日', '复习次数', '通过次数', '实测留存率']
           : isEn
             ? ['Retrievability Range', 'Cards', 'Note', 'Share']
@@ -1282,7 +1284,7 @@ export function RetentionLineSvg({
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block w-3.5 border-t-2 border-primary" />
-              {isEn ? 'Weekly true retention' : '周实测留存率'}
+              {isEn ? 'Weekly recall rate' : '周实测留存率'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block w-3.5 border-t border-dashed border-sem-ok" />
@@ -1315,7 +1317,7 @@ export function RetentionLineSvg({
             <div className="text-muted-foreground">
               {isEn ? (
                 <>
-                  True retention <strong className="text-foreground">{activeWeek.retentionPct}%</strong>{' '}
+                  Recall rate <strong className="text-foreground">{activeWeek.retentionPct}%</strong>{' '}
                   (Passed {activeWeek.passed}/{activeWeek.reviewed})
                 </>
               ) : (
@@ -1348,7 +1350,7 @@ export function RetentionLineSvg({
         ) : null}
       </ChartTooltipBox>
 
-      {/* Primary Weekly True Retention Line */}
+      {/* Primary Weekly Recall Retention Line */}
       {actualPoints.length > 0 ? (
         <svg
           viewBox={`0 0 ${W} ${H}`}
@@ -1356,8 +1358,8 @@ export function RetentionLineSvg({
           role="img"
           aria-label={
             isEn
-              ? '12-week FSRS True Retention trend line chart'
-              : '近 12 周 FSRS 真实留存率趋势折线图'
+              ? '12-week memory retention trend line chart'
+              : '近 12 周真实记忆留存率趋势折线图'
           }
         >
           {/* Ideal 85%-95% shaded band */}
@@ -1429,7 +1431,7 @@ export function RetentionLineSvg({
                 role="img"
                 aria-label={
                   isEn
-                    ? `Week ${p.weekStartDate}: True Retention ${p.retentionPct}%, passed ${p.passed}/${p.reviewed}`
+                    ? `Week ${p.weekStartDate}: recall retention ${p.retentionPct}%, passed ${p.passed}/${p.reviewed}`
                     : `周 ${p.weekStartDate}：实测留存率 ${p.retentionPct}%，通过 ${p.passed}/${p.reviewed}`
                 }
                 className="outline-none cursor-pointer transition-[r] duration-150 motion-reduce:transition-none"
@@ -1462,14 +1464,14 @@ export function RetentionLineSvg({
         <div className="rounded-lg border border-border/80 bg-surface-subtle/35 px-3 py-2 text-[11.5px] text-muted-foreground">
           {isEn ? (
             <>
-              No FSRS review logs yet; showing{' '}
-              <strong className="mx-0.5 text-foreground">estimated retrievability R(t)</strong>{' '}
+              No review logs yet; showing{' '}
+              <strong className="mx-0.5 text-foreground">estimated recall probability</strong>{' '}
               distribution from existing cards as a memory health baseline.
             </>
           ) : (
             <>
-              尚无 FSRS 复习流水，暂以既有卡片的
-              <strong className="mx-1 text-foreground">估算可提取度 R(t)</strong>
+              尚无复习流水，暂以既有卡片的
+              <strong className="mx-1 text-foreground">预计记住概率</strong>
               分布展示记忆健康度。
             </>
           )}
@@ -1568,6 +1570,10 @@ export function StabilityHistogramSvg({
   const { locale, pickText } = useI18n();
   const isEn = locale === 'en';
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const lapseListView = useListView({
+    items: highLapseCards,
+    initialPageSize: 10,
+  });
 
   const resolveCardTitle = (card: HighLapseCardItem) =>
     conceptTitles?.[card.conceptId] ? pickText(conceptTitles[card.conceptId], card.title) : card.title;
@@ -1601,20 +1607,20 @@ export function StabilityHistogramSvg({
   return (
     <ChartCardShell
       id="stability-histogram"
-      title={isEn ? 'FSRS Stability Distribution & High-Lapse Cards' : 'FSRS 稳定性分布与高遗忘卡'}
+      title={isEn ? 'Memory Strength Distribution & Stubborn Cards' : '记忆牢固度分布与常忘卡片'}
       subtitle={
         isEn
-          ? `${totalCards} total cards · High-lapse (lapses ≥ 2): ${highLapseCards.length}`
-          : `全部 ${totalCards} 张记忆卡 · 高遗忘卡 (lapses ≥ 2)：${highLapseCards.length} 张`
+          ? `${totalCards} total cards · Frequent forgets (≥ 2): ${highLapseCards.length}`
+          : `全部 ${totalCards} 张记忆卡 · 多次遗忘（≥ 2 次）：${highLapseCards.length} 张`
       }
       isEmpty={totalCards === 0}
-      emptyTitle={isEn ? 'No FSRS flashcards yet' : '尚无 FSRS 记忆卡片'}
+      emptyTitle={isEn ? 'No flashcards yet' : '尚无记忆卡片'}
       emptyDescription={
         isEn
-          ? 'Cards will be grouped into memory stability buckets once you review them in FSRS Flashcards.'
-          : '进入 FSRS 间隔复习并完成评估后，卡片会按记忆稳定性自动归档分桶。'
+          ? 'Cards will be grouped by memory strength once you start reviewing flashcards.'
+          : '进入闪卡复习并完成评级后，卡片会按记忆牢固程度自动分组展示。'
       }
-      tableHeaders={isEn ? ['Stability Bucket', 'Cards', 'Share'] : ['稳定性区间', '卡片数', '占比']}
+      tableHeaders={isEn ? ['Strength Bucket', 'Cards', 'Share'] : ['牢固度区间', '卡片数', '占比']}
       tableRows={stabilityHistogram.map((b) => [
         localizeStabilityLabel(b.label, locale),
         b.count,
@@ -1625,11 +1631,11 @@ export function StabilityHistogramSvg({
           <div className="space-y-1.5">
             <div className="text-[11px] font-medium text-muted-foreground">
               {isEn
-                ? 'High-lapse quick jump (click to open concept drawer)'
-                : '高遗忘卡速达（点击打开知识溯源抽屉）'}
+                ? `Stubborn cards (${highLapseCards.length}) — click to open concept drawer`
+                : `常忘卡片速达（共 ${highLapseCards.length} 张，点击查看原知识卡）`}
             </div>
             <div className="divide-y divide-border/60 rounded-lg border border-border bg-surface-subtle/30">
-              {highLapseCards.slice(0, 5).map((card) => (
+              {lapseListView.pageItems.map((card) => (
                 <button
                   key={card.cardId}
                   type="button"
@@ -1639,16 +1645,27 @@ export function StabilityHistogramSvg({
                   <span className="min-w-0 truncate text-foreground">{resolveCardTitle(card)}</span>
                   <span className="flex items-center gap-2 shrink-0 text-[11px] text-muted-foreground tabular-nums">
                     <span className="text-sem-core font-medium">
-                      {isEn ? `${card.lapses} lapses` : `遗忘 ${card.lapses} 次`}
+                      {isEn ? `${card.lapses} forgets` : `遗忘 ${card.lapses} 次`}
                     </span>
                     {card.stabilityDays !== null && (
-                      <span>{isEn ? `S=${card.stabilityDays}d` : `S=${card.stabilityDays}天`}</span>
+                      <span>{isEn ? `${card.stabilityDays}d` : `牢固 ${card.stabilityDays}天`}</span>
                     )}
                     <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
                   </span>
                 </button>
               ))}
             </div>
+            <ListPaginationBar
+              testId="high-lapse-pagination"
+              totalItems={lapseListView.filteredCount}
+              page={lapseListView.page}
+              totalPages={lapseListView.totalPages}
+              pageSize={lapseListView.pageSize}
+              startIndex={lapseListView.startIndex}
+              endIndex={lapseListView.endIndex}
+              onPageChange={lapseListView.setPage}
+              onPageSizeChange={lapseListView.setPageSize}
+            />
           </div>
         ) : (
           <p className="text-[11px] text-muted-foreground">
@@ -1689,7 +1706,7 @@ export function StabilityHistogramSvg({
         className="w-full h-auto block"
         role="img"
         aria-label={
-          isEn ? 'FSRS memory stability distribution histogram' : 'FSRS 记忆稳定性分布直方图'
+          isEn ? 'Memory strength distribution histogram' : '记忆牢固度分布直方图'
         }
       >
         {[0, 0.5, 1].map((t) => {
@@ -2015,7 +2032,7 @@ export function ExamTrendAndBloomSvg({
     ...bloomStats.map((b) => {
       const bloomLabel = getBloomLabel(b, locale);
       return [
-        `Bloom · ${bloomLabel}`,
+        `${isEn ? 'Depth' : '考察深度'} · ${bloomLabel}`,
         isEn ? `${b.correct}/${b.answered} Qs` : `${b.correct}/${b.answered} 题`,
         b.accuracyPct !== null ? `${b.accuracyPct}%` : '—',
         b.answered > 0
@@ -2032,18 +2049,18 @@ export function ExamTrendAndBloomSvg({
   return (
     <ChartCardShell
       id="exam-bloom"
-      title={isEn ? 'Exam Score Trend × Bloom Taxonomy' : '模考得分趋势 × Bloom 认知层级'}
+      title={isEn ? 'Exam Score Trend × Thinking Depth' : '模考得分趋势 × 考察深度分层'}
       subtitle={
         isEn
-          ? 'Track exam scores, low-confidence guess rates, and 4-tier cognitive accuracy'
-          : '追踪历次模考得分、蒙对占比及四级认知正确率'
+          ? 'Track exam scores, low-confidence guess rates, and 4-tier thinking depth accuracy'
+          : '追踪历次模考得分、蒙对占比及四级考察深度正确率'
       }
       isEmpty={isEmpty}
       emptyTitle={isEn ? 'No exam or question attempts yet' : '尚无模考与答题统计'}
       emptyDescription={
         isEn
-          ? 'Complete a mock exam or practice drill to plot score trends, guess markers, and Bloom cognitive accuracy.'
-          : '完成一场模拟测验或练习题后，将自动绘制得分曲线、蒙对标记与 Bloom 认知层级分析。'
+          ? 'Complete a mock exam or practice drill to plot score trends, guess markers, and thinking-depth accuracy.'
+          : '完成一场模拟测验或练习题后，将自动绘制得分曲线、蒙对标记与考察深度分层分析。'
       }
       tableHeaders={
         isEn
@@ -2101,8 +2118,7 @@ export function ExamTrendAndBloomSvg({
         ) : activeBloom ? (
           <div className="space-y-0.5">
             <div className="font-semibold text-foreground">
-              Bloom · {getBloomLabel(activeBloom, locale)}
-              {isEn ? '' : ` (${activeBloom.level})`}
+              {isEn ? 'Depth' : '考察深度'} · {getBloomLabel(activeBloom, locale)}
             </div>
             <div className="text-muted-foreground">
               {isEn ? (
@@ -2237,10 +2253,10 @@ export function ExamTrendAndBloomSvg({
         </div>
       )}
 
-      {/* Bottom: 4-tier Bloom Accuracy Bars */}
+      {/* Bottom: 4-tier Thinking Depth Accuracy Bars */}
       <div className="mt-3 pt-2.5 border-t border-border/60 space-y-2">
         <div className="text-[11px] font-medium text-muted-foreground">
-          {isEn ? 'Bloom Cognitive Level Accuracy' : 'Bloom 认知层级正确率'}
+          {isEn ? 'Accuracy by Thinking Depth' : '各考察深度正确率'}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {bloomStats.map((b, idx) => {
@@ -2261,8 +2277,8 @@ export function ExamTrendAndBloomSvg({
                 role="img"
                 aria-label={
                   isEn
-                    ? `Bloom ${bloomLabel}: ${pct !== null ? `${pct}% accuracy` : 'not attempted yet'}, ${b.answered} questions`
-                    : `Bloom ${b.labelZh}：${pct !== null ? `正确率 ${pct}%` : '暂未作答'}，共 ${b.answered} 题`
+                    ? `${bloomLabel}: ${pct !== null ? `${pct}% accuracy` : 'not attempted yet'}, ${b.answered} questions`
+                    : `${b.labelZh}：${pct !== null ? `正确率 ${pct}%` : '暂未作答'}，共 ${b.answered} 题`
                 }
                 onMouseEnter={() => setHoveredBloomIdx(idx)}
                 onMouseLeave={() => setHoveredBloomIdx(null)}
@@ -2442,7 +2458,7 @@ export function WeaknessQuadrantSvg({
       subtitle={
         isEn
           ? 'X: Mastery (0–5) · Y: Friction (AI asks + mistakes + lapses) · Click a bubble to open concept'
-          : '横轴：掌握度 (0–5) · 纵轴：困扰指数（AI 追问 + 错题 + FSRS 遗忘）· 点击气泡打开知识卡'
+          : '横轴：掌握度 (0–5) · 纵轴：困扰指数（AI 追问 + 错题 + 闪卡遗忘）· 点击气泡打开知识卡'
       }
       isEmpty={points.length === 0}
       emptyTitle={isEn ? 'No concept distribution yet' : '尚无知识点分布'}

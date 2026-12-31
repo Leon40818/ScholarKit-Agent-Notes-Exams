@@ -4,11 +4,13 @@ import {
   DEFAULT_CORS_PROXY_URL,
   PROVIDER_LABEL,
   collectSecretsForRedaction as collectConfigSecrets,
+  createModelEntry,
   getActiveAiProfile,
+  isAiVaultLocked,
   isHttpOrigin,
   isProfileReady,
   loadAiConfig,
-  saveAiConfig,
+  saveAiConfigAsync,
   type AiConfigState,
   type AiModelCapability,
   type AiProfile,
@@ -17,6 +19,7 @@ import {
   AiClientError,
   classifyAiError,
   hydrateMultimodalMessages,
+  probeModelContextMetadata,
   redactSecrets,
   streamAiChat,
   type AiChatMessage,
@@ -200,7 +203,16 @@ export function useAiTutorController() {
 
   const courseId = activeCourse.meta.id;
   const [config, setConfig] = useState<AiConfigState>(() => loadAiConfig());
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpenState] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'connection' | 'models' | 'thinking' | 'media_rag' | 'transport' | undefined>(undefined);
+  const setSettingsOpen = useCallback((open: boolean) => {
+    if (!open) setSettingsInitialTab(undefined);
+    setSettingsOpenState(open);
+  }, []);
+  const openSettingsAtTab = useCallback((tab: 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport') => {
+    setSettingsInitialTab(tab);
+    setSettingsOpenState(true);
+  }, []);
   const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
   const setPromptManagerOpen = useCallback(
     (open: boolean) => {
@@ -473,6 +485,7 @@ export function useAiTutorController() {
   const [stallLowerMasteryTo2, setStallLowerMasteryTo2] = useState(false);
   const [dismissedStallKey, setDismissedStallKey] = useState<string | null>(null);
   const [confirmedStallKey, setConfirmedStallKey] = useState<string | null>(null);
+  const probedContextKeysRef = useRef<Set<string>>(new Set());
   const [autoWeaknessApplied, setAutoWeaknessApplied] = useState<{
     key: string;
     conceptId: string;
@@ -732,8 +745,8 @@ export function useAiTutorController() {
           return updated;
         }),
       };
-      const saved = saveAiConfig(nextConfig);
-      setConfig(saved);
+      setConfig(nextConfig);
+      void saveAiConfigAsync(nextConfig).then((saved) => setConfig(saved));
       setModelSwitcherSearch('');
       showToast(
         isEn
@@ -755,8 +768,8 @@ export function useAiTutorController() {
           p.id === activeProfile.id ? updatedActive : p,
         ),
       };
-      const saved = saveAiConfig(nextConfig);
-      setConfig(saved);
+      setConfig(nextConfig);
+      void saveAiConfigAsync(nextConfig).then((saved) => setConfig(saved));
     },
     [activeProfile, config],
   );
@@ -1151,9 +1164,13 @@ export function useAiTutorController() {
   }, [persistedThreadMessages]);
 
   const contextMonitorMetrics = useMemo(() => {
+    const measuredCtx = (activeProfile.models ?? []).find(
+      (m) => m.id.trim() === activeProfile.model.trim(),
+    )?.contextWindow;
     const modelLimitInfo = inferModelContextLimit(
       activeProfile.model,
       activeProfile.contextWindowOverride,
+      measuredCtx,
     );
     const depthBudgetTokens = DEPTH_TOKEN_BUDGETS[config.contextDepth] ?? 9500;
     const effectiveBudgetTokens =
@@ -1626,10 +1643,11 @@ export function useAiTutorController() {
 
   const handleSaveConfig = useCallback(
     (next: AiConfigState) => {
-      const saved = saveAiConfig(next);
-      setConfig(saved);
+      // AiSettingsDialog has already persisted via awaited sk_enc_v2 async APIs;
+      // syncing React state here avoids redundant second PBKDF2 re-encryption on save/unlock.
+      setConfig(next);
       showToast(
-        saved.storageMode === 'session'
+        next.storageMode === 'session'
           ? isEn
             ? 'AI settings saved for this tab only (cleared when closed)'
             : 'AI 配置已保存（仅当前会话有效，关闭标签页自动清除）'
@@ -1642,8 +1660,9 @@ export function useAiTutorController() {
   );
 
   const toggleNoteRag = () => {
-    const saved = saveAiConfig({ ...config, enableNoteRag: !config.enableNoteRag });
-    setConfig(saved);
+    const nextConfig: AiConfigState = { ...config, enableNoteRag: !config.enableNoteRag };
+    setConfig(nextConfig);
+    void saveAiConfigAsync(nextConfig).then((saved) => setConfig(saved));
   };
 
   const handleSelectPromptMode = useCallback(
@@ -2763,11 +2782,23 @@ export function useAiTutorController() {
       if (!trimmed && turnAttachmentRefs.length === 0) return;
 
       const requestProfile = options?.overrideProfile ?? getActiveAiProfile(currentConfig);
+      if (isAiVaultLocked()) {
+        if (!options?.reuseLastUserTurn) {
+          setInput(trimmed);
+        }
+        openSettingsAtTab('transport');
+        showToast(
+          isEn
+            ? 'AI keys are locked by your access password. Unlock to continue (notes and progress are unaffected).'
+            : 'AI 密钥已由访问密码锁定，请先解锁后继续对话（学习笔记与进度不受影响）',
+        );
+        return;
+      }
       if (!isProfileReady(requestProfile)) {
         if (!options?.reuseLastUserTurn) {
           setInput(trimmed);
         }
-        setSettingsOpen(true);
+        openSettingsAtTab('connection');
         showToast(
           isEn
             ? 'Please configure an AI API key or local Ollama first'
@@ -2852,9 +2883,13 @@ export function useAiTutorController() {
         historyWindow.historyTurnsTotalSinceBoundary >= 1 &&
         baseThreadMessages[baseThreadMessages.length - 1]?.kind !== 'compaction_anchor'
       ) {
+        const measuredAutoCtx = (requestProfile.models ?? []).find(
+          (m) => m.id.trim() === requestProfile.model.trim(),
+        )?.contextWindow;
         const autoLimitInfo = inferModelContextLimit(
           requestProfile.model,
           requestProfile.contextWindowOverride,
+          measuredAutoCtx,
         );
         const autoDepthBudget = DEPTH_TOKEN_BUDGETS[currentConfig.contextDepth] ?? 9500;
         const autoEffectiveBudget =
@@ -3236,6 +3271,7 @@ export function useAiTutorController() {
 
             const searchRes = await runTierBWebSearch({
               query: searchQueryResolved.query,
+              rawUserPrompt: trimmed,
               aiConfig: currentConfig,
               signal: controller.signal,
             });
@@ -3531,6 +3567,98 @@ export function useAiTutorController() {
         if (!controller.signal.aborted && rag.injectedMemoryIds.length > 0) {
           void workspace.markMemoriesUsed(rag.injectedMemoryIds);
         }
+
+        // After first successful live chat completion, silently probe & persist measured contextWindow ONCE
+        // for the actual resolved (profileId, configuredModelId) so fallback routes & dated response aliases
+        // upgrade the context monitor cleanly without overwriting manual contextWindowOverride.
+        if (!controller.signal.aborted && !isAiVaultLocked()) {
+          const resolvedProfileId = result.telemetry?.resolvedProfileId;
+          const resolvedProfile =
+            (resolvedProfileId
+              ? currentConfig.profiles.find((p) => p.id === resolvedProfileId)
+              : undefined) ?? requestProfile;
+          const configuredModelId = (resolvedProfile.model || session.modelName || '').trim();
+          const responseModelId = (session.modelName || '').trim();
+          const normModel = (s: string) => s.trim().toLowerCase().replace(/^models\//, '');
+          const configuredNorm = normModel(configuredModelId);
+          const probeKey = `${resolvedProfile.id}::${configuredNorm}`;
+          const existingMeasured = (resolvedProfile.models ?? []).find(
+            (m) => m.id.trim() === configuredModelId || normModel(m.id) === configuredNorm,
+          )?.contextWindow;
+          if (
+            configuredModelId &&
+            !(existingMeasured && existingMeasured > 0) &&
+            !probedContextKeysRef.current.has(probeKey)
+          ) {
+            probedContextKeysRef.current.add(probeKey);
+            void (async () => {
+              const probeOpts = {
+                profile: resolvedProfile,
+                useCorsProxy: Boolean(currentConfig.useCorsProxy && isHttpOrigin()),
+                corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+              };
+              let meta = await probeModelContextMetadata({
+                ...probeOpts,
+                modelId: configuredModelId,
+              });
+              if (
+                !meta?.contextWindow &&
+                responseModelId &&
+                normModel(responseModelId) !== configuredNorm
+              ) {
+                meta = await probeModelContextMetadata({
+                  ...probeOpts,
+                  modelId: responseModelId,
+                });
+              }
+              if (!meta?.contextWindow || isAiVaultLocked()) return;
+              const latest = loadAiConfig();
+              let changed = false;
+              const nextConfig: AiConfigState = {
+                ...latest,
+                profiles: latest.profiles.map((p) => {
+                  if (p.id !== resolvedProfile.id) return p;
+                  const list = p.models ?? [];
+                  const hasTarget = list.some(
+                    (m) => m.id.trim() === configuredModelId || normModel(m.id) === configuredNorm,
+                  );
+                  const nextModels = hasTarget
+                    ? list.map((m) => {
+                        if (m.id.trim() !== configuredModelId && normModel(m.id) !== configuredNorm) {
+                          return m;
+                        }
+                        if (m.contextWindow === meta!.contextWindow) return m;
+                        changed = true;
+                        return {
+                          ...m,
+                          contextWindow: meta!.contextWindow,
+                          ...(meta!.maxOutputTokens && !m.maxOutputTokens
+                            ? { maxOutputTokens: meta!.maxOutputTokens }
+                            : {}),
+                        };
+                      })
+                    : (() => {
+                        changed = true;
+                        return [
+                          {
+                            ...createModelEntry(configuredModelId),
+                            contextWindow: meta!.contextWindow,
+                            ...(meta!.maxOutputTokens
+                              ? { maxOutputTokens: meta!.maxOutputTokens }
+                              : {}),
+                          },
+                          ...list,
+                        ];
+                      })();
+                  return { ...p, models: nextModels };
+                }),
+              };
+              if (!changed) return;
+              const saved = await saveAiConfigAsync(nextConfig);
+              setConfig(saved);
+            })().catch(() => undefined);
+          }
+        }
       } catch (err) {
         const isUserAbort =
           controller.signal.aborted || (err instanceof AiClientError && err.isAbort);
@@ -3733,8 +3861,17 @@ export function useAiTutorController() {
 
     const currentConfig = loadAiConfig();
     const currentProfile = getActiveAiProfile(currentConfig);
+    if (isAiVaultLocked()) {
+      openSettingsAtTab('transport');
+      showToast(
+        isEn
+          ? 'AI keys are locked by your access password. Unlock to continue.'
+          : 'AI 密钥已锁定，请先输入访问密码解锁后再提炼记忆',
+      );
+      return;
+    }
     if (!isProfileReady(currentProfile)) {
-      setSettingsOpen(true);
+      openSettingsAtTab('connection');
       showToast(
         isEn
           ? 'Please configure an AI API key or local Ollama first'
@@ -4115,8 +4252,8 @@ export function useAiTutorController() {
       });
       showToast(
         isEn
-          ? `Saved AI reply as personal FSRS flashcard ("${conceptLabel}")`
-          : `已一键转存为个人 FSRS 闪卡（「${conceptLabel}」）`,
+          ? `Saved AI reply as personal flashcard ("${conceptLabel}")`
+          : `已一键转存为个人记忆卡（「${conceptLabel}」）`,
       );
     },
     [
@@ -4244,6 +4381,8 @@ export function useAiTutorController() {
     setConfig,
     settingsOpen,
     setSettingsOpen,
+    settingsInitialTab,
+    openSettingsAtTab,
     memoryDrawerOpen,
     setMemoryDrawerOpen,
     promptManagerOpen,

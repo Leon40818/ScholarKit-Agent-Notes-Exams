@@ -22,7 +22,7 @@ export interface FsrsDeckSettings {
   dailyNewLimit: number; // default 20
   learnAheadMinutes: number; // default 20 (Anki Learn Ahead)
   learningStepsMinutes: number[]; // strictly < 1440 (default [1, 10])
-  buryRelatedClozeSiblings: boolean; // default false
+  buryRelatedClozeSiblings: boolean; // default true
   leechThreshold: number; // default 4
 }
 
@@ -31,7 +31,7 @@ export const DEFAULT_FSRS_DECK_SETTINGS: FsrsDeckSettings = {
   dailyNewLimit: 20,
   learnAheadMinutes: 20,
   learningStepsMinutes: [1, 10],
-  buryRelatedClozeSiblings: false,
+  buryRelatedClozeSiblings: true,
   leechThreshold: 4,
 };
 
@@ -120,7 +120,10 @@ export function normalizeFsrsDeckSettings(raw: unknown): FsrsDeckSettings {
     dailyNewLimit,
     learnAheadMinutes,
     learningStepsMinutes,
-    buryRelatedClozeSiblings: Boolean(obj.buryRelatedClozeSiblings),
+    buryRelatedClozeSiblings:
+      typeof obj.buryRelatedClozeSiblings === 'boolean'
+        ? obj.buryRelatedClozeSiblings
+        : DEFAULT_FSRS_DECK_SETTINGS.buryRelatedClozeSiblings,
     leechThreshold,
   };
 }
