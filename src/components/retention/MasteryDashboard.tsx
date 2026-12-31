@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
@@ -17,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import type { CompiledQuestion } from '@schema/index';
-import { useConceptFilter, useStudy, type MasteryFilter } from '@/engine/study-context';
+import {
+  useColorLegends,
+  useConceptFilter,
+  useStudy,
+  type MasteryFilter,
+} from '@/engine/study-context';
 import { hasQuestionAnswer } from '@/components/exam/grading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -27,15 +32,18 @@ import {
   cloneConceptFilter,
   legacyMasteryFilterToState,
 } from '@/lib/concept-filter';
-import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { STUDY_COLORS, formatStudyColorTooltip } from '@/lib/annotation-colors';
+import { FLAG_META, type FlagColor } from '@/lib/flags';
 import {
-  EXAM_DATE_CHANGE_EVENT,
+  buildExamDateTimePreset,
   computeSprintCappedQueue,
+  formatRemainingExamTime,
   getDaysUntilExam,
-  loadCourseExamDate,
-  saveCourseExamDate,
+  isLegacyDateOnlyExam,
+  toLocalDateTimeInputValue,
 } from '@/lib/exam-sprint';
 import { useI18n } from '@/lib/i18n';
+import { fuzzyMatchesText } from '@/lib/fuzzy-search';
 import { formatUxTerm, useInterfaceMode } from '@/lib/ux-mode';
 import {
   getKbUiCopy,
@@ -65,6 +73,8 @@ export function MasteryDashboard() {
     wrongItems,
     examAttempts,
     examDrafts,
+    courseExamDateTime,
+    saveCourseExamDateTime,
     getModuleReadingPosition,
     openConceptDrawer,
     openExportCenter,
@@ -72,21 +82,17 @@ export function MasteryDashboard() {
     lastVisitedModuleId,
   } = useStudy();
   const { setConceptFilter, setFilterEnabled, resetConceptFilter } = useConceptFilter();
+  const { colorLegends } = useColorLegends();
   const { locale, t, pickText } = useI18n();
   const { mode: interfaceMode } = useInterfaceMode();
   const [glossaryQuery, setGlossaryQuery] = useState('');
-  const [examDate, setExamDate] = useState<string>(() =>
-    loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate),
+  const examDate = courseExamDateTime;
+  const examInputValue = useMemo(() => toLocalDateTimeInputValue(examDate), [examDate]);
+  const isLegacyDateOnly = useMemo(() => isLegacyDateOnlyExam(examDate), [examDate]);
+  const remainingTimeText = useMemo(
+    () => (examDate ? formatRemainingExamTime(examDate, Date.now(), locale === 'en') : ''),
+    [examDate, locale],
   );
-
-  useEffect(() => {
-    const syncDate = () =>
-      setExamDate(loadCourseExamDate(activeCourse.meta.id, activeCourse.meta.examDate));
-    syncDate();
-    if (typeof window === 'undefined') return;
-    window.addEventListener(EXAM_DATE_CHANGE_EVENT, syncDate);
-    return () => window.removeEventListener(EXAM_DATE_CHANGE_EVENT, syncDate);
-  }, [activeCourse.meta.id, activeCourse.meta.examDate]);
 
   const kbCopy = getKbUiCopy(activeCourse.meta.kbType, locale);
   const isCourseKb = isAcademicCourseKb(activeCourse.meta.kbType);
@@ -119,21 +125,6 @@ export function MasteryDashboard() {
         return locale === 'en' ? 'Familiar' : '较熟';
       case 5:
         return locale === 'en' ? 'Mastered' : '精通';
-    }
-  };
-
-  const getFlagLabel = (color: FlagColor) => {
-    switch (color) {
-      case 'red':
-        return locale === 'en' ? 'Red' : '红旗';
-      case 'yellow':
-        return locale === 'en' ? 'Yellow' : '黄旗';
-      case 'green':
-        return locale === 'en' ? 'Green' : '绿旗';
-      case 'blue':
-        return locale === 'en' ? 'Blue' : '蓝旗';
-      case 'purple':
-        return locale === 'en' ? 'Purple' : '紫旗';
     }
   };
 
@@ -295,14 +286,10 @@ export function MasteryDashboard() {
     const sorted = Object.values(activeCourse.glossary).sort((a, b) =>
       a.en.localeCompare(b.en, 'en'),
     );
-    const q = glossaryQuery.trim().toLowerCase();
+    const q = glossaryQuery.trim();
     if (!q) return sorted;
-    return sorted.filter(
-      (e) =>
-        e.en.toLowerCase().includes(q) ||
-        e.zh.toLowerCase().includes(q) ||
-        e.shortDefEn.toLowerCase().includes(q) ||
-        e.shortDefZh.toLowerCase().includes(q),
+    return sorted.filter((e) =>
+      fuzzyMatchesText(q, `${e.en} ${e.zh} ${e.shortDefEn} ${e.shortDefZh}`),
     );
   }, [activeCourse.glossary, glossaryQuery]);
 
@@ -499,13 +486,20 @@ export function MasteryDashboard() {
               ? `Flagged ${flaggedConceptIds.length}`
               : `已标旗 ${flaggedConceptIds.length}`}
           </button>
-          {FLAG_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
+          {STUDY_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
             const meta = FLAG_META[color];
+            const flagLabel = formatStudyColorTooltip(
+              'flag',
+              color,
+              colorLegends,
+              locale,
+            );
             return (
               <button
                 key={color}
                 type="button"
                 data-dashboard-flag-chip={color}
+                title={flagLabel}
                 onClick={() => jumpWithFlagColor(color)}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium hover:opacity-85 cursor-pointer tabular-nums',
@@ -513,7 +507,8 @@ export function MasteryDashboard() {
                 )}
               >
                 <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                {getFlagLabel(color)} {flaggedCountByColor[color]}
+                <span>{flagLabel}</span>
+                <span>{flaggedCountByColor[color]}</span>
               </button>
             );
           })}
@@ -708,18 +703,22 @@ export function MasteryDashboard() {
                 </span>
                 {examDate && (
                   <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
-                    {examDate}
+                    {remainingTimeText || examDate}
                   </span>
                 )}
               </div>
               <p className="mt-0.5 text-[11.5px] text-muted-foreground">
-                {daysUntilExam !== null
+                {isLegacyDateOnly
                   ? locale === 'en'
-                    ? 'Capped cram queue (<=30 cards/day) prioritizes weak & due cards without altering long-term memory stability.'
-                    : '考前封顶冲刺队列（≤30 张/天）优先复习薄弱与到期卡，绝不破坏长期记忆稳定性。'
-                  : locale === 'en'
-                    ? 'Set your target exam date to track countdown days and jump into a capped pre-exam flashcard sprint.'
-                    : '设置目标考试日期，即可追踪倒计时并一键进入考前封顶冲刺队列。'}
+                    ? 'Legacy date defaults to 09:00 · adjust if your exam is in the afternoon/evening.'
+                    : '默认 09:00 · 下午/晚场请修改精确开考时间，以开启考前动态自适应间隔。'
+                  : daysUntilExam !== null
+                    ? locale === 'en'
+                      ? 'Exact exam countdown adapts flashcard review spacing automatically without distorting long-term memory stability.'
+                      : '精确考试倒计时会自动适配闪卡考前复习频率，且绝不破坏长期记忆稳定性。'
+                    : locale === 'en'
+                      ? 'Set your exact exam date & time to enable adaptive pre-exam countdown and flashcard cram scheduling.'
+                      : '设置精确开考日期与时间，即可追踪小时级倒计时并一键进入考前突击队列。'}
               </p>
             </div>
           </div>
@@ -727,17 +726,15 @@ export function MasteryDashboard() {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <label className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-subtle/60 px-2 text-[11px] text-muted-foreground">
               <span className="whitespace-nowrap">
-                {locale === 'en' ? 'Exam date' : '考试日'}
+                {locale === 'en' ? 'Exam time' : '开考时间'}
               </span>
               <input
-                type="date"
+                type="datetime-local"
                 data-testid="dashboard-exam-date-input"
-                aria-label={locale === 'en' ? 'Target exam date' : '目标考试日期'}
-                value={examDate}
+                aria-label={locale === 'en' ? 'Target exam date and time' : '目标考试日期与时间'}
+                value={examInputValue}
                 onChange={(e) => {
-                  const val = e.target.value;
-                  setExamDate(val);
-                  saveCourseExamDate(activeCourse.meta.id, val);
+                  void saveCourseExamDateTime(e.target.value);
                 }}
                 className="bg-transparent text-[11px] text-foreground focus:outline-none cursor-pointer"
               />
@@ -745,11 +742,10 @@ export function MasteryDashboard() {
                 <button
                   type="button"
                   data-testid="dashboard-exam-date-clear-btn"
-                  aria-label={locale === 'en' ? 'Clear exam date' : '清除考试日期'}
-                  title={locale === 'en' ? 'Clear exam date' : '清除考试日期'}
+                  aria-label={locale === 'en' ? 'Clear exam time' : '清除开考时间'}
+                  title={locale === 'en' ? 'Clear exam time' : '清除开考时间'}
                   onClick={() => {
-                    setExamDate('');
-                    saveCourseExamDate(activeCourse.meta.id, '');
+                    void saveCourseExamDateTime('');
                   }}
                   className="inline-flex h-4 w-4 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
                 >
@@ -757,6 +753,27 @@ export function MasteryDashboard() {
                 </button>
               )}
             </label>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: '3h' as const, zh: '3h后', en: '+3h' },
+                  { id: '6h' as const, zh: '6h后', en: '+6h' },
+                  { id: 'tomorrow_9am' as const, zh: '明早9点', en: 'Tmr 9am' },
+                  { id: '3d' as const, zh: '3天后', en: '+3d' },
+                  { id: '7d' as const, zh: '7天后', en: '+7d' },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => void saveCourseExamDateTime(buildExamDateTimePreset(preset.id))}
+                  className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:border-primary/45 hover:text-primary cursor-pointer"
+                >
+                  {locale === 'en' ? preset.en : preset.zh}
+                </button>
+              ))}
+            </div>
 
             <Button
               size="xs"

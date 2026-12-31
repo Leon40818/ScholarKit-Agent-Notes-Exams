@@ -1,0 +1,251 @@
+id: serving-systems-sprint
+courseId: ml-transformer-demo
+title: "AI301 · Serving Systems & Subjective Mastery Sprint"
+subtitle: "聚焦第 2–3 周推理调度、投机解码、KV 量化与 PD 分离 · 8 题（4 客观 + 4 主观大题）· 28 分"
+modeDefault: practice
+timeLimitMinutes: 30
+passingPercent: 70
+instructions: |
+  - 本套专项冲刺卷刻意平衡 **客观辨析题** 与 **高杠杆主观推导/架构设计题**，在考情诊断工作台中与综合卷自动联合构建「客观 × 主观四象限诊断矩阵」。
+questions:
+  - id: s1
+    type: single_choice
+    marks: 2
+    estimatedSec: 65
+    cognitiveLevel: understanding
+    difficultyScore: 3
+    assessmentType: clue_evidence
+    conceptIds: ["srv-continuous-batching"]
+    sourceRef: "yu2022:sec3"
+    stem: |
+      Production logs show a serving cluster executing 16 concurrent requests where 14 short replies finish at token 64, yet GPU slots stay pinned until two 2,048-token replies emit `<EOS>`. Which scheduler mechanism directly eliminates this idle bubble?
+    options:
+      - key: A
+        text: "Continuous (Iteration-Level) Batching evicting finished requests at each decode step."
+        rationaleZh: "正确：迭代级连续批处理在每个解码步边界即刻清退已结束序列并接入新请求，彻底消灭静态批等待最长序列的尾部气泡。"
+      - key: B
+        text: "Replacing RoPE with sinusoidal absolute positional encodings."
+        rationaleZh: "干扰项：位置编码种类与批处理槽位回收调度完全无关。"
+      - key: C
+        text: "Disabling FlashAttention during long-context prefill."
+        rationaleZh: "干扰项：关闭 FlashAttention 只会恶化 HBM 显存峰值与预填充延迟，不能解决批处理气泡。"
+      - key: D
+        text: "Increasing FP16 model weights to FP32 precision."
+        rationaleZh: "干扰项：升精度只会倍增显存带宽压力，无法释放已完成请求的批次槽位。"
+    answer: ["A"]
+    explanationZh: |
+      日志中「短序列完成却苦等长序列释放槽位」是静态请求级批处理的典型症状，必须改用 **Continuous (Iteration-Level) Batching**。
+
+  - id: s2
+    type: single_choice
+    marks: 2
+    estimatedSec: 70
+    cognitiveLevel: application
+    difficultyScore: 5
+    assessmentType: boundary_discrimination
+    conceptIds: ["srv-speculative-decoding", "inf-prefill-decode"]
+    sourceRef: "leviathan2023:sec2"
+    stem: |
+      Why does **Speculative Decoding** deliver $2\times$–$3\times$ latency speedups at small batch sizes ($B \le 4$) yet often plateau or degrade when $B$ scales to $B = 128$?
+    options:
+      - key: A
+        text: "At large $B$, Decode crosses into the compute-bound regime, so verifying $\\gamma + 1$ tokens competes directly for Tensor Core FLOPs instead of using idle compute."
+        rationaleZh: "正确：低并发时 GPU 处于显存带宽受限区，并行验证几乎白嫖闲置 Tensor Core 算力；大并发跨过屋顶线拐点进入算力受限区后，额外验证 FLOPs 直接拉长单步耗时。"
+      - key: B
+        text: "Modified rejection sampling becomes mathematically lossy whenever $B > 32$."
+        rationaleZh: "干扰项：修正拒绝采样对每条样本独立成立，数学无损性与批大小 B 无关。"
+      - key: C
+        text: "KV-Cache can no longer be truncated for rejected tokens at large $B$."
+        rationaleZh: "干扰项：KV 块指针回滚仅是 O(1) 元数据更新，与批大小无本质冲突。"
+      - key: D
+        text: "The draft model stops sharing the target vocabulary when batching exceeds 32 requests."
+        rationaleZh: "干扰项：词表对齐是模型静态属性，不会随运行时批大小改变。"
+    answer: ["A"]
+    explanationZh: |
+      投机解码的底层红利来自「用闲置算力换显存带宽次数」；当大并发把 Tensor Core 填满后，闲置算力消失，收益自然衰减。
+
+  - id: s3
+    type: single_choice
+    marks: 2
+    estimatedSec: 65
+    cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: calculation_trace
+    conceptIds: ["srv-kv-quantization", "inf-kv-cache"]
+    sourceRef: "kwon2023:sec4"
+    stem: |
+      An 8B GQA model currently holds $B_{\max} = 24$ concurrent 4K-token requests inside its FP16 KV-Cache budget. Switching **only** the KV-Cache storage format from FP16 ($2\text{ B}$) to FP8 ($1\text{ B}$) with negligible scaling-factor overhead changes $B_{\max}$ to approximately:
+    options:
+      - key: A
+        text: "$48$ concurrent requests"
+        rationaleZh: "正确：KV-Cache 字节数与单元素精度字节 b 严格线性成正比，b 由 2 降至 1 直接把可容纳最大并发批大小翻倍至 48。"
+      - key: B
+        text: "$24$ concurrent requests (unchanged)"
+        rationaleZh: "干扰项：误以为量化只省算力不省 KV 显存容量。"
+      - key: C
+        text: "$96$ concurrent requests"
+        rationaleZh: "干扰项：4 倍扩容对应 INT4（0.5 B）而非 FP8（1 B）。"
+      - key: D
+        text: "$12$ concurrent requests"
+        rationaleZh: "干扰项：方向算反，低精度减小单 token 显存而非增大。"
+    answer: ["A"]
+    explanationZh: |
+      由 $\text{KV Bytes} = 2 \cdot L \cdot n_{\mathrm{kv}} \cdot d_h \cdot S \cdot B \cdot b$，其余参数不变时 $b: 2 \to 1$ 使 $B_{\max}: 24 \to \mathbf{48}$。
+
+  - id: s4
+    type: single_choice
+    marks: 2
+    estimatedSec: 75
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: misconception_critique
+    conceptIds: ["attn-positional", "inf-kv-cache"]
+    sourceRef: "vaswani2017:sec3.5"
+    stem: |
+      Which statement accurately explains why **RoPE (Rotary Position Embedding)** integrates cleanly with incremental **KV-Cache** storage during autoregressive generation?
+    options:
+      - key: A
+        text: "RoPE rotates each token's key vector $k_n$ once using its absolute index $n$ before writing to KV-Cache, and the dot product $(R_{\\Theta,m} q_m)^\\top (R_{\\Theta,n} k_n)$ automatically depends only on relative offset $(m - n)$."
+        rationaleZh: "正确：RoPE 在写入缓存前按绝对位置 n 旋转一次 k_n 并永久存入缓存，后续新 token 旋转 q_m 后点积自然只依赖相对距离 (m - n)，无需每步重算历史 Key。"
+      - key: B
+        text: "RoPE eliminates the need to store Key tensors altogether by regenerating them from position indices."
+        rationaleZh: "干扰项：RoPE 仅编码位置旋转，仍需完整缓存已旋转的 Key 与 Value 向量。"
+      - key: C
+        text: "RoPE requires re-rotating every cached historical Key vector at every decode step so relative indices stay centered at zero."
+        rationaleZh: "干扰项：正因旋转矩阵满足正交相对性 R_m^T R_n = R_{n-m}，绝不需要每步重旋历史缓存。"
+      - key: D
+        text: "RoPE removes permutation equivariance only during training and is disabled during autoregressive inference."
+        rationaleZh: "干扰项：推理阶段同样必须应用 RoPE 才能保持位置感知与训练分布一致。"
+    answer: ["A"]
+    explanationZh: |
+      RoPE 的正交性质 $R_{\Theta,m}^\top R_{\Theta,n} = R_{\Theta,n-m}$ 使其完美兼容「写入前一次旋转、推理期永久复用」的 KV-Cache 范式。
+
+  - id: s5
+    type: short_answer
+    marks: 5
+    estimatedSec: 180
+    cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: proof_and_argument
+    conceptIds: ["srv-speculative-decoding"]
+    sourceRef: "leviathan2023:sec2"
+    stem: |
+      Prove concisely that **Speculative Decoding's modified rejection sampling rule**—accepting draft token $x \sim q$ with probability $\min(1, p(x)/q(x))$ and resampling from $\text{norm}(\max(0, p - q))$ upon rejection—produces tokens distributed **identically** to the target model $p(x)$.
+    referenceAnswerEn: |
+      For any vocabulary token $x$, $P(\text{emit } x)$ splits into two disjoint events:
+      1. **Accepted directly:** $q(x) \cdot \min(1, p(x)/q(x)) = \min(p(x), q(x))$.
+      2. **Rejected then resampled:** Overall rejection probability is $\beta = 1 - \sum_y \min(p(y), q(y)) = \sum_y \max(0, p(y) - q(y))$. Resampling from $\frac{\max(0, p(x) - q(x))}{\beta}$ contributes $\beta \cdot \frac{\max(0, p(x) - q(x))}{\beta} = \max(0, p(x) - q(x))$.
+      3. **Sum:** $\min(p(x), q(x)) + \max(0, p(x) - q(x)) = p(x)$ identically for all $x$.
+    referenceAnswerZh: |
+      对任意词表 token $x$，输出 $x$ 由两互斥事件构成：
+      1. **直接接受：** $q(x)\min(1, p(x)/q(x)) = \min(p(x), q(x))$；
+      2. **拒绝并残差重采样：** 总拒绝率 $\beta = \sum_y \max(0, p(y) - q(y))$，重采样命中 $x$ 的概率为 $\beta \cdot \frac{\max(0, p(x) - q(x))}{\beta} = \max(0, p(x) - q(x))$；
+      3. **精确守恒：** 两项相加恒等于 $\min(p(x), q(x)) + \max(0, p(x) - q(x)) = p(x)$。
+    rubric:
+      - id: s5-r1
+        marks: 2
+        criterionEn: "Derives direct acceptance probability min(p(x), q(x))."
+        criterionZh: "正确写出直接接受概率 q(x)min(1, p(x)/q(x)) = min(p(x), q(x))"
+      - id: s5-r2
+        marks: 2
+        criterionEn: "Derives total rejection probability beta and residual resampling contribution max(0, p(x) - q(x))."
+        criterionZh: "推导出总拒绝率 β 及残差重采样贡献 max(0, p(x) - q(x))"
+      - id: s5-r3
+        marks: 1
+        criterionEn: "Combines both disjoint terms to obtain exact identity p(x)."
+        criterionZh: "合并两互斥项证明严格恒等于目标分布 p(x)"
+    explanationZh: |
+      核心恒等式：$\min(a, b) + \max(0, a - b) \equiv a$。
+
+  - id: s6
+    type: short_answer
+    marks: 5
+    estimatedSec: 180
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: diagnosis_and_fix
+    conceptIds: ["srv-continuous-batching", "srv-prefix-caching"]
+    sourceRef: "yu2022:sec3 · kwon2023:sec4"
+    stem: |
+      An online chat service exhibits two regressions after an Agent upgrade: **(a)** P99 TPOT jumps from 22 ms to 190 ms whenever a 24K-token RAG request arrives, and **(b)** prefix-cache hit rate drops from 82% to 0% after injecting `current_time_iso` at the top of the system prompt. Diagnose the root cause of each symptom and prescribe exact engineering fixes.
+    referenceAnswerEn: |
+      - **Symptom (a) — Prefill-Decode Interference:** Admitting a monolithic 24K prefill stalls active decode batches for ~170 ms. **Fix:** Enable **Chunked Prefill** (capping prefill chunk budget per iteration, e.g., 512–1024 tokens) or adopt **Prefill-Decode Disaggregation** onto separate GPU pools.
+      - **Symptom (b) — Byte-0 Prefix Cache Busting:** Radix/hash prefix keys are chained from token 0; mutating the leading timestamp invalidates every downstream KV block. **Fix:** Keep static system/tool instructions strictly at Byte 0 and move dynamic timestamps/user state to the trailing turn message.
+    referenceAnswerZh: |
+      - **症状 (a) 预填充阻塞干扰：** 24K 长提示词整段插入独占算力约 170 ms，拖垮同批 Decode 的 P99 TPOT。**修复：** 开启**分块预填充（Chunked Prefill）**限制单步预填充 token 预算，或在集群侧部署 **PD 分离**。
+      - **症状 (b) Byte-0 击穿前缀缓存：** 前缀树哈希从第 0 个 token 链式校验，开头注入动态时间戳令全部后续 KV 块失效。**修复：** 静态指令严格置顶（Byte 0 恒定），将动态时间与元数据移至用户轮次末尾。
+    rubric:
+      - id: s6-r1
+        marks: 2.5
+        criterionEn: "Diagnoses monolithic long-prefill stall on active decodes and prescribes Chunked Prefill or PD Disaggregation."
+        criterionZh: "定位长提示词整段插队阻塞解码，并给出 Chunked Prefill 或 PD 分离修复方案"
+      - id: s6-r2
+        marks: 2.5
+        criterionEn: "Diagnoses Byte-0 hash-chain invalidation and prescribes pinning static prefix first with dynamic metadata trailing."
+        criterionZh: "定位 Byte-0 动态字段击穿前缀哈希链，并提出静态置顶、动态置尾修复"
+    explanationZh: |
+      线上排障两大黄金检查项：**Chunked Prefill 护尾延迟** + **Byte-0 稳定性护前缀命中率**。
+
+  - id: s7
+    type: short_answer
+    marks: 5
+    estimatedSec: 180
+    cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: solution_design
+    conceptIds: ["srv-disaggregated-serving", "srv-kv-quantization", "inf-flash-attention"]
+    sourceRef: "zhong2024:sec3 · dao2022:sec3"
+    stem: |
+      Design a production serving architecture for a 70B LLM supporting 64K-context legal-document Q&A under strict **TTFT < 1.2s** and **TPOT < 35ms** SLOs. Specify which optimization belongs to the **Prefill pool**, the **Decode pool**, and the **KV transfer / storage layer**, justifying each choice.
+    referenceAnswerEn: |
+      - **Prefill Pool (TTFT < 1.2s):** High-FLOPs GPUs running **FlashAttention** (eliminating $O(N^2)$ HBM spills on 64K prompts) + **Automatic Prefix Caching** (reusing shared legal corpus blocks) + tuned TP for low compute latency.
+      - **Decode Pool (TPOT < 35ms):** Memory-bandwidth-rich pool running **Continuous Batching** + **PagedAttention** + **FP8 KV-Cache** (per-channel K / per-token V) to maximize concurrency $B$ without OOM; optional **Speculative Decoding** for low-batch VIP lanes.
+      - **KV Handoff Layer (PD Disaggregation):** Transfer quantized FP8 KV blocks once over NVLink/RDMA (halving transfer bytes vs. FP16) so 64K prefills never stall active decode tokens.
+    referenceAnswerZh: |
+      - **Prefill 池（守 TTFT < 1.2s）：** 高算力节点启用 **FlashAttention**（消除 64K 长序列 $O(N^2)$ 显存峰值）+ **自动前缀缓存**（复用公共法条前文）。
+      - **Decode 池（守 TPOT < 35ms）：** 高显存带宽节点运行 **连续批处理 + PagedAttention + FP8 KV 量化** 放大安全批大小，低并发通道可叠加**投机解码**。
+      - **PD 互联移交层：** 经 NVLink/RDMA 传输已量化的 FP8 KV 块（传输带宽再省一半），彻底隔离两阶段 SLO 干扰。
+    rubric:
+      - id: s7-r1
+        marks: 2
+        criterionEn: "Assigns FlashAttention & Prefix Caching to Prefill pool targeting TTFT."
+        criterionZh: "为 Prefill 池正确配置 FlashAttention 与前缀缓存以保障 TTFT"
+      - id: s7-r2
+        marks: 2
+        criterionEn: "Assigns Continuous Batching, PagedAttention & FP8 KV-Cache (plus optional Speculative Decoding) to Decode pool targeting TPOT."
+        criterionZh: "为 Decode 池配置连续批处理、PagedAttention 与 FP8 KV 量化（及低并发投机解码）以保障 TPOT"
+      - id: s7-r3
+        marks: 1
+        criterionEn: "Explains PD Disaggregation KV handoff over RDMA/NVLink (benefiting from FP8 half-bandwidth transfer)."
+        criterionZh: "说明 PD 分离的 RDMA/NVLink KV 传输机制及 FP8 减半传输开销的联动收益"
+    explanationZh: |
+      面向 SLO 的系统设计必须按硬件瓶颈分池施策：Prefill 吃算力、Decode 吃显存容量与带宽。
+
+  - id: s8
+    type: short_answer
+    marks: 5
+    estimatedSec: 170
+    cognitiveLevel: understanding
+    difficultyScore: 5
+    assessmentType: scenario_recall_definition
+    conceptIds: ["inf-flash-attention", "attn-complexity"]
+    sourceRef: "dao2022:sec3 · vaswani2017:sec4"
+    stem: |
+      Define the **GPU SRAM vs. HBM memory-hierarchy bottleneck** in standard $O(N^2)$ self-attention and explain clearly how **FlashAttention's tiling + online softmax** reduces extra HBM memory from $O(N^2)$ to $O(N)$ while keeping results **mathematically exact**.
+    referenceAnswerEn: |
+      - **Memory-Hierarchy Bottleneck:** Standard attention writes the full $N \times N$ score matrix $S = QK^\top/\sqrt{d_k}$ and probability matrix $P = \text{softmax}(S)$ to slow off-chip HBM, making attention memory-IO-bound with $O(N^2)$ activation memory.
+      - **SRAM Tiling + Online Softmax:** FlashAttention streams small blocks of $Q, K, V$ into ultra-fast on-chip SRAM, fuses matmul/mask/softmax/aggregation in one pass, and maintains per-row running maximum $m_i$ and normalizer $\ell_i$ to rescale partial accumulators—computing exact standard attention while storing only $O(N)$ row statistics in HBM (recomputing tiles during backward).
+    referenceAnswerZh: |
+      - **显存层级瓶颈：** 标准注意力将完整 $N \times N$ 矩阵 $S$ 与 $P$ 反复落盘到慢速片外 HBM，受限于 HBM I/O 且占用 $O(N^2)$ 激活显存。
+      - **SRAM 分块 + 在线 Softmax：** 将 $Q, K, V$ 分块载入高速片上 SRAM 在单内核内融合计算，通过维护每行运行最大值 $m_i$ 与归一化分母 $\ell_i$ 动态重缩放累加输出，既保证结果与标准注意力**数学严格等价**，又将 HBM 额外显存压至 $O(N)$（反向时片上重算）。
+    rubric:
+      - id: s8-r1
+        marks: 2
+        criterionEn: "Explains off-chip HBM vs. on-chip SRAM speed gap and O(N^2) S/P HBM materialization bottleneck."
+        criterionZh: "阐明片上 SRAM 与片外 HBM 带宽鸿沟以及 N×N 矩阵反复读写 HBM 的瓶颈"
+      - id: s8-r2
+        marks: 3
+        criterionEn: "Explains block tiling, running row max/normalizer (online softmax) exactness, and O(N) HBM storage with backward recomputation."
+        criterionZh: "准确解释分块融合、在线 Softmax 维护 m/l 的数学精确性以及 O(N) 显存+反向重算机制"
+    explanationZh: |
+      精准抓住「SRAM 极快但小、HBM 极大但慢」与「在线 Softmax 精确重缩放」两大核心要点即可拿满分。

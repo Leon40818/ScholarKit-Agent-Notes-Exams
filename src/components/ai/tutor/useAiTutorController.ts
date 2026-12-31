@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AI_CONFIG_CHANGE_EVENT,
+  AI_VAULT_RESET_EVENT,
   DEFAULT_CORS_PROXY_URL,
   PROVIDER_LABEL,
   collectSecretsForRedaction as collectConfigSecrets,
   createModelEntry,
+  diagnoseProfileReadiness,
   getActiveAiProfile,
   isAiVaultLocked,
   isHttpOrigin,
@@ -51,6 +53,8 @@ import {
 import {
   detectVisualIntent,
   resolveModelCapabilityMatrix,
+  supportsOpenAiFunctionTools,
+  supportsProviderNativeSearch,
 } from '@/engine/ai-capabilities';
 import {
   buildVisualStandardsTurnContext,
@@ -66,10 +70,14 @@ import {
 import { resolveEffectiveImageGenConfig } from '@/engine/ai-image';
 import { aiImageTaskManager } from '@/engine/ai-image-task-manager';
 import {
+  MAX_SEARCH_ROUNDS,
+  WEB_SEARCH_TOOL_DEF,
   formatWebSearchContextBlock,
+  isTierBSearchReady,
   resolveSearchExecutionPlan,
   resolveSearchQueryWithOptionalRewrite,
   runTierBWebSearch,
+  validateWebSearchToolCall,
 } from '@/engine/ai-search';
 import {
   appendMentionChip,
@@ -90,15 +98,33 @@ import {
   type ThinkingCapabilityInfo,
   type ThinkingDialLevel,
 } from '@/engine/ai-thinking';
-import { buildAiRagContext } from '@/engine/ai-rag';
-import { buildUserNotePassageChunks, getCoursePassageIndex } from '@/engine/rag-chunks';
 import {
-  querySemanticScoresWithCoverageGate,
-  resolveEffectiveEmbeddingConfig,
-  tryHydratePrebuiltSkemb,
-} from '@/engine/vector-store';
+  MAX_KB_READ_CHARS,
+  MAX_KB_TOOL_ROUNDS,
+  MAX_PARALLEL_KB_READS_PER_ROUND,
+  MAX_TOOL_RESULT_CHARS_PER_TURN,
+  MAX_TOTAL_TOOL_ROUNDS,
+  SourceCitationRegistry,
+  buildAiRagContext,
+  buildFrozenOpenAiTools,
+  buildStableSystemPrompt,
+  buildTurnStyleInstructionBlock,
+  computeFrozenSystemPromptMeta,
+  evaluateCrossToolExfiltrationFirewall,
+  executeKbReadTool,
+  executeKbSearchTool,
+  runPrecisionRetrievalPipeline,
+  validateKbToolCall,
+  type PrecisionRetrievalResult,
+} from '@/engine/ai-rag';
+import { buildUserNotePassageChunks } from '@/engine/rag-chunks';
+import {
+  getStudyColorShortLabel,
+  normalizeStudyColor,
+} from '@/lib/annotation-colors';
 import {
   buildHistoryWindow,
+  prunePreBoundaryCachePayloads,
   useAiWorkspace,
 } from '@/engine/ai-store';
 import { isLocalFileOnlyActive } from '@/engine/local-file-mount';
@@ -106,14 +132,17 @@ import {
   GLOBAL_MEMORY_COURSE_ID,
   compactAiThreadReasoning,
   upsertAiThread,
+  type AiFrozenToolRound,
   type AiMemoryKind,
   type AiMessageAttachmentRef,
   type AiMessageErrorInfo,
   type AiMessageRecord,
   type AiQuotedExcerpt,
   type AiThreadRecord,
+  type AiToolCall,
 } from '@/engine/db';
 import {
+  ensureCardShowsLang,
   revealConceptAnnotation,
   useStudy,
   type AiContextSeed,
@@ -140,20 +169,25 @@ import {
   BUILT_IN_MODE_EN,
   COMPOSER_DEFAULT_HEIGHT,
   DEFAULT_QUICK_CHIPS,
-  DEPTH_TOKEN_BUDGETS,
   ERROR_DRILL_QUICK_CHIPS,
   MEMORY_KIND_LABELS_EN,
   buildInspectorDetail,
   buildPersistedDiagnosticsSummary,
   clampComposerHeight,
   collectSecretsForRedaction,
+  computePrefixFingerprint,
+  computeTurnCacheDiagnosis,
   defaultMemoryKindForPromptMode,
   deriveThreadTitleFromPrompt,
   extractTakeawayForMemory,
   formatReplyForConceptNote,
   loadComposerHeight,
   mapStreamTelemetryToRecord,
+  prepareFrozenTurnWirePayloads,
+  resolveTurnSelectionAnchors,
   saveComposerHeight,
+  shouldRebuildFrozenSystemPrompt,
+  waitAndPulseAnnotationInDom,
   type ActiveStreamSession,
   type AnswerSelectionPopoverState,
   type InlineAnnotationDraftState,
@@ -161,6 +195,7 @@ import {
   type SavedAnnotationFeedback,
   type StreamingViewState,
   type TurnInspectorDetail,
+  type TurnSearchMode,
 } from './helpers';
 
 export function useAiTutorController() {
@@ -176,6 +211,7 @@ export function useAiTutorController() {
     getConceptNote,
     getConceptAnnotations,
     addConceptAnnotation,
+    saveConceptMnemonic,
     addCustomFsrsCard,
     conceptProgress,
     getConceptStatus,
@@ -188,8 +224,12 @@ export function useAiTutorController() {
     markConceptWeakness,
     resolveConceptWeakness,
     aiContextSeed,
+    consumeAiSeedExcerpt,
     clearAiContextSeed,
+    openAiTutor,
     openConceptDrawer,
+    openConceptAnnotationsDrawer,
+    closeRightPanel,
     jumpToCitationSource,
     drawerConceptId,
     drawerOpen,
@@ -198,21 +238,24 @@ export function useAiTutorController() {
     promptManagerOpen,
     openPromptManager,
     closePromptManager,
+    aiSettingsOpen,
+    aiSettingsInitialTab,
+    openAiSettings,
+    setAiSettingsOpen,
     showToast,
   } = useStudy();
 
   const courseId = activeCourse.meta.id;
   const [config, setConfig] = useState<AiConfigState>(() => loadAiConfig());
-  const [settingsOpen, setSettingsOpenState] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'connection' | 'models' | 'thinking' | 'media_rag' | 'transport' | undefined>(undefined);
-  const setSettingsOpen = useCallback((open: boolean) => {
-    if (!open) setSettingsInitialTab(undefined);
-    setSettingsOpenState(open);
-  }, []);
-  const openSettingsAtTab = useCallback((tab: 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport') => {
-    setSettingsInitialTab(tab);
-    setSettingsOpenState(true);
-  }, []);
+  const settingsOpen = aiSettingsOpen;
+  const settingsInitialTab = aiSettingsInitialTab;
+  const setSettingsOpen = setAiSettingsOpen;
+  const openSettingsAtTab = useCallback(
+    (tab: 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport') => {
+      openAiSettings(tab);
+    },
+    [openAiSettings],
+  );
   const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
   const setPromptManagerOpen = useCallback(
     (open: boolean) => {
@@ -355,22 +398,31 @@ export function useAiTutorController() {
 
   useEffect(() => {
     const el = panelContainerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const w = Math.round(el.getBoundingClientRect().width);
-      if (w > 0) setPanelWidth(w);
+    if (!el || rightPanelTab !== 'ai') return;
+    let rafId: number | null = null;
+    const commitWidth = (rawW: number) => {
+      const w = Math.round(rawW);
+      if (w <= 0) return;
+      setPanelWidth((prev) => (Math.abs(prev - w) >= 8 ? w : prev));
     };
-    measure();
+    commitWidth(el.getBoundingClientRect().width);
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.round(entry.contentRect.width);
-        if (w > 0) setPanelWidth(w);
-      }
+      const last = entries[entries.length - 1];
+      if (!last) return;
+      const w = last.contentRect.width;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        commitWidth(w);
+      });
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [rightPanelTab]);
 
   const toggleSidebar = useCallback(() => {
     if (isWideSidebarLayout) {
@@ -401,9 +453,19 @@ export function useAiTutorController() {
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachmentItem[]>([]);
   const [processingAttachment, setProcessingAttachment] = useState(false);
   const [pendingMentions, setPendingMentions] = useState<ComposerMentionChip[]>([]);
-  const [turnSearchEnabled, setTurnSearchEnabled] = useState<boolean>(() =>
-    Boolean(loadAiConfig().webSearch?.enabled),
+  // v4.7: 3-state per-turn / per-session web search mode (`auto | force_once | off`)
+  const [turnSearchMode, setTurnSearchMode] = useState<TurnSearchMode>(() =>
+    loadAiConfig().webSearch?.enabled === false ? 'off' : 'auto',
   );
+  const turnSearchEnabled = turnSearchMode === 'force_once';
+  const setTurnSearchEnabled = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setTurnSearchMode((prev) => {
+      const resolved = typeof next === 'function' ? next(prev === 'force_once') : next;
+      return resolved ? 'force_once' : 'auto';
+    });
+  }, []);
+  // Tracks thread IDs whose system prompt / prefix was explicitly rebuilt (role change / compact / refresh)
+  const prefixRebuiltThreadsRef = useRef<Set<string>>(new Set());
   const [visionGuardPrompt, setVisionGuardPrompt] = useState<{
     rawText: string;
     modelName: string;
@@ -870,6 +932,17 @@ export function useAiTutorController() {
           ? { webMediaCatalog: session.webMediaCatalog }
           : {}),
         ...(session.searchMeta ? { searchMeta: session.searchMeta } : {}),
+        ...(session.retrievalMeta
+          ? {
+              retrievalMeta: session.retrievalMeta,
+              retrievalTelemetry: session.retrievalMeta,
+            }
+          : {}),
+        ...(session.kbToolTrace.length > 0 ? { kbToolTrace: session.kbToolTrace } : {}),
+        ...(session.frozenToolExchange && session.frozenToolExchange.length > 0
+          ? { frozenToolExchange: session.frozenToolExchange }
+          : {}),
+        ...(session.cacheDiagnosis ? { cacheDiagnosis: session.cacheDiagnosis } : {}),
         injectedMemoryIds: session.injectedMemoryIds,
         promptModeId: session.promptModeId,
         diagnosticsSummary: session.diagnosticsSummary,
@@ -925,16 +998,22 @@ export function useAiTutorController() {
     void finalizeStreamSession(session, { aborted: true });
   }, [finalizeStreamSession]);
 
-  // Reload AI config when updated externally
+  // Reload AI config when updated externally; abort in-flight streams on vault lock/reset
   useEffect(() => {
     const syncConfig = () => setConfig(loadAiConfig());
+    const onVaultReset = () => {
+      abortAndPersistActiveStream();
+      setConfig(loadAiConfig());
+    };
     window.addEventListener(AI_CONFIG_CHANGE_EVENT, syncConfig);
+    window.addEventListener(AI_VAULT_RESET_EVENT, onVaultReset);
     window.addEventListener('storage', syncConfig);
     return () => {
       window.removeEventListener(AI_CONFIG_CHANGE_EVENT, syncConfig);
+      window.removeEventListener(AI_VAULT_RESET_EVENT, onVaultReset);
       window.removeEventListener('storage', syncConfig);
     };
-  }, []);
+  }, [abortAndPersistActiveStream]);
 
   // Abort & persist partial content cleanly when switching course
   useEffect(() => {
@@ -1115,10 +1194,13 @@ export function useAiTutorController() {
 
   const persistedThreadMessages = workspace.activeThread?.messages ?? [];
 
-  // Live active history window (compaction-aware & sliding-window-aware)
+  // Live active history window (strictly Append-Only after latest boundary; provider-aware tool replay)
   const activeHistoryWindow = useMemo(
-    () => buildHistoryWindow(persistedThreadMessages, config.contextDepth),
-    [persistedThreadMessages, config.contextDepth],
+    () =>
+      buildHistoryWindow(persistedThreadMessages, config.contextDepth, {
+        supportsToolReplay: supportsOpenAiFunctionTools(activeProfile),
+      }),
+    [persistedThreadMessages, config.contextDepth, activeProfile],
   );
 
   const activeCompactionAnchorMsg = useMemo(() => {
@@ -1172,13 +1254,8 @@ export function useAiTutorController() {
       activeProfile.contextWindowOverride,
       measuredCtx,
     );
-    const depthBudgetTokens = DEPTH_TOKEN_BUDGETS[config.contextDepth] ?? 9500;
-    const effectiveBudgetTokens =
-      typeof activeProfile.contextWindowOverride === 'number' &&
-      Number.isFinite(activeProfile.contextWindowOverride) &&
-      activeProfile.contextWindowOverride > 0
-        ? modelLimitInfo.limitTokens
-        : Math.min(modelLimitInfo.limitTokens, depthBudgetTokens);
+    // B7: Unify conversation budget strictly to the model's real context window (72% warn / 85% auto-compact)
+    const effectiveBudgetTokens = modelLimitInfo.limitTokens;
 
     // Find latest boundary index to inspect post-boundary telemetry cleanly
     let lastBoundaryIdx = -1;
@@ -1295,7 +1372,7 @@ export function useAiTutorController() {
     const budget = computeBudgetBuckets({
       used: usedTokens,
       budget: hasActiveContextData ? displayBudgetTokens : 0,
-      compactThresholdRatio: 0.75,
+      compactThresholdRatio: 0.72,
       categories: [
         {
           key: 'system',
@@ -1641,6 +1718,82 @@ export function useAiTutorController() {
     [route, navigate],
   );
 
+  /**
+   * Non-disruptive excerpt locator (B12 + EGM E10):
+   * Stays on the AI Tutor tab (never switches to Annotations tab!), ensures target language is
+   * visible if hidden, collapses mobile/tablet overlay drawer with a floating "Return to AI Tutor"
+   * pill on narrow viewports, and pulses the wavy underline via double-rAF retry.
+   */
+  const handleLocateSavedAnnotationExcerpt = useCallback(
+    (saved: SavedAnnotationFeedback) => {
+      const onTargetModule =
+        route.view === 'module' && route.moduleId === saved.moduleId;
+      if (!onTargetModule) {
+        navigate({
+          view: 'module',
+          moduleId: saved.moduleId,
+          anchor: `concept-${saved.conceptId}`,
+        });
+      }
+      if (
+        saved.anchorLang &&
+        ((languageMode === 'zh' && saved.anchorLang === 'en') ||
+          (languageMode === 'en' && saved.anchorLang === 'zh'))
+      ) {
+        ensureCardShowsLang(saved.conceptId, saved.anchorLang);
+      }
+      // On narrow overlay viewports (<1024px), temporarily collapse the drawer and show a lightweight return pill
+      if (typeof window !== 'undefined' && typeof document !== 'undefined' && window.innerWidth < 1024) {
+        closeRightPanel();
+        const existingPill = document.getElementById('sk-return-to-ai-locate-pill');
+        existingPill?.remove();
+        const pillWrap = document.createElement('div');
+        pillWrap.id = 'sk-return-to-ai-locate-pill';
+        pillWrap.className = 'no-print fixed bottom-4 left-1/2 z-[46] -translate-x-1/2';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-testid', 'ai-locate-return-pill');
+        btn.className =
+          'inline-flex items-center gap-2 rounded-full border border-primary/45 bg-surface/96 px-4 py-2 text-xs font-semibold text-foreground shadow-xl backdrop-blur-md hover:border-primary hover:text-primary cursor-pointer';
+        btn.textContent = `← ${t('ai.reanchor.returnToAi')}`;
+        const cleanup = () => {
+          pillWrap.remove();
+        };
+        const autoTimer = window.setTimeout(cleanup, 12_000);
+        btn.addEventListener('click', () => {
+          window.clearTimeout(autoTimer);
+          cleanup();
+          openAiTutor();
+        });
+        pillWrap.appendChild(btn);
+        document.body.appendChild(pillWrap);
+      }
+      void waitAndPulseAnnotationInDom(saved.annotationId, {
+        conceptId: saved.conceptId,
+        durationMs: 2600,
+        scrollIntoView: true,
+      });
+    },
+    [route, navigate, languageMode, closeRightPanel, openAiTutor, t],
+  );
+
+  /** Explicit user click on `[Open Annotations]` switches to the Annotations tab. */
+  const handleOpenSavedAnnotationInDrawer = useCallback(
+    (saved: SavedAnnotationFeedback) => {
+      const onTargetModule =
+        route.view === 'module' && route.moduleId === saved.moduleId;
+      if (!onTargetModule) {
+        navigate({
+          view: 'module',
+          moduleId: saved.moduleId,
+          anchor: `concept-${saved.conceptId}`,
+        });
+      }
+      openConceptAnnotationsDrawer(saved.conceptId, { annotationId: saved.annotationId });
+    },
+    [route, navigate, openConceptAnnotationsDrawer],
+  );
+
   const handleSaveConfig = useCallback(
     (next: AiConfigState) => {
       // AiSettingsDialog has already persisted via awaited sk_enc_v2 async APIs;
@@ -1667,17 +1820,45 @@ export function useAiTutorController() {
 
   const handleSelectPromptMode = useCallback(
     (nextModeId: string) => {
+      const changed = nextModeId !== activePromptModeId;
       setActivePromptModeId(nextModeId);
       if (workspace.activeThreadId) {
-        void workspace.updateThread(workspace.activeThreadId, (prev) => ({
-          ...prev,
-          promptModeId: nextModeId,
-          updatedAt: Date.now(),
-        }));
+        if (changed) {
+          prefixRebuiltThreadsRef.current.add(workspace.activeThreadId);
+        }
+        void workspace.updateThread(workspace.activeThreadId, (prev) => {
+          const next: AiThreadRecord = {
+            ...prev,
+            promptModeId: nextModeId,
+            updatedAt: Date.now(),
+          };
+          if (changed) {
+            delete next.frozenSystemPrompt;
+            delete next.frozenSystemPromptMeta;
+          }
+          return next;
+        });
       }
     },
-    [workspace],
+    [workspace, activePromptModeId],
   );
+
+  const handleRefreshSystemPrompt = useCallback(async () => {
+    const thread = workspace.activeThread;
+    if (!thread || isStreaming) return;
+    prefixRebuiltThreadsRef.current.add(thread.id);
+    await workspace.updateThread(thread.id, (prev) => {
+      const next: AiThreadRecord = { ...prev, updatedAt: Date.now() };
+      delete next.frozenSystemPrompt;
+      delete next.frozenSystemPromptMeta;
+      return next;
+    });
+    showToast(
+      isEn
+        ? 'System prompt will rebuild with latest memories & settings on next turn'
+        : '已标记刷新系统提示词，下一轮将纳入最新置顶记忆与角色设置',
+    );
+  }, [workspace, isStreaming, isEn, showToast]);
 
   // Track B: Session-boundary background distillation through the unified hard pipeline
   const triggerSessionBoundaryDistill = useCallback(
@@ -1999,6 +2180,10 @@ export function useAiTutorController() {
           createdAt: Date.now(),
         };
         // BUG-15 FIX: Append atomically via updateThread on latest messages instead of overwriting with stale closure snapshot
+        // EGM E2 + Gate 3 (Bug 3A): Defer BOTH pre-anchor `frozenModelPayload` GC and `frozenSystemPrompt`
+        // rebuild until a post-anchor user turn is actually committed, so immediate `handleUndoCompaction`
+        // preserves `frozenSystemPrompt`, `frozenSystemPromptMeta`, and `frozenModelPayload` 100% losslessly.
+        prefixRebuiltThreadsRef.current.add(targetThreadId);
         const saved = await updateThreadRef.current(targetThreadId, (prev) => {
           if (prev.messages.length !== baseMessageCount) {
             return prev;
@@ -2056,6 +2241,9 @@ export function useAiTutorController() {
       if (!thread || isStreaming) return;
       const nextMessages = thread.messages.filter((m) => m.id !== anchorMessageId);
       if (nextMessages.length === thread.messages.length) return;
+      // Gate 3 (Bug 3A): Clear any pending compaction rebuild marker so the preserved
+      // `frozenSystemPrompt` + `frozenSystemPromptMeta` + pre-anchor `frozenModelPayload` stay intact!
+      prefixRebuiltThreadsRef.current.delete(thread.id);
       await workspace.replaceThreadMessages(thread.id, nextMessages);
       showToast(
         isEn
@@ -2333,20 +2521,64 @@ export function useAiTutorController() {
       }
       setInlineMemoryDraft(null);
       setAnswerSelection(null);
+      // B12 + EGM E10: Pure-function anchor derivation from thread messages after latest boundary.
+      // CRITICAL: `selectedAnswerExcerpt` fills ONLY `answerExcerpt` and NEVER clears `availableAnchors` or `quote`!
+      const resolved = resolveTurnSelectionAnchors(
+        persistedThreadMessages,
+        msg.id,
+        targetConceptId,
+        aiContextSeed,
+      );
       setInlineAnnotationDraft({
         messageId: msg.id,
         targetConceptId,
-        quote: (prevUserMsg?.selectedQuote ?? aiContextSeed?.selectedText ?? '').trim(),
+        attachMode: resolved ? 'excerpt' : 'concept',
+        originConceptId: resolved?.originConceptId,
+        anchorProvenance: resolved?.provenance,
+        availableAnchors: resolved?.anchors ?? [],
+        anchorLang: resolved?.anchorLang,
+        quote: resolved?.quote ?? '',
+        underlineColor: 'purple',
         question: (prevUserMsg?.content ?? '').trim(),
         answerExcerpt: (selectedAnswerExcerpt ?? formatReplyForConceptNote(msg.content)).trim(),
-        sourceThreadId: workspace.activeThreadId ?? undefined,
       });
     },
     [
       findPrevUserMessage,
       resolveDefaultAnnotationConceptId,
-      aiContextSeed?.selectedText,
-      workspace.activeThreadId,
+      persistedThreadMessages,
+      aiContextSeed,
+      isEn,
+      showToast,
+    ],
+  );
+
+  const handleSaveMnemonicFromTurn = useCallback(
+    async (msg: AiMessageRecord, mnemonicText: string) => {
+      const prevUserMsg = findPrevUserMessage(msg.id);
+      const targetConceptId = resolveDefaultAnnotationConceptId(msg, prevUserMsg);
+      if (!targetConceptId || !activeCourse.concepts[targetConceptId]) {
+        showToast(isEn ? 'No concepts available in this course' : '当前课程暂无可关联的知识点');
+        return;
+      }
+      await saveConceptMnemonic(targetConceptId, mnemonicText, {
+        origin: 'ai',
+        question: (prevUserMsg?.content ?? '').trim().slice(0, 400) || undefined,
+      });
+      const conceptLabel = getConceptDisplayTitle(targetConceptId);
+      showToast(
+        isEn
+          ? `Saved mnemonic to "${conceptLabel}"`
+          : `已存为「${conceptLabel}」的速记口诀`,
+      );
+    },
+    [
+      findPrevUserMessage,
+      resolveDefaultAnnotationConceptId,
+      activeCourse.concepts,
+      saveConceptMnemonic,
+      getConceptDisplayTitle,
+      isEn,
       showToast,
     ],
   );
@@ -2361,13 +2593,40 @@ export function useAiTutorController() {
 
     setSavingAnnotation(true);
     try {
+      const isExcerptAttach =
+        inlineAnnotationDraft.attachMode === 'excerpt' &&
+        (inlineAnnotationDraft.availableAnchors.length > 0 ||
+          inlineAnnotationDraft.quote.trim().length > 0);
+      const primaryAnchor = inlineAnnotationDraft.availableAnchors[0];
+      const resolvedAnchorLang = inlineAnnotationDraft.anchorLang ?? primaryAnchor?.lang;
+      const cleanQuote = isExcerptAttach
+        ? (inlineAnnotationDraft.quote.trim() || primaryAnchor?.quote || undefined)
+        : undefined;
+
       const created = await addConceptAnnotation(targetConceptId, {
-        quote: inlineAnnotationDraft.quote.trim() || undefined,
+        scope: isExcerptAttach && cleanQuote ? 'excerpt' : 'concept',
+        kind: 'ai_qa',
+        origin: 'ai',
+        ...(isExcerptAttach && cleanQuote
+          ? {
+              quote: cleanQuote,
+              anchors:
+                inlineAnnotationDraft.availableAnchors.length > 0
+                  ? inlineAnnotationDraft.availableAnchors
+                  : undefined,
+              anchorLang: resolvedAnchorLang,
+              prefixContext: primaryAnchor?.prefixContext,
+              suffixContext: primaryAnchor?.suffixContext,
+              underlineColor: inlineAnnotationDraft.underlineColor,
+            }
+          : {}),
         question: inlineAnnotationDraft.question.trim() || undefined,
         answerExcerpt: excerpt,
-        sourceThreadId: inlineAnnotationDraft.sourceThreadId,
       });
       const msgId = inlineAnnotationDraft.messageId;
+      const savedScope: 'excerpt' | 'concept' = isExcerptAttach && cleanQuote ? 'excerpt' : 'concept';
+      const savedColor = savedScope === 'excerpt' ? inlineAnnotationDraft.underlineColor : undefined;
+
       setInlineAnnotationDraft(null);
       setAnnotatedMessageId(msgId);
       setSavedAnnotationsByMsg((prev) => ({
@@ -2377,6 +2636,9 @@ export function useAiTutorController() {
           conceptTitle: rec.concept.titleZh,
           moduleId: rec.concept.moduleId,
           annotationId: created.id,
+          scope: savedScope,
+          underlineColor: savedColor,
+          anchorLang: resolvedAnchorLang,
         },
       }));
       window.setTimeout(
@@ -2384,16 +2646,37 @@ export function useAiTutorController() {
         1800,
       );
 
-      const isVisibleOnPage =
-        (route.view === 'module' && rec.concept.moduleId === route.moduleId) ||
-        (drawerOpen && drawerConceptId === targetConceptId);
-      if (isVisibleOnPage) {
-        revealConceptAnnotation(targetConceptId, created.id);
+      // EGM E10: NEVER call `revealConceptAnnotation()` (which rips the user away from the AI Tutor tab!).
+      // Instead, stay on the AI Tutor tab, ensure the target card reveals hidden anchor language,
+      // and asynchronously wait (double-rAF + up to 5x50ms retries) to pulse the wavy underline!
+      const isVisibleOnPage = route.view === 'module' && rec.concept.moduleId === route.moduleId;
+      if (savedScope === 'excerpt' && isVisibleOnPage) {
+        if (
+          resolvedAnchorLang &&
+          ((languageMode === 'zh' && resolvedAnchorLang === 'en') ||
+            (languageMode === 'en' && resolvedAnchorLang === 'zh'))
+        ) {
+          ensureCardShowsLang(targetConceptId, resolvedAnchorLang);
+        }
+        void waitAndPulseAnnotationInDom(created.id, {
+          conceptId: targetConceptId,
+          durationMs: 2600,
+          scrollIntoView: true,
+        });
       }
-      const conceptLabel = getConceptDisplayTitle(targetConceptId);
-      showToast(
-        isEn ? `Annotated to "${conceptLabel}"` : `已批注至「${conceptLabel}」`,
-      );
+
+      if (savedScope === 'excerpt') {
+        const normalizedColor = normalizeStudyColor(savedColor) ?? 'purple';
+        const colorName = isEn
+          ? normalizedColor
+          : getStudyColorShortLabel(normalizedColor, 'zh-CN');
+        showToast(t('ai.reanchor.savedToast', { color: colorName }));
+      } else {
+        const conceptLabel = getConceptDisplayTitle(targetConceptId);
+        showToast(
+          isEn ? `Annotated to "${conceptLabel}"` : `已批注至「${conceptLabel}」`,
+        );
+      }
     } finally {
       setSavingAnnotation(false);
     }
@@ -2649,12 +2932,16 @@ export function useAiTutorController() {
       options?: {
         overrideSeed?: AiContextSeed | null;
         overrideModeId?: string;
+        /** Per-turn style mode from Quick Chips: appended to User message without mutating frozenSystemPrompt! */
+        turnStyleModeId?: string;
         targetThread?: AiThreadRecord;
         overrideProfile?: AiProfile;
         /** When regenerating or editing an earlier turn, supply truncated base messages before this user turn */
         replaceFromMessages?: AiMessageRecord[];
         /** Reuse existing user turn message (already inside replaceFromMessages) instead of appending a new user turn */
         reuseLastUserTurn?: boolean;
+        /** Force rebuilding frozenSystemPrompt (e.g., when editing Turn 1) */
+        forceRebuildSystemPrompt?: boolean;
         /** Explicit one-shot overrides from custom buttons / re-search pills */
         overrideEnableSearch?: boolean;
         overrideEnableDraw?: boolean;
@@ -2789,20 +3076,26 @@ export function useAiTutorController() {
         openSettingsAtTab('transport');
         showToast(
           isEn
-            ? 'AI keys are locked by your access password. Unlock to continue (notes and progress are unaffected).'
-            : 'AI 密钥已由访问密码锁定，请先解锁后继续对话（学习笔记与进度不受影响）',
+            ? 'AI keys are locked by your local password. Unlock to continue (notes and progress are unaffected).'
+            : 'AI 密钥已由本地保护密码锁定，请先解锁后继续对话（学习笔记与进度不受影响）',
         );
         return;
       }
       if (!isProfileReady(requestProfile)) {
+        const readiness = diagnoseProfileReadiness(requestProfile, false);
+        const targetTab = readiness.ready ? 'connection' : readiness.targetTab;
         if (!options?.reuseLastUserTurn) {
           setInput(trimmed);
         }
-        openSettingsAtTab('connection');
+        openSettingsAtTab(targetTab);
         showToast(
-          isEn
-            ? 'Please configure an AI API key or local Ollama first'
-            : '请先配置可用的 AI API Key 或本地 Ollama',
+          !readiness.ready && readiness.reason === 'missing_model'
+            ? isEn
+              ? 'Please select or enter a chat model in Step 2 first'
+              : '请先在第 2 步选择或填写要使用的聊天模型'
+            : isEn
+              ? 'Please finish Step 1 connection and API key setup first'
+              : '请先在第 1 步完成接口连接与密钥配置',
         );
         return;
       }
@@ -2866,6 +3159,7 @@ export function useAiTutorController() {
       }
 
       // Determine messages prior to the current user prompt for history window calculation
+      const supportsToolReplayForProfile = supportsOpenAiFunctionTools(requestProfile);
       let baseThreadMessages = options?.replaceFromMessages ?? targetThread.messages;
       let historySourceMessages = options?.reuseLastUserTurn
         ? baseThreadMessages.slice(0, -1)
@@ -2874,9 +3168,10 @@ export function useAiTutorController() {
       let historyWindow = buildHistoryWindow(
         historySourceMessages,
         currentConfig.contextDepth,
+        { supportsToolReplay: supportsToolReplayForProfile },
       );
 
-      // Optional 85% auto-compaction before sending a new user turn
+      // Optional 85% auto-compaction based strictly on model's real context window (B7)
       if (
         currentConfig.autoCompactEnabled &&
         !options?.reuseLastUserTurn &&
@@ -2891,13 +3186,7 @@ export function useAiTutorController() {
           requestProfile.contextWindowOverride,
           measuredAutoCtx,
         );
-        const autoDepthBudget = DEPTH_TOKEN_BUDGETS[currentConfig.contextDepth] ?? 9500;
-        const autoEffectiveBudget =
-          typeof requestProfile.contextWindowOverride === 'number' &&
-          Number.isFinite(requestProfile.contextWindowOverride) &&
-          requestProfile.contextWindowOverride > 0
-            ? autoLimitInfo.limitTokens
-            : Math.min(autoLimitInfo.limitTokens, autoDepthBudget);
+        const autoEffectiveBudget = autoLimitInfo.limitTokens;
 
         let lastBoundaryPos = -1;
         for (let i = historySourceMessages.length - 1; i >= 0; i--) {
@@ -2936,6 +3225,7 @@ export function useAiTutorController() {
               600;
 
         if (autoEffectiveBudget > 0 && estimatedPreTokens / autoEffectiveBudget >= 0.85) {
+          const usedPercent = Math.min(99, Math.round((estimatedPreTokens / autoEffectiveBudget) * 100));
           const payload = await runAiCompaction({
             messages: baseThreadMessages,
             course: activeCourse,
@@ -2956,15 +3246,13 @@ export function useAiTutorController() {
           };
           baseThreadMessages = [...baseThreadMessages, autoAnchor];
           historySourceMessages = baseThreadMessages;
+          prefixRebuiltThreadsRef.current.add(targetThread.id);
           historyWindow = buildHistoryWindow(
             historySourceMessages,
             currentConfig.contextDepth,
+            { supportsToolReplay: supportsToolReplayForProfile },
           );
-          showToast(
-            isEn
-              ? 'Context reached 85%; auto-compacted conversation'
-              : '上下文已达 85%，已自动执行结构化压缩',
-          );
+          showToast(t('ai.context.bannerAutoCompact', { percent: usedPercent }));
         }
       }
 
@@ -3038,19 +3326,55 @@ export function useAiTutorController() {
           })
         : undefined;
 
-      const enableSearchThisTurn = Boolean(
-        options?.overrideEnableSearch ??
-          (macroEnableSearch ||
-            (seedActionFlagsActive && Boolean(effectiveSeed?.enableSearch)) ||
-            turnSearchEnabled ||
-            currentConfig.webSearch?.enabled),
+      // B6: Three-state web search resolution (`auto` = model decides via OpenAI Tool Calling; `force_once` = pre-search this turn then revert to `auto`; `off` = disabled)
+      const forceSearchThisTurn = Boolean(
+        options?.overrideEnableSearch === true ||
+          macroEnableSearch ||
+          (seedActionFlagsActive && Boolean(effectiveSeed?.enableSearch)) ||
+          turnSearchMode === 'force_once',
       );
+      const searchDisabledThisTurn =
+        options?.overrideEnableSearch === false ||
+        (!forceSearchThisTurn && (turnSearchMode === 'off' || currentConfig.webSearch?.enabled === false));
+
       if (effectiveSeed && effectiveSeed === aiContextSeed && effectiveSeed.nonce != null) {
         consumedSeedActionNonceRef.current = effectiveSeed.nonce;
       }
-      const searchPlan = enableSearchThisTurn
+
+      const rawSearchPlan = !searchDisabledThisTurn
         ? resolveSearchExecutionPlan(currentConfig, requestProfile)
         : null;
+      // In `auto` mode, silently stay off if no backend is configured; only surface degraded notice on explicit `force_once`.
+      const searchPlan =
+        rawSearchPlan && (forceSearchThisTurn || rawSearchPlan.tier !== 'degraded')
+          ? rawSearchPlan
+          : null;
+
+      // V48-8 Byte-0 KV-Cache Invariant (`specs/07` §4 & Gate G10):
+      // Freeze deterministic `[...webTools, ...kbTools]` ordering across all turns of the thread.
+      // Per-turn toggles (`turnSearchMode === 'off'` or `force_once`) enforce policy via `toolChoice`
+      // or JSON tool refusal rather than mutating the Byte-0 `tools` array!
+      const tierBConfiguredForThread = Boolean(
+        currentConfig.webSearch?.enabled !== false &&
+          isTierBSearchReady(currentConfig.webSearch),
+      );
+      const kbToolsEnabledForTurn = Boolean(
+        currentConfig.enableNoteRag && currentConfig.enableKbAgentTools !== false,
+      );
+      const effectiveOpenAiTools = buildFrozenOpenAiTools({
+        supportsOpenAiTools: supportsToolReplayForProfile,
+        webSearchTool: tierBConfiguredForThread ? WEB_SEARCH_TOOL_DEF : null,
+        enableKbTools: kbToolsEnabledForTurn,
+      });
+      const canCallWebToolInitially = Boolean(
+        !searchDisabledThisTurn && !forceSearchThisTurn && searchPlan?.tier === 'tier_b',
+      );
+      const isAutoToolCallingTurn = Boolean(
+        effectiveOpenAiTools && (canCallWebToolInitially || kbToolsEnabledForTurn),
+      );
+      const shouldRunPhase1TierBPreSearch = Boolean(
+        forceSearchThisTurn && searchPlan?.tier === 'tier_b',
+      );
 
       const secrets = Array.from(
         new Set([
@@ -3067,10 +3391,22 @@ export function useAiTutorController() {
         ? redactSecrets(effectiveSeed.selectedText.trim(), secrets).slice(0, 1200)
         : undefined;
       const anchorConceptId = effectiveSeed?.conceptId ?? targetThread.anchorConceptId;
+      const persistedSelectionAnchors =
+        effectiveSeed?.selectionAnchors && effectiveSeed.selectionAnchors.length > 0
+          ? effectiveSeed.selectionAnchors.slice(0, 4).map((a) => ({
+              ...a,
+              quote: redactSecrets(a.quote, secrets).slice(0, 600),
+            }))
+          : undefined;
+      const persistedAnchorLang =
+        effectiveSeed?.anchorLang ?? persistedSelectionAnchors?.[0]?.lang;
 
       const reusedUserMsg = options?.reuseLastUserTurn
         ? baseThreadMessages[baseThreadMessages.length - 1]
         : undefined;
+      const activeUserMsgId = options?.reuseLastUserTurn
+        ? (reusedUserMsg?.id ?? userMsgId)
+        : userMsgId;
       const rawTurnQuotes: AiQuotedExcerpt[] = options?.reuseLastUserTurn
         ? (reusedUserMsg?.quotedExcerpts ?? [])
         : [...pendingQuotes];
@@ -3094,6 +3430,10 @@ export function useAiTutorController() {
               contextLabel,
               promptModeId: effectiveModeId,
               ...(selectedQuote ? { selectedQuote } : {}),
+              ...(persistedSelectionAnchors
+                ? { selectionAnchors: persistedSelectionAnchors }
+                : {}),
+              ...(persistedAnchorLang ? { anchorLang: persistedAnchorLang } : {}),
               ...(safeTurnQuotes.length > 0 ? { quotedExcerpts: safeTurnQuotes } : {}),
               ...(turnAttachmentRefs.length > 0 ? { attachments: turnAttachmentRefs } : {}),
               ...(anchorConceptId ? { anchorConceptId } : {}),
@@ -3115,7 +3455,7 @@ export function useAiTutorController() {
               )
             : prev.title,
           anchorConceptId: prev.anchorConceptId ?? effectiveSeed?.conceptId,
-          promptModeId: effectiveModeId,
+          promptModeId: prev.promptModeId ?? effectiveModeId,
           messages: nextMessagesBeforeAssistant,
           messageCount: nextMessagesBeforeAssistant.length,
           updatedAt: Date.now(),
@@ -3132,7 +3472,12 @@ export function useAiTutorController() {
         setPendingQuotes([]);
         setPendingMentions([]);
         clearPendingAttachments();
-        setTurnSearchEnabled(Boolean(currentConfig.webSearch?.enabled));
+        // B5: Atomically consume ephemeral selection excerpt fields once Turn 1 user message is persisted
+        consumeAiSeedExcerpt();
+        // B6: Revert one-shot `force_once` immediately back to `auto` after sending
+        if (turnSearchMode === 'force_once') {
+          setTurnSearchMode('auto');
+        }
       }
       setInlineMemoryDraft(null);
       setInlineAnnotationDraft(null);
@@ -3144,8 +3489,9 @@ export function useAiTutorController() {
       // Mount streaming bubble IMMEDIATELY (lights up Stop button during searching phase!)
       const controller = new AbortController();
       const isolator = new IncrementalProtocolIsolator();
-      const initialPhase: 'searching' | 'streaming' =
-        searchPlan && searchPlan.tier === 'tier_b' ? 'searching' : 'streaming';
+      const initialPhase: 'searching' | 'streaming' = shouldRunPhase1TierBPreSearch
+        ? 'searching'
+        : 'streaming';
 
       const streamSlotSigCounts = new Map<string, number>();
 
@@ -3169,6 +3515,7 @@ export function useAiTutorController() {
         sourceCitations: [],
         webCitations: [],
         webMediaCatalog: [],
+        kbToolTrace: [],
         injectedMemoryIds: [],
         promptModeId: effectiveModeId,
         diagnosticsSummary: '',
@@ -3201,7 +3548,9 @@ export function useAiTutorController() {
         threadId: targetThread.id,
         phase: initialPhase,
         searchQuery: options?.overrideSearchQuery || trimmed,
-        searchProvider: searchPlan?.tier === 'tier_b' ? searchPlan.provider : undefined,
+        searchProvider: shouldRunPhase1TierBPreSearch && searchPlan?.tier === 'tier_b'
+          ? searchPlan.provider
+          : undefined,
         message: {
           id: assistantMsgId,
           role: 'assistant',
@@ -3215,7 +3564,8 @@ export function useAiTutorController() {
         },
       });
 
-      // Phase 1: Optional Tier B Web Search (with 0ms / 1.2s query rewrite)
+      // Phase 1: Optional Tier B pre-search ONLY for explicit `force_once` / `/search` / rerun turns.
+      // In `auto` mode with OpenAI Function Tools, skip Phase 1 completely (0ms latency for in-course questions!).
       let webSearchContextBlock: string | undefined;
       let useTierANativeSearch = false;
 
@@ -3229,12 +3579,13 @@ export function useAiTutorController() {
           };
           showToast(isEn ? searchPlan.messageEn : searchPlan.messageZh);
         } else if (searchPlan.tier === 'tier_a') {
+          // Tier A native search (Gemini/Anthropic/OpenAI Responses) is inherently model-triggered in `auto` and `force_once`
           useTierANativeSearch = true;
           session.searchMeta = {
             provider: searchPlan.provider,
             query: options?.overrideSearchQuery || trimmed,
           };
-        } else if (searchPlan.tier === 'tier_b') {
+        } else if (shouldRunPhase1TierBPreSearch && searchPlan.tier === 'tier_b') {
           try {
             const activeConceptTitle = anchorConceptId
               ? activeCourse.concepts[anchorConceptId]?.concept.titleZh
@@ -3253,7 +3604,7 @@ export function useAiTutorController() {
                   signal: controller.signal,
                 });
 
-            if (controller.signal.aborted) {
+            if (controller.signal.aborted || session.finalized) {
               await finalizeStreamSession(session, { aborted: true });
               return;
             }
@@ -3275,12 +3626,16 @@ export function useAiTutorController() {
               aiConfig: currentConfig,
               signal: controller.signal,
             });
+            if (controller.signal.aborted || session.finalized) {
+              await finalizeStreamSession(session, { aborted: true });
+              return;
+            }
             session.webCitations = searchRes.citations;
             session.webMediaCatalog = searchRes.mediaCatalog;
             session.searchMeta = searchRes.meta;
             webSearchContextBlock = formatWebSearchContextBlock(searchRes);
           } catch (searchErr) {
-            if (controller.signal.aborted) {
+            if (controller.signal.aborted || session.finalized) {
               await finalizeStreamSession(session, { aborted: true });
               return;
             }
@@ -3310,55 +3665,101 @@ export function useAiTutorController() {
 
       session.phase = 'streaming';
 
-      // Build RAG context (with Tier 2 optional semantic vector fusion + visual standards + web results)
+      // Build RAG context via V48-8 5-Stage Precision Retrieval Pipeline + monotonic SourceCitationRegistry
       const activeMemoriesForRag = currentConfig.enablePersonalMemory
         ? workspace.memories
         : [];
-      let semanticChunkScores: Map<string, number> | undefined;
-      if (currentConfig.enableNoteRag && trimmed) {
-        const embCfg = resolveEffectiveEmbeddingConfig(currentConfig);
-        if (embCfg) {
-          try {
-            const embController = new AbortController();
-            const embTimer = window.setTimeout(() => embController.abort(), 2200);
-            try {
-              const passageIndex = getCoursePassageIndex(activeCourse);
-              const noteChunks = buildUserNotePassageChunks(activeCourse, conceptProgress);
-              const allChunks = [...passageIndex.chunks, ...noteChunks];
-              await tryHydratePrebuiltSkemb(activeCourse.meta.id, embCfg.fingerprint, {
-                signal: embController.signal,
-              });
-              const vecRes = await querySemanticScoresWithCoverageGate(
-                activeCourse.meta.id,
-                allChunks,
-                trimmed,
-                embCfg,
-                {
-                  useCorsProxy: currentConfig.useCorsProxy,
-                  corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
-                  signal: embController.signal,
-                },
-              );
-              if (vecRes.passedGate && vecRes.scores.size > 0) {
-                semanticChunkScores = vecRes.scores;
-              }
-            } finally {
-              window.clearTimeout(embTimer);
-            }
-          } catch {
-            // Silent fallback to Tier 0 offline hybrid BM25+ RAG
+      const citationRegistry = new SourceCitationRegistry();
+      const noteChunks = currentConfig.enableNoteRag
+        ? buildUserNotePassageChunks(activeCourse, conceptProgress)
+        : [];
+      const effectiveRagUserQuery =
+        trimmed || turnAttachmentRefs.map((a) => a.name).join(' ');
+
+      let precisionRetrieval: PrecisionRetrievalResult | undefined;
+      if (currentConfig.enableNoteRag && (effectiveRagUserQuery.trim() || effectiveSeed)) {
+        try {
+          precisionRetrieval = await runPrecisionRetrievalPipeline({
+            course: activeCourse,
+            userQuery: effectiveRagUserQuery,
+            aiConfig: currentConfig,
+            seed: effectiveSeed,
+            noteChunks,
+            promptModeId: effectiveModeId,
+            signal: controller.signal,
+            secrets,
+          });
+        } catch (ragErr) {
+          if (
+            controller.signal.aborted ||
+            session.finalized ||
+            (ragErr instanceof Error && ragErr.name === 'AbortError')
+          ) {
+            await finalizeStreamSession(session, { aborted: true });
+            return;
           }
+          // Non-abort unexpected error degrades gracefully to synchronous lexical buildAiRagContext
         }
+      }
+
+      if (controller.signal.aborted || session.finalized) {
+        await finalizeStreamSession(session, { aborted: true });
+        return;
       }
 
       const mergedPinnedForRag = Array.from(
         new Set([...(targetThread.pinnedConceptIds ?? []), ...mentionConceptIds]),
       );
 
+      // B7 + Gate 3 (Bug 3A): Reuse immutable thread-level `frozenSystemPrompt` unless first turn,
+      // explicit role/refresh rebuild, or first committed user turn after a `compaction_anchor`.
+      const hasPendingPrefixRebuild = prefixRebuiltThreadsRef.current.has(targetThread.id);
+      const isFirstCommittedTurnAfterCompaction =
+        Boolean(historyWindow.activeCompactionAnchorId) && historyWindow.historyTurnsKept === 0;
+      const shouldFreezeNewSystemPrompt = shouldRebuildFrozenSystemPrompt({
+        forceRebuild: options?.forceRebuildSystemPrompt,
+        hasPendingRebuildFlag: hasPendingPrefixRebuild,
+        activeCompactionAnchorId: historyWindow.activeCompactionAnchorId,
+        historyTurnsKept: historyWindow.historyTurnsKept,
+        existingFrozenSystemPrompt: threadAfterUser.frozenSystemPrompt,
+      });
+      const pinnedMemoriesForFreeze = currentConfig.enablePersonalMemory
+        ? workspace.memories
+            .filter(
+              (m) =>
+                m.enabled &&
+                m.pinned &&
+                (m.courseId === activeCourse.meta.id ||
+                  (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference')),
+            )
+            .slice(0, 4)
+        : [];
+      const threadSystemMode = getPromptModeById(
+        threadAfterUser.promptModeId ?? activePromptModeId,
+        workspace.promptPresets,
+      );
+      const rawEffectiveSystemPrompt = shouldFreezeNewSystemPrompt
+        ? buildStableSystemPrompt(
+            activeCourse,
+            threadSystemMode,
+            pinnedMemoriesForFreeze,
+            requestProfile.systemAddon,
+            styleSliders,
+          )
+        : threadAfterUser.frozenSystemPrompt!;
+      const nextFrozenSystemPromptMeta = shouldFreezeNewSystemPrompt
+        ? computeFrozenSystemPromptMeta({
+            promptModeId: threadSystemMode.id,
+            systemAddon: requestProfile.systemAddon,
+            styleSliders,
+            pinnedMemories: pinnedMemoriesForFreeze,
+          })
+        : threadAfterUser.frozenSystemPromptMeta;
+
       const rag = buildAiRagContext({
         course: activeCourse,
         searchEngine,
-        userQuery: trimmed || turnAttachmentRefs.map((a) => a.name).join(' '),
+        userQuery: effectiveRagUserQuery,
         seed: effectiveSeed,
         enableNoteRag: currentConfig.enableNoteRag,
         getConceptNote,
@@ -3370,7 +3771,11 @@ export function useAiTutorController() {
         promptModeId: effectiveModeId,
         customPromptPresets: workspace.promptPresets,
         styleSliders,
-        semanticChunkScores,
+        precisionRetrieval,
+        ragTopologyMode: currentConfig.ragTopologyMode,
+        ragTopN: currentConfig.rerank?.topN ?? currentConfig.ragTopN,
+        extraNoteChunks: noteChunks,
+        citationRegistry,
         contextDepth: currentConfig.contextDepth,
         languageMode,
         enablePersonalMemory: currentConfig.enablePersonalMemory,
@@ -3383,30 +3788,38 @@ export function useAiTutorController() {
         visualStandardsBlock,
         webSearchContextBlock,
         mentionContextBlock,
+        frozenSystemPrompt: rawEffectiveSystemPrompt,
       });
 
-      const inspectorDetail = buildInspectorDetail(rag, promptMode, workspace.memories);
+      session.retrievalMeta = precisionRetrieval?.meta;
+      const inspectorDetail = buildInspectorDetail(
+        rag,
+        promptMode,
+        workspace.memories,
+        session.retrievalMeta,
+        0,
+      );
       const diagnosticsSummary = buildPersistedDiagnosticsSummary(inspectorDetail);
 
-      session.citedConcepts = rag.citedConcepts;
-      session.sourceCitations = rag.sourceCitations;
+      session.citedConcepts = [...rag.citedConcepts];
+      session.sourceCitations = citationRegistry.snapshot();
       session.injectedMemoryIds = rag.injectedMemoryIds;
       session.diagnosticsSummary = diagnosticsSummary;
       session.inspectorDetail = inspectorDetail;
       inspectorDetailMapRef.current.set(assistantMsgId, inspectorDetail);
 
-      const relatedAskConceptIds = Array.from(
+      // B10: Strictly isolate explicit user asks from passive RAG citations & thread pinnedConceptIds!
+      const explicitAskConceptIds = Array.from(
         new Set(
           [
-            anchorConceptId,
+            effectiveSeed?.conceptId ?? targetThread.anchorConceptId,
             ...(effectiveSeed?.conceptIds ?? []),
-            ...mergedPinnedForRag,
-            ...rag.citedConcepts.map((c) => c.conceptId),
+            ...mentionConceptIds,
           ].filter((cid): cid is string => Boolean(cid && activeCourse.concepts[cid])),
         ),
       );
-      if (relatedAskConceptIds.length > 0 && !options?.reuseLastUserTurn) {
-        void recordAiConceptAsk(relatedAskConceptIds);
+      if (explicitAskConceptIds.length > 0 && !options?.reuseLastUserTurn) {
+        void recordAiConceptAsk(explicitAskConceptIds);
       }
 
       setStreamingView((prev) =>
@@ -3414,11 +3827,12 @@ export function useAiTutorController() {
           ? {
               ...prev,
               phase: 'streaming',
+              activePhase: 'streaming',
               message: {
                 ...prev.message,
-                citedConcepts: rag.citedConcepts,
-                ...(rag.sourceCitations.length > 0
-                  ? { sourceCitations: rag.sourceCitations }
+                citedConcepts: session.citedConcepts,
+                ...(session.sourceCitations.length > 0
+                  ? { sourceCitations: session.sourceCitations }
                   : {}),
                 ...(session.webCitations.length > 0
                   ? { webCitations: session.webCitations }
@@ -3427,6 +3841,12 @@ export function useAiTutorController() {
                   ? { webMediaCatalog: session.webMediaCatalog }
                   : {}),
                 ...(session.searchMeta ? { searchMeta: session.searchMeta } : {}),
+                ...(session.retrievalMeta
+                  ? {
+                      retrievalMeta: session.retrievalMeta,
+                      retrievalTelemetry: session.retrievalMeta,
+                    }
+                  : {}),
                 injectedMemoryIds: rag.injectedMemoryIds,
                 diagnosticsSummary,
               },
@@ -3434,17 +3854,83 @@ export function useAiTutorController() {
           : prev,
       );
 
-      const modelUserPrompt = formatUserMessageForModel(
+      // B7 + EGM E7: Reuse frozenModelPayload verbatim on Regenerate when search/context is unchanged;
+      // otherwise assemble pure-text llmUserMessage (without `<attached_file>` / base64), append any
+      // Quick-Chip `<turn_style_instruction>` at the end of the User turn, redact, and write back
+      // atomically BEFORE calling `streamAiChat`!
+      const canReuseFrozenPayload = Boolean(
+        options?.reuseLastUserTurn &&
+          reusedUserMsg?.frozenModelPayload &&
+          reusedUserMsg.frozenModelPayload.trim().length > 0 &&
+          !forceSearchThisTurn &&
+          !options?.overrideSearchQuery &&
+          !options?.turnStyleModeId,
+      );
+
+      const turnStyleMode = options?.turnStyleModeId
+        ? getPromptModeById(options.turnStyleModeId, workspace.promptPresets)
+        : null;
+      const turnStyleBlock = turnStyleMode ? buildTurnStyleInstructionBlock(turnStyleMode) : '';
+
+      const baseModelUserPrompt = formatUserMessageForModel(
         trimmed || (isEn ? 'Please analyze the attached file(s).' : '请结合所附文件进行分析与讲解。'),
         safeTurnQuotes,
       );
-      const llmUserMessage = rag.turnContextBlock
-        ? `${rag.turnContextBlock}\n\n${modelUserPrompt}`
-        : modelUserPrompt;
+      const modelUserPrompt = turnStyleBlock
+        ? `${baseModelUserPrompt}\n\n${turnStyleBlock}`
+        : baseModelUserPrompt;
+      const llmUserMessage = canReuseFrozenPayload
+        ? reusedUserMsg!.frozenModelPayload!
+        : rag.turnContextBlock
+          ? `${rag.turnContextBlock}\n\n${modelUserPrompt}`
+          : modelUserPrompt;
 
+      const {
+        frozenUserPayload: redactedFrozenPayload,
+        frozenSystemPrompt: frozenSystemPromptToSend,
+      } = prepareFrozenTurnWirePayloads({
+        rawUserPayload: llmUserMessage,
+        rawSystemPrompt: rawEffectiveSystemPrompt,
+        secrets,
+      });
+      const deliveredConceptIdsInPayload = canReuseFrozenPayload
+        ? Array.from(new Set(reusedUserMsg?.deliveredConceptIdsInPayload ?? []))
+        : Array.from(new Set(rag.citedConcepts.map((c) => c.conceptId)));
+
+      // Write back `frozenModelPayload`, `deliveredConceptIdsInPayload`, and `frozenSystemPrompt`
+      // BEFORE calling `streamAiChat` (triggers deferred GC on any prior committed compaction_anchor).
+      const threadWithFrozenPayload =
+        (await workspace.updateThread(targetThread.id, (prev) => {
+          const nextMsgs = prev.messages.map((m) =>
+            m.id === activeUserMsgId
+              ? {
+                  ...m,
+                  frozenModelPayload: redactedFrozenPayload,
+                  ...(deliveredConceptIdsInPayload.length > 0
+                    ? { deliveredConceptIdsInPayload }
+                    : {}),
+                }
+              : m,
+          );
+          const updated: AiThreadRecord = {
+            ...prev,
+            frozenSystemPrompt: frozenSystemPromptToSend,
+            ...(nextFrozenSystemPromptMeta
+              ? { frozenSystemPromptMeta: nextFrozenSystemPromptMeta }
+              : {}),
+            messages: nextMsgs,
+            messageCount: nextMsgs.length,
+            updatedAt: Date.now(),
+          };
+          return prunePreBoundaryCachePayloads(updated);
+        })) ?? session.threadSnapshot;
+      session.threadSnapshot = threadWithFrozenPayload;
+
+      // Gate 1 (Bug 1A): Send the EXACT persisted `redactedFrozenPayload` on Turn 1 so wire bytes
+      // === persisted `frozenModelPayload` === Turn 2+ replayed prefix by construction (zero secret leak & zero >24K drift).
       const currentTurnChatMessage: AiChatMessage = {
         role: 'user',
-        content: llmUserMessage,
+        content: redactedFrozenPayload,
         ...(turnAttachmentRefs.length > 0
           ? { attachmentRefs: turnAttachmentRefs, includeBinaryAttachments: true }
           : {}),
@@ -3459,94 +3945,738 @@ export function useAiTutorController() {
         ? currentConfig.profiles.find((p) => p.id === requestProfile.fallbackProfileId) ?? null
         : null;
 
-      try {
-        const result = await streamAiChat({
-          profile: requestProfile,
-          fallbackProfile,
-          useCorsProxy: currentConfig.useCorsProxy,
-          corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
-          systemPrompt: rag.systemPrompt,
-          messages: hydrated.messages,
-          signal: controller.signal,
-          enableNativeSearch: useTierANativeSearch,
-          extraSecrets: secrets,
-          onTransportEvent: (evt) => {
-            if (session.finalized) return;
-            setTransportEvent(evt);
-          },
-          onToken: (delta) => {
-            if (session.finalized) return;
-            const iso = session.isolator.push(delta);
-            let changed = false;
-            if (iso.proseDelta) {
-              session.content += iso.proseDelta;
-              changed = true;
-            }
-            for (const completed of iso.completedTasks) {
-              if (completed.directive) {
-                const sig = `${completed.directive.aspectRatio}::${completed.directive.prompt.replace(/\s+/g, ' ').trim().toLowerCase()}`;
-                const occ = session.streamSlotSigCounts.get(sig) ?? 0;
-                session.streamSlotSigCounts.set(sig, occ + 1);
-                const slotSuffix = occ > 0 ? `occ-${occ}` : undefined;
-                aiImageTaskManager.enqueueFromStream({
-                  directive: completed.directive,
-                  slotSuffix,
-                  threadId: targetThread!.id,
-                  messageId: assistantMsgId,
-                  slotIndex: completed.slotIndex,
-                  allowAutoImageGenThisTurn: visualDecision.allowAutoImageGenThisTurn,
-                  graceMs: visualDecision.autoImageGraceMs,
-                  threadDisableImageGen: Boolean(targetThread!.disableImageGen),
-                });
-                const marker = formatCanonicalImageDirectiveMarker(completed.directive);
-                session.content = session.content.trimEnd()
-                  ? `${session.content.trimEnd()}\n\n${marker}\n\n`
-                  : `${marker}\n\n`;
-                changed = true;
-              }
-            }
-            for (const malformed of iso.malformedTasks) {
-              aiImageTaskManager.registerMalformedTask({
+      const promptCacheKey = `sk-t-${targetThread.id}`;
+      const prefixHash = computePrefixFingerprint({
+        tools: effectiveOpenAiTools,
+        systemPrompt: frozenSystemPromptToSend,
+        historyMessages: hydrated.messages.slice(0, -1),
+      });
+      const prefixRebuiltThisTurn =
+        hasPendingPrefixRebuild ||
+        isFirstCommittedTurnAfterCompaction ||
+        Boolean(options?.forceRebuildSystemPrompt);
+      prefixRebuiltThreadsRef.current.delete(targetThread.id);
+
+      const makeStreamCallbacks = () => ({
+        onTransportEvent: (evt: AiTransportEvent) => {
+          if (session.finalized) return;
+          setTransportEvent(evt);
+        },
+        onPayloadTrimmedWarning: () => {
+          showToast(t('ai.cache.payloadTooLargeWarn'));
+        },
+        onToken: (delta: string) => {
+          if (session.finalized) return;
+          const iso = session.isolator.push(delta);
+          let changed = false;
+          if (iso.proseDelta) {
+            session.content += iso.proseDelta;
+            changed = true;
+          }
+          for (const completed of iso.completedTasks) {
+            if (completed.directive) {
+              const sig = `${completed.directive.aspectRatio}::${completed.directive.prompt.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+              const occ = session.streamSlotSigCounts.get(sig) ?? 0;
+              session.streamSlotSigCounts.set(sig, occ + 1);
+              const slotSuffix = occ > 0 ? `occ-${occ}` : undefined;
+              aiImageTaskManager.enqueueFromStream({
+                directive: completed.directive,
+                slotSuffix,
                 threadId: targetThread!.id,
                 messageId: assistantMsgId,
-                slotIndex: malformed.slotIndex,
-                rawPayload: malformed.rawPayload,
-                errorReason: malformed.errorReason || 'Malformed image_gen task',
+                slotIndex: completed.slotIndex,
+                allowAutoImageGenThisTurn: visualDecision.allowAutoImageGenThisTurn,
+                graceMs: visualDecision.autoImageGraceMs,
+                threadDisableImageGen: Boolean(targetThread!.disableImageGen),
               });
-              const malMarker = formatMalformedImageDirectiveMarker(
-                malformed.rawPayload,
-                malformed.errorReason || 'Malformed image_gen task',
-                malformed.slotIndex,
-              );
+              const marker = formatCanonicalImageDirectiveMarker(completed.directive);
               session.content = session.content.trimEnd()
-                ? `${session.content.trimEnd()}\n\n${malMarker}\n\n`
-                : `${malMarker}\n\n`;
+                ? `${session.content.trimEnd()}\n\n${marker}\n\n`
+                : `${marker}\n\n`;
               changed = true;
             }
-            if (changed) {
-              setStreamingView((prev) =>
-                prev && prev.message.id === assistantMsgId
-                  ? {
-                      ...prev,
-                      message: { ...prev.message, content: session.content },
-                    }
-                  : prev,
-              );
-            }
-          },
-          onReasoningToken: (delta) => {
-            if (session.finalized) return;
-            session.reasoning += delta;
+          }
+          for (const malformed of iso.malformedTasks) {
+            aiImageTaskManager.registerMalformedTask({
+              threadId: targetThread!.id,
+              messageId: assistantMsgId,
+              slotIndex: malformed.slotIndex,
+              rawPayload: malformed.rawPayload,
+              errorReason: malformed.errorReason || 'Malformed image_gen task',
+            });
+            const malMarker = formatMalformedImageDirectiveMarker(
+              malformed.rawPayload,
+              malformed.errorReason || 'Malformed image_gen task',
+              malformed.slotIndex,
+            );
+            session.content = session.content.trimEnd()
+              ? `${session.content.trimEnd()}\n\n${malMarker}\n\n`
+              : `${malMarker}\n\n`;
+            changed = true;
+          }
+          if (changed) {
             setStreamingView((prev) =>
               prev && prev.message.id === assistantMsgId
                 ? {
                     ...prev,
-                    message: { ...prev.message, reasoning: session.reasoning },
+                    message: { ...prev.message, content: session.content },
                   }
                 : prev,
             );
-          },
+          }
+        },
+        onReasoningToken: (delta: string) => {
+          if (session.finalized) return;
+          session.reasoning += delta;
+          setStreamingView((prev) =>
+            prev && prev.message.id === assistantMsgId
+              ? {
+                  ...prev,
+                  message: { ...prev.message, reasoning: session.reasoning },
+                }
+              : prev,
+          );
+        },
+      });
+
+      try {
+        let finalResult = await streamAiChat({
+          profile: requestProfile,
+          fallbackProfile,
+          useCorsProxy: currentConfig.useCorsProxy,
+          corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+          systemPrompt: frozenSystemPromptToSend,
+          messages: hydrated.messages,
+          signal: controller.signal,
+          enableNativeSearch: useTierANativeSearch,
+          tools: effectiveOpenAiTools,
+          toolChoice: effectiveOpenAiTools
+            ? isAutoToolCallingTurn
+              ? 'auto'
+              : 'none'
+            : undefined,
+          // Allow up to 2 parallel read-only `kb_read` calls per round when KB tools are active
+          parallelToolCalls: effectiveOpenAiTools
+            ? kbToolsEnabledForTurn
+              ? undefined
+              : false
+            : undefined,
+          promptCacheKey,
+          extraSecrets: secrets,
+          ...makeStreamCallbacks(),
         });
+
+        // Abort Checkpoint #1: Immediately halt if aborted during initial completion
+        if (controller.signal.aborted || session.finalized) {
+          await finalizeStreamSession(session, { aborted: true });
+          return;
+        }
+
+        // V48-8 Unified Bounded Multi-Round Tool Loop (`specs/07` §4 & Gate G10):
+        // - `MAX_KB_TOOL_ROUNDS = 2`, `MAX_SEARCH_ROUNDS = 1`, `MAX_TOTAL_TOOL_ROUNDS = 3`, `MAX_TOOL_RESULT_CHARS_PER_TURN = 4200`
+        // - Up to 2 parallel read-only `kb_read` calls per round
+        // - Cross-Tool Anti-Exfiltration Firewall: once `kb_search` or `kb_read` runs, ANY subsequent
+        //   `web_search` in the same turn is hard-blocked (`web_search_blocked_after_private_kb_read`)!
+        // - Byte-0 `effectiveOpenAiTools` stays 100% frozen across all rounds (`toolChoice: 'none'` when budget exhausted).
+        let totalToolRounds = 0;
+        let kbToolRoundsUsed = 0;
+        let webSearchRoundsUsed = shouldRunPhase1TierBPreSearch ? 1 : 0;
+        let totalToolResultChars = 0;
+        let privateKbAccessedThisTurn = false;
+        const seenToolCallSignatures = new Set<string>();
+        const dynamicDeliveredConceptIds = new Set<string>(deliveredConceptIdsInPayload);
+        const frozenRounds: AiFrozenToolRound[] = [];
+        let loopMessages: AiChatMessage[] = [...hydrated.messages];
+
+        const syncLiveCitationsAndTraceToStreamingView = () => {
+          session.sourceCitations = citationRegistry.snapshot();
+          setStreamingView((prev) =>
+            prev && prev.message.id === assistantMsgId
+              ? {
+                  ...prev,
+                  message: {
+                    ...prev.message,
+                    citedConcepts: [...session.citedConcepts],
+                    ...(session.sourceCitations.length > 0
+                      ? { sourceCitations: session.sourceCitations }
+                      : {}),
+                    ...(session.kbToolTrace.length > 0
+                      ? { kbToolTrace: [...session.kbToolTrace] }
+                      : {}),
+                  },
+                }
+              : prev,
+          );
+        };
+
+        while (
+          isAutoToolCallingTurn &&
+          effectiveOpenAiTools &&
+          !finalResult.toolsStripped &&
+          (finalResult.toolCalls?.length ?? 0) > 0 &&
+          totalToolRounds < MAX_TOTAL_TOOL_ROUNDS
+        ) {
+          // Abort Checkpoint #1 (per round)
+          if (controller.signal.aborted || session.finalized) {
+            await finalizeStreamSession(session, { aborted: true });
+            return;
+          }
+
+          const roundToolCalls: AiToolCall[] = finalResult.toolCalls!;
+          const roundFillerContent = finalResult.content;
+          const roundReasoning = finalResult.reasoning;
+          session.content = '';
+          session.isolator = new IncrementalProtocolIsolator();
+          session.streamSlotSigCounts.clear();
+
+          const toolResults: Array<{ toolCallId: string; name: string; content: string }> = [];
+          let roundKbSearchCount = 0;
+          let roundKbReadCount = 0;
+          let roundWebSearchCount = 0;
+          let roundUsedKb = false;
+          let roundUsedWeb = false;
+          const currentRoundNum = totalToolRounds + 1;
+
+          for (const call of roundToolCalls) {
+            const fnName = (call?.function?.name ?? '').trim();
+
+            if (fnName === 'kb_search' || fnName === 'kb_read') {
+              // Arm Cross-Tool Anti-Exfiltration Firewall immediately upon any `kb_*` invocation!
+              privateKbAccessedThisTurn = true;
+
+              if (!kbToolsEnabledForTurn || kbToolRoundsUsed >= MAX_KB_TOOL_ROUNDS) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content:
+                    '<kb_tool_result untrusted="true">\n{"ok":false,"error":"kb_tool_round_budget_exhausted"}\n</kb_tool_result>',
+                });
+                continue;
+              }
+
+              if (fnName === 'kb_search' && roundKbSearchCount >= 1) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content:
+                    '<kb_tool_result untrusted="true" tool="kb_search">\n{"ok":false,"error":"parallel_kb_search_limit_exceeded_max_1"}\n</kb_tool_result>',
+                });
+                continue;
+              }
+              if (fnName === 'kb_read' && roundKbReadCount >= MAX_PARALLEL_KB_READS_PER_ROUND) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content:
+                    '<kb_tool_result untrusted="true" tool="kb_read">\n{"ok":false,"error":"parallel_kb_read_limit_exceeded_max_2"}\n</kb_tool_result>',
+                });
+                continue;
+              }
+
+              const kbVerdict = validateKbToolCall(call);
+              if (!kbVerdict.ok) {
+                session.kbToolTrace.push({
+                  round: currentRoundNum,
+                  toolName: fnName,
+                  toolCallId: call.id,
+                  ok: false,
+                  error: kbVerdict.error,
+                });
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: kbVerdict.blockedContent,
+                });
+                continue;
+              }
+
+              if (seenToolCallSignatures.has(kbVerdict.canonicalSignature)) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: `<kb_tool_result untrusted="true" tool="${fnName}">\n{"ok":true,"duplicate":true,"info":"Already executed in this turn; refer to the earlier tool result above."}\n</kb_tool_result>`,
+                });
+                continue;
+              }
+
+              const remainingChars = MAX_TOOL_RESULT_CHARS_PER_TURN - totalToolResultChars;
+              if (remainingChars < 180) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: `<kb_tool_result untrusted="true" tool="${fnName}">\n{"ok":false,"error":"turn_tool_char_budget_exhausted"}\n</kb_tool_result>`,
+                });
+                continue;
+              }
+
+              // Abort Checkpoint #2: Before executing local KB tool
+              if (controller.signal.aborted || session.finalized) {
+                await finalizeStreamSession(session, { aborted: true });
+                return;
+              }
+
+              if (kbVerdict.toolName === 'kb_search') {
+                roundKbSearchCount++;
+                session.phase = 'kb_searching';
+                setStreamingView((prev) =>
+                  prev && prev.message.id === assistantMsgId
+                    ? {
+                        ...prev,
+                        phase: 'kb_searching',
+                        activePhase: 'kb_searching',
+                        searchQuery: kbVerdict.query,
+                        kbQuery: kbVerdict.query,
+                        message: { ...prev.message, content: '' },
+                      }
+                    : prev,
+                );
+
+                try {
+                  const kbSearchOut = await executeKbSearchTool({
+                    course: activeCourse,
+                    aiConfig: currentConfig,
+                    query: kbVerdict.query,
+                    moduleHint: kbVerdict.moduleHint,
+                    maxResults: kbVerdict.maxResults,
+                    noteChunks,
+                    languageMode,
+                    citationRegistry,
+                    getExamDraft,
+                    examAttempts,
+                    maxChars: Math.min(MAX_KB_READ_CHARS, remainingChars),
+                    signal: controller.signal,
+                    secrets,
+                  });
+
+                  // Abort Checkpoint #3: Immediately after async `kb_search` resolves
+                  if (controller.signal.aborted || session.finalized) {
+                    await finalizeStreamSession(session, { aborted: true });
+                    return;
+                  }
+
+                  seenToolCallSignatures.add(kbVerdict.canonicalSignature);
+                  roundUsedKb = true;
+                  totalToolResultChars += kbSearchOut.content.length;
+
+                  for (const cc of kbSearchOut.citedConcepts) {
+                    if (!session.citedConcepts.some((c) => c.conceptId === cc.conceptId)) {
+                      session.citedConcepts.push(cc);
+                    }
+                  }
+                  session.kbToolTrace.push({
+                    round: currentRoundNum,
+                    toolCallId: call.id,
+                    ...kbSearchOut.traceEntry,
+                  });
+                  syncLiveCitationsAndTraceToStreamingView();
+
+                  toolResults.push({
+                    toolCallId: call.id,
+                    name: fnName,
+                    content: kbSearchOut.content,
+                  });
+                } catch (kbSearchErr) {
+                  if (
+                    controller.signal.aborted ||
+                    session.finalized ||
+                    (kbSearchErr instanceof Error && kbSearchErr.name === 'AbortError')
+                  ) {
+                    await finalizeStreamSession(session, { aborted: true });
+                    return;
+                  }
+                  const errMsg = redactSecrets(
+                    kbSearchErr instanceof Error ? kbSearchErr.message : String(kbSearchErr),
+                    secrets,
+                  ).slice(0, 140);
+                  session.kbToolTrace.push({
+                    round: currentRoundNum,
+                    toolName: 'kb_search',
+                    toolCallId: call.id,
+                    query: kbVerdict.query,
+                    ok: false,
+                    error: errMsg,
+                  });
+                  toolResults.push({
+                    toolCallId: call.id,
+                    name: fnName,
+                    content: `<kb_tool_result untrusted="true" tool="kb_search">\n${JSON.stringify({ ok: false, error: 'kb_search_failed', detail: errMsg })}\n</kb_tool_result>`,
+                  });
+                }
+              } else {
+                // `kb_read`
+                roundKbReadCount++;
+                const previewRec = activeCourse.concepts[kbVerdict.conceptId];
+                const previewTitle =
+                  previewRec?.concept.titleZh ||
+                  previewRec?.concept.titleEn ||
+                  kbVerdict.conceptId;
+                session.phase = 'kb_reading';
+                setStreamingView((prev) =>
+                  prev && prev.message.id === assistantMsgId
+                    ? {
+                        ...prev,
+                        phase: 'kb_reading',
+                        activePhase: 'kb_reading',
+                        searchQuery: previewTitle,
+                        kbConceptTitle: previewTitle,
+                        message: { ...prev.message, content: '' },
+                      }
+                    : prev,
+                );
+
+                const kbReadOut = executeKbReadTool({
+                  course: activeCourse,
+                  conceptId: kbVerdict.conceptId,
+                  includeExamples: kbVerdict.includeExamples,
+                  includeComparisons: kbVerdict.includeComparisons,
+                  languageMode,
+                  getConceptNote,
+                  getConceptAnnotations,
+                  getExamDraft,
+                  examAttempts,
+                  citationRegistry,
+                  maxChars: Math.min(MAX_KB_READ_CHARS, remainingChars),
+                });
+
+                // Abort Checkpoint #3
+                if (controller.signal.aborted || session.finalized) {
+                  await finalizeStreamSession(session, { aborted: true });
+                  return;
+                }
+
+                seenToolCallSignatures.add(kbVerdict.canonicalSignature);
+                roundUsedKb = true;
+                totalToolResultChars += kbReadOut.content.length;
+
+                if (kbReadOut.ok) {
+                  dynamicDeliveredConceptIds.add(kbReadOut.conceptId);
+                  if (
+                    !session.citedConcepts.some(
+                      (c) => c.conceptId === kbReadOut.citedConcept.conceptId,
+                    )
+                  ) {
+                    session.citedConcepts.push(kbReadOut.citedConcept);
+                  }
+                }
+                session.kbToolTrace.push({
+                  round: currentRoundNum,
+                  toolCallId: call.id,
+                  ...kbReadOut.traceEntry,
+                });
+                syncLiveCitationsAndTraceToStreamingView();
+
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: kbReadOut.content,
+                });
+              }
+              continue;
+            }
+
+            if (fnName === 'web_search') {
+              // Cross-Tool Anti-Exfiltration Firewall (`specs/07` §4.3 & Gate G10):
+              // Block ANY `web_search` once `kb_search` or `kb_read` has run in this turn!
+              const crossToolGuard = evaluateCrossToolExfiltrationFirewall({
+                toolName: fnName,
+                privateKbAccessedThisTurn,
+              });
+              if (!crossToolGuard.allowed) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: crossToolGuard.blockedJson,
+                });
+                continue;
+              }
+
+              if (roundWebSearchCount >= 1) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: JSON.stringify({ error: 'parallel_tool_calls_disallowed_max_1' }),
+                });
+                continue;
+              }
+
+              if (
+                !canCallWebToolInitially ||
+                webSearchRoundsUsed >= MAX_SEARCH_ROUNDS ||
+                searchPlan?.tier !== 'tier_b'
+              ) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: JSON.stringify({
+                    ok: false,
+                    error: 'web_search_budget_exhausted_or_disabled',
+                  }),
+                });
+                continue;
+              }
+
+              const firewallCheck = validateWebSearchToolCall(call, secrets);
+              if (!firewallCheck.ok) {
+                if (firewallCheck.reason === 'blocked_by_privacy_firewall') {
+                  showToast(t('ai.search.privacyBlocked'));
+                }
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: firewallCheck.blockedJson,
+                });
+                continue;
+              }
+
+              const webSig = `web_search::${firewallCheck.query.toLowerCase()}`;
+              if (seenToolCallSignatures.has(webSig)) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: JSON.stringify({
+                    ok: true,
+                    duplicate: true,
+                    info: 'Already searched in this turn; refer to earlier results.',
+                  }),
+                });
+                continue;
+              }
+
+              const remainingChars = MAX_TOOL_RESULT_CHARS_PER_TURN - totalToolResultChars;
+              if (remainingChars < 200) {
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: JSON.stringify({
+                    ok: false,
+                    error: 'turn_tool_char_budget_exhausted',
+                  }),
+                });
+                continue;
+              }
+
+              // Abort Checkpoint #2: Before executing `runTierBWebSearch`
+              if (controller.signal.aborted || session.finalized) {
+                await finalizeStreamSession(session, { aborted: true });
+                return;
+              }
+
+              roundWebSearchCount++;
+              session.phase = 'searching';
+              setStreamingView((prev) =>
+                prev && prev.message.id === assistantMsgId
+                  ? {
+                      ...prev,
+                      phase: 'searching',
+                      activePhase: 'web_searching',
+                      searchQuery: firewallCheck.query,
+                      searchProvider: searchPlan.provider,
+                      message: { ...prev.message, content: '' },
+                    }
+                  : prev,
+              );
+
+              const ws = currentConfig.webSearch;
+              const allowMedia =
+                firewallCheck.needMedia &&
+                !visualDecision.negated &&
+                Boolean(ws && (ws.includeImages !== 'off' || ws.includeVideos !== 'off'));
+
+              try {
+                const searchRes = await runTierBWebSearch({
+                  query: firewallCheck.query,
+                  forceTextOnly: !allowMedia,
+                  rawUserPrompt: allowMedia ? firewallCheck.query : undefined,
+                  aiConfig: currentConfig,
+                  signal: controller.signal,
+                  timeoutMs: 12_000,
+                });
+
+                // Abort Checkpoint #3: Immediately after `runTierBWebSearch` resolves
+                if (controller.signal.aborted || session.finalized) {
+                  await finalizeStreamSession(session, { aborted: true });
+                  return;
+                }
+
+                seenToolCallSignatures.add(webSig);
+                roundUsedWeb = true;
+                session.webCitations = searchRes.citations;
+                session.webMediaCatalog = searchRes.mediaCatalog;
+                session.searchMeta = searchRes.meta;
+                const formattedBlock = formatWebSearchContextBlock(searchRes);
+                const toolContent = (
+                  formattedBlock ||
+                  JSON.stringify({ info: 'No web search results found for query.' })
+                ).slice(0, remainingChars);
+                totalToolResultChars += toolContent.length;
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: toolContent,
+                });
+              } catch (toolSearchErr) {
+                if (controller.signal.aborted || session.finalized) {
+                  await finalizeStreamSession(session, { aborted: true });
+                  return;
+                }
+                const errMsg = redactSecrets(
+                  toolSearchErr instanceof Error ? toolSearchErr.message : String(toolSearchErr),
+                  secrets,
+                );
+                session.searchMeta = {
+                  provider: searchPlan.provider,
+                  query: firewallCheck.query,
+                  degraded: true,
+                  errorReason: errMsg,
+                };
+                toolResults.push({
+                  toolCallId: call.id,
+                  name: fnName,
+                  content: JSON.stringify({ error: 'search_failed', detail: errMsg.slice(0, 160) }),
+                });
+              }
+              continue;
+            }
+
+            // Unknown / disallowed tool name
+            toolResults.push({
+              toolCallId: call.id,
+              name: fnName || 'unknown',
+              content: JSON.stringify({ ok: false, error: 'disallowed_tool_name' }),
+            });
+          }
+
+          totalToolRounds++;
+          if (roundUsedKb) kbToolRoundsUsed++;
+          if (roundUsedWeb) webSearchRoundsUsed++;
+
+          // Abort Checkpoint #4: Before launching next LLM completion round
+          if (controller.signal.aborted || session.finalized) {
+            await finalizeStreamSession(session, { aborted: true });
+            return;
+          }
+
+          session.sourceCitations = citationRegistry.snapshot();
+          session.phase = 'streaming';
+          setStreamingView((prev) =>
+            prev && prev.message.id === assistantMsgId
+              ? {
+                  ...prev,
+                  phase: 'streaming',
+                  activePhase: 'streaming',
+                  message: {
+                    ...prev.message,
+                    content: '',
+                    citedConcepts: [...session.citedConcepts],
+                    ...(session.sourceCitations.length > 0
+                      ? { sourceCitations: session.sourceCitations }
+                      : {}),
+                    ...(session.kbToolTrace.length > 0
+                      ? { kbToolTrace: [...session.kbToolTrace] }
+                      : {}),
+                    ...(session.webCitations.length > 0
+                      ? { webCitations: session.webCitations }
+                      : {}),
+                    ...(session.webMediaCatalog.length > 0
+                      ? { webMediaCatalog: session.webMediaCatalog }
+                      : {}),
+                    ...(session.searchMeta ? { searchMeta: session.searchMeta } : {}),
+                  },
+                }
+              : prev,
+          );
+
+          // EGM E3: Intra-turn rounds MUST preserve `reasoning_content` on the intermediate
+          // assistant tool_calls message, while stripping it when persisting `frozenToolExchange`!
+          loopMessages = [
+            ...loopMessages,
+            {
+              role: 'assistant',
+              content: roundFillerContent,
+              tool_calls: roundToolCalls,
+              ...(roundReasoning.trim().length > 0 ? { reasoning_content: roundReasoning } : {}),
+            },
+            ...toolResults.map((tr) => ({
+              role: 'tool' as const,
+              tool_call_id: tr.toolCallId,
+              name: tr.name,
+              content: tr.content,
+            })),
+          ];
+
+          frozenRounds.push({
+            assistantContent: redactSecrets(roundFillerContent, secrets),
+            toolCalls: roundToolCalls,
+            toolResults: toolResults.map((tr) => ({
+              toolCallId: tr.toolCallId,
+              name: tr.name,
+              content: redactSecrets(tr.content, secrets),
+            })),
+          });
+
+          const kbBudgetRemaining =
+            kbToolsEnabledForTurn && kbToolRoundsUsed < MAX_KB_TOOL_ROUNDS;
+          const webBudgetRemaining =
+            !privateKbAccessedThisTurn &&
+            canCallWebToolInitially &&
+            webSearchRoundsUsed < MAX_SEARCH_ROUNDS;
+          const charBudgetRemaining =
+            totalToolResultChars < MAX_TOOL_RESULT_CHARS_PER_TURN - 180;
+          const canContinueTools =
+            totalToolRounds < MAX_TOTAL_TOOL_ROUNDS &&
+            charBudgetRemaining &&
+            (kbBudgetRemaining || webBudgetRemaining);
+
+          finalResult = await streamAiChat({
+            profile: requestProfile,
+            fallbackProfile,
+            useCorsProxy: currentConfig.useCorsProxy,
+            corsProxyUrl: currentConfig.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+            systemPrompt: frozenSystemPromptToSend,
+            messages: loopMessages,
+            signal: controller.signal,
+            tools: effectiveOpenAiTools, // Byte-0 frozen tools array NEVER mutates!
+            toolChoice: canContinueTools ? 'auto' : 'none',
+            parallelToolCalls: canContinueTools && kbBudgetRemaining ? undefined : false,
+            promptCacheKey,
+            extraSecrets: secrets,
+            ...makeStreamCallbacks(),
+          });
+        }
+
+        if (frozenRounds.length > 0) {
+          session.frozenToolExchange = frozenRounds;
+        }
+        if (session.kbToolTrace.length > 0) {
+          const updatedDetail = buildInspectorDetail(
+            rag,
+            promptMode,
+            workspace.memories,
+            session.retrievalMeta,
+            session.kbToolTrace.length,
+          );
+          session.inspectorDetail = updatedDetail;
+          session.diagnosticsSummary = buildPersistedDiagnosticsSummary(updatedDetail);
+          inspectorDetailMapRef.current.set(assistantMsgId, updatedDetail);
+        }
+
+        // Persist newly read `kb_read` concept IDs into `deliveredConceptIdsInPayload` so subsequent
+        // turns treat them as already delivered and never re-inject duplicate bodies!
+        if (dynamicDeliveredConceptIds.size > deliveredConceptIdsInPayload.length) {
+          const mergedDelivered = Array.from(dynamicDeliveredConceptIds);
+          const updatedWithKbDelivered =
+            (await workspace.updateThread(targetThread.id, (prev) => ({
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === activeUserMsgId
+                  ? { ...m, deliveredConceptIdsInPayload: mergedDelivered }
+                  : m,
+              ),
+            }))) ?? session.threadSnapshot;
+          session.threadSnapshot = updatedWithKbDelivered;
+        }
+
+        const result = finalResult;
 
         if (result.webCitations && result.webCitations.length > 0 && session.webCitations.length === 0) {
           session.webCitations = result.webCitations;
@@ -3561,6 +4691,12 @@ export function useAiTutorController() {
             session.providerLabel = result.telemetry.resolvedProfileName;
           }
         }
+        session.cacheDiagnosis = computeTurnCacheDiagnosis({
+          telemetry: session.telemetry,
+          prefixHash,
+          isFirstTurnAfterBoundary: historyWindow.historyTurnsKept === 0,
+          prefixRebuiltThisTurn,
+        });
 
         await finalizeStreamSession(session, { aborted: controller.signal.aborted });
 
@@ -3693,8 +4829,9 @@ export function useAiTutorController() {
       customMacros,
       pendingAttachments,
       pendingMentions,
-      turnSearchEnabled,
+      turnSearchMode,
       workspace,
+      consumeAiSeedExcerpt,
       getConceptNote,
       getConceptAnnotations,
       getExamDraft,
@@ -3710,12 +4847,41 @@ export function useAiTutorController() {
       handleInsertContextDivider,
       handleRunCompaction,
       isEn,
+      t,
       showToast,
       finalizeStreamSession,
     ],
   );
 
-  // Per-turn Regenerate (optionally with another profile + model)
+  // Preserves exact bilingual selection anchors across Regenerate / Rerun / Edit (B12 + EGM E7)
+  const buildOriginalSeedForTurn = (
+    userMsg: AiMessageRecord,
+    thread: AiThreadRecord,
+  ): AiContextSeed | null => {
+    const baseConceptId = userMsg.anchorConceptId ?? thread.anchorConceptId;
+    const hasAnyAnchor = Boolean(
+      baseConceptId ||
+        thread.anchorExamId ||
+        thread.anchorQuestionId ||
+        userMsg.selectedQuote ||
+        (userMsg.selectionAnchors && userMsg.selectionAnchors.length > 0),
+    );
+    if (!hasAnyAnchor) return null;
+    return {
+      ...(baseConceptId ? { conceptId: baseConceptId } : {}),
+      ...(!userMsg.anchorConceptId && thread.anchorExamId ? { examId: thread.anchorExamId } : {}),
+      ...(!userMsg.anchorConceptId && thread.anchorQuestionId
+        ? { questionId: thread.anchorQuestionId }
+        : {}),
+      ...(userMsg.selectedQuote ? { selectedText: userMsg.selectedQuote } : {}),
+      ...(userMsg.selectionAnchors && userMsg.selectionAnchors.length > 0
+        ? { selectionAnchors: userMsg.selectionAnchors.map((a) => ({ ...a })) }
+        : {}),
+      ...(userMsg.anchorLang ? { anchorLang: userMsg.anchorLang } : {}),
+    };
+  };
+
+  // Per-turn Regenerate (optionally with another profile + model; reuses frozenModelPayload when unchanged)
   const handleRegenerateAssistantTurn = useCallback(
     async (assistantIdx: number, overrideProfile?: AiProfile) => {
       const thread = workspace.activeThread;
@@ -3747,16 +4913,7 @@ export function useAiTutorController() {
       for (const dropped of persisted.slice(userIdx + 1)) {
         aiImageTaskManager.abortByMessageId(dropped.id);
       }
-      // BUG-15 FIX: Bind regeneration to the original message/thread anchor instead of leaking the current page's live aiContextSeed
-      const originalSeed: AiContextSeed | null = userMsg.anchorConceptId
-        ? { conceptId: userMsg.anchorConceptId }
-        : thread.anchorConceptId || thread.anchorExamId || thread.anchorQuestionId
-          ? {
-              ...(thread.anchorConceptId ? { conceptId: thread.anchorConceptId } : {}),
-              ...(thread.anchorExamId ? { examId: thread.anchorExamId } : {}),
-              ...(thread.anchorQuestionId ? { questionId: thread.anchorQuestionId } : {}),
-            }
-          : null;
+      const originalSeed = buildOriginalSeedForTurn(userMsg, thread);
       await sendQuestion(userMsg.content, {
         targetThread: thread,
         overrideSeed: originalSeed,
@@ -3766,7 +4923,7 @@ export function useAiTutorController() {
         reuseLastUserTurn: true,
       });
     },
-    [workspace.activeThread, isStreaming, activePromptModeId, sendQuestion, showToast],
+    [workspace.activeThread, isStreaming, activePromptModeId, sendQuestion, isEn, showToast],
   );
 
   const handleRerunSearchTurn = useCallback(
@@ -3793,20 +4950,19 @@ export function useAiTutorController() {
       for (const dropped of persisted.slice(userIdx + 1)) {
         aiImageTaskManager.abortByMessageId(dropped.id);
       }
-      const originalSeed: AiContextSeed | null = userMsg.anchorConceptId
-        ? { conceptId: userMsg.anchorConceptId }
-        : thread.anchorConceptId || thread.anchorExamId || thread.anchorQuestionId
-          ? {
-              ...(thread.anchorConceptId ? { conceptId: thread.anchorConceptId } : {}),
-              ...(thread.anchorExamId ? { examId: thread.anchorExamId } : {}),
-              ...(thread.anchorQuestionId ? { questionId: thread.anchorQuestionId } : {}),
-            }
-          : null;
-      await sendQuestion(userMsg.content, {
+      // EGM E7: Clear stale frozenModelPayload & deliveredConceptIdsInPayload on search rerun
+      const {
+        frozenModelPayload: _dropPayload,
+        deliveredConceptIdsInPayload: _dropDelivered,
+        ...cleanUserMsg
+      } = userMsg;
+      const truncated = [...persisted.slice(0, userIdx), cleanUserMsg];
+      const originalSeed = buildOriginalSeedForTurn(cleanUserMsg, thread);
+      await sendQuestion(cleanUserMsg.content, {
         targetThread: thread,
         overrideSeed: originalSeed,
-        overrideModeId: userMsg.promptModeId ?? activePromptModeId,
-        replaceFromMessages: persisted.slice(0, userIdx + 1),
+        overrideModeId: cleanUserMsg.promptModeId ?? activePromptModeId,
+        replaceFromMessages: truncated,
         reuseLastUserTurn: true,
         overrideEnableSearch: true,
         overrideSearchQuery: trimmedQ,
@@ -3815,7 +4971,7 @@ export function useAiTutorController() {
     [workspace.activeThread, isStreaming, activePromptModeId, sendQuestion],
   );
 
-  // Per-turn Edit User Prompt & Resend
+  // Per-turn Edit User Prompt & Resend (EGM E7: clear frozenModelPayload + refresh systemPrompt if Turn 1)
   const handleSubmitEditUserTurn = useCallback(
     async (userIdx: number) => {
       const thread = workspace.activeThread;
@@ -3824,8 +4980,13 @@ export function useAiTutorController() {
       const original = thread.messages[userIdx];
       if (!original || original.role !== 'user') return;
 
+      const {
+        frozenModelPayload: _dropPayload,
+        deliveredConceptIdsInPayload: _dropDelivered,
+        ...cleanOriginal
+      } = original;
       const updatedUserTurn: AiMessageRecord = {
-        ...original,
+        ...cleanOriginal,
         content: nextText,
       };
       for (const dropped of thread.messages.slice(userIdx + 1)) {
@@ -3834,21 +4995,18 @@ export function useAiTutorController() {
       const truncatedWithEdited = [...thread.messages.slice(0, userIdx), updatedUserTurn];
       setEditingUserTurnId(null);
       setEditingUserTurnText('');
-      const originalSeed: AiContextSeed | null = original.anchorConceptId
-        ? { conceptId: original.anchorConceptId }
-        : thread.anchorConceptId || thread.anchorExamId || thread.anchorQuestionId
-          ? {
-              ...(thread.anchorConceptId ? { conceptId: thread.anchorConceptId } : {}),
-              ...(thread.anchorExamId ? { examId: thread.anchorExamId } : {}),
-              ...(thread.anchorQuestionId ? { questionId: thread.anchorQuestionId } : {}),
-            }
-          : null;
+      const originalSeed = buildOriginalSeedForTurn(updatedUserTurn, thread);
+      const isTurnOne = userIdx === 0;
+      if (isTurnOne) {
+        prefixRebuiltThreadsRef.current.add(thread.id);
+      }
       await sendQuestion(nextText, {
         targetThread: thread,
         overrideSeed: originalSeed,
         overrideModeId: original.promptModeId ?? activePromptModeId,
         replaceFromMessages: truncatedWithEdited,
         reuseLastUserTurn: true,
+        forceRebuildSystemPrompt: isTurnOne,
       });
     },
     [workspace.activeThread, editingUserTurnText, isStreaming, activePromptModeId, sendQuestion],
@@ -3861,21 +5019,21 @@ export function useAiTutorController() {
 
     const currentConfig = loadAiConfig();
     const currentProfile = getActiveAiProfile(currentConfig);
-    if (isAiVaultLocked()) {
-      openSettingsAtTab('transport');
+    const distillReadiness = diagnoseProfileReadiness(currentProfile, isAiVaultLocked());
+    if (!distillReadiness.ready) {
+      openSettingsAtTab(distillReadiness.targetTab);
       showToast(
-        isEn
-          ? 'AI keys are locked by your access password. Unlock to continue.'
-          : 'AI 密钥已锁定，请先输入访问密码解锁后再提炼记忆',
-      );
-      return;
-    }
-    if (!isProfileReady(currentProfile)) {
-      openSettingsAtTab('connection');
-      showToast(
-        isEn
-          ? 'Please configure an AI API key or local Ollama first'
-          : '请先配置可用的 AI API Key 或本地 Ollama',
+        distillReadiness.reason === 'vault_locked'
+          ? isEn
+            ? 'AI keys are locked by your local password. Unlock to continue.'
+            : 'AI 密钥已锁定，请先输入保护密码解锁后再提炼记忆'
+          : distillReadiness.reason === 'missing_model'
+            ? isEn
+              ? 'Please select a model in Step 2 first'
+              : '请先在第 2 步选择可用模型'
+            : isEn
+              ? 'Please finish Step 1 connection and API key setup first'
+              : '请先在第 1 步配置可用的 AI API Key 或本地模型',
       );
       return;
     }
@@ -4286,6 +5444,7 @@ export function useAiTutorController() {
     handleMuteActiveThreadImageGen,
     handleRerunSearchTurn,
     handleSaveTurnAsFlashcard,
+    handleSaveMnemonicFromTurn,
     locateMessageById,
     setForcedReasoningOpenIds,
     handleCopyMessage,
@@ -4296,6 +5455,8 @@ export function useAiTutorController() {
     setInlineAnnotationDraft,
     handleSubmitInlineAnnotation,
     handleJumpToSavedAnnotation,
+    handleLocateSavedAnnotationExcerpt,
+    handleOpenSavedAnnotationInDrawer,
     setInlineMemoryDraft,
     openInlineSaveMemory,
     handleSubmitInlineMemory,
@@ -4311,6 +5472,7 @@ export function useAiTutorController() {
     setPendingQuotes,
     composerRef,
     annotationFormRef,
+    languageMode,
   });
 
   cardActionsRef.current = {
@@ -4329,6 +5491,7 @@ export function useAiTutorController() {
     handleMuteActiveThreadImageGen,
     handleRerunSearchTurn,
     handleSaveTurnAsFlashcard,
+    handleSaveMnemonicFromTurn,
     locateMessageById,
     setForcedReasoningOpenIds,
     handleCopyMessage,
@@ -4339,6 +5502,8 @@ export function useAiTutorController() {
     setInlineAnnotationDraft,
     handleSubmitInlineAnnotation,
     handleJumpToSavedAnnotation,
+    handleLocateSavedAnnotationExcerpt,
+    handleOpenSavedAnnotationInDrawer,
     setInlineMemoryDraft,
     openInlineSaveMemory,
     handleSubmitInlineMemory,
@@ -4354,7 +5519,24 @@ export function useAiTutorController() {
     setPendingQuotes,
     composerRef,
     annotationFormRef,
+    languageMode,
   };
+
+  const hasAnySearchBackendReady = useMemo(
+    () => isTierBSearchReady(config.webSearch) || supportsProviderNativeSearch(activeProfile),
+    [config.webSearch, activeProfile],
+  );
+
+  const cycleTurnSearchMode = useCallback(() => {
+    if (!hasAnySearchBackendReady) {
+      showToast(t('ai.search.unconfiguredGuide'));
+      openSettingsAtTab('media_rag');
+      return;
+    }
+    setTurnSearchMode((prev) =>
+      prev === 'auto' ? 'force_once' : prev === 'force_once' ? 'off' : 'auto',
+    );
+  }, [hasAnySearchBackendReady, showToast, t, openSettingsAtTab]);
 
   return {
     locale,
@@ -4401,6 +5583,13 @@ export function useAiTutorController() {
     popLastMentionChip,
     turnSearchEnabled,
     setTurnSearchEnabled,
+    turnSearchMode,
+    setTurnSearchMode,
+    cycleTurnSearchMode,
+    hasAnySearchBackendReady,
+    handleRefreshSystemPrompt,
+    handleLocateSavedAnnotationExcerpt,
+    handleOpenSavedAnnotationInDrawer,
     visionGuardPrompt,
     setVisionGuardPrompt,
     lastSlashMemoryUndo,

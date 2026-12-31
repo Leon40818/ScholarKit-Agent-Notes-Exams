@@ -4,16 +4,14 @@ import {
   Bookmark,
   BookOpen,
   Check,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Eye,
   EyeOff,
   FileCheck2,
-  Filter,
   Flag,
   FlagOff,
   FolderPlus,
+  Palette,
   Pencil,
   Plus,
   Sparkles,
@@ -22,10 +20,16 @@ import {
 } from 'lucide-react';
 import type { CompiledQuestion } from '@schema/index';
 import type { CollectionAccent } from '@/engine/db';
-import { DEFAULT_COLLECTION_NAME, useConceptFilter, useStudy } from '@/engine/study-context';
+import {
+  DEFAULT_COLLECTION_NAME,
+  useColorLegends,
+  useConceptFilter,
+  useStudy,
+} from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
 import { useListView } from '@/hooks/useListView';
 import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
@@ -46,7 +50,12 @@ import {
   matchesDateRange,
   type DateRangeFilterState,
 } from '@/lib/date-filter';
-import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import {
+  STUDY_COLORS,
+  formatStudyColorTooltip,
+  type StudyColorLegends,
+} from '@/lib/annotation-colors';
+import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { masteryToScore } from '@/lib/mastery';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -104,36 +113,6 @@ function getAccentLabel(key: CollectionAccent, locale: UiLocale): string {
   }
 }
 
-function getFlagLabel(color: FlagColor, locale: UiLocale): string {
-  switch (color) {
-    case 'red':
-      return locale === 'en' ? 'Red Flag' : '红旗';
-    case 'yellow':
-      return locale === 'en' ? 'Yellow Flag' : '黄旗';
-    case 'green':
-      return locale === 'en' ? 'Green Flag' : '绿旗';
-    case 'blue':
-      return locale === 'en' ? 'Blue Flag' : '蓝旗';
-    case 'purple':
-      return locale === 'en' ? 'Purple Flag' : '紫旗';
-  }
-}
-
-function getFlagShortLabel(color: FlagColor, locale: UiLocale): string {
-  switch (color) {
-    case 'red':
-      return locale === 'en' ? 'Red' : '红';
-    case 'yellow':
-      return locale === 'en' ? 'Yellow' : '黄';
-    case 'green':
-      return locale === 'en' ? 'Green' : '绿';
-    case 'blue':
-      return locale === 'en' ? 'Blue' : '蓝';
-    case 'purple':
-      return locale === 'en' ? 'Purple' : '紫';
-  }
-}
-
 function getCollectionDisplayName(
   col: { name: string; isDefault?: boolean },
   locale: UiLocale,
@@ -180,12 +159,12 @@ export function CollectionsView() {
     setFilterEnabled,
     toggleFilterEnabled,
     hasConfiguredFilters,
-    isConceptFilterActive,
     filterBarOpen,
     toggleFilterBar,
     activeFilterFacetCount,
     courseFilterEnv,
   } = useConceptFilter();
+  const { colorLegends, openColorLegendEditor } = useColorLegends();
 
   const resolveSelectedGroup = (requested?: string): string => {
     if (!requested || requested === ALL_COLLECTED_VIEW_ID) return ALL_COLLECTED_VIEW_ID;
@@ -762,34 +741,55 @@ export function CollectionsView() {
 
         {/* 5-Color Flag Summary Strip across Course */}
         {flaggedConceptIds.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2 text-[11px]">
-            <span className="text-muted-foreground">
-              {locale === 'en' ? 'Filter by flag color:' : '按旗色快速聚焦:'}
-            </span>
-            {FLAG_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
-              const meta = FLAG_META[color];
-              const isSelected =
-                isVirtualFlagged &&
-                conceptFilter.flagMode === 'colors' &&
-                conceptFilter.flagColors.length === 1 &&
-                conceptFilter.flagColors[0] === color;
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => handleQuickColorFlagChip(color)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition-colors cursor-pointer tabular-nums',
-                    isSelected ? meta.activePillClass : meta.badgeClass,
-                  )}
-                >
-                  <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  <span>{getFlagLabel(color, locale)}</span>
-                  <span className="font-mono">{flaggedCountByColor[color]}</span>
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-muted-foreground">
+                {locale === 'en' ? 'Filter by flag color:' : '按旗色快速聚焦:'}
+              </span>
+              {STUDY_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
+                const meta = FLAG_META[color];
+                const isSelected =
+                  isVirtualFlagged &&
+                  conceptFilter.flagMode === 'colors' &&
+                  conceptFilter.flagColors.length === 1 &&
+                  conceptFilter.flagColors[0] === color;
+                const flagLabel = formatStudyColorTooltip(
+                  'flag',
+                  color,
+                  colorLegends,
+                  locale,
+                );
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    data-testid={`collections-flag-chip-${color}`}
+                    aria-pressed={isSelected}
+                    title={flagLabel}
+                    onClick={() => handleQuickColorFlagChip(color)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition-colors cursor-pointer tabular-nums',
+                      isSelected ? meta.activePillClass : meta.badgeClass,
+                    )}
+                  >
+                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    <span>{flagLabel}</span>
+                    <span className="font-mono">{flaggedCountByColor[color]}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              data-testid="collections-flag-legend-btn"
+              onClick={() => openColorLegendEditor('flag')}
+              title={t('selection.colorLegendBtn')}
+              aria-label={t('selection.colorLegendBtn')}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+            >
+              <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              <span>{t('selection.colorLegendBtn')}</span>
+            </button>
           </div>
         )}
       </section>
@@ -971,105 +971,44 @@ export function CollectionsView() {
           </div>
         </div>
 
-        {/* Sub-bar: Segmented Filter Control + Color Breakdown in Group + Cloze Quick Switch */}
+        {/* Sub-bar: Unified Filter Trigger + Color Breakdown in Group + Cloze Quick Switch */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-              <button
-                type="button"
-                data-testid="collections-filter-toggle"
-                aria-expanded={filterBarOpen}
-                onClick={toggleFilterBar}
+            <div className="inline-flex shrink-0 items-center gap-1">
+              <UnifiedFilterTrigger
+                open={filterBarOpen}
+                onToggle={toggleFilterBar}
+                activeCount={activeFilterFacetCount}
+                enabled={filterEnabled}
+                onToggleEnabled={toggleFilterEnabled}
+                showPauseToggle={hasConfiguredFilters}
+                label={locale === 'en' ? 'Filter' : '筛选'}
+                shortcutHint="\\"
                 title={
                   locale === 'en'
                     ? 'Toggle composable filter panel (shortcut \\)'
                     : '点击展开或收起组合筛选设置面板（快捷键 \\）'
                 }
-                className={cn(
-                  'inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
-                  filterBarOpen
-                    ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
-                    : isConceptFilterActive
-                      ? 'bg-surface font-medium text-foreground shadow-xs'
-                      : 'text-foreground/85 hover:bg-surface hover:text-foreground',
-                )}
-              >
-                <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span>{locale === 'en' ? 'Filter' : '筛选'}</span>
-                {activeFilterFacetCount > 0 && (
-                  <span
-                    className={cn(
-                      'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
-                      filterEnabled
-                        ? 'bg-foreground text-background'
-                        : 'bg-muted text-muted-foreground',
-                    )}
-                  >
-                    {activeFilterFacetCount}
-                  </span>
-                )}
-                {filterBarOpen ? (
-                  <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                ) : (
-                  <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                )}
-              </button>
+                size="xs"
+                filterGroupId="concept-filter"
+                data-testid="collections-filter-toggle"
+                pauseTestId="collections-filter-enable-toggle"
+              />
 
               {hasConfiguredFilters && (
-                <>
-                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-                  <button
-                    type="button"
-                    data-testid="collections-filter-enable-toggle"
-                    aria-pressed={filterEnabled}
-                    title={
-                      filterEnabled
-                        ? locale === 'en'
-                          ? 'Filter active — click to pause (keeps selections)'
-                          : '当前筛选已启用，点击暂停（保留已选条件）'
-                        : locale === 'en'
-                          ? 'Filter paused — click to resume'
-                          : '当前筛选已暂停，点击重新启用'
-                    }
-                    onClick={toggleFilterEnabled}
-                    className={cn(
-                      'inline-flex h-full items-center gap-1 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors cursor-pointer',
-                      filterEnabled
-                        ? 'text-foreground hover:bg-surface font-medium'
-                        : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'h-1.5 w-1.5 shrink-0 rounded-full',
-                        filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
-                      )}
-                    />
-                    <span>
-                      {filterEnabled
-                        ? locale === 'en'
-                          ? 'Active'
-                          : '已启用'
-                        : locale === 'en'
-                          ? 'Paused'
-                          : '已暂停'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="collections-filter-reset"
-                    onClick={() => {
-                      resetConceptFilter();
-                      setDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
-                    }}
-                    title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                    aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                    className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
-                  >
-                    <X className="h-3 w-3" strokeWidth={1.75} />
-                  </button>
-                </>
+                <button
+                  type="button"
+                  data-testid="collections-filter-reset"
+                  onClick={() => {
+                    resetConceptFilter();
+                    setDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+                  }}
+                  title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                  aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-sem-core focus:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
               )}
             </div>
 
@@ -1079,18 +1018,27 @@ export function CollectionsView() {
                 : `显示 ${visibleIds.length} / ${activeIds.length}`}
             </span>
 
-            {FLAG_COLORS.filter((c) => groupFlagCounts[c] > 0).map((color) => {
+            {STUDY_COLORS.filter((c) => groupFlagCounts[c] > 0).map((color) => {
               const meta = FLAG_META[color];
+              const flagLabel = formatStudyColorTooltip(
+                'flag',
+                color,
+                colorLegends,
+                locale,
+              );
               return (
                 <span
                   key={color}
+                  title={flagLabel}
+                  aria-label={flagLabel}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums',
                     meta.badgeClass,
                   )}
                 >
                   <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  {getFlagShortLabel(color, locale)} {groupFlagCounts[color]}
+                  <span>{flagLabel}</span>
+                  <span>{groupFlagCounts[color]}</span>
                 </span>
               );
             })}
@@ -1236,6 +1184,7 @@ export function CollectionsView() {
           moduleMetaMap={moduleMetaMap}
           getConceptCollectionIds={getConceptCollectionIds}
           getConceptFlag={getConceptFlag}
+          colorLegends={colorLegends}
           activeCollection={activeCollection}
           itemTimestampMap={itemTimestampMap}
           locale={locale}
@@ -1262,6 +1211,7 @@ function PaginatedConceptCardsList({
   moduleMetaMap,
   getConceptCollectionIds,
   getConceptFlag,
+  colorLegends,
   activeCollection,
   itemTimestampMap,
   locale,
@@ -1282,6 +1232,7 @@ function PaginatedConceptCardsList({
   moduleMetaMap: Map<string, { order: number; week?: number; title: { en: string; zh: string } }>;
   getConceptCollectionIds: (cid: string) => string[];
   getConceptFlag: (cid: string) => ReturnType<ReturnType<typeof useStudy>['getConceptFlag']>;
+  colorLegends: StudyColorLegends;
   activeCollection: ReturnType<typeof useStudy>['collections'][number] | null;
   itemTimestampMap: Map<string, string | undefined>;
   locale: 'zh-CN' | 'en';
@@ -1345,17 +1296,27 @@ function PaginatedConceptCardsList({
                     {relDate.short}
                   </span>
                 )}
-                {itemFlagColor && itemFlagMeta && (
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
-                      itemFlagMeta.badgeClass,
-                    )}
-                  >
-                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    {getFlagLabel(itemFlagColor, locale)}
-                  </span>
-                )}
+                {itemFlagColor && itemFlagMeta && (() => {
+                  const itemFlagLabel = formatStudyColorTooltip(
+                    'flag',
+                    itemFlagColor,
+                    colorLegends,
+                    locale,
+                  );
+                  return (
+                    <span
+                      title={itemFlagLabel}
+                      aria-label={itemFlagLabel}
+                      className={cn(
+                        'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
+                        itemFlagMeta.badgeClass,
+                      )}
+                    >
+                      <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                      {itemFlagLabel}
+                    </span>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() =>

@@ -33,6 +33,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { useListView } from '@/hooks/useListView';
 import { RichHtml } from '@/components/study/RichHtml';
 import {
@@ -557,56 +558,41 @@ export function ErrorNotebook() {
       </div>
 
       {/* Dual-Tab Workspace Switcher */}
-      <div
-        role="tablist"
-        aria-label={
+      <UnderlineTabs<NotebookTab>
+        items={[
+          {
+            id: 'errors',
+            label: locale === 'en' ? 'Wrong Items' : '错题本',
+            icon: <AlertOctagon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+            badge: (
+              <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {activeItems.length}
+              </span>
+            ),
+            'data-testid': 'tab-error-items',
+          },
+          {
+            id: 'weak_concepts',
+            label: locale === 'en' ? 'Weak Concepts' : '薄弱知识点本',
+            icon: <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.75} />,
+            badge: (
+              <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {weakAggregation.totalCount}
+              </span>
+            ),
+            'data-testid': 'tab-weak-concepts',
+          },
+        ]}
+        value={activeTab}
+        onChange={setActiveTab}
+        ariaLabel={
           locale === 'en'
             ? 'Switch between Wrong Items and Weak Concepts'
             : '错题本与薄弱知识点本切换'
         }
         data-testid="error-notebook-tabs"
-        className="inline-flex rounded-lg border border-border bg-surface-subtle p-1 text-xs"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'errors'}
-          data-testid="tab-error-items"
-          onClick={() => setActiveTab('errors')}
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer tabular-nums',
-            activeTab === 'errors'
-              ? 'bg-surface text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <AlertOctagon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>{locale === 'en' ? 'Wrong Items' : '错题本'}</span>
-          <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] text-muted-foreground">
-            {activeItems.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'weak_concepts'}
-          data-testid="tab-weak-concepts"
-          onClick={() => setActiveTab('weak_concepts')}
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer tabular-nums',
-            activeTab === 'weak_concepts'
-              ? 'bg-surface text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>{locale === 'en' ? 'Weak Concepts' : '薄弱知识点本'}</span>
-          <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] text-muted-foreground">
-            {weakAggregation.totalCount}
-          </span>
-        </button>
-      </div>
+        size="md"
+      />
 
       {/* TAB 1: Wrong Items */}
       {activeTab === 'errors' && (

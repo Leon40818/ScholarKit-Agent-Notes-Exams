@@ -16,7 +16,6 @@ import {
   Eye,
   EyeOff,
   FileCheck2,
-  Filter,
   Flag,
   FlaskConical,
   FolderOpen,
@@ -47,13 +46,21 @@ import {
   X,
 } from 'lucide-react';
 import type { LanguageMode, MasteryStatus, ReadingMode } from '@schema/index';
-import { useConceptFilter, useDrawerLayout, useStudy, useToast } from '@/engine/study-context';
+import {
+  useColorLegends,
+  useConceptFilter,
+  useDrawerLayout,
+  useStudy,
+  useToast,
+} from '@/engine/study-context';
 import { hasQuestionAnswer } from '@/components/exam/grading';
 import { importProgressFromFile } from '@/engine/sync';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ColorLegendEditorDialog } from '@/components/ui/color-legend-editor-dialog';
 import { Progress } from '@/components/ui/progress';
+import { ClozeStudioModal } from '@/components/retention/flashcards/ClozeStudioModal';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
 import { AppearanceDialog } from '@/components/shell/AppearanceDialog';
 import {
@@ -61,6 +68,12 @@ import {
   type ExportCenterDialogTab,
 } from '@/components/shell/ExportCenterDialog';
 import { ShortcutHelpDialog } from '@/components/shell/ShortcutHelpDialog';
+import { FlagMicroToastHost } from '@/components/study/FlagPickerPopover';
+import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
+import {
+  formatStudyColorTooltip,
+  getStudyColorShortLabel,
+} from '@/lib/annotation-colors';
 import { DEFAULT_CONCEPT_FILTER, cloneConceptFilter } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import { getLocaleDescriptor, useI18n, type UiLocale } from '@/lib/i18n';
@@ -73,7 +86,7 @@ import {
 import {
   formatShortcutCombo,
   isShortcutBlockedTarget,
-  matchesShortcutEvent,
+  matchesShortcutAction,
   useShortcutBindings,
 } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
@@ -92,14 +105,6 @@ interface LanguageOptionItem {
   label: string;
   desc: string;
 }
-
-const EN_FLAG_LABELS: Record<FlagColor, { label: string; shortLabel: string }> = {
-  red: { label: 'Red Flag', shortLabel: 'Red' },
-  yellow: { label: 'Yellow Flag', shortLabel: 'Yel' },
-  green: { label: 'Green Flag', shortLabel: 'Grn' },
-  blue: { label: 'Blue Flag', shortLabel: 'Blu' },
-  purple: { label: 'Purple Flag', shortLabel: 'Pur' },
-};
 
 function buildLanguageOptions(
   locale: UiLocale,
@@ -176,6 +181,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     durableStorageGranted,
     drawerOpen,
     rightPanelTab,
+    activeConceptId,
+    openConceptDrawer,
     openAiTutor,
     closeRightPanel,
     inspectedMedia,
@@ -183,7 +190,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     jumpOriginStack,
     returnToJumpOrigin,
     clearJumpOriginStack,
+    commandOpen,
     setCommandOpen,
+    openCommandSearch,
     openExportCenter,
     reloadStorage,
     showToast,
@@ -200,16 +209,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     isConceptFilterActive,
     activeFilterFacetCount,
     filterBarOpen,
+    setFilterBarOpen,
     toggleFilterBar,
     matchesConceptFilter,
   } = useConceptFilter();
+  const { colorLegends } = useColorLegends();
 
   const { locale, t, pickText } = useI18n();
   const { mode: interfaceMode } = useInterfaceMode();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
-  const [scrollPct, setScrollPct] = useState(0);
   const [headerHovered, setHeaderHovered] = useState(false);
   const [activeTocId, setActiveTocId] = useState<string | null>(null);
   const [reconnectBannerDismissed, setReconnectBannerDismissed] = useState(false);
@@ -228,11 +238,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const quickSearchKeyLabel = formatShortcutCombo(shortcutBindings['quick-search']);
   const aiTutorKeyLabel = formatShortcutCombo(shortcutBindings['toggle-ai-tutor']);
   const clozeKeyLabel = formatShortcutCombo(shortcutBindings['toggle-cloze']);
+  const exportCenterKeyLabel = formatShortcutCombo(shortcutBindings['open-export-center']);
+  const appearanceKeyLabel = formatShortcutCombo(shortcutBindings['open-appearance']);
   const shortcutHelpKeyLabel = formatShortcutCombo(shortcutBindings['toggle-shortcut-help']);
 
   const hoverCloseTimerRef = useRef<number | null>(null);
   const flagJumpIdxRef = useRef<number>(-1);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const desktopLeftSidebarRef = useRef<HTMLElement | null>(null);
+  const desktopSidebarFooterRef = useRef<HTMLDivElement | null>(null);
+  const scrollRatioRef = useRef<number>(0);
+  const collapsedProgressRef = useRef<HTMLDivElement | null>(null);
+  const openProgressRef = useRef<HTMLDivElement | null>(null);
 
   const openExportCenterOnLocalMount = useCallback(() => {
     setExportForcedTab('local_mount');
@@ -361,55 +378,75 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
   };
 
-  // Global keyboard shortcuts (capture phase so route/viewport-aware handling runs cleanly once
-  // and never double-fires with StudyProvider bubble-phase fallback listeners).
+  // Single authoritative Layer-3 Global keyboard shortcut dispatcher (v4.7 E11):
+  // Runs in bubble phase AFTER Layer-1 capture popovers/modals and Layer-2 active view listeners,
+  // honoring `e.defaultPrevented`, `isShortcutBlockedTarget`, and active popover/modal guards.
   const supportsFilterBarView =
-    route.view === 'module' || route.view === 'collections' || route.view === 'graph';
+    route.view === 'module' ||
+    route.view === 'collections' ||
+    route.view === 'graph' ||
+    route.view === 'flashcards';
+  const isMediaSplitDocked =
+    route.view !== 'exam' && Boolean(inspectedMedia && inspectorDock !== 'fullscreen');
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       if (document.querySelector('[data-sk-shortcut-recording="true"]')) return;
 
-      // Toggle AI Tutor drawer (works even when focus is inside right drawer, blocked in inputs)
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-ai-tutor'])) {
+      // Command Palette (Mod+KeyK): toggles cleanly even from inside CommandPalette's input
+      if (matchesShortcutAction(e, 'open-command-palette', shortcutBindings)) {
+        if (commandOpen) {
+          const openDialogs = Array.from(
+            document.querySelectorAll('[role="dialog"], [role="alertdialog"]'),
+          );
+          const hasOtherModal = openDialogs.some(
+            (dlg) =>
+              dlg.getAttribute('role') === 'alertdialog' ||
+              !dlg.querySelector('[data-testid="cmdk-close-btn"]'),
+          );
+          if (hasOtherModal) return;
+          e.preventDefault();
+          setCommandOpen(false);
+          return;
+        }
         if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
         e.preventDefault();
-        if (drawerOpen && rightPanelTab === 'ai') {
-          closeRightPanel();
-        } else {
-          openAiTutor();
-        }
+        openCommandSearch();
         return;
       }
 
-      // Toggle ShortcutHelpDialog (BUG-17 FIX: yield `?` to ExamWorkbench's dedicated shortcuts modal on exam view)
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-shortcut-help'])) {
-        if (route.view === 'exam') return;
-        if (shortcutHelpOpen) {
-          if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
-          const otherModal = document.querySelector(
-            '[role="dialog"]:not([data-testid="shortcut-help-dialog"]), [role="alertdialog"]',
-          );
-          if (otherModal) return;
+      // Quick Bilingual Search (`/`)
+      if (matchesShortcutAction(e, 'quick-search', shortcutBindings)) {
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        openCommandSearch();
+        return;
+      }
+
+      // Toggle unified floating filter popover (`\`) across module, collections, graph & flashcards
+      if (
+        supportsFilterBarView &&
+        matchesShortcutAction(e, 'toggle-filter-bar', shortcutBindings)
+      ) {
+        if (filterBarOpen) {
+          if (isShortcutBlockedTarget(e, { allowWhenPopoverOpen: true })) return;
+          if (document.querySelector('[data-sk-popover="true"]:not([data-sk-filter-popover="true"])')) {
+            return;
+          }
           e.preventDefault();
-          setShortcutHelpOpen(false);
+          toggleFilterBar();
           return;
         }
         if (isShortcutBlockedTarget(e)) return;
         e.preventDefault();
-        toggleShortcutHelp();
+        toggleFilterBar();
         return;
       }
 
-      // Toggle left sidebar on desktop (>=1280px) or slide-out menu on <1280px
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-left-sidebar'])) {
-        if (route.view === 'exam' || route.view === 'flashcards') {
-          if (!isShortcutBlockedTarget(e)) {
-            e.preventDefault();
-          }
-          return;
-        }
+      // Toggle left sidebar (`[` or `Mod+B`) on desktop (>=1280px) or slide-out menu on <1280px
+      if (matchesShortcutAction(e, 'toggle-left-sidebar', shortcutBindings)) {
+        if (route.view === 'exam') return;
         if (viewportTier !== 'desktop') {
           if (mobileMenuOpen) {
             if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
@@ -432,37 +469,115 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Toggle right TOC rail in module view
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-right-toc'])) {
-        if (isShortcutBlockedTarget(e)) return;
+      // Toggle right outline rail in module desktop view, or global right ContextDrawer elsewhere (`]`)
+      if (matchesShortcutAction(e, 'toggle-right-toc', shortcutBindings)) {
+        if (route.view === 'exam' && !drawerOpen) return;
+        if (isShortcutBlockedTarget(e, { allowInDrawer: drawerOpen })) return;
         e.preventDefault();
-        if (route.view === 'module') {
+        if (route.view === 'module' && viewportTier === 'desktop' && !drawerOpen && !isMediaSplitDocked) {
           handleToggleRightTocClick();
+          return;
+        }
+        if (drawerOpen) {
+          closeRightPanel();
+        } else if (activeConceptId && activeCourse.concepts[activeConceptId]) {
+          openConceptDrawer(activeConceptId);
+        } else {
+          openAiTutor();
         }
         return;
       }
 
-      // Toggle Lightroom composable filter bar on filterable views
-      if (supportsFilterBarView && matchesShortcutEvent(e, shortcutBindings['toggle-filter-bar'])) {
+      // Toggle AI Tutor drawer (`Alt+A`, works from non-input drawer area; prevents macOS `å`)
+      if (matchesShortcutAction(e, 'toggle-ai-tutor', shortcutBindings)) {
+        if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
+        e.preventDefault();
+        if (drawerOpen && rightPanelTab === 'ai') {
+          closeRightPanel();
+        } else {
+          openAiTutor();
+        }
+        return;
+      }
+
+      // Toggle full-page cloze mode (`Alt+C`, prevents macOS `ç`)
+      if (matchesShortcutAction(e, 'toggle-cloze', shortcutBindings)) {
+        if (route.view === 'exam') return;
         if (isShortcutBlockedTarget(e)) return;
         e.preventDefault();
-        toggleFilterBar();
+        toggleClozeEnabled();
+        return;
+      }
+
+      // Open Backup & Export Center (`Mod+Shift+E`)
+      if (matchesShortcutAction(e, 'open-export-center', shortcutBindings)) {
+        if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
+        e.preventDefault();
+        openExportCenter('json');
+        return;
+      }
+
+      // Open / Toggle Appearance & Typography Dialog (`Mod+Shift+P`)
+      if (matchesShortcutAction(e, 'open-appearance', shortcutBindings)) {
+        if (appearanceOpen) {
+          if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
+          const otherModal = document.querySelector(
+            '[role="dialog"]:not([data-testid="appearance-dialog"]), [role="alertdialog"]',
+          );
+          if (otherModal) return;
+          e.preventDefault();
+          setAppearanceOpen(false);
+          return;
+        }
+        if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
+        e.preventDefault();
+        setAppearanceOpen(true);
+        return;
+      }
+
+      // Toggle ShortcutHelpDialog (`?`, yields to ExamWorkbench's dedicated modal on exam view)
+      if (matchesShortcutAction(e, 'toggle-shortcut-help', shortcutBindings)) {
+        if (route.view === 'exam') return;
+        if (shortcutHelpOpen) {
+          if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: true })) return;
+          const otherModal = document.querySelector(
+            '[role="dialog"]:not([data-testid="shortcut-help-dialog"]), [role="alertdialog"]',
+          );
+          if (otherModal) return;
+          e.preventDefault();
+          setShortcutHelpOpen(false);
+          return;
+        }
+        if (isShortcutBlockedTarget(e)) return;
+        e.preventDefault();
+        toggleShortcutHelp();
       }
     };
 
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     shortcutBindings,
     route.view,
     viewportTier,
     mobileMenuOpen,
+    commandOpen,
+    appearanceOpen,
     drawerOpen,
     rightPanelTab,
+    activeConceptId,
+    activeCourse.concepts,
+    isMediaSplitDocked,
     shortcutHelpOpen,
     supportsFilterBarView,
+    filterBarOpen,
+    setCommandOpen,
+    openCommandSearch,
+    openConceptDrawer,
     closeRightPanel,
     openAiTutor,
+    toggleClozeEnabled,
+    openExportCenter,
     setShortcutHelpOpen,
     toggleShortcutHelp,
     handleToggleLeftSidebarClick,
@@ -470,13 +585,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     toggleFilterBar,
   ]);
 
-  // Scroll progress + compact top-bar auto-collapse past 72px (re-expandable on top hover!)
+  // Scroll progress (DOM Ref scaleX — zero per-pixel React re-renders) + hysteresis auto-collapse (y>84 / y<48)
   useEffect(() => {
     const onScroll = () => {
       const y = Math.max(0, window.scrollY);
       const docH = document.documentElement.scrollHeight - window.innerHeight;
-      setScrollPct(docH > 0 ? Math.min(100, Math.round((y / docH) * 100)) : 0);
-      setScrolledDown(y > 72);
+      const ratio = docH > 0 ? Math.min(1, Math.max(0, y / docH)) : 0;
+      scrollRatioRef.current = ratio;
+      const scale = `scaleX(${ratio})`;
+      if (collapsedProgressRef.current) {
+        collapsedProgressRef.current.style.transform = scale;
+      }
+      if (openProgressRef.current) {
+        openProgressRef.current.style.transform = scale;
+      }
+      setScrolledDown((prev) => (prev ? y >= 48 : y > 84));
     };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -567,6 +690,60 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     scrolledDown &&
     !headerPinned &&
     !headerHovered;
+  const desktopLeftVisible = !focusMode && !leftSidebarCollapsed;
+  const desktopRightTocVisible =
+    !focusMode && !rightTocCollapsed && !isAppShellSplit && !drawerOpen && Boolean(activeModule);
+
+  // Keep --sk-topbar-h synchronized with actual topbar visibility (0px when hidden/exam, 3rem when visible)
+  useEffect(() => {
+    const topbarH = isExamFullScreen || isHeaderCollapsed ? '0px' : '3rem';
+    document.documentElement.style.setProperty('--sk-topbar-h', topbarH);
+    return () => {
+      document.documentElement.style.setProperty('--sk-topbar-h', '3rem');
+    };
+  }, [isExamFullScreen, isHeaderCollapsed]);
+
+  // Measure pinned desktop left-sidebar footer height once on mount / resize into local `--sk-sidebar-footer-h`
+  useEffect(() => {
+    if (!desktopLeftVisible || isAppShellSplit) return;
+    const asideEl = desktopLeftSidebarRef.current;
+    const footerEl = desktopSidebarFooterRef.current;
+    if (!asideEl || !footerEl) return;
+
+    let lastHeightPx = -1;
+    const syncFooterHeight = (measuredBlockSize?: number) => {
+      const rawHeight =
+        typeof measuredBlockSize === 'number' && measuredBlockSize > 0
+          ? measuredBlockSize
+          : footerEl.getBoundingClientRect().height || footerEl.offsetHeight;
+      const nextPx = Math.ceil(rawHeight);
+      if (nextPx > 0 && nextPx !== lastHeightPx) {
+        lastHeightPx = nextPx;
+        asideEl.style.setProperty('--sk-sidebar-footer-h', `${nextPx}px`);
+      }
+    };
+
+    syncFooterHeight();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const borderBoxHeight = entries[0]?.borderBoxSize?.[0]?.blockSize;
+      syncFooterHeight(borderBoxHeight);
+    });
+    observer.observe(footerEl);
+    return () => observer.disconnect();
+  }, [desktopLeftVisible, isAppShellSplit]);
+
+  // Automatically collapse floating filter bar whenever route view or module changes
+  const activeRouteKey =
+    route.view === 'module'
+      ? `module:${route.moduleId}`
+      : route.view === 'exam'
+        ? `exam:${route.examId}`
+        : route.view;
+  useEffect(() => {
+    setFilterBarOpen(false);
+  }, [activeRouteKey, setFilterBarOpen]);
 
   const showReconnectBanner =
     localMountStatus.hasStoredHandle &&
@@ -596,69 +773,68 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ? FlaskConical
             : GraduationCap;
 
-  const sidebarContent = (
-    <div className="flex h-full flex-col sk-safe-bottom">
-      {/* Brand / Workspace Switcher */}
-      <div className="border-b border-border px-4 py-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              navigate({ view: 'dashboard' });
-              setMobileMenuOpen(false);
-            }}
-            className="flex items-center gap-2 text-left cursor-pointer"
-          >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <BrandIcon className="h-4 w-4" />
-            </span>
-            <div>
-              <div className="text-sm font-semibold tracking-tight text-foreground leading-none">
-                ScholarKit
-              </div>
-              <div
-                data-testid="sidebar-brand-subtitle"
-                className="mt-0.5 text-[11px] text-muted-foreground"
-              >
-                {isPortable ? kbCopy.portableSubtitle : kbCopy.brandSubtitle}
-              </div>
+  const sidebarBrandHeader = (
+    <div className="border-b border-border px-4 py-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            navigate({ view: 'dashboard' });
+            setMobileMenuOpen(false);
+          }}
+          className="flex items-center gap-2 text-left cursor-pointer"
+        >
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <BrandIcon className="h-4 w-4" />
+          </span>
+          <div>
+            <div className="text-sm font-semibold tracking-tight text-foreground leading-none">
+              ScholarKit
             </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="xl:hidden inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle cursor-pointer"
-            aria-label={t('nav.collapseSidebar')}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {courses.length > 1 && (
-          <select
-            value={activeCourse.meta.id}
-            onChange={(e) => selectCourse(e.target.value)}
-            aria-label={kbCopy.switcherAriaLabel}
-            className="mt-3 w-full rounded-md border border-border bg-surface-subtle px-2.5 py-1.5 text-xs text-foreground"
-          >
-            {courses.map((c) => (
-              <option key={c.meta.id} value={c.meta.id}>
-                {c.meta.code ? `${c.meta.code} · ` : ''}
-                {pickText(c.meta.title)}
-              </option>
-            ))}
-          </select>
-        )}
+            <div
+              data-testid="sidebar-brand-subtitle"
+              className="mt-0.5 text-[11px] text-muted-foreground"
+            >
+              {isPortable ? kbCopy.portableSubtitle : kbCopy.brandSubtitle}
+            </div>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          className="xl:hidden inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle cursor-pointer"
+          aria-label={t('nav.collapseSidebar')}
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
 
-      {/* Navigation Sections */}
-      <nav
-        aria-label={kbCopy.navAriaLabel}
-        className="flex-1 overflow-y-auto px-3 py-3 space-y-5"
-      >
-        <div className="space-y-0.5">
-          <NavItem
-            testId="nav-dashboard"
+      {courses.length > 1 && (
+        <select
+          value={activeCourse.meta.id}
+          onChange={(e) => selectCourse(e.target.value)}
+          aria-label={kbCopy.switcherAriaLabel}
+          className="mt-3 w-full rounded-md border border-border bg-surface-subtle px-2.5 py-1.5 text-xs text-foreground"
+        >
+          {courses.map((c) => (
+            <option key={c.meta.id} value={c.meta.id}>
+              {c.meta.code ? `${c.meta.code} · ` : ''}
+              {pickText(c.meta.title)}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+
+  const renderSidebarNav = (scrollable: boolean) => (
+    <nav
+      aria-label={kbCopy.navAriaLabel}
+      className={cn('px-3 py-3 space-y-5', scrollable && 'flex-1 overflow-y-auto')}
+    >
+      <div className="space-y-0.5">
+        <NavItem
+          testId="nav-dashboard"
             active={route.view === 'dashboard'}
             icon={LayoutDashboard}
             label={kbCopy.dashboardNav}
@@ -855,165 +1031,170 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </nav>
+  );
 
-      {/* Bottom Persistence Controls + Live Local File Mount Status Pill */}
-      <div className="border-t border-border p-3 space-y-2">
-        {/* Compact mobile quick settings row for tools hidden from 390px topbar */}
-        <div className="flex sm:hidden items-center gap-1.5 pb-1">
-          <Button
-            size="xs"
-            variant="outline"
-            className="flex-1 h-8"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setAppearanceOpen(true);
-            }}
-          >
-            <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {t('topbar.appearance')}
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            className="flex-1 h-8"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              toggleShortcutHelp();
-            }}
-          >
-            <Keyboard className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {t('topbar.shortcuts')}
-          </Button>
-        </div>
-
-        <button
-          type="button"
-          data-testid="storage-status-badge"
-          onClick={openExportCenterOnLocalMount}
-          className={cn(
-            'group flex w-full flex-col gap-1 rounded-xl border px-2.5 py-2 text-left transition-all duration-150 cursor-pointer',
-            isLocalMountedGranted
-              ? 'border-sem-ok/40 bg-sem-ok-soft/40 hover:border-sem-ok/65 hover:bg-sem-ok-soft/60'
-              : isLocalPendingPermission
-                ? 'border-sem-warn/45 bg-sem-warn-soft/45 hover:border-sem-warn/70 hover:bg-sem-warn-soft/65'
-                : 'border-border bg-surface hover:border-primary/50 hover:bg-surface-subtle/80 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
-          )}
-          title={
-            durableStorageGranted
-              ? locale === 'en'
-                ? 'Manage storage mode, local file mount & privacy sync (persistent storage granted)'
-                : '点击管理存储方式、本地文件挂载与隐私同步设置（浏览器已授予持久存储）'
-              : locale === 'en'
-                ? 'Manage storage mode, local file mount & privacy sync'
-                : '点击管理存储方式、本地文件挂载与隐私同步设置'
-          }
+  const sidebarFooterControls = (
+    <>
+      {/* Compact mobile quick settings row for tools hidden from 390px topbar */}
+      <div className="flex sm:hidden items-center gap-1.5 pb-1">
+        <Button
+          size="xs"
+          variant="outline"
+          className="flex-1 h-8"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setAppearanceOpen(true);
+          }}
         >
-          <div className="flex w-full items-center justify-between gap-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span
+          <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
+          {t('topbar.appearance')}
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          className="flex-1 h-8"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            toggleShortcutHelp();
+          }}
+        >
+          <Keyboard className="h-3.5 w-3.5" strokeWidth={1.75} />
+          {t('topbar.shortcuts')}
+        </Button>
+      </div>
+
+      <button
+        type="button"
+        data-testid="storage-status-badge"
+        onClick={openExportCenterOnLocalMount}
+        className={cn(
+          'group flex w-full flex-col gap-1 rounded-xl border px-2.5 py-2 text-left transition-all duration-150 cursor-pointer',
+          isLocalMountedGranted
+            ? 'border-sem-ok/40 bg-sem-ok-soft/40 hover:border-sem-ok/65 hover:bg-sem-ok-soft/60'
+            : isLocalPendingPermission
+              ? 'border-sem-warn/45 bg-sem-warn-soft/45 hover:border-sem-warn/70 hover:bg-sem-warn-soft/65'
+              : 'border-border bg-surface hover:border-primary/50 hover:bg-surface-subtle/80 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
+        )}
+        title={
+          durableStorageGranted
+            ? locale === 'en'
+              ? 'Manage storage mode, local file mount & privacy sync (persistent storage granted)'
+              : '点击管理存储方式、本地文件挂载与隐私同步设置（浏览器已授予持久存储）'
+            : locale === 'en'
+              ? 'Manage storage mode, local file mount & privacy sync'
+              : '点击管理存储方式、本地文件挂载与隐私同步设置'
+        }
+      >
+        <div className="flex w-full items-center justify-between gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span
+              className={cn(
+                'h-2 w-2 shrink-0 rounded-full',
+                isLocalMountedGranted
+                  ? 'bg-sem-ok'
+                  : isLocalPendingPermission || isFileProtocol
+                    ? 'bg-sem-warn'
+                    : 'bg-sem-ok',
+              )}
+            />
+            {isLocalMountedGranted || isLocalPendingPermission || isFileProtocol ? (
+              <HardDrive
                 className={cn(
-                  'h-2 w-2 shrink-0 rounded-full',
+                  'h-3.5 w-3.5 shrink-0 transition-colors',
                   isLocalMountedGranted
-                    ? 'bg-sem-ok'
+                    ? 'text-sem-ok'
                     : isLocalPendingPermission || isFileProtocol
-                      ? 'bg-sem-warn'
-                      : 'bg-sem-ok',
+                      ? 'text-sem-warn'
+                      : 'text-muted-foreground',
                 )}
-              />
-              {isLocalMountedGranted || isLocalPendingPermission || isFileProtocol ? (
-                <HardDrive
-                  className={cn(
-                    'h-3.5 w-3.5 shrink-0 transition-colors',
-                    isLocalMountedGranted
-                      ? 'text-sem-ok'
-                      : isLocalPendingPermission || isFileProtocol
-                        ? 'text-sem-warn'
-                        : 'text-muted-foreground',
-                  )}
-                  strokeWidth={1.75}
-                />
-              ) : (
-                <Database
-                  className="h-3.5 w-3.5 shrink-0 text-primary transition-colors"
-                  strokeWidth={1.75}
-                />
-              )}
-              <span className="truncate text-[11.5px] font-semibold leading-tight text-foreground">
-                {isLocalMountedGranted
-                  ? t('storage.mountedTitle')
-                  : isLocalPendingPermission
-                    ? t('storage.pendingTitle')
-                    : isFileProtocol
-                      ? t('storage.offlineTitle')
-                      : t('storage.browserTitle')}
-              </span>
-              {isLocalMountedGranted && localMountStatus.localFileOnlyMode && (
-                <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-primary">
-                  {t('storage.localOnlyBadge')}
-                </span>
-              )}
-            </div>
-            <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors group-hover:text-primary">
-              <span>
-                {isLocalMountedGranted
-                  ? t('storage.actionManage')
-                  : isLocalPendingPermission
-                    ? t('storage.actionRestore')
-                    : t('storage.actionSettings')}
-              </span>
-              <ChevronRight
-                className="h-3 w-3 transition-transform duration-150 group-hover:translate-x-0.5"
                 strokeWidth={1.75}
               />
+            ) : (
+              <Database
+                className="h-3.5 w-3.5 shrink-0 text-primary transition-colors"
+                strokeWidth={1.75}
+              />
+            )}
+            <span className="truncate text-[11.5px] font-semibold leading-tight text-foreground">
+              {isLocalMountedGranted
+                ? t('storage.mountedTitle')
+                : isLocalPendingPermission
+                  ? t('storage.pendingTitle')
+                  : isFileProtocol
+                    ? t('storage.offlineTitle')
+                    : t('storage.browserTitle')}
             </span>
+            {isLocalMountedGranted && localMountStatus.localFileOnlyMode && (
+              <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-primary">
+                {t('storage.localOnlyBadge')}
+              </span>
+            )}
           </div>
-          <span className="truncate pl-3.5 text-[10.5px] leading-tight text-muted-foreground">
-            {isLocalMountedGranted
-              ? `${localMountStatus.fileName ?? (locale === 'en' ? 'Local file' : '本地文件')} · ${locale === 'en' ? 'Auto-sync' : '实时直存'}`
-              : isLocalPendingPermission
-                ? locale === 'en'
-                  ? `Restore access for ${localMountStatus.fileName ?? 'local file'}`
-                  : `点击恢复 ${localMountStatus.fileName ?? '本地文件'} 权限`
-                : isFileProtocol
-                  ? t('storage.offlineSubtitle')
-                  : t('storage.browserSubtitle')}
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors group-hover:text-primary">
+            <span>
+              {isLocalMountedGranted
+                ? t('storage.actionManage')
+                : isLocalPendingPermission
+                  ? t('storage.actionRestore')
+                  : t('storage.actionSettings')}
+            </span>
+            <ChevronRight
+              className="h-3 w-3 transition-transform duration-150 group-hover:translate-x-0.5"
+              strokeWidth={1.75}
+            />
           </span>
-        </button>
-
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="xs"
-            variant="soft"
-            data-testid="sidebar-export-center-btn"
-            className="flex-1 h-8"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              openExportCenter('json');
-            }}
-            title={t('export.subtitle')}
-          >
-            <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {t('storage.exportBackup')}
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            className="shrink-0 h-8"
-            onClick={() => fileInputRef.current?.click()}
-            title={t('export.importBackup')}
-          >
-            <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {t('storage.importJson')}
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json"
-            onChange={(e) => void handleImportFile(e)}
-            className="hidden"
-          />
         </div>
+        <span className="truncate pl-3.5 text-[10.5px] leading-tight text-muted-foreground">
+          {isLocalMountedGranted
+            ? `${localMountStatus.fileName ?? (locale === 'en' ? 'Local file' : '本地文件')} · ${locale === 'en' ? 'Auto-sync' : '实时直存'}`
+            : isLocalPendingPermission
+              ? locale === 'en'
+                ? `Restore access for ${localMountStatus.fileName ?? 'local file'}`
+                : `点击恢复 ${localMountStatus.fileName ?? '本地文件'} 权限`
+              : isFileProtocol
+                ? t('storage.offlineSubtitle')
+                : t('storage.browserSubtitle')}
+        </span>
+      </button>
+
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="xs"
+          variant="soft"
+          data-testid="sidebar-export-center-btn"
+          className="flex-1 h-8"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            openExportCenter('json');
+          }}
+          title={
+            shortcutBindings['open-export-center']
+              ? `${t('export.subtitle')} (${exportCenterKeyLabel})`
+              : t('export.subtitle')
+          }
+        >
+          <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+          {t('storage.exportBackup')}
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          className="shrink-0 h-8"
+          onClick={() => fileInputRef.current?.click()}
+          title={t('export.importBackup')}
+        >
+          <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
+          {t('storage.importJson')}
+        </Button>
       </div>
+    </>
+  );
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col sk-safe-bottom">
+      {sidebarBrandHeader}
+      {renderSidebarNav(true)}
+      <div className="border-t border-border p-3 space-y-2">{sidebarFooterControls}</div>
     </div>
   );
 
@@ -1028,23 +1209,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Top Edge Hover Sensor + Reading Progress Indicator + Auto-Collapse Header */}
       {!isExamFullScreen && (
         <>
-          {/* Always-present top hover sensor & progress bar when header is collapsed */}
+          {/* Full-width pointer-events-none reading progress strip when header is collapsed */}
+          {route.view === 'module' && (
+            <div className="no-print pointer-events-none fixed top-0 left-0 sk-drawer-aware-fixed-top z-40 h-[2.5px] bg-border/40">
+              <div
+                ref={collapsedProgressRef}
+                data-testid="collapsed-scroll-progress"
+                className="h-full w-full origin-left bg-primary will-change-transform"
+                style={{ transform: `scaleX(${scrollRatioRef.current})` }}
+              />
+            </div>
+          )}
+
+          {/* Horizontally-bounded top hover sensor (avoids desktop left logo & right TOC rails) */}
           <div
             data-testid="top-hover-zone"
             onMouseEnter={openHeaderOnHover}
-            className="no-print fixed top-0 left-0 sk-drawer-aware-fixed-top z-40 h-6 pointer-events-auto"
+            className={cn(
+              'no-print fixed top-0 z-40 h-6',
+              desktopLeftVisible ? 'left-0 xl:left-64' : 'left-0',
+              desktopRightTocVisible
+                ? 'right-0 xl:right-60'
+                : 'sk-drawer-aware-fixed-top',
+            )}
             style={{ pointerEvents: isHeaderCollapsed ? 'auto' : 'none' }}
           >
-            {route.view === 'module' && (
-              <div className="h-[2.5px] w-full bg-border/40">
-                <div
-                  className="h-full bg-primary transition-[width] duration-150"
-                  style={{ width: `${scrollPct}%` }}
-                />
-              </div>
-            )}
             {isHeaderCollapsed && (
-              <div className="flex justify-center pt-0.5">
+              <div className="flex justify-center pt-[3px]">
                 <button
                   type="button"
                   onClick={openHeaderOnHover}
@@ -1076,7 +1267,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onMouseEnter={openHeaderOnHover}
             onMouseLeave={closeHeaderWithGrace}
             className={cn(
-              '@container no-print fixed top-0 left-0 sk-drawer-aware-fixed-top z-40 h-12 border-b border-border bg-surface/94 backdrop-blur-md transition-transform duration-200 focus-within:translate-y-0',
+              '@container no-print fixed top-0 left-0 sk-drawer-aware-fixed-top z-[var(--z-topbar)] h-12 border-b border-border bg-surface/94 backdrop-blur-md transition-transform duration-200 focus-within:translate-y-0',
               isHeaderCollapsed ? '-translate-y-full shadow-none' : 'translate-y-0 shadow-xs',
             )}
           >
@@ -1084,15 +1275,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {route.view === 'module' && (
               <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] bg-transparent">
                 <div
-                  className="h-full bg-primary/70 transition-[width] duration-150"
-                  style={{ width: `${scrollPct}%` }}
+                  ref={openProgressRef}
+                  data-testid="open-scroll-progress"
+                  className="h-full w-full origin-left bg-primary/70 will-change-transform"
+                  style={{ transform: `scaleX(${scrollRatioRef.current})` }}
                 />
               </div>
             )}
 
-            <div className="flex h-full items-center justify-between gap-1 @[640px]:gap-2 px-1.5 @[640px]:px-3.5">
+            <div
+              data-testid="topbar-inner-row"
+              className={cn(
+                'flex h-full items-center justify-between gap-0.5 @[440px]:gap-1 @[640px]:gap-2 px-1 @[440px]:px-1.5 @[640px]:px-3.5',
+                route.view === 'module' &&
+                  '@[1280px]:grid @[1280px]:grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)]',
+              )}
+            >
               {/* Left: Mobile/Tablet menu (<1280px) OR Desktop Left Sidebar Collapse (>=1280px) + Course title */}
-              <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+              <div
+                data-testid="topbar-left-group"
+                className={cn(
+                  'flex items-center gap-1 @[440px]:gap-1.5 min-w-0 shrink-0 @[1280px]:shrink',
+                  route.view === 'module' && '@[1280px]:justify-self-start',
+                )}
+              >
                 <Button
                   size="icon"
                   variant="ghost"
@@ -1131,7 +1337,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </Button>
                 <span
                   className={cn(
-                    'hidden truncate text-xs font-medium text-muted-foreground max-w-[140px] @[1200px]:max-w-[165px]',
+                    'hidden truncate text-xs font-medium text-muted-foreground max-w-[140px] @[1200px]:max-w-[165px] @[1320px]:max-w-none',
                     !drawerOpen && '@[1080px]:inline-block',
                   )}
                 >
@@ -1140,9 +1346,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
 
-              {/* Center: Module Study Controls (Container-Aware: zero overlap even in 624px Tablet Split!) */}
+              {/* Center: Module Study Controls (Anti-collision 3-col centered at @[1280px]+) */}
               {route.view === 'module' && (
-                <div className="flex min-w-0 shrink-0 items-center gap-1 @[640px]:gap-1.5 @[1080px]:gap-2">
+                <div
+                  data-testid="topbar-center-group"
+                  className="flex min-w-0 shrink-0 items-center gap-0.5 @[440px]:gap-1 @[640px]:gap-1.5 @[1080px]:gap-2 @[1280px]:justify-self-center"
+                >
                   {/* View Density: 1-tap toggle on narrow header (<520px), 2-button pill on @[520px]+ */}
                   <button
                     type="button"
@@ -1229,7 +1438,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           type="button"
                           onClick={triggerRevealAllCloze}
                           title={t('topbar.revealAllCloze')}
-                          className="hidden @[960px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
+                          className="hidden @[1280px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
                         >
                           {locale === 'en' ? 'Reveal' : '全揭晓'}
                         </button>
@@ -1237,7 +1446,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           type="button"
                           onClick={triggerHideAllCloze}
                           title={t('topbar.hideAllCloze')}
-                          className="hidden @[960px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
+                          className="hidden @[1280px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
                         >
                           {locale === 'en' ? 'Hide' : '全重遮'}
                         </button>
@@ -1245,112 +1454,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     )}
                   </div>
 
-                  {/* Segmented Dual Control: Configure/Expand + Enable/Pause + Clear */}
-                  <div className="inline-flex h-8 sm:h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-                    <button
-                      type="button"
-                      data-testid="topbar-filter-toggle"
-                      aria-expanded={filterBarOpen}
-                      aria-label={t('topbar.filter')}
-                      onClick={toggleFilterBar}
+                  {/* Unified Single-Layer Filter Trigger (C10: zero outer double-border wrapper) */}
+                  <div className="inline-flex shrink-0 items-center gap-1">
+                    <UnifiedFilterTrigger
+                      open={filterBarOpen}
+                      onToggle={toggleFilterBar}
+                      activeCount={activeFilterFacetCount}
+                      enabled={filterEnabled}
+                      onToggleEnabled={toggleFilterEnabled}
+                      showPauseToggle={hasConfiguredFilters}
+                      label={locale === 'en' ? t('topbar.filter') : '筛选'}
+                      compactLabelBreakpoint="hidden @[560px]:inline"
+                      shortcutHint={
+                        shortcutBindings['toggle-filter-bar'] ? filterBarKeyLabel : undefined
+                      }
                       title={
                         shortcutBindings['toggle-filter-bar']
                           ? `${t('topbar.filter')} (${filterBarKeyLabel})`
                           : t('topbar.filter')
                       }
-                      className={cn(
-                        'inline-flex h-full min-w-[28px] sm:min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[560px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
-                        filterBarOpen
-                          ? 'bg-surface font-medium text-foreground shadow-xs ring-1 ring-border-strong'
-                          : isConceptFilterActive
-                            ? 'bg-surface font-medium text-foreground shadow-xs'
-                            : 'text-foreground/85 hover:bg-surface hover:text-foreground',
-                      )}
-                    >
-                      <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      <span className="hidden @[560px]:inline">
-                        {locale === 'en' ? t('topbar.filter') : '筛选'}
-                      </span>
-                      {activeFilterFacetCount > 0 && (
-                        <span
-                          className={cn(
-                            'rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
-                            filterEnabled
-                              ? 'bg-foreground text-background'
-                              : 'bg-muted text-muted-foreground',
-                          )}
-                        >
-                          {activeFilterFacetCount}
-                        </span>
-                      )}
-                      {filterBarOpen ? (
-                        <ChevronUp className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                      ) : (
-                        <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                      )}
-                    </button>
-
+                      ariaLabel={t('topbar.filter')}
+                      size="xs"
+                      filterGroupId="concept-filter"
+                      className="h-8 sm:h-9 xl:h-7 min-w-[28px] sm:min-w-[30px] px-1.5 @[560px]:px-2"
+                      data-testid="topbar-filter-toggle"
+                      pauseTestId="topbar-filter-enable-toggle"
+                    />
                     {hasConfiguredFilters && (
-                      <>
-                        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-                        <button
-                          type="button"
-                          data-testid="topbar-filter-enable-toggle"
-                          aria-pressed={filterEnabled}
-                          aria-label={
-                            filterEnabled
-                              ? locale === 'en'
-                                ? 'Pause filters (keep active rules)'
-                                : '暂停筛选（保留已选条件）'
-                              : locale === 'en'
-                                ? 'Resume filters'
-                                : '启用筛选'
-                          }
-                          title={
-                            filterEnabled
-                              ? locale === 'en'
-                                ? 'Filters active — click to pause while keeping rules'
-                                : '当前筛选已启用，点击暂停（保留已选条件）'
-                              : locale === 'en'
-                                ? 'Filters paused — click to resume'
-                                : '当前筛选已暂停，点击重新启用'
-                          }
-                          onClick={toggleFilterEnabled}
-                          className={cn(
-                            'inline-flex h-full items-center gap-1 rounded-md px-1.5 whitespace-nowrap transition-colors cursor-pointer',
-                            filterEnabled
-                              ? 'text-foreground hover:bg-surface font-medium'
-                              : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-                          )}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'h-1.5 w-1.5 shrink-0 rounded-full',
-                              filterEnabled ? 'bg-sem-ok' : 'bg-muted-foreground/50',
-                            )}
-                          />
-                          <span className="hidden @[700px]:inline text-[11px]">
-                            {filterEnabled
-                              ? locale === 'en'
-                                ? 'Active'
-                                : '已启用'
-                              : locale === 'en'
-                                ? 'Paused'
-                                : '已暂停'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="topbar-filter-reset"
-                          onClick={resetConceptFilter}
-                          title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                          aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                          className="ml-0.5 inline-flex h-full w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
-                        >
-                          <X className="h-3 w-3" strokeWidth={1.75} />
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        data-testid="topbar-filter-reset"
+                        data-sk-filter-trigger="true"
+                        data-sk-filter-group="concept-filter"
+                        onClick={resetConceptFilter}
+                        title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                        aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
+                        className="inline-flex h-8 w-7 sm:h-9 xl:h-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-sem-core focus:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </button>
                     )}
                   </div>
 
@@ -1389,7 +1531,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
 
               {/* Right Utilities (Container-Aware) */}
-              <div className="flex items-center gap-1 shrink-0">
+              <div
+                data-testid="topbar-right-group"
+                className={cn(
+                  'flex items-center gap-0.5 @[440px]:gap-1 shrink-0',
+                  route.view === 'module' && '@[1280px]:justify-self-end',
+                )}
+              >
                 <Button
                   size="xs"
                   variant={drawerOpen && rightPanelTab === 'ai' ? 'soft' : 'outline'}
@@ -1402,7 +1550,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   }
                   aria-label={t('topbar.aiTutor')}
                   className={cn(
-                    'h-8 sm:h-9 min-w-[30px] sm:min-w-[34px] px-1.5 @[740px]:px-2 xl:h-7 gap-1',
+                    'h-8 sm:h-9 min-w-[28px] @[440px]:min-w-[30px] sm:min-w-[34px] px-1 @[440px]:px-1.5 @[740px]:px-2 xl:h-7 gap-1',
                     drawerOpen && rightPanelTab === 'ai'
                       ? 'border border-primary/40 font-medium text-primary ring-1 ring-primary/25'
                       : 'text-primary hover:border-primary/40 hover:bg-primary-soft/50',
@@ -1414,6 +1562,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Button
                   size="xs"
                   variant="outline"
+                  data-testid="open-command-palette-btn"
                   onClick={() => setCommandOpen(true)}
                   aria-label={t('topbar.search')}
                   title={
@@ -1429,14 +1578,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           .join(locale === 'en' ? ' or ' : ' 或 ')})`
                       : t('topbar.search')
                   }
-                  className="h-8 sm:h-9 min-w-[30px] sm:min-w-[34px] px-1.5 @[780px]:px-2 xl:h-7 gap-1.5 text-muted-foreground"
+                  className="h-8 sm:h-9 min-w-[28px] @[440px]:min-w-[30px] sm:min-w-[34px] px-1 @[440px]:px-1.5 @[780px]:px-2 xl:h-7 gap-1.5 text-muted-foreground"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                   <span className="hidden @[780px]:inline">
                     {locale === 'en' ? t('topbar.search') : '检索'}
                   </span>
                   {shortcutBindings['open-command-palette'] && (
-                    <kbd className="hidden @[960px]:inline rounded border border-border bg-surface-subtle px-1 font-mono text-[10px]">
+                    <kbd className="hidden @[1320px]:inline rounded border border-border bg-surface-subtle px-1 font-mono text-[10px]">
                       {cmdPaletteKeyLabel}
                     </kbd>
                   )}
@@ -1490,7 +1639,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   data-testid="open-appearance-btn"
                   className="h-8 w-8 sm:h-9 sm:w-9 xl:h-8 xl:w-8 shrink-0"
                   onClick={() => setAppearanceOpen(true)}
-                  title={`${t('topbar.appearance')} · ${activePresetName}`}
+                  title={
+                    shortcutBindings['open-appearance']
+                      ? `${t('topbar.appearance')} · ${activePresetName} (${appearanceKeyLabel})`
+                      : `${t('topbar.appearance')} · ${activePresetName}`
+                  }
                   aria-label={t('topbar.appearance')}
                 >
                   <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1505,7 +1658,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   aria-label={t('topbar.localeToggle')}
                   className="inline-flex h-8 sm:h-9 xl:h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-subtle px-1.5 sm:px-2 text-[11px] font-semibold text-foreground hover:border-primary/45 hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Globe className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                  <Globe className="hidden @[440px]:inline h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                   <span>{activeLocaleDesc.shortLabel}</span>
                 </button>
 
@@ -1586,19 +1739,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             isAppShellSplit ? 'flex-1 min-h-0 overflow-hidden' : 'min-h-screen',
           )}
         >
-          {/* Desktop Left Sidebar (>=1280px xl only; independently collapsible via '[') */}
-          {!focusMode && !leftSidebarCollapsed && (
+          {/* Desktop Left Sidebar (>=1280px xl only; constant geometry + GPU-only glide + pinned 0px-gap footer when !isAppShellSplit) */}
+          {desktopLeftVisible && (
             <aside
+              ref={desktopLeftSidebarRef}
               data-testid="desktop-left-sidebar"
               data-kb-type={kbCopy.kbType}
               className={cn(
                 'no-print hidden xl:block w-64 shrink-0 border-r border-border bg-surface/65',
                 isAppShellSplit
                   ? 'h-full overflow-hidden'
-                  : 'sticky top-12 h-[calc(100dvh-3rem)]',
+                  : 'relative sticky top-0 -mt-12 h-[100dvh] overflow-hidden contain-[layout_style]',
               )}
             >
-              {sidebarContent}
+              {isAppShellSplit ? (
+                sidebarContent
+              ) : (
+                <>
+                  <div
+                    data-testid="desktop-left-sidebar-inner"
+                    style={{
+                      paddingBottom: 'calc(var(--sk-sidebar-footer-h, 136px) + 3rem)',
+                    }}
+                    className={cn(
+                      'h-[calc(100%+3rem)] overflow-y-auto sk-scroll-pane pt-12 transition-transform duration-200 ease-out motion-reduce:transition-none will-change-transform',
+                      isHeaderCollapsed ? '-translate-y-12' : 'translate-y-0',
+                    )}
+                  >
+                    {sidebarBrandHeader}
+                    {renderSidebarNav(false)}
+                  </div>
+                  <div
+                    ref={desktopSidebarFooterRef}
+                    data-testid="desktop-left-sidebar-footer"
+                    className="absolute inset-x-0 bottom-0 z-10 bg-surface border-t border-border p-3 space-y-2 sk-safe-bottom"
+                  >
+                    {sidebarFooterControls}
+                  </div>
+                </>
+              )}
             </aside>
           )}
 
@@ -1736,12 +1915,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </main>
           </MediaSplitLayout>
 
-          {/* Desktop Right TOC Rail with Live ScrollSpy & Mastery Summary (independently collapsible via ']') */}
-          {!focusMode && !rightTocCollapsed && !isAppShellSplit && !drawerOpen && activeModule && (
+          {/* Desktop Right TOC Rail with Constant Geometry + GPU-Only Glide */}
+          {desktopRightTocVisible && activeModule && (
             <aside
               data-testid="desktop-right-toc"
-              className="no-print hidden xl:block w-60 shrink-0 border-l border-border/70 px-4 py-6 sticky top-12 h-[calc(100dvh-3rem)] overflow-y-auto sk-scroll-pane"
+              className="no-print hidden xl:block w-60 shrink-0 border-l border-border/70 sticky top-0 -mt-12 h-[100dvh] overflow-hidden contain-[layout_style]"
             >
+              <div
+                data-testid="desktop-right-toc-inner"
+                className={cn(
+                  'h-[calc(100%+3rem)] overflow-y-auto sk-scroll-pane px-4 pt-[calc(3rem+1.5rem)] pb-[calc(4rem+3rem)] transition-transform duration-200 ease-out motion-reduce:transition-none will-change-transform',
+                  isHeaderCollapsed ? '-translate-y-12' : 'translate-y-0',
+                )}
+              >
               <div
                 data-testid="toc-mastery-box"
                 className="mb-4 rounded-lg border border-border bg-surface-subtle/60 p-2.5 space-y-1.5"
@@ -1894,10 +2080,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <div className="flex flex-wrap items-center gap-1">
                       {FLAG_COLORS.filter((c) => moduleFlagCountsByColor[c] > 0).map((color) => {
                         const meta = FLAG_META[color];
-                        const flagLabel =
-                          locale === 'en' ? EN_FLAG_LABELS[color].label : meta.label;
-                        const flagShort =
-                          locale === 'en' ? EN_FLAG_LABELS[color].shortLabel : meta.shortLabel;
+                        const count = moduleFlagCountsByColor[color];
+                        const flagShort = getStudyColorShortLabel(color, locale);
+                        const flagTooltip = formatStudyColorTooltip(
+                          'flag',
+                          color,
+                          colorLegends,
+                          locale,
+                          locale === 'en' ? `Filter (${count})` : `点击筛选 (${count})`,
+                        );
                         const active =
                           conceptFilter.flagMode === 'colors' &&
                           conceptFilter.flagColors.includes(color);
@@ -1905,12 +2096,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           <button
                             key={color}
                             type="button"
+                            data-testid={`toc-flag-color-pill-${color}`}
                             aria-pressed={active}
-                            title={
-                              locale === 'en'
-                                ? `Filter by ${flagLabel} (${moduleFlagCountsByColor[color]})`
-                                : `按${flagLabel}筛选 (${moduleFlagCountsByColor[color]})`
-                            }
+                            aria-label={flagTooltip}
+                            title={flagTooltip}
                             onClick={() => {
                               setFilterEnabled(true);
                               setConceptFilter((prev) => {
@@ -1932,7 +2121,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           >
                             <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
                             <span>{flagShort}</span>
-                            <span className="font-mono">{moduleFlagCountsByColor[color]}</span>
+                            <span className="font-mono">{count}</span>
                           </button>
                         );
                       })}
@@ -1949,10 +2138,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   const status = item.conceptId ? getConceptStatus(item.conceptId) : null;
                   const itemFlagColor = item.conceptId ? getConceptFlag(item.conceptId) : null;
                   const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
-                  const itemFlagLabel = itemFlagColor
-                    ? locale === 'en'
-                      ? EN_FLAG_LABELS[itemFlagColor].label
-                      : FLAG_META[itemFlagColor].label
+                  const itemFlagTooltip = itemFlagColor
+                    ? formatStudyColorTooltip('flag', itemFlagColor, colorLegends, locale)
                     : null;
                   const isActive = activeTocId === item.id;
                   const dimmed =
@@ -1986,10 +2173,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           />
                         )}
                         <span className="min-w-0 flex-1 leading-snug">{item.text}</span>
-                        {itemFlagMeta && itemFlagLabel && (
+                        {itemFlagMeta && itemFlagTooltip && (
                           <span
-                            title={itemFlagLabel}
-                            aria-label={itemFlagLabel}
+                            data-testid="toc-item-flag-badge"
+                            title={itemFlagTooltip}
+                            aria-label={itemFlagTooltip}
                             className={cn('mt-0.5 shrink-0', itemFlagMeta.textClass)}
                           >
                             <Flag className="h-3 w-3" strokeWidth={1.75} />
@@ -2000,13 +2188,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   );
                 })}
               </ul>
+              </div>
             </aside>
           )}
         </div>
       )}
 
+      {/* Hidden global JSON backup file picker shared by desktop & mobile sidebar footers */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json"
+        onChange={(e) => void handleImportFile(e)}
+        className="hidden"
+      />
+
       {/* Appearance, Color Theme, 3-Domain Typography & UI Language Dialog */}
       <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
+
+      {/* Singleton 5-Color Personal Legend Notes Editor (`specs/02` §3.3) */}
+      <ColorLegendEditorDialog />
+
+      {/* Singleton Interactive Cloze Flashcard Studio (`specs/04` §4.3) */}
+      <ClozeStudioModal />
 
       {/* Modular Backup, Local File Mount & AI Markdown Export Center */}
       <ExportCenterDialog
@@ -2016,6 +2220,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Keyboard Shortcuts Reference Dialog ('?') */}
       <ShortcutHelpDialog />
+
+      {/* Singleton Colored Flag Micro-Toast Host (guaranteed mounted at shell level) */}
+      <FlagMicroToastHost />
 
       {/* Non-intrusive Toast (isolated ToastContext consumer so toasts never re-render AppShell) */}
       <ToastViewport />
@@ -2085,7 +2292,7 @@ function CompactLanguageSwitcher({
           className,
         )}
       >
-        <Languages className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+        <Languages className="hidden @[440px]:inline h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
         <span>{activeOpt.label}</span>
         <ChevronDown className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
       </button>

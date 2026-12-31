@@ -58,3 +58,5 @@ jobs:
           python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/database-systems --exam-id midterm-practice
           python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/ml-transformer-demo
           python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id llm-systems-mock
+          python3 -B -X utf8 skills/course-exam-making/scripts/exam_tools.py check --course-dir courses/ml-transformer-demo --exam-id serving-systems-sprint
+          python3 -B -X utf8 skills/lecture-notes-making/scripts/course_tools.py check --course-dir courses/llm-serving-adr

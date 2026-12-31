@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Code2,
+  Flag,
   Globe,
   Languages,
   Moon,
@@ -13,6 +14,10 @@ import {
   Sun,
   Type,
 } from 'lucide-react';
+import {
+  COLOR_LEGEND_CHANNELS,
+  STUDY_COLORS,
+} from '@/lib/annotation-colors';
 import {
   AI_FONT_PRESETS,
   AI_SIZE_PRESETS,
@@ -32,7 +37,7 @@ import {
 } from '@/lib/appearance';
 import { UI_LOCALES, useI18n } from '@/lib/i18n';
 import { useInterfaceMode } from '@/lib/ux-mode';
-import { useStudy } from '@/engine/study-context';
+import { useColorLegends, useStudy } from '@/engine/study-context';
 import {
   Dialog,
   DialogContent,
@@ -41,6 +46,8 @@ import {
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { cn } from '@/lib/utils';
 
 type AppearanceTabId = 'theme' | 'typography' | 'language';
@@ -70,6 +77,19 @@ export function AppearanceDialog({
   } = useStudy();
   const { locale, t, pickText } = useI18n();
   const { mode: interfaceMode, setMode: setInterfaceMode } = useInterfaceMode();
+  const { colorLegends, openColorLegendEditor } = useColorLegends();
+
+  const configuredLegendCount = useMemo(() => {
+    let total = 0;
+    for (const ch of COLOR_LEGEND_CHANNELS) {
+      for (const color of STUDY_COLORS) {
+        if (colorLegends[ch]?.[color]?.trim()) {
+          total += 1;
+        }
+      }
+    }
+    return total;
+  }, [colorLegends]);
 
   const [activeTab, setActiveTab] = useState<AppearanceTabId>(initialTab);
 
@@ -265,8 +285,8 @@ export function AppearanceDialog({
         data-testid="appearance-dialog"
         className="w-[min(95vw,46rem)] max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
-        {/* Header + 3-Tab Switcher */}
-        <div className="border-b border-border bg-surface-subtle/50 px-4 sm:px-5 pt-4 pb-3 pr-12">
+        {/* Header + 3-Tab Switcher (C9 .sk-modal-header) */}
+        <div className="sk-modal-header bg-surface-subtle/50 pb-0">
           <DialogTitle className="flex items-center gap-2 text-base">
             <Palette className="h-4 w-4 text-primary" strokeWidth={1.75} />
             {t('appearance.title')}
@@ -275,66 +295,38 @@ export function AppearanceDialog({
             {t('appearance.subtitle')}
           </DialogDescription>
 
-          <div
-            role="tablist"
-            aria-label={t('appearance.title')}
-            className="mt-3 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'theme'}
-              data-testid="appearance-tab-theme"
-              onClick={() => setActiveTab('theme')}
-              className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-3 py-1 transition-colors cursor-pointer',
-                activeTab === 'theme'
-                  ? 'border-border-strong/75 bg-surface text-foreground font-semibold shadow-xs'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Palette className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              {t('appearance.tabTheme')}
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'typography'}
-              data-testid="appearance-tab-typography"
-              onClick={() => setActiveTab('typography')}
-              className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-3 py-1 transition-colors cursor-pointer',
-                activeTab === 'typography'
-                  ? 'border-border-strong/75 bg-surface text-foreground font-semibold shadow-xs'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Type className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              {t('appearance.tabTypography')}
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'language'}
-              data-testid="appearance-tab-language"
-              onClick={() => setActiveTab('language')}
-              className={cn(
-                'inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-3 py-1 transition-colors cursor-pointer',
-                activeTab === 'language'
-                  ? 'border-border-strong/75 bg-surface text-foreground font-semibold shadow-xs'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Languages className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              {t('appearance.tabLanguage')}
-            </button>
-          </div>
+          <UnderlineTabs<AppearanceTabId>
+            items={[
+              {
+                id: 'theme',
+                label: t('appearance.tabTheme'),
+                icon: <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'appearance-tab-theme',
+              },
+              {
+                id: 'typography',
+                label: t('appearance.tabTypography'),
+                icon: <Type className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'appearance-tab-typography',
+              },
+              {
+                id: 'language',
+                label: t('appearance.tabLanguage'),
+                icon: <Languages className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                'data-testid': 'appearance-tab-language',
+              },
+            ]}
+            value={activeTab}
+            onChange={setActiveTab}
+            ariaLabel={t('appearance.title')}
+            size="md"
+            hideBottomBorder
+            className="mt-3"
+          />
         </div>
 
-        {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto sk-scroll-pane px-4 sm:px-5 pt-4 space-y-5 sk-safe-bottom [--sk-pb:1.25rem]">
+        {/* Scrollable Tab Body (C9 .sk-modal-body) */}
+        <div className="sk-modal-body flex-1 overflow-y-auto sk-scroll-pane space-y-5">
           {/* TAB 1: COLOR THEME */}
           {activeTab === 'theme' && (
             <div role="tabpanel" aria-label={t('appearance.tabTheme')} className="space-y-5">
@@ -351,42 +343,26 @@ export function AppearanceDialog({
                   </div>
                 </div>
 
-                <div
-                  role="group"
-                  aria-label={t('appearance.modeLabel')}
-                  className="inline-flex items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-                >
-                  <button
-                    type="button"
-                    data-testid="appearance-mode-light"
-                    aria-pressed={theme === 'light'}
-                    onClick={() => setTheme('light')}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-md px-3 transition-colors cursor-pointer',
-                      theme === 'light'
-                        ? 'bg-surface font-semibold text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Sun className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    {t('appearance.modeLight')}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="appearance-mode-dark"
-                    aria-pressed={theme === 'dark'}
-                    onClick={() => setTheme('dark')}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-md px-3 transition-colors cursor-pointer',
-                      theme === 'dark'
-                        ? 'bg-surface font-semibold text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Moon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    {t('appearance.modeDark')}
-                  </button>
-                </div>
+                <SegmentedControl<'light' | 'dark'>
+                  items={[
+                    {
+                      id: 'light',
+                      label: t('appearance.modeLight'),
+                      icon: <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      'data-testid': 'appearance-mode-light',
+                    },
+                    {
+                      id: 'dark',
+                      label: t('appearance.modeDark'),
+                      icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      'data-testid': 'appearance-mode-dark',
+                    },
+                  ]}
+                  value={theme}
+                  onChange={setTheme}
+                  ariaLabel={t('appearance.modeLabel')}
+                  size="sm"
+                />
               </div>
 
               {/* Visual Theme Preset Grid */}
@@ -603,6 +579,68 @@ export function AppearanceDialog({
                       : `主按钮对比度 ${primaryBtnContrast.toFixed(1)}:1`}
                   </span>
                 </div>
+              </div>
+
+              {/* Direct Entry Row for 5-Color Annotation & Color Legend Notes (`specs/02` §3.3) */}
+              <div
+                data-testid="appearance-color-legend-section"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle/30 p-3.5"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <Flag className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                      <span>
+                        {locale === 'en'
+                          ? 'Annotation & Color Legend Notes'
+                          : '标注与配色说明'}
+                      </span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-1"
+                    >
+                      {STUDY_COLORS.map((color) => (
+                        <span
+                          key={color}
+                          className="h-2.5 w-2.5 rounded-full border border-black/10 dark:border-white/20"
+                          style={{ backgroundColor: `var(--sk-ann-${color})` }}
+                        />
+                      ))}
+                    </span>
+                    {configuredLegendCount > 0 && (
+                      <Badge
+                        variant="neutral"
+                        size="compact"
+                        className="font-mono text-[10px] tabular-nums"
+                      >
+                        {locale === 'en'
+                          ? `${configuredLegendCount}/15 set`
+                          : `已备注 ${configuredLegendCount}/15`}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    {locale === 'en'
+                      ? 'Add optional ≤10-character personal rules for Red, Yellow, Green, Blue, and Purple flags, highlights, and underlines.'
+                      : '为红、黄、绿、蓝、紫五色旗帜、高亮与画线填写 ≤10 字的个人标记说明，悬停或轻点时自动提示。'}
+                  </p>
+                </div>
+
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="appearance-open-color-legend-btn"
+                  onClick={() => {
+                    onOpenChange(false);
+                    openColorLegendEditor('flag');
+                  }}
+                  className="shrink-0 gap-1.5"
+                >
+                  <Palette className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                  <span>{t('colorLegend.entryLabel')}</span>
+                </Button>
               </div>
             </div>
           )}
@@ -1054,8 +1092,8 @@ export function AppearanceDialog({
           )}
         </div>
 
-        {/* Footer: Quiet Reset All + Single Primary CTA Done */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/40 px-4 sm:px-5 py-3">
+        {/* Footer: Quiet Reset All + Single Primary CTA Done (C9 .sk-modal-footer) */}
+        <div className="sk-modal-footer flex flex-wrap items-center justify-between bg-surface-subtle/40">
           <Button
             size="sm"
             variant="ghost"

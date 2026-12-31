@@ -203,6 +203,7 @@ export function updatePartRubricSelection(
     partEarnedMarks: evaluated.partEarnedMarks,
     earnedMarks: evaluated.earnedMarks,
     isCorrect: evaluated.isCorrect,
+    rubricSelfGraded: true,
     submitted: true,
   };
 }

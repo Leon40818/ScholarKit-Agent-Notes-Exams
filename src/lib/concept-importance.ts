@@ -436,7 +436,7 @@ export function formatImportanceEvidenceTooltip(
   dims.push(
     isEn
       ? `Knowledge Graph Hub: ${b.topologyPts}/${b.maxTopologyPts} (unlocks ${rec.downstreamCount}, hub ${Math.round(rec.hubScore * 100)}%)`
-      : `图谱枢纽度：${b.topologyPts}/${b.maxTopologyPts}（解锁下游 ${rec.downstreamCount} 项 · 枢纽 ${Math.round(rec.hubScore * 100)}%）`,
+      : `关联中心度：${b.topologyPts}/${b.maxTopologyPts}（解锁下游 ${rec.downstreamCount} 项 · 中心度 ${Math.round(rec.hubScore * 100)}%）`,
   );
   dims.push(
     isEn

@@ -6,6 +6,7 @@ import {
   type ConceptFilterState,
 } from '@/lib/concept-filter';
 import { getCourseConceptImportanceMap } from '@/lib/concept-importance';
+import { computeObjectiveVsSubjectiveMatrix } from '@/lib/exam-diagnostics';
 import { FLAG_META, normalizeFlagColor, type FlagColor } from '@/lib/flags';
 import {
   MASTERY_STATUS_META,
@@ -589,6 +590,17 @@ export function buildAiStudyPackMarkdown(options: AiStudyPackOptions): string {
       lines.push('');
     }
     sections.push(lines.join('\n').trim());
+  }
+
+  // Cross-Exam Objective vs. Subjective Diagnostic Digest (<= 1800 chars, v4.5 T4)
+  if (options.examAttempts.length > 0) {
+    const objSub = computeObjectiveVsSubjectiveMatrix({
+      course: options.course,
+      attempts: options.examAttempts,
+    });
+    if (objSub.unlocked && objSub.summaryMarkdown.trim()) {
+      sections.push(objSub.summaryMarkdown.trim());
+    }
   }
 
   // Personal Memories Section

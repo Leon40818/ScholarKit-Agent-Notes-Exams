@@ -1242,6 +1242,8 @@ test('10. db & ai-store: context_divider, telemetry, errorInfo normalization & b
       id: 'u2',
       role: 'user',
       content: 'Fresh question after divider',
+      frozenModelPayload: '<turn_context>\nNew concept notes\n</turn_context>\n\nFresh question after divider',
+      deliveredConceptIdsInPayload: ['c-new'],
       createdAt: 130,
     },
     {
@@ -1261,7 +1263,10 @@ test('10. db & ai-store: context_divider, telemetry, errorInfo normalization & b
       id: 'a2',
       role: 'assistant',
       content: 'Fresh answer after divider',
-      citedConcepts: [{ conceptId: 'c-new', titleZh: '新概念', titleEn: 'New', moduleId: 'm2' }],
+      citedConcepts: [
+        { conceptId: 'c-new', titleZh: '新概念', titleEn: 'New', moduleId: 'm2' },
+        { conceptId: 'c-passive-only', titleZh: '被动关联', titleEn: 'Passive', moduleId: 'm2' },
+      ],
       createdAt: 150,
     },
   ];
@@ -1282,12 +1287,42 @@ test('10. db & ai-store: context_divider, telemetry, errorInfo normalization & b
   assert.equal(normalized.messages[2].kind, 'context_divider');
   assert.equal(normalized.messages[4].errorInfo?.category, 'quota');
 
+  // v4.7 B7: Append-Only history window replays frozenModelPayload verbatim and aggregates
+  // deliveredConceptIds strictly from user.deliveredConceptIdsInPayload (never guessing from assistant.citedConcepts).
   const win = buildHistoryWindow(normalized.messages, 'standard');
   assert.deepEqual(win.historyMessages, [
-    { role: 'user', content: 'Fresh question after divider' },
+    {
+      role: 'user',
+      content: '<turn_context>\nNew concept notes\n</turn_context>\n\nFresh question after divider',
+    },
     { role: 'assistant', content: 'Fresh answer after divider' },
   ]);
   assert.deepEqual(win.deliveredConceptIds, ['c-new']);
+  assert.equal(win.droppedTurnCount, 0);
+
+  // Exceeding legacy 5600-char budget must still preserve all turns after divider (strictly Append-Only)
+  const longFollowUps: AiMessageRecord[] = [
+    ...normalized.messages,
+    {
+      id: 'u3',
+      role: 'user',
+      content: 'Follow-up turn',
+      frozenModelPayload: `<turn_context>${'A'.repeat(6200)}</turn_context>\n\nFollow-up turn`,
+      deliveredConceptIdsInPayload: ['c-long'],
+      createdAt: 160,
+    },
+    {
+      id: 'a3',
+      role: 'assistant',
+      content: 'Detailed follow-up answer',
+      createdAt: 170,
+    },
+  ];
+  const longWin = buildHistoryWindow(longFollowUps, 'compact');
+  assert.equal(longWin.droppedTurnCount, 0);
+  assert.equal(longWin.historyTurnsKept, 2);
+  assert.equal(longWin.historyMessages.length, 4);
+  assert.deepEqual(longWin.deliveredConceptIds, ['c-new', 'c-long']);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/dialog';
 import { FilterCheckbox, FormFieldHeader } from '@/components/ui/filter-checkbox';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { useListView } from '@/hooks/useListView';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -504,46 +505,26 @@ export function AiMemoryDrawer({
 
         {/* Filter & Search Bar */}
         <div className="shrink-0 space-y-2 border-b border-border bg-surface-subtle/45 px-4 py-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div
-              className="flex flex-wrap items-center gap-1"
-              role="tablist"
-              aria-label={isEn ? 'Filter memories by type' : '按记忆类型筛选'}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={kindFilter === 'all'}
-                data-testid="ai-memory-filter-all"
-                onClick={() => setKindFilter('all')}
-                className={cn(
-                  'rounded-full border px-2 py-0.5 text-[11px] transition-colors cursor-pointer whitespace-nowrap',
-                  kindFilter === 'all'
-                    ? 'border-border-strong bg-surface font-semibold text-foreground shadow-xs'
-                    : 'border-border bg-surface/60 font-medium text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {t('common.all')} ({countsByKind.all})
-              </button>
-              {MEMORY_KINDS.map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="tab"
-                  aria-selected={kindFilter === k}
-                  data-testid={`ai-memory-filter-${k}`}
-                  onClick={() => setKindFilter(k)}
-                  className={cn(
-                    'rounded-full border px-2 py-0.5 text-[11px] transition-colors cursor-pointer whitespace-nowrap',
-                    kindFilter === k
-                      ? 'border-border-strong bg-surface font-semibold text-foreground shadow-xs'
-                      : 'border-border bg-surface/60 font-medium text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {getShortKindLabel(k)} ({countsByKind[k]})
-                </button>
-              ))}
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <UnderlineTabs<'all' | AiMemoryKind>
+              items={[
+                {
+                  id: 'all',
+                  label: `${t('common.all')} (${countsByKind.all})`,
+                  'data-testid': 'ai-memory-filter-all',
+                },
+                ...MEMORY_KINDS.map((k) => ({
+                  id: k,
+                  label: `${getShortKindLabel(k)} (${countsByKind[k]})`,
+                  'data-testid': `ai-memory-filter-${k}`,
+                })),
+              ]}
+              value={kindFilter}
+              onChange={setKindFilter}
+              ariaLabel={isEn ? 'Filter memories by type' : '按记忆类型筛选'}
+              size="xs"
+              className="min-w-0 flex-1"
+            />
 
             <Button
               type="button"
@@ -551,7 +532,7 @@ export function AiMemoryDrawer({
               variant="outline"
               data-testid="ai-memory-add-btn"
               onClick={() => (formOpen && !form.editingId ? setFormOpen(false) : openCreateForm())}
-              className="h-6 px-2 text-[11px]"
+              className="h-6 shrink-0 px-2 text-[11px]"
             >
               <Plus className="h-3 w-3" strokeWidth={1.75} />
               {isEn ? 'Add Memory' : '新增记忆'}

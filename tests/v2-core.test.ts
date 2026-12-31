@@ -336,7 +336,11 @@ test('1. flags: pure 5-color metadata, authoritative null clear, and lossless le
   assert.equal(FLAG_META.green.label, '绿旗');
   assert.equal(FLAG_META.blue.label, '蓝旗');
   assert.equal(FLAG_META.purple.label, '紫旗');
-  assert.equal(FLAG_META.purple.keyDigit, '5');
+  assert.equal(FLAG_META.red.keyDigit, '6');
+  assert.equal(FLAG_META.yellow.keyDigit, '7');
+  assert.equal(FLAG_META.green.keyDigit, '8');
+  assert.equal(FLAG_META.blue.keyDigit, '9');
+  assert.equal(FLAG_META.purple.keyDigit, '0');
 
   // Authoritative null clears even if legacy flagged=true
   assert.equal(normalizeFlagColor(null, true), null);
@@ -1234,12 +1238,17 @@ test('8. prompts, ai-config, sanitizeMessageHistory & buildHistoryWindow', () =>
     { role: 'assistant', content: 'reply 1\n\nreply 2' },
   ]);
 
-  // buildHistoryWindow respects budget & collects deliveredConceptIds
+  // v4.7 B7: buildHistoryWindow is strictly Append-Only after latest boundary, replays frozenModelPayload
+  // verbatim, and collects deliveredConceptIds from compaction_anchor.conceptPointers + user.deliveredConceptIdsInPayload.
+  const longFrozenTurn1 = `<turn_context>\n${'U'.repeat(3200)}\n</turn_context>\n\n早期提问`;
+  const longFrozenTurn2 = `<turn_context>\n${'V'.repeat(3200)}\n</turn_context>\n\n最近提问 2PL`;
   const msgs: AiMessageRecord[] = [
     {
       id: 'm1',
       role: 'user',
-      content: 'U'.repeat(2000),
+      content: '早期提问',
+      frozenModelPayload: longFrozenTurn1,
+      deliveredConceptIdsInPayload: ['c-old'],
       createdAt: 1,
     },
     {
@@ -1247,7 +1256,7 @@ test('8. prompts, ai-config, sanitizeMessageHistory & buildHistoryWindow', () =>
       role: 'assistant',
       content: 'A'.repeat(2000),
       citedConcepts: [
-        { conceptId: 'c-old', titleZh: '旧', titleEn: 'Old', moduleId: 'mod-1' },
+        { conceptId: 'c-passive-only', titleZh: '被动关联', titleEn: 'Passive', moduleId: 'mod-1' },
       ],
       createdAt: 2,
     },
@@ -1255,6 +1264,8 @@ test('8. prompts, ai-config, sanitizeMessageHistory & buildHistoryWindow', () =>
       id: 'm3',
       role: 'user',
       content: '最近提问 2PL',
+      frozenModelPayload: longFrozenTurn2,
+      deliveredConceptIdsInPayload: ['c-two-phase-locking'],
       createdAt: 3,
     },
     {
@@ -1268,13 +1279,82 @@ test('8. prompts, ai-config, sanitizeMessageHistory & buildHistoryWindow', () =>
           titleEn: '2PL',
           moduleId: 'mod-1',
         },
+        {
+          conceptId: 'c-passive-turn2',
+          titleZh: '被动引用',
+          titleEn: 'Passive 2',
+          moduleId: 'mod-1',
+        },
       ],
       createdAt: 4,
     },
   ];
+  // Even beyond legacy 5600-char compact budget, Append-Only keeps all turns intact without head truncation
   const win = buildHistoryWindow(msgs, 'compact');
-  assert.equal(win.historyMessages.length, 2);
-  assert.deepEqual(win.deliveredConceptIds, ['c-two-phase-locking']);
+  assert.equal(win.droppedTurnCount, 0);
+  assert.equal(win.historyTurnsKept, 2);
+  assert.equal(win.historyMessages.length, 4);
+  assert.equal(win.historyMessages[0].content, longFrozenTurn1);
+  assert.equal(win.historyMessages[2].content, longFrozenTurn2);
+  assert.deepEqual(win.deliveredConceptIds, ['c-old', 'c-two-phase-locking']);
+
+  // compaction_anchor resets prefix boundary, injects rehydrated summary, and aggregates anchor conceptPointers + post-anchor payloads
+  const anchorAndFollowUp: AiMessageRecord[] = [
+    ...msgs,
+    {
+      id: 'anchor-1',
+      role: 'assistant',
+      kind: 'compaction_anchor',
+      content: '【上下文已压缩】',
+      compaction: {
+        schemaVersion: 1,
+        compactedThroughMessageId: 'm4',
+        compactedTurnCount: 2,
+        coveredUserTurns: 2,
+        learningGoal: '掌握 2PL 协议',
+        activeProblem: '区分 2PL 与死锁',
+        coveredConcepts: ['两阶段锁协议'],
+        unresolvedPoints: ['严苛 2PL 差异'],
+        conceptPointers: [
+          { conceptId: 'c-two-phase-locking', titleZh: '两阶段锁协议', titleEn: '2PL' },
+        ],
+        rehydratedPromptText: '<compacted_history>已讨论 2PL 基本定义</compacted_history>',
+        createdAt: 5,
+      },
+      createdAt: 5,
+    },
+    {
+      id: 'm5',
+      role: 'user',
+      content: '继续对比严格 2PL',
+      frozenModelPayload: '<turn_context>\nStrict 2PL notes\n</turn_context>\n\n继续对比严格 2PL',
+      deliveredConceptIdsInPayload: ['c-serializability'],
+      createdAt: 6,
+    },
+    {
+      id: 'm6',
+      role: 'assistant',
+      content: '严格 2PL 持有排他锁直到提交',
+      createdAt: 7,
+    },
+  ];
+  const anchoredWin = buildHistoryWindow(anchorAndFollowUp, 'compact');
+  assert.equal(anchoredWin.activeCompactionAnchorId, 'anchor-1');
+  assert.equal(anchoredWin.droppedTurnCount, 0);
+  assert.equal(anchoredWin.historyTurnsKept, 1);
+  assert.equal(anchoredWin.historyMessages.length, 4);
+  assert.equal(
+    anchoredWin.historyMessages[0].content,
+    '<compacted_history>已讨论 2PL 基本定义</compacted_history>',
+  );
+  assert.equal(
+    anchoredWin.historyMessages[2].content,
+    '<turn_context>\nStrict 2PL notes\n</turn_context>\n\n继续对比严格 2PL',
+  );
+  assert.deepEqual(anchoredWin.deliveredConceptIds, [
+    'c-two-phase-locking',
+    'c-serializability',
+  ]);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

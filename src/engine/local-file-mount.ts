@@ -1,5 +1,18 @@
 import Dexie, { type Table } from 'dexie';
 import {
+  STUDY_COLOR_LEGENDS_SETTING_KIND,
+  hydrateColorLegendsMirror,
+  setColorLegendsMemoryOnly,
+} from '@/lib/annotation-colors';
+import {
+  CUSTOM_INLINE_CLOZES_SETTING_KIND,
+  SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+  extractCustomInlineClozesFromUserSettings,
+  extractSuppressedSystemClozesFromUserSettings,
+  hydrateInlineClozesMirror,
+  setInlineClozesMemoryOnly,
+} from '@/lib/inline-clozes';
+import {
   loadAllTextHighlights,
   replaceAllTextHighlights,
   setTextHighlightsMemoryOnly,
@@ -17,6 +30,7 @@ import {
   mergeProgressSnapshots,
   replaceAllProgress,
   resolveImportSections,
+  stripEphemeralCachePayloadsFromThread,
   type ProgressImportSnapshot,
   type ProgressSectionKey,
   type ProgressSnapshot,
@@ -82,6 +96,26 @@ handlesDb.on('versionchange', () => {
 let memoryStoredRecord: StoredMountHandleRecord | null = null;
 let activeHandle: MountFileHandleLike | null = null;
 let lastHydratedSnapshot: ProgressSnapshot | null = null;
+let demoSandboxMemoryOnly = false;
+
+/**
+ * Enables strict in-memory sandbox isolation for standalone analytics/report demos.
+ * Guarantees zero browser IndexedDB writes and zero mounted-file disk writes.
+ */
+export function setDemoSandboxMemoryOnly(active: boolean): void {
+  demoSandboxMemoryOnly = active;
+  if (active) {
+    setTextHighlightsMemoryOnly(true);
+    setColorLegendsMemoryOnly(true);
+    setInlineClozesMemoryOnly(true);
+    setExamDatesMemoryOnly(true);
+    setPersonalCardsMemoryOnly(true);
+  }
+}
+
+export function isDemoSandboxMemoryOnly(): boolean {
+  return demoSandboxMemoryOnly;
+}
 
 type StudySnapshotProvider = () => Partial<ProgressSnapshot>;
 type AiSnapshotProvider = () => Pick<ProgressSnapshot, 'aiThreads' | 'aiMemories' | 'userSettings'>;
@@ -120,7 +154,8 @@ export function getLocalMountStatus(): LocalMountStatus {
 
 export function isLocalFileOnlyActive(): boolean {
   return Boolean(
-    privacyTransitionLock ||
+    demoSandboxMemoryOnly ||
+      privacyTransitionLock ||
       (currentStatus.mounted &&
         currentStatus.localFileOnlyMode &&
         currentStatus.permissionState === 'granted'),
@@ -273,6 +308,13 @@ export const ROOT_OWNED_SETTING_KINDS = new Set([
   'selection_action',
   'custom_macro',
   'prompt_preset',
+  'fsrs_deck_settings',
+  'srs_automation_rules',
+  'course_exam_datetime',
+  'flashcard_ui_prefs',
+  STUDY_COLOR_LEGENDS_SETTING_KIND,
+  CUSTOM_INLINE_CLOZES_SETTING_KIND,
+  SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
 ]);
 
 /**
@@ -343,17 +385,24 @@ export async function getLiveCombinedSnapshot(): Promise<ProgressSnapshot> {
       fsrsReviewLogs: studyPart?.fsrsReviewLogs ?? base.fsrsReviewLogs ?? [],
       dailyStudyStats: studyPart?.dailyStudyStats ?? base.dailyStudyStats ?? [],
       studyReports: studyPart?.studyReports ?? base.studyReports ?? [],
-      aiThreads: aiPart?.aiThreads ?? base.aiThreads ?? [],
+      aiThreads: (aiPart?.aiThreads ?? base.aiThreads ?? []).map(
+        stripEphemeralCachePayloadsFromThread,
+      ),
     };
     lastHydratedSnapshot = combined;
     return combined;
   }
 
-  const dbSnap = await loadAllProgress({ includeAiThreads: true });
+  const dbSnap = await loadAllProgress({
+    includeAiThreads: true,
+    stripEphemeralCachePayloads: true,
+  });
   // Merge in-memory threads if AI workspace has live session threads not yet in IDB
   const aiPart = aiSnapshotProvider?.();
   if (aiPart?.aiThreads && aiPart.aiThreads.length > 0 && (!dbSnap.aiThreads || dbSnap.aiThreads.length === 0)) {
-    dbSnap.aiThreads = aiPart.aiThreads;
+    dbSnap.aiThreads = aiPart.aiThreads.map(stripEphemeralCachePayloadsFromThread);
+  } else if (dbSnap.aiThreads && dbSnap.aiThreads.length > 0) {
+    dbSnap.aiThreads = dbSnap.aiThreads.map(stripEphemeralCachePayloadsFromThread);
   }
   return dbSnap;
 }
@@ -368,6 +417,8 @@ export async function importSnapshotInLocalFileOnlyMode(
   const current = await getLiveCombinedSnapshot();
   const { merged, appliedSections } = mergeProgressSnapshots(current, incoming);
   setTextHighlightsMemoryOnly(true);
+  setColorLegendsMemoryOnly(true);
+  setInlineClozesMemoryOnly(true);
   setPersonalCardsMemoryOnly(true);
   setExamDatesMemoryOnly(true);
   if (appliedSections.includes('mastery_notes')) {
@@ -379,6 +430,24 @@ export async function importSnapshotInLocalFileOnlyMode(
       persistToStorage: false,
       source: 'hydrate',
     });
+  }
+  if (
+    appliedSections.includes('mastery_notes') ||
+    appliedSections.includes('flags_collections') ||
+    appliedSections.includes('fsrs')
+  ) {
+    hydrateColorLegendsMirror(merged.userSettings ?? [], {
+      persistToStorage: false,
+      source: 'hydrate',
+    });
+    hydrateInlineClozesMirror(
+      extractCustomInlineClozesFromUserSettings(merged.userSettings ?? []),
+      extractSuppressedSystemClozesFromUserSettings(merged.userSettings ?? []),
+      {
+        persistToStorage: false,
+        source: 'hydrate',
+      },
+    );
   }
   emitSnapshotHydrate(merged);
   const written = await writeSnapshotToMountedFile(merged, { immediate: true });
@@ -483,6 +552,8 @@ async function readAndApplyFromHandle(
         parsed.incoming,
       );
       setTextHighlightsMemoryOnly(true);
+      setColorLegendsMemoryOnly(true);
+      setInlineClozesMemoryOnly(true);
       setPersonalCardsMemoryOnly(true);
       setExamDatesMemoryOnly(true);
       replaceAllTextHighlights(merged.textHighlights ?? [], {
@@ -493,6 +564,18 @@ async function readAndApplyFromHandle(
         persistToStorage: false,
         source: 'hydrate',
       });
+      hydrateColorLegendsMirror(merged.userSettings ?? [], {
+        persistToStorage: false,
+        source: 'hydrate',
+      });
+      hydrateInlineClozesMirror(
+        extractCustomInlineClozesFromUserSettings(merged.userSettings ?? []),
+        extractSuppressedSystemClozesFromUserSettings(merged.userSettings ?? []),
+        {
+          persistToStorage: false,
+          source: 'hydrate',
+        },
+      );
       emitSnapshotHydrate(merged);
       const summary = summarizeImportedSnapshot(parsed.incoming, appliedSections);
       return {
@@ -559,6 +642,8 @@ export async function inspectStoredMountHandle(): Promise<LocalMountStatus> {
     if (isPrivacy) {
       // Lock memory-only storage immediately before disk hydration so errors never leak into localStorage
       setTextHighlightsMemoryOnly(true);
+      setColorLegendsMemoryOnly(true);
+      setInlineClozesMemoryOnly(true);
       setPersonalCardsMemoryOnly(true);
       setExamDatesMemoryOnly(true);
     }
@@ -741,7 +826,14 @@ export async function mountNewLocalFile(initialSnapshot?: ProgressSnapshot): Pro
       return { ok: false, message: '未获得写入权限，挂载已取消' };
     }
 
-    const snapshot = initialSnapshot ?? (await getLiveCombinedSnapshot());
+    const rawSnapshot = initialSnapshot ?? (await getLiveCombinedSnapshot());
+    const snapshot: ProgressSnapshot =
+      rawSnapshot.aiThreads && rawSnapshot.aiThreads.length > 0
+        ? {
+            ...rawSnapshot,
+            aiThreads: rawSnapshot.aiThreads.map(stripEphemeralCachePayloadsFromThread),
+          }
+        : rawSnapshot;
     const writable = await handle.createWritable();
     await writable.write(JSON.stringify(snapshot));
     await writable.close();
@@ -880,12 +972,19 @@ async function performAtomicDiskWrite(snapshot: ProgressSnapshot): Promise<boole
     if (!handle || !currentStatus.mounted || currentStatus.permissionState !== 'granted') {
       return false;
     }
+    const cleanSnapshot: ProgressSnapshot =
+      snapshot.aiThreads && snapshot.aiThreads.length > 0
+        ? {
+            ...snapshot,
+            aiThreads: snapshot.aiThreads.map(stripEphemeralCachePayloadsFromThread),
+          }
+        : snapshot;
     const writable = await handle.createWritable();
-    await writable.write(JSON.stringify(snapshot));
+    await writable.write(JSON.stringify(cleanSnapshot));
     await writable.close();
 
     const nowIso = new Date().toISOString();
-    lastHydratedSnapshot = snapshot;
+    lastHydratedSnapshot = cleanSnapshot;
     const stored = await readStoredHandleRecord();
     if (stored) {
       await writeStoredHandleRecord({
@@ -916,7 +1015,12 @@ export async function writeSnapshotToMountedFile(
   snapshot: ProgressSnapshot,
   options?: { immediate?: boolean },
 ): Promise<boolean> {
-  if (!activeHandle || !currentStatus.mounted || currentStatus.permissionState !== 'granted') {
+  if (
+    demoSandboxMemoryOnly ||
+    !activeHandle ||
+    !currentStatus.mounted ||
+    currentStatus.permissionState !== 'granted'
+  ) {
     return false;
   }
 
@@ -1000,6 +1104,8 @@ export async function setLocalFileOnlyMode(
     privacyTransitionLock = true;
     try {
       setTextHighlightsMemoryOnly(true);
+      setColorLegendsMemoryOnly(true);
+      setInlineClozesMemoryOnly(true);
       setPersonalCardsMemoryOnly(true);
       setExamDatesMemoryOnly(true);
       replaceAllTextHighlights(fullSnapshot.textHighlights ?? [], {
@@ -1010,6 +1116,18 @@ export async function setLocalFileOnlyMode(
         persistToStorage: false,
         source: 'hydrate',
       });
+      hydrateColorLegendsMirror(fullSnapshot.userSettings ?? [], {
+        persistToStorage: false,
+        source: 'hydrate',
+      });
+      hydrateInlineClozesMirror(
+        extractCustomInlineClozesFromUserSettings(fullSnapshot.userSettings ?? []),
+        extractSuppressedSystemClozesFromUserSettings(fullSnapshot.userSettings ?? []),
+        {
+          persistToStorage: false,
+          source: 'hydrate',
+        },
+      );
       await writeStoredHandleRecord({
         ...stored,
         localFileOnlyMode: true,
@@ -1033,6 +1151,8 @@ export async function setLocalFileOnlyMode(
   // Turning OFF privacy mode: persist current in-memory snapshot back to browser storage safely
   const liveSnapshot = await getLiveCombinedSnapshot();
   setTextHighlightsMemoryOnly(false);
+  setColorLegendsMemoryOnly(false);
+  setInlineClozesMemoryOnly(false);
   setPersonalCardsMemoryOnly(false);
   setExamDatesMemoryOnly(false);
   if (stored) {
@@ -1075,6 +1195,8 @@ export async function unmountLocalFile(): Promise<void> {
   const wasPrivacyMode = isLocalFileOnlyActive();
   const liveSnapshot = wasPrivacyMode ? await getLiveCombinedSnapshot() : null;
   setTextHighlightsMemoryOnly(false);
+  setColorLegendsMemoryOnly(false);
+  setInlineClozesMemoryOnly(false);
   setPersonalCardsMemoryOnly(false);
   setExamDatesMemoryOnly(false);
 

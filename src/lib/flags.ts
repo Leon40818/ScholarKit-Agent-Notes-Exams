@@ -1,19 +1,19 @@
-export type FlagColor = 'red' | 'yellow' | 'green' | 'blue' | 'purple';
+import { STUDY_COLORS, type StudyColor } from './annotation-colors';
 
-export const FLAG_COLORS: readonly FlagColor[] = [
-  'red',
-  'yellow',
-  'green',
-  'blue',
-  'purple',
-] as const;
+export type FlagColor = StudyColor;
+
+export const FLAG_COLORS: readonly FlagColor[] = STUDY_COLORS;
+
+export type FlagKeyDigit = '6' | '7' | '8' | '9' | '0';
 
 export interface FlagColorMeta {
   color: FlagColor;
   label: string;
   enLabel: string;
   shortLabel: string;
-  keyDigit: '1' | '2' | '3' | '4' | '5';
+  enShortLabel: string;
+  keyDigit: FlagKeyDigit;
+  keyCode: 'Digit6' | 'Digit7' | 'Digit8' | 'Digit9' | 'Digit0';
   dotClass: string;
   textClass: string;
   badgeClass: string;
@@ -25,6 +25,7 @@ export interface FlagColorMeta {
 
 /**
  * Pure 5-color flag metadata (color identity only — no preset semantic rules).
+ * Top-row ergonomics (v4.7 B4): 1–5 mastery, 6–0 five-color flags (6 red, 7 yellow, 8 green, 9 blue, 0 purple).
  */
 export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
   red: {
@@ -32,7 +33,9 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
     label: '红旗',
     enLabel: 'Red flag',
     shortLabel: '红',
-    keyDigit: '1',
+    enShortLabel: 'Red',
+    keyDigit: '6',
+    keyCode: 'Digit6',
     dotClass: 'bg-flag-red',
     textClass: 'text-flag-red',
     badgeClass: 'border-flag-red/35 bg-flag-red-soft text-flag-red',
@@ -47,7 +50,9 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
     label: '黄旗',
     enLabel: 'Yellow flag',
     shortLabel: '黄',
-    keyDigit: '2',
+    enShortLabel: 'Yellow',
+    keyDigit: '7',
+    keyCode: 'Digit7',
     dotClass: 'bg-flag-yellow',
     textClass: 'text-flag-yellow',
     badgeClass: 'border-flag-yellow/35 bg-flag-yellow-soft text-flag-yellow',
@@ -62,7 +67,9 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
     label: '绿旗',
     enLabel: 'Green flag',
     shortLabel: '绿',
-    keyDigit: '3',
+    enShortLabel: 'Green',
+    keyDigit: '8',
+    keyCode: 'Digit8',
     dotClass: 'bg-flag-green',
     textClass: 'text-flag-green',
     badgeClass: 'border-flag-green/35 bg-flag-green-soft text-flag-green',
@@ -77,7 +84,9 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
     label: '蓝旗',
     enLabel: 'Blue flag',
     shortLabel: '蓝',
-    keyDigit: '4',
+    enShortLabel: 'Blue',
+    keyDigit: '9',
+    keyCode: 'Digit9',
     dotClass: 'bg-flag-blue',
     textClass: 'text-flag-blue',
     badgeClass: 'border-flag-blue/35 bg-flag-blue-soft text-flag-blue',
@@ -92,7 +101,9 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
     label: '紫旗',
     enLabel: 'Purple flag',
     shortLabel: '紫',
-    keyDigit: '5',
+    enShortLabel: 'Purple',
+    keyDigit: '0',
+    keyCode: 'Digit0',
     dotClass: 'bg-flag-purple',
     textClass: 'text-flag-purple',
     badgeClass: 'border-flag-purple/35 bg-flag-purple-soft text-flag-purple',
@@ -103,6 +114,46 @@ export const FLAG_META: Record<FlagColor, FlagColorMeta> = {
     softCssVar: 'var(--flag-purple-soft)',
   },
 };
+
+export const FLAG_DIGIT_TO_COLOR: Readonly<Record<FlagKeyDigit, FlagColor>> = {
+  '6': 'red',
+  '7': 'yellow',
+  '8': 'green',
+  '9': 'blue',
+  '0': 'purple',
+};
+
+export const FLAG_COLOR_TO_KEY_CODE: Readonly<Record<FlagColor, FlagColorMeta['keyCode']>> = {
+  red: 'Digit6',
+  yellow: 'Digit7',
+  green: 'Digit8',
+  blue: 'Digit9',
+  purple: 'Digit0',
+};
+
+/**
+ * Formats bilingual micro-toast feedback copy for 6–0 / F / picker flag transitions,
+ * aligned with `flags.toastApplied`, `flags.toastSwitched`, and `flags.toastCleared`.
+ */
+export function formatFlagFeedbackText(
+  prevColor: FlagColor | null,
+  nextColor: FlagColor | null,
+  locale: 'zh-CN' | 'en' = 'zh-CN',
+): string {
+  const isEn = locale === 'en';
+  if (!nextColor) {
+    return isEn ? 'Flag cleared' : '已清除标旗';
+  }
+  const meta = FLAG_META[nextColor];
+  if (prevColor && prevColor !== nextColor) {
+    return isEn
+      ? `Switched to ${meta.enShortLabel} flag (press ⌫ or ${meta.keyDigit} to clear)`
+      : `已切换${meta.shortLabel}旗（按 ⌫ 或再按 ${meta.keyDigit} 取消）`;
+  }
+  return isEn
+    ? `Flagged ${meta.enShortLabel} (press ${meta.keyDigit} again to clear)`
+    : `已标${meta.shortLabel}旗（再按 ${meta.keyDigit} 取消）`;
+}
 
 const FLAG_COLOR_SET = new Set<string>(FLAG_COLORS);
 

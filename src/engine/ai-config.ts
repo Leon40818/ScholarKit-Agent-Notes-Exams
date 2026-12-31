@@ -4,6 +4,7 @@ import {
   encryptWithVaultKey,
   isEncryptedSecret,
   isWebCryptoVaultSupported,
+  validateVaultPassphrase,
 } from '@/lib/crypto-vault';
 
 export const MIN_CONTEXT_WINDOW_TOKENS = 1_024;
@@ -16,7 +17,14 @@ export type AiReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high' | 'ma
 export type AiContextDepth = 'compact' | 'standard' | 'deep';
 export type AiPresetCategory = 'official' | 'cloud' | 'local';
 export type AiModelCapability = 'reasoning' | 'vision' | 'function-call' | 'free';
-export type AiModelKind = 'chat' | 'embedding' | 'image';
+export type AiModelKind = 'chat' | 'embedding' | 'rerank' | 'image';
+export type AiRerankProvider =
+  | 'openai-compatible'
+  | 'cohere'
+  | 'jina'
+  | 'dashscope'
+  | 'voyage';
+export type AiRagTopologyMode = 'intent_auto' | 'focus_only' | 'always_neighbors';
 
 export interface AiApiKeyEntry {
   id: string;
@@ -91,6 +99,20 @@ export interface AiEmbeddingConfig {
   dimensions?: number | null;
 }
 
+export interface AiRerankConfig {
+  enabled: boolean;
+  /** 'reuse_chat' reuses the active chat profile's baseUrl & API key (e.g. SiliconFlow /v1/rerank). */
+  mode: AiEmbeddingMode;
+  provider: AiRerankProvider;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  /** Final retained highest-relevance passage count (default 5, range 2..12). */
+  topN: number;
+  /** Relevance hard threshold in [0, 0.90] (default 0.35; applies when scoreKind === 'relevance'). */
+  threshold: number;
+}
+
 export interface AiImageGenConfig {
   enabled: boolean;
   mode: AiEmbeddingMode;
@@ -137,6 +159,14 @@ export interface AiConfigState {
   autoDistillMemoryMode: AiAutoDistillMemoryMode;
   /** Tier-2 BYOK semantic embedding config (keys strictly isolated in Web Storage). */
   embedding?: AiEmbeddingConfig;
+  /** Cross-encoder precision rerank config (7th vault secret slot, keys isolated in Web Storage). */
+  rerank?: AiRerankConfig;
+  /** Maximum retrieved course passages per turn (default 5, range 2..12; synced with rerank.topN). */
+  ragTopN?: number;
+  /** Prerequisite/sibling topology expansion mode (default 'intent_auto'). */
+  ragTopologyMode?: AiRagTopologyMode;
+  /** Enables local zero-cost kb_search / kb_read agent tools during answers (default true). */
+  enableKbAgentTools?: boolean;
   /** Independent image generation API config (keys strictly isolated in Web Storage). */
   imageGen?: AiImageGenConfig;
   /** Opt-in remote PlantUML rendering endpoint & privacy consent flag. */
@@ -151,6 +181,8 @@ export interface AiConfigState {
   vaultVerifier?: string;
   /** Remembers user preference when explicitly choosing "Skip protection & save". */
   vaultOnboardingSkipped?: boolean;
+  /** Marks that Step 1 initial connection setup has been completed (unlocks Steps 2–5). */
+  setupCompleted?: boolean;
   /** Local-only exam behavioral telemetry toggle (default true, zero remote upload). */
   examTelemetryEnabled?: boolean;
 }
@@ -174,6 +206,7 @@ export interface AiPresetTemplate {
 
 export const AI_CONFIG_STORAGE_KEY = 'scholarkit:ai-config:v1';
 export const AI_CONFIG_CHANGE_EVENT = 'scholarkit:ai-config-changed';
+export const AI_VAULT_RESET_EVENT = 'scholarkit:ai-vault-reset';
 export const DEFAULT_CORS_PROXY_URL = '/api/ai-proxy';
 export const DEFAULT_CORS_PROXY_HEALTH_URL = '/api/ai-proxy/health';
 
@@ -655,6 +688,19 @@ export function createDefaultAiConfig(): AiConfigState {
       model: 'BAAI/bge-m3',
       dimensions: null,
     },
+    rerank: {
+      enabled: false,
+      mode: 'reuse_chat',
+      provider: 'openai-compatible',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      apiKey: '',
+      model: 'BAAI/bge-reranker-v2-m3',
+      topN: 5,
+      threshold: 0.35,
+    },
+    ragTopN: 5,
+    ragTopologyMode: 'intent_auto',
+    enableKbAgentTools: true,
     imageGen: {
       enabled: false,
       mode: 'reuse_chat',
@@ -1063,7 +1109,10 @@ function normalizeModels(rawModels: unknown, activeModel: string): AiModelEntry[
           ? Math.round(Math.min(MAX_CONTEXT_WINDOW_TOKENS, rawMaxOut))
           : undefined;
       const modelKind: AiModelKind | undefined =
-        obj.modelKind === 'chat' || obj.modelKind === 'embedding' || obj.modelKind === 'image'
+        obj.modelKind === 'chat' ||
+        obj.modelKind === 'embedding' ||
+        obj.modelKind === 'rerank' ||
+        obj.modelKind === 'image'
           ? obj.modelKind
           : undefined;
       out.push({
@@ -1201,6 +1250,37 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
     autoDistillMemoryMode:
       obj.autoDistillMemoryMode === 'auto_safe' ? 'auto_safe' : 'staging',
     embedding: normalizeEmbeddingConfig(obj.embedding, defaults.embedding!),
+    ...(() => {
+      const normalizedRerank = normalizeRerankConfig(
+        obj.rerank,
+        defaults.rerank!,
+        obj.ragTopN,
+      );
+      const explicitTopN =
+        obj.ragTopN !== undefined
+          ? Math.round(clampNumber(obj.ragTopN, 2, 12, normalizedRerank.topN))
+          : normalizedRerank.topN;
+      const syncedRerank: AiRerankConfig =
+        obj.rerank &&
+        typeof obj.rerank === 'object' &&
+        (obj.rerank as Record<string, unknown>).topN !== undefined
+          ? normalizedRerank
+          : { ...normalizedRerank, topN: explicitTopN };
+      const ragTopologyMode: AiRagTopologyMode =
+        obj.ragTopologyMode === 'focus_only' ||
+        obj.ragTopologyMode === 'always_neighbors' ||
+        obj.ragTopologyMode === 'intent_auto'
+          ? obj.ragTopologyMode
+          : 'intent_auto';
+      const enableKbAgentTools =
+        typeof obj.enableKbAgentTools === 'boolean' ? obj.enableKbAgentTools : true;
+      return {
+        rerank: syncedRerank,
+        ragTopN: syncedRerank.topN,
+        ragTopologyMode,
+        enableKbAgentTools,
+      };
+    })(),
     imageGen: normalizeImageGenConfig(obj.imageGen, defaults.imageGen!),
     plantuml: normalizePlantUmlConfig(obj.plantuml, defaults.plantuml!),
     webSearch: normalizeWebSearchConfig(obj.webSearch, defaults.webSearch!),
@@ -1212,6 +1292,7 @@ export function normalizeAiConfig(raw: unknown, detectedMode?: AiStorageMode): A
       ? { vaultVerifier: obj.vaultVerifier.trim() }
       : {}),
     ...(obj.vaultOnboardingSkipped ? { vaultOnboardingSkipped: true } : {}),
+    ...(obj.setupCompleted ? { setupCompleted: true } : {}),
     examTelemetryEnabled:
       typeof obj.examTelemetryEnabled === 'boolean' ? obj.examTelemetryEnabled : true,
   };
@@ -1237,6 +1318,42 @@ function normalizeEmbeddingConfig(
     apiKey: typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '',
     model: typeof obj.model === 'string' ? obj.model.trim() : fallback.model,
     dimensions,
+  };
+}
+
+function normalizeRerankConfig(
+  raw: unknown,
+  fallback: AiRerankConfig,
+  topLevelRagTopN?: unknown,
+): AiRerankConfig {
+  const defaultTopN = Math.round(clampNumber(topLevelRagTopN, 2, 12, fallback.topN));
+  if (!raw || typeof raw !== 'object') {
+    return { ...fallback, topN: defaultTopN };
+  }
+  const obj = raw as Record<string, unknown>;
+  const provider: AiRerankProvider =
+    obj.provider === 'openai-compatible' ||
+    obj.provider === 'cohere' ||
+    obj.provider === 'jina' ||
+    obj.provider === 'dashscope' ||
+    obj.provider === 'voyage'
+      ? obj.provider
+      : fallback.provider;
+  const topN = Math.round(clampNumber(obj.topN ?? topLevelRagTopN, 2, 12, defaultTopN));
+  const rawThreshold = clampNumber(obj.threshold, 0, 0.9, fallback.threshold);
+  const threshold = Math.round(rawThreshold * 100) / 100;
+  return {
+    enabled: Boolean(obj.enabled),
+    mode: obj.mode === 'custom' ? 'custom' : 'reuse_chat',
+    provider,
+    baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim() : fallback.baseUrl,
+    apiKey: typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '',
+    model:
+      typeof obj.model === 'string' && obj.model.trim()
+        ? obj.model.trim()
+        : fallback.model,
+    topN,
+    threshold,
   };
 }
 
@@ -1319,8 +1436,8 @@ function normalizeWebSearchConfig(
 }
 
 /**
- * Collects all configured secrets across all 6 slots (chat profiles, key pools, custom sensitive headers,
- * embedding, imageGen, and webSearch) so error messages and logs are deterministically scrubbed.
+ * Collects all configured secrets across all 7 slots (chat profiles, key pools, custom sensitive headers,
+ * embedding, rerank, imageGen, and webSearch) so error messages and logs are deterministically scrubbed.
  */
 export function collectSecretsForRedaction(
   config?: Partial<AiConfigState> | null,
@@ -1340,6 +1457,7 @@ export function collectSecretsForRedaction(
       for (const hs of extractSensitiveHeaderSecrets(p.customHeadersJson)) add(hs);
     }
     add(config.embedding?.apiKey);
+    add(config.rerank?.apiKey);
     add(config.imageGen?.apiKey);
     add(config.webSearch?.apiKey);
   }
@@ -1413,6 +1531,37 @@ export function isProfileReady(profile: AiProfile | null | undefined): boolean {
   if (!profile.baseUrl.trim() || !profile.model.trim()) return false;
   if (getEnabledApiKeys(profile).length > 0) return true;
   return allowsEmptyApiKey(profile);
+}
+
+export type ProfileReadinessDiagnosis =
+  | { ready: true }
+  | {
+      ready: false;
+      reason: 'vault_locked' | 'missing_connection' | 'missing_model';
+      targetTab: 'connection' | 'models' | 'transport';
+    };
+
+/**
+ * Diagnoses why a profile cannot send requests yet and routes directly to the
+ * exact workflow step (Step 1 connection/key, Step 2 model, or Step 5 unlock).
+ */
+export function diagnoseProfileReadiness(
+  profile: AiProfile | null | undefined,
+  vaultLocked = isAiVaultLocked(),
+): ProfileReadinessDiagnosis {
+  if (vaultLocked) {
+    return { ready: false, reason: 'vault_locked', targetTab: 'transport' };
+  }
+  if (!profile || !profile.baseUrl.trim()) {
+    return { ready: false, reason: 'missing_connection', targetTab: 'connection' };
+  }
+  if (!allowsEmptyApiKey(profile) && getEnabledApiKeys(profile).length === 0) {
+    return { ready: false, reason: 'missing_connection', targetTab: 'connection' };
+  }
+  if (!profile.model.trim()) {
+    return { ready: false, reason: 'missing_model', targetTab: 'models' };
+  }
+  return { ready: true };
 }
 
 export function getActiveAiProfile(config: AiConfigState): AiProfile {
@@ -1575,8 +1724,54 @@ export function resolveEmbeddingKeyPortal(
   return { url: 'https://cloud.siliconflow.com/account/ak', labelZh: '获取向量 Key', labelEn: 'Get Embed Key' };
 }
 
+export function resolveRerankKeyPortal(
+  rerankConfig: Pick<AiRerankConfig, 'provider' | 'baseUrl'>,
+): ApiKeyPortalLink {
+  const urlLower = (rerankConfig.baseUrl || '').toLowerCase();
+  if (rerankConfig.provider === 'cohere' || urlLower.includes('cohere.com')) {
+    return {
+      url: 'https://dashboard.cohere.com/api-keys',
+      labelZh: '获取重排 Key',
+      labelEn: 'Get Rerank Key',
+    };
+  }
+  if (rerankConfig.provider === 'jina' || urlLower.includes('jina.ai')) {
+    return {
+      url: 'https://jina.ai/reranker/',
+      labelZh: '获取重排 Key',
+      labelEn: 'Get Rerank Key',
+    };
+  }
+  if (rerankConfig.provider === 'voyage' || urlLower.includes('voyageai.com')) {
+    return {
+      url: 'https://dash.voyageai.com/api-keys',
+      labelZh: '获取重排 Key',
+      labelEn: 'Get Rerank Key',
+    };
+  }
+  if (rerankConfig.provider === 'dashscope' || urlLower.includes('dashscope.aliyuncs.com')) {
+    return {
+      url: 'https://bailian.console.aliyun.com/',
+      labelZh: '获取重排 Key',
+      labelEn: 'Get Rerank Key',
+    };
+  }
+  if (urlLower.includes('siliconflow.cn')) {
+    return {
+      url: 'https://cloud.siliconflow.cn/account/ak',
+      labelZh: '获取重排 Key',
+      labelEn: 'Get Rerank Key',
+    };
+  }
+  return {
+    url: 'https://cloud.siliconflow.com/account/ak',
+    labelZh: '获取重排 Key',
+    labelEn: 'Get Rerank Key',
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// Write-Only Secret Isolation DTO + sk_enc_v2 Single-Derivation Vault (All 6 Slots)
+// Write-Only Secret Isolation DTO + sk_enc_v2 Single-Derivation Vault (All 7 Slots)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type SecretSlotStatus = 'empty' | 'persisted_locked' | 'vault_locked';
@@ -1614,6 +1809,7 @@ export interface ProfileSecretPatch {
 export interface AiConfigSecretPatches {
   profiles?: Record<string, ProfileSecretPatch>;
   embeddingApiKey?: SecretSlotIntent;
+  rerankApiKey?: SecretSlotIntent;
   imageGenApiKey?: SecretSlotIntent;
   webSearchApiKey?: SecretSlotIntent;
 }
@@ -1630,11 +1826,12 @@ export interface ProfileSecretUiSummary {
 }
 
 export interface SanitizedAiConfigSnapshot {
-  /** Safe config clone with all 6 secret slots stripped from DOM/React state. */
+  /** Safe config clone with all 7 secret slots stripped from DOM/React state. */
   config: AiConfigState;
   vaultLocked: boolean;
   profiles: Record<string, ProfileSecretUiSummary>;
   embeddingApiKey: SecretSlotSummary;
+  rerankApiKey: SecretSlotSummary;
   imageGenApiKey: SecretSlotSummary;
   webSearchApiKey: SecretSlotSummary;
 }
@@ -1676,6 +1873,7 @@ export function hasAnyConfiguredSecret(cfg: AiConfigState | null | undefined): b
     if (hasSensitiveCustomHeaders(p.customHeadersJson)) return true;
   }
   if (cfg.embedding?.apiKey.trim()) return true;
+  if (cfg.rerank?.apiKey.trim()) return true;
   if (cfg.imageGen?.apiKey.trim()) return true;
   if (cfg.webSearch?.apiKey.trim()) return true;
   return false;
@@ -1712,62 +1910,225 @@ function hasAnyEncryptedSecrets(cfg: AiConfigState): boolean {
     if (isEncryptedSecret(p.customHeadersJson)) return true;
   }
   if (isEncryptedSecret(cfg.embedding?.apiKey)) return true;
+  if (isEncryptedSecret(cfg.rerank?.apiKey)) return true;
   if (isEncryptedSecret(cfg.imageGen?.apiKey)) return true;
   if (isEncryptedSecret(cfg.webSearch?.apiKey)) return true;
   return false;
 }
 
+export type AiSetupState =
+  | 'uninitialized'
+  | 'legacy_plaintext'
+  | 'local_keyless'
+  | 'session_ephemeral'
+  | 'encrypted_unlocked'
+  | 'encrypted_locked';
+
+export interface AiSetupStatus {
+  state: AiSetupState;
+  isInitialized: boolean;
+  requiresPassphraseForLocalSecret: boolean;
+  webCryptoSupported: boolean;
+  hasAnySecret: boolean;
+  hasEncryptedSecret: boolean;
+}
+
 /**
- * Strictly preserves all 6 encrypted secret slots on disk when vault is locked.
- * Never lets plaintext keys mix into an encrypted payload or wipe encrypted key pools / custom headers.
+ * 6-state initialization classifier for the 5-step AI setup workflow:
+ * - `encrypted_unlocked` / `encrypted_locked`: all 5 steps unlocked
+ * - `legacy_plaintext`: pre-upgrade local plaintext user -> NEVER locked out (`isInitialized: true`)
+ * - `local_keyless`: local Ollama/LM Studio with zero secrets -> completed Step 1 without password
+ * - `session_ephemeral`: tab-only session mode (or file:// without WebCrypto)
+ * - `uninitialized`: fresh user or post-reset -> Steps 2–5 softly locked until Step 1 completes
+ */
+export function getAiSetupState(cfgOverride?: AiConfigState | null): AiSetupStatus {
+  const webCryptoSupported = isWebCryptoVaultSupported();
+  const raw = cfgOverride !== undefined ? cfgOverride : readRawStoredAiConfig();
+
+  if (!raw) {
+    return {
+      state: 'uninitialized',
+      isInitialized: false,
+      requiresPassphraseForLocalSecret: webCryptoSupported,
+      webCryptoSupported,
+      hasAnySecret: false,
+      hasEncryptedSecret: false,
+    };
+  }
+
+  const hasEncryptedSecret = hasAnyEncryptedSecrets(raw);
+  const hasAnySecret = hasEncryptedSecret || hasAnyConfiguredSecret(raw);
+
+  if (hasEncryptedSecret) {
+    const unlocked = isAiVaultUnlocked();
+    return {
+      state: unlocked ? 'encrypted_unlocked' : 'encrypted_locked',
+      isInitialized: true,
+      requiresPassphraseForLocalSecret: false,
+      webCryptoSupported,
+      hasAnySecret: true,
+      hasEncryptedSecret: true,
+    };
+  }
+
+  if (!webCryptoSupported) {
+    const initialized = Boolean(raw.setupCompleted || hasAnySecret);
+    return {
+      state: initialized ? 'session_ephemeral' : 'uninitialized',
+      isInitialized: initialized,
+      requiresPassphraseForLocalSecret: false,
+      webCryptoSupported: false,
+      hasAnySecret,
+      hasEncryptedSecret: false,
+    };
+  }
+
+  if (raw.storageMode === 'session') {
+    const initialized = Boolean(raw.setupCompleted || hasAnySecret);
+    return {
+      state: initialized ? 'session_ephemeral' : 'uninitialized',
+      isInitialized: initialized,
+      requiresPassphraseForLocalSecret: false,
+      webCryptoSupported: true,
+      hasAnySecret,
+      hasEncryptedSecret: false,
+    };
+  }
+
+  if (hasAnySecret) {
+    return {
+      state: 'legacy_plaintext',
+      isInitialized: true,
+      requiresPassphraseForLocalSecret: true,
+      webCryptoSupported: true,
+      hasAnySecret: true,
+      hasEncryptedSecret: false,
+    };
+  }
+
+  if (raw.setupCompleted) {
+    return {
+      state: 'local_keyless',
+      isInitialized: true,
+      requiresPassphraseForLocalSecret: true,
+      webCryptoSupported: true,
+      hasAnySecret: false,
+      hasEncryptedSecret: false,
+    };
+  }
+
+  return {
+    state: 'uninitialized',
+    isInitialized: false,
+    requiresPassphraseForLocalSecret: true,
+    webCryptoSupported: true,
+    hasAnySecret: false,
+    hasEncryptedSecret: false,
+  };
+}
+
+/**
+ * Strictly preserves all 6 encrypted secret slots AND freezes `provider`/`baseUrl`
+ * + `profiles` membership while vault is locked to block cross-provider secret exfiltration.
  */
 function preserveLockedEncryptedSecrets(
   next: AiConfigState,
   storedLocked: AiConfigState,
 ): AiConfigState {
-  const storedById = new Map<string, AiProfile>(storedLocked.profiles.map((p) => [p.id, p]));
-  const mergedProfiles = next.profiles.map((p) => {
-    const prev = storedById.get(p.id);
-    if (!prev) {
-      // Locked vault hard gate: newly added profiles cannot store plaintext keys while locked
-      return {
-        ...p,
-        apiKey: '',
-        apiKeys: [],
-        customHeadersJson: hasSensitiveCustomHeaders(p.customHeadersJson) ? '' : p.customHeadersJson,
-      };
-    }
+  const nextById = new Map<string, AiProfile>(next.profiles.map((p) => [p.id, p]));
+  // Freeze profile membership while locked (ignore additions/deletions)
+  const mergedProfiles = storedLocked.profiles.map((prev) => {
+    const incoming = nextById.get(prev.id);
+    if (!incoming) return prev;
+    const prevHasEncSlot =
+      isEncryptedSecret(prev.apiKey) ||
+      Boolean(prev.apiKeys?.some((k) => isEncryptedSecret(k.key))) ||
+      isEncryptedSecret(prev.customHeadersJson);
     return {
-      ...p,
+      ...incoming,
+      // Hard anti-exfiltration freeze: never mutate provider/baseUrl on a locked encrypted profile
+      provider: prevHasEncSlot ? prev.provider : incoming.provider,
+      baseUrl: prevHasEncSlot ? prev.baseUrl : incoming.baseUrl,
       apiKey: prev.apiKey,
       apiKeys: prev.apiKeys,
-      customHeadersJson: isEncryptedSecret(prev.customHeadersJson) || hasSensitiveCustomHeaders(prev.customHeadersJson)
-        ? prev.customHeadersJson
-        : p.customHeadersJson,
+      customHeadersJson:
+        isEncryptedSecret(prev.customHeadersJson) ||
+        hasSensitiveCustomHeaders(prev.customHeadersJson)
+          ? prev.customHeadersJson
+          : incoming.customHeadersJson,
     };
   });
+
+  const hasAnyLockedProfile = storedLocked.profiles.some(
+    (p) =>
+      isEncryptedSecret(p.apiKey) ||
+      Boolean(p.apiKeys?.some((k) => isEncryptedSecret(k.key))) ||
+      isEncryptedSecret(p.customHeadersJson),
+  );
+  const embLocked =
+    hasAnyLockedProfile ||
+    Boolean(storedLocked.embedding && isEncryptedSecret(storedLocked.embedding.apiKey));
+  const rerankLocked =
+    Boolean(storedLocked.vaultEncrypted) ||
+    hasAnyEncryptedSecrets(storedLocked) ||
+    Boolean(storedLocked.rerank && isEncryptedSecret(storedLocked.rerank.apiKey));
+  const imgLocked =
+    hasAnyLockedProfile ||
+    Boolean(storedLocked.imageGen && isEncryptedSecret(storedLocked.imageGen.apiKey));
+  const webLocked =
+    hasAnyLockedProfile ||
+    Boolean(storedLocked.webSearch && isEncryptedSecret(storedLocked.webSearch.apiKey));
+
   return {
     ...next,
+    activeProfileId: mergedProfiles.some((p) => p.id === next.activeProfileId)
+      ? next.activeProfileId
+      : storedLocked.activeProfileId,
     storageMode: storedLocked.storageMode,
+    useCorsProxy: storedLocked.useCorsProxy,
+    corsProxyUrl: storedLocked.corsProxyUrl,
     vaultEncrypted: true,
     vaultSalt: storedLocked.vaultSalt,
     vaultVerifier: storedLocked.vaultVerifier,
+    ...(storedLocked.setupCompleted ? { setupCompleted: true } : {}),
     profiles: mergedProfiles,
     embedding: next.embedding
       ? {
           ...next.embedding,
+          mode: embLocked && storedLocked.embedding ? storedLocked.embedding.mode : next.embedding.mode,
+          provider: embLocked && storedLocked.embedding ? storedLocked.embedding.provider : next.embedding.provider,
+          baseUrl: embLocked && storedLocked.embedding ? storedLocked.embedding.baseUrl : next.embedding.baseUrl,
           apiKey: storedLocked.embedding?.apiKey || '',
         }
       : storedLocked.embedding,
+    rerank: next.rerank
+      ? {
+          ...next.rerank,
+          mode: rerankLocked && storedLocked.rerank ? storedLocked.rerank.mode : next.rerank.mode,
+          provider:
+            rerankLocked && storedLocked.rerank
+              ? storedLocked.rerank.provider
+              : next.rerank.provider,
+          baseUrl:
+            rerankLocked && storedLocked.rerank
+              ? storedLocked.rerank.baseUrl
+              : next.rerank.baseUrl,
+          apiKey: storedLocked.rerank?.apiKey || '',
+        }
+      : storedLocked.rerank,
     imageGen: next.imageGen
       ? {
           ...next.imageGen,
+          mode: imgLocked && storedLocked.imageGen ? storedLocked.imageGen.mode : next.imageGen.mode,
+          protocol: imgLocked && storedLocked.imageGen ? storedLocked.imageGen.protocol : next.imageGen.protocol,
+          baseUrl: imgLocked && storedLocked.imageGen ? storedLocked.imageGen.baseUrl : next.imageGen.baseUrl,
           apiKey: storedLocked.imageGen?.apiKey || '',
         }
       : storedLocked.imageGen,
     webSearch: next.webSearch
       ? {
           ...next.webSearch,
+          provider: webLocked && storedLocked.webSearch ? storedLocked.webSearch.provider : next.webSearch.provider,
           apiKey: storedLocked.webSearch?.apiKey || '',
         }
       : storedLocked.webSearch,
@@ -1834,6 +2195,9 @@ function redactLockedSecretsForSyncRead(cfg: AiConfigState): AiConfigState {
     embedding: cfg.embedding
       ? { ...cfg.embedding, apiKey: isEncryptedSecret(cfg.embedding.apiKey) ? '' : cfg.embedding.apiKey }
       : undefined,
+    rerank: cfg.rerank
+      ? { ...cfg.rerank, apiKey: isEncryptedSecret(cfg.rerank.apiKey) ? '' : cfg.rerank.apiKey }
+      : undefined,
     imageGen: cfg.imageGen
       ? { ...cfg.imageGen, apiKey: isEncryptedSecret(cfg.imageGen.apiKey) ? '' : cfg.imageGen.apiKey }
       : undefined,
@@ -1884,6 +2248,14 @@ async function encryptConfigSecrets(
           ...cfg.embedding,
           apiKey: cfg.embedding.apiKey
             ? await encryptWithVaultKey(cfg.embedding.apiKey, key)
+            : '',
+        }
+      : undefined,
+    rerank: cfg.rerank
+      ? {
+          ...cfg.rerank,
+          apiKey: cfg.rerank.apiKey
+            ? await encryptWithVaultKey(cfg.rerank.apiKey, key)
             : '',
         }
       : undefined,
@@ -1958,6 +2330,14 @@ async function decryptConfigSecrets(
             : '',
         }
       : undefined,
+    rerank: cfg.rerank
+      ? {
+          ...cfg.rerank,
+          apiKey: cfg.rerank.apiKey
+            ? await decryptWithVaultKey(cfg.rerank.apiKey, key)
+            : '',
+        }
+      : undefined,
     imageGen: cfg.imageGen
       ? {
           ...cfg.imageGen,
@@ -2012,12 +2392,14 @@ export function getSanitizedAiConfigForUi(): SanitizedAiConfigSnapshot {
       ...source,
       profiles: sanitizedProfiles,
       embedding: source.embedding ? { ...source.embedding, apiKey: '' } : undefined,
+      rerank: source.rerank ? { ...source.rerank, apiKey: '' } : undefined,
       imageGen: source.imageGen ? { ...source.imageGen, apiKey: '' } : undefined,
       webSearch: source.webSearch ? { ...source.webSearch, apiKey: '' } : undefined,
     },
     vaultLocked: locked,
     profiles: profilesSummary,
     embeddingApiKey: describeSecretSlot(source.embedding?.apiKey, locked),
+    rerankApiKey: describeSecretSlot(source.rerank?.apiKey, locked),
     imageGenApiKey: describeSecretSlot(source.imageGen?.apiKey, locked),
     webSearchApiKey: describeSecretSlot(source.webSearch?.apiKey, locked),
   };
@@ -2032,6 +2414,7 @@ function applySecretIntent(prevValue: string, intent?: SecretSlotIntent): string
 function hasSecretMutationInPatches(patches?: AiConfigSecretPatches): boolean {
   if (!patches) return false;
   if (patches.embeddingApiKey && patches.embeddingApiKey.action !== 'keep') return true;
+  if (patches.rerankApiKey && patches.rerankApiKey.action !== 'keep') return true;
   if (patches.imageGenApiKey && patches.imageGenApiKey.action !== 'keep') return true;
   if (patches.webSearchApiKey && patches.webSearchApiKey.action !== 'keep') return true;
   for (const pp of Object.values(patches.profiles ?? {})) {
@@ -2086,34 +2469,41 @@ function mergeCustomHeadersWithPatches(
   return Object.keys(nextObj).length > 0 ? JSON.stringify(nextObj, null, 2) : '';
 }
 
-/**
- * Merges a sanitized UI draft + explicit `keep / replace / clear` secret patches with the
- * in-memory real secret closure and persists asynchronously (awaiting `sk_enc_v2` encryption).
- * Hard-blocks any secret mutation while the vault is locked.
- */
-export async function saveAiConfigWithSecretPatches(
+let vaultMutationQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueVaultMutation<T>(task: () => Promise<T>): Promise<T> {
+  const next = vaultMutationQueue.then(task, task);
+  vaultMutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+let vaultUnlockFailureCount = 0;
+let vaultUnlockCooldownUntil = 0;
+const VAULT_BACKOFF_SCHEDULE_SEC = [1, 2, 4, 8, 15] as const;
+
+export function getVaultUnlockBackoffStatus(nowMs = Date.now()): {
+  failureCount: number;
+  cooldownRemainingMs: number;
+} {
+  return {
+    failureCount: vaultUnlockFailureCount,
+    cooldownRemainingMs: Math.max(0, vaultUnlockCooldownUntil - nowMs),
+  };
+}
+
+export function resetVaultUnlockBackoff(): void {
+  vaultUnlockFailureCount = 0;
+  vaultUnlockCooldownUntil = 0;
+}
+
+function mergeSanitizedDraftWithSecretPatches(
   sanitizedDraft: AiConfigState,
-  patches: AiConfigSecretPatches = {},
-): Promise<
-  | { ok: true; config: AiConfigState; secretMutated: boolean }
-  | { ok: false; error: 'vault_locked'; message: string }
-> {
-  const locked = isAiVaultLocked();
-  const secretMutated = hasSecretMutationInPatches(patches);
-  if (locked && secretMutated) {
-    return {
-      ok: false,
-      error: 'vault_locked',
-      message: '访问密码已锁定，请先输入访问密码解锁后再修改或删除 API 密钥。',
-    };
-  }
-
-  if (locked) {
-    const saved = await saveAiConfigAsync(sanitizedDraft);
-    return { ok: true, config: saved, secretMutated: false };
-  }
-
-  const currentReal = loadAiConfig();
+  patches: AiConfigSecretPatches,
+  currentReal: AiConfigState,
+): AiConfigState {
   const realProfileById = new Map<string, AiProfile>(currentReal.profiles.map((p) => [p.id, p]));
 
   const mergedProfiles: AiProfile[] = sanitizedDraft.profiles.map((draftP) => {
@@ -2207,7 +2597,7 @@ export async function saveAiConfigWithSecretPatches(
     };
   });
 
-  const merged: AiConfigState = {
+  return {
     ...sanitizedDraft,
     profiles: mergedProfiles,
     embedding: sanitizedDraft.embedding
@@ -2216,6 +2606,12 @@ export async function saveAiConfigWithSecretPatches(
           apiKey: applySecretIntent(currentReal.embedding?.apiKey ?? '', patches.embeddingApiKey),
         }
       : currentReal.embedding,
+    rerank: sanitizedDraft.rerank
+      ? {
+          ...sanitizedDraft.rerank,
+          apiKey: applySecretIntent(currentReal.rerank?.apiKey ?? '', patches.rerankApiKey),
+        }
+      : currentReal.rerank,
     imageGen: sanitizedDraft.imageGen
       ? {
           ...sanitizedDraft.imageGen,
@@ -2229,9 +2625,282 @@ export async function saveAiConfigWithSecretPatches(
         }
       : currentReal.webSearch,
   };
+}
 
-  const saved = await saveAiConfigAsync(merged);
-  return { ok: true, config: saved, secretMutated };
+/**
+ * Atomic Zero-Plaintext-TOCTOU Save & Encrypt:
+ * Merges config + secret patches strictly in memory, encrypts with `sk_enc_v2`,
+ * and executes ONE single `localStorage.setItem` write (zero millisecond plaintext window).
+ * Serialized via FIFO `vaultMutationQueue`.
+ */
+export async function saveAndEncryptAiConfigWithSecretPatches(
+  sanitizedDraft: AiConfigState,
+  patches: AiConfigSecretPatches = {},
+  options?: {
+    passphrase?: string;
+    markSetupCompleted?: boolean;
+    enforceEncryptionForLocalSecrets?: boolean;
+  },
+): Promise<
+  | { ok: true; config: AiConfigState; secretMutated: boolean }
+  | {
+      ok: false;
+      error:
+        | 'vault_locked'
+        | 'passphrase_required'
+        | 'invalid_passphrase'
+        | 'webcrypto_unavailable';
+      message: string;
+    }
+> {
+  return enqueueVaultMutation(async () => {
+    const locked = isAiVaultLocked();
+    const secretMutated = hasSecretMutationInPatches(patches);
+    if (locked && secretMutated) {
+      return {
+        ok: false,
+        error: 'vault_locked',
+        message: '保护密码已锁定，请先解锁后再修改或删除 API 密钥。',
+      };
+    }
+
+    if (locked) {
+      const saved = await saveAiConfigAsync(sanitizedDraft);
+      return { ok: true, config: saved, secretMutated: false };
+    }
+
+    const currentReal = loadAiConfig();
+    const mergedRaw = mergeSanitizedDraftWithSecretPatches(sanitizedDraft, patches, currentReal);
+    const merged: AiConfigState = normalizeAiConfig(
+      {
+        ...mergedRaw,
+        ...(options?.markSetupCompleted ? { setupCompleted: true } : {}),
+      },
+      mergedRaw.storageMode,
+    );
+
+    const hasSecrets = hasAnyConfiguredSecret(merged);
+    const webCryptoSupported = isWebCryptoVaultSupported();
+    const enforceEnc = options?.enforceEncryptionForLocalSecrets !== false;
+
+    // Session-only ephemeral storage: zero localStorage writes
+    if (merged.storageMode === 'session') {
+      vaultPersistSeq++;
+      vaultPassphraseInMemory = null;
+      unlockedConfigCache = null;
+      const sessionCfg: AiConfigState = {
+        ...merged,
+        vaultEncrypted: false,
+      };
+      delete sessionCfg.vaultSalt;
+      delete sessionCfg.vaultVerifier;
+      writeRawStoredAiConfig(sessionCfg);
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true, config: sessionCfg, secretMutated };
+    }
+
+    // Local storage WITHOUT secrets (e.g. local Ollama/LM Studio keyless)
+    if (!hasSecrets && !options?.passphrase && !vaultPassphraseInMemory) {
+      vaultPersistSeq++;
+      const cleanLocal: AiConfigState = { ...merged, vaultEncrypted: false };
+      delete cleanLocal.vaultSalt;
+      delete cleanLocal.vaultVerifier;
+      writeRawStoredAiConfig(cleanLocal);
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true, config: cleanLocal, secretMutated };
+    }
+
+    // Local storage WITH secrets (or explicit passphrase provided)
+    if (!webCryptoSupported) {
+      if (enforceEnc && hasSecrets) {
+        return {
+          ok: false,
+          error: 'webcrypto_unavailable',
+          message: '当前离线打开方式不支持浏览器本地加密，请切换为「仅本次有效（关闭页面自动清除）」。',
+        };
+      }
+      const saved = await saveAiConfigAsync(merged);
+      return { ok: true, config: saved, secretMutated };
+    }
+
+    const activePassphrase = options?.passphrase ?? vaultPassphraseInMemory ?? '';
+    if (!activePassphrase) {
+      if (enforceEnc && hasSecrets) {
+        return {
+          ok: false,
+          error: 'passphrase_required',
+          message: '本地保存 API 密钥前，请先设置至少 4 位本地保护密码。',
+        };
+      }
+      const saved = await saveAiConfigAsync(merged);
+      return { ok: true, config: saved, secretMutated };
+    }
+
+    const checkedPass = validateVaultPassphrase(activePassphrase);
+    if (!checkedPass.ok) {
+      return {
+        ok: false,
+        error: 'invalid_passphrase',
+        message: checkedPass.error,
+      };
+    }
+
+    // Single atomic encrypted write — zero plaintext localStorage window!
+    const seq = ++vaultPersistSeq;
+    const encrypted = await encryptConfigSecrets(merged, checkedPass.value);
+    if (seq !== vaultPersistSeq) {
+      return { ok: true, config: unlockedConfigCache ?? loadAiConfig(), secretMutated };
+    }
+    vaultPassphraseInMemory = checkedPass.value;
+    unlockedConfigCache = {
+      ...merged,
+      vaultEncrypted: true,
+      vaultSalt: encrypted.vaultSalt,
+      vaultVerifier: encrypted.vaultVerifier,
+      vaultOnboardingSkipped: false,
+    };
+    writeRawStoredAiConfig(encrypted);
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+      } catch {
+        // ignore
+      }
+    }
+    return { ok: true, config: unlockedConfigCache, secretMutated };
+  });
+}
+
+/**
+ * Atomically rotates the local vault passphrase:
+ * 1. Verifies `currentPassphrase` directly against the encrypted payload on disk (never writes plaintext).
+ * 2. Re-encrypts all profiles & 6 secret slots with a fresh 16-byte random salt.
+ * 3. Self-verifies decryption in memory before committing ONE atomic storage overwrite.
+ */
+export async function changeAiVaultPassphrase(
+  currentPassphrase: string,
+  nextPassphrase: string,
+): Promise<
+  | { ok: true; config: AiConfigState }
+  | {
+      ok: false;
+      error: 'not_encrypted' | 'wrong_passphrase' | 'invalid_passphrase' | 'webcrypto_unavailable';
+      message: string;
+    }
+> {
+  return enqueueVaultMutation(async () => {
+    if (!isWebCryptoVaultSupported()) {
+      return {
+        ok: false,
+        error: 'webcrypto_unavailable',
+        message: '当前浏览器环境不支持本地加密保护。',
+      };
+    }
+    const checkedNext = validateVaultPassphrase(nextPassphrase);
+    if (!checkedNext.ok) {
+      return {
+        ok: false,
+        error: 'invalid_passphrase',
+        message: checkedNext.error,
+      };
+    }
+    const raw = readRawStoredAiConfig();
+    if (!raw || !hasAnyEncryptedSecrets(raw)) {
+      return {
+        ok: false,
+        error: 'not_encrypted',
+        message: '当前尚未开启本地保护密码。',
+      };
+    }
+    const seq = ++vaultPersistSeq;
+    let decrypted: AiConfigState;
+    try {
+      decrypted = await decryptConfigSecrets(raw, currentPassphrase);
+    } catch {
+      return {
+        ok: false,
+        error: 'wrong_passphrase',
+        message: '当前保护密码不正确，未作任何修改。',
+      };
+    }
+
+    const reencrypted = await encryptConfigSecrets(decrypted, checkedNext.value);
+    // In-memory self-verification before committing to disk
+    await decryptConfigSecrets(reencrypted, checkedNext.value);
+
+    // Guard against concurrent resetVaultAndSecrets() or lockAiVaultInMemory() during PBKDF2 awaits
+    if (seq !== vaultPersistSeq) {
+      return {
+        ok: false,
+        error: 'not_encrypted',
+        message: '操作已被重置或上锁中断，请重试。',
+      };
+    }
+    vaultPassphraseInMemory = checkedNext.value;
+    unlockedConfigCache = {
+      ...decrypted,
+      vaultEncrypted: true,
+      vaultSalt: reencrypted.vaultSalt,
+      vaultVerifier: reencrypted.vaultVerifier,
+      vaultOnboardingSkipped: false,
+    };
+    writeRawStoredAiConfig(reencrypted);
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+      } catch {
+        // ignore
+      }
+    }
+    return { ok: true, config: unlockedConfigCache };
+  });
+}
+
+/**
+ * Merges a sanitized UI draft + explicit `keep / replace / clear` secret patches with the
+ * in-memory real secret closure and persists asynchronously (awaiting `sk_enc_v2` encryption).
+ * Hard-blocks any secret mutation while the vault is locked.
+ */
+export async function saveAiConfigWithSecretPatches(
+  sanitizedDraft: AiConfigState,
+  patches: AiConfigSecretPatches = {},
+): Promise<
+  | { ok: true; config: AiConfigState; secretMutated: boolean }
+  | { ok: false; error: 'vault_locked'; message: string }
+> {
+  return enqueueVaultMutation(async () => {
+    const locked = isAiVaultLocked();
+    const secretMutated = hasSecretMutationInPatches(patches);
+    if (locked && secretMutated) {
+      return {
+        ok: false,
+        error: 'vault_locked',
+        message: '访问密码已锁定，请先输入访问密码解锁后再修改或删除 API 密钥。',
+      };
+    }
+
+    if (locked) {
+      const saved = await saveAiConfigAsync(sanitizedDraft);
+      return { ok: true, config: saved, secretMutated: false };
+    }
+
+    const currentReal = loadAiConfig();
+    const merged = mergeSanitizedDraftWithSecretPatches(sanitizedDraft, patches, currentReal);
+    const saved = await saveAiConfigAsync(merged);
+    return { ok: true, config: saved, secretMutated };
+  });
 }
 
 /**
@@ -2274,19 +2943,25 @@ export async function duplicateProfileSafely(
 }
 
 /**
- * Recovery path when a user forgets their local vault passphrase:
- * clears ONLY the 6 encrypted secret slots and vault lock, preserving all models, base URLs,
- * course notes, flashcards, mistakes, and exam history untouched.
+ * Full-scrub recovery path when resetting vault password & keys:
+ * - Resets rotation cursors & unlock backoff
+ * - Clears all 6 secret slots, removes salt/verifier, sets `setupCompleted: false`
+ * - Preserves profile skeletons, models, and 100% of course notes/flashcards/exams
+ * - Dispatches `AI_VAULT_RESET_EVENT` (aborts in-flight AI/vector jobs & clears query LRU)
  */
-export function clearAllVaultSecretsOnly(): AiConfigState {
+export function resetVaultAndSecrets(): AiConfigState {
   vaultPersistSeq++;
   vaultPassphraseInMemory = null;
   unlockedConfigCache = null;
+  resetVaultUnlockBackoff();
+  resetApiKeyRotationCursors();
+
   const raw = readRawStoredAiConfig() ?? createDefaultAiConfig();
   const cleaned: AiConfigState = {
     ...raw,
     vaultEncrypted: false,
     vaultOnboardingSkipped: false,
+    setupCompleted: false,
     profiles: raw.profiles.map((p) => ({
       ...p,
       apiKey: '',
@@ -2296,6 +2971,7 @@ export function clearAllVaultSecretsOnly(): AiConfigState {
         : redactCustomHeadersForUi(p.customHeadersJson, false).nonSensitiveJson,
     })),
     embedding: raw.embedding ? { ...raw.embedding, apiKey: '' } : undefined,
+    rerank: raw.rerank ? { ...raw.rerank, apiKey: '' } : undefined,
     imageGen: raw.imageGen ? { ...raw.imageGen, apiKey: '' } : undefined,
     webSearch: raw.webSearch ? { ...raw.webSearch, apiKey: '' } : undefined,
   };
@@ -2304,12 +2980,24 @@ export function clearAllVaultSecretsOnly(): AiConfigState {
   writeRawStoredAiConfig(cleaned);
   if (typeof window !== 'undefined') {
     try {
+      window.dispatchEvent(new CustomEvent(AI_VAULT_RESET_EVENT, { detail: { reason: 'reset' } }));
+    } catch {
+      // ignore
+    }
+    try {
       window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
     } catch {
       // ignore
     }
   }
   return cleaned;
+}
+
+/**
+ * Backward-compatible alias for forgotten-passphrase secret recovery.
+ */
+export function clearAllVaultSecretsOnly(): AiConfigState {
+  return resetVaultAndSecrets();
 }
 
 export function isAiVaultLocked(): boolean {
@@ -2328,6 +3016,11 @@ export function lockAiVaultInMemory(): void {
   unlockedConfigCache = null;
   if (typeof window !== 'undefined') {
     try {
+      window.dispatchEvent(new CustomEvent(AI_VAULT_RESET_EVENT, { detail: { reason: 'lock' } }));
+    } catch {
+      // ignore
+    }
+    try {
       window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
     } catch {
       // ignore
@@ -2339,42 +3032,63 @@ export async function enableAiVaultEncryption(
   passphrase: string,
   configOverride?: AiConfigState,
 ): Promise<AiConfigState> {
-  const seq = ++vaultPersistSeq;
-  const source = configOverride ?? loadAiConfig();
-  const base = normalizeAiConfig(source, source.storageMode);
-  const encrypted = await encryptConfigSecrets(base, passphrase);
-  if (seq !== vaultPersistSeq) {
-    return unlockedConfigCache ?? loadAiConfig();
-  }
-  vaultPassphraseInMemory = passphrase;
-  unlockedConfigCache = {
-    ...base,
-    vaultEncrypted: true,
-    vaultSalt: encrypted.vaultSalt,
-    vaultVerifier: encrypted.vaultVerifier,
-    vaultOnboardingSkipped: false,
-  };
-  writeRawStoredAiConfig(encrypted);
-  if (typeof window !== 'undefined') {
-    try {
-      window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
-    } catch {
-      // ignore
+  return enqueueVaultMutation(async () => {
+    const seq = ++vaultPersistSeq;
+    const source = configOverride ?? loadAiConfig();
+    const base = normalizeAiConfig({ ...source, setupCompleted: true }, source.storageMode);
+    const encrypted = await encryptConfigSecrets(base, passphrase);
+    if (seq !== vaultPersistSeq) {
+      return unlockedConfigCache ?? loadAiConfig();
     }
-  }
-  return unlockedConfigCache;
+    vaultPassphraseInMemory = passphrase;
+    unlockedConfigCache = {
+      ...base,
+      vaultEncrypted: true,
+      vaultSalt: encrypted.vaultSalt,
+      vaultVerifier: encrypted.vaultVerifier,
+      vaultOnboardingSkipped: false,
+      setupCompleted: true,
+    };
+    writeRawStoredAiConfig(encrypted);
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent(AI_CONFIG_CHANGE_EVENT));
+      } catch {
+        // ignore
+      }
+    }
+    return unlockedConfigCache;
+  });
 }
 
 export async function unlockAiVault(
   passphrase: string,
-): Promise<{ ok: true; config: AiConfigState } | { ok: false; error: string }> {
+  options?: { nowMs?: number },
+): Promise<
+  | { ok: true; config: AiConfigState }
+  | { ok: false; error: string; failureCount?: number; retryAfterMs?: number }
+> {
+  const now = options?.nowMs ?? Date.now();
+  if (vaultUnlockCooldownUntil > now) {
+    const retryAfterMs = vaultUnlockCooldownUntil - now;
+    const waitSec = Math.ceil(retryAfterMs / 1000);
+    return {
+      ok: false,
+      error: `密码连续输错次数过多，请 ${waitSec} 秒后再试。`,
+      failureCount: vaultUnlockFailureCount,
+      retryAfterMs,
+    };
+  }
+
   const raw = readRawStoredAiConfig();
   if (!raw || !hasAnyEncryptedSecrets(raw)) {
+    resetVaultUnlockBackoff();
     const fallback = raw ?? createDefaultAiConfig();
     return { ok: true, config: fallback };
   }
   try {
     const decrypted = await decryptConfigSecrets(raw, passphrase);
+    resetVaultUnlockBackoff();
     vaultPersistSeq++;
     vaultPassphraseInMemory = passphrase;
     unlockedConfigCache = decrypted;
@@ -2387,9 +3101,21 @@ export async function unlockAiVault(
     }
     return { ok: true, config: decrypted };
   } catch (err) {
+    vaultUnlockFailureCount++;
+    let retryAfterMs = 0;
+    if (vaultUnlockFailureCount >= 3) {
+      const idx = Math.min(
+        VAULT_BACKOFF_SCHEDULE_SEC.length - 1,
+        vaultUnlockFailureCount - 3,
+      );
+      retryAfterMs = VAULT_BACKOFF_SCHEDULE_SEC[idx] * 1000;
+      vaultUnlockCooldownUntil = now + retryAfterMs;
+    }
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Unlock failed',
+      failureCount: vaultUnlockFailureCount,
+      ...(retryAfterMs > 0 ? { retryAfterMs } : {}),
     };
   }
 }
@@ -2520,6 +3246,7 @@ export function clearAllAiConfigStorage(): void {
   vaultPersistSeq++;
   vaultPassphraseInMemory = null;
   unlockedConfigCache = null;
+  resetVaultUnlockBackoff();
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(AI_CONFIG_STORAGE_KEY);

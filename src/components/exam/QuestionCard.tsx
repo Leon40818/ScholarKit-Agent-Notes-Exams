@@ -403,6 +403,14 @@ export function QuestionCard({
       checkedRubricIds: nextIds,
       earnedMarks: Math.round(earned * 100) / 100,
       isCorrect: earned >= question.marks * 0.75,
+      rubricSelfGraded: true,
+      submitted: true,
+    });
+  };
+
+  const confirmSelfGradeComplete = () => {
+    onUpdateResponse({
+      rubricSelfGraded: true,
       submitted: true,
     });
   };
@@ -1039,6 +1047,39 @@ export function QuestionCard({
                                 );
                               })}
                             </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                              <span className="text-[11px] text-muted-foreground">
+                                {response.rubricSelfGraded
+                                  ? locale === 'en'
+                                    ? 'Self-grade confirmed — included in cross-exam diagnostics.'
+                                    : '已完成自评确认，已纳入跨卷诊断统计。'
+                                  : locale === 'en'
+                                    ? 'Confirm once done (even if 0 pts) so diagnostics do not treat it as ungraded.'
+                                    : '核对完评分点后可确认完成（含 0 分），避免统计将未自评草稿误判为 0 分。'}
+                              </span>
+                              {response.rubricSelfGraded ? (
+                                <Badge variant="ok" className="text-[10.5px]">
+                                  {locale === 'en' ? 'Self-Graded' : '已完成自评'}
+                                </Badge>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  data-testid="subjective-confirm-zero-btn"
+                                  onClick={confirmSelfGradeComplete}
+                                >
+                                  <Check className="h-3 w-3" strokeWidth={1.75} />
+                                  {partEarned === 0
+                                    ? locale === 'en'
+                                      ? 'Confirm 0 pts / Done'
+                                      : '确认按 0 分计入 / 完成自评'
+                                    : locale === 'en'
+                                      ? 'Confirm Self-Grade'
+                                      : '确认完成自评'}
+                                </Button>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1159,6 +1200,39 @@ export function QuestionCard({
                         </button>
                       );
                     })}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                    <span className="text-[11px] text-muted-foreground">
+                      {response.rubricSelfGraded
+                        ? locale === 'en'
+                          ? 'Self-grade confirmed — included in cross-exam diagnostics.'
+                          : '已完成自评确认，已纳入跨卷诊断统计。'
+                        : locale === 'en'
+                          ? 'Confirm once done (even if 0 pts) so ungraded drafts never pollute diagnostics.'
+                          : '核对完评分点后点击确认（含 0 分），避免未自评草稿污染跨卷分析。'}
+                    </span>
+                    {response.rubricSelfGraded ? (
+                      <Badge variant="ok" className="text-[10.5px]">
+                        {locale === 'en' ? 'Self-Graded' : '已完成自评'}
+                      </Badge>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        data-testid="subjective-confirm-zero-btn"
+                        onClick={confirmSelfGradeComplete}
+                      >
+                        <Check className="h-3 w-3" strokeWidth={1.75} />
+                        {(response.earnedMarks ?? 0) === 0
+                          ? locale === 'en'
+                            ? 'Confirm 0 pts / Done'
+                            : '确认按 0 分计入 / 完成自评'
+                          : locale === 'en'
+                            ? 'Confirm Self-Grade'
+                            : '确认完成自评'}
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}

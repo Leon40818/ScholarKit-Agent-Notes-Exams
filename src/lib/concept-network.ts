@@ -68,6 +68,31 @@ export interface SemanticConceptNetwork {
   computeMs: number;
 }
 
+const RELATION_TYPE_LABELS_ZH: Readonly<Record<string, string>> = {
+  prereq: '先修依赖',
+  contrasts: '易混对比',
+  extends: '进阶延伸',
+  supersedes: '演进替代',
+  implements: '机制实现',
+  relates: '同主题关联',
+};
+
+const RELATION_TYPE_LABELS_EN: Readonly<Record<string, string>> = {
+  prereq: 'Prerequisite',
+  contrasts: 'Contrast',
+  extends: 'Extension',
+  supersedes: 'Evolution',
+  implements: 'Implementation',
+  relates: 'Related topic',
+};
+
+function formatDirectRelationTypes(types: ReadonlySet<string>, lang: 'zh' | 'en'): string {
+  const map = lang === 'zh' ? RELATION_TYPE_LABELS_ZH : RELATION_TYPE_LABELS_EN;
+  const labels = Array.from(types).map((t) => map[t] ?? (lang === 'zh' ? '同主题关联' : 'Related topic'));
+  const unique = Array.from(new Set(labels));
+  return unique.join(' / ');
+}
+
 /** Colorblind-safe Okabe-Ito-inspired editorial palette for VOSviewer clusters */
 export const CLUSTER_PALETTE: ReadonlyArray<{ light: string; dark: string }> = [
   { light: '#2563EB', dark: '#60A5FA' }, // Cobalt
@@ -487,8 +512,8 @@ export function buildSemanticConceptNetwork(
         evidences.push({
           kind: 'prereq',
           weight: 0.45,
-          detailZh: directTypes.has('prereq') ? '直接先修依赖' : `直接语义关联 (${Array.from(directTypes).join('/')})`,
-          detailEn: directTypes.has('prereq') ? 'Direct prerequisite edge' : `Direct relation (${Array.from(directTypes).join('/')})`,
+          detailZh: formatDirectRelationTypes(directTypes, 'zh'),
+          detailEn: formatDirectRelationTypes(directTypes, 'en'),
         });
       }
 
@@ -550,8 +575,8 @@ export function buildSemanticConceptNetwork(
           evidences.push({
             kind: 'shared_prereq',
             weight: wp,
-            detailZh: `共享 ${sharedP} 个共同先修父节点`,
-            detailEn: `Share ${sharedP} common prerequisite ${sharedP === 1 ? 'parent' : 'parents'}`,
+            detailZh: `有 ${sharedP} 个共同前置基础`,
+            detailEn: `Share ${sharedP} common prerequisite ${sharedP === 1 ? 'foundation' : 'foundations'}`,
           });
         }
       }

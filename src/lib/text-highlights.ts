@@ -1,13 +1,30 @@
-export type TextHighlightColor = 'yellow' | 'red' | 'green';
+import {
+  STUDY_COLORS,
+  normalizeStudyColor,
+  type StudyColor,
+} from './annotation-colors';
+
+export type TextHighlightColor = StudyColor;
+
+export const TEXT_HIGHLIGHT_COLORS: readonly TextHighlightColor[] = STUDY_COLORS;
 
 export interface TextHighlightRecord {
   id: string;
   courseId: string;
   moduleId?: string;
   conceptId?: string;
+  lang?: 'en' | 'zh';
   text: string;
+  prefixContext?: string;
+  suffixContext?: string;
   color: TextHighlightColor;
   createdAt: string;
+}
+
+export interface TextHighlightsChangeEventDetail {
+  source: 'user' | 'hydrate';
+  courseId?: string;
+  conceptId?: string;
 }
 
 export const TEXT_HIGHLIGHTS_STORAGE_KEY = 'scholarkit:highlights:v1';
@@ -23,19 +40,23 @@ export function normalizeTextHighlightRecord(raw: unknown): TextHighlightRecord 
   const courseId = typeof item.courseId === 'string' ? item.courseId.trim() : '';
   const text =
     typeof item.text === 'string' ? item.text.replace(/\s+/g, ' ').trim().slice(0, 400) : '';
-  const color = item.color;
-  if (
-    !id ||
-    !courseId ||
-    text.length < 2 ||
-    (color !== 'yellow' && color !== 'red' && color !== 'green')
-  ) {
+  const color = normalizeStudyColor(item.color);
+  if (!id || !courseId || text.length < 2 || !color) {
     return null;
   }
   const moduleId =
     typeof item.moduleId === 'string' && item.moduleId.trim() ? item.moduleId.trim() : undefined;
   const conceptId =
     typeof item.conceptId === 'string' && item.conceptId.trim() ? item.conceptId.trim() : undefined;
+  const lang = item.lang === 'en' || item.lang === 'zh' ? item.lang : undefined;
+  const prefixContext =
+    typeof item.prefixContext === 'string' && item.prefixContext.length > 0
+      ? item.prefixContext.slice(-40)
+      : undefined;
+  const suffixContext =
+    typeof item.suffixContext === 'string' && item.suffixContext.length > 0
+      ? item.suffixContext.slice(0, 40)
+      : undefined;
   const createdAt =
     typeof item.createdAt === 'string' && item.createdAt.trim()
       ? item.createdAt.trim()
@@ -45,7 +66,10 @@ export function normalizeTextHighlightRecord(raw: unknown): TextHighlightRecord 
     courseId,
     ...(moduleId ? { moduleId } : {}),
     ...(conceptId ? { conceptId } : {}),
+    ...(lang ? { lang } : {}),
     text,
+    ...(prefixContext !== undefined ? { prefixContext } : {}),
+    ...(suffixContext !== undefined ? { suffixContext } : {}),
     color,
     createdAt,
   };
@@ -82,6 +106,23 @@ export function hasStoredTextHighlightsMirror(): boolean {
   }
 }
 
+function dispatchTextHighlightsChanged(detail: TextHighlightsChangeEventDetail): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent<TextHighlightsChangeEventDetail>(TEXT_HIGHLIGHTS_CHANGE_EVENT, {
+        detail: {
+          source: detail.source,
+          ...(detail.courseId !== undefined ? { courseId: detail.courseId } : {}),
+          ...(detail.conceptId !== undefined ? { conceptId: detail.conceptId } : {}),
+        },
+      }),
+    );
+  } catch {
+    // ignore non-DOM environments
+  }
+}
+
 export function clearTextHighlightsLocalStorage(): void {
   if (!textHighlightsMemoryOnly) {
     memoryTextHighlights = [];
@@ -93,15 +134,7 @@ export function clearTextHighlightsLocalStorage(): void {
     // ignore storage errors
   }
   if (!textHighlightsMemoryOnly) {
-    try {
-      window.dispatchEvent(
-        new CustomEvent(TEXT_HIGHLIGHTS_CHANGE_EVENT, {
-          detail: { source: 'hydrate' },
-        }),
-      );
-    } catch {
-      // ignore non-DOM environments
-    }
+    dispatchTextHighlightsChanged({ source: 'hydrate' });
   }
 }
 
@@ -114,26 +147,40 @@ export const HIGHLIGHT_COLOR_STYLES: Record<
     markClass: string;
   }
 > = {
-  yellow: {
-    labelZh: '黄色高亮',
-    labelEn: 'Yellow highlight',
-    dotClass: 'bg-amber-400 dark:bg-amber-300',
-    markClass:
-      'sk-user-highlight rounded-[3px] px-0.5 bg-amber-200/75 text-inherit dark:bg-amber-400/28 cursor-pointer transition-colors hover:bg-amber-300/80 dark:hover:bg-amber-400/40',
-  },
   red: {
-    labelZh: '红色重点高亮',
-    labelEn: 'Red highlight',
+    labelZh: '红色高亮',
+    labelEn: 'Red Highlight',
     dotClass: 'bg-rose-400 dark:bg-rose-400',
     markClass:
-      'sk-user-highlight rounded-[3px] px-0.5 bg-rose-200/75 text-inherit dark:bg-rose-400/28 cursor-pointer transition-colors hover:bg-rose-300/80 dark:hover:bg-rose-400/40',
+      'sk-user-highlight sk-hl-red rounded-[3px] px-0.5 text-inherit cursor-pointer transition-colors',
+  },
+  yellow: {
+    labelZh: '黄色高亮',
+    labelEn: 'Yellow Highlight',
+    dotClass: 'bg-amber-400 dark:bg-amber-300',
+    markClass:
+      'sk-user-highlight sk-hl-yellow rounded-[3px] px-0.5 text-inherit cursor-pointer transition-colors',
   },
   green: {
-    labelZh: '绿色掌握高亮',
-    labelEn: 'Green highlight',
+    labelZh: '绿色高亮',
+    labelEn: 'Green Highlight',
     dotClass: 'bg-emerald-400 dark:bg-emerald-400',
     markClass:
-      'sk-user-highlight rounded-[3px] px-0.5 bg-emerald-200/75 text-inherit dark:bg-emerald-400/28 cursor-pointer transition-colors hover:bg-emerald-300/80 dark:hover:bg-emerald-400/40',
+      'sk-user-highlight sk-hl-green rounded-[3px] px-0.5 text-inherit cursor-pointer transition-colors',
+  },
+  blue: {
+    labelZh: '蓝色高亮',
+    labelEn: 'Blue Highlight',
+    dotClass: 'bg-blue-400 dark:bg-blue-400',
+    markClass:
+      'sk-user-highlight sk-hl-blue rounded-[3px] px-0.5 text-inherit cursor-pointer transition-colors',
+  },
+  purple: {
+    labelZh: '紫色高亮',
+    labelEn: 'Purple Highlight',
+    dotClass: 'bg-violet-400 dark:bg-violet-400',
+    markClass:
+      'sk-user-highlight sk-hl-purple rounded-[3px] px-0.5 text-inherit cursor-pointer transition-colors',
   },
 };
 
@@ -173,12 +220,18 @@ export function loadCourseTextHighlights(
 
 function writeAllTextHighlights(
   records: readonly TextHighlightRecord[],
-  options?: { persistToStorage?: boolean; source?: 'user' | 'hydrate' },
+  options?: {
+    persistToStorage?: boolean;
+    source?: 'user' | 'hydrate';
+    courseId?: string;
+    conceptId?: string;
+  },
 ): void {
   // Keep bounded (up to 400 highlights across courses) so snapshots & localStorage stay lean
   const bounded = dedupeTextHighlights(records);
   memoryTextHighlights = bounded;
-  const shouldPersist = options?.persistToStorage ?? !textHighlightsMemoryOnly;
+  const shouldPersist =
+    (options?.persistToStorage ?? !textHighlightsMemoryOnly) && !textHighlightsMemoryOnly;
   if (typeof window !== 'undefined') {
     if (shouldPersist) {
       try {
@@ -187,25 +240,28 @@ function writeAllTextHighlights(
         // ignore storage quota errors
       }
     }
-    try {
-      window.dispatchEvent(
-        new CustomEvent(TEXT_HIGHLIGHTS_CHANGE_EVENT, {
-          detail: { source: options?.source ?? 'user' },
-        }),
-      );
-    } catch {
-      // ignore non-DOM environments
-    }
+    dispatchTextHighlightsChanged({
+      source: options?.source ?? 'user',
+      courseId: options?.courseId,
+      conceptId: options?.conceptId,
+    });
   }
 }
 
 export function replaceAllTextHighlights(
   records: readonly TextHighlightRecord[],
-  options?: { persistToStorage?: boolean; source?: 'user' | 'hydrate' },
+  options?: {
+    persistToStorage?: boolean;
+    source?: 'user' | 'hydrate';
+    courseId?: string;
+    conceptId?: string;
+  },
 ): TextHighlightRecord[] {
   writeAllTextHighlights(records, {
     persistToStorage: options?.persistToStorage,
     source: options?.source ?? 'hydrate',
+    courseId: options?.courseId,
+    conceptId: options?.conceptId,
   });
   return memoryTextHighlights.slice();
 }
@@ -214,11 +270,15 @@ export function addTextHighlight(input: {
   courseId: string;
   moduleId?: string;
   conceptId?: string;
+  lang?: 'en' | 'zh';
   text: string;
+  prefixContext?: string;
+  suffixContext?: string;
   color: TextHighlightColor;
 }): TextHighlightRecord | null {
   const cleanText = input.text.replace(/\s+/g, ' ').trim().slice(0, 400);
-  if (cleanText.length < 2) return null;
+  const normalizedColor = normalizeStudyColor(input.color);
+  if (cleanText.length < 2 || !normalizedColor) return null;
 
   const existing = loadAllTextHighlights();
   const duplicateIdx = existing.findIndex(
@@ -226,18 +286,36 @@ export function addTextHighlight(input: {
       item.courseId === input.courseId &&
       (item.moduleId ?? '') === (input.moduleId ?? '') &&
       (item.conceptId ?? '') === (input.conceptId ?? '') &&
+      (item.lang ?? '') === (input.lang ?? '') &&
       item.text === cleanText,
   );
 
   const nowIso = new Date().toISOString();
+  const cleanPrefix =
+    typeof input.prefixContext === 'string' && input.prefixContext.length > 0
+      ? input.prefixContext.slice(-40)
+      : undefined;
+  const cleanSuffix =
+    typeof input.suffixContext === 'string' && input.suffixContext.length > 0
+      ? input.suffixContext.slice(0, 40)
+      : undefined;
+
   if (duplicateIdx >= 0) {
+    const prev = existing[duplicateIdx];
     const updated: TextHighlightRecord = {
-      ...existing[duplicateIdx],
-      color: input.color,
+      ...prev,
+      ...(input.lang ? { lang: input.lang } : {}),
+      ...(cleanPrefix !== undefined ? { prefixContext: cleanPrefix } : {}),
+      ...(cleanSuffix !== undefined ? { suffixContext: cleanSuffix } : {}),
+      color: normalizedColor,
       createdAt: nowIso,
     };
     const next = [updated, ...existing.filter((_, i) => i !== duplicateIdx)];
-    writeAllTextHighlights(next);
+    writeAllTextHighlights(next, {
+      source: 'user',
+      courseId: updated.courseId,
+      conceptId: updated.conceptId,
+    });
     return updated;
   }
 
@@ -246,147 +324,52 @@ export function addTextHighlight(input: {
     courseId: input.courseId,
     ...(input.moduleId ? { moduleId: input.moduleId } : {}),
     ...(input.conceptId ? { conceptId: input.conceptId } : {}),
+    ...(input.lang ? { lang: input.lang } : {}),
     text: cleanText,
-    color: input.color,
+    ...(cleanPrefix !== undefined ? { prefixContext: cleanPrefix } : {}),
+    ...(cleanSuffix !== undefined ? { suffixContext: cleanSuffix } : {}),
+    color: normalizedColor,
     createdAt: nowIso,
   };
-  writeAllTextHighlights([created, ...existing]);
+  writeAllTextHighlights([created, ...existing], {
+    source: 'user',
+    courseId: created.courseId,
+    conceptId: created.conceptId,
+  });
   return created;
+}
+
+export function updateTextHighlightColor(
+  highlightId: string,
+  color: TextHighlightColor,
+): TextHighlightRecord | null {
+  const normalizedColor = normalizeStudyColor(color);
+  if (!highlightId || !normalizedColor) return null;
+  const existing = loadAllTextHighlights();
+  const idx = existing.findIndex((item) => item.id === highlightId);
+  if (idx < 0) return null;
+  const updated: TextHighlightRecord = {
+    ...existing[idx],
+    color: normalizedColor,
+    createdAt: new Date().toISOString(),
+  };
+  const next = existing.map((item, i) => (i === idx ? updated : item));
+  writeAllTextHighlights(next, {
+    source: 'user',
+    courseId: updated.courseId,
+    conceptId: updated.conceptId,
+  });
+  return updated;
 }
 
 export function removeTextHighlight(highlightId: string): void {
   const existing = loadAllTextHighlights();
+  const target = existing.find((item) => item.id === highlightId);
+  if (!target) return;
   const next = existing.filter((item) => item.id !== highlightId);
-  if (next.length !== existing.length) {
-    writeAllTextHighlights(next);
-  }
-}
-
-function unwrapMarkElement(mark: HTMLElement): void {
-  const parent = mark.parentNode;
-  if (!parent) return;
-  while (mark.firstChild) {
-    parent.insertBefore(mark.firstChild, mark);
-  }
-  parent.removeChild(mark);
-  parent.normalize();
-}
-
-export function clearRenderedHighlights(container: HTMLElement): void {
-  const marks = container.querySelectorAll<HTMLElement>('mark[data-sk-highlight-id]');
-  for (const mark of Array.from(marks)) {
-    unwrapMarkElement(mark);
-  }
-}
-
-/**
- * Safely applies persisted highlights onto matching text nodes inside `container`
- * without breaking KaTeX, code blocks, interactive controls, or existing marks.
- */
-export function applyTextHighlightsToContainer(
-  container: HTMLElement,
-  highlights: readonly TextHighlightRecord[],
-  isEn = false,
-): number {
-  clearRenderedHighlights(container);
-  if (highlights.length === 0) return 0;
-
-  let appliedCount = 0;
-
-  for (const item of highlights) {
-    const scopeEl = item.conceptId
-      ? container.querySelector<HTMLElement>(
-          `[data-concept-id="${CSS.escape(item.conceptId)}"]`,
-        ) ?? container
-      : container;
-
-    const target = item.text.trim();
-    if (target.length < 2) continue;
-
-    const walker = document.createTreeWalker(scopeEl, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        const parent = node.parentElement;
-        if (!parent) return NodeFilter.FILTER_REJECT;
-        if (
-          parent.closest(
-            'script, style, code, pre, .katex, button, input, textarea, select, mark[data-sk-highlight-id], .no-print',
-          )
-        ) {
-          return NodeFilter.FILTER_REJECT;
-        }
-        return node.nodeValue && node.nodeValue.trim().length > 0
-          ? NodeFilter.FILTER_ACCEPT
-          : NodeFilter.FILTER_SKIP;
-      },
-    });
-
-    let matched = false;
-    let current = walker.nextNode() as Text | null;
-    while (current) {
-      const value = current.nodeValue ?? '';
-      const idx = value.indexOf(target);
-      if (idx !== -1) {
-        try {
-          const range = document.createRange();
-          range.setStart(current, idx);
-          range.setEnd(current, idx + target.length);
-          const mark = document.createElement('mark');
-          mark.setAttribute('data-sk-highlight-id', item.id);
-          mark.setAttribute('data-sk-highlight-color', item.color);
-          mark.className = HIGHLIGHT_COLOR_STYLES[item.color].markClass;
-          mark.title = isEn
-            ? 'Alt+Click (or double-click) to remove highlight'
-            : '按住 Alt 点击（或双击）移除高亮';
-          range.surroundContents(mark);
-          matched = true;
-          appliedCount++;
-        } catch {
-          // Skip ranges that cross element boundaries
-        }
-        break;
-      }
-      current = walker.nextNode() as Text | null;
-    }
-
-    // Fallback: attempt prefix match on first 48 chars when selection spanned inline tags
-    if (!matched && target.length > 24) {
-      const shortProbe = target.slice(0, 48).trim();
-      const walker2 = document.createTreeWalker(scopeEl, NodeFilter.SHOW_TEXT);
-      let node2 = walker2.nextNode() as Text | null;
-      while (node2) {
-        const parent = node2.parentElement;
-        if (
-          parent &&
-          !parent.closest(
-            'script, style, code, pre, .katex, button, input, textarea, select, mark[data-sk-highlight-id], .no-print',
-          )
-        ) {
-          const val = node2.nodeValue ?? '';
-          const idx = val.indexOf(shortProbe);
-          if (idx !== -1) {
-            try {
-              const range = document.createRange();
-              range.setStart(node2, idx);
-              range.setEnd(node2, idx + shortProbe.length);
-              const mark = document.createElement('mark');
-              mark.setAttribute('data-sk-highlight-id', item.id);
-              mark.setAttribute('data-sk-highlight-color', item.color);
-              mark.className = HIGHLIGHT_COLOR_STYLES[item.color].markClass;
-              mark.title = isEn
-                ? 'Alt+Click (or double-click) to remove highlight'
-                : '按住 Alt 点击（或双击）移除高亮';
-              range.surroundContents(mark);
-              appliedCount++;
-            } catch {
-              // ignore
-            }
-            break;
-          }
-        }
-        node2 = walker2.nextNode() as Text | null;
-      }
-    }
-  }
-
-  return appliedCount;
+  writeAllTextHighlights(next, {
+    source: 'user',
+    courseId: target.courseId,
+    conceptId: target.conceptId,
+  });
 }

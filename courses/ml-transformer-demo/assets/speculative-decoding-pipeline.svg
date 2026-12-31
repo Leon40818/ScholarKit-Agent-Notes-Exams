@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 480" width="1120" height="480" role="img" aria-label="Speculative Decoding Draft-Verify Pipeline and Continuous Batching Timeline">
+  <defs>
+    <marker id="sd-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="sd-arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="sd-arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="sd-arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569"/>
+    </marker>
+    <style>
+      .sans { font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1118" height="478" rx="16" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="28" y="34" class="sans" font-size="18" font-weight="700" fill="#0f172a">
+    Speculative Decoding: Fast Draft Proposal &amp; Single-Pass Parallel Target Verification
+  </text>
+  <text x="28" y="55" class="sans" font-size="12.5" fill="#475569">
+    Amortizing memory-bandwidth-bound target weights across gamma + 1 candidate positions with lossless rejection sampling
+  </text>
+
+  <!-- Legend -->
+  <rect x="790" y="18" width="302" height="34" rx="9" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="810" cy="35" r="5" fill="#2563eb"/>
+  <text x="822" y="39" class="sans" font-size="11.5" font-weight="600" fill="#334155">Accepted</text>
+  <circle cx="894" cy="35" r="5" fill="#dc2626"/>
+  <text x="906" y="39" class="sans" font-size="11.5" font-weight="600" fill="#334155">Rejected</text>
+  <circle cx="976" cy="35" r="5" fill="#059669"/>
+  <text x="988" y="39" class="sans" font-size="11.5" font-weight="600" fill="#334155">Residual Bonus</text>
+
+  <!-- STAGE 1: DRAFT MODEL -->
+  <rect x="28" y="74" width="320" height="252" rx="14" fill="#f8faff" stroke="#bfdbfe" stroke-width="1.6"/>
+  <rect x="44" y="88" width="70" height="22" rx="6" fill="#2563eb"/>
+  <text x="79" y="103" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#ffffff">STEP 1</text>
+  <text x="124" y="104" class="sans" font-size="14" font-weight="700" fill="#1e3a8a">Draft Model M_q (gamma = 4)</text>
+
+  <text x="44" y="130" class="sans" font-size="11.5" fill="#475569">Cheap serial proposals from prefix x_{1:t}:</text>
+
+  <rect x="44" y="144" width="60" height="44" rx="8" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4"/>
+  <text x="74" y="164" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#1d4ed8">d_1</text>
+  <text x="74" y="180" text-anchor="middle" class="mono" font-size="9.5" fill="#1e40af">q=0.78</text>
+
+  <line x1="104" y1="166" x2="117" y2="166" stroke="#2563eb" stroke-width="1.8" marker-end="url(#sd-arr-blue)"/>
+
+  <rect x="121" y="144" width="60" height="44" rx="8" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4"/>
+  <text x="151" y="164" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#1d4ed8">d_2</text>
+  <text x="151" y="180" text-anchor="middle" class="mono" font-size="9.5" fill="#1e40af">q=0.65</text>
+
+  <line x1="181" y1="166" x2="194" y2="166" stroke="#2563eb" stroke-width="1.8" marker-end="url(#sd-arr-blue)"/>
+
+  <rect x="198" y="144" width="60" height="44" rx="8" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4"/>
+  <text x="228" y="164" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#1d4ed8">d_3</text>
+  <text x="228" y="180" text-anchor="middle" class="mono" font-size="9.5" fill="#1e40af">q=0.81</text>
+
+  <line x1="258" y1="166" x2="271" y2="166" stroke="#2563eb" stroke-width="1.8" marker-end="url(#sd-arr-blue)"/>
+
+  <rect x="275" y="144" width="60" height="44" rx="8" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4"/>
+  <text x="305" y="164" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#1d4ed8">d_4</text>
+  <text x="305" y="180" text-anchor="middle" class="mono" font-size="9.5" fill="#1e40af">q=0.42</text>
+
+  <rect x="44" y="206" width="290" height="104" rx="10" fill="#ffffff" stroke="#dbeafe" stroke-width="1.3"/>
+  <text x="58" y="228" class="sans" font-size="12" font-weight="700" fill="#1e3a8a">Why Draft Steps Stay Fast</text>
+  <text x="58" y="248" class="sans" font-size="11" fill="#475569">• Tiny draft model (e.g., 1B vs. 70B target) or</text>
+  <text x="58" y="264" class="sans" font-size="11" fill="#475569">  Medusa/EAGLE lightweight prediction heads</text>
+  <text x="58" y="282" class="sans" font-size="11" fill="#475569">• Cost ratio c = T_draft / T_target &lt;&lt; 1</text>
+  <text x="58" y="298" class="mono" font-size="10.5" font-weight="700" fill="#1d4ed8">gamma serial calls &lt;&lt; 1 target HBM pass</text>
+
+  <!-- Arrow Step 1 -> Step 2 -->
+  <line x1="348" y1="196" x2="380" y2="196" stroke="#475569" stroke-width="2.2" marker-end="url(#sd-arr-slate)"/>
+
+  <!-- STAGE 2: PARALLEL TARGET VERIFICATION -->
+  <rect x="386" y="74" width="388" height="252" rx="14" fill="#fffdf7" stroke="#fde68a" stroke-width="1.6"/>
+  <rect x="402" y="88" width="70" height="22" rx="6" fill="#d97706"/>
+  <text x="437" y="103" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#ffffff">STEP 2</text>
+  <text x="482" y="104" class="sans" font-size="14" font-weight="700" fill="#92400e">Single Parallel Target Pass M_p</text>
+
+  <text x="402" y="130" class="sans" font-size="11.5" fill="#78350f">Evaluate [x_t, d_1, d_2, d_3, d_4] in ONE forward call:</text>
+
+  <!-- Parallel target slots -->
+  <rect x="402" y="144" width="70" height="58" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="437" y="162" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#065f46">p(d_1)</text>
+  <text x="437" y="178" text-anchor="middle" class="mono" font-size="10" fill="#047857">0.84 &gt;= q</text>
+  <text x="437" y="194" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#059669">ACCEPT</text>
+
+  <rect x="478" y="144" width="70" height="58" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="513" y="162" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#065f46">p(d_2)</text>
+  <text x="513" y="178" text-anchor="middle" class="mono" font-size="10" fill="#047857">0.70 &gt;= q</text>
+  <text x="513" y="194" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#059669">ACCEPT</text>
+
+  <rect x="554" y="144" width="70" height="58" rx="8" fill="#fef2f2" stroke="#ef4444" stroke-width="1.6"/>
+  <text x="589" y="162" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#991b1b">p(d_3)</text>
+  <text x="589" y="178" text-anchor="middle" class="mono" font-size="10" fill="#b91c1c">0.18 &lt; q</text>
+  <text x="589" y="194" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#dc2626">REJECT</text>
+
+  <rect x="630" y="144" width="66" height="58" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.3" stroke-dasharray="4 3"/>
+  <text x="663" y="166" text-anchor="middle" class="mono" font-size="11" fill="#64748b">d_4</text>
+  <text x="663" y="186" text-anchor="middle" class="sans" font-size="9.5" fill="#64748b">Discarded</text>
+
+  <rect x="702" y="144" width="58" height="58" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5" stroke-dasharray="4 2"/>
+  <text x="731" y="166" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#065f46">t_new</text>
+  <text x="731" y="186" text-anchor="middle" class="sans" font-size="9" font-weight="700" fill="#059669">Residual</text>
+
+  <rect x="402" y="214" width="358" height="96" rx="10" fill="#ffffff" stroke="#fde68a" stroke-width="1.3"/>
+  <text x="416" y="236" class="sans" font-size="12" font-weight="700" fill="#92400e">Modified Rejection Sampling Rule (Lossless!)</text>
+  <text x="416" y="256" class="mono" font-size="10.8" fill="#334155">Accept d_i with prob min(1, p(d_i) / q(d_i))</text>
+  <text x="416" y="275" class="mono" font-size="10.8" fill="#059669">On 1st reject: sample t_new ~ norm(max(0, p - q))</text>
+  <text x="416" y="295" class="sans" font-size="10.8" fill="#78350f">Exact target distribution p(x) preserved — zero quality drop.</text>
+
+  <!-- Arrow Step 2 -> Step 3 -->
+  <line x1="774" y1="196" x2="806" y2="196" stroke="#059669" stroke-width="2.2" marker-end="url(#sd-arr-emerald)"/>
+
+  <!-- STAGE 3: COMMITTED OUTPUT & KV ROLLBACK -->
+  <rect x="812" y="74" width="280" height="252" rx="14" fill="#f0fdf4" stroke="#86efac" stroke-width="1.6"/>
+  <rect x="828" y="88" width="70" height="22" rx="6" fill="#059669"/>
+  <text x="863" y="103" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#ffffff">STEP 3</text>
+  <text x="908" y="104" class="sans" font-size="14" font-weight="700" fill="#065f46">Commit &amp; KV Trim</text>
+
+  <text x="828" y="132" class="sans" font-size="11.5" fill="#166534">Committed in 1 target memory read:</text>
+
+  <rect x="828" y="146" width="76" height="44" rx="8" fill="#2563eb"/>
+  <text x="866" y="167" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#ffffff">d_1</text>
+  <text x="866" y="182" text-anchor="middle" class="sans" font-size="9.5" fill="#dbeafe">Kept KV</text>
+
+  <rect x="914" y="146" width="76" height="44" rx="8" fill="#2563eb"/>
+  <text x="952" y="167" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#ffffff">d_2</text>
+  <text x="952" y="182" text-anchor="middle" class="sans" font-size="9.5" fill="#dbeafe">Kept KV</text>
+
+  <rect x="1000" y="146" width="76" height="44" rx="8" fill="#059669"/>
+  <text x="1038" y="167" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#ffffff">t_new</text>
+  <text x="1038" y="182" text-anchor="middle" class="sans" font-size="9.5" fill="#d1fae5">Resampled</text>
+
+  <rect x="828" y="206" width="248" height="104" rx="10" fill="#ffffff" stroke="#bbf7d0" stroke-width="1.3"/>
+  <text x="842" y="228" class="sans" font-size="12" font-weight="700" fill="#065f46">Throughput Yield</text>
+  <text x="842" y="248" class="mono" font-size="11" font-weight="700" fill="#047857">3 tokens / 1 target pass</text>
+  <text x="842" y="268" class="sans" font-size="10.8" fill="#475569">• Expected tokens/step:</text>
+  <text x="842" y="284" class="mono" font-size="10.5" fill="#0f172a">E[#tokens] = (1 - alpha^(g+1))/(1 - alpha)</text>
+  <text x="842" y="301" class="sans" font-size="10.5" fill="#64748b">• Truncate rejected d_3, d_4 KV slots</text>
+
+  <!-- BOTTOM ROOF-LINE SUMMARY BAR -->
+  <rect x="28" y="346" width="1064" height="108" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="48" y="372" class="sans" font-size="13.5" font-weight="700" fill="#0f172a">
+    Hardware Roofline Intuition: Why Verifying (gamma + 1) Tokens Costs Almost the Same as 1 Token
+  </text>
+  <text x="48" y="395" class="sans" font-size="11.8" fill="#334155">
+    1. At small/medium batch size, target model Decode is strictly HBM memory-bandwidth-bound — GPU Tensor Cores sit mostly idle waiting for weights.
+  </text>
+  <text x="48" y="416" class="sans" font-size="11.8" fill="#334155">
+    2. Verifying gamma + 1 candidate tokens in parallel reads the exact same model weights from HBM ONCE, converting idle FLOPs into 2x–3.5x lower TPOT.
+  </text>
+  <text x="48" y="437" class="sans" font-size="11.8" font-weight="600" fill="#1d4ed8">
+    3. Boundary Condition: At very large batch size B (compute-bound regime), extra verification FLOPs compete with compute and speedup diminishes!
+  </text>
+</svg>

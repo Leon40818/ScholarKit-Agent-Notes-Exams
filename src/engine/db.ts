@@ -1,8 +1,32 @@
 import Dexie, { type Table } from 'dexie';
 import type { MasteryStatus } from '@schema/index';
+import {
+  STUDY_COLOR_LEGENDS_SETTING_KEY,
+  STUDY_COLOR_LEGENDS_SETTING_KIND,
+  clearColorLegendsLocalStorage,
+  hydrateColorLegendsMirror,
+  normalizeStudyColor,
+  type StudyColor,
+} from '@/lib/annotation-colors';
 import { FLAG_COLORS, normalizeFlagColor, type FlagColor } from '@/lib/flags';
 import { sanitizeStudyHtml } from '@/lib/html-sanitize';
+import {
+  CUSTOM_INLINE_CLOZES_SETTING_KEY,
+  CUSTOM_INLINE_CLOZES_SETTING_KIND,
+  SUPPRESSED_SYSTEM_CLOZES_SETTING_KEY,
+  SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+  clearInlineClozesLocalStorage,
+  extractCustomInlineClozesFromUserSettings,
+  extractSuppressedSystemClozesFromUserSettings,
+  filterInlineClozeSettingValueByScope,
+  hydrateInlineClozesMirror,
+  mergeScopedInlineClozeSettings,
+} from '@/lib/inline-clozes';
 import { normalizeMasteryStatus } from '@/lib/mastery';
+import {
+  applyConceptCasRollback,
+  type AutomationCasFieldEntry,
+} from '@/lib/srs-automation-rules';
 import {
   clearTextHighlightsLocalStorage,
   hasStoredTextHighlightsMirror,
@@ -25,18 +49,46 @@ import {
   type QuestionTelemetry,
 } from '@/lib/exam-telemetry';
 
-export { FLAG_COLORS, normalizeFlagColor, type FlagColor };
+export { FLAG_COLORS, normalizeFlagColor, type FlagColor, type StudyColor };
 export type { TextHighlightRecord, PersonalSupplementCard, QuestionTelemetry };
 
 export type ConfidenceLevel = 'sure' | 'unsure' | 'guess';
 
+export type AnnotationScope = 'concept' | 'excerpt';
+export type AnnotationKind = 'note' | 'ai_qa' | 'mnemonic';
+export type AnnotationOrigin = 'user' | 'ai' | 'ai_edited';
+/**
+ * Unified 5-color underline token (`specs/02` §2.1 & `specs/06` Wave 3 W3-T1):
+ * Narrowed strictly to `StudyColor` (`'red' | 'yellow' | 'green' | 'blue' | 'purple'`),
+ * while runtime `normalizeConceptAnnotationRecord` continues losslessly migrating legacy
+ * `'violet' -> 'purple'` and `'rose' -> 'red'` snapshots via `normalizeStudyColor`.
+ */
+export type AnnotationUnderlineColor = StudyColor;
+
+export interface AnnotationTextAnchor {
+  lang: 'en' | 'zh';
+  quote: string;
+  prefixContext?: string;
+  suffixContext?: string;
+}
+
 export interface ConceptAnnotationRecord {
   id: string;
+  scope?: AnnotationScope;
+  kind?: AnnotationKind;
+  origin?: AnnotationOrigin;
   quote?: string;
+  anchorLang?: 'en' | 'zh';
+  prefixContext?: string;
+  suffixContext?: string;
+  anchors?: AnnotationTextAnchor[];
+  underlineColor?: AnnotationUnderlineColor;
   question?: string;
   answerExcerpt: string;
+  pinned?: boolean;
   sourceThreadId?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type ConceptWeaknessSource = 'ai_misconception' | 'ai_repeat_ask' | 'wrong_item' | 'manual';
@@ -60,8 +112,12 @@ export interface ConceptProgressRecord {
   flaggedAt?: string;
   annotations?: ConceptAnnotationRecord[];
   deletedAnnotationIds?: string[];
+  /** Single-source personal mnemonic cue stored at concept level (v4.5 T5). */
+  userMnemonic?: string;
   aiAskCount?: number;
   lastAiAskedAt?: string;
+  /** Bounded list (max 24 ISO timestamps) of AI tutor asks for D2 temporal diagnosis. */
+  aiAskTimestamps?: string[];
   weaknessSignals?: ConceptWeaknessSignal[];
   deletedWeaknessSignalIds?: string[];
   updatedAt: string;
@@ -119,6 +175,30 @@ export interface StoredFsrsCard {
   leechFlagged?: boolean;
   /** Optional intra-day short-term learning step due timestamp (epoch ms). */
   learningDueAt?: number;
+  /** Score-driven mastery memory score in [0, 100] (v4.5 T8.2). */
+  memoryScore?: number;
+  /** Consecutive 'easy' streak count for R1 mastery automation. */
+  consecutiveEasyCount?: number;
+  /** Distinct logical study days (04:00 rollover / >=12h span) of consecutive 'easy' hits. */
+  consecutiveEasyDates?: string[];
+  /** Epoch ms of the most recent 'easy' hit in the current streak. */
+  consecutiveEasyLastAt?: number;
+  /** Consecutive 'again' streak count for R2 alert automation. */
+  consecutiveAgainCount?: number;
+  /** Consecutive 'hard' streak count for R3 fuzzy automation. */
+  consecutiveHardCount?: number;
+  /** Lightweight marker releasing a consolidated card after the active exam without setting suspended=true. */
+  cramCompletedForExamAt?: string;
+  /** Epoch ms of the most recent review on this card. */
+  lastReviewedAt?: number;
+  /** Provenance tag distinguishing compiled system cards from user custom cloze / note cards. */
+  sourceOrigin?: 'system' | 'custom_cloze' | 'custom_note';
+  /** Editable front source Markdown (supports {{...}} clozes & rich formatting, <= 12,000 chars). */
+  frontMarkdown?: string;
+  /** Editable back source Markdown (<= 12,000 chars). */
+  backMarkdown?: string;
+  /** When true, back face top automatically renders the revealed front passage above user notes. */
+  autoDeriveBackFromFront?: boolean;
   updatedAt: string;
 }
 
@@ -144,10 +224,39 @@ export function sanitizeStoredFsrsCard(card: StoredFsrsCard): StoredFsrsCard {
         ),
       ).slice(0, 5)
     : undefined;
+  const sourceOrigin: StoredFsrsCard['sourceOrigin'] =
+    card.sourceOrigin === 'system' ||
+    card.sourceOrigin === 'custom_cloze' ||
+    card.sourceOrigin === 'custom_note'
+      ? card.sourceOrigin
+      : undefined;
+  const frontMarkdown =
+    typeof card.frontMarkdown === 'string' && card.frontMarkdown.length > 0
+      ? card.frontMarkdown.slice(0, 12_000)
+      : undefined;
+  const backMarkdown =
+    typeof card.backMarkdown === 'string' && card.backMarkdown.length > 0
+      ? card.backMarkdown.slice(0, 12_000)
+      : undefined;
+  const autoDeriveBackFromFront =
+    typeof card.autoDeriveBackFromFront === 'boolean'
+      ? card.autoDeriveBackFromFront
+      : undefined;
+  const {
+    sourceOrigin: _rawOrigin,
+    frontMarkdown: _rawFrontMd,
+    backMarkdown: _rawBackMd,
+    autoDeriveBackFromFront: _rawAutoDerive,
+    ...restCard
+  } = card;
   return {
-    ...card,
-    frontHtml: sanitizeStudyHtml(card.frontHtml ?? ''),
-    backHtml: sanitizeStudyHtml(card.backHtml ?? ''),
+    ...restCard,
+    frontHtml: sanitizeStudyHtml(card.frontHtml ?? '', { mode: 'user_flashcard' }),
+    backHtml: sanitizeStudyHtml(card.backHtml ?? '', { mode: 'user_flashcard' }),
+    ...(sourceOrigin ? { sourceOrigin } : {}),
+    ...(frontMarkdown !== undefined ? { frontMarkdown } : {}),
+    ...(backMarkdown !== undefined ? { backMarkdown } : {}),
+    ...(autoDeriveBackFromFront !== undefined ? { autoDeriveBackFromFront } : {}),
     ...(boostReasons && boostReasons.length > 0
       ? { boostReasons }
       : { boostReasons: undefined }),
@@ -171,6 +280,42 @@ export function sanitizeStoredFsrsCard(card: StoredFsrsCard): StoredFsrsCard {
     learningDueAt:
       typeof card.learningDueAt === 'number' && Number.isFinite(card.learningDueAt)
         ? card.learningDueAt
+        : undefined,
+    memoryScore:
+      typeof card.memoryScore === 'number' && Number.isFinite(card.memoryScore)
+        ? Math.max(0, Math.min(100, Math.round(card.memoryScore * 10) / 10))
+        : undefined,
+    consecutiveEasyCount:
+      typeof card.consecutiveEasyCount === 'number' && Number.isFinite(card.consecutiveEasyCount) && card.consecutiveEasyCount > 0
+        ? Math.floor(card.consecutiveEasyCount)
+        : undefined,
+    consecutiveEasyDates: Array.isArray(card.consecutiveEasyDates)
+      ? Array.from(
+          new Set(
+            card.consecutiveEasyDates
+              .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)),
+          ),
+        ).slice(-8)
+      : undefined,
+    consecutiveEasyLastAt:
+      typeof card.consecutiveEasyLastAt === 'number' && Number.isFinite(card.consecutiveEasyLastAt)
+        ? card.consecutiveEasyLastAt
+        : undefined,
+    consecutiveAgainCount:
+      typeof card.consecutiveAgainCount === 'number' && Number.isFinite(card.consecutiveAgainCount) && card.consecutiveAgainCount > 0
+        ? Math.floor(card.consecutiveAgainCount)
+        : undefined,
+    consecutiveHardCount:
+      typeof card.consecutiveHardCount === 'number' && Number.isFinite(card.consecutiveHardCount) && card.consecutiveHardCount > 0
+        ? Math.floor(card.consecutiveHardCount)
+        : undefined,
+    cramCompletedForExamAt:
+      typeof card.cramCompletedForExamAt === 'string' && card.cramCompletedForExamAt.trim()
+        ? card.cramCompletedForExamAt.trim().slice(0, 32)
+        : undefined,
+    lastReviewedAt:
+      typeof card.lastReviewedAt === 'number' && Number.isFinite(card.lastReviewedAt)
+        ? card.lastReviewedAt
         : undefined,
   };
 }
@@ -240,6 +385,8 @@ export interface QuestionResponse {
   flagged?: boolean;
   confidence?: ConfidenceLevel;
   submitted?: boolean;
+  /** True once user explicitly self-graded subjective rubric checkboxes or confirmed 0 marks (v4.5 T4). */
+  rubricSelfGraded?: boolean;
   isCorrect?: boolean;
   earnedMarks?: number;
   timeSpentSec?: number;
@@ -502,6 +649,130 @@ export interface AiSearchTurnMeta {
   errorReason?: string;
 }
 
+export interface AiRetrievalHitSummary {
+  citationNum?: number;
+  chunkId?: string;
+  conceptId?: string;
+  moduleId?: string;
+  kind?: string;
+  title?: string;
+  score: number;
+  scoreKind: 'relevance' | 'ranking';
+  kept: boolean;
+  filterReason?: string;
+  bm25Score?: number;
+  vectorScore?: number;
+  rerankScore?: number;
+}
+
+export interface AiRetrievalQueryEmbeddingMeta {
+  attempted: boolean;
+  used: boolean;
+  cacheHit?: boolean;
+  latencyMs?: number;
+  courseCoverage?: number;
+  noteCoverage?: number;
+  fallbackReason?: string;
+}
+
+export interface AiRetrievalRerankMeta {
+  enabled: boolean;
+  attempted: boolean;
+  used: boolean;
+  provider?: string;
+  model?: string;
+  cacheHit?: boolean;
+  latencyMs?: number;
+  normalizedFromLogits?: boolean;
+  degraded?: boolean;
+  persistentError?: boolean;
+  httpStatus?: number;
+  errorReason?: string;
+}
+
+export interface AiRetrievalTurnMeta {
+  scoreKind: 'relevance' | 'ranking';
+  keptCount: number;
+  filteredCount: number;
+  candidateCount?: number;
+  topN?: number;
+  threshold?: number;
+  topologyMode?: 'intent_auto' | 'focus_only' | 'always_neighbors';
+  topologyTriggered?: boolean;
+  emptyAbstained?: boolean;
+  semanticQuery?: string;
+  queryEmbedding?: AiRetrievalQueryEmbeddingMeta;
+  rerank?: AiRetrievalRerankMeta;
+  stageTimingsMs?: {
+    embedMs?: number;
+    recallMs?: number;
+    rerankMs?: number;
+    totalMs?: number;
+  };
+  hits?: AiRetrievalHitSummary[];
+}
+
+export interface AiKbToolTraceEntry {
+  round: number;
+  toolName: 'kb_search' | 'kb_read';
+  toolCallId?: string;
+  query?: string;
+  moduleHint?: string;
+  conceptId?: string;
+  conceptTitle?: string;
+  hitCount?: number;
+  citationNums?: number[];
+  ok: boolean;
+  error?: string;
+  latencyMs?: number;
+}
+
+export interface FrozenSystemPromptMeta {
+  promptModeId: string;
+  systemAddonHash: string;
+  mountedSkillsKey: string;
+  styleSlidersKey: string;
+  /** Computed only at freeze / explicit refresh; background memory edits never auto-invalidate active prefix. */
+  pinnedMemorySignature: string;
+  frozenAt: number;
+}
+
+export interface AiToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    /** Raw JSON arguments string accumulated from streaming chunks. */
+    arguments: string;
+  };
+}
+
+export interface AiFrozenToolResult {
+  toolCallId: string;
+  name: string;
+  content: string;
+}
+
+export interface AiFrozenToolRound {
+  assistantContent: string;
+  toolCalls: AiToolCall[];
+  toolResults: AiFrozenToolResult[];
+  // NOTE: Never persist `reasoning_content` for cross-turn replay.
+}
+
+export type AiCacheDiagnosisReason =
+  | 'hit'
+  | 'cold_start'
+  | 'prefix_rebuilt_role_or_compact'
+  | 'provider_routing_miss'
+  | 'usage_unavailable';
+
+export interface AiCacheDiagnosis {
+  reason: AiCacheDiagnosisReason;
+  /** 8-char FNV-1a hex hash of [toolsSchema + systemPrompt + serialized history prefix] */
+  prefixHash?: string;
+}
+
 export interface AiMessageRecord {
   id: string;
   role: 'user' | 'assistant';
@@ -521,12 +792,29 @@ export interface AiMessageRecord {
   promptModeId?: string;
   diagnosticsSummary?: string;
   selectedQuote?: string;
+  /** User-only: exact bilingual passage anchors captured when asking AI from a text selection (<= 4 entries, quote <= 600 chars). */
+  selectionAnchors?: AnnotationTextAnchor[];
+  anchorLang?: 'en' | 'zh';
+  /** User-only: redacted pure-text frozen LLM user payload (<turn_context> + prompt, <= 24_000 chars, never contains <attached_file> or base64). */
+  frozenModelPayload?: string;
+  /** User-only: concept IDs delivered inside frozenModelPayload (single source of truth for dedup). */
+  deliveredConceptIdsInPayload?: string[];
+  /** Assistant-only: frozen tool call/result rounds for faithful KV-cache replay on tool-capable OpenAI endpoints. */
+  frozenToolExchange?: AiFrozenToolRound[];
+  /** Assistant-only: plain-language cache hit/miss attribution & prefix hash. */
+  cacheDiagnosis?: AiCacheDiagnosis;
   quotedExcerpts?: AiQuotedExcerpt[];
   anchorConceptId?: string;
   attachments?: AiMessageAttachmentRef[];
   webCitations?: AiWebCitationRef[];
   webMediaCatalog?: AiWebMediaItem[];
   searchMeta?: AiSearchTurnMeta;
+  /** Assistant-only: structured V48-8 5-stage precision RAG & Rerank diagnostics. */
+  retrievalMeta?: AiRetrievalTurnMeta;
+  /** Alias for `retrievalMeta` used by AiMessageCard diagnostics viewer (`specs/07` §5.2). */
+  retrievalTelemetry?: AiRetrievalTurnMeta;
+  /** Assistant-only: local zero-cost `kb_search` / `kb_read` execution trace. */
+  kbToolTrace?: AiKbToolTraceEntry[];
   error?: string;
   createdAt: number;
 }
@@ -545,6 +833,9 @@ export interface AiThreadRecord {
   pinned?: boolean;
   /** Per-thread mute toggle disabling automatic AI image generation (default false). */
   disableImageGen?: boolean;
+  /** Thread-level immutable system prompt frozen on Turn 1 (<= 16_000 chars). */
+  frozenSystemPrompt?: string;
+  frozenSystemPromptMeta?: FrozenSystemPromptMeta;
   messages: AiMessageRecord[];
   messageCount: number;
   createdAt: number;
@@ -588,6 +879,19 @@ export interface UserSettingRecord {
   updatedAt: string;
   valueJson: string;
 }
+
+export const FSRS_SETTING_KINDS = new Set<string>([
+  'fsrs_deck_settings',
+  'srs_automation_rules',
+  'course_exam_datetime',
+  'flashcard_ui_prefs',
+]);
+
+export const STUDY_DECORATION_SETTING_KINDS = new Set<string>([
+  STUDY_COLOR_LEGENDS_SETTING_KIND,
+  CUSTOM_INLINE_CLOZES_SETTING_KIND,
+  SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+]);
 
 export type ProgressSectionKey =
   | 'mastery_notes'
@@ -636,6 +940,8 @@ export interface ProgressLoadOptions {
   sections?: ProgressSectionKey[];
   courseId?: string;
   stripReasoning?: boolean;
+  /** Strip ephemeral KV-cache replay payloads (frozenModelPayload, frozenToolExchange, frozenSystemPrompt, etc.) from aiThreads. */
+  stripEphemeralCachePayloads?: boolean;
   conceptIdsFilter?: string[];
   filterDescription?: string;
 }
@@ -805,6 +1111,51 @@ export async function requestDurableBrowserStorage(): Promise<boolean> {
   }
 }
 
+const VALID_ANNOTATION_SCOPES = new Set<AnnotationScope>(['concept', 'excerpt']);
+const VALID_ANNOTATION_KINDS = new Set<AnnotationKind>(['note', 'ai_qa', 'mnemonic']);
+const VALID_ANNOTATION_ORIGINS = new Set<AnnotationOrigin>(['user', 'ai', 'ai_edited']);
+
+function normalizeAnnotationAnchor(raw: unknown): AnnotationTextAnchor | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const lang = obj.lang === 'en' || obj.lang === 'zh' ? obj.lang : null;
+  const quote = typeof obj.quote === 'string' ? obj.quote.trim().slice(0, 600) : '';
+  if (!lang || !quote) return null;
+  const prefixContext =
+    typeof obj.prefixContext === 'string' && obj.prefixContext.length > 0
+      ? obj.prefixContext.slice(-40)
+      : undefined;
+  const suffixContext =
+    typeof obj.suffixContext === 'string' && obj.suffixContext.length > 0
+      ? obj.suffixContext.slice(0, 40)
+      : undefined;
+  return {
+    lang,
+    quote,
+    ...(prefixContext !== undefined ? { prefixContext } : {}),
+    ...(suffixContext !== undefined ? { suffixContext } : {}),
+  };
+}
+
+function anchorsEqual(
+  a: readonly AnnotationTextAnchor[] | undefined,
+  b: readonly AnnotationTextAnchor[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].lang !== b[i].lang ||
+      a[i].quote !== b[i].quote ||
+      a[i].prefixContext !== b[i].prefixContext ||
+      a[i].suffixContext !== b[i].suffixContext
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function normalizeConceptAnnotationRecord(
   raw: unknown,
 ): ConceptAnnotationRecord | null {
@@ -814,10 +1165,42 @@ export function normalizeConceptAnnotationRecord(
   const answerExcerpt = typeof obj.answerExcerpt === 'string' ? obj.answerExcerpt.trim() : '';
   if (!id || !answerExcerpt) return null;
 
-  const quote =
+  const rawAnchors = Array.isArray(obj.anchors)
+    ? obj.anchors
+        .map((a) => normalizeAnnotationAnchor(a))
+        .filter((a): a is AnnotationTextAnchor => a !== null)
+    : [];
+  // Keep at most one anchor per lang (max 2: en + zh)
+  const dedupedAnchors: AnnotationTextAnchor[] = [];
+  const seenLangs = new Set<'en' | 'zh'>();
+  for (const anc of rawAnchors) {
+    if (seenLangs.has(anc.lang)) continue;
+    seenLangs.add(anc.lang);
+    dedupedAnchors.push(anc);
+    if (dedupedAnchors.length >= 2) break;
+  }
+
+  const rawQuote =
     typeof obj.quote === 'string' && obj.quote.trim().length > 0
       ? obj.quote.trim().slice(0, 600)
       : undefined;
+  const quote = rawQuote ?? (dedupedAnchors[0]?.quote ? dedupedAnchors[0].quote : undefined);
+
+  const anchorLang: 'en' | 'zh' | undefined =
+    obj.anchorLang === 'en' || obj.anchorLang === 'zh'
+      ? obj.anchorLang
+      : dedupedAnchors[0]?.lang;
+
+  const prefixContext =
+    typeof obj.prefixContext === 'string' && obj.prefixContext.length > 0
+      ? obj.prefixContext.slice(-40)
+      : dedupedAnchors[0]?.prefixContext;
+
+  const suffixContext =
+    typeof obj.suffixContext === 'string' && obj.suffixContext.length > 0
+      ? obj.suffixContext.slice(0, 40)
+      : dedupedAnchors[0]?.suffixContext;
+
   const question =
     typeof obj.question === 'string' && obj.question.trim().length > 0
       ? obj.question.trim().slice(0, 400)
@@ -830,15 +1213,60 @@ export function normalizeConceptAnnotationRecord(
     typeof obj.createdAt === 'string' && obj.createdAt.trim().length > 0
       ? obj.createdAt.trim()
       : new Date().toISOString();
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt.trim().length > 0
+      ? obj.updatedAt.trim()
+      : undefined;
+
+  const scope: AnnotationScope =
+    typeof obj.scope === 'string' && VALID_ANNOTATION_SCOPES.has(obj.scope as AnnotationScope)
+      ? (obj.scope as AnnotationScope)
+      : quote || dedupedAnchors.length > 0
+        ? 'excerpt'
+        : 'concept';
+
+  const kind: AnnotationKind =
+    typeof obj.kind === 'string' && VALID_ANNOTATION_KINDS.has(obj.kind as AnnotationKind)
+      ? (obj.kind as AnnotationKind)
+      : question
+        ? 'ai_qa'
+        : 'note';
+
+  const origin: AnnotationOrigin =
+    typeof obj.origin === 'string' && VALID_ANNOTATION_ORIGINS.has(obj.origin as AnnotationOrigin)
+      ? (obj.origin as AnnotationOrigin)
+      : question || sourceThreadId
+        ? 'ai'
+        : 'user';
+
+  const explicitUnderlineColor = normalizeStudyColor(obj.underlineColor);
+  const underlineColor: StudyColor | undefined =
+    explicitUnderlineColor !== null
+      ? explicitUnderlineColor
+      : scope === 'excerpt'
+        ? origin === 'user'
+          ? 'blue'
+          : 'purple'
+        : undefined;
 
   const normalized: ConceptAnnotationRecord = {
     id: id.slice(0, 120),
+    scope,
+    kind,
+    origin,
     answerExcerpt: answerExcerpt.slice(0, 2000),
     createdAt,
   };
   if (quote !== undefined) normalized.quote = quote;
+  if (anchorLang !== undefined) normalized.anchorLang = anchorLang;
+  if (prefixContext !== undefined) normalized.prefixContext = prefixContext;
+  if (suffixContext !== undefined) normalized.suffixContext = suffixContext;
+  if (dedupedAnchors.length > 0) normalized.anchors = dedupedAnchors;
+  if (underlineColor !== undefined) normalized.underlineColor = underlineColor;
   if (question !== undefined) normalized.question = question;
+  if (obj.pinned === true) normalized.pinned = true;
   if (sourceThreadId !== undefined) normalized.sourceThreadId = sourceThreadId;
+  if (updatedAt !== undefined) normalized.updatedAt = updatedAt;
   return normalized;
 }
 
@@ -867,11 +1295,21 @@ function annotationsEqual(
     const y = b[i];
     if (
       x.id !== y.id ||
+      x.scope !== y.scope ||
+      x.kind !== y.kind ||
+      x.origin !== y.origin ||
       x.quote !== y.quote ||
+      x.anchorLang !== y.anchorLang ||
+      x.prefixContext !== y.prefixContext ||
+      x.suffixContext !== y.suffixContext ||
+      !anchorsEqual(x.anchors, y.anchors) ||
+      x.underlineColor !== y.underlineColor ||
       x.question !== y.question ||
       x.answerExcerpt !== y.answerExcerpt ||
+      x.pinned !== y.pinned ||
       x.sourceThreadId !== y.sourceThreadId ||
-      x.createdAt !== y.createdAt
+      x.createdAt !== y.createdAt ||
+      x.updatedAt !== y.updatedAt
     ) {
       return false;
     }
@@ -890,10 +1328,81 @@ export function mergeConceptAnnotations(
   }
   for (const item of incomingAnns ?? []) {
     const norm = normalizeConceptAnnotationRecord(item);
-    if (norm) byId.set(norm.id, norm);
+    if (!norm) continue;
+    const prev = byId.get(norm.id);
+    if (!prev) {
+      byId.set(norm.id, norm);
+      continue;
+    }
+    const prevTs = prev.updatedAt ?? prev.createdAt;
+    const nextTs = norm.updatedAt ?? norm.createdAt;
+    if (nextTs >= prevTs) {
+      byId.set(norm.id, norm);
+    }
   }
   if (byId.size === 0) return undefined;
   return Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export function buildLegacyNoteAnnotationId(courseId: string, conceptId: string): string {
+  return `legacy-note:${courseId}:${conceptId}`.slice(0, 120);
+}
+
+/**
+ * Deterministic one-shot migration helper converting legacy `record.note` into a
+ * `ConceptAnnotationRecord` with stable ID `legacy-note:${courseId}:${conceptId}`.
+ * Respects `deletedAnnotationIds` tombstones so a deleted legacy note never resurrects.
+ */
+export function migrateLegacyConceptNote(
+  rec: ConceptProgressRecord,
+): ConceptProgressRecord {
+  const normalized = normalizeConceptProgressRecord(rec);
+  const trimmedNote = normalized.note.trim();
+  if (!trimmedNote) return normalized;
+  const legacyId = buildLegacyNoteAnnotationId(normalized.courseId, normalized.conceptId);
+  const tombstones = new Set(normalized.deletedAnnotationIds ?? []);
+  if (tombstones.has(legacyId)) {
+    return { ...normalized, note: '' };
+  }
+  const existing = normalized.annotations ?? [];
+  if (existing.some((a) => a.id === legacyId)) {
+    return { ...normalized, note: '' };
+  }
+  const migrated: ConceptAnnotationRecord = {
+    id: legacyId,
+    scope: 'concept',
+    kind: 'note',
+    origin: 'user',
+    answerExcerpt: trimmedNote.slice(0, 2000),
+    createdAt: normalized.updatedAt || new Date().toISOString(),
+  };
+  return {
+    ...normalized,
+    note: '',
+    annotations: [...existing, migrated].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  };
+}
+
+const MAX_AI_ASK_TIMESTAMPS = 24;
+
+export function normalizeAiAskTimestamps(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = Array.from(
+    new Set(
+      raw
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0 && Number.isFinite(Date.parse(s)))
+        .map((s) => s.trim()),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
+  if (cleaned.length === 0) return undefined;
+  return cleaned.slice(-MAX_AI_ASK_TIMESTAMPS);
+}
+
+export function mergeAiAskTimestamps(
+  localTs?: readonly string[],
+  incomingTs?: readonly string[],
+): string[] | undefined {
+  return normalizeAiAskTimestamps([...(localTs ?? []), ...(incomingTs ?? [])]);
 }
 
 const VALID_WEAKNESS_SOURCES = new Set<ConceptWeaknessSource>([
@@ -1043,9 +1552,13 @@ export function normalizeConceptProgressRecord(
     flagged && typeof rec.flaggedAt === 'string' && rec.flaggedAt.trim().length > 0
       ? rec.flaggedAt.trim()
       : undefined;
-  const note = typeof rec.note === 'string' ? rec.note : '';
+  const legacyNoteId = buildLegacyNoteAnnotationId(rec.courseId, rec.conceptId);
   const deletedAnnotationIds = normalizeTombstoneIds(rec.deletedAnnotationIds);
   const deletedAnnSet = deletedAnnotationIds ? new Set(deletedAnnotationIds) : null;
+  const note =
+    typeof rec.note === 'string' && !(deletedAnnSet && deletedAnnSet.has(legacyNoteId))
+      ? rec.note
+      : '';
   const rawAnnotations =
     rec.annotations !== undefined ? normalizeConceptAnnotations(rec.annotations) : undefined;
   const annotations =
@@ -1054,6 +1567,10 @@ export function normalizeConceptProgressRecord(
       : rawAnnotations;
   const cleanedAnnotations =
     annotations && annotations.length > 0 ? annotations : undefined;
+  const userMnemonic =
+    typeof rec.userMnemonic === 'string' && rec.userMnemonic.trim().length > 0
+      ? rec.userMnemonic.trim().slice(0, 400)
+      : undefined;
   const aiAskCount =
     typeof rec.aiAskCount === 'number' && Number.isFinite(rec.aiAskCount) && rec.aiAskCount > 0
       ? Math.floor(rec.aiAskCount)
@@ -1062,6 +1579,7 @@ export function normalizeConceptProgressRecord(
     typeof rec.lastAiAskedAt === 'string' && rec.lastAiAskedAt.trim().length > 0
       ? rec.lastAiAskedAt.trim()
       : undefined;
+  const aiAskTimestamps = normalizeAiAskTimestamps(rec.aiAskTimestamps);
   const deletedWeaknessSignalIds = normalizeTombstoneIds(rec.deletedWeaknessSignalIds);
   const deletedSigSet = deletedWeaknessSignalIds ? new Set(deletedWeaknessSignalIds) : null;
   const rawWeaknessSignals =
@@ -1083,8 +1601,10 @@ export function normalizeConceptProgressRecord(
     note === rec.note &&
     annotationsEqual(cleanedAnnotations, rec.annotations) &&
     stringArraysEqual(deletedAnnotationIds, rec.deletedAnnotationIds) &&
+    userMnemonic === rec.userMnemonic &&
     aiAskCount === rec.aiAskCount &&
     lastAiAskedAt === rec.lastAiAskedAt &&
+    stringArraysEqual(aiAskTimestamps, rec.aiAskTimestamps) &&
     weaknessSignalsEqual(cleanedWeaknessSignals, rec.weaknessSignals) &&
     stringArraysEqual(deletedWeaknessSignalIds, rec.deletedWeaknessSignalIds)
   ) {
@@ -1112,6 +1632,11 @@ export function normalizeConceptProgressRecord(
   } else {
     delete next.deletedAnnotationIds;
   }
+  if (userMnemonic !== undefined) {
+    next.userMnemonic = userMnemonic;
+  } else {
+    delete next.userMnemonic;
+  }
   if (aiAskCount !== undefined) {
     next.aiAskCount = aiAskCount;
   } else {
@@ -1121,6 +1646,11 @@ export function normalizeConceptProgressRecord(
     next.lastAiAskedAt = lastAiAskedAt;
   } else {
     delete next.lastAiAskedAt;
+  }
+  if (aiAskTimestamps && aiAskTimestamps.length > 0) {
+    next.aiAskTimestamps = aiAskTimestamps;
+  } else {
+    delete next.aiAskTimestamps;
   }
   if (cleanedWeaknessSignals && cleanedWeaknessSignals.length > 0) {
     next.weaknessSignals = cleanedWeaknessSignals;
@@ -1529,6 +2059,129 @@ export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
   if (typeof obj.selectedQuote === 'string' && obj.selectedQuote.trim()) {
     msg.selectedQuote = obj.selectedQuote.trim().slice(0, 1200);
   }
+  if (role === 'user') {
+    if (Array.isArray(obj.selectionAnchors)) {
+      const seenAnchorKeys = new Set<string>();
+      const normalizedAnchors: AnnotationTextAnchor[] = [];
+      for (const rawAnchor of obj.selectionAnchors) {
+        if (normalizedAnchors.length >= 4) break;
+        const anc = normalizeAnnotationAnchor(rawAnchor);
+        if (!anc) continue;
+        const dedupKey = `${anc.lang}\u0000${anc.quote}\u0000${anc.prefixContext ?? ''}\u0000${anc.suffixContext ?? ''}`;
+        if (seenAnchorKeys.has(dedupKey)) continue;
+        seenAnchorKeys.add(dedupKey);
+        normalizedAnchors.push(anc);
+      }
+      if (normalizedAnchors.length > 0) {
+        msg.selectionAnchors = normalizedAnchors;
+      }
+    }
+    if (obj.anchorLang === 'en' || obj.anchorLang === 'zh') {
+      msg.anchorLang = obj.anchorLang;
+    } else if (msg.selectionAnchors && msg.selectionAnchors.length > 0) {
+      msg.anchorLang = msg.selectionAnchors[0].lang;
+    }
+    if (typeof obj.frozenModelPayload === 'string' && obj.frozenModelPayload.length > 0) {
+      msg.frozenModelPayload = obj.frozenModelPayload.slice(0, 24_000);
+    }
+    if (Array.isArray(obj.deliveredConceptIdsInPayload)) {
+      const deliveredIds = Array.from(
+        new Set(
+          obj.deliveredConceptIdsInPayload
+            .filter((cid): cid is string => typeof cid === 'string' && cid.trim().length > 0)
+            .map((cid) => cid.trim()),
+        ),
+      ).slice(0, 256);
+      if (deliveredIds.length > 0) {
+        msg.deliveredConceptIdsInPayload = deliveredIds;
+      }
+    }
+  }
+  if (role === 'assistant') {
+    if (Array.isArray(obj.frozenToolExchange)) {
+      const normalizedRounds: AiFrozenToolRound[] = [];
+      for (const rawRound of obj.frozenToolExchange) {
+        if (normalizedRounds.length >= 4) break;
+        if (!rawRound || typeof rawRound !== 'object' || Array.isArray(rawRound)) continue;
+        const r = rawRound as Record<string, unknown>;
+        const assistantContent =
+          typeof r.assistantContent === 'string' ? r.assistantContent.slice(0, 8_000) : '';
+        const toolCalls: AiToolCall[] = [];
+        if (Array.isArray(r.toolCalls)) {
+          for (const rawTc of r.toolCalls) {
+            if (toolCalls.length >= 4) break;
+            if (!rawTc || typeof rawTc !== 'object' || Array.isArray(rawTc)) continue;
+            const tc = rawTc as Record<string, unknown>;
+            const tcId = typeof tc.id === 'string' ? tc.id.trim().slice(0, 120) : '';
+            if (!tcId || tc.type !== 'function') continue;
+            const fnRaw = tc.function;
+            if (!fnRaw || typeof fnRaw !== 'object' || Array.isArray(fnRaw)) continue;
+            const fn = fnRaw as Record<string, unknown>;
+            const fnName = typeof fn.name === 'string' ? fn.name.trim().slice(0, 80) : '';
+            const fnArgs =
+              typeof fn.arguments === 'string' ? fn.arguments.slice(0, 4096) : '';
+            if (!fnName) continue;
+            toolCalls.push({
+              id: tcId,
+              type: 'function',
+              function: {
+                name: fnName,
+                arguments: fnArgs,
+              },
+            });
+          }
+        }
+        if (toolCalls.length === 0) continue;
+        const toolResults: AiFrozenToolResult[] = [];
+        if (Array.isArray(r.toolResults)) {
+          for (const rawTr of r.toolResults) {
+            if (toolResults.length >= 4) break;
+            if (!rawTr || typeof rawTr !== 'object' || Array.isArray(rawTr)) continue;
+            const tr = rawTr as Record<string, unknown>;
+            const toolCallId =
+              typeof tr.toolCallId === 'string' ? tr.toolCallId.trim().slice(0, 120) : '';
+            const name = typeof tr.name === 'string' ? tr.name.trim().slice(0, 80) : '';
+            const content =
+              typeof tr.content === 'string' ? tr.content.slice(0, 16_000) : '';
+            if (!toolCallId || !name) continue;
+            toolResults.push({ toolCallId, name, content });
+          }
+        }
+        normalizedRounds.push({
+          assistantContent,
+          toolCalls,
+          toolResults,
+        });
+      }
+      if (normalizedRounds.length > 0) {
+        msg.frozenToolExchange = normalizedRounds;
+      }
+    }
+    if (
+      obj.cacheDiagnosis &&
+      typeof obj.cacheDiagnosis === 'object' &&
+      !Array.isArray(obj.cacheDiagnosis)
+    ) {
+      const cd = obj.cacheDiagnosis as Record<string, unknown>;
+      const reason = cd.reason;
+      if (
+        reason === 'hit' ||
+        reason === 'cold_start' ||
+        reason === 'prefix_rebuilt_role_or_compact' ||
+        reason === 'provider_routing_miss' ||
+        reason === 'usage_unavailable'
+      ) {
+        const prefixHash =
+          typeof cd.prefixHash === 'string' && cd.prefixHash.trim()
+            ? cd.prefixHash.trim().slice(0, 32)
+            : undefined;
+        msg.cacheDiagnosis = {
+          reason,
+          ...(prefixHash ? { prefixHash } : {}),
+        };
+      }
+    }
+  }
   if (Array.isArray(obj.quotedExcerpts)) {
     const seenQuoteKeys = new Set<string>();
     const normalizedQuotes: AiQuotedExcerpt[] = [];
@@ -1597,7 +2250,7 @@ export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
           : {}),
         excerpt: typeof item.excerpt === 'string' ? item.excerpt.trim().slice(0, 260) : '',
       });
-      if (normalizedSources.length >= 16) break;
+      if (normalizedSources.length >= 24) break;
     }
     if (normalizedSources.length > 0) {
       msg.sourceCitations = normalizedSources;
@@ -1800,6 +2453,237 @@ export function normalizeAiMessageRecord(raw: unknown): AiMessageRecord | null {
       };
     }
   }
+  const rawRetrievalMeta = obj.retrievalTelemetry ?? obj.retrievalMeta;
+  if (
+    role === 'assistant' &&
+    rawRetrievalMeta &&
+    typeof rawRetrievalMeta === 'object' &&
+    !Array.isArray(rawRetrievalMeta)
+  ) {
+    const rm = rawRetrievalMeta as Record<string, unknown>;
+    const scoreKind: 'relevance' | 'ranking' =
+      rm.scoreKind === 'relevance' ? 'relevance' : 'ranking';
+    const keptCount =
+      typeof rm.keptCount === 'number' && Number.isFinite(rm.keptCount) && rm.keptCount >= 0
+        ? Math.floor(rm.keptCount)
+        : 0;
+    const filteredCount =
+      typeof rm.filteredCount === 'number' &&
+      Number.isFinite(rm.filteredCount) &&
+      rm.filteredCount >= 0
+        ? Math.floor(rm.filteredCount)
+        : 0;
+
+    const normalizedMeta: AiRetrievalTurnMeta = {
+      scoreKind,
+      keptCount,
+      filteredCount,
+      ...(typeof rm.candidateCount === 'number' && Number.isFinite(rm.candidateCount)
+        ? { candidateCount: Math.max(0, Math.floor(rm.candidateCount)) }
+        : {}),
+      ...(typeof rm.topN === 'number' && Number.isFinite(rm.topN)
+        ? { topN: Math.max(1, Math.min(24, Math.floor(rm.topN))) }
+        : {}),
+      ...(typeof rm.threshold === 'number' && Number.isFinite(rm.threshold)
+        ? { threshold: Math.max(0, Math.min(1, rm.threshold)) }
+        : {}),
+      ...(rm.topologyMode === 'intent_auto' ||
+      rm.topologyMode === 'focus_only' ||
+      rm.topologyMode === 'always_neighbors'
+        ? { topologyMode: rm.topologyMode }
+        : {}),
+      ...(typeof rm.topologyTriggered === 'boolean'
+        ? { topologyTriggered: rm.topologyTriggered }
+        : {}),
+      ...(typeof rm.emptyAbstained === 'boolean' ? { emptyAbstained: rm.emptyAbstained } : {}),
+      ...(typeof rm.semanticQuery === 'string' && rm.semanticQuery.trim()
+        ? { semanticQuery: rm.semanticQuery.trim().slice(0, 320) }
+        : {}),
+    };
+
+    if (rm.queryEmbedding && typeof rm.queryEmbedding === 'object' && !Array.isArray(rm.queryEmbedding)) {
+      const qe = rm.queryEmbedding as Record<string, unknown>;
+      normalizedMeta.queryEmbedding = {
+        attempted: Boolean(qe.attempted),
+        used: Boolean(qe.used),
+        ...(typeof qe.cacheHit === 'boolean' ? { cacheHit: qe.cacheHit } : {}),
+        ...(typeof qe.latencyMs === 'number' && Number.isFinite(qe.latencyMs)
+          ? { latencyMs: Math.max(0, Math.round(qe.latencyMs)) }
+          : {}),
+        ...(typeof qe.courseCoverage === 'number' && Number.isFinite(qe.courseCoverage)
+          ? { courseCoverage: Math.max(0, Math.min(1, qe.courseCoverage)) }
+          : {}),
+        ...(typeof qe.noteCoverage === 'number' && Number.isFinite(qe.noteCoverage)
+          ? { noteCoverage: Math.max(0, Math.min(1, qe.noteCoverage)) }
+          : {}),
+        ...(typeof qe.fallbackReason === 'string' && qe.fallbackReason.trim()
+          ? { fallbackReason: qe.fallbackReason.trim().slice(0, 200) }
+          : {}),
+      };
+    }
+
+    if (rm.rerank && typeof rm.rerank === 'object' && !Array.isArray(rm.rerank)) {
+      const rr = rm.rerank as Record<string, unknown>;
+      normalizedMeta.rerank = {
+        enabled: Boolean(rr.enabled),
+        attempted: Boolean(rr.attempted),
+        used: Boolean(rr.used),
+        ...(typeof rr.provider === 'string' && rr.provider.trim()
+          ? { provider: rr.provider.trim().slice(0, 48) }
+          : {}),
+        ...(typeof rr.model === 'string' && rr.model.trim()
+          ? { model: rr.model.trim().slice(0, 120) }
+          : {}),
+        ...(typeof rr.cacheHit === 'boolean' ? { cacheHit: rr.cacheHit } : {}),
+        ...(typeof rr.latencyMs === 'number' && Number.isFinite(rr.latencyMs)
+          ? { latencyMs: Math.max(0, Math.round(rr.latencyMs)) }
+          : {}),
+        ...(typeof rr.normalizedFromLogits === 'boolean'
+          ? { normalizedFromLogits: rr.normalizedFromLogits }
+          : {}),
+        ...(typeof rr.degraded === 'boolean' ? { degraded: rr.degraded } : {}),
+        ...(typeof rr.persistentError === 'boolean'
+          ? { persistentError: rr.persistentError }
+          : {}),
+        ...(typeof rr.httpStatus === 'number' && Number.isFinite(rr.httpStatus)
+          ? { httpStatus: Math.floor(rr.httpStatus) }
+          : {}),
+        ...(typeof rr.errorReason === 'string' && rr.errorReason.trim()
+          ? { errorReason: rr.errorReason.trim().slice(0, 240) }
+          : {}),
+      };
+    }
+
+    if (
+      rm.stageTimingsMs &&
+      typeof rm.stageTimingsMs === 'object' &&
+      !Array.isArray(rm.stageTimingsMs)
+    ) {
+      const st = rm.stageTimingsMs as Record<string, unknown>;
+      normalizedMeta.stageTimingsMs = {
+        ...(typeof st.embedMs === 'number' && Number.isFinite(st.embedMs)
+          ? { embedMs: Math.max(0, Math.round(st.embedMs)) }
+          : {}),
+        ...(typeof st.recallMs === 'number' && Number.isFinite(st.recallMs)
+          ? { recallMs: Math.max(0, Math.round(st.recallMs)) }
+          : {}),
+        ...(typeof st.rerankMs === 'number' && Number.isFinite(st.rerankMs)
+          ? { rerankMs: Math.max(0, Math.round(st.rerankMs)) }
+          : {}),
+        ...(typeof st.totalMs === 'number' && Number.isFinite(st.totalMs)
+          ? { totalMs: Math.max(0, Math.round(st.totalMs)) }
+          : {}),
+      };
+    }
+
+    if (Array.isArray(rm.hits)) {
+      const normalizedHits: AiRetrievalHitSummary[] = [];
+      for (const rawHit of rm.hits) {
+        if (normalizedHits.length >= 24) break;
+        if (!rawHit || typeof rawHit !== 'object' || Array.isArray(rawHit)) continue;
+        const h = rawHit as Record<string, unknown>;
+        const score = typeof h.score === 'number' && Number.isFinite(h.score) ? h.score : 0;
+        normalizedHits.push({
+          ...(typeof h.citationNum === 'number' && Number.isInteger(h.citationNum) && h.citationNum > 0
+            ? { citationNum: h.citationNum }
+            : {}),
+          ...(typeof h.chunkId === 'string' && h.chunkId.trim()
+            ? { chunkId: h.chunkId.trim().slice(0, 120) }
+            : {}),
+          ...(typeof h.conceptId === 'string' && h.conceptId.trim()
+            ? { conceptId: h.conceptId.trim().slice(0, 120) }
+            : {}),
+          ...(typeof h.moduleId === 'string' && h.moduleId.trim()
+            ? { moduleId: h.moduleId.trim().slice(0, 120) }
+            : {}),
+          ...(typeof h.kind === 'string' && h.kind.trim()
+            ? { kind: h.kind.trim().slice(0, 32) }
+            : {}),
+          ...(typeof h.title === 'string' && h.title.trim()
+            ? { title: h.title.trim().slice(0, 140) }
+            : {}),
+          score,
+          scoreKind: h.scoreKind === 'relevance' ? 'relevance' : 'ranking',
+          kept: Boolean(h.kept),
+          ...(typeof h.filterReason === 'string' && h.filterReason.trim()
+            ? { filterReason: h.filterReason.trim().slice(0, 120) }
+            : {}),
+          ...(typeof h.bm25Score === 'number' && Number.isFinite(h.bm25Score)
+            ? { bm25Score: h.bm25Score }
+            : {}),
+          ...(typeof h.vectorScore === 'number' && Number.isFinite(h.vectorScore)
+            ? { vectorScore: h.vectorScore }
+            : {}),
+          ...(typeof h.rerankScore === 'number' && Number.isFinite(h.rerankScore)
+            ? { rerankScore: h.rerankScore }
+            : {}),
+        });
+      }
+      if (normalizedHits.length > 0) {
+        normalizedMeta.hits = normalizedHits;
+      }
+    }
+
+    if (obj.retrievalMeta !== undefined) {
+      msg.retrievalMeta = normalizedMeta;
+    }
+    if (obj.retrievalTelemetry !== undefined || obj.retrievalMeta === undefined) {
+      msg.retrievalTelemetry = normalizedMeta;
+    }
+  }
+  if (role === 'assistant' && Array.isArray(obj.kbToolTrace)) {
+    const normalizedTrace: AiKbToolTraceEntry[] = [];
+    for (const rawEntry of obj.kbToolTrace) {
+      if (normalizedTrace.length >= 8) break;
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+      const e = rawEntry as Record<string, unknown>;
+      const toolName =
+        e.toolName === 'kb_search' || e.toolName === 'kb_read' ? e.toolName : null;
+      if (!toolName) continue;
+      const round =
+        typeof e.round === 'number' && Number.isFinite(e.round) && e.round >= 1
+          ? Math.floor(e.round)
+          : normalizedTrace.length + 1;
+      const citationNums = Array.isArray(e.citationNums)
+        ? e.citationNums
+            .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
+            .slice(0, 24)
+        : undefined;
+      normalizedTrace.push({
+        round,
+        toolName,
+        ...(typeof e.toolCallId === 'string' && e.toolCallId.trim()
+          ? { toolCallId: e.toolCallId.trim().slice(0, 120) }
+          : {}),
+        ...(typeof e.query === 'string' && e.query.trim()
+          ? { query: e.query.trim().slice(0, 160) }
+          : {}),
+        ...(typeof e.moduleHint === 'string' && e.moduleHint.trim()
+          ? { moduleHint: e.moduleHint.trim().slice(0, 80) }
+          : {}),
+        ...(typeof e.conceptId === 'string' && e.conceptId.trim()
+          ? { conceptId: e.conceptId.trim().slice(0, 120) }
+          : {}),
+        ...(typeof e.conceptTitle === 'string' && e.conceptTitle.trim()
+          ? { conceptTitle: e.conceptTitle.trim().slice(0, 140) }
+          : {}),
+        ...(typeof e.hitCount === 'number' && Number.isFinite(e.hitCount) && e.hitCount >= 0
+          ? { hitCount: Math.floor(e.hitCount) }
+          : {}),
+        ...(citationNums && citationNums.length > 0 ? { citationNums } : {}),
+        ok: Boolean(e.ok),
+        ...(typeof e.error === 'string' && e.error.trim()
+          ? { error: e.error.trim().slice(0, 160) }
+          : {}),
+        ...(typeof e.latencyMs === 'number' && Number.isFinite(e.latencyMs) && e.latencyMs >= 0
+          ? { latencyMs: Math.round(e.latencyMs) }
+          : {}),
+      });
+    }
+    if (normalizedTrace.length > 0) {
+      msg.kbToolTrace = normalizedTrace;
+    }
+  }
   if (typeof obj.error === 'string' && obj.error.trim()) {
     msg.error = obj.error.trim();
   }
@@ -1996,6 +2880,52 @@ export function normalizeAiThreadRecord(raw: unknown): AiThreadRecord | null {
       )
     : undefined;
 
+  const frozenSystemPrompt =
+    typeof obj.frozenSystemPrompt === 'string' && obj.frozenSystemPrompt.length > 0
+      ? obj.frozenSystemPrompt.slice(0, 16_000)
+      : undefined;
+
+  let frozenSystemPromptMeta: FrozenSystemPromptMeta | undefined;
+  if (
+    obj.frozenSystemPromptMeta &&
+    typeof obj.frozenSystemPromptMeta === 'object' &&
+    !Array.isArray(obj.frozenSystemPromptMeta)
+  ) {
+    const rawMeta = obj.frozenSystemPromptMeta as Record<string, unknown>;
+    const promptModeId =
+      typeof rawMeta.promptModeId === 'string' ? rawMeta.promptModeId.trim().slice(0, 80) : '';
+    const systemAddonHash =
+      typeof rawMeta.systemAddonHash === 'string'
+        ? rawMeta.systemAddonHash.trim().slice(0, 64)
+        : '';
+    const mountedSkillsKey =
+      typeof rawMeta.mountedSkillsKey === 'string'
+        ? rawMeta.mountedSkillsKey.trim().slice(0, 240)
+        : '';
+    const styleSlidersKey =
+      typeof rawMeta.styleSlidersKey === 'string'
+        ? rawMeta.styleSlidersKey.trim().slice(0, 120)
+        : '';
+    const pinnedMemorySignature =
+      typeof rawMeta.pinnedMemorySignature === 'string'
+        ? rawMeta.pinnedMemorySignature.trim().slice(0, 120)
+        : '';
+    const frozenAt =
+      typeof rawMeta.frozenAt === 'number' && Number.isFinite(rawMeta.frozenAt)
+        ? rawMeta.frozenAt
+        : updatedAt;
+    if (promptModeId || frozenSystemPrompt) {
+      frozenSystemPromptMeta = {
+        promptModeId,
+        systemAddonHash,
+        mountedSkillsKey,
+        styleSlidersKey,
+        pinnedMemorySignature,
+        frozenAt,
+      };
+    }
+  }
+
   const base: AiThreadRecord = {
     id,
     courseId,
@@ -2020,6 +2950,8 @@ export function normalizeAiThreadRecord(raw: unknown): AiThreadRecord | null {
         : undefined,
     pinned: Boolean(obj.pinned),
     ...(obj.disableImageGen ? { disableImageGen: true } : {}),
+    ...(frozenSystemPrompt ? { frozenSystemPrompt } : {}),
+    ...(frozenSystemPromptMeta ? { frozenSystemPromptMeta } : {}),
     messages,
     messageCount: messages.length,
     createdAt,
@@ -2277,6 +3209,33 @@ function stripReasoningFromThread(thread: AiThreadRecord): AiThreadRecord {
   };
 }
 
+/**
+ * Strips ephemeral KV-cache replay payloads from an AI thread before JSON backup
+ * export or local-file mount sync, preventing snapshot bloat while preserving
+ * `selectionAnchors`, `anchorLang`, `cacheDiagnosis`, and all user-authored data.
+ */
+export function stripEphemeralCachePayloadsFromThread(thread: AiThreadRecord): AiThreadRecord {
+  const {
+    frozenSystemPrompt: _droppedSysPrompt,
+    frozenSystemPromptMeta: _droppedSysMeta,
+    ...restThread
+  } = thread;
+  const cleanedMessages = (Array.isArray(thread.messages) ? thread.messages : []).map((m) => {
+    const {
+      frozenModelPayload: _droppedModelPayload,
+      deliveredConceptIdsInPayload: _droppedDeliveredIds,
+      frozenToolExchange: _droppedToolExchange,
+      ...restMsg
+    } = m;
+    return restMsg;
+  });
+  return {
+    ...restThread,
+    messages: cleanedMessages,
+    messageCount: cleanedMessages.length,
+  };
+}
+
 function readFallbackSnapshotSync(): ProgressSnapshot | null {
   if (!hasLocalStorage()) return null;
   try {
@@ -2332,9 +3291,26 @@ export function applyLoadFilters(
         (m.courseId === GLOBAL_MEMORY_COURSE_ID && m.kind === 'preference')
       : true,
   );
-  const userSettings = (snapshot.userSettings ?? []).filter((s) =>
-    courseId ? s.scope === courseId || s.scope === 'global' : true,
-  );
+  const userSettings = (snapshot.userSettings ?? [])
+    .filter((s) => (courseId ? s.scope === courseId || s.scope === 'global' : true))
+    .map((s) => {
+      if (
+        (courseId || conceptSet) &&
+        (s.kind === CUSTOM_INLINE_CLOZES_SETTING_KIND ||
+          s.kind === SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND)
+      ) {
+        return {
+          ...s,
+          valueJson: filterInlineClozeSettingValueByScope(
+            s.kind,
+            s.valueJson,
+            courseId,
+            conceptSet,
+          ),
+        };
+      }
+      return s;
+    });
   let fsrsReviewLogs = filterByCourse(snapshot.fsrsReviewLogs ?? []);
   const dailyStudyStats = filterByCourse(snapshot.dailyStudyStats ?? []);
   const studyReports = filterByCourse(snapshot.studyReports ?? []);
@@ -2403,6 +3379,13 @@ export function applyLoadFilters(
 
   if (aiThreads && options?.stripReasoning) {
     aiThreads = aiThreads.map(stripReasoningFromThread);
+  }
+  const shouldStripEphemeralCache =
+    options?.stripEphemeralCachePayloads === true ||
+    (options?.stripEphemeralCachePayloads !== false &&
+      (Boolean(sections) || Boolean(options?.stripReasoning)));
+  if (aiThreads && shouldStripEphemeralCache) {
+    aiThreads = aiThreads.map(stripEphemeralCachePayloadsFromThread);
   }
 
   const out: ProgressSnapshot = {
@@ -2938,6 +3921,220 @@ export async function deleteFsrsReviewLogById(logId: string): Promise<void> {
   }
 }
 
+export interface AtomicFsrsCommitPayload {
+  card: StoredFsrsCard;
+  siblingCards?: StoredFsrsCard[];
+  reviewLog?: FsrsReviewLogRecord | null;
+  conceptProgress?: ConceptProgressRecord | null;
+  /** Optional incremental patch applied against the latest live conceptProgress row INSIDE the rw transaction. */
+  conceptPatch?: {
+    key: string;
+    courseId: string;
+    conceptId: string;
+    patch: Partial<ConceptProgressRecord>;
+    updatedAt: string;
+  } | null;
+  dailyStat?: DailyStudyStatRecord | null;
+}
+
+/**
+ * Atomically persists an FSRS review turn (card + buried siblings + log + live-patched conceptProgress + dailyStat)
+ * in a single Dexie read-write transaction (v4.5 T8.1 & T8.3).
+ */
+export async function commitFsrsReviewAtomic(
+  payload: AtomicFsrsCommitPayload,
+): Promise<void> {
+  const safeCard = sanitizeStoredFsrsCard(payload.card);
+  const safeSiblings = (payload.siblingCards ?? []).map(sanitizeStoredFsrsCard);
+  const safeLog = payload.reviewLog ? normalizeFsrsReviewLogRecord(payload.reviewLog) : null;
+  const safeProg = payload.conceptProgress
+    ? normalizeConceptProgressRecord(payload.conceptProgress)
+    : null;
+  const safeStat = payload.dailyStat ? normalizeDailyStudyStatRecord(payload.dailyStat) : null;
+
+  try {
+    await db.transaction(
+      'rw',
+      [db.fsrsCards, db.conceptProgress, db.fsrsReviewLogs, db.dailyStudyStats],
+      async () => {
+        await db.fsrsCards.put(safeCard);
+        for (const sib of safeSiblings) {
+          await db.fsrsCards.put(sib);
+        }
+        if (safeLog) await db.fsrsReviewLogs.put(safeLog);
+        if (payload.conceptPatch) {
+          const { key, courseId, conceptId, patch, updatedAt } = payload.conceptPatch;
+          const live = await db.conceptProgress.get(key);
+          const base: ConceptProgressRecord = live
+            ? normalizeConceptProgressRecord(live)
+            : safeProg ?? {
+                key,
+                courseId,
+                conceptId,
+                status: 'unassessed',
+                note: '',
+                flagColor: null,
+                flagged: false,
+                updatedAt,
+              };
+          await db.conceptProgress.put(
+            normalizeConceptProgressRecord({ ...base, ...patch, updatedAt }),
+          );
+        } else if (safeProg) {
+          await db.conceptProgress.put(safeProg);
+        }
+        if (safeStat) await db.dailyStudyStats.put(safeStat);
+      },
+    );
+  } catch {
+    const snap = await loadAllProgress();
+    for (const c of [safeCard, ...safeSiblings]) {
+      const cardIdx = snap.fsrsCards.findIndex((x) => x.id === c.id);
+      if (cardIdx >= 0) snap.fsrsCards[cardIdx] = c;
+      else snap.fsrsCards.push(c);
+    }
+    if (safeLog) {
+      const logs = snap.fsrsReviewLogs ?? [];
+      const li = logs.findIndex((l) => l.id === safeLog.id);
+      if (li >= 0) logs[li] = safeLog;
+      else logs.push(safeLog);
+      snap.fsrsReviewLogs = logs;
+    }
+    if (payload.conceptPatch) {
+      const { key, courseId, conceptId, patch, updatedAt } = payload.conceptPatch;
+      const pi = snap.conceptProgress.findIndex((p) => p.key === key);
+      const base: ConceptProgressRecord =
+        pi >= 0
+          ? normalizeConceptProgressRecord(snap.conceptProgress[pi])
+          : safeProg ?? {
+              key,
+              courseId,
+              conceptId,
+              status: 'unassessed',
+              note: '',
+              flagColor: null,
+              flagged: false,
+              updatedAt,
+            };
+      const patched = normalizeConceptProgressRecord({ ...base, ...patch, updatedAt });
+      if (pi >= 0) snap.conceptProgress[pi] = patched;
+      else snap.conceptProgress.push(patched);
+    } else if (safeProg) {
+      const pi = snap.conceptProgress.findIndex((p) => p.key === safeProg.key);
+      if (pi >= 0) snap.conceptProgress[pi] = safeProg;
+      else snap.conceptProgress.push(safeProg);
+    }
+    if (safeStat) {
+      const stats = snap.dailyStudyStats ?? [];
+      const si = stats.findIndex((s) => s.key === safeStat.key);
+      if (si >= 0) stats[si] = safeStat;
+      else stats.push(safeStat);
+      snap.dailyStudyStats = stats;
+    }
+    await persistFallbackSnapshot(snap);
+  }
+}
+
+export interface AtomicFsrsRollbackPayload {
+  card: StoredFsrsCard;
+  siblingCards?: StoredFsrsCard[];
+  deleteReviewLogId?: string | null;
+  conceptProgress?: ConceptProgressRecord | null;
+  /** Optional field-level CAS rollback executed against the live DB row INSIDE the rw transaction. */
+  conceptCasRollback?: {
+    key: string;
+    entries: readonly AutomationCasFieldEntry[];
+    updatedAt: string;
+  } | null;
+  dailyStat?: DailyStudyStatRecord | null;
+}
+
+/**
+ * Atomically rolls back an FSRS review turn (restores previous card & siblings, removes log,
+ * runs live-row CAS validation on conceptProgress & decrements dailyStat) in one Dexie transaction.
+ */
+export async function rollbackFsrsReviewAtomic(
+  payload: AtomicFsrsRollbackPayload,
+): Promise<void> {
+  const safeCard = sanitizeStoredFsrsCard(payload.card);
+  const safeSiblings = (payload.siblingCards ?? []).map(sanitizeStoredFsrsCard);
+  const safeProg = payload.conceptProgress
+    ? normalizeConceptProgressRecord(payload.conceptProgress)
+    : null;
+  const safeStat = payload.dailyStat ? normalizeDailyStudyStatRecord(payload.dailyStat) : null;
+
+  try {
+    await db.transaction(
+      'rw',
+      [db.fsrsCards, db.conceptProgress, db.fsrsReviewLogs, db.dailyStudyStats],
+      async () => {
+        await db.fsrsCards.put(safeCard);
+        for (const sib of safeSiblings) {
+          await db.fsrsCards.put(sib);
+        }
+        if (payload.deleteReviewLogId) {
+          await db.fsrsReviewLogs.delete(payload.deleteReviewLogId);
+        }
+        if (payload.conceptCasRollback) {
+          const { key, entries, updatedAt } = payload.conceptCasRollback;
+          const live = await db.conceptProgress.get(key);
+          if (live) {
+            const { next, restoredFieldCount } = applyConceptCasRollback(
+              normalizeConceptProgressRecord(live),
+              entries,
+              updatedAt,
+            );
+            if (restoredFieldCount > 0) {
+              await db.conceptProgress.put(normalizeConceptProgressRecord(next));
+            }
+          }
+        } else if (safeProg) {
+          await db.conceptProgress.put(safeProg);
+        }
+        if (safeStat) await db.dailyStudyStats.put(safeStat);
+      },
+    );
+  } catch {
+    const snap = await loadAllProgress();
+    for (const c of [safeCard, ...safeSiblings]) {
+      const cardIdx = snap.fsrsCards.findIndex((x) => x.id === c.id);
+      if (cardIdx >= 0) snap.fsrsCards[cardIdx] = c;
+      else snap.fsrsCards.push(c);
+    }
+    if (payload.deleteReviewLogId) {
+      snap.fsrsReviewLogs = (snap.fsrsReviewLogs ?? []).filter(
+        (l) => l.id !== payload.deleteReviewLogId,
+      );
+    }
+    if (payload.conceptCasRollback) {
+      const { key, entries, updatedAt } = payload.conceptCasRollback;
+      const pi = snap.conceptProgress.findIndex((p) => p.key === key);
+      if (pi >= 0) {
+        const { next, restoredFieldCount } = applyConceptCasRollback(
+          normalizeConceptProgressRecord(snap.conceptProgress[pi]),
+          entries,
+          updatedAt,
+        );
+        if (restoredFieldCount > 0) {
+          snap.conceptProgress[pi] = normalizeConceptProgressRecord(next);
+        }
+      }
+    } else if (safeProg) {
+      const pi = snap.conceptProgress.findIndex((p) => p.key === safeProg.key);
+      if (pi >= 0) snap.conceptProgress[pi] = safeProg;
+      else snap.conceptProgress.push(safeProg);
+    }
+    if (safeStat) {
+      const stats = snap.dailyStudyStats ?? [];
+      const si = stats.findIndex((s) => s.key === safeStat.key);
+      if (si >= 0) stats[si] = safeStat;
+      else stats.push(safeStat);
+      snap.dailyStudyStats = stats;
+    }
+    await persistFallbackSnapshot(snap);
+  }
+}
+
 export async function listFsrsReviewLogs(
   courseId?: string,
   options?: { sinceMs?: number },
@@ -3145,7 +4342,33 @@ export function resolveImportSections(
     inferred.add('ai_memories');
   }
   if (Array.isArray(snapshot.userSettings)) {
-    inferred.add('prompt_presets');
+    const kinds = snapshot.userSettings
+      .filter((s): s is UserSettingRecord => Boolean(s && typeof s === 'object' && typeof s.kind === 'string'))
+      .map((s) => s.kind);
+    if (kinds.length === 0) {
+      inferred.add('prompt_presets');
+    } else {
+      if (kinds.some((k) => FSRS_SETTING_KINDS.has(k))) {
+        inferred.add('fsrs');
+      }
+      if (
+        kinds.some(
+          (k) =>
+            k === CUSTOM_INLINE_CLOZES_SETTING_KIND ||
+            k === SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+        )
+      ) {
+        inferred.add('mastery_notes');
+      }
+      if (kinds.some((k) => k === STUDY_COLOR_LEGENDS_SETTING_KIND)) {
+        if (!inferred.has('mastery_notes') && !inferred.has('flags_collections')) {
+          inferred.add('flags_collections');
+        }
+      }
+      if (kinds.some((k) => !FSRS_SETTING_KINDS.has(k) && !STUDY_DECORATION_SETTING_KINDS.has(k))) {
+        inferred.add('prompt_presets');
+      }
+    }
   }
   if (
     Array.isArray(snapshot.fsrsReviewLogs) ||
@@ -3249,6 +4472,10 @@ export function mergeProgressSnapshots(
         deletedSigIds,
       );
       const mergedAskCount = Math.max(local?.aiAskCount ?? 0, normalized.aiAskCount ?? 0);
+      const mergedAskTimestamps = mergeAiAskTimestamps(
+        local?.aiAskTimestamps,
+        normalized.aiAskTimestamps,
+      );
       const mergedLastAsked =
         normalized.lastAiAskedAt && local?.lastAiAskedAt
           ? normalized.lastAiAskedAt >= local.lastAiAskedAt
@@ -3266,6 +4493,8 @@ export function mergeProgressSnapshots(
       else delete outRec.deletedWeaknessSignalIds;
       if (mergedAskCount > 0) outRec.aiAskCount = mergedAskCount;
       if (mergedLastAsked) outRec.lastAiAskedAt = mergedLastAsked;
+      if (mergedAskTimestamps && mergedAskTimestamps.length > 0) outRec.aiAskTimestamps = mergedAskTimestamps;
+      if (!outRec.userMnemonic && local?.userMnemonic) outRec.userMnemonic = local.userMnemonic;
       if (outRec.flagColor && !outRec.flaggedAt) {
         outRec.flaggedAt = local?.flaggedAt ?? outRec.updatedAt;
       }
@@ -3351,6 +4580,10 @@ export function mergeProgressSnapshots(
         deletedSigIds,
       );
       const mergedAskCount = Math.max(local?.aiAskCount ?? 0, normalized.aiAskCount ?? 0);
+      const mergedAskTimestamps = mergeAiAskTimestamps(
+        local?.aiAskTimestamps,
+        normalized.aiAskTimestamps,
+      );
       const mergedLastAsked =
         normalized.lastAiAskedAt && local?.lastAiAskedAt
           ? normalized.lastAiAskedAt >= local.lastAiAskedAt
@@ -3392,6 +4625,14 @@ export function mergeProgressSnapshots(
         nextRec.lastAiAskedAt = mergedLastAsked;
       } else {
         delete nextRec.lastAiAskedAt;
+      }
+      if (mergedAskTimestamps && mergedAskTimestamps.length > 0) {
+        nextRec.aiAskTimestamps = mergedAskTimestamps;
+      } else {
+        delete nextRec.aiAskTimestamps;
+      }
+      if (!nextRec.userMnemonic && local?.userMnemonic) {
+        nextRec.userMnemonic = local.userMnemonic;
       }
       resultByKey.set(rawRec.key, nextRec);
     }
@@ -3514,19 +4755,117 @@ export function mergeProgressSnapshots(
     }
   }
 
-  if (hasPromptPresets && Array.isArray(incoming.userSettings)) {
+  const hasFsrs = sectionSet.has('fsrs');
+  if (
+    (hasPromptPresets || hasFsrs || hasMasteryNotes || hasFlagsCollections) &&
+    Array.isArray(incoming.userSettings)
+  ) {
     const incomingSettings = incoming.userSettings
       .map((s) => normalizeUserSettingRecord(s))
       .filter((s): s is UserSettingRecord => s !== null);
-    if (scopedCourseId) {
-      const incomingKeys = new Set(incomingSettings.map((s) => s.key));
-      const kept = nextUserSettings.filter(
-        (s) => s.scope !== scopedCourseId && !incomingKeys.has(s.key),
-      );
-      nextUserSettings = [...kept, ...incomingSettings];
-    } else {
-      nextUserSettings = incomingSettings;
+
+    // 3-Way Partitioned Merge (`EGM R1-P0-2`):
+    // Partition 1: FSRS_SETTING_KINDS (owned by `fsrs`)
+    // Partition 2: STUDY_DECORATION_SETTING_KINDS (`color_legends`, `custom_inline_clozes`, `suppressed_system_clozes`)
+    // Partition 3: Prompt & Filter Presets (owned by `prompt_presets` / `ai_memories_presets`)
+    const localFsrsSettings = nextUserSettings.filter((s) => FSRS_SETTING_KINDS.has(s.kind));
+    const localDecorationSettings = nextUserSettings.filter((s) =>
+      STUDY_DECORATION_SETTING_KINDS.has(s.kind),
+    );
+    const localPromptSettings = nextUserSettings.filter(
+      (s) => !FSRS_SETTING_KINDS.has(s.kind) && !STUDY_DECORATION_SETTING_KINDS.has(s.kind),
+    );
+
+    const incomingFsrsSettings = incomingSettings.filter((s) => FSRS_SETTING_KINDS.has(s.kind));
+    const incomingDecorationSettings = incomingSettings.filter((s) =>
+      STUDY_DECORATION_SETTING_KINDS.has(s.kind),
+    );
+    const incomingPromptSettings = incomingSettings.filter(
+      (s) => !FSRS_SETTING_KINDS.has(s.kind) && !STUDY_DECORATION_SETTING_KINDS.has(s.kind),
+    );
+
+    // 1. Merge Partition 1 (FSRS settings)
+    let mergedFsrsSettings = localFsrsSettings;
+    if (hasFsrs) {
+      if (scopedCourseId) {
+        const incomingKeys = new Set(incomingFsrsSettings.map((s) => s.key));
+        const kept = localFsrsSettings.filter(
+          (s) => s.scope !== scopedCourseId && !incomingKeys.has(s.key),
+        );
+        mergedFsrsSettings = [...kept, ...incomingFsrsSettings];
+      } else {
+        mergedFsrsSettings = incomingFsrsSettings;
+      }
     }
+
+    // 2. Merge Partition 2 (Color Legends & Inline Clozes — NEVER wiped by prompt_presets-only import!)
+    const localColorLegends = localDecorationSettings.filter(
+      (s) => s.kind === STUDY_COLOR_LEGENDS_SETTING_KIND || s.key === STUDY_COLOR_LEGENDS_SETTING_KEY,
+    );
+    const incomingColorLegends = incomingDecorationSettings.filter(
+      (s) => s.kind === STUDY_COLOR_LEGENDS_SETTING_KIND || s.key === STUDY_COLOR_LEGENDS_SETTING_KEY,
+    );
+    let mergedColorLegends = localColorLegends;
+    if (hasMasteryNotes || hasFlagsCollections) {
+      mergedColorLegends = incomingColorLegends;
+    } else if (hasFsrs && incomingColorLegends.length > 0) {
+      mergedColorLegends = incomingColorLegends;
+    }
+
+    const localInlineClozeRows = localDecorationSettings.filter(
+      (s) =>
+        s.kind === CUSTOM_INLINE_CLOZES_SETTING_KIND ||
+        s.key === CUSTOM_INLINE_CLOZES_SETTING_KEY ||
+        s.kind === SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND ||
+        s.key === SUPPRESSED_SYSTEM_CLOZES_SETTING_KEY,
+    );
+    const incomingInlineClozeRows = incomingDecorationSettings.filter(
+      (s) =>
+        s.kind === CUSTOM_INLINE_CLOZES_SETTING_KIND ||
+        s.key === CUSTOM_INLINE_CLOZES_SETTING_KEY ||
+        s.kind === SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND ||
+        s.key === SUPPRESSED_SYSTEM_CLOZES_SETTING_KEY,
+    );
+    let mergedInlineClozeRows = localInlineClozeRows;
+    if (hasMasteryNotes || (hasFsrs && incomingInlineClozeRows.length > 0)) {
+      const { customClozeSetting, suppressedClozeSetting } = mergeScopedInlineClozeSettings(
+        localInlineClozeRows,
+        incomingInlineClozeRows,
+        {
+          scopedCourseId,
+          conceptIdsFilter: incoming.conceptIdsFilter,
+        },
+      );
+      mergedInlineClozeRows = [
+        ...(customClozeSetting ? [customClozeSetting] : []),
+        ...(suppressedClozeSetting ? [suppressedClozeSetting] : []),
+      ];
+    }
+
+    // 3. Merge Partition 3 (Prompt & Filter Presets)
+    let mergedPromptSettings = localPromptSettings;
+    if (hasPromptPresets) {
+      if (scopedCourseId) {
+        const incomingKeys = new Set(incomingPromptSettings.map((s) => s.key));
+        const kept = localPromptSettings.filter(
+          (s) => s.scope !== scopedCourseId && !incomingKeys.has(s.key),
+        );
+        mergedPromptSettings = [...kept, ...incomingPromptSettings];
+      } else {
+        mergedPromptSettings = incomingPromptSettings;
+      }
+    }
+
+    const dedupedSettings = new Map<string, UserSettingRecord>();
+    for (const row of [
+      ...mergedFsrsSettings,
+      ...mergedColorLegends,
+      ...mergedInlineClozeRows,
+      ...mergedPromptSettings,
+    ]) {
+      dedupedSettings.set(row.key, row);
+    }
+    nextUserSettings = Array.from(dedupedSettings.values());
   }
 
   if (sectionSet.has('analytics_logs')) {
@@ -3636,6 +4975,32 @@ export async function replaceAllProgress(
     for (const c of merged.collections ?? []) colMap[c.id] = c;
     writeCollectionsMirror(colMap);
   }
+  const touchesUserSettings =
+    Array.isArray(snapshot.userSettings) &&
+    (sectionSet.has('mastery_notes') ||
+      sectionSet.has('flags_collections') ||
+      sectionSet.has('fsrs') ||
+      sectionSet.has('prompt_presets') ||
+      sectionSet.has('ai_memories_presets'));
+  if (
+    Array.isArray(snapshot.userSettings) &&
+    (sectionSet.has('mastery_notes') ||
+      sectionSet.has('flags_collections') ||
+      sectionSet.has('fsrs'))
+  ) {
+    hydrateColorLegendsMirror(merged.userSettings ?? [], {
+      persistToStorage: true,
+      source: 'hydrate',
+    });
+    hydrateInlineClozesMirror(
+      extractCustomInlineClozesFromUserSettings(merged.userSettings ?? []),
+      extractSuppressedSystemClozesFromUserSettings(merged.userSettings ?? []),
+      {
+        persistToStorage: true,
+        source: 'hydrate',
+      },
+    );
+  }
 
   try {
     const tablesToTouch: Table<unknown, string>[] = [];
@@ -3657,7 +5022,7 @@ export async function replaceAllProgress(
     if (sectionSet.has('ai_memories') || sectionSet.has('ai_memories_presets')) {
       tablesToTouch.push(db.aiMemories);
     }
-    if (sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets')) {
+    if (touchesUserSettings && !tablesToTouch.includes(db.userSettings)) {
       tablesToTouch.push(db.userSettings);
     }
     if (sectionSet.has('analytics_logs')) {
@@ -3723,12 +5088,10 @@ export async function replaceAllProgress(
             }
           }
         }
-        if (sectionSet.has('prompt_presets') || sectionSet.has('ai_memories_presets')) {
-          if (Array.isArray(snapshot.userSettings)) {
-            await db.userSettings.clear();
-            if ((merged.userSettings ?? []).length) {
-              await db.userSettings.bulkPut(merged.userSettings!);
-            }
+        if (touchesUserSettings) {
+          await db.userSettings.clear();
+          if ((merged.userSettings ?? []).length) {
+            await db.userSettings.bulkPut(merged.userSettings!);
           }
         }
         if (sectionSet.has('analytics_logs')) {
@@ -3786,11 +5149,17 @@ export async function clearBrowserStudyTables(): Promise<void> {
       localStorage.removeItem(LS_EXAM_DRAFTS_KEY);
       localStorage.removeItem(LS_READING_POS_KEY);
       localStorage.removeItem(LS_COLLECTIONS_KEY);
+      localStorage.removeItem('scholarkit:fsrs-deck-settings:v1');
+      localStorage.removeItem('scholarkit:fsrs-daily-new:v1');
+      localStorage.removeItem('scholarkit:srs-automation-rules:v1');
+      localStorage.removeItem('scholarkit:flashcard-ui-prefs:v1');
     } catch {
       // ignore storage errors
     }
   }
   clearTextHighlightsLocalStorage();
+  clearColorLegendsLocalStorage();
+  clearInlineClozesLocalStorage();
   clearPersonalCardsLocalStorage();
   clearExamDatesLocalStorage();
   try {

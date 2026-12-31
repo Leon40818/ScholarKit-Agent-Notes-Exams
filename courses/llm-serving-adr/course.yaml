@@ -1,0 +1,31 @@
+id: llm-serving-adr
+code: "ADR-OPS"
+semester: "2026 Engineering KB"
+kbType: adr
+languagePolicy: bilingual
+title:
+  en: "LLM Serving Architecture Decisions & Postmortems"
+  zh: "大模型推理架构决策（ADR）与线上复盘库"
+description:
+  en: "Non-course technical knowledge base (kbType: adr) demonstrating Architecture Decision Records (:::adr), Incident Postmortems (:::postmortem), and typed `supersedes` evolution chains with automatic outdated-decision warnings."
+  zh: "非课程通用工程知识库示范（kbType: adr）：完整展示架构决策记录（:::adr）、线上事故复盘（:::postmortem）与 `supersedes` 演进关系触发的自动过时警示，演示 ScholarKit 对研发团队与科研日志的原生适配。"
+defaultLanguageMode: en_zh
+sources:
+  - id: ops2026
+    label: "Inference Platform Engineering Log · 2026 Q3–Q4"
+    description: "Internal architectural decision records and latency postmortems for the AI301 serving cluster."
+glossary:
+  - id: kv-slab
+    en: "Static Contiguous KV Slab"
+    zh: "静态连续 KV 预分配池"
+    shortDefEn: "Legacy memory allocation reserving max_seq_len contiguous HBM per active request (superseded by PagedAttention)."
+    shortDefZh: "为每条请求按最大长度预留连续 HBM 显存块的旧版策略（已被 PagedAttention 分页池取代）。"
+    conceptId: adr-001-static-kv-slab
+    moduleId: mod-01-kv-adrs
+  - id: byte0-invariance
+    en: "Byte-0 Prefix Invariance"
+    zh: "Byte-0 前缀不变性约束"
+    shortDefEn: "Prompt layout invariant forbidding dynamic timestamps or request IDs before static system instructions so KV prefix cache hits stay high."
+    shortDefZh: "禁止在静态系统提示词前（Byte 0）插入动态时间戳或随机 ID 的排版铁律，用于守护 KV 前缀缓存命中率。"
+    conceptId: adr-003-prefix-pinning
+    moduleId: mod-01-kv-adrs

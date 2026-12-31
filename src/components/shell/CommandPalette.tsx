@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Command } from 'cmdk';
 import {
   Bookmark,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Download,
   EyeOff,
   FileCheck2,
@@ -11,23 +13,57 @@ import {
   Hash,
   Highlighter,
   Layers,
+  Loader2,
+  Lock,
   MessageSquareText,
   Moon,
+  Palette,
   RotateCcw,
   Search,
   Sparkles,
   StickyNote,
   Sun,
+  X,
 } from 'lucide-react';
 import type { MasteryLevel, MasteryStatus, SearchDocument } from '@schema/index';
 import { listAiMemories, type AiMemoryRecord } from '@/engine/db';
-import { useConceptFilter, useStudy } from '@/engine/study-context';
+import {
+  AI_CONFIG_CHANGE_EVENT,
+  isAiVaultLocked,
+  loadAiConfig,
+  type AiConfigState,
+} from '@/engine/ai-config';
+import { getCoursePassageIndex } from '@/engine/rag-chunks';
+import {
+  cancelCourseVectorSync,
+  containsSensitiveSecretPattern,
+  embedSearchQueryWithBillingGates,
+  fuseTieredSearchResults,
+  getCourseVectorCoverage,
+  getCourseVectorSyncSnapshot,
+  isEligibleForSemanticQuery,
+  isLoopbackEmbeddingEndpoint,
+  mapPassageScoresToSearchDocs,
+  resolveEffectiveEmbeddingConfig,
+  scoreCourseVectorsWithQueryVec,
+  startOrSubscribeCourseVectorSync,
+  subscribeCourseVectorSync,
+  tryHydratePrebuiltSkemb,
+  type CourseVectorCoverage,
+  type ResolvedEmbeddingConfig,
+  type TieredFusionHit,
+  type VectorSyncProgressSnapshot,
+} from '@/engine/vector-store';
+import { useColorLegends, useConceptFilter, useStudy } from '@/engine/study-context';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
-import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
+import { STUDY_COLORS, formatStudyColorTooltip } from '@/lib/annotation-colors';
+import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { loadCoursePersonalCards } from '@/lib/exam-sprint';
 import { loadCourseTextHighlights } from '@/lib/text-highlights';
+import { FuzzySearchIndex, fuzzyMatchesText } from '@/lib/fuzzy-search';
 import { useI18n } from '@/lib/i18n';
 import {
   MASTERY_LEVELS,
@@ -48,14 +84,6 @@ const KIND_META: Record<
 
 const KIND_ORDER: readonly SearchDocument['kind'][] = ['concept', 'term', 'question', 'module'];
 
-const EN_FLAG_LABELS: Record<FlagColor, string> = {
-  red: 'Red Flag',
-  yellow: 'Yellow Flag',
-  green: 'Green Flag',
-  blue: 'Blue Flag',
-  purple: 'Purple Flag',
-};
-
 const EN_MASTERY_SHORT: Record<MasteryStatus, string> = {
   unassessed: 'Unassessed',
   level_1: '1/5 Unfamiliar',
@@ -68,6 +96,19 @@ const EN_MASTERY_SHORT: Record<MasteryStatus, string> = {
 const WEAK_LEVELS: readonly MasteryLevel[] = [1, 2, 3];
 const PROFICIENT_LEVELS: readonly MasteryLevel[] = [4, 5];
 
+type SemanticModeState = 'active' | 'needs_index' | 'locked' | 'unconfigured';
+
+interface PersonalKnowledgeEntry {
+  id: string;
+  kind: 'note' | 'annotation' | 'highlight' | 'memory' | 'supplement';
+  title: string;
+  snippet: string;
+  searchBody: string;
+  conceptId?: string;
+  annotationId?: string;
+  moduleId?: string;
+}
+
 function sameLevels(a: readonly MasteryLevel[], b: readonly MasteryLevel[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -76,17 +117,33 @@ function sameLevels(a: readonly MasteryLevel[], b: readonly MasteryLevel[]): boo
   return true;
 }
 
+function extractEndpointHostLabel(baseUrl: string, isEn: boolean): string {
+  if (isLoopbackEmbeddingEndpoint(baseUrl)) {
+    return isEn ? 'Local model · zero upload' : '本机模型 · 零上传';
+  }
+  try {
+    const host = new URL(baseUrl).hostname;
+    return isEn ? `Remote endpoint: ${host}` : `语义模型服务：${host}`;
+  } catch {
+    return isEn ? 'Configured semantic model' : '已配置语义模型';
+  }
+}
+
 export function CommandPalette() {
   const {
     commandOpen,
     setCommandOpen,
+    commandInitialQuery,
+    consumeCommandInitialQuery,
     searchEngine,
     courses,
     activeCourse,
     selectCourse,
     navigate,
     openConceptDrawer,
+    openConceptAnnotationsDrawer,
     openAiTutor,
+    openAiSettings,
     theme,
     toggleTheme,
     setReadingMode,
@@ -99,11 +156,22 @@ export function CommandPalette() {
     openExportCenter,
   } = useStudy();
   const { setFilterEnabled, setConceptFilter } = useConceptFilter();
+  const { colorLegends, openColorLegendEditor } = useColorLegends();
   const { locale, t } = useI18n();
+  const isEn = locale === 'en';
 
   const [query, setQuery] = useState('');
+  const [isComposing, setIsComposing] = useState(false);
   const [searchScope, setSearchScope] = useState<'course' | 'all'>('course');
   const [courseMemories, setCourseMemories] = useState<AiMemoryRecord[]>([]);
+  const [storedHighlights, setStoredHighlights] = useState<
+    ReturnType<typeof loadCourseTextHighlights>
+  >([]);
+  const [storedPersonalCards, setStoredPersonalCards] = useState<
+    ReturnType<typeof loadCoursePersonalCards>
+  >([]);
+  const [personalExpanded, setPersonalExpanded] = useState(false);
+
   const [selectedKinds, setSelectedKinds] = useState<SearchDocument['kind'][]>([]);
   const [selectedLevels, setSelectedLevels] = useState<MasteryLevel[]>([]);
   const [includeUnassessed, setIncludeUnassessed] = useState(false);
@@ -111,8 +179,66 @@ export function CommandPalette() {
   const [requireFlagged, setRequireFlagged] = useState(false);
   const [requireCollected, setRequireCollected] = useState(false);
 
+  // L3 Semantic Search 4-state awareness & single-flight index coordination
+  const [aiConfigVersion, setAiConfigVersion] = useState(0);
+  const [aiConfig, setAiConfig] = useState<AiConfigState>(() => loadAiConfig());
+  const [vaultLocked, setVaultLocked] = useState<boolean>(() => isAiVaultLocked());
+  const [coverage, setCoverage] = useState<CourseVectorCoverage>({
+    totalChunks: 0,
+    validCachedCount: 0,
+    coverageRatio: 0,
+    isComplete: false,
+  });
+  const [pausedCourses, setPausedCourses] = useState<Record<string, boolean>>({});
+  const [indexConfirmOpen, setIndexConfirmOpen] = useState(false);
+  const [syncSnap, setSyncSnap] = useState<VectorSyncProgressSnapshot | null>(null);
+  const [semanticDocScores, setSemanticDocScores] = useState<Map<string, number>>(
+    () => new Map(),
+  );
+  const [semanticLoading, setSemanticLoading] = useState(false);
+  const [semanticNotice, setSemanticNotice] = useState<string | null>(null);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const semanticReqSeqRef = useRef(0);
+  const semanticAbortRef = useRef<AbortController | null>(null);
+
+  // Selection-to-search handoff: consume `commandInitialQuery` on open and focus input at end
+  useEffect(() => {
+    if (!commandOpen || !commandInitialQuery) return;
+    setQuery(commandInitialQuery);
+    consumeCommandInitialQuery();
+    const rafId = window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      try {
+        el.setSelectionRange(len, len);
+      } catch {
+        // ignore selection range errors on unsupported environments
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [commandOpen, commandInitialQuery, consumeCommandInitialQuery]);
+
+  // Sync AI config changes & vault lock/unlock events
+  useEffect(() => {
+    const refreshConfig = () => {
+      setAiConfig(loadAiConfig());
+      setVaultLocked(isAiVaultLocked());
+      setAiConfigVersion((v) => v + 1);
+    };
+    window.addEventListener(AI_CONFIG_CHANGE_EVENT, refreshConfig);
+    return () => window.removeEventListener(AI_CONFIG_CHANGE_EVENT, refreshConfig);
+  }, []);
+
+  // Load personal highlights, supplement cards & memories ONCE when palette opens or course switches
   useEffect(() => {
     if (!commandOpen) return;
+    setAiConfig(loadAiConfig());
+    setVaultLocked(isAiVaultLocked());
+    setStoredHighlights(loadCourseTextHighlights(activeCourse.meta.id));
+    setStoredPersonalCards(loadCoursePersonalCards(activeCourse.meta.id));
     let active = true;
     void listAiMemories(activeCourse.meta.id)
       .then((list) => {
@@ -126,97 +252,450 @@ export function CommandPalette() {
     };
   }, [commandOpen, activeCourse.meta.id]);
 
-  const courseTitleMap = useMemo(
-    () => new Map(courses.map((c) => [c.meta.id, locale === 'en' ? c.meta.title.en : c.meta.title.zh])),
-    [courses, locale],
+  // Collapse personal hits expansion when query changes
+  useEffect(() => {
+    setPersonalExpanded(false);
+  }, [query]);
+
+  // Resolve effective embedding config & public course chunks (never auto-upload personal notes!)
+  const resolvedEmbCfg = useMemo<ResolvedEmbeddingConfig | null>(
+    () => (vaultLocked ? null : resolveEffectiveEmbeddingConfig(aiConfig)),
+    [aiConfig, vaultLocked],
   );
 
-  // Personal knowledge index: notes, AI annotations, offline highlights, personal memories, supplement cards
-  const personalHits = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const hits: Array<{
-      id: string;
-      kind: 'note' | 'annotation' | 'highlight' | 'memory' | 'supplement';
-      title: string;
-      snippet: string;
-      conceptId?: string;
-      moduleId?: string;
-    }> = [];
+  const publicCourseChunks = useMemo(
+    () => getCoursePassageIndex(activeCourse).chunks,
+    [activeCourse],
+  );
+
+  // Probe coverage (with idempotent prebuilt .skemb hydration) & subscribe to any in-flight sync
+  useEffect(() => {
+    if (!commandOpen) return;
+    setIndexConfirmOpen(false);
+    if (!resolvedEmbCfg) {
+      setCoverage({
+        totalChunks: publicCourseChunks.length,
+        validCachedCount: 0,
+        coverageRatio: 0,
+        isComplete: false,
+      });
+      setSyncSnap(null);
+      return;
+    }
+
+    let cancelled = false;
+    const courseId = activeCourse.meta.id;
+    const fp = resolvedEmbCfg.fingerprint;
+
+    const existingJob = getCourseVectorSyncSnapshot(courseId, fp);
+    setSyncSnap(existingJob);
+    const unsub = subscribeCourseVectorSync(courseId, fp, (snap) => {
+      if (cancelled) return;
+      setSyncSnap(snap);
+      if (snap.status === 'done' || snap.status === 'cancelled' || snap.status === 'error') {
+        void getCourseVectorCoverage(courseId, publicCourseChunks, fp).then((cov) => {
+          if (!cancelled) setCoverage(cov);
+        });
+      }
+    });
+
+    void (async () => {
+      await tryHydratePrebuiltSkemb(courseId, fp);
+      const cov = await getCourseVectorCoverage(courseId, publicCourseChunks, fp);
+      if (!cancelled) setCoverage(cov);
+    })();
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [
+    commandOpen,
+    activeCourse.meta.id,
+    publicCourseChunks,
+    resolvedEmbCfg,
+    aiConfigVersion,
+  ]);
+
+  const semanticState: SemanticModeState = useMemo(() => {
+    if (vaultLocked && aiConfig.embedding?.enabled) return 'locked';
+    if (!resolvedEmbCfg) return 'unconfigured';
+    if (coverage.isComplete) return 'active';
+    return 'needs_index';
+  }, [vaultLocked, aiConfig.embedding?.enabled, resolvedEmbCfg, coverage.isComplete]);
+
+  const semanticEnabledForCourse =
+    semanticState === 'active' && !pausedCourses[activeCourse.meta.id];
+
+  const handleConfirmBuildIndex = useCallback(() => {
+    if (!resolvedEmbCfg) return;
+    setIndexConfirmOpen(false);
+    setSemanticNotice(null);
+    const courseId = activeCourse.meta.id;
+    const { promise } = startOrSubscribeCourseVectorSync(
+      courseId,
+      publicCourseChunks,
+      resolvedEmbCfg,
+      {
+        useCorsProxy: aiConfig.useCorsProxy,
+        corsProxyUrl: aiConfig.corsProxyUrl,
+        onProgress: (snap) => {
+          setSyncSnap(snap);
+        },
+      },
+    );
+    void promise.then(async (finalSnap) => {
+      setSyncSnap(finalSnap.status === 'running' ? finalSnap : null);
+      const cov = await getCourseVectorCoverage(
+        courseId,
+        publicCourseChunks,
+        resolvedEmbCfg.fingerprint,
+      );
+      setCoverage(cov);
+      if (finalSnap.status === 'done' && cov.isComplete) {
+        setPausedCourses((prev) => ({ ...prev, [courseId]: false }));
+      } else if (finalSnap.status === 'error' && finalSnap.error) {
+        setSemanticNotice(
+          isEn
+            ? 'Could not complete course indexing. Check network or API key.'
+            : '语义整理未能完成，请检查网络连接或语义模型配置。',
+        );
+      }
+    });
+  }, [
+    activeCourse.meta.id,
+    aiConfig.corsProxyUrl,
+    aiConfig.useCorsProxy,
+    isEn,
+    publicCourseChunks,
+    resolvedEmbCfg,
+  ]);
+
+  const handleCancelBuildIndex = useCallback(() => {
+    if (!resolvedEmbCfg) return;
+    cancelCourseVectorSync(activeCourse.meta.id, resolvedEmbCfg.fingerprint);
+    setSyncSnap(null);
+  }, [activeCourse.meta.id, resolvedEmbCfg]);
+
+  const handleSemanticPillClick = useCallback(() => {
+    if (semanticState === 'active') {
+      setPausedCourses((prev) => ({
+        ...prev,
+        [activeCourse.meta.id]: !prev[activeCourse.meta.id],
+      }));
+      return;
+    }
+    if (semanticState === 'needs_index') {
+      if (syncSnap?.status === 'running') return;
+      setIndexConfirmOpen((v) => !v);
+      return;
+    }
+    if (semanticState === 'locked') {
+      setCommandOpen(false);
+      openAiSettings('transport');
+      return;
+    }
+    // State C: unconfigured -> jump to Step 4 (or Step 1 if uninitialized, handled by AiSettingsDialog)
+    setCommandOpen(false);
+    openAiSettings('media_rag');
+  }, [
+    activeCourse.meta.id,
+    openAiSettings,
+    semanticState,
+    setCommandOpen,
+    syncSnap?.status,
+  ]);
+
+  // Execute L3 semantic search through 5 billing gates when enabled & ready
+  useEffect(() => {
+    semanticAbortRef.current?.abort();
+    semanticAbortRef.current = null;
+
+    if (!commandOpen || !semanticEnabledForCourse || !resolvedEmbCfg) {
+      setSemanticDocScores(new Map());
+      setSemanticLoading(false);
+      setSemanticNotice(null);
+      return;
+    }
+
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setSemanticDocScores(new Map());
+      setSemanticLoading(false);
+      setSemanticNotice(null);
+      return;
+    }
+
+    // Gate 1: IME composition mute
+    if (isComposing) return;
+
+    // Secret egress guard
+    if (containsSensitiveSecretPattern(trimmed)) {
+      setSemanticDocScores(new Map());
+      setSemanticLoading(false);
+      setSemanticNotice(
+        isEn
+          ? 'Detected a key-like string — skipped remote semantic search for safety.'
+          : '检测到疑似密钥内容，已自动跳过远程按意思找以保护安全。',
+      );
+      return;
+    }
+
+    // Gate 2: Min semantic query length
+    if (!isEligibleForSemanticQuery(trimmed)) {
+      setSemanticDocScores(new Map());
+      setSemanticLoading(false);
+      setSemanticNotice(null);
+      return;
+    }
+
+    const isLocal = isLoopbackEmbeddingEndpoint(resolvedEmbCfg.baseUrl);
+    const debounceMs = isLocal ? 180 : 400;
+    const reqSeq = ++semanticReqSeqRef.current;
+
+    const timer = window.setTimeout(() => {
+      const controller = new AbortController();
+      semanticAbortRef.current = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+      setSemanticLoading(true);
+      setSemanticNotice(null);
+
+      void (async () => {
+        try {
+          const embRes = await embedSearchQueryWithBillingGates(trimmed, resolvedEmbCfg, {
+            useCorsProxy: aiConfig.useCorsProxy,
+            corsProxyUrl: aiConfig.corsProxyUrl,
+            signal: controller.signal,
+          });
+          if (reqSeq !== semanticReqSeqRef.current || controller.signal.aborted) return;
+
+          if (!embRes.qVec) {
+            setSemanticDocScores(new Map());
+            if (embRes.blockedReason === 'rate_limited') {
+              setSemanticNotice(
+                isEn
+                  ? 'Semantic search paused briefly to save quota (local results stay active).'
+                  : '为避免频繁扣费，按意思找已暂缓片刻（本地检索正常生效）。',
+              );
+            } else if (embRes.blockedReason === 'circuit_open') {
+              setSemanticNotice(
+                isEn
+                  ? 'Semantic endpoint returned an auth/quota limit; paused briefly.'
+                  : '语义模型服务暂时受限，已自动退避（本地检索正常生效）。',
+              );
+            }
+            return;
+          }
+
+          const targetCourses =
+            searchScope === 'all' && courses.length > 1 ? courses : [activeCourse];
+          const merged = new Map<string, number>();
+
+          for (const course of targetCourses) {
+            const chunks =
+              course.meta.id === activeCourse.meta.id
+                ? publicCourseChunks
+                : getCoursePassageIndex(course).chunks;
+            const scored = await scoreCourseVectorsWithQueryVec(
+              course.meta.id,
+              chunks,
+              embRes.qVec,
+              resolvedEmbCfg.fingerprint,
+            );
+            if (!scored.passedGate) continue;
+            const mapped = mapPassageScoresToSearchDocs(course, chunks, scored.scores);
+            for (const [docId, sim] of mapped.entries()) {
+              const prev = merged.get(docId) ?? 0;
+              if (sim > prev) merged.set(docId, sim);
+            }
+          }
+
+          if (reqSeq !== semanticReqSeqRef.current) return;
+          setSemanticDocScores(merged);
+        } catch (err) {
+          if (reqSeq !== semanticReqSeqRef.current) return;
+          if (!controller.signal.aborted) {
+            setSemanticDocScores(new Map());
+            const msg = err instanceof Error ? err.message : '';
+            if (/HTTP\s+(?:401|402|429)\b/.test(msg)) {
+              setSemanticNotice(
+                isEn
+                  ? 'Semantic model auth/quota error — using local search only.'
+                  : '语义模型验证或额度异常，已自动回退本地检索。',
+              );
+            }
+          }
+        } finally {
+          window.clearTimeout(timeoutId);
+          if (reqSeq === semanticReqSeqRef.current) {
+            setSemanticLoading(false);
+          }
+        }
+      })();
+    }, debounceMs);
+
+    return () => {
+      window.clearTimeout(timer);
+      semanticAbortRef.current?.abort();
+    };
+  }, [
+    commandOpen,
+    semanticEnabledForCourse,
+    resolvedEmbCfg,
+    query,
+    isComposing,
+    searchScope,
+    courses,
+    activeCourse,
+    publicCourseChunks,
+    aiConfig.useCorsProxy,
+    aiConfig.corsProxyUrl,
+    isEn,
+  ]);
+
+  const courseTitleMap = useMemo(
+    () =>
+      new Map(
+        courses.map((c) => [c.meta.id, isEn ? c.meta.title.en : c.meta.title.zh]),
+      ),
+    [courses, isEn],
+  );
+
+  // Build personal knowledge micro-index ONCE per palette open / data update (zero localStorage JSON.parse on keystroke!)
+  const personalIndexBundle = useMemo(() => {
+    const entries: PersonalKnowledgeEntry[] = [];
 
     for (const rec of Object.values(conceptProgress)) {
       const cRec = activeCourse.concepts[rec.conceptId];
       const title = cRec
-        ? locale === 'en'
+        ? isEn
           ? cRec.concept.titleEn
           : cRec.concept.titleZh
         : rec.conceptId;
-      if (rec.note && rec.note.toLowerCase().includes(q)) {
-        hits.push({
+      if (rec.note && rec.note.trim()) {
+        entries.push({
           id: `note:${rec.conceptId}`,
           kind: 'note',
           title,
           snippet: rec.note.slice(0, 140),
+          searchBody: rec.note,
           conceptId: rec.conceptId,
           moduleId: cRec?.concept.moduleId,
         });
       }
       for (const ann of rec.annotations ?? []) {
-        const hay = `${ann.quote ?? ''} ${ann.question ?? ''} ${ann.answerExcerpt}`.toLowerCase();
-        if (hay.includes(q)) {
-          hits.push({
-            id: `ann:${ann.id}`,
-            kind: 'annotation',
-            title,
-            snippet: ann.answerExcerpt.slice(0, 140),
-            conceptId: rec.conceptId,
-            moduleId: cRec?.concept.moduleId,
-          });
+        const body = `${ann.quote ?? ''} ${ann.question ?? ''} ${ann.answerExcerpt}`.trim();
+        if (!body) continue;
+        entries.push({
+          id: `ann:${ann.id}`,
+          kind: 'annotation',
+          title,
+          snippet: ann.answerExcerpt.slice(0, 140),
+          searchBody: body,
+          conceptId: rec.conceptId,
+          annotationId: ann.id,
+          moduleId: cRec?.concept.moduleId,
+        });
+      }
+    }
+
+    for (const hl of storedHighlights) {
+      entries.push({
+        id: `hl:${hl.id}`,
+        kind: 'highlight',
+        title:
+          (hl.conceptId && activeCourse.concepts[hl.conceptId]?.concept.titleZh) ||
+          (isEn ? 'Text Highlight' : '荧光笔高亮'),
+        snippet: hl.text.slice(0, 140),
+        searchBody: hl.text,
+        conceptId: hl.conceptId,
+        moduleId: hl.moduleId,
+      });
+    }
+
+    for (const mem of courseMemories) {
+      entries.push({
+        id: `mem:${mem.id}`,
+        kind: 'memory',
+        title: mem.title,
+        snippet: mem.content.slice(0, 140),
+        searchBody: `${mem.content} ${mem.tags.join(' ')}`,
+        conceptId: mem.conceptIds[0],
+      });
+    }
+
+    for (const card of storedPersonalCards) {
+      entries.push({
+        id: `pcard:${card.id}`,
+        kind: 'supplement',
+        title: card.title,
+        snippet: card.bodyMarkdown.slice(0, 140),
+        searchBody: card.bodyMarkdown,
+        moduleId: card.moduleId,
+      });
+    }
+
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    const index = new FuzzySearchIndex(
+      entries.map((e) => ({
+        id: e.id,
+        title: e.title,
+        body: e.searchBody,
+      })),
+    );
+    return { entries, byId, index };
+  }, [
+    conceptProgress,
+    activeCourse.concepts,
+    storedHighlights,
+    courseMemories,
+    storedPersonalCards,
+    isEn,
+  ]);
+
+  // Personal knowledge search (exact first, then pre-built fuzzy index; zero silent truncation with expand CTA)
+  const personalHits = useMemo(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const lower = trimmed.toLowerCase();
+    const out: PersonalKnowledgeEntry[] = [];
+    const seen = new Set<string>();
+
+    // Exact / substring hits first (preserves 1-char CJK)
+    for (const entry of personalIndexBundle.entries) {
+      if (
+        entry.title.toLowerCase().includes(lower) ||
+        entry.searchBody.toLowerCase().includes(lower)
+      ) {
+        seen.add(entry.id);
+        out.push(entry);
+      }
+    }
+
+    // Typo-tolerant hits via pre-built micro-index
+    const fuzzyHits = personalIndexBundle.index.search(trimmed, 40);
+    for (const fh of fuzzyHits) {
+      if (seen.has(fh.docId)) continue;
+      const entry = personalIndexBundle.byId.get(fh.docId);
+      if (entry) {
+        seen.add(entry.id);
+        out.push(entry);
+      }
+    }
+
+    // Fallback check for short multi-token personal entries
+    if (out.length === 0 && trimmed.length >= 2) {
+      for (const entry of personalIndexBundle.entries) {
+        if (seen.has(entry.id)) continue;
+        if (fuzzyMatchesText(trimmed, `${entry.title} ${entry.searchBody}`)) {
+          seen.add(entry.id);
+          out.push(entry);
         }
       }
     }
 
-    for (const hl of loadCourseTextHighlights(activeCourse.meta.id)) {
-      if (hl.text.toLowerCase().includes(q)) {
-        hits.push({
-          id: `hl:${hl.id}`,
-          kind: 'highlight',
-          title:
-            (hl.conceptId && activeCourse.concepts[hl.conceptId]?.concept.titleZh) ||
-            (locale === 'en' ? 'Text Highlight' : '荧光笔高亮'),
-          snippet: hl.text.slice(0, 140),
-          conceptId: hl.conceptId,
-          moduleId: hl.moduleId,
-        });
-      }
-    }
-
-    for (const mem of courseMemories) {
-      if (`${mem.title} ${mem.content} ${mem.tags.join(' ')}`.toLowerCase().includes(q)) {
-        hits.push({
-          id: `mem:${mem.id}`,
-          kind: 'memory',
-          title: mem.title,
-          snippet: mem.content.slice(0, 140),
-          conceptId: mem.conceptIds[0],
-        });
-      }
-    }
-
-    for (const card of loadCoursePersonalCards(activeCourse.meta.id)) {
-      if (`${card.title} ${card.bodyMarkdown}`.toLowerCase().includes(q)) {
-        hits.push({
-          id: `pcard:${card.id}`,
-          kind: 'supplement',
-          title: card.title,
-          snippet: card.bodyMarkdown.slice(0, 140),
-          moduleId: card.moduleId,
-        });
-      }
-    }
-
-    return hits.slice(0, 10);
-  }, [query, conceptProgress, activeCourse.concepts, activeCourse.meta.id, courseMemories, locale]);
+    return out;
+  }, [query, personalIndexBundle]);
 
   const toggleKind = (kind: SearchDocument['kind']) => {
     setSelectedKinds((prev) =>
@@ -242,9 +721,12 @@ export function CommandPalette() {
   };
 
   const togglePaletteFlagColor = (color: FlagColor) => {
-    setFlagColorFilter((prev) =>
-      prev.includes(color) ? prev.filter((c) => c !== color) : [...prev, color],
-    );
+    setFlagColorFilter((prev) => {
+      const next = prev.includes(color)
+        ? prev.filter((c) => c !== color)
+        : [...prev, color];
+      return STUDY_COLORS.filter((c) => next.includes(c));
+    });
   };
 
   const hasAnyFilter =
@@ -274,14 +756,44 @@ export function CommandPalette() {
     return map;
   }, [activeCourse.exams]);
 
-  const results = useMemo(() => {
+  const docLookupMap = useMemo(() => {
+    const map = new Map<string, SearchDocument>();
+    for (const c of courses) {
+      for (const d of c.searchDocs) {
+        map.set(d.id, d);
+      }
+    }
+    return map;
+  }, [courses]);
+
+  const tieredResults = useMemo<TieredFusionHit[]>(() => {
     const scopeCourseId =
       searchScope === 'all' && courses.length > 1 ? undefined : activeCourse.meta.id;
-    const base = query.trim()
-      ? searchEngine.search(query, 40, scopeCourseId)
-      : scopeCourseId
+
+    let candidates: TieredFusionHit[];
+    if (query.trim()) {
+      const rich = searchEngine.searchRich(query, 48, scopeCourseId);
+      const l1Docs = rich.filter((h) => h.matchTier === 'exact');
+      const l2Docs = rich.filter((h) => h.matchTier === 'fuzzy');
+      const l25PartialDocs = rich.filter((h) => h.matchTier === 'partial');
+      candidates = fuseTieredSearchResults({
+        l1Docs,
+        l2Docs,
+        l25PartialDocs,
+        semanticDocScores: semanticEnabledForCourse ? semanticDocScores : new Map(),
+        docLookup: docLookupMap,
+        limit: 48,
+      });
+    } else {
+      const baseDocs = scopeCourseId
         ? activeCourse.searchDocs
         : courses.flatMap((c) => c.searchDocs).slice(0, 48);
+      candidates = baseDocs.map((doc, i) => ({
+        doc,
+        matchTier: 'exact' as const,
+        score: 100 - i,
+      }));
+    }
 
     const getDocConceptIds = (doc: SearchDocument): string[] => {
       if (doc.kind === 'concept') return [doc.targetId];
@@ -297,8 +809,10 @@ export function CommandPalette() {
     const hasMasteryFacet = selectedLevels.length > 0 || includeUnassessed;
     const hasFlagColorFacet = flagColorFilter.length > 0;
 
-    return base
-      .filter((doc) => {
+    return candidates
+      .filter(({ doc }) => {
+        if (scopeCourseId && doc.courseId !== scopeCourseId) return false;
+
         // Group 1: Content Kind (OR within group)
         if (selectedKinds.length > 0 && !selectedKinds.includes(doc.kind)) {
           return false;
@@ -356,6 +870,9 @@ export function CommandPalette() {
     requireFlagged,
     requireCollected,
     searchEngine,
+    semanticEnabledForCourse,
+    semanticDocScores,
+    docLookupMap,
     activeCourse.meta.id,
     activeCourse.searchDocs,
     activeCourse.concepts,
@@ -364,6 +881,21 @@ export function CommandPalette() {
     isConceptCollected,
     questionConceptMap,
   ]);
+
+  const exactResults = useMemo(
+    () => tieredResults.filter((r) => r.matchTier === 'exact'),
+    [tieredResults],
+  );
+  const extendedResults = useMemo(
+    () => tieredResults.filter((r) => r.matchTier !== 'exact'),
+    [tieredResults],
+  );
+
+  const visiblePersonalHits = useMemo(
+    () => (personalExpanded ? personalHits : personalHits.slice(0, 10)),
+    [personalExpanded, personalHits],
+  );
+  const hiddenPersonalCount = Math.max(0, personalHits.length - 10);
 
   const handleSelectDoc = (doc: SearchDocument) => {
     setCommandOpen(false);
@@ -391,7 +923,198 @@ export function CommandPalette() {
     !includeUnassessed && sameLevels(selectedLevels, PROFICIENT_LEVELS);
 
   const getFlagLabel = (color: FlagColor) =>
-    locale === 'en' ? EN_FLAG_LABELS[color] : FLAG_META[color].label;
+    formatStudyColorTooltip('flag', color, colorLegends, locale);
+
+  const semanticPillMeta = useMemo(() => {
+    if (syncSnap?.status === 'running') {
+      const pct =
+        syncSnap.total > 0 ? Math.min(100, Math.round((syncSnap.done / syncSnap.total) * 100)) : 0;
+      return {
+        label: isEn
+          ? `Indexing ${syncSnap.done}/${syncSnap.total} (${pct}%)`
+          : `正在整理 ${syncSnap.done}/${syncSnap.total} (${pct}%)`,
+        title: isEn
+          ? 'Building local semantic index for public course notes'
+          : '正在整理本课公开笔记语义索引（可关闭窗口后台继续）',
+        toneClass: 'border-primary/40 bg-primary-soft/65 text-primary',
+      };
+    }
+    if (semanticState === 'active') {
+      const hostHint = resolvedEmbCfg
+        ? extractEndpointHostLabel(resolvedEmbCfg.baseUrl, isEn)
+        : '';
+      if (pausedCourses[activeCourse.meta.id]) {
+        return {
+          label: isEn ? 'Meaning Search · Paused' : '按意思找 · 已暂停',
+          title: isEn
+            ? `Paused for this session (${hostHint}). Click to resume.`
+            : `当前会话已暂停（${hostHint}），点击恢复按意思找`,
+          toneClass: 'border-border bg-surface text-muted-foreground hover:text-foreground',
+        };
+      }
+      return {
+        label: isEn ? 'Meaning Search · On' : '按意思找 · 已开启',
+        title: isEn
+          ? `Auto-enabled (${hostHint}). Click to pause for this session.`
+          : `已自动开启（${hostHint}），点击可临时暂停`,
+        toneClass: 'border-sem-ok/40 bg-sem-ok-soft/60 text-sem-ok',
+      };
+    }
+    if (semanticState === 'needs_index') {
+      const hasPartial = coverage.validCachedCount > 0 && coverage.totalChunks > 0;
+      return {
+        label: hasPartial
+          ? isEn
+            ? `Resume indexing ${coverage.validCachedCount}/${coverage.totalChunks}`
+            : `继续整理 ${coverage.validCachedCount}/${coverage.totalChunks}`
+          : isEn
+            ? 'Meaning Search · Click to enable'
+            : '按意思找 · 点击开启',
+        title: isEn
+          ? 'Index public notes once so you can search by meaning'
+          : '整理本课公开笔记后即可按意思找（之后本地永久复用）',
+        toneClass: 'border-primary/35 bg-primary-soft/35 text-primary hover:bg-primary-soft/60',
+      };
+    }
+    if (semanticState === 'locked') {
+      return {
+        label: isEn ? 'Meaning Search · Unlock to enable' : '按意思找 · 解锁后开启',
+        title: isEn
+          ? 'Unlock your local AI access password to enable meaning search'
+          : '输入本地保护密码解锁后即可开启按意思找',
+        toneClass: 'border-sem-warn/40 bg-sem-warn-soft/50 text-sem-warn hover:bg-sem-warn-soft/75',
+      };
+    }
+    return {
+      label: isEn ? 'Meaning Search · Set up model' : '按意思找 · 去开启语义模型',
+      title: isEn
+        ? 'Configure a semantic model in AI Settings to search by meaning'
+        : '前往 AI 设置开启语义模型即可支持按意思找',
+      toneClass: 'border-border bg-surface text-muted-foreground hover:border-primary/40 hover:text-primary',
+    };
+  }, [
+    activeCourse.meta.id,
+    coverage.totalChunks,
+    coverage.validCachedCount,
+    isEn,
+    pausedCourses,
+    resolvedEmbCfg,
+    semanticState,
+    syncSnap,
+  ]);
+
+  const renderDocItem = (hit: TieredFusionHit) => {
+    const { doc, matchTier } = hit;
+    const meta = KIND_META[doc.kind];
+    const Icon = meta.Icon;
+    const conceptStatus =
+      doc.kind === 'concept' ? getConceptStatus(doc.targetId) : null;
+    const hasConceptRef =
+      doc.kind === 'concept' ||
+      (doc.kind === 'term' && Boolean(activeCourse.concepts[doc.targetId]));
+    const itemFlagColor = hasConceptRef ? getConceptFlag(doc.targetId) : null;
+    const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
+    const itemCollected = hasConceptRef ? isConceptCollected(doc.targetId) : false;
+
+    return (
+      <Command.Item
+        key={doc.id}
+        value={doc.id}
+        data-match-tier={matchTier}
+        onSelect={() => handleSelectDoc(doc)}
+        className="flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-sm aria-selected:bg-primary-soft/65"
+      >
+        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate font-medium text-foreground">{doc.titleEn}</span>
+            <Badge variant="neutral" size="compact" className="shrink-0">
+              {isEn ? meta.en : meta.zh}
+            </Badge>
+            {matchTier === 'fuzzy' && (
+              <Badge
+                variant="warn"
+                size="compact"
+                data-testid="cmdk-tier-fuzzy-badge"
+                className="shrink-0"
+              >
+                {t('search.tierFuzzy')}
+              </Badge>
+            )}
+            {matchTier === 'partial' && (
+              <Badge
+                variant="l4"
+                size="compact"
+                data-testid="cmdk-tier-partial-badge"
+                className="shrink-0 max-w-[14rem] truncate"
+                title={
+                  hit.matchedTerms && hit.matchedTerms.length > 0
+                    ? t('search.tierPartial', {
+                        terms: hit.matchedTerms.join(isEn ? ', ' : '、'),
+                      })
+                    : undefined
+                }
+              >
+                {hit.matchedTerms && hit.matchedTerms.length > 0
+                  ? t('search.tierPartial', {
+                      terms: hit.matchedTerms.slice(0, 2).join(isEn ? ', ' : '、'),
+                    })
+                  : isEn
+                    ? 'Partial Match'
+                    : '局部命中'}
+              </Badge>
+            )}
+            {matchTier === 'semantic' && (
+              <Badge
+                variant="primary"
+                size="compact"
+                data-testid="cmdk-tier-semantic-badge"
+                className="shrink-0"
+              >
+                {t('search.tierSemantic')}
+              </Badge>
+            )}
+            {conceptStatus && (
+              <Badge
+                variant={MASTERY_STATUS_META[conceptStatus].badgeVariant}
+                size="compact"
+                className="shrink-0 tabular-nums"
+              >
+                {isEn
+                  ? EN_MASTERY_SHORT[conceptStatus]
+                  : MASTERY_STATUS_META[conceptStatus].compactBadgeLabel}
+              </Badge>
+            )}
+            {itemFlagColor && itemFlagMeta && (
+              <span
+                title={getFlagLabel(itemFlagColor)}
+                aria-label={getFlagLabel(itemFlagColor)}
+                className={cn('inline-flex items-center shrink-0', itemFlagMeta.textClass)}
+              >
+                <Flag className="h-3 w-3" strokeWidth={1.75} />
+              </span>
+            )}
+            {itemCollected && (
+              <span
+                title={isEn ? 'Bookmarked' : '已收藏'}
+                className="inline-flex items-center text-primary shrink-0"
+              >
+                <Bookmark className="h-3 w-3" strokeWidth={1.75} />
+              </span>
+            )}
+          </div>
+          <p className="truncate text-xs text-muted-foreground mt-0.5">
+            {doc.courseId !== activeCourse.meta.id && (
+              <span className="mr-1.5 rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-primary">
+                {courseTitleMap.get(doc.courseId) ?? doc.courseId}
+              </span>
+            )}
+            {doc.titleZh}
+          </p>
+        </div>
+      </Command.Item>
+    );
+  };
 
   return (
     <Dialog open={commandOpen} onOpenChange={setCommandOpen}>
@@ -400,23 +1123,26 @@ export function CommandPalette() {
         className="w-[min(94vw,44rem)] overflow-hidden p-0 gap-0"
       >
         <DialogTitle className="sr-only">
-          {locale === 'en'
+          {isEn
             ? 'Offline bilingual search and mastery filters'
             : '离线中英全局检索与按掌握状态筛选'}
         </DialogTitle>
         <Command shouldFilter={false} className="bg-surface text-foreground">
-          {/* Input Row */}
-          <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
+          {/* Input Row: px-6 py-3.5 (no dead pr-12), explicit Clear | linear Close button */}
+          <div className="flex items-center gap-2.5 border-b border-border px-6 py-3.5">
             <Search className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.75} />
             <Command.Input
+              ref={inputRef}
               value={query}
               onValueChange={setQuery}
+              onCompositionStart={() => setIsComposing(true)}
+              onCompositionEnd={() => setIsComposing(false)}
               placeholder={
-                locale === 'en'
+                isEn
                   ? 'Search concepts, terms, questions, personal notes, highlights, or memories...'
-                  : '搜知识点、术语、题号、个人笔记、AI 批注、高亮或学习记忆…'
+                  : '搜知识点、术语、题号、个人笔记、AI 批注、高亮或学习记忆（支持容错拼写）…'
               }
-              className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+              className="w-full min-w-0 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {courses.length > 1 && (
               <div
@@ -433,7 +1159,7 @@ export function CommandPalette() {
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  {locale === 'en' ? 'This KB' : '本课'}
+                  {isEn ? 'This KB' : '本课'}
                 </button>
                 <button
                   type="button"
@@ -446,21 +1172,126 @@ export function CommandPalette() {
                   )}
                 >
                   <Globe className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  {locale === 'en' ? 'All KBs' : '全部知识库'}
+                  {isEn ? 'All KBs' : '全部知识库'}
                 </button>
               </div>
             )}
-            <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              ESC
-            </kbd>
+            {query.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  data-testid="cmdk-clear-query-btn"
+                  onClick={() => setQuery('')}
+                  className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isEn ? 'Clear' : '清空'}
+                </button>
+                <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+              </>
+            )}
+            <button
+              type="button"
+              data-testid="cmdk-close-btn"
+              onClick={() => setCommandOpen(false)}
+              aria-label={isEn ? 'Close search' : '关闭搜索'}
+              title={isEn ? 'Close (Esc)' : '关闭 (Esc)'}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+
+          {/* 4-State Auto-Aware Semantic Search Strip */}
+          <div className="border-b border-border/80 bg-surface-subtle/30 px-6 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  data-testid="cmdk-semantic-toggle"
+                  data-semantic-state={semanticState}
+                  onClick={handleSemanticPillClick}
+                  title={semanticPillMeta.title}
+                  className={cn(
+                    'inline-flex min-h-6 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    semanticPillMeta.toneClass,
+                  )}
+                >
+                  {syncSnap?.status === 'running' || semanticLoading ? (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" strokeWidth={1.75} />
+                  ) : semanticState === 'locked' ? (
+                    <Lock className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <Sparkles className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  )}
+                  <span>{semanticPillMeta.label}</span>
+                </button>
+                {syncSnap?.status === 'running' && (
+                  <button
+                    type="button"
+                    data-testid="cmdk-semantic-cancel-btn"
+                    onClick={handleCancelBuildIndex}
+                    aria-label={isEn ? 'Cancel indexing' : '取消整理'}
+                    title={isEn ? 'Cancel indexing' : '取消整理'}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground hover:border-sem-core/45 hover:text-sem-core transition-colors cursor-pointer"
+                  >
+                    <X className="h-3 w-3" strokeWidth={1.75} />
+                  </button>
+                )}
+                {semanticNotice && (
+                  <span
+                    data-testid="cmdk-semantic-notice"
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    {semanticNotice}
+                  </span>
+                )}
+              </div>
+              <span className="hidden sm:inline text-[10.5px] text-muted-foreground">
+                {isEn
+                  ? 'Local typo-tolerant search is always on'
+                  : '本地拼写容错检索默认开启 · 零网络消耗'}
+              </span>
+            </div>
+
+            {/* State B One-Time Public-Notes Index Confirmation */}
+            {indexConfirmOpen && semanticState === 'needs_index' && (
+              <div
+                data-testid="cmdk-semantic-confirm-box"
+                className="mt-2 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-primary/30 bg-surface px-3.5 py-2.5 text-xs"
+              >
+                <p className="min-w-0 flex-1 leading-relaxed text-foreground/90">
+                  {isEn
+                    ? 'Enabling will let AI read the public notes of this course once (~10–30s, minimal quota, saved locally for reuse). Private notes are not uploaded, and you can close search while it runs.'
+                    : '开启后 AI 会先读一遍本课公开笔记（约 10–30 秒，仅消耗极少量额度，之后本地永久复用，期间可关闭搜索框继续阅读）。不会静默上传私人批注。'}
+                </p>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setIndexConfirmOpen(false)}
+                  >
+                    {isEn ? 'Not now' : '暂不'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    data-testid="cmdk-semantic-confirm-start-btn"
+                    onClick={handleConfirmBuildIndex}
+                  >
+                    {isEn ? 'Start indexing' : '开始整理'}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 4 Orthogonal Grouped Linear Checkbox Filter Fieldsets */}
-          <div className="border-b border-border bg-surface-subtle/45 px-3.5 py-2.5 space-y-2">
+          <div className="border-b border-border bg-surface-subtle/45 px-6 py-3 space-y-2.5">
             {hasAnyFilter && (
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-muted-foreground">
-                  {locale === 'en'
+                  {isEn
                     ? 'Multi-facet filters active (AND across groups, OR within groups)'
                     : '已启用多维筛选（组间交集、组内并集）'}
                 </span>
@@ -470,19 +1301,19 @@ export function CommandPalette() {
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                  {locale === 'en' ? 'Clear filters' : '清空筛选'}
+                  {isEn ? 'Clear filters' : '清空筛选'}
                 </button>
               </div>
             )}
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {/* Group 1: Content Kind */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0">
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0">
                 <legend className="sr-only">
-                  {locale === 'en' ? 'Content Type' : '内容类型'}
+                  {isEn ? 'Content Type' : '内容类型'}
                 </legend>
                 <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  {locale === 'en' ? 'Content Type' : '内容类型'}
+                  {isEn ? 'Content Type' : '内容类型'}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   {KIND_ORDER.map((kind) => (
@@ -491,19 +1322,19 @@ export function CommandPalette() {
                       size="xs"
                       checked={selectedKinds.includes(kind)}
                       onChange={() => toggleKind(kind)}
-                      label={locale === 'en' ? KIND_META[kind].en : KIND_META[kind].shortZh}
+                      label={isEn ? KIND_META[kind].en : KIND_META[kind].shortZh}
                     />
                   ))}
                 </div>
               </fieldset>
 
               {/* Group 4: Mark Signals (Flagged / Collected) */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0">
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0">
                 <legend className="sr-only">
-                  {locale === 'en' ? 'Marks' : '标记状态'}
+                  {isEn ? 'Marks' : '标记状态'}
                 </legend>
                 <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  {locale === 'en' ? 'Marks' : '标记状态'}
+                  {isEn ? 'Marks' : '标记状态'}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <FilterCheckbox
@@ -516,7 +1347,7 @@ export function CommandPalette() {
                         strokeWidth={1.75}
                       />
                     }
-                    label={locale === 'en' ? 'Flagged' : '已标旗'}
+                    label={isEn ? 'Flagged' : '已标旗'}
                   />
                   <FilterCheckbox
                     size="xs"
@@ -528,13 +1359,13 @@ export function CommandPalette() {
                         strokeWidth={1.75}
                       />
                     }
-                    label={locale === 'en' ? 'Bookmarked' : '已收藏'}
+                    label={isEn ? 'Bookmarked' : '已收藏'}
                   />
                 </div>
               </fieldset>
 
               {/* Group 2: Mastery Levels */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0 sm:col-span-2">
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0 sm:col-span-2">
                 <legend className="sr-only">{t('study.masteryStatus')}</legend>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-muted-foreground">
@@ -551,7 +1382,7 @@ export function CommandPalette() {
                           : 'text-muted-foreground',
                       )}
                     >
-                      {locale === 'en' ? 'Weak 1–3' : '薄弱 1–3'}
+                      {isEn ? 'Weak 1–3' : '薄弱 1–3'}
                     </button>
                     <span aria-hidden="true" className="text-border-strong">
                       ·
@@ -566,7 +1397,7 @@ export function CommandPalette() {
                           : 'text-muted-foreground',
                       )}
                     >
-                      {locale === 'en' ? 'Proficient 4–5' : '熟练 4–5'}
+                      {isEn ? 'Proficient 4–5' : '熟练 4–5'}
                     </button>
                   </div>
                 </div>
@@ -583,43 +1414,59 @@ export function CommandPalette() {
                           className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
                         />
                       }
-                      label={locale === 'en' ? `L${lv.level}` : `${lv.level}分`}
-                      title={locale === 'en' ? EN_MASTERY_SHORT[lv.status] : lv.scoreLabel}
+                      label={isEn ? `L${lv.level}` : `${lv.level}分`}
+                      title={isEn ? EN_MASTERY_SHORT[lv.status] : lv.scoreLabel}
                     />
                   ))}
                   <FilterCheckbox
                     size="xs"
                     checked={includeUnassessed}
                     onChange={setIncludeUnassessed}
-                    label={locale === 'en' ? 'Unassessed' : '未评估'}
+                    label={isEn ? 'Unassessed' : '未评估'}
                   />
                 </div>
               </fieldset>
 
               {/* Group 3: Flag Colors */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-2 min-w-0 sm:col-span-2">
+              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0 sm:col-span-2">
                 <legend className="sr-only">
-                  {locale === 'en' ? 'Flag Colors' : '旗帜色标'}
+                  {isEn ? 'Flag Colors' : '旗帜色标'}
                 </legend>
-                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  {locale === 'en' ? 'Flag Colors' : '旗帜色标'}
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    {isEn ? 'Flag Colors' : '旗帜色标'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="cmdk-flag-legend-btn"
+                    onClick={() => openColorLegendEditor('flag')}
+                    title={t('selection.colorLegendBtn')}
+                    aria-label={t('selection.colorLegendBtn')}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+                  >
+                    <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                    <span>{t('selection.colorLegendBtn')}</span>
+                  </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  {FLAG_COLORS.map((color) => {
+                  {STUDY_COLORS.map((color) => {
                     const meta = FLAG_META[color];
+                    const flagLabel = getFlagLabel(color);
                     return (
                       <FilterCheckbox
                         key={color}
                         size="xs"
+                        data-testid={`cmdk-flag-color-${color}`}
                         checked={flagColorFilter.includes(color)}
                         onChange={() => togglePaletteFlagColor(color)}
+                        title={flagLabel}
                         icon={
                           <Flag
                             className={cn('h-3 w-3 shrink-0', meta.textClass)}
                             strokeWidth={1.75}
                           />
                         }
-                        label={getFlagLabel(color)}
+                        label={flagLabel}
                       />
                     );
                   })}
@@ -628,100 +1475,58 @@ export function CommandPalette() {
             </div>
           </div>
 
-          <Command.List className="max-h-[48vh] overflow-y-auto p-2 sk-scroll-pane">
-            {results.length === 0 && (
-              <div className="py-10 text-center text-sm text-muted-foreground">
-                {locale === 'en'
+          <Command.List className="max-h-[46vh] overflow-y-auto px-3 py-2.5 sk-scroll-pane">
+            {tieredResults.length === 0 && personalHits.length === 0 && (
+              <div
+                data-testid="cmdk-empty-state"
+                className="py-10 text-center text-sm text-muted-foreground"
+              >
+                {isEn
                   ? 'No matching entries for the current query or filters. Try relaxing mastery/flag filters or clearing keywords.'
                   : '当前搜索/状态筛选下没有匹配条目，可放宽熟练度、旗色或清空关键词。'}
               </div>
             )}
 
-            {results.length > 0 && (
+            {/* Tier 1: Exact / Prefix Results */}
+            {exactResults.length > 0 && (
               <Command.Group
+                data-testid="cmdk-exact-results-group"
                 heading={
                   query.trim() || hasAnyFilter
-                    ? locale === 'en'
-                      ? `Results (${results.length})`
-                      : `筛选结果（${results.length}）`
-                    : locale === 'en'
+                    ? isEn
+                      ? `Results (${exactResults.length})`
+                      : `匹配结果（${exactResults.length}）`
+                    : isEn
                       ? 'Quick Jump'
                       : '快速直达'
                 }
-                className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
-                {results.map((doc) => {
-                  const meta = KIND_META[doc.kind];
-                  const Icon = meta.Icon;
-                  const conceptStatus =
-                    doc.kind === 'concept' ? getConceptStatus(doc.targetId) : null;
-                  const hasConceptRef =
-                    doc.kind === 'concept' ||
-                    (doc.kind === 'term' && Boolean(activeCourse.concepts[doc.targetId]));
-                  const itemFlagColor = hasConceptRef ? getConceptFlag(doc.targetId) : null;
-                  const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
-                  const itemCollected = hasConceptRef ? isConceptCollected(doc.targetId) : false;
-                  return (
-                    <Command.Item
-                      key={doc.id}
-                      value={doc.id}
-                      onSelect={() => handleSelectDoc(doc)}
-                      className="flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-sm aria-selected:bg-primary-soft/65"
-                    >
-                      <Icon
-                        className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-                        strokeWidth={1.75}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">
-                            {doc.titleEn}
-                          </span>
-                          <Badge variant="neutral" className="shrink-0">
-                            {locale === 'en' ? meta.en : meta.zh}
-                          </Badge>
-                          {conceptStatus && (
-                            <Badge
-                              variant={MASTERY_STATUS_META[conceptStatus].badgeVariant}
-                              className="shrink-0 tabular-nums"
-                            >
-                              {locale === 'en'
-                                ? EN_MASTERY_SHORT[conceptStatus]
-                                : MASTERY_STATUS_META[conceptStatus].compactBadgeLabel}
-                            </Badge>
-                          )}
-                          {itemFlagColor && itemFlagMeta && (
-                            <span
-                              title={getFlagLabel(itemFlagColor)}
-                              className={cn(
-                                'inline-flex items-center shrink-0',
-                                itemFlagMeta.textClass,
-                              )}
-                            >
-                              <Flag className="h-3 w-3" strokeWidth={1.75} />
-                            </span>
-                          )}
-                          {itemCollected && (
-                            <span
-                              title={locale === 'en' ? 'Bookmarked' : '已收藏'}
-                              className="inline-flex items-center text-primary shrink-0"
-                            >
-                              <Bookmark className="h-3 w-3" strokeWidth={1.75} />
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-xs text-muted-foreground mt-0.5">
-                          {doc.courseId !== activeCourse.meta.id && (
-                            <span className="mr-1.5 rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-primary">
-                              {courseTitleMap.get(doc.courseId) ?? doc.courseId}
-                            </span>
-                          )}
-                          {doc.titleZh}
-                        </p>
-                      </div>
-                    </Command.Item>
-                  );
-                })}
+                {exactResults.map(renderDocItem)}
+              </Command.Group>
+            )}
+
+            {/* Soft divider between L1 exact results and pure L2/L3 suggestions */}
+            {exactResults.length > 0 && extendedResults.length > 0 && (
+              <Command.Separator className="my-2 h-px bg-border/80" />
+            )}
+
+            {/* Tier 2, 2.5 & 3: Fuzzy Spelling, Partial Keyword & Related Meaning Suggestions */}
+            {extendedResults.length > 0 && (
+              <Command.Group
+                data-testid="cmdk-extended-results-group"
+                heading={
+                  extendedResults.some((r) => r.matchTier === 'partial')
+                    ? isEn
+                      ? `Partial, Spelling & Related Matches (${extendedResults.length})`
+                      : `局部命中、相近拼写与语义相关（${extendedResults.length}）`
+                    : isEn
+                      ? `Close Spelling & Related Meaning (${extendedResults.length})`
+                      : `相近拼写与语义相关（${extendedResults.length}）`
+                }
+                className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {extendedResults.map(renderDocItem)}
               </Command.Group>
             )}
 
@@ -730,13 +1535,13 @@ export function CommandPalette() {
               <Command.Group
                 data-testid="cmdk-personal-knowledge-group"
                 heading={
-                  locale === 'en'
+                  isEn
                     ? `Personal Knowledge (${personalHits.length})`
-                    : `个人笔记、批注、高亮与记忆 (${personalHits.length})`
+                    : `个人笔记、批注、高亮与记忆（${personalHits.length}）`
                 }
-                className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
-                {personalHits.map((hit) => {
+                {visiblePersonalHits.map((hit) => {
                   const Icon =
                     hit.kind === 'highlight'
                       ? Highlighter
@@ -747,22 +1552,22 @@ export function CommandPalette() {
                           : StickyNote;
                   const tagLabel =
                     hit.kind === 'highlight'
-                      ? locale === 'en'
+                      ? isEn
                         ? 'Highlight'
                         : '高亮'
                       : hit.kind === 'annotation'
-                        ? locale === 'en'
+                        ? isEn
                           ? 'Annotation'
                           : '批注'
                         : hit.kind === 'memory'
-                          ? locale === 'en'
+                          ? isEn
                             ? 'AI Memory'
                             : '个人记忆'
                           : hit.kind === 'supplement'
-                            ? locale === 'en'
+                            ? isEn
                               ? 'Supplement'
                               : '补充卡'
-                            : locale === 'en'
+                            : isEn
                               ? 'Note'
                               : '笔记';
                   return (
@@ -773,6 +1578,14 @@ export function CommandPalette() {
                         setCommandOpen(false);
                         if (hit.kind === 'memory') {
                           openAiTutor({ conceptId: hit.conceptId });
+                        } else if (
+                          (hit.kind === 'annotation' || hit.kind === 'note') &&
+                          hit.conceptId &&
+                          activeCourse.concepts[hit.conceptId]
+                        ) {
+                          openConceptAnnotationsDrawer(hit.conceptId, {
+                            annotationId: hit.annotationId,
+                          });
                         } else if (hit.conceptId && activeCourse.concepts[hit.conceptId]) {
                           openConceptDrawer(hit.conceptId);
                         } else if (hit.moduleId) {
@@ -781,11 +1594,16 @@ export function CommandPalette() {
                       }}
                       className="flex cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
                     >
-                      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                      <Icon
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                        strokeWidth={1.75}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">{hit.title}</span>
-                          <Badge variant="neutral" className="shrink-0 text-[10px]">
+                          <span className="truncate font-medium text-foreground">
+                            {hit.title}
+                          </span>
+                          <Badge variant="neutral" size="compact" className="shrink-0 text-[10px]">
                             {tagLabel}
                           </Badge>
                         </div>
@@ -796,14 +1614,40 @@ export function CommandPalette() {
                     </Command.Item>
                   );
                 })}
+                {hiddenPersonalCount > 0 && (
+                  <div className="px-3 py-1.5">
+                    <button
+                      type="button"
+                      data-testid="cmdk-personal-expand-btn"
+                      onClick={() => setPersonalExpanded((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle/75 px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer"
+                    >
+                      {personalExpanded ? (
+                        <>
+                          <span>{isEn ? 'Show fewer' : '收起其余条目'}</span>
+                          <ChevronUp className="h-3 w-3" strokeWidth={1.75} />
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            {isEn
+                              ? `Show ${hiddenPersonalCount} more`
+                              : `展开其余 ${hiddenPersonalCount} 条`}
+                          </span>
+                          <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
               </Command.Group>
             )}
 
-            <Command.Separator className="my-1.5 h-px bg-border" />
+            <Command.Separator className="my-2 h-px bg-border" />
 
             <Command.Group
-              heading={locale === 'en' ? 'Quick Actions' : '快捷动作'}
-              className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              heading={isEn ? 'Quick Actions' : '快捷动作'}
+              className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               <Command.Item
                 value="action-collections"
@@ -814,7 +1658,7 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Bookmark className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {locale === 'en' ? `Open ${t('nav.collections')}` : '打开「我的收藏夹」'}
+                {isEn ? `Open ${t('nav.collections')}` : '打开「我的收藏夹」'}
               </Command.Item>
               <Command.Item
                 value="action-cloze"
@@ -826,10 +1670,10 @@ export function CommandPalette() {
               >
                 <EyeOff className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 {clozeEnabled
-                  ? locale === 'en'
+                  ? isEn
                     ? 'Disable full-page cloze mode (Alt+C)'
                     : '关闭全页卡片挖空模式 (Alt+C)'
-                  : locale === 'en'
+                  : isEn
                     ? 'Enable full-page cloze mode (Alt+C)'
                     : '开启全页卡片挖空模式 (Alt+C)'}
               </Command.Item>
@@ -851,7 +1695,7 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Sparkles className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
-                {locale === 'en'
+                {isEn
                   ? 'Show weak concepts only (L1–L3) in module view'
                   : '讲义页仅显示「薄弱（1–3分）」知识点'}
               </Command.Item>
@@ -864,7 +1708,7 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {locale === 'en' ? 'Switch to Cram Mode' : '切换到「考前速记模式」'}
+                {isEn ? 'Switch to Cram Mode' : '切换到「考前速记模式」'}
               </Command.Item>
               <Command.Item
                 value="action-export-center"
@@ -875,9 +1719,7 @@ export function CommandPalette() {
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
               >
                 <Download className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {locale === 'en'
-                  ? `Open ${t('export.title')}`
-                  : '打开「备份与 AI 导出中心」'}
+                {isEn ? `Open ${t('export.title')}` : '打开「备份与 AI 导出中心」'}
               </Command.Item>
               <Command.Item
                 value="action-theme"
@@ -892,7 +1734,7 @@ export function CommandPalette() {
                 ) : (
                   <Moon className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
                 )}
-                {locale === 'en'
+                {isEn
                   ? theme === 'dark'
                     ? `Switch to ${t('topbar.themeLight')}`
                     : `Switch to ${t('topbar.themeDark')}`

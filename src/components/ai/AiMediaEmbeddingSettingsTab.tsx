@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Database,
   ExternalLink,
   Globe,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  Search,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -15,10 +21,12 @@ import {
   DEFAULT_CORS_PROXY_URL,
   DEFAULT_PLANTUML_ENDPOINT,
   allowsEmptyApiKey,
+  collectSecretsForRedaction,
   getActiveAiProfile,
   loadAiConfig,
   resolveEmbeddingKeyPortal,
   resolveImageKeyPortal,
+  resolveRerankKeyPortal,
   resolveWebSearchKeyPortal,
   type AiConfigState,
   type AiEmbeddingConfig,
@@ -27,6 +35,9 @@ import {
   type AiImageProtocol,
   type AiModelEntry,
   type AiProfile,
+  type AiRagTopologyMode,
+  type AiRerankConfig,
+  type AiRerankProvider,
   type AiWebSearchConfig,
   type AiWebSearchMediaPolicy,
   type AiWebSearchProvider,
@@ -36,15 +47,35 @@ import {
 } from '@/engine/ai-config';
 import { fetchProviderModels } from '@/engine/ai-client';
 import {
+  DEFAULT_RERANK_THRESHOLD,
+  DEFAULT_RERANK_TOP_N,
+  checkChatProfileSupportsRerankReuse,
+  resolveEffectiveRerankConfig,
+  suggestRerankModelForProfile,
+  testRerankConnection,
+} from '@/engine/ai-rerank';
+import {
+  reslicePrecisionCandidates,
+  runPrecisionRetrievalPipeline,
+  type PrecisionHitFilterReason,
+  type PrecisionRetrievalResult,
+} from '@/engine/ai-rag';
+import {
   checkChatProfileSupportsEmbeddingReuse,
   clearVectorCache,
+  evaluateDecoupledVectorCoverage,
   getVectorCacheStats,
   requestEmbeddings,
   resolveEffectiveEmbeddingConfig,
   suggestEmbeddingModelForProfile,
   syncCourseVectorIndex,
+  type DecoupledVectorCoverage,
 } from '@/engine/vector-store';
-import { buildUserNotePassageChunks, getCoursePassageIndex } from '@/engine/rag-chunks';
+import {
+  buildUserNotePassageChunks,
+  getCoursePassageIndex,
+  type PassageChunk,
+} from '@/engine/rag-chunks';
 import {
   clearAttachmentCache,
   clearMediaCache,
@@ -57,20 +88,89 @@ import { useStudy } from '@/engine/study-context';
 import { Button } from '@/components/ui/button';
 import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 const KROKI_PLANTUML_ENDPOINT = 'https://kroki.io/plantuml/svg';
 
+const CUSTOM_RERANK_DEFAULTS: Readonly<
+  Record<AiRerankProvider, { baseUrl: string; model: string }>
+> = {
+  'openai-compatible': {
+    baseUrl: 'https://api.siliconflow.com/v1',
+    model: 'BAAI/bge-reranker-v2-m3',
+  },
+  jina: {
+    baseUrl: 'https://api.jina.ai/v1',
+    model: 'jina-reranker-v2-base-multilingual',
+  },
+  cohere: {
+    baseUrl: 'https://api.cohere.com',
+    model: 'rerank-v3.5',
+  },
+  dashscope: {
+    baseUrl: 'https://dashscope.aliyuncs.com',
+    model: 'gte-rerank-v2',
+  },
+  voyage: {
+    baseUrl: 'https://api.voyageai.com/v1',
+    model: 'rerank-2',
+  },
+};
+
+interface CachedSandboxSnapshot {
+  semanticQuery: string;
+  scoreKind: 'relevance' | 'ranking';
+  candidateCount: number;
+  lowConfidenceLexical: boolean;
+  candidates: ReadonlyArray<{
+    chunk: PassageChunk;
+    bm25Score: number;
+    vectorScore: number;
+    rrfScore: number;
+    rerankScore?: number;
+  }>;
+  stageTimingsMs: PrecisionRetrievalResult['stageTimingsMs'];
+  queryEmbeddingMeta: PrecisionRetrievalResult['queryEmbeddingMeta'];
+  rerankMeta: PrecisionRetrievalResult['rerankMeta'];
+}
+
+function describeFilterReason(
+  reason: PrecisionHitFilterReason | undefined,
+  isEn: boolean,
+  threshold: number,
+  topN: number,
+): string {
+  switch (reason) {
+    case 'below_rerank_threshold':
+      return isEn
+        ? `Below threshold (${threshold.toFixed(2)})`
+        : `低于严格度阈值 (${threshold.toFixed(2)})`;
+    case 'top_n_trimmed':
+      return isEn ? `Exceeds Top-${topN} cap` : `超出参考上限 (Top-${topN})`;
+    case 'below_relative_cliff':
+      return isEn ? 'Relative relevance drop-off' : '相关性断崖淘汰';
+    case 'low_lexical_vector_floor':
+      return isEn ? 'Below base match floor' : '低于基础匹配底线';
+    default:
+      return isEn ? 'Low relevance' : '低相关过滤';
+  }
+}
+
 export interface MediaTabSecretProps {
+  vaultLocked?: boolean;
   embeddingSummary: SecretSlotSummary;
+  rerankSummary: SecretSlotSummary;
   imageGenSummary: SecretSlotSummary;
   webSearchSummary: SecretSlotSummary;
   embeddingIntent: SecretSlotIntent;
+  rerankIntent: SecretSlotIntent;
   imageGenIntent: SecretSlotIntent;
   webSearchIntent: SecretSlotIntent;
   onEmbeddingIntentChange: (next: SecretSlotIntent) => void;
+  onRerankIntentChange: (next: SecretSlotIntent) => void;
   onImageGenIntentChange: (next: SecretSlotIntent) => void;
   onWebSearchIntentChange: (next: SecretSlotIntent) => void;
   onRequestUnlock?: () => void;
@@ -87,14 +187,19 @@ export function AiMediaEmbeddingSettingsTab({
   setDraft: React.Dispatch<React.SetStateAction<AiConfigState>>;
   secrets: MediaTabSecretProps;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isEn = locale === 'en';
   const { activeCourse, conceptProgress } = useStudy();
   const activeChatProfile = getActiveAiProfile(draft);
   const suggestedEmb = suggestEmbeddingModelForProfile(activeChatProfile);
+  const suggestedRerank = suggestRerankModelForProfile(activeChatProfile);
   const suggestedImg = suggestImageConfigForProfile(activeChatProfile);
   const reuseEmbCheck = useMemo(
     () => checkChatProfileSupportsEmbeddingReuse(activeChatProfile),
+    [activeChatProfile],
+  );
+  const reuseRerankCheck = useMemo(
+    () => checkChatProfileSupportsRerankReuse(activeChatProfile),
     [activeChatProfile],
   );
 
@@ -107,6 +212,28 @@ export function AiMediaEmbeddingSettingsTab({
     model: suggestedEmb.model,
     dimensions: null,
   };
+
+  const rerank: AiRerankConfig = draft.rerank ?? {
+    enabled: false,
+    mode: 'reuse_chat',
+    provider: suggestedRerank.provider,
+    baseUrl: suggestedRerank.baseUrl,
+    apiKey: '',
+    model: suggestedRerank.model,
+    topN: draft.ragTopN ?? DEFAULT_RERANK_TOP_N,
+    threshold: DEFAULT_RERANK_THRESHOLD,
+  };
+
+  const effectiveTopN = Math.max(
+    2,
+    Math.min(12, Math.round(rerank.topN ?? draft.ragTopN ?? DEFAULT_RERANK_TOP_N)),
+  );
+  const effectiveThreshold = Math.max(
+    0,
+    Math.min(0.85, Math.round((rerank.threshold ?? DEFAULT_RERANK_THRESHOLD) * 100) / 100),
+  );
+  const effectiveTopologyMode: AiRagTopologyMode = draft.ragTopologyMode ?? 'intent_auto';
+  const enableKbAgentTools = draft.enableKbAgentTools ?? true;
 
   const img: AiImageGenConfig = draft.imageGen ?? {
     enabled: false,
@@ -135,9 +262,20 @@ export function AiMediaEmbeddingSettingsTab({
     rememberAllowRemote: false,
   };
 
+  const courseChunks = useMemo(
+    () => getCoursePassageIndex(activeCourse).chunks,
+    [activeCourse],
+  );
+  const noteChunks = useMemo(
+    () => buildUserNotePassageChunks(activeCourse, conceptProgress),
+    [activeCourse, conceptProgress],
+  );
+
+  const [advancedRagOpen, setAdvancedRagOpen] = useState(false);
   const [vecStats, setVecStats] = useState<{ totalVectors: number; estimatedBytes: number } | null>(
     null,
   );
+  const [coverageState, setCoverageState] = useState<DecoupledVectorCoverage | null>(null);
   const [mediaStats, setMediaStats] = useState<{
     count: number;
     totalBytes: number;
@@ -146,30 +284,108 @@ export function AiMediaEmbeddingSettingsTab({
     attachmentBytes: number;
     maxAttachments: number;
   } | null>(null);
+
   const [testingEmb, setTestingEmb] = useState(false);
   const [fetchingEmbModels, setFetchingEmbModels] = useState(false);
   const [fetchedEmbModels, setFetchedEmbModels] = useState<AiModelEntry[]>([]);
   const [indexingVec, setIndexingVec] = useState(false);
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
   const [embFeedback, setEmbFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [testingRerank, setTestingRerank] = useState(false);
+  const [fetchingRerankModels, setFetchingRerankModels] = useState(false);
+  const [fetchedRerankModels, setFetchedRerankModels] = useState<AiModelEntry[]>([]);
+  const [rerankFeedback, setRerankFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [sandboxQuery, setSandboxQuery] = useState('');
+  const [sandboxRunning, setSandboxRunning] = useState(false);
+  const [sandboxError, setSandboxError] = useState<string | null>(null);
+  const [sandboxSnapshot, setSandboxSnapshot] = useState<CachedSandboxSnapshot | null>(null);
+  const sandboxAbortRef = useRef<AbortController | null>(null);
+
   const [testingSearch, setTestingSearch] = useState(false);
   const [searchFeedback, setSearchFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
   const autoFetchedEmbFpRef = useRef<string | null>(null);
   const lastTargetEmbFpRef = useRef<string | null>(null);
+
+  const buildRuntimeConfigForProbe = (): AiConfigState => {
+    if (secrets.resolveTransientRuntimeConfig) {
+      return secrets.resolveTransientRuntimeConfig();
+    }
+    return loadAiConfig();
+  };
+
+  const refreshCoverage = () => {
+    const runtimeCfg = buildRuntimeConfigForProbe();
+    const resolvedEmb = resolveEffectiveEmbeddingConfig({
+      ...runtimeCfg,
+      embedding: { ...(runtimeCfg.embedding ?? emb), enabled: true },
+    });
+    if (!emb.enabled || !resolvedEmb) {
+      setCoverageState(null);
+      return;
+    }
+    void evaluateDecoupledVectorCoverage(
+      activeCourse.meta.id,
+      courseChunks,
+      noteChunks,
+      resolvedEmb.fingerprint,
+    )
+      .then(setCoverageState)
+      .catch(() => undefined);
+  };
 
   const refreshStats = () => {
     void getVectorCacheStats(activeCourse.meta.id).then(setVecStats).catch(() => undefined);
     void getMediaCacheStats().then(setMediaStats).catch(() => undefined);
+    refreshCoverage();
   };
 
   useEffect(() => {
     refreshStats();
-  }, [activeCourse.meta.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCourse.meta.id, emb.enabled, emb.mode, emb.model, emb.baseUrl, noteChunks.length]);
+
+  // Abort any in-flight retrieval sandbox request on unmount
+  useEffect(() => {
+    return () => {
+      sandboxAbortRef.current?.abort();
+      sandboxAbortRef.current = null;
+    };
+  }, []);
 
   const updateEmb = (patch: Partial<AiEmbeddingConfig>) => {
     setDraft((prev) => ({
       ...prev,
       embedding: { ...(prev.embedding ?? emb), ...patch },
+    }));
+  };
+
+  const updateRerank = (patch: Partial<AiRerankConfig>) => {
+    setDraft((prev) => {
+      const nextRerank: AiRerankConfig = { ...(prev.rerank ?? rerank), ...patch };
+      return {
+        ...prev,
+        rerank: nextRerank,
+        ...(patch.topN !== undefined ? { ragTopN: patch.topN } : {}),
+      };
+    });
+  };
+
+  const updateTopN = (nextVal: number) => {
+    const clamped = Math.max(2, Math.min(12, Math.round(nextVal)));
+    setDraft((prev) => ({
+      ...prev,
+      ragTopN: clamped,
+      rerank: { ...(prev.rerank ?? rerank), topN: clamped },
+    }));
+  };
+
+  const updateTopologyMode = (nextMode: AiRagTopologyMode) => {
+    setDraft((prev) => ({
+      ...prev,
+      ragTopologyMode: nextMode,
     }));
   };
 
@@ -194,12 +410,223 @@ export function AiMediaEmbeddingSettingsTab({
     }));
   };
 
-  const buildRuntimeConfigForProbe = (): AiConfigState => {
-    if (secrets.resolveTransientRuntimeConfig) {
-      return secrets.resolveTransientRuntimeConfig();
+  const handleToggleRerankEnabled = (checked: boolean) => {
+    setRerankFeedback(null);
+    if (checked && rerank.mode === 'reuse_chat' && reuseRerankCheck.supported) {
+      updateRerank({
+        enabled: true,
+        provider: suggestedRerank.provider,
+        baseUrl: suggestedRerank.baseUrl,
+        model: rerank.model.trim() || suggestedRerank.model,
+      });
+      return;
     }
-    return loadAiConfig();
+    updateRerank({ enabled: checked });
   };
+
+  const handleFetchRerankModels = async () => {
+    if (rerank.mode === 'reuse_chat' && !reuseRerankCheck.supported) {
+      setRerankFeedback({
+        ok: false,
+        msg: isEn
+          ? reuseRerankCheck.reasonEn ?? 'Active chat provider does not expose a rerank endpoint.'
+          : reuseRerankCheck.reasonZh ?? '当前主服务商暂不支持重排接口。',
+      });
+      return;
+    }
+
+    const runtimeCfg = buildRuntimeConfigForProbe();
+    const runtimeChat = getActiveAiProfile(runtimeCfg);
+    const probeProfile: AiProfile =
+      rerank.mode === 'reuse_chat'
+        ? {
+            ...runtimeChat,
+            provider: 'openai-compatible',
+            baseUrl: suggestedRerank.baseUrl,
+          }
+        : {
+            ...runtimeChat,
+            id: 'rerank-probe',
+            name: 'Rerank API',
+            provider: 'openai-compatible',
+            baseUrl: rerank.baseUrl,
+            apiKey: runtimeCfg.rerank?.apiKey ?? '',
+            apiKeys: runtimeCfg.rerank?.apiKey
+              ? [{ id: 'rr-key', key: runtimeCfg.rerank.apiKey, label: 'Rerank', enabled: true }]
+              : [],
+            model: rerank.model || 'BAAI/bge-reranker-v2-m3',
+          };
+
+    setFetchingRerankModels(true);
+    setRerankFeedback(null);
+    try {
+      const res = await fetchProviderModels({
+        profile: probeProfile,
+        kind: 'rerank',
+        useCorsProxy: draft.useCorsProxy,
+        corsProxyUrl: draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+      });
+      if (!res.ok) {
+        setRerankFeedback({
+          ok: false,
+          msg: isEn
+            ? `Could not fetch rerank models (${res.message}). You can still enter the model ID manually.`
+            : `自动拉取重排模型失败（${res.message}），仍可直接在下方手动填写模型 ID。`,
+        });
+        return;
+      }
+      const filtered = res.models.filter((m) => m.modelKind === 'rerank' || !m.modelKind);
+      setFetchedRerankModels(filtered);
+      if (filtered.length > 0 && !rerank.model.trim()) {
+        updateRerank({ model: filtered[0].id });
+      }
+      setRerankFeedback({
+        ok: true,
+        msg:
+          filtered.length > 0
+            ? isEn
+              ? `Fetched ${filtered.length} rerank models`
+              : `已拉取 ${filtered.length} 个可用重排模型，点击即可选用`
+            : isEn
+              ? 'Connected, no rerank models advertised in list. Enter model ID manually.'
+              : '接口已连通，列表未标注专用重排模型，请直接填写模型 ID。',
+      });
+    } catch (err) {
+      setRerankFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setFetchingRerankModels(false);
+    }
+  };
+
+  const handleTestRerank = async () => {
+    const runtimeCfg = buildRuntimeConfigForProbe();
+    const resolved = resolveEffectiveRerankConfig({
+      ...runtimeCfg,
+      rerank: { ...(runtimeCfg.rerank ?? rerank), enabled: true },
+    });
+    if (!resolved) {
+      setRerankFeedback({
+        ok: false,
+        msg:
+          rerank.mode === 'reuse_chat' && !reuseRerankCheck.supported
+            ? (isEn ? reuseRerankCheck.reasonEn : reuseRerankCheck.reasonZh) ??
+              (isEn
+                ? 'Active provider does not support rerank reuse.'
+                : '当前服务商不支持重排复用，请切换为独立自定义重排 API。')
+            : isEn
+              ? 'Please provide a valid Rerank Base URL, API key (or local endpoint), and model ID.'
+              : '请先填写完整的重排接口地址、密钥（本地服务可留空）与模型 ID。',
+      });
+      return;
+    }
+
+    setTestingRerank(true);
+    setRerankFeedback(null);
+    try {
+      const probeRes = await testRerankConnection(resolved, {
+        useCorsProxy: draft.useCorsProxy,
+        corsProxyUrl: draft.corsProxyUrl || DEFAULT_CORS_PROXY_URL,
+        aiConfig: runtimeCfg,
+      });
+      setRerankFeedback({
+        ok: probeRes.ok,
+        msg: probeRes.ok
+          ? isEn
+            ? `Connected (${resolved.model} · ${probeRes.latencyMs}ms · top=${(probeRes.topScore ?? 0).toFixed(3)})`
+            : `重排连通成功（${resolved.model} · ${probeRes.latencyMs}ms · 匹配度 ${(probeRes.topScore ?? 0).toFixed(3)}）`
+          : probeRes.message,
+      });
+    } catch (err) {
+      setRerankFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingRerank(false);
+    }
+  };
+
+  const handleRunRetrievalSandbox = async () => {
+    const q = sandboxQuery.trim();
+    if (!q) return;
+
+    const runtimeCfg = buildRuntimeConfigForProbe();
+    const configuredSecrets = collectSecretsForRedaction(runtimeCfg);
+    if (configuredSecrets.some((s) => s.length >= 8 && q.includes(s))) {
+      setSandboxError(
+        isEn
+          ? 'Blocked: test query appears to contain a configured API secret.'
+          : '安全拦截：测试问句疑似包含已配置的接口密钥，已阻止发送。',
+      );
+      return;
+    }
+
+    sandboxAbortRef.current?.abort();
+    const controller = new AbortController();
+    sandboxAbortRef.current = controller;
+
+    setSandboxRunning(true);
+    setSandboxError(null);
+    try {
+      const res = await runPrecisionRetrievalPipeline({
+        course: activeCourse,
+        userQuery: q,
+        aiConfig: runtimeCfg,
+        noteChunks,
+        topNOverride: effectiveTopN,
+        thresholdOverride: effectiveThreshold,
+        topologyModeOverride: effectiveTopologyMode,
+        signal: controller.signal,
+        secrets: configuredSecrets,
+      });
+      if (controller.signal.aborted) return;
+
+      const inferredLowConfLex = res.allCandidates.some(
+        (c) => c.filterReason === 'low_lexical_vector_floor' && c.bm25Score > 0,
+      );
+      setSandboxSnapshot({
+        semanticQuery: res.semanticQuery,
+        scoreKind: res.scoreKind,
+        candidateCount: res.candidateCount,
+        lowConfidenceLexical: inferredLowConfLex,
+        candidates: res.allCandidates.map((h) => ({
+          chunk: h.chunk,
+          bm25Score: h.bm25Score,
+          vectorScore: h.vectorScore,
+          rrfScore: res.scoreKind === 'ranking' ? h.score : h.bm25Score + h.vectorScore,
+          ...(h.rerankScore !== undefined ? { rerankScore: h.rerankScore } : {}),
+        })),
+        stageTimingsMs: res.stageTimingsMs,
+        queryEmbeddingMeta: res.queryEmbeddingMeta,
+        rerankMeta: res.rerankMeta,
+      });
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return;
+      }
+      setSandboxError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (sandboxAbortRef.current === controller) {
+        sandboxAbortRef.current = null;
+        setSandboxRunning(false);
+      }
+    }
+  };
+
+  // 0ms local re-slice on Top-N / Threshold slider drag — ZERO extra network requests!
+  const sandboxSliced = useMemo(() => {
+    if (!sandboxSnapshot) return null;
+    return reslicePrecisionCandidates({
+      candidates: sandboxSnapshot.candidates,
+      scoreKind: sandboxSnapshot.scoreKind,
+      topN: effectiveTopN,
+      threshold: effectiveThreshold,
+      lowConfidenceLexical: sandboxSnapshot.lowConfidenceLexical,
+    });
+  }, [sandboxSnapshot, effectiveTopN, effectiveThreshold]);
 
   const handleFetchEmbeddingModels = async () => {
     if (emb.mode === 'reuse_chat' && !reuseEmbCheck.supported) {
@@ -404,8 +831,6 @@ export function AiMediaEmbeddingSettingsTab({
     setSyncProgress(null);
     setEmbFeedback(null);
     try {
-      const courseChunks = getCoursePassageIndex(activeCourse).chunks;
-      const noteChunks = buildUserNotePassageChunks(activeCourse, conceptProgress);
       const chunks = [...courseChunks, ...noteChunks];
       setSyncProgress({ done: 0, total: chunks.length });
       const res = await syncCourseVectorIndex(activeCourse.meta.id, chunks, resolved, {
@@ -433,362 +858,1328 @@ export function AiMediaEmbeddingSettingsTab({
     }
   };
 
+  const vaultLocked = Boolean(secrets.vaultLocked);
   const inputCls =
-    'h-8 w-full rounded-md border border-border bg-surface-subtle/55 px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none';
+    'sk-field-input h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed';
+
+  const readyCourseCount = emb.enabled
+    ? (coverageState?.courseCached ?? 0)
+    : courseChunks.length;
+  const totalCourseCount = courseChunks.length;
+  const coursePct =
+    totalCourseCount > 0 ? Math.min(100, Math.round((readyCourseCount / totalCourseCount) * 100)) : 100;
+  const readyNoteCount = emb.enabled ? (coverageState?.noteCached ?? 0) : noteChunks.length;
+  const totalNoteCount = noteChunks.length;
+  const notePct =
+    totalNoteCount > 0 ? Math.min(100, Math.round((readyNoteCount / totalNoteCount) * 100)) : 100;
+  const showBasicProgressBars =
+    indexingVec ||
+    (emb.enabled &&
+      ((totalCourseCount > 0 && readyCourseCount < totalCourseCount) ||
+        (totalNoteCount > 0 && readyNoteCount < totalNoteCount)));
+
+  const activeThresholdPreset =
+    Math.abs(effectiveThreshold - 0.25) < 0.005
+      ? '0.25'
+      : Math.abs(effectiveThreshold - 0.35) < 0.005
+        ? '0.35'
+        : Math.abs(effectiveThreshold - 0.5) < 0.005
+          ? '0.50'
+          : null;
+
+  const renderDecoupledProgressBars = () => (
+    <div
+      data-testid="ai-rag-decoupled-progress"
+      className="grid grid-cols-1 gap-2 rounded-lg border border-border/75 bg-surface-subtle/40 p-2.5 text-[10.5px] sm:grid-cols-2"
+    >
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2 tabular-nums">
+          <span className="font-medium text-foreground">
+            {isEn ? 'Course Body Notes' : '课程主体笔记'}
+          </span>
+          <span className="font-mono text-muted-foreground">
+            {readyCourseCount} / {totalCourseCount} ({coursePct}%)
+          </span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+          <div
+            style={{ width: `${coursePct}%` }}
+            className={cn(
+              'h-full transition-all',
+              coursePct >= 95 ? 'bg-sem-ok' : 'bg-primary',
+            )}
+          />
+        </div>
+      </div>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2 tabular-nums">
+          <span className="font-medium text-foreground">
+            {isEn ? 'Personal Notes & Annotations' : '个人新增笔记与批注'}
+          </span>
+          <span className="font-mono text-muted-foreground">
+            {totalNoteCount > 0
+              ? `${readyNoteCount} / ${totalNoteCount} (${notePct}%)`
+              : isEn
+                ? 'Auto-syncs when added'
+                : '新增后自动增量学习'}
+          </span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+          <div
+            style={{ width: `${totalNoteCount > 0 ? notePct : 100}%` }}
+            className="h-full bg-primary/80 transition-all"
+          />
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div data-testid="ai-settings-media-embedding-tab" className="space-y-4">
-      {/* Section 1: Semantic Vector Search Enhancement */}
-      <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-snug text-foreground">
-              <Database className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-              <span className="truncate">
-                {isEn
-                  ? 'Deep Semantic Search (Optional Vector Enhancement)'
-                  : '深度语义搜索（可选向量增强，默认离线检索已开启）'}
+      {/* Section 1: Student-Friendly 2-Tier Course Note Retrieval Workbench */}
+      <section
+        data-testid="ai-rag-basic-tier"
+        className="rounded-xl border border-border bg-surface p-4 space-y-3.5"
+      >
+        {/* Basic Control 1: Course Note Readiness Badge */}
+        <div className="rounded-lg border border-border/80 bg-surface-subtle/35 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
+              <CheckCircle2
+                className={cn(
+                  'h-4 w-4 shrink-0',
+                  !emb.enabled || coursePct >= 95 ? 'text-sem-ok' : 'text-primary',
+                )}
+                strokeWidth={1.75}
+              />
+              <span data-testid="ai-rag-readiness-badge" className="truncate">
+                {t('ai.rag.statusReady', {
+                  ready: readyCourseCount,
+                  total: totalCourseCount,
+                })}
               </span>
+            </div>
+            {emb.enabled && readyCourseCount < totalCourseCount && (
+              <Button
+                type="button"
+                size="2xs"
+                variant="outline"
+                data-testid="ai-rag-basic-sync-btn"
+                disabled={indexingVec || testingEmb}
+                onClick={() => void handleBuildCourseVectors()}
+              >
+                {indexingVec ? (
+                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                )}
+                {indexingVec && syncProgress
+                  ? `${syncProgress.done}/${syncProgress.total}`
+                  : isEn
+                    ? 'Learn Notes Now'
+                    : '立即学习本课笔记'}
+              </Button>
+            )}
+          </div>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {t('ai.rag.statusSyncNote')}
+          </p>
+          {showBasicProgressBars && renderDecoupledProgressBars()}
+        </div>
+
+        {/* Basic Control 2: 1-Click Precision Note Filtering (`rerank.enabled`) */}
+        <div className="space-y-2 border-t border-border/70 pt-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                <span>{t('ai.rag.rerankToggleTitle')}</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {t('ai.rag.rerankToggleDesc')}
+              </p>
             </div>
             <LinearSwitch
               size="sm"
-              data-testid="ai-setting-embedding-enabled"
-              checked={emb.enabled}
-              onCheckedChange={(checked) => updateEmb({ enabled: checked })}
-              aria-label={isEn ? 'Enable semantic vector search' : '开启深度语义向量搜索'}
+              data-testid="ai-setting-rerank-enabled"
+              checked={rerank.enabled}
+              onCheckedChange={handleToggleRerankEnabled}
+              aria-label={t('ai.rag.rerankToggleTitle')}
             />
           </div>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            {isEn
-              ? 'Reuse your active chat provider or connect a dedicated embedding API so AI finds conceptually similar notes even with different wording.'
-              : '开启后可按语义理解查找跨章节相关笔记。向量缓存仅保存在本机浏览器，不写入进度导出文件。'}
-          </p>
-        </div>
 
-        {emb.enabled && (
-          <div className="space-y-3 border-t border-border/75 pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-foreground">
-                {isEn ? 'Credential Source' : '向量接口来源'}
-              </span>
-              <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
-                {(
-                  [
-                    ['reuse_chat', isEn ? 'Reuse Active Chat Provider' : '一键复用当前聊天 API'],
-                    ['custom', isEn ? 'Independent Custom API' : '独立向量接口'],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
+          {rerank.enabled && (
+            <div className="rounded-lg border border-border/75 bg-surface-subtle/45 px-3 py-2 space-y-1.5 text-[11px]">
+              {rerank.mode === 'reuse_chat' && !reuseRerankCheck.supported ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-foreground">
+                  <span className="min-w-0 flex-1 text-sem-warn">
+                    {isEn ? reuseRerankCheck.reasonEn : reuseRerankCheck.reasonZh}
+                  </span>
+                  <Button
                     type="button"
-                    data-testid={`ai-embedding-mode-${mode}`}
+                    size="2xs"
+                    variant="outline"
+                    disabled={vaultLocked}
+                    data-testid="ai-rerank-switch-custom-btn"
                     onClick={() => {
-                      setFetchedEmbModels([]);
-                      if (mode === 'reuse_chat') {
-                        updateEmb({
-                          mode: 'reuse_chat',
-                          model: suggestedEmb.model,
-                          baseUrl: suggestedEmb.baseUrl,
-                          provider: suggestedEmb.provider,
-                        });
-                      } else {
-                        updateEmb({ mode: 'custom' });
-                      }
+                      if (vaultLocked) return;
+                      updateRerank({
+                        mode: 'custom',
+                        provider: 'openai-compatible',
+                        baseUrl:
+                          rerank.baseUrl.trim() ||
+                          CUSTOM_RERANK_DEFAULTS['openai-compatible'].baseUrl,
+                        model:
+                          rerank.model.trim() ||
+                          CUSTOM_RERANK_DEFAULTS['openai-compatible'].model,
+                      });
+                      setAdvancedRagOpen(true);
                     }}
-                    className={cn(
-                      'rounded px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap',
-                      emb.mode === mode
-                        ? 'bg-surface font-semibold text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground',
+                  >
+                    {isEn ? 'Configure Custom API' : '配置独立重排接口'}
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    {isEn ? 'Active filter model: ' : '当前筛选模型：'}
+                    <code className="font-mono font-medium text-foreground">
+                      {rerank.model.trim() || suggestedRerank.model}
+                    </code>
+                  </span>
+                  <Button
+                    type="button"
+                    size="2xs"
+                    variant="outline"
+                    data-testid="ai-rerank-quick-test-btn"
+                    disabled={testingRerank}
+                    onClick={() => void handleTestRerank()}
+                  >
+                    {testingRerank ? (
+                      <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                    ) : (
+                      <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
                     )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
+                    {isEn ? 'Test Connection' : '测试连通'}
+                  </Button>
+                </div>
+              )}
 
-            {emb.mode === 'reuse_chat' ? (
-              <div className="rounded-lg border border-border/80 bg-surface-subtle/50 p-2.5 space-y-2">
-                <div className="text-[11px] text-muted-foreground">
-                  {isEn
-                    ? `Reusing "${activeChatProfile.name}" (${suggestedEmb.baseUrl})`
-                    : `将自动复用「${activeChatProfile.name}」的密钥与地址（${suggestedEmb.baseUrl}）`}
-                </div>
-                {!reuseEmbCheck.supported && (
-                  <div
-                    data-testid="ai-embedding-reuse-unsupported-warning"
-                    className="rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11px] text-foreground"
-                  >
-                    {isEn ? reuseEmbCheck.reasonEn : reuseEmbCheck.reasonZh}
-                  </div>
-                )}
-                <div className="space-y-1.5">
-                  <FormFieldHeader
-                    label={isEn ? 'Embedding Model ID' : '向量模型 ID'}
-                    htmlFor="ai-emb-reuse-model"
-                    action={
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        data-testid="ai-embedding-fetch-models-btn"
-                        disabled={fetchingEmbModels || !reuseEmbCheck.supported}
-                        onClick={() => void handleFetchEmbeddingModels()}
-                      >
-                        {fetchingEmbModels ? (
-                          <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
-                        ) : (
-                          <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
-                        )}
-                        {isEn ? 'Fetch Models' : '拉取向量模型'}
-                      </Button>
-                    }
-                  />
-                  <input
-                    id="ai-emb-reuse-model"
-                    type="text"
-                    value={emb.model}
-                    onChange={(e) => updateEmb({ model: e.target.value })}
-                    placeholder={suggestedEmb.model}
-                    className={cn(inputCls, 'font-mono')}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <FormFieldHeader label={isEn ? 'Protocol' : '接口协议'} htmlFor="ai-emb-proto" />
-                  <select
-                    id="ai-emb-proto"
-                    value={emb.provider}
-                    onChange={(e) => {
-                      setFetchedEmbModels([]);
-                      updateEmb({
-                        provider: e.target.value === 'gemini' ? 'gemini' : 'openai-compatible',
-                      });
-                    }}
-                    className={inputCls}
-                  >
-                    <option value="openai-compatible">OpenAI / SiliconFlow / Ollama (/embeddings)</option>
-                    <option value="gemini">Google Gemini (:embedContent)</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <FormFieldHeader
-                    label={isEn ? 'Embedding Model' : '向量模型 ID'}
-                    htmlFor="ai-emb-model"
-                    action={
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        data-testid="ai-embedding-fetch-models-btn"
-                        disabled={fetchingEmbModels}
-                        onClick={() => void handleFetchEmbeddingModels()}
-                      >
-                        {fetchingEmbModels ? (
-                          <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
-                        ) : (
-                          <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
-                        )}
-                        {isEn ? 'Fetch Models' : '拉取模型'}
-                      </Button>
-                    }
-                  />
-                  <input
-                    id="ai-emb-model"
-                    type="text"
-                    value={emb.model}
-                    onChange={(e) => updateEmb({ model: e.target.value })}
-                    placeholder="BAAI/bge-m3"
-                    className={cn(inputCls, 'font-mono')}
-                  />
-                </div>
-                <div className="space-y-1 sm:col-span-2">
-                  <FormFieldHeader label={isEn ? 'Server Address' : '接口地址 (Base URL)'} htmlFor="ai-emb-url" />
-                  <input
-                    id="ai-emb-url"
-                    type="text"
-                    value={emb.baseUrl}
-                    onChange={(e) => updateEmb({ baseUrl: e.target.value })}
-                    placeholder="https://api.siliconflow.com/v1"
-                    className={cn(inputCls, 'font-mono')}
-                  />
-                </div>
-                <div className="space-y-1 sm:col-span-2">
-                  {(() => {
-                    const embPortal = resolveEmbeddingKeyPortal(emb);
-                    return (
-                      <FormFieldHeader
-                        label={isEn ? 'Embedding API Key' : '独立向量 API Key（本地 Ollama 可留空）'}
-                        action={
-                          <a
-                            href={embPortal.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            data-testid="ai-embedding-key-portal"
-                            className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
-                          >
-                            <span>{isEn ? embPortal.labelEn : embPortal.labelZh}</span>
-                            <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                          </a>
-                        }
-                      />
-                    );
-                  })()}
-                  <WriteOnlySecretInput
-                    testId="ai-setting-embedding-apikey"
-                    summary={secrets.embeddingSummary}
-                    intent={secrets.embeddingIntent}
-                    onIntentChange={secrets.onEmbeddingIntentChange}
-                    onRequestUnlock={secrets.onRequestUnlock}
-                    compact
-                    placeholder="sk-..."
-                  />
-                </div>
-                <div className="space-y-1">
-                  <FormFieldHeader
-                    label={isEn ? 'Dimensions (optional)' : '向量维度（可选留空）'}
-                    htmlFor="ai-emb-dim"
-                  />
-                  <input
-                    id="ai-emb-dim"
-                    type="number"
-                    min={64}
-                    max={4096}
-                    value={emb.dimensions ?? ''}
-                    onChange={(e) =>
-                      updateEmb({
-                        dimensions: e.target.value ? Number(e.target.value) : null,
-                      })
-                    }
-                    placeholder="1024"
-                    className={cn(inputCls, 'font-mono')}
-                  />
-                </div>
-              </div>
-            )}
-
-            {fetchedEmbModels.length > 0 && (
-              <div
-                data-testid="ai-embedding-fetched-models"
-                className="rounded-lg border border-border/80 bg-surface-subtle/40 p-2 space-y-1.5"
-              >
-                <div className="text-[10.5px] font-medium text-muted-foreground">
-                  {isEn
-                    ? `Available embedding models (${fetchedEmbModels.length}):`
-                    : `已拉取的可用向量模型（${fetchedEmbModels.length} 个，点击选用）：`}
-                </div>
-                <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto sk-scroll-pane">
-                  {fetchedEmbModels.map((m) => {
-                    const active = emb.model.trim() === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => updateEmb({ model: m.id })}
-                        className={cn(
-                          'rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
-                          active
-                            ? 'border-primary bg-primary-soft/65 font-semibold text-foreground'
-                            : 'border-border bg-surface text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {m.id}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  data-testid="ai-embedding-test-btn"
-                  disabled={testingEmb || indexingVec}
-                  onClick={() => void handleTestEmbedding()}
-                >
-                  {testingEmb ? (
-                    <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
-                  ) : (
-                    <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+              {rerankFeedback && (
+                <div
+                  data-testid="ai-rerank-feedback"
+                  className={cn(
+                    'rounded border px-2 py-1 text-[10.5px]',
+                    rerankFeedback.ok
+                      ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
+                      : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
                   )}
-                  {isEn ? 'Test Embedding' : '测试连通性'}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  data-testid="ai-embedding-sync-btn"
-                  disabled={testingEmb || indexingVec}
-                  onClick={() => void handleBuildCourseVectors()}
                 >
-                  {indexingVec ? (
-                    <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
-                  )}
-                  {indexingVec
-                    ? syncProgress
-                      ? isEn
-                        ? `Syncing ${syncProgress.done}/${syncProgress.total}...`
-                        : `同步中 ${syncProgress.done}/${syncProgress.total}…`
-                      : isEn
-                        ? 'Syncing...'
-                        : '同步中…'
-                    : isEn
-                      ? 'Sync Course Vectors'
-                      : '同步本课向量索引'}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    void clearVectorCache(activeCourse.meta.id).then(() => {
-                      refreshStats();
-                      setEmbFeedback({
-                        ok: true,
-                        msg: isEn ? 'Cleared course vector cache' : '已清空本课本地向量缓存',
-                      });
-                    });
-                  }}
-                >
-                  <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                  {isEn ? 'Clear Cache' : '清空缓存'}
-                </Button>
-              </div>
-              {vecStats && (
-                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                  {isEn
-                    ? `${vecStats.totalVectors} cached (${Math.round(vecStats.estimatedBytes / 1024)} KB)`
-                    : `已缓存 ${vecStats.totalVectors} 块（约 ${Math.round(vecStats.estimatedBytes / 1024)} KB）`}
-                </span>
+                  {rerankFeedback.msg}
+                </div>
               )}
             </div>
+          )}
+        </div>
 
-            {embFeedback && (
-              <div
-                className={cn(
-                  'rounded-lg border px-2.5 py-1.5 text-[11px]',
-                  embFeedback.ok
-                    ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
-                    : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
-                )}
-              >
-                {embFeedback.msg}
-              </div>
-            )}
+        {/* Basic Control 3: Allow AI Autonomous Course Note Lookups (`enableKbAgentTools`) */}
+        <div className="flex items-start justify-between gap-3 border-t border-border/70 pt-3">
+          <div className="min-w-0 space-y-0.5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <span>{t('ai.rag.kbToolsToggleTitle')}</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {t('ai.rag.kbToolsToggleDesc')}
+            </p>
           </div>
-        )}
+          <LinearSwitch
+            size="sm"
+            data-testid="ai-setting-kb-tools-enabled"
+            checked={enableKbAgentTools}
+            onCheckedChange={(checked) =>
+              setDraft((prev) => ({ ...prev, enableKbAgentTools: checked }))
+            }
+            aria-label={t('ai.rag.kbToolsToggleTitle')}
+          />
+        </div>
+
+        {/* Tier 2: Default-Collapsed Advanced Retrieval Tuning & Hit Sandbox */}
+        <div
+          data-testid="ai-rag-advanced-section"
+          data-open={advancedRagOpen ? 'true' : 'false'}
+          className="rounded-xl border border-border bg-surface-subtle/30"
+        >
+          <button
+            type="button"
+            data-testid="ai-rag-advanced-toggle"
+            aria-expanded={advancedRagOpen}
+            onClick={() => setAdvancedRagOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-surface-subtle/60 cursor-pointer"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              {advancedRagOpen ? (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              )}
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-primary/80" strokeWidth={1.75} />
+              <span className="truncate text-xs font-semibold text-foreground">
+                {t('ai.rag.advancedSectionTitle')}
+              </span>
+            </div>
+            <span className="shrink-0 rounded border border-border/70 bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+              Top-{effectiveTopN} · {effectiveThreshold.toFixed(2)}
+            </span>
+          </button>
+
+          {advancedRagOpen && (
+            <div className="space-y-4 border-t border-border/70 px-3.5 py-3.5">
+              {/* 1. Decoupled Course vs Personal Note Progress Overview */}
+              {renderDecoupledProgressBars()}
+
+              {/* 2. Rerank Provider Source & Custom Endpoint Settings */}
+              <div className="rounded-lg border border-border/80 bg-surface p-3 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-foreground">
+                    {isEn ? 'Precision Rerank Service' : '精准筛选重排服务来源'}
+                  </span>
+                  <SegmentedControl
+                    size="xs"
+                    data-testid="ai-rerank-mode-segmented"
+                    ariaLabel={isEn ? 'Rerank credential mode' : '重排服务来源'}
+                    value={rerank.mode}
+                    onChange={(nextMode) => {
+                      if (vaultLocked) return;
+                      setFetchedRerankModels([]);
+                      setRerankFeedback(null);
+                      if (nextMode === 'reuse_chat') {
+                        updateRerank({
+                          mode: 'reuse_chat',
+                          provider: suggestedRerank.provider,
+                          baseUrl: suggestedRerank.baseUrl,
+                          model: suggestedRerank.model,
+                        });
+                      } else {
+                        const def = CUSTOM_RERANK_DEFAULTS[rerank.provider ?? 'openai-compatible'];
+                        updateRerank({
+                          mode: 'custom',
+                          baseUrl: rerank.baseUrl.trim() || def.baseUrl,
+                          model: rerank.model.trim() || def.model,
+                        });
+                      }
+                    }}
+                    items={[
+                      {
+                        id: 'reuse_chat',
+                        label: t('ai.rag.rerankModeReuse'),
+                        disabled: vaultLocked,
+                        'data-testid': 'ai-rerank-mode-reuse_chat',
+                      },
+                      {
+                        id: 'custom',
+                        label: t('ai.rag.rerankModeCustom'),
+                        disabled: vaultLocked,
+                        'data-testid': 'ai-rerank-mode-custom',
+                      },
+                    ]}
+                  />
+                </div>
+
+                {rerank.mode === 'reuse_chat' ? (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-muted-foreground">
+                      {isEn
+                        ? `Reusing "${activeChatProfile.name}" (${suggestedRerank.baseUrl})`
+                        : `复用「${activeChatProfile.name}」的密钥与地址（${suggestedRerank.baseUrl}）`}
+                    </div>
+                    {!reuseRerankCheck.supported && (
+                      <div
+                        data-testid="ai-rerank-reuse-unsupported-warning"
+                        className="rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11px] text-foreground"
+                      >
+                        {isEn ? reuseRerankCheck.reasonEn : reuseRerankCheck.reasonZh}
+                      </div>
+                    )}
+                    <div className="space-y-1">
+                      <FormFieldHeader
+                        label={isEn ? 'Rerank Model ID' : '重排模型 ID'}
+                        htmlFor="ai-rerank-reuse-model"
+                        action={
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              data-testid="ai-rerank-fetch-models-btn"
+                              disabled={fetchingRerankModels || !reuseRerankCheck.supported}
+                              onClick={() => void handleFetchRerankModels()}
+                            >
+                              {fetchingRerankModels ? (
+                                <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                              ) : (
+                                <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                              )}
+                              {isEn ? 'Fetch Models' : '拉取模型'}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              data-testid="ai-rerank-test-btn"
+                              disabled={testingRerank || !reuseRerankCheck.supported}
+                              onClick={() => void handleTestRerank()}
+                            >
+                              {testingRerank ? (
+                                <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                              ) : (
+                                <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                              )}
+                              {t('ai.rag.testRerank')}
+                            </Button>
+                          </div>
+                        }
+                      />
+                      <input
+                        id="ai-rerank-reuse-model"
+                        data-testid="ai-rerank-model-input"
+                        type="text"
+                        value={rerank.model}
+                        onChange={(e) => updateRerank({ model: e.target.value })}
+                        placeholder={suggestedRerank.model}
+                        className={cn(inputCls, 'font-mono')}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <FormFieldHeader
+                        label={isEn ? 'Rerank Provider' : '重排协议厂商'}
+                        htmlFor="ai-rerank-provider"
+                      />
+                      <select
+                        id="ai-rerank-provider"
+                        data-testid="ai-rerank-provider-select"
+                        disabled={vaultLocked}
+                        value={rerank.provider}
+                        onChange={(e) => {
+                          if (vaultLocked) return;
+                          const nextProv = e.target.value as AiRerankProvider;
+                          const prevDef = CUSTOM_RERANK_DEFAULTS[rerank.provider];
+                          const nextDef = CUSTOM_RERANK_DEFAULTS[nextProv];
+                          setFetchedRerankModels([]);
+                          updateRerank({
+                            provider: nextProv,
+                            baseUrl:
+                              !rerank.baseUrl.trim() || rerank.baseUrl === prevDef?.baseUrl
+                                ? nextDef.baseUrl
+                                : rerank.baseUrl,
+                            model:
+                              !rerank.model.trim() || rerank.model === prevDef?.model
+                                ? nextDef.model
+                                : rerank.model,
+                          });
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="openai-compatible">
+                          OpenAI Compatible / SiliconFlow / vLLM (/rerank)
+                        </option>
+                        <option value="jina">Jina Reranker (/v1/rerank)</option>
+                        <option value="cohere">Cohere Rerank (/v2/rerank)</option>
+                        <option value="dashscope">DashScope (gte-rerank)</option>
+                        <option value="voyage">Voyage AI Rerank (/v1/rerank)</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <FormFieldHeader
+                        label={isEn ? 'Rerank Model ID' : '重排模型 ID'}
+                        htmlFor="ai-rerank-custom-model"
+                        action={
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            data-testid="ai-rerank-fetch-models-btn"
+                            disabled={fetchingRerankModels}
+                            onClick={() => void handleFetchRerankModels()}
+                          >
+                            {fetchingRerankModels ? (
+                              <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                            ) : (
+                              <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                            )}
+                            {isEn ? 'Fetch Models' : '拉取模型'}
+                          </Button>
+                        }
+                      />
+                      <input
+                        id="ai-rerank-custom-model"
+                        data-testid="ai-rerank-model-input"
+                        type="text"
+                        value={rerank.model}
+                        onChange={(e) => updateRerank({ model: e.target.value })}
+                        placeholder={CUSTOM_RERANK_DEFAULTS[rerank.provider]?.model ?? 'BAAI/bge-reranker-v2-m3'}
+                        className={cn(inputCls, 'font-mono')}
+                      />
+                    </div>
+
+                    <div className="space-y-1 sm:col-span-2">
+                      <FormFieldHeader
+                        label={isEn ? 'Server Address (Base URL)' : '重排接口地址 (Base URL)'}
+                        htmlFor="ai-rerank-url"
+                      />
+                      <input
+                        id="ai-rerank-url"
+                        data-testid="ai-rerank-baseurl-input"
+                        type="text"
+                        disabled={vaultLocked}
+                        value={rerank.baseUrl}
+                        onChange={(e) => {
+                          if (vaultLocked) return;
+                          updateRerank({ baseUrl: e.target.value });
+                        }}
+                        placeholder={CUSTOM_RERANK_DEFAULTS[rerank.provider]?.baseUrl ?? 'https://api.siliconflow.com/v1'}
+                        className={cn(inputCls, 'font-mono')}
+                      />
+                    </div>
+
+                    <div className="space-y-1 sm:col-span-2">
+                      {(() => {
+                        const rrPortal = resolveRerankKeyPortal(rerank);
+                        return (
+                          <FormFieldHeader
+                            label={
+                              isEn
+                                ? 'Rerank API Key (leave empty for local server)'
+                                : '独立重排 API Key（本地自建服务可留空）'
+                            }
+                            action={
+                              <a
+                                href={rrPortal.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-testid="ai-rerank-key-portal"
+                                className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                              >
+                                <span>{isEn ? rrPortal.labelEn : rrPortal.labelZh}</span>
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                              </a>
+                            }
+                          />
+                        );
+                      })()}
+                      <WriteOnlySecretInput
+                        testId="ai-setting-rerank-apikey"
+                        summary={secrets.rerankSummary}
+                        intent={secrets.rerankIntent}
+                        onIntentChange={secrets.onRerankIntentChange}
+                        onRequestUnlock={secrets.onRequestUnlock}
+                        placeholder="sk-..."
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2 flex items-center justify-end">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        data-testid="ai-rerank-test-btn"
+                        disabled={testingRerank}
+                        onClick={() => void handleTestRerank()}
+                      >
+                        {testingRerank ? (
+                          <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                        ) : (
+                          <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                        )}
+                        {t('ai.rag.testRerank')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {fetchedRerankModels.length > 0 && (
+                  <div
+                    data-testid="ai-rerank-fetched-models"
+                    className="rounded-lg border border-border/80 bg-surface-subtle/40 p-2 space-y-1.5"
+                  >
+                    <div className="text-[10.5px] font-medium text-muted-foreground">
+                      {isEn
+                        ? `Available rerank models (${fetchedRerankModels.length}):`
+                        : `已识别的重排模型（${fetchedRerankModels.length} 个，点击选用）：`}
+                    </div>
+                    <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto sk-scroll-pane">
+                      {fetchedRerankModels.map((m) => {
+                        const active = rerank.model.trim() === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => updateRerank({ model: m.id })}
+                            className={cn(
+                              'rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
+                              active
+                                ? 'border-primary bg-primary-soft/65 font-semibold text-foreground'
+                                : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {m.id}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {rerankFeedback && !rerank.enabled && (
+                  <div
+                    data-testid="ai-rerank-advanced-feedback"
+                    className={cn(
+                      'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                      rerankFeedback.ok
+                        ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
+                        : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
+                    )}
+                  >
+                    {rerankFeedback.msg}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Precision Tuning Controls (Top-N, 3-Tier Threshold Presets + Slider, Topology Mode) */}
+              <div className="rounded-lg border border-border/80 bg-surface p-3 space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* Top-N Slider (2..12) */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <label htmlFor="ai-rag-topn-range" className="font-medium text-foreground">
+                        {t('ai.rag.topNLabel')}
+                      </label>
+                      <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-foreground tabular-nums">
+                        {isEn ? `${effectiveTopN} passages` : `${effectiveTopN} 段`}
+                      </span>
+                    </div>
+                    <input
+                      id="ai-rag-topn-range"
+                      data-testid="ai-rag-topn-slider"
+                      type="range"
+                      min={2}
+                      max={12}
+                      step={1}
+                      value={effectiveTopN}
+                      onChange={(e) => updateTopN(Number(e.target.value))}
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Relevance Threshold 3-Tier Presets + Fine Slider (0.00..0.85) */}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <label
+                        htmlFor="ai-rag-threshold-range"
+                        className="font-medium text-foreground"
+                      >
+                        {t('ai.rag.thresholdLabel')}
+                      </label>
+                      <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-foreground tabular-nums">
+                        {effectiveThreshold.toFixed(2)}
+                      </span>
+                    </div>
+                    <div
+                      data-testid="ai-rag-threshold-presets"
+                      className="flex flex-wrap items-center gap-1"
+                    >
+                      {(
+                        [
+                          ['0.25', 0.25, t('ai.rag.thresholdLoose')],
+                          ['0.35', 0.35, t('ai.rag.thresholdBalanced')],
+                          ['0.50', 0.5, t('ai.rag.thresholdStrict')],
+                        ] as const
+                      ).map(([presetKey, numVal, label]) => {
+                        const active = activeThresholdPreset === presetKey;
+                        return (
+                          <button
+                            key={presetKey}
+                            type="button"
+                            data-testid={`ai-rag-threshold-preset-${presetKey}`}
+                            onClick={() => updateRerank({ threshold: numVal })}
+                            className={cn(
+                              'rounded-md border px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer',
+                              active
+                                ? 'border-primary bg-primary-soft/55 font-semibold text-foreground'
+                                : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      id="ai-rag-threshold-range"
+                      data-testid="ai-rag-threshold-slider"
+                      type="range"
+                      min={0}
+                      max={0.85}
+                      step={0.01}
+                      value={effectiveThreshold}
+                      onChange={(e) =>
+                        updateRerank({
+                          threshold: Math.round(Number(e.target.value) * 100) / 100,
+                        })
+                      }
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Topology Expansion Mode */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/65 pt-2.5">
+                  <span className="text-[11px] font-medium text-foreground">
+                    {t('ai.rag.topologyLabel')}
+                  </span>
+                  <SegmentedControl
+                    size="xs"
+                    data-testid="ai-rag-topology-segmented"
+                    ariaLabel={t('ai.rag.topologyLabel')}
+                    value={effectiveTopologyMode}
+                    onChange={updateTopologyMode}
+                    items={[
+                      {
+                        id: 'intent_auto',
+                        label: t('ai.rag.topologyIntentAuto'),
+                        'data-testid': 'ai-rag-topology-intent_auto',
+                      },
+                      {
+                        id: 'focus_only',
+                        label: t('ai.rag.topologyFocusOnly'),
+                        'data-testid': 'ai-rag-topology-focus_only',
+                      },
+                      {
+                        id: 'always_neighbors',
+                        label: t('ai.rag.topologyAlwaysNeighbors'),
+                        'data-testid': 'ai-rag-topology-always_neighbors',
+                      },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {/* 4. Built-in Retrieval Hit Sandbox (`检索效果测试台` — 0ms local slider re-slicing!) */}
+              <div
+                data-testid="ai-rag-sandbox"
+                className="rounded-lg border border-border/80 bg-surface p-3 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-foreground">
+                    <Search className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                    <span>{t('ai.rag.sandboxTitle')}</span>
+                  </span>
+                  {sandboxSnapshot && (
+                    <span className="text-[10px] text-muted-foreground">
+                      {isEn
+                        ? 'Drag Top-N or Threshold above to preview instant 0-cost re-filtering'
+                        : '拖动上方段数或严格度滑块可 0 延迟即时预览裁剪效果，不重复请求接口'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    data-testid="ai-rag-sandbox-input"
+                    value={sandboxQuery}
+                    onChange={(e) => setSandboxQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleRunRetrievalSandbox();
+                      }
+                    }}
+                    placeholder={t('ai.rag.sandboxPlaceholder')}
+                    className={cn(inputCls, 'flex-1')}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="ai-rag-sandbox-run-btn"
+                    disabled={sandboxRunning || !sandboxQuery.trim()}
+                    onClick={() => void handleRunRetrievalSandbox()}
+                    className="h-10 shrink-0 px-3.5"
+                  >
+                    {sandboxRunning ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                    ) : (
+                      <Search className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                    {t('ai.rag.sandboxRun')}
+                  </Button>
+                </div>
+
+                {sandboxError && (
+                  <div
+                    data-testid="ai-rag-sandbox-error"
+                    className="rounded-lg border border-sem-core/40 bg-sem-core-soft/35 px-2.5 py-1.5 text-[11px] text-sem-core"
+                  >
+                    {sandboxError}
+                  </div>
+                )}
+
+                {sandboxSnapshot && sandboxSliced && (
+                  <div data-testid="ai-rag-sandbox-results" className="space-y-2.5 pt-1">
+                    {/* Stage Latency Bar */}
+                    <div
+                      data-testid="ai-rag-sandbox-latency-bar"
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/70 bg-surface-subtle/50 px-2.5 py-1.5 font-mono text-[10px] text-muted-foreground tabular-nums"
+                    >
+                      <span className="font-semibold text-foreground">
+                        {isEn
+                          ? `Total ${sandboxSnapshot.stageTimingsMs.totalMs}ms`
+                          : `总耗时 ${sandboxSnapshot.stageTimingsMs.totalMs}ms`}
+                      </span>
+                      <span>
+                        {isEn ? 'Query Vec: ' : '提问向量: '}
+                        {sandboxSnapshot.queryEmbeddingMeta.used
+                          ? `${sandboxSnapshot.stageTimingsMs.embedMs}ms${sandboxSnapshot.queryEmbeddingMeta.cacheHit ? (isEn ? ' (cached)' : ' (缓存)') : ''}`
+                          : isEn
+                            ? 'off'
+                            : '未启用'}
+                      </span>
+                      <span>
+                        {isEn ? 'Recall: ' : '粗召回: '}
+                        {sandboxSnapshot.stageTimingsMs.recallMs}ms ({sandboxSnapshot.candidateCount})
+                      </span>
+                      <span>
+                        {isEn ? 'Rerank: ' : '重排: '}
+                        {sandboxSnapshot.rerankMeta.used
+                          ? `${sandboxSnapshot.stageTimingsMs.rerankMs}ms${sandboxSnapshot.rerankMeta.cacheHit ? (isEn ? ' (cached)' : ' (缓存)') : ''}`
+                          : sandboxSnapshot.rerankMeta.degraded
+                            ? isEn
+                              ? 'fallback'
+                              : '已回退初排'
+                            : isEn
+                              ? 'off'
+                              : '未开启'}
+                      </span>
+                    </div>
+
+                    {sandboxSnapshot.rerankMeta.persistentError && (
+                      <div
+                        data-testid="ai-rag-sandbox-rerank-alert"
+                        className="flex items-center gap-1.5 rounded-lg border border-sem-core/40 bg-sem-core-soft/35 px-2.5 py-1.5 text-[11px] font-medium text-sem-core"
+                      >
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>
+                          {t('ai.rag.rerankConfigAlert', {
+                            status: sandboxSnapshot.rerankMeta.httpStatus ?? 404,
+                          })}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Kept Passages List */}
+                    <div data-testid="ai-rag-sandbox-kept-list" className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-foreground">
+                        {isEn
+                          ? `Kept High-Relevance Passages (${sandboxSliced.keptHits.length})`
+                          : `保留的高相关段落（${sandboxSliced.keptHits.length} 段）`}
+                      </div>
+                      {sandboxSliced.keptHits.length === 0 ? (
+                        <div className="rounded-md border border-dashed border-border px-3 py-2 text-[11px] text-muted-foreground">
+                          {isEn
+                            ? '0 passages met the current threshold — strict empty abstention avoids injecting off-topic noise.'
+                            : '当前严格度下 0 段笔记达标（执行宁缺毋滥策略，绝不强塞无关背景内容）。'}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {sandboxSliced.keptHits.map((hit, idx) => {
+                            const barPct =
+                              hit.scoreKind === 'relevance'
+                                ? Math.max(4, Math.min(100, Math.round(hit.score * 100)))
+                                : Math.max(
+                                    10,
+                                    Math.min(
+                                      100,
+                                      Math.round(
+                                        (hit.score /
+                                          Math.max(0.0001, sandboxSliced.keptHits[0]?.score ?? 1)) *
+                                          100,
+                                      ),
+                                    ),
+                                  );
+                            const isUserNote = hit.chunk.blockType === 'user_note';
+                            return (
+                              <div
+                                key={hit.chunk.chunkId}
+                                data-testid="ai-rag-sandbox-kept-item"
+                                className="rounded-md border border-sem-ok/35 bg-sem-ok-soft/20 p-2 space-y-1 text-[11px]"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                                    <span className="rounded bg-sem-ok/15 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-sem-ok">
+                                      #{idx + 1}
+                                    </span>
+                                    <span className="truncate">
+                                      {isEn ? hit.chunk.titleEn || hit.chunk.title : hit.chunk.title}
+                                    </span>
+                                    {isUserNote && (
+                                      <span className="rounded border border-primary/30 bg-primary-soft/45 px-1.5 py-0.2 text-[9.5px] text-primary">
+                                        {isEn ? 'My Note' : '个人笔记'}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="font-mono text-[10.5px] font-semibold text-sem-ok tabular-nums">
+                                    {hit.scoreKind === 'relevance'
+                                      ? hit.score.toFixed(3)
+                                      : `RRF ${hit.score.toFixed(3)}`}
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                                  <div
+                                    style={{ width: `${barPct}%` }}
+                                    className="h-full bg-sem-ok transition-all"
+                                  />
+                                </div>
+                                <p className="line-clamp-2 text-[10.5px] leading-snug text-muted-foreground break-words">
+                                  {(
+                                    (isEn
+                                      ? hit.chunk.textEn || hit.chunk.textZh
+                                      : hit.chunk.textZh || hit.chunk.textEn) ||
+                                    hit.chunk.combinedText
+                                  ).slice(0, 180)}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Collapsible Filtered Noise List */}
+                    {sandboxSliced.filteredHits.length > 0 && (
+                      <details
+                        data-testid="ai-rag-sandbox-filtered-details"
+                        className="rounded-md border border-border/75 bg-surface-subtle/35 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground select-none">
+                          {isEn
+                            ? `Filtered Noise (${sandboxSliced.filteredHits.length} passages excluded)`
+                            : `已自动过滤的无关/超限内容（${sandboxSliced.filteredHits.length} 段，点击展开）`}
+                        </summary>
+                        <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2">
+                          {sandboxSliced.filteredHits.map((hit) => (
+                            <div
+                              key={hit.chunk.chunkId}
+                              data-testid="ai-rag-sandbox-filtered-item"
+                              className="rounded border border-border/65 bg-surface px-2 py-1.5 space-y-0.5 text-[10.5px]"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                                <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">
+                                  {isEn ? hit.chunk.titleEn || hit.chunk.title : hit.chunk.title}
+                                </span>
+                                <span className="shrink-0 font-mono text-muted-foreground">
+                                  {hit.scoreKind === 'relevance'
+                                    ? hit.score.toFixed(3)
+                                    : `RRF ${hit.score.toFixed(3)}`}{' '}
+                                  ·{' '}
+                                  {describeFilterReason(
+                                    hit.filterReason,
+                                    isEn,
+                                    effectiveThreshold,
+                                    effectiveTopN,
+                                  )}
+                                </span>
+                              </div>
+                              <p className="line-clamp-1 text-[10px] text-muted-foreground break-words">
+                                {(
+                                  (isEn
+                                    ? hit.chunk.textEn || hit.chunk.textZh
+                                    : hit.chunk.textZh || hit.chunk.textEn) ||
+                                  hit.chunk.combinedText
+                                ).slice(0, 140)}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 5. Semantic Vector Search Enhancement (Embedding Engine Configuration) */}
+              <div className="rounded-lg border border-border/80 bg-surface p-3 space-y-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold leading-snug text-foreground">
+                      <Database className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                      <span className="truncate">
+                        {isEn
+                          ? 'Deep Semantic Vector Search (Optional Enhancement)'
+                          : '深度语义向量搜索（跨表述近义召回增强）'}
+                      </span>
+                    </div>
+                    <LinearSwitch
+                      size="sm"
+                      data-testid="ai-setting-embedding-enabled"
+                      checked={emb.enabled}
+                      onCheckedChange={(checked) => updateEmb({ enabled: checked })}
+                      aria-label={isEn ? 'Enable semantic vector search' : '开启深度语义向量搜索'}
+                    />
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+                    {isEn
+                      ? 'Reuse your active chat provider or connect a dedicated embedding API so AI finds conceptually similar notes even with different wording.'
+                      : '开启后可按语义理解查找不同表述的相关笔记。向量缓存仅保存在本机浏览器，不写入进度备份文件。'}
+                  </p>
+                </div>
+
+                {emb.enabled && (
+                  <div className="space-y-3 border-t border-border/75 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-foreground">
+                        {isEn ? 'Credential Source' : '向量接口来源'}
+                      </span>
+                      <SegmentedControl
+                        size="xs"
+                        ariaLabel={isEn ? 'Embedding credential mode' : '向量接口来源'}
+                        value={emb.mode}
+                        onChange={(mode) => {
+                          if (vaultLocked) return;
+                          setFetchedEmbModels([]);
+                          if (mode === 'reuse_chat') {
+                            updateEmb({
+                              mode: 'reuse_chat',
+                              model: suggestedEmb.model,
+                              baseUrl: suggestedEmb.baseUrl,
+                              provider: suggestedEmb.provider,
+                            });
+                          } else {
+                            updateEmb({ mode: 'custom' });
+                          }
+                        }}
+                        items={[
+                          {
+                            id: 'reuse_chat',
+                            label: isEn ? 'Reuse Active Chat Provider' : '一键复用当前聊天 API',
+                            disabled: vaultLocked,
+                            'data-testid': 'ai-embedding-mode-reuse_chat',
+                          },
+                          {
+                            id: 'custom',
+                            label: isEn ? 'Independent Custom API' : '独立向量接口',
+                            disabled: vaultLocked,
+                            'data-testid': 'ai-embedding-mode-custom',
+                          },
+                        ]}
+                      />
+                    </div>
+
+                    {emb.mode === 'reuse_chat' ? (
+                      <div className="rounded-lg border border-border/80 bg-surface-subtle/50 p-2.5 space-y-2">
+                        <div className="text-[11px] text-muted-foreground">
+                          {isEn
+                            ? `Reusing "${activeChatProfile.name}" (${suggestedEmb.baseUrl})`
+                            : `将自动复用「${activeChatProfile.name}」的密钥与地址（${suggestedEmb.baseUrl}）`}
+                        </div>
+                        {!reuseEmbCheck.supported && (
+                          <div
+                            data-testid="ai-embedding-reuse-unsupported-warning"
+                            className="rounded-lg border border-sem-warn/45 bg-sem-warn-soft/35 px-2.5 py-1.5 text-[11px] text-foreground"
+                          >
+                            {isEn ? reuseEmbCheck.reasonEn : reuseEmbCheck.reasonZh}
+                          </div>
+                        )}
+                        <div className="space-y-1.5">
+                          <FormFieldHeader
+                            label={isEn ? 'Embedding Model ID' : '向量模型 ID'}
+                            htmlFor="ai-emb-reuse-model"
+                            action={
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                data-testid="ai-embedding-fetch-models-btn"
+                                disabled={fetchingEmbModels || !reuseEmbCheck.supported}
+                                onClick={() => void handleFetchEmbeddingModels()}
+                              >
+                                {fetchingEmbModels ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                                ) : (
+                                  <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                                )}
+                                {isEn ? 'Fetch Models' : '拉取向量模型'}
+                              </Button>
+                            }
+                          />
+                          <input
+                            id="ai-emb-reuse-model"
+                            type="text"
+                            value={emb.model}
+                            onChange={(e) => updateEmb({ model: e.target.value })}
+                            placeholder={suggestedEmb.model}
+                            className={cn(inputCls, 'font-mono')}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <FormFieldHeader label={isEn ? 'Protocol' : '接口协议'} htmlFor="ai-emb-proto" />
+                          <select
+                            id="ai-emb-proto"
+                            disabled={vaultLocked}
+                            value={emb.provider}
+                            onChange={(e) => {
+                              if (vaultLocked) return;
+                              setFetchedEmbModels([]);
+                              updateEmb({
+                                provider: e.target.value === 'gemini' ? 'gemini' : 'openai-compatible',
+                              });
+                            }}
+                            className={inputCls}
+                          >
+                            <option value="openai-compatible">
+                              OpenAI / SiliconFlow / Ollama (/embeddings)
+                            </option>
+                            <option value="gemini">Google Gemini (:embedContent)</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <FormFieldHeader
+                            label={isEn ? 'Embedding Model' : '向量模型 ID'}
+                            htmlFor="ai-emb-model"
+                            action={
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                data-testid="ai-embedding-fetch-models-btn"
+                                disabled={fetchingEmbModels}
+                                onClick={() => void handleFetchEmbeddingModels()}
+                              >
+                                {fetchingEmbModels ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                                ) : (
+                                  <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                                )}
+                                {isEn ? 'Fetch Models' : '拉取模型'}
+                              </Button>
+                            }
+                          />
+                          <input
+                            id="ai-emb-model"
+                            type="text"
+                            value={emb.model}
+                            onChange={(e) => updateEmb({ model: e.target.value })}
+                            placeholder="BAAI/bge-m3"
+                            className={cn(inputCls, 'font-mono')}
+                          />
+                        </div>
+                        <div className="space-y-1 sm:col-span-2">
+                          <FormFieldHeader
+                            label={isEn ? 'Server Address' : '接口地址 (Base URL)'}
+                            htmlFor="ai-emb-url"
+                          />
+                          <input
+                            id="ai-emb-url"
+                            type="text"
+                            disabled={vaultLocked}
+                            value={emb.baseUrl}
+                            onChange={(e) => {
+                              if (vaultLocked) return;
+                              updateEmb({ baseUrl: e.target.value });
+                            }}
+                            placeholder="https://api.siliconflow.com/v1"
+                            className={cn(inputCls, 'font-mono')}
+                          />
+                        </div>
+                        <div className="space-y-1 sm:col-span-2">
+                          {(() => {
+                            const embPortal = resolveEmbeddingKeyPortal(emb);
+                            return (
+                              <FormFieldHeader
+                                label={
+                                  isEn
+                                    ? 'Embedding API Key'
+                                    : '独立向量 API Key（本地 Ollama 可留空）'
+                                }
+                                action={
+                                  <a
+                                    href={embPortal.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid="ai-embedding-key-portal"
+                                    className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/70 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
+                                  >
+                                    <span>{isEn ? embPortal.labelEn : embPortal.labelZh}</span>
+                                    <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                                  </a>
+                                }
+                              />
+                            );
+                          })()}
+                          <WriteOnlySecretInput
+                            testId="ai-setting-embedding-apikey"
+                            summary={secrets.embeddingSummary}
+                            intent={secrets.embeddingIntent}
+                            onIntentChange={secrets.onEmbeddingIntentChange}
+                            onRequestUnlock={secrets.onRequestUnlock}
+                            placeholder="sk-..."
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <FormFieldHeader
+                            label={isEn ? 'Dimensions (optional)' : '向量维度（可选留空）'}
+                            htmlFor="ai-emb-dim"
+                          />
+                          <input
+                            id="ai-emb-dim"
+                            type="number"
+                            min={64}
+                            max={4096}
+                            value={emb.dimensions ?? ''}
+                            onChange={(e) =>
+                              updateEmb({
+                                dimensions: e.target.value ? Number(e.target.value) : null,
+                              })
+                            }
+                            placeholder="1024"
+                            className={cn(inputCls, 'font-mono')}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {fetchedEmbModels.length > 0 && (
+                      <div
+                        data-testid="ai-embedding-fetched-models"
+                        className="rounded-lg border border-border/80 bg-surface-subtle/40 p-2 space-y-1.5"
+                      >
+                        <div className="text-[10.5px] font-medium text-muted-foreground">
+                          {isEn
+                            ? `Available embedding models (${fetchedEmbModels.length}):`
+                            : `已拉取的可用向量模型（${fetchedEmbModels.length} 个，点击选用）：`}
+                        </div>
+                        <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto sk-scroll-pane">
+                          {fetchedEmbModels.map((m) => {
+                            const active = emb.model.trim() === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => updateEmb({ model: m.id })}
+                                className={cn(
+                                  'rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
+                                  active
+                                    ? 'border-primary bg-primary-soft/65 font-semibold text-foreground'
+                                    : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                                )}
+                              >
+                                {m.id}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          data-testid="ai-embedding-test-btn"
+                          disabled={testingEmb || indexingVec}
+                          onClick={() => void handleTestEmbedding()}
+                        >
+                          {testingEmb ? (
+                            <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                          ) : (
+                            <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                          )}
+                          {isEn ? 'Test Embedding' : '测试连通性'}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          data-testid="ai-embedding-sync-btn"
+                          disabled={testingEmb || indexingVec}
+                          onClick={() => void handleBuildCourseVectors()}
+                        >
+                          {indexingVec ? (
+                            <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                          )}
+                          {indexingVec
+                            ? syncProgress
+                              ? isEn
+                                ? `Syncing ${syncProgress.done}/${syncProgress.total}...`
+                                : `同步中 ${syncProgress.done}/${syncProgress.total}…`
+                              : isEn
+                                ? 'Syncing...'
+                                : '同步中…'
+                            : isEn
+                              ? 'Sync Course Vectors'
+                              : '同步本课向量索引'}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            void clearVectorCache(activeCourse.meta.id).then(() => {
+                              refreshStats();
+                              setEmbFeedback({
+                                ok: true,
+                                msg: isEn
+                                  ? 'Cleared course vector cache'
+                                  : '已清空本课本地向量缓存',
+                              });
+                            });
+                          }}
+                        >
+                          <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                          {isEn ? 'Clear Cache' : '清空缓存'}
+                        </Button>
+                      </div>
+                      {vecStats && (
+                        <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                          {isEn
+                            ? `${vecStats.totalVectors} cached (${Math.round(vecStats.estimatedBytes / 1024)} KB)`
+                            : `已缓存 ${vecStats.totalVectors} 块（约 ${Math.round(vecStats.estimatedBytes / 1024)} KB）`}
+                        </span>
+                      )}
+                    </div>
+
+                    {embFeedback && (
+                      <div
+                        className={cn(
+                          'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                          embFeedback.ok
+                            ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
+                            : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
+                        )}
+                      >
+                        {embFeedback.msg}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
-      {/* Section 2: AI Image Generation (Minimal-Disclosure / Law of Demeter) */}
+      {/* Section 2: AI Image Generation */}
       <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
@@ -817,39 +2208,36 @@ export function AiMediaEmbeddingSettingsTab({
               <span className="text-[11px] font-medium text-foreground">
                 {isEn ? 'Credential Source' : '生图密钥来源'}
               </span>
-              <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
-                {(
-                  [
-                    ['reuse_chat', isEn ? 'Reuse Active Chat Key' : '复用当前聊天密钥'],
-                    ['custom', isEn ? 'Independent Image API' : '独立生图接口'],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      updateImg(
-                        mode === 'reuse_chat'
-                          ? {
-                              mode: 'reuse_chat',
-                              protocol: suggestedImg.protocol,
-                              baseUrl: suggestedImg.baseUrl,
-                              model: suggestedImg.model,
-                            }
-                          : { mode: 'custom' },
-                      )
-                    }
-                    className={cn(
-                      'rounded px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap',
-                      img.mode === mode
-                        ? 'bg-surface font-semibold text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                size="xs"
+                ariaLabel={isEn ? 'Image generation credential mode' : '生图密钥来源'}
+                value={img.mode}
+                onChange={(mode) => {
+                  if (vaultLocked) return;
+                  updateImg(
+                    mode === 'reuse_chat'
+                      ? {
+                          mode: 'reuse_chat',
+                          protocol: suggestedImg.protocol,
+                          baseUrl: suggestedImg.baseUrl,
+                          model: suggestedImg.model,
+                        }
+                      : { mode: 'custom' },
+                  );
+                }}
+                items={[
+                  {
+                    id: 'reuse_chat',
+                    label: isEn ? 'Reuse Active Chat Key' : '复用当前聊天密钥',
+                    disabled: vaultLocked,
+                  },
+                  {
+                    id: 'custom',
+                    label: isEn ? 'Independent Image API' : '独立生图接口',
+                    disabled: vaultLocked,
+                  },
+                ]}
+              />
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -867,8 +2255,12 @@ export function AiMediaEmbeddingSettingsTab({
                 <FormFieldHeader label={isEn ? 'Image Protocol' : '接口协议'} htmlFor="ai-img-proto" />
                 <select
                   id="ai-img-proto"
+                  disabled={vaultLocked}
                   value={img.protocol}
-                  onChange={(e) => updateImg({ protocol: e.target.value as AiImageProtocol })}
+                  onChange={(e) => {
+                    if (vaultLocked) return;
+                    updateImg({ protocol: e.target.value as AiImageProtocol });
+                  }}
                   className={inputCls}
                 >
                   <option value="siliconflow-images">SiliconFlow Images (FLUX / Kolors)</option>
@@ -891,12 +2283,19 @@ export function AiMediaEmbeddingSettingsTab({
               {img.mode === 'custom' && (
                 <>
                   <div className="space-y-1 sm:col-span-2">
-                    <FormFieldHeader label={isEn ? 'Server Address' : '接口地址 (Base URL)'} htmlFor="ai-img-url" />
+                    <FormFieldHeader
+                      label={isEn ? 'Server Address' : '接口地址 (Base URL)'}
+                      htmlFor="ai-img-url"
+                    />
                     <input
                       id="ai-img-url"
                       type="text"
+                      disabled={vaultLocked}
                       value={img.baseUrl}
-                      onChange={(e) => updateImg({ baseUrl: e.target.value })}
+                      onChange={(e) => {
+                        if (vaultLocked) return;
+                        updateImg({ baseUrl: e.target.value });
+                      }}
                       placeholder="https://api.siliconflow.com/v1"
                       className={cn(inputCls, 'font-mono')}
                     />
@@ -928,7 +2327,6 @@ export function AiMediaEmbeddingSettingsTab({
                       intent={secrets.imageGenIntent}
                       onIntentChange={secrets.onImageGenIntentChange}
                       onRequestUnlock={secrets.onRequestUnlock}
-                      compact
                       placeholder="sk-..."
                     />
                   </div>
@@ -986,7 +2384,7 @@ export function AiMediaEmbeddingSettingsTab({
         )}
       </section>
 
-      {/* Section 3: On-Demand Web Search (Auto-collapses when disabled) */}
+      {/* Section 3: On-Demand Web Search */}
       <section className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
@@ -1029,7 +2427,9 @@ export function AiMediaEmbeddingSettingsTab({
                   className={inputCls}
                 >
                   <option value="auto">
-                    {isEn ? 'Auto (Independent provider -> Native search)' : '自动选择（优先独立搜索引擎 → 模型原生兜底）'}
+                    {isEn
+                      ? 'Auto (Independent provider -> Native search)'
+                      : '自动选择（优先独立搜索引擎 → 模型原生兜底）'}
                   </option>
                   <option value="provider_only">
                     {isEn ? 'Independent Provider Only' : '仅用独立搜索引擎'}
@@ -1047,10 +2447,12 @@ export function AiMediaEmbeddingSettingsTab({
                 <select
                   id="ai-ws-provider"
                   data-testid="ai-setting-websearch-provider"
+                  disabled={vaultLocked}
                   value={webSearch.provider}
-                  onChange={(e) =>
-                    updateWebSearch({ provider: e.target.value as AiWebSearchProvider })
-                  }
+                  onChange={(e) => {
+                    if (vaultLocked) return;
+                    updateWebSearch({ provider: e.target.value as AiWebSearchProvider });
+                  }}
                   className={inputCls}
                 >
                   <option value="tavily">Tavily (Web + Images)</option>
@@ -1067,7 +2469,11 @@ export function AiMediaEmbeddingSettingsTab({
                     const wsPortal = resolveWebSearchKeyPortal('searxng');
                     return (
                       <FormFieldHeader
-                        label={isEn ? 'SearXNG Base URL (Direct fetch only)' : '自建 SearXNG 地址（仅浏览器直连）'}
+                        label={
+                          isEn
+                            ? 'SearXNG Base URL (Direct fetch only)'
+                            : '自建 SearXNG 地址（仅浏览器直连）'
+                        }
                         htmlFor="ai-ws-searxng"
                         action={
                           <a
@@ -1121,7 +2527,6 @@ export function AiMediaEmbeddingSettingsTab({
                     intent={secrets.webSearchIntent}
                     onIntentChange={secrets.onWebSearchIntentChange}
                     onRequestUnlock={secrets.onRequestUnlock}
-                    compact
                     placeholder={webSearch.provider === 'tavily' ? 'tvly-...' : 'API Key...'}
                   />
                 </div>
@@ -1143,7 +2548,9 @@ export function AiMediaEmbeddingSettingsTab({
                   className={inputCls}
                 >
                   <option value="auto">
-                    {isEn ? 'On-demand (Recommended · saves credits)' : '按需自动（仅明确要求找图时触发，推荐）'}
+                    {isEn
+                      ? 'On-demand (Recommended · saves credits)'
+                      : '按需自动（仅明确要求找图时触发，推荐）'}
                   </option>
                   <option value="off">
                     {isEn ? 'Always Off (Text only)' : '始终关闭（纯文字检索）'}
@@ -1168,13 +2575,15 @@ export function AiMediaEmbeddingSettingsTab({
                   className={inputCls}
                 >
                   <option value="auto">
-                    {isEn ? 'On-demand (Recommended · saves credits)' : '按需自动（仅明确要求找视频时触发，推荐）'}
+                    {isEn
+                      ? 'On-demand (Recommended · saves credits)'
+                      : '按需自动（仅明确要求找视频时触发，推荐）'}
                   </option>
-                  <option value="off">
-                    {isEn ? 'Always Off (Text only)' : '始终关闭'}
-                  </option>
+                  <option value="off">{isEn ? 'Always Off (Text only)' : '始终关闭'}</option>
                   <option value="always">
-                    {isEn ? 'Always Include (+1 request/turn)' : '始终附带（每次多 1 次搜视频请求）'}
+                    {isEn
+                      ? 'Always Include (+1 request/turn)'
+                      : '始终附带（每次多 1 次搜视频请求）'}
                   </option>
                 </select>
               </div>
@@ -1220,7 +2629,7 @@ export function AiMediaEmbeddingSettingsTab({
         )}
       </section>
 
-      {/* Section 4: PlantUML Remote Endpoint (Wrapped in CollapsibleAdvancedSection) */}
+      {/* Section 4: PlantUML Remote Endpoint */}
       <CollapsibleAdvancedSection
         testId="ai-setting-plantuml-advanced"
         title={isEn ? 'PlantUML Remote Diagram Endpoint' : 'PlantUML 远程渲染配置'}
@@ -1292,7 +2701,9 @@ export function AiMediaEmbeddingSettingsTab({
               data-testid="ai-setting-plantuml-allow"
               checked={Boolean(plantuml.rememberAllowRemote)}
               onCheckedChange={(checked) => updatePlantUml({ rememberAllowRemote: checked })}
-              aria-label={isEn ? 'Remember PlantUML remote render permission' : '记住允许远程渲染 PlantUML'}
+              aria-label={
+                isEn ? 'Remember PlantUML remote render permission' : '记住允许远程渲染 PlantUML'
+              }
             />
           </div>
           <div className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">

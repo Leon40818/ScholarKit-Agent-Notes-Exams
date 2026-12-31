@@ -6,6 +6,7 @@ import type {
   MasteryStatus,
   Priority,
   ReadingMode,
+  SearchDocument,
 } from '@schema/index';
 import { parseSvgDimensions } from '@/components/study/DiagramViewport';
 import {
@@ -13,6 +14,7 @@ import {
   mergeSeededConceptCardPreservingProgress,
 } from '@/lib/concept-cues';
 import { getCourseConceptImportanceMap } from '@/lib/concept-importance';
+import { fuzzyMatchesText } from '@/lib/fuzzy-search';
 import {
   BUILT_IN_FILTER_PRESETS,
   DEFAULT_CONCEPT_FILTER,
@@ -28,6 +30,56 @@ import {
   type FilterPresetRecord,
 } from '@/lib/concept-filter';
 import {
+  STUDY_COLORS,
+  STUDY_COLOR_LEGENDS_CHANGE_EVENT,
+  STUDY_COLOR_LEGENDS_SETTING_KEY,
+  STUDY_COLOR_LEGENDS_SETTING_KIND,
+  applyStudyColorLegendNote,
+  createEmptyStudyColorLegends,
+  extractColorLegendsFromUserSettings,
+  formatStudyColorTooltip,
+  getStudyColorLegendNote,
+  hydrateColorLegendsMirror,
+  loadColorLegendsMirror,
+  normalizeStudyColorLegends,
+  saveColorLegendsMirror,
+  setColorLegendsMemoryOnly,
+  type ColorLegendChannel,
+  type StudyColor,
+  type StudyColorLegends,
+  type StudyColorLegendsChangeDetail,
+} from '@/lib/annotation-colors';
+import {
+  CUSTOM_INLINE_CLOZES_SETTING_KEY,
+  CUSTOM_INLINE_CLOZES_SETTING_KIND,
+  INLINE_CLOZES_CHANGE_EVENT,
+  SUPPRESSED_SYSTEM_CLOZES_SETTING_KEY,
+  SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+  buildSuppressedSystemClozeKey,
+  createCustomInlineClozeId,
+  dedupeCustomInlineClozes,
+  dedupeSuppressedSystemClozes,
+  extractCustomInlineClozesFromUserSettings,
+  extractSuppressedSystemClozesFromUserSettings,
+  getInlineClozesLinkedToCard,
+  hydrateInlineClozesMirror,
+  loadAllCustomInlineClozes,
+  loadAllSuppressedSystemClozes,
+  normalizeCustomInlineClozeRecord,
+  normalizeSuppressedSystemClozeRecord,
+  reconcileCardLinkedInlineClozes,
+  removeInlineClozesLinkedToCard,
+  setInlineClozesMemoryOnly,
+  type ClozeStudioSeed,
+  type CustomInlineClozeRecord,
+  type DesiredInlineClozeDescriptor,
+  type DetectedSelectionHighlight,
+  type DetectedSystemCloze,
+  type InlineClozesChangeEventDetail,
+  type ReconcileLinkedInlineClozesResult,
+  type SuppressedSystemClozeRecord,
+} from '@/lib/inline-clozes';
+import {
   FLAG_META,
   createEmptyFlagCounts,
   isFlagColor,
@@ -38,12 +90,6 @@ import {
   normalizeMasteryStatus,
   type MasteryFilter,
 } from '@/lib/mastery';
-import {
-  formatShortcutCombo,
-  isShortcutBlockedTarget,
-  matchesShortcutEvent,
-  useShortcutBindings,
-} from '@/lib/shortcuts';
 import {
   UI_LOCALE_CHANGE_EVENT,
   UI_LOCALE_STORAGE_KEY,
@@ -73,11 +119,31 @@ import { getLocalDateKey } from '@/lib/learning-analytics';
 import { shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import {
+  DEFAULT_FSRS_DECK_SETTINGS,
   computeShortTermLearningDueAt,
   getLocalYmd,
+  loadFlashcardUiPrefs,
+  loadFsrsDeckSettings,
+  normalizeFlashcardUiPrefs,
+  normalizeFsrsDeckSettings,
+  saveFlashcardUiPrefsLocal,
+  saveFsrsDeckSettings,
   type FilteredCramCriteria,
+  type FlashcardUiPrefs,
+  type FsrsDeckSettings,
   type FsrsUndoEntry,
 } from '@/lib/fsrs-session';
+import {
+  DEFAULT_SRS_AUTOMATION_RULES,
+  SRS_AUTOMATION_RULES_SETTING_KIND,
+  SRS_AUTOMATION_RULES_STORAGE_KEY,
+  applyConceptCasRollback,
+  computeUpdatedCardStreaks,
+  evaluateSrsAutomationRules,
+  normalizeSrsAutomationRules,
+  type SrsAutomationRule,
+} from '@/lib/srs-automation-rules';
+import { computeAdaptiveSchedule, type SchedulingMode } from '@/lib/srs-formula';
 import { getCardQueueState } from './fsrs';
 import {
   TEXT_HIGHLIGHTS_CHANGE_EVENT,
@@ -86,15 +152,17 @@ import {
 } from '@/lib/text-highlights';
 import {
   PERSONAL_CARDS_CHANGE_EVENT,
+  isValidExamDateTime,
   loadAllPersonalCards,
+  loadCourseExamDate,
   replaceAllPersonalCards,
+  saveCourseExamDate,
 } from '@/lib/exam-sprint';
 import {
-  appendFsrsReviewLog,
+  commitFsrsReviewAtomic,
   deleteCollectionRecord,
   deleteExamDraft,
   deleteFsrsCard,
-  deleteFsrsReviewLogById,
   deleteStudyReport as deleteStudyReportRecord,
   deleteUserSetting,
   listUserSettings,
@@ -102,10 +170,13 @@ import {
   loadCollectionsSync,
   loadExamDraftsSync,
   loadReadingPositionsSync,
+  migrateLegacyConceptNote,
   normalizeConceptAnnotationRecord,
   normalizeConceptProgressRecord,
   pruneOldFsrsReviewLogs,
   requestDurableBrowserStorage,
+  rollbackFsrsReviewAtomic,
+  sanitizeStoredFsrsCard,
   saveExamDraftSyncAndAsync,
   saveReadingPositionSyncAndAsync,
   upsertCollection,
@@ -116,6 +187,8 @@ import {
   upsertStudyReport,
   upsertUserSetting,
   upsertWrongItem,
+  type AnnotationOrigin,
+  type AnnotationTextAnchor,
   type CollectionAccent,
   type ConceptAnnotationRecord,
   type ConceptCollectionRecord,
@@ -203,6 +276,7 @@ export {
   DRAWER_MIN_WIDTH,
   DRAWER_TABLET_SPLIT_MAX_WIDTH,
   DRAWER_TABLET_SPLIT_MIN_WIDTH,
+  STUDY_COLORS,
   TABLET_MIN_VP,
   DrawerLayoutProvider,
   ToastProvider,
@@ -211,8 +285,20 @@ export {
   getViewportTier,
   useDrawerLayout,
   useToast,
+  type ClozeStudioSeed,
+  type ColorLegendChannel,
+  type CustomInlineClozeRecord,
+  type DesiredInlineClozeDescriptor,
+  type DetectedSelectionHighlight,
+  type DetectedSystemCloze,
   type DrawerLayoutContextValue,
   type DrawerLayoutMetrics,
+  type InlineClozesChangeEventDetail,
+  type ReconcileLinkedInlineClozesResult,
+  type StudyColor,
+  type StudyColorLegends,
+  type StudyColorLegendsChangeDetail,
+  type SuppressedSystemClozeRecord,
   type TabletDrawerMode,
   type ToastContextValue,
   type ViewportTier,
@@ -240,12 +326,16 @@ export type AppRoute =
   | { view: 'graph' }
   | { view: 'analytics' };
 
-export type RightPanelTab = 'context' | 'ai';
+export type RightPanelTab = 'context' | 'annotations' | 'ai';
 export type ExportCenterTab = 'json' | 'ai_pack';
 export type PromptManagerTab = 'agents' | 'macros' | 'selection';
+export type AiSettingsTabId = 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport';
 
 export interface AiContextSeed {
   selectedText?: string;
+  /** Exact bilingual passage anchors extracted via extractBilingualSelectionAnchors. */
+  selectionAnchors?: AnnotationTextAnchor[];
+  anchorLang?: 'en' | 'zh';
   conceptId?: string;
   examId?: string;
   questionId?: string;
@@ -268,14 +358,43 @@ export type NewConceptAnnotationInput = Omit<ConceptAnnotationRecord, 'id' | 'cr
 };
 
 export type ConceptAnnotationPatch = Partial<
-  Pick<ConceptAnnotationRecord, 'quote' | 'question' | 'answerExcerpt'>
+  Pick<
+    ConceptAnnotationRecord,
+    | 'scope'
+    | 'kind'
+    | 'origin'
+    | 'quote'
+    | 'anchorLang'
+    | 'prefixContext'
+    | 'suffixContext'
+    | 'anchors'
+    | 'underlineColor'
+    | 'question'
+    | 'answerExcerpt'
+    | 'pinned'
+  >
 >;
 
 export const REVEAL_CONCEPT_ANNOTATION_EVENT = 'scholarkit:reveal-concept-annotation';
+export const ENSURE_CARD_LANG_EVENT = 'scholarkit:ensure-card-lang';
 
 export interface RevealConceptAnnotationDetail {
   conceptId: string;
   annotationId?: string;
+}
+
+export interface EnsureCardLangDetail {
+  conceptId: string;
+  targetLang: 'en' | 'zh';
+}
+
+export function ensureCardShowsLang(conceptId: string, targetLang: 'en' | 'zh'): void {
+  if (typeof window === 'undefined' || !conceptId) return;
+  window.dispatchEvent(
+    new CustomEvent<EnsureCardLangDetail>(ENSURE_CARD_LANG_EVENT, {
+      detail: { conceptId, targetLang },
+    }),
+  );
 }
 
 export interface PendingRevealAnnotationPayload extends RevealConceptAnnotationDetail {
@@ -407,15 +526,32 @@ function loadInitialLastFlagColor(): FlagColor {
   return 'yellow';
 }
 
-// BUG-07 FIX: Filter out untouched seed concept/cloze FSRS cards when serializing to local file,
-// because buildSeedFsrsCards() deterministically recreates untouched seeds on load without bloating disk snapshots.
-function isPersistableFsrsCard(card: StoredFsrsCard): boolean {
+// BUG-07 FIX + v4.5/v4.8 privacy snapshot guard: persist any card carrying user state,
+// custom cloze/note provenance, flags, stars, suspension, tags, mnemonics, streaks, buried dates, or review progress.
+export function isPersistableFsrsCard(card: StoredFsrsCard): boolean {
   return (
+    card.sourceOrigin === 'custom_cloze' ||
+    card.sourceOrigin === 'custom_note' ||
+    card.id.includes(':custom:') ||
+    Boolean(card.frontMarkdown) ||
+    Boolean(card.backMarkdown) ||
     card.reps > 0 ||
     card.lapses > 0 ||
     (card.priorityBoost ?? 0) > 0 ||
     (card.consecutivePassCount ?? 0) > 0 ||
-    card.cardType === 'question'
+    (card.consecutiveEasyCount ?? 0) > 0 ||
+    (card.consecutiveAgainCount ?? 0) > 0 ||
+    (card.consecutiveHardCount ?? 0) > 0 ||
+    (card.memoryScore ?? 0) > 0 ||
+    card.cardType === 'question' ||
+    Boolean(card.flagColor) ||
+    Boolean(card.starred) ||
+    Boolean(card.suspended || card.paused) ||
+    Boolean(card.userMnemonic) ||
+    Boolean(card.deckTags && card.deckTags.length > 0) ||
+    Boolean(card.buriedUntilDate) ||
+    Boolean(card.leechFlagged) ||
+    Boolean(card.cramCompletedForExamAt)
   );
 }
 
@@ -707,6 +843,12 @@ interface StudyContextValue {
   setConceptNote: (conceptId: string, note: string) => Promise<void>;
 
   getConceptAnnotations: (conceptId: string) => ConceptAnnotationRecord[];
+  getConceptUserMnemonic: (conceptId: string) => string | undefined;
+  saveConceptMnemonic: (
+    conceptId: string,
+    mnemonicText: string,
+    options?: { origin?: AnnotationOrigin; question?: string },
+  ) => Promise<ConceptAnnotationRecord | null>;
   addConceptAnnotation: (
     conceptId: string,
     ann: NewConceptAnnotationInput,
@@ -753,6 +895,14 @@ interface StudyContextValue {
 
   fsrsCards: StoredFsrsCard[];
   dueFsrsCards: StoredFsrsCard[];
+  fsrsDeckSettings: FsrsDeckSettings;
+  saveCourseFsrsDeckSettings: (settings: FsrsDeckSettings) => Promise<FsrsDeckSettings>;
+  srsAutomationRules: SrsAutomationRule[];
+  saveCourseSrsAutomationRules: (rules: SrsAutomationRule[]) => Promise<SrsAutomationRule[]>;
+  courseExamDateTime: string;
+  saveCourseExamDateTime: (value: string) => Promise<void>;
+  flashcardUiPrefs: FlashcardUiPrefs;
+  saveFlashcardUiPrefs: (prefs: FlashcardUiPrefs) => Promise<FlashcardUiPrefs>;
   rateFsrsCard: (
     cardId: string,
     grade: ReviewGradeKey,
@@ -763,6 +913,11 @@ interface StudyContextValue {
       leechThreshold?: number;
       buryRelatedClozeSiblings?: boolean;
       todayYmd?: string;
+      schedulingMode?: SchedulingMode;
+      examDateTime?: string;
+      customFormula?: string;
+      customFormulaEnabled?: boolean;
+      isReadOnlyCram?: boolean;
     },
   ) => Promise<FsrsUndoEntry | null>;
   undoFsrsRating: (entry: FsrsUndoEntry) => Promise<boolean>;
@@ -774,6 +929,10 @@ interface StudyContextValue {
         | 'title'
         | 'frontHtml'
         | 'backHtml'
+        | 'sourceOrigin'
+        | 'frontMarkdown'
+        | 'backMarkdown'
+        | 'autoDeriveBackFromFront'
         | 'paused'
         | 'suspended'
         | 'flagColor'
@@ -794,10 +953,25 @@ interface StudyContextValue {
     title: string;
     frontHtml: string;
     backHtml: string;
+    cardType?: StoredFsrsCard['cardType'];
+    sourceOrigin?: StoredFsrsCard['sourceOrigin'];
+    frontMarkdown?: string;
+    backMarkdown?: string;
+    autoDeriveBackFromFront?: boolean;
   }) => Promise<StoredFsrsCard>;
   updateCustomFsrsCard: (
     cardId: string,
-    patch: { title?: string; frontHtml?: string; backHtml?: string; paused?: boolean },
+    patch: {
+      title?: string;
+      frontHtml?: string;
+      backHtml?: string;
+      paused?: boolean;
+      suspended?: boolean;
+      sourceOrigin?: StoredFsrsCard['sourceOrigin'];
+      frontMarkdown?: string;
+      backMarkdown?: string;
+      autoDeriveBackFromFront?: boolean;
+    },
   ) => Promise<void>;
   deleteCustomFsrsCard: (cardId: string) => Promise<void>;
 
@@ -854,11 +1028,26 @@ interface StudyContextValue {
   goBackConceptDrawer: () => void;
   closeConceptDrawer: () => void;
 
+  annotationsDrawerConceptId: string | null;
+  annotationsFocusIds: string[] | null;
+  annotationsTargetId: string | null;
+  annotationsReturnToContext: boolean;
+  openConceptAnnotationsDrawer: (
+    conceptId: string,
+    options?: {
+      annotationId?: string;
+      focusGroupIds?: string[];
+      fromContextDrawer?: boolean;
+    },
+  ) => void;
+  clearAnnotationsFocus: () => void;
+
   rightPanelTab: RightPanelTab;
   setRightPanelTab: (tab: RightPanelTab) => void;
   aiPanelOpen: boolean;
   aiContextSeed: AiContextSeed | null;
   openAiTutor: (seed?: AiContextSeed) => void;
+  consumeAiSeedExcerpt: () => void;
   clearAiContextSeed: () => void;
   closeRightPanel: () => void;
 
@@ -893,6 +1082,12 @@ interface StudyContextValue {
   openPromptManager: (initialTab?: PromptManagerTab) => void;
   closePromptManager: () => void;
 
+  aiSettingsOpen: boolean;
+  aiSettingsInitialTab: AiSettingsTabId | undefined;
+  openAiSettings: (initialTab?: AiSettingsTabId) => void;
+  closeAiSettings: () => void;
+  setAiSettingsOpen: (open: boolean) => void;
+
   /** Cooperative [S#] citation back-jump stack & temporary reveal of filtered blocks. */
   jumpOriginStack: JumpOriginEntry[];
   ephemeralRevealBlockId: string | null;
@@ -907,6 +1102,9 @@ interface StudyContextValue {
 
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
+  commandInitialQuery: string | null;
+  openCommandSearch: (initialQuery?: string) => void;
+  consumeCommandInitialQuery: () => void;
   exportCenterOpen: boolean;
   exportCenterInitialTab: ExportCenterTab;
   openExportCenter: (initialTab?: ExportCenterTab) => void;
@@ -940,13 +1138,127 @@ export interface ConceptFilterContextValue {
   computeCourseFacetCounts: (conceptIds?: readonly string[]) => FacetCounts;
 }
 
+export interface StudyColorLegendContextValue {
+  colorLegends: StudyColorLegends;
+  getColorLegendNote: (channel: ColorLegendChannel, color: StudyColor) => string | undefined;
+  formatColorTooltip: (
+    channel: ColorLegendChannel,
+    color: StudyColor,
+    extraSuffix?: string,
+  ) => string;
+  updateColorLegend: (
+    channel: ColorLegendChannel,
+    color: StudyColor,
+    note: string,
+  ) => Promise<StudyColorLegends>;
+  replaceColorLegends: (next: StudyColorLegends) => Promise<StudyColorLegends>;
+  clearColorLegendChannel: (channel: ColorLegendChannel) => Promise<StudyColorLegends>;
+  resetColorLegends: () => Promise<StudyColorLegends>;
+  isColorLegendEditorOpen: boolean;
+  colorLegendEditorInitialTab: ColorLegendChannel;
+  openColorLegendEditor: (initialTab?: ColorLegendChannel) => void;
+  closeColorLegendEditor: () => void;
+}
+
+export type NewCustomInlineClozeInput = Omit<
+  CustomInlineClozeRecord,
+  'id' | 'courseId' | 'createdAt'
+> & {
+  id?: string;
+  courseId?: string;
+  createdAt?: string;
+};
+
+export interface InlineClozeContextValue {
+  /** Custom inline clozes scoped to the active course. */
+  customClozes: readonly CustomInlineClozeRecord[];
+  /** Suppressed system clozes scoped to the active course. */
+  suppressedClozes: readonly SuppressedSystemClozeRecord[];
+  /** Stable per-concept lookup map (`conceptId -> readonly CustomInlineClozeRecord[]`). */
+  customClozesByConcept: ReadonlyMap<string, readonly CustomInlineClozeRecord[]>;
+  /** Stable per-concept lookup map (`conceptId -> readonly SuppressedSystemClozeRecord[]`). */
+  suppressedClozesByConcept: ReadonlyMap<string, readonly SuppressedSystemClozeRecord[]>;
+  /** Fast O(1) set of suppressed `data-cloze-id` values in the active course. */
+  suppressedClozeIdSet: ReadonlySet<string>;
+  getConceptCustomClozes: (
+    conceptId: string,
+    lang?: 'en' | 'zh',
+  ) => readonly CustomInlineClozeRecord[];
+  getConceptSuppressedClozes: (conceptId: string) => readonly SuppressedSystemClozeRecord[];
+  isSystemClozeSuppressed: (clozeId: string, courseId?: string) => boolean;
+  getCardLinkedInlineClozes: (cardId: string) => CustomInlineClozeRecord[];
+  addCustomInlineCloze: (
+    input: NewCustomInlineClozeInput,
+  ) => Promise<CustomInlineClozeRecord | null>;
+  addCustomInlineClozesBatch: (
+    inputs: readonly NewCustomInlineClozeInput[],
+  ) => Promise<CustomInlineClozeRecord[]>;
+  updateCustomInlineCloze: (
+    clozeId: string,
+    patch: Partial<
+      Pick<
+        CustomInlineClozeRecord,
+        | 'text'
+        | 'hint'
+        | 'preservedHighlightColor'
+        | 'preservedHighlightId'
+        | 'linkedCardId'
+        | 'prefixContext'
+        | 'suffixContext'
+      >
+    >,
+  ) => Promise<CustomInlineClozeRecord | null>;
+  removeCustomInlineCloze: (
+    clozeId: string,
+    options?: { alsoDeleteLinkedCard?: boolean },
+  ) => Promise<void>;
+  syncCardLinkedInlineClozes: (params: {
+    linkedCardId: string;
+    courseId?: string;
+    moduleId?: string;
+    conceptId: string;
+    lang: 'en' | 'zh';
+    syncToBody: boolean;
+    desiredClozes?: readonly DesiredInlineClozeDescriptor[];
+    nextFrontMarkdown?: string;
+  }) => Promise<ReconcileLinkedInlineClozesResult>;
+  suppressSystemCloze: (params: {
+    conceptId: string;
+    clozeId: string;
+    courseId?: string;
+    alsoSuspendFsrsCard?: boolean;
+  }) => Promise<SuppressedSystemClozeRecord | null>;
+  restoreSystemCloze: (
+    clozeId: string,
+    options?: {
+      courseId?: string;
+      conceptId?: string;
+      alsoUnsuspendFsrsCard?: boolean;
+    },
+  ) => Promise<void>;
+  toggleSystemClozeSuppressed: (params: {
+    conceptId: string;
+    clozeId: string;
+    courseId?: string;
+    suppressed?: boolean;
+  }) => Promise<boolean>;
+  clozeStudioSeed: ClozeStudioSeed | null;
+  isClozeStudioOpen: boolean;
+  openClozeStudio: (seed: ClozeStudioSeed) => void;
+  closeClozeStudio: () => void;
+}
+
 const StudyContext = createContext<StudyContextValue | null>(null);
 const ConceptFilterContext = createContext<ConceptFilterContextValue | null>(null);
+export const StudyColorLegendContext = createContext<StudyColorLegendContextValue | null>(null);
+export const InlineClozeContext = createContext<InlineClozeContextValue | null>(null);
 
 export function StudyProvider(props: {
   courses: CompiledCourse[];
   initialRoute: AppRoute;
   isPortable?: boolean;
+  /** Optional in-memory snapshot for standalone demos; bypasses IndexedDB reads/writes. */
+  sandboxSnapshot?: ProgressSnapshot | null;
   children: React.ReactNode;
 }) {
   return (
@@ -960,11 +1272,13 @@ function StudyProviderInner({
   courses,
   initialRoute,
   isPortable = false,
+  sandboxSnapshot = null,
   children,
 }: {
   courses: CompiledCourse[];
   initialRoute: AppRoute;
   isPortable?: boolean;
+  sandboxSnapshot?: ProgressSnapshot | null;
   children: React.ReactNode;
 }) {
   const { showToast } = useToast();
@@ -1007,8 +1321,80 @@ function StudyProviderInner({
   const [customMacros, setCustomMacros] = useState<AiCustomMacroRecord[]>([]);
   const [aiCustomPresets, setAiCustomPresets] = useState<AiPromptMode[]>([]);
   const [promptManagerOpen, setPromptManagerOpen] = useState(false);
+
+  // v4.5 Persisted FSRS / Exam / Automation / UI Prefs hosted in Dexie userSettings & synced to local-file privacy snapshots
+  const [fsrsDeckSettingsByCourse, setFsrsDeckSettingsByCourse] = useState<Record<string, FsrsDeckSettings>>({});
+  const fsrsDeckSettingsByCourseRef = useRef<Record<string, FsrsDeckSettings>>({});
+  const [srsAutomationRulesByCourse, setSrsAutomationRulesByCourse] = useState<Record<string, SrsAutomationRule[]>>({});
+  const srsAutomationRulesByCourseRef = useRef<Record<string, SrsAutomationRule[]>>({});
+  const [courseExamDateTimeByCourse, setCourseExamDateTimeByCourse] = useState<Record<string, string>>({});
+  const courseExamDateTimeByCourseRef = useRef<Record<string, string>>({});
+  const [flashcardUiPrefs, setFlashcardUiPrefs] = useState<FlashcardUiPrefs>(() => loadFlashcardUiPrefs());
+  const flashcardUiPrefsRef = useRef<FlashcardUiPrefs>(flashcardUiPrefs);
+
+  // v4.8 Lightweight isolated state for 5-color user legends & inline clozes
+  const [colorLegends, setColorLegends] = useState<StudyColorLegends>(() =>
+    loadColorLegendsMirror(),
+  );
+  const colorLegendsRef = useRef<StudyColorLegends>(colorLegends);
+  colorLegendsRef.current = colorLegends;
+  const [isColorLegendEditorOpen, setIsColorLegendEditorOpen] = useState(false);
+  const [colorLegendEditorInitialTab, setColorLegendEditorInitialTab] =
+    useState<ColorLegendChannel>('flag');
+
+  const [allCustomInlineClozes, setAllCustomInlineClozes] = useState<CustomInlineClozeRecord[]>(
+    () => loadAllCustomInlineClozes(),
+  );
+  const allCustomInlineClozesRef = useRef<CustomInlineClozeRecord[]>(allCustomInlineClozes);
+  allCustomInlineClozesRef.current = allCustomInlineClozes;
+
+  const [allSuppressedSystemClozes, setAllSuppressedSystemClozes] = useState<
+    SuppressedSystemClozeRecord[]
+  >(() => loadAllSuppressedSystemClozes());
+  const allSuppressedSystemClozesRef = useRef<SuppressedSystemClozeRecord[]>(
+    allSuppressedSystemClozes,
+  );
+  allSuppressedSystemClozesRef.current = allSuppressedSystemClozes;
+
+  const [clozeStudioSeed, setClozeStudioSeed] = useState<ClozeStudioSeed | null>(null);
+  const prevCustomClozesByConceptRef = useRef<Map<string, readonly CustomInlineClozeRecord[]>>(
+    new Map(),
+  );
+  const prevSuppressedClozesByConceptRef = useRef<
+    Map<string, readonly SuppressedSystemClozeRecord[]>
+  >(new Map());
+
+  // Single FIFO mutation queue preventing async review/undo write races (v4.5 T8.1)
+  const fsrsMutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+
+  const enqueueFsrsMutation = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const next = fsrsMutationQueueRef.current.then(task, task);
+    fsrsMutationQueueRef.current = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }, []);
+
+  const broadcastSyncHint = useCallback((kind: string, key: string) => {
+    try {
+      broadcastChannelRef.current?.postMessage({
+        type: 'scholarkit-mutation',
+        kind,
+        key,
+        at: Date.now(),
+      });
+    } catch {
+      // ignore BroadcastChannel failures
+    }
+  }, []);
   const [promptManagerInitialTab, setPromptManagerInitialTab] =
     useState<PromptManagerTab>('agents');
+  const [aiSettingsOpen, setAiSettingsOpenState] = useState(false);
+  const [aiSettingsInitialTab, setAiSettingsInitialTab] = useState<AiSettingsTabId | undefined>(
+    undefined,
+  );
   const [lastUsedFlagColor, setLastUsedFlagColor] = useState<FlagColor>(() =>
     loadInitialLastFlagColor(),
   );
@@ -1072,6 +1458,10 @@ function StudyProviderInner({
 
   const [drawerConceptId, setDrawerConceptId] = useState<string | null>(null);
   const [drawerHistory, setDrawerHistory] = useState<string[]>([]);
+  const [annotationsDrawerConceptId, setAnnotationsDrawerConceptId] = useState<string | null>(null);
+  const [annotationsFocusIds, setAnnotationsFocusIds] = useState<string[] | null>(null);
+  const [annotationsTargetId, setAnnotationsTargetId] = useState<string | null>(null);
+  const [annotationsReturnToContext, setAnnotationsReturnToContext] = useState(false);
   const [rightPanelTab, setRightPanelTabState] = useState<RightPanelTab>('context');
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiContextSeed, setAiContextSeed] = useState<AiContextSeed | null>(null);
@@ -1092,22 +1482,38 @@ function StudyProviderInner({
   const preSplitScrollYRef = useRef(0);
   const preserveScrollOnCloseRef = useRef(true);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [commandInitialQuery, setCommandInitialQuery] = useState<string | null>(null);
+
+  const openCommandSearch = useCallback((initialQuery?: string) => {
+    const trimmed = typeof initialQuery === 'string' ? initialQuery.trim() : '';
+    setCommandInitialQuery(trimmed.length > 0 ? trimmed.slice(0, 240) : null);
+    setCommandOpen(true);
+  }, []);
+
+  const consumeCommandInitialQuery = useCallback(() => {
+    setCommandInitialQuery(null);
+  }, []);
 
   const drawerOpen = Boolean(
-    aiPanelOpen || (drawerConceptId && activeCourse.concepts[drawerConceptId]),
+    aiPanelOpen ||
+      (drawerConceptId && activeCourse.concepts[drawerConceptId]) ||
+      (annotationsDrawerConceptId && activeCourse.concepts[annotationsDrawerConceptId]),
   );
 
   const setRightPanelTab = useCallback((tab: RightPanelTab) => {
     setRightPanelTabState(tab);
     if (tab === 'ai') {
       setAiPanelOpen(true);
+    } else if (tab === 'annotations') {
+      setAnnotationsDrawerConceptId((prev) => prev ?? drawerConceptId ?? activeConceptId ?? null);
     }
-  }, []);
+  }, [drawerConceptId, activeConceptId]);
 
   const openConceptDrawer = useCallback(
     (conceptId: string, options?: { fromDrawer?: boolean }) => {
       if (!activeCourse.concepts[conceptId]) return;
       setRightPanelTabState('context');
+      setAnnotationsReturnToContext(false);
       setDrawerConceptId((prev) => {
         if (options?.fromDrawer && prev && prev !== conceptId) {
           setDrawerHistory((hist) => [...hist, prev]);
@@ -1119,6 +1525,35 @@ function StudyProviderInner({
     },
     [activeCourse.concepts],
   );
+
+  const openConceptAnnotationsDrawer = useCallback(
+    (
+      conceptId: string,
+      options?: {
+        annotationId?: string;
+        focusGroupIds?: string[];
+        fromContextDrawer?: boolean;
+      },
+    ) => {
+      if (!activeCourse.concepts[conceptId]) return;
+      setAnnotationsDrawerConceptId(conceptId);
+      setDrawerConceptId((prev) => prev ?? conceptId);
+      const focusGroup =
+        options?.focusGroupIds && options.focusGroupIds.length > 0
+          ? Array.from(new Set(options.focusGroupIds))
+          : null;
+      setAnnotationsFocusIds(focusGroup);
+      setAnnotationsTargetId(options?.annotationId ?? null);
+      setAnnotationsReturnToContext(Boolean(options?.fromContextDrawer));
+      setRightPanelTabState('annotations');
+    },
+    [activeCourse.concepts],
+  );
+
+  const clearAnnotationsFocus = useCallback(() => {
+    setAnnotationsFocusIds(null);
+    setAnnotationsTargetId(null);
+  }, []);
 
   const goBackConceptDrawer = useCallback(() => {
     setDrawerHistory((hist) => {
@@ -1132,9 +1567,26 @@ function StudyProviderInner({
   const closeRightPanel = useCallback(() => {
     setDrawerConceptId(null);
     setDrawerHistory([]);
+    setAnnotationsDrawerConceptId(null);
+    setAnnotationsFocusIds(null);
+    setAnnotationsTargetId(null);
+    setAnnotationsReturnToContext(false);
     setAiPanelOpen(false);
     setRightPanelTabState('context');
   }, []);
+
+  // Reroute legacy REVEAL_CONCEPT_ANNOTATION_EVENT directly to the unified annotations tab
+  useEffect(() => {
+    const onReveal = (e: Event) => {
+      const detail = (e as CustomEvent<RevealConceptAnnotationDetail>).detail;
+      if (!detail?.conceptId || !activeCourse.concepts[detail.conceptId]) return;
+      openConceptAnnotationsDrawer(detail.conceptId, {
+        annotationId: detail.annotationId,
+      });
+    };
+    window.addEventListener(REVEAL_CONCEPT_ANNOTATION_EVENT, onReveal);
+    return () => window.removeEventListener(REVEAL_CONCEPT_ANNOTATION_EVENT, onReveal);
+  }, [activeCourse.concepts, openConceptAnnotationsDrawer]);
 
   const closeConceptDrawer = useCallback(() => {
     closeRightPanel();
@@ -1146,6 +1598,38 @@ function StudyProviderInner({
     if (seed !== undefined) {
       setAiContextSeed({ ...seed, nonce: Date.now() + Math.random() });
     }
+  }, []);
+
+  const consumeAiSeedExcerpt = useCallback(() => {
+    setAiContextSeed((prev) => {
+      if (!prev) return null;
+      const conceptId =
+        typeof prev.conceptId === 'string' && prev.conceptId.trim()
+          ? prev.conceptId.trim()
+          : undefined;
+      if (!conceptId) return null;
+      const hasEphemeral =
+        prev.selectedText !== undefined ||
+        prev.selectionAnchors !== undefined ||
+        prev.anchorLang !== undefined ||
+        prev.promptPreset !== undefined ||
+        prev.promptModeId !== undefined ||
+        prev.enableSearch !== undefined ||
+        prev.enableDraw !== undefined ||
+        prev.autoSubmit !== undefined ||
+        prev.startNewThread !== undefined ||
+        prev.appendToCurrentThread !== undefined ||
+        prev.wrongItemIds !== undefined ||
+        prev.conceptIds !== undefined ||
+        prev.examId !== undefined ||
+        prev.questionId !== undefined ||
+        prev.nonce !== undefined;
+      if (!hasEphemeral) return prev;
+      return {
+        conceptId,
+        ...(prev.sourceLabel ? { sourceLabel: prev.sourceLabel } : {}),
+      };
+    });
   }, []);
 
   const clearAiContextSeed = useCallback(() => {
@@ -1207,6 +1691,21 @@ function StudyProviderInner({
 
   const closePromptManager = useCallback(() => {
     setPromptManagerOpen(false);
+  }, []);
+
+  const openAiSettings = useCallback((initialTab?: AiSettingsTabId) => {
+    setAiSettingsInitialTab(initialTab);
+    setAiSettingsOpenState(true);
+  }, []);
+
+  const closeAiSettings = useCallback(() => {
+    setAiSettingsOpenState(false);
+    setAiSettingsInitialTab(undefined);
+  }, []);
+
+  const setAiSettingsOpen = useCallback((open: boolean) => {
+    if (!open) setAiSettingsInitialTab(undefined);
+    setAiSettingsOpenState(open);
   }, []);
 
   const setInspectorDock = useCallback((mode: InspectorDockMode) => {
@@ -1316,23 +1815,35 @@ function StudyProviderInner({
         uiLocaleRef.current = nextLocale;
         setUiLocaleState((prev) => (prev === nextLocale ? prev : nextLocale));
       }
-      if (event.key === null || event.key === APPEARANCE_STORAGE_KEY) {
-        const nextAppearance = loadAppearanceConfig();
-        if (JSON.stringify(nextAppearance) !== JSON.stringify(appearanceRef.current)) {
-          appearanceRef.current = nextAppearance;
-          setAppearanceState(nextAppearance);
+        if (event.key === null || event.key === APPEARANCE_STORAGE_KEY) {
+          const nextAppearance = loadAppearanceConfig();
+          if (JSON.stringify(nextAppearance) !== JSON.stringify(appearanceRef.current)) {
+            appearanceRef.current = nextAppearance;
+            setAppearanceState(nextAppearance);
+          }
+          const nextLegacyFont = bodyFontToLegacyFontPreset(nextAppearance.bodyFont);
+          setPrefs((p) => (p.fontPreset === nextLegacyFont ? p : { ...p, fontPreset: nextLegacyFont }));
         }
-        const nextLegacyFont = bodyFontToLegacyFontPreset(nextAppearance.bodyFont);
-        setPrefs((p) => (p.fontPreset === nextLegacyFont ? p : { ...p, fontPreset: nextLegacyFont }));
+      };
+
+    const onColorLegendsMirrorChanged = (event: Event) => {
+      const detail = (event as CustomEvent<StudyColorLegendsChangeDetail | undefined>).detail;
+      if (detail?.source === 'storage' && detail.legends) {
+        if (JSON.stringify(detail.legends) !== JSON.stringify(colorLegendsRef.current)) {
+          colorLegendsRef.current = detail.legends;
+          setColorLegends(detail.legends);
+        }
       }
     };
 
     window.addEventListener(UI_LOCALE_CHANGE_EVENT, onLocaleChanged);
     window.addEventListener(APPEARANCE_CHANGE_EVENT, onAppearanceChanged);
+    window.addEventListener(STUDY_COLOR_LEGENDS_CHANGE_EVENT, onColorLegendsMirrorChanged);
     window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener(UI_LOCALE_CHANGE_EVENT, onLocaleChanged);
       window.removeEventListener(APPEARANCE_CHANGE_EVENT, onAppearanceChanged);
+      window.removeEventListener(STUDY_COLOR_LEGENDS_CHANGE_EVENT, onColorLegendsMirrorChanged);
       window.removeEventListener('storage', onStorage);
     };
   }, []);
@@ -1418,91 +1929,25 @@ function StudyProviderInner({
     setShortcutHelpOpen((prev) => !prev);
   }, []);
 
-  const { bindings: shortcutBindings } = useShortcutBindings();
-
-  // Global shortcuts driven by customizable shortcut bindings
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      if (document.querySelector('[data-sk-shortcut-recording="true"]')) return;
-
-      if (matchesShortcutEvent(e, shortcutBindings['open-command-palette'])) {
-        const combo = shortcutBindings['open-command-palette'];
-        const hasModifier =
-          combo.includes('Mod+') || combo.includes('Ctrl+') || combo.includes('Alt+');
-        if (!hasModifier && isShortcutBlockedTarget(e)) return;
-        e.preventDefault();
-        setCommandOpen((prev) => !prev);
-        return;
-      }
-
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-cloze'])) {
-        if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
-        e.preventDefault();
-        const keyHint = formatShortcutCombo(shortcutBindings['toggle-cloze']);
-        setPrefs((p) => {
-          const next = !p.clozeEnabled;
-          showToast(next ? `已开启全页卡片挖空模式 (${keyHint})` : '已关闭全页挖空模式');
-          return { ...p, clozeEnabled: next };
-        });
-        return;
-      }
-
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-ai-tutor'])) {
-        if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
-        e.preventDefault();
-        if (drawerOpen && rightPanelTab === 'ai') {
-          closeRightPanel();
-        } else {
-          openAiTutor();
-        }
-        return;
-      }
-
-      if (isShortcutBlockedTarget(e)) return;
-
-      if (matchesShortcutEvent(e, shortcutBindings['quick-search'])) {
-        e.preventDefault();
-        setCommandOpen(true);
-        return;
-      }
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-left-sidebar'])) {
-        e.preventDefault();
-        toggleLeftSidebar();
-        return;
-      }
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-right-toc'])) {
-        e.preventDefault();
-        toggleRightToc();
-        return;
-      }
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-shortcut-help'])) {
-        e.preventDefault();
-        toggleShortcutHelp();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    shortcutBindings,
-    showToast,
-    drawerOpen,
-    rightPanelTab,
-    closeRightPanel,
-    openAiTutor,
-    toggleLeftSidebar,
-    toggleRightToc,
-    toggleShortcutHelp,
-  ]);
+  // Global keyboard shortcuts are dispatched exclusively by AppShell (single Layer-3 dispatcher, v4.7 E11).
 
   const hydrateFromLocalSnapshot = useCallback(
     (snap: ProgressSnapshot) => {
       const map: Record<string, ConceptProgressRecord> = {};
+      const migratedLegacyRecs: ConceptProgressRecord[] = [];
       for (const rec of snap.conceptProgress ?? []) {
-        map[rec.key] = normalizeConceptProgressRecord(rec);
+        const normalized = normalizeConceptProgressRecord(rec);
+        const migrated = migrateLegacyConceptNote(normalized);
+        map[migrated.key] = migrated;
+        if (migrated !== normalized) {
+          migratedLegacyRecs.push(migrated);
+        }
       }
       conceptProgressRef.current = map;
       setConceptProgressMap(map);
+      if (migratedLegacyRecs.length > 0 && !isLocalFileOnlyActive()) {
+        void Promise.all(migratedLegacyRecs.map((r) => upsertConceptProgress(r))).catch(() => {});
+      }
 
       const existingCardMap = new Map<string, StoredFsrsCard>();
       for (const card of snap.fsrsCards ?? []) {
@@ -1563,6 +2008,10 @@ function StudyProviderInner({
       const parsedSelActions: SelectionActionRecord[] = [];
       const parsedMacros: AiCustomMacroRecord[] = [];
       const parsedAiPresets: AiPromptMode[] = [];
+      const nextDeckByCourse: Record<string, FsrsDeckSettings> = {};
+      const nextRulesByCourse: Record<string, SrsAutomationRule[]> = {};
+      const nextExamDtByCourse: Record<string, string> = {};
+      let nextUiPrefs: FlashcardUiPrefs | null = null;
       for (const setting of snap.userSettings ?? []) {
         if (setting.kind === FILTER_PRESET_SETTING_KIND) {
           try {
@@ -1592,6 +2041,34 @@ function StudyProviderInner({
           } catch {
             // ignore malformed prompt preset
           }
+        } else if (setting.kind === 'fsrs_deck_settings') {
+          try {
+            nextDeckByCourse[setting.scope] = normalizeFsrsDeckSettings(JSON.parse(setting.valueJson));
+          } catch {
+            // ignore
+          }
+        } else if (setting.kind === SRS_AUTOMATION_RULES_SETTING_KIND) {
+          try {
+            nextRulesByCourse[setting.scope] = normalizeSrsAutomationRules(JSON.parse(setting.valueJson));
+          } catch {
+            // ignore
+          }
+        } else if (setting.kind === 'course_exam_datetime') {
+          try {
+            const parsedVal = JSON.parse(setting.valueJson);
+            const dt = typeof parsedVal === 'string' ? parsedVal : typeof parsedVal?.examDateTime === 'string' ? parsedVal.examDateTime : '';
+            if (dt === '' || isValidExamDateTime(dt)) {
+              nextExamDtByCourse[setting.scope] = dt;
+            }
+          } catch {
+            // ignore
+          }
+        } else if (setting.kind === 'flashcard_ui_prefs') {
+          try {
+            nextUiPrefs = normalizeFlashcardUiPrefs(JSON.parse(setting.valueJson));
+          } catch {
+            // ignore
+          }
         }
       }
       customFilterPresetsRef.current = parsedPresets;
@@ -1608,7 +2085,55 @@ function StudyProviderInner({
       aiCustomPresetsRef.current = parsedAiPresets;
       setAiCustomPresets(parsedAiPresets);
 
+      fsrsDeckSettingsByCourseRef.current = nextDeckByCourse;
+      setFsrsDeckSettingsByCourse(nextDeckByCourse);
+      srsAutomationRulesByCourseRef.current = nextRulesByCourse;
+      setSrsAutomationRulesByCourse(nextRulesByCourse);
+      courseExamDateTimeByCourseRef.current = nextExamDtByCourse;
+      setCourseExamDateTimeByCourse(nextExamDtByCourse);
+      if (nextUiPrefs) {
+        flashcardUiPrefsRef.current = nextUiPrefs;
+        setFlashcardUiPrefs(nextUiPrefs);
+      }
+
+      const nextColorLegends =
+        extractColorLegendsFromUserSettings(snap.userSettings ?? []) ??
+        createEmptyStudyColorLegends('1970-01-01T00:00:00.000Z');
+      colorLegendsRef.current = nextColorLegends;
+      setColorLegends(nextColorLegends);
+
+      const nextCustomClozes = extractCustomInlineClozesFromUserSettings(snap.userSettings ?? []);
+      allCustomInlineClozesRef.current = nextCustomClozes;
+      setAllCustomInlineClozes(nextCustomClozes);
+
+      const nextSuppressedClozes = extractSuppressedSystemClozesFromUserSettings(
+        snap.userSettings ?? [],
+      );
+      allSuppressedSystemClozesRef.current = nextSuppressedClozes;
+      setAllSuppressedSystemClozes(nextSuppressedClozes);
+
       const persistToStorage = !isLocalFileOnlyActive();
+      setColorLegendsMemoryOnly(!persistToStorage);
+      setInlineClozesMemoryOnly(!persistToStorage);
+      hydrateColorLegendsMirror(nextColorLegends, {
+        persistToStorage,
+        source: 'hydrate',
+      });
+      hydrateInlineClozesMirror(nextCustomClozes, nextSuppressedClozes, {
+        persistToStorage,
+        source: 'hydrate',
+      });
+      if (persistToStorage) {
+        for (const [cid, st] of Object.entries(nextDeckByCourse)) {
+          saveFsrsDeckSettings(cid, st);
+        }
+        for (const [cid, dt] of Object.entries(nextExamDtByCourse)) {
+          saveCourseExamDate(cid, dt);
+        }
+        if (nextUiPrefs) {
+          saveFlashcardUiPrefsLocal(nextUiPrefs);
+        }
+      }
       if (Array.isArray(snap.textHighlights)) {
         replaceAllTextHighlights(snap.textHighlights, {
           persistToStorage,
@@ -1661,6 +2186,61 @@ function StudyProviderInner({
         updatedAt: nowIso,
         valueJson: JSON.stringify(preset),
       }));
+      const deckSettingsRecords: UserSettingRecord[] = Object.entries(
+        fsrsDeckSettingsByCourseRef.current,
+      ).map(([cid, settings]) => ({
+        key: `fsrs_deck_settings:${cid}`,
+        scope: cid,
+        kind: 'fsrs_deck_settings',
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(settings),
+      }));
+      const automationRuleRecords: UserSettingRecord[] = Object.entries(
+        srsAutomationRulesByCourseRef.current,
+      ).map(([cid, rules]) => ({
+        key: `srs_automation_rules:${cid}`,
+        scope: cid,
+        kind: SRS_AUTOMATION_RULES_SETTING_KIND,
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(rules),
+      }));
+      const examDateTimeRecords: UserSettingRecord[] = Object.entries(
+        courseExamDateTimeByCourseRef.current,
+      ).map(([cid, dt]) => ({
+        key: `course_exam_datetime:${cid}`,
+        scope: cid,
+        kind: 'course_exam_datetime',
+        updatedAt: nowIso,
+        valueJson: JSON.stringify({ examDateTime: dt }),
+      }));
+      const flashcardUiPrefsRecord: UserSettingRecord = {
+        key: 'flashcard_ui_prefs:global',
+        scope: 'global',
+        kind: 'flashcard_ui_prefs',
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(flashcardUiPrefsRef.current),
+      };
+      const colorLegendsRecord: UserSettingRecord = {
+        key: STUDY_COLOR_LEGENDS_SETTING_KEY,
+        scope: 'global',
+        kind: STUDY_COLOR_LEGENDS_SETTING_KIND,
+        updatedAt: colorLegendsRef.current.updatedAt || nowIso,
+        valueJson: JSON.stringify(colorLegendsRef.current),
+      };
+      const customInlineClozesRecord: UserSettingRecord = {
+        key: CUSTOM_INLINE_CLOZES_SETTING_KEY,
+        scope: 'global',
+        kind: CUSTOM_INLINE_CLOZES_SETTING_KIND,
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(allCustomInlineClozesRef.current),
+      };
+      const suppressedSystemClozesRecord: UserSettingRecord = {
+        key: SUPPRESSED_SYSTEM_CLOZES_SETTING_KEY,
+        scope: 'global',
+        kind: SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+        updatedAt: nowIso,
+        valueJson: JSON.stringify(allSuppressedSystemClozesRef.current),
+      };
       return {
         conceptProgress: Object.values(conceptProgressRef.current),
         // BUG-07 FIX: Omit untouched static seed concept/cloze FSRS cards to prevent snapshot bloat
@@ -1677,6 +2257,13 @@ function StudyProviderInner({
           ...selectionActionSettings,
           ...customMacroSettings,
           ...aiPresetSettings,
+          ...deckSettingsRecords,
+          ...automationRuleRecords,
+          ...examDateTimeRecords,
+          flashcardUiPrefsRecord,
+          colorLegendsRecord,
+          customInlineClozesRecord,
+          suppressedSystemClozesRecord,
         ],
         fsrsReviewLogs: allFsrsReviewLogsRef.current,
         dailyStudyStats: allDailyStudyStatsRef.current,
@@ -1698,9 +2285,13 @@ function StudyProviderInner({
     };
     window.addEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onUserLocalChange);
     window.addEventListener(PERSONAL_CARDS_CHANGE_EVENT, onUserLocalChange);
+    window.addEventListener(STUDY_COLOR_LEGENDS_CHANGE_EVENT, onUserLocalChange);
+    window.addEventListener(INLINE_CLOZES_CHANGE_EVENT, onUserLocalChange);
     return () => {
       window.removeEventListener(TEXT_HIGHLIGHTS_CHANGE_EVENT, onUserLocalChange);
       window.removeEventListener(PERSONAL_CARDS_CHANGE_EVENT, onUserLocalChange);
+      window.removeEventListener(STUDY_COLOR_LEGENDS_CHANGE_EVENT, onUserLocalChange);
+      window.removeEventListener(INLINE_CLOZES_CHANGE_EVENT, onUserLocalChange);
     };
   }, []);
 
@@ -1799,11 +2390,30 @@ function StudyProviderInner({
     setAllStudyReports(nextReports);
 
     try {
-      const [presetSettings, selSettings, macroSettings, aiPresetSettings] = await Promise.all([
+      const [
+        presetSettings,
+        selSettings,
+        macroSettings,
+        aiPresetSettings,
+        deckSettingsRows,
+        autoRulesRows,
+        examDtRows,
+        uiPrefsRows,
+        colorLegendRows,
+        customInlineClozeRows,
+        suppressedSystemClozeRows,
+      ] = await Promise.all([
         listUserSettings({ kind: FILTER_PRESET_SETTING_KIND }),
         listUserSettings({ kind: SELECTION_ACTION_SETTING_KIND }),
         listUserSettings({ kind: CUSTOM_MACRO_SETTING_KIND }),
         listUserSettings({ kind: 'prompt_preset' }),
+        listUserSettings({ kind: 'fsrs_deck_settings' }),
+        listUserSettings({ kind: SRS_AUTOMATION_RULES_SETTING_KIND }),
+        listUserSettings({ kind: 'course_exam_datetime' }),
+        listUserSettings({ kind: 'flashcard_ui_prefs' }),
+        listUserSettings({ kind: STUDY_COLOR_LEGENDS_SETTING_KIND }),
+        listUserSettings({ kind: CUSTOM_INLINE_CLOZES_SETTING_KIND }),
+        listUserSettings({ kind: SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND }),
       ]);
       const parsed: FilterPresetRecord[] = [];
       for (const setting of presetSettings) {
@@ -1856,6 +2466,76 @@ function StudyProviderInner({
       }
       aiCustomPresetsRef.current = parsedAiPresets;
       setAiCustomPresets(parsedAiPresets);
+
+      const loadedDecks: Record<string, FsrsDeckSettings> = {};
+      for (const setting of deckSettingsRows) {
+        try {
+          loadedDecks[setting.scope] = normalizeFsrsDeckSettings(JSON.parse(setting.valueJson));
+        } catch {
+          // ignore
+        }
+      }
+      fsrsDeckSettingsByCourseRef.current = loadedDecks;
+      setFsrsDeckSettingsByCourse(loadedDecks);
+
+      const loadedRules: Record<string, SrsAutomationRule[]> = {};
+      for (const setting of autoRulesRows) {
+        try {
+          loadedRules[setting.scope] = normalizeSrsAutomationRules(JSON.parse(setting.valueJson));
+        } catch {
+          // ignore
+        }
+      }
+      srsAutomationRulesByCourseRef.current = loadedRules;
+      setSrsAutomationRulesByCourse(loadedRules);
+
+      const loadedExamDts: Record<string, string> = {};
+      for (const setting of examDtRows) {
+        try {
+          const parsedVal = JSON.parse(setting.valueJson);
+          const dt = typeof parsedVal === 'string' ? parsedVal : typeof parsedVal?.examDateTime === 'string' ? parsedVal.examDateTime : '';
+          if (dt === '' || isValidExamDateTime(dt)) {
+            loadedExamDts[setting.scope] = dt;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      courseExamDateTimeByCourseRef.current = loadedExamDts;
+      setCourseExamDateTimeByCourse(loadedExamDts);
+
+      if (uiPrefsRows.length > 0) {
+        try {
+          const loadedUi = normalizeFlashcardUiPrefs(JSON.parse(uiPrefsRows[0].valueJson));
+          flashcardUiPrefsRef.current = loadedUi;
+          setFlashcardUiPrefs(loadedUi);
+        } catch {
+          // ignore
+        }
+      }
+
+      const loadedLegends =
+        extractColorLegendsFromUserSettings(colorLegendRows) ?? loadColorLegendsMirror();
+      colorLegendsRef.current = loadedLegends;
+      setColorLegends(loadedLegends);
+      hydrateColorLegendsMirror(loadedLegends, { persistToStorage: true, source: 'hydrate' });
+
+      const loadedCustomClozes =
+        customInlineClozeRows.length > 0
+          ? extractCustomInlineClozesFromUserSettings(customInlineClozeRows)
+          : loadAllCustomInlineClozes();
+      const loadedSuppressedClozes =
+        suppressedSystemClozeRows.length > 0
+          ? extractSuppressedSystemClozesFromUserSettings(suppressedSystemClozeRows)
+          : loadAllSuppressedSystemClozes();
+      allCustomInlineClozesRef.current = loadedCustomClozes;
+      setAllCustomInlineClozes(loadedCustomClozes);
+      allSuppressedSystemClozesRef.current = loadedSuppressedClozes;
+      setAllSuppressedSystemClozes(loadedSuppressedClozes);
+      hydrateInlineClozesMirror(loadedCustomClozes, loadedSuppressedClozes, {
+        persistToStorage: true,
+        source: 'hydrate',
+      });
     } catch {
       // ignore
     }
@@ -1870,6 +2550,10 @@ function StudyProviderInner({
   }, [courses, hydrateFromLocalSnapshot]);
 
   useEffect(() => {
+    if (sandboxSnapshot) {
+      hydrateFromLocalSnapshot(sandboxSnapshot);
+      return;
+    }
     let cancelled = false;
     void (async () => {
       const st = await inspectStoredMountHandle();
@@ -1888,7 +2572,7 @@ function StudyProviderInner({
     return () => {
       cancelled = true;
     };
-  }, [reloadStorage, hydrateFromLocalSnapshot]);
+  }, [reloadStorage, hydrateFromLocalSnapshot, sandboxSnapshot]);
 
   useEffect(() => {
     const onMountChanged = (evt: Event) => {
@@ -2336,8 +3020,10 @@ function StudyProviderInner({
     ConceptProgressRecord,
     | 'flaggedAt'
     | 'deletedAnnotationIds'
+    | 'userMnemonic'
     | 'aiAskCount'
     | 'lastAiAskedAt'
+    | 'aiAskTimestamps'
     | 'weaknessSignals'
     | 'deletedWeaknessSignalIds'
   > => ({
@@ -2345,8 +3031,12 @@ function StudyProviderInner({
     ...(source?.deletedAnnotationIds && source.deletedAnnotationIds.length > 0
       ? { deletedAnnotationIds: source.deletedAnnotationIds }
       : {}),
+    ...(source?.userMnemonic ? { userMnemonic: source.userMnemonic } : {}),
     ...(source?.aiAskCount !== undefined ? { aiAskCount: source.aiAskCount } : {}),
     ...(source?.lastAiAskedAt !== undefined ? { lastAiAskedAt: source.lastAiAskedAt } : {}),
+    ...(source?.aiAskTimestamps && source.aiAskTimestamps.length > 0
+      ? { aiAskTimestamps: source.aiAskTimestamps }
+      : {}),
     ...(source?.weaknessSignals && source.weaknessSignals.length > 0
       ? { weaknessSignals: source.weaknessSignals }
       : {}),
@@ -2489,11 +3179,21 @@ function StudyProviderInner({
         id:
           ann.id?.trim() ||
           `ann-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        scope: ann.scope,
+        kind: ann.kind,
+        origin: ann.origin,
         quote: ann.quote,
+        anchorLang: ann.anchorLang,
+        prefixContext: ann.prefixContext,
+        suffixContext: ann.suffixContext,
+        anchors: ann.anchors,
+        underlineColor: ann.underlineColor,
         question: ann.question,
         answerExcerpt: ann.answerExcerpt,
-        sourceThreadId: ann.sourceThreadId,
+        pinned: ann.pinned,
+        // New v4.5 annotations remain self-contained (do not write stale sourceThreadId)
         createdAt: ann.createdAt || nowIso,
+        updatedAt: ann.updatedAt,
       };
       const normalized = normalizeConceptAnnotationRecord(rawRecord);
       if (!normalized) {
@@ -2514,6 +3214,9 @@ function StudyProviderInner({
         const filteredTomb = extras.deletedAnnotationIds.filter((tid) => tid !== normalized.id);
         if (filteredTomb.length > 0) extras.deletedAnnotationIds = filteredTomb;
         else delete extras.deletedAnnotationIds;
+      }
+      if (normalized.kind === 'mnemonic') {
+        extras.userMnemonic = normalized.answerExcerpt.slice(0, 400);
       }
       const rec: ConceptProgressRecord = {
         key,
@@ -2553,25 +3256,86 @@ function StudyProviderInner({
     [activeCourse.meta.id, activeCourse.concepts, bumpDailyStudyStat, showToast],
   );
 
+  const getConceptUserMnemonic = useCallback(
+    (conceptId: string): string | undefined => {
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      const rec = conceptProgressMap[key];
+      if (rec?.userMnemonic) return rec.userMnemonic;
+      const mnAnn = rec?.annotations?.find((a) => a.kind === 'mnemonic');
+      return mnAnn?.answerExcerpt;
+    },
+    [activeCourse.meta.id, conceptProgressMap],
+  );
+
+  const saveConceptMnemonic = useCallback(
+    async (
+      conceptId: string,
+      mnemonicText: string,
+      options?: { origin?: AnnotationOrigin; question?: string },
+    ): Promise<ConceptAnnotationRecord | null> => {
+      const clean = mnemonicText.trim().slice(0, 400);
+      if (!clean || !activeCourse.concepts[conceptId]) return null;
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      const existing = conceptProgressRef.current[key];
+      const existingMnemonicAnn = existing?.annotations?.find((a) => a.kind === 'mnemonic');
+      const nowIso = new Date().toISOString();
+      const targetOrigin: AnnotationOrigin =
+        options?.origin ??
+        (existingMnemonicAnn?.origin === 'ai' && clean !== existingMnemonicAnn.answerExcerpt
+          ? 'ai_edited'
+          : 'ai');
+      const created = await addConceptAnnotation(conceptId, {
+        id: existingMnemonicAnn?.id ?? `mnemonic-${conceptId}-${Date.now().toString(36)}`,
+        scope: 'concept',
+        kind: 'mnemonic',
+        origin: targetOrigin,
+        question: options?.question ?? existingMnemonicAnn?.question,
+        answerExcerpt: clean,
+        pinned: true,
+        createdAt: existingMnemonicAnn?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+      });
+      return created;
+    },
+    [activeCourse.meta.id, activeCourse.concepts, addConceptAnnotation],
+  );
+
   const updateConceptAnnotation = useCallback(
     async (conceptId: string, annId: string, patch: ConceptAnnotationPatch) => {
       const key = `${activeCourse.meta.id}:${conceptId}`;
       const existing = conceptProgressRef.current[key];
       if (!existing?.annotations || existing.annotations.length === 0) return;
 
+      const nowIso = new Date().toISOString();
+      let nextUserMnemonic = existing.userMnemonic;
       const updatedAnns = existing.annotations
         .map((item) => {
           if (item.id !== annId) return item;
-          return normalizeConceptAnnotationRecord({
+          const prevExcerpt = item.answerExcerpt.trim();
+          const nextExcerpt =
+            patch.answerExcerpt !== undefined ? patch.answerExcerpt.trim() : prevExcerpt;
+          const textChanged =
+            patch.answerExcerpt !== undefined && nextExcerpt !== prevExcerpt;
+          // Precise ai -> ai_edited transition ONLY when normalized body text actually changed
+          const resolvedOrigin: AnnotationOrigin | undefined =
+            patch.origin ??
+            (textChanged && item.origin === 'ai' ? 'ai_edited' : item.origin);
+          const nextItem = normalizeConceptAnnotationRecord({
             ...item,
             ...patch,
+            origin: resolvedOrigin,
+            updatedAt: nowIso,
           });
+          if (nextItem?.kind === 'mnemonic' && textChanged) {
+            nextUserMnemonic = nextItem.answerExcerpt.slice(0, 400);
+          }
+          return nextItem;
         })
         .filter((a): a is ConceptAnnotationRecord => a !== null);
 
-      const nowIso = new Date().toISOString();
       const updatedRec: ConceptProgressRecord = {
         ...existing,
+        ...(nextUserMnemonic ? { userMnemonic: nextUserMnemonic } : {}),
         updatedAt: nowIso,
       };
       if (updatedAnns.length > 0) {
@@ -2597,6 +3361,7 @@ function StudyProviderInner({
       const existing = conceptProgressRef.current[key];
       if (!existing?.annotations || existing.annotations.length === 0) return;
 
+      const deletedTarget = existing.annotations.find((a) => a.id === annId);
       const remaining = existing.annotations.filter((a) => a.id !== annId);
       // BUG-06 FIX: Record tombstone ID so deleted annotation never resurrects on sync/import merge
       const nextTombstones = Array.from(
@@ -2611,6 +3376,15 @@ function StudyProviderInner({
         updatedRec.annotations = remaining;
       } else {
         delete updatedRec.annotations;
+      }
+      // Keep single-source concept userMnemonic synchronized when deleting a mnemonic annotation
+      if (deletedTarget?.kind === 'mnemonic') {
+        const nextMnemonic = remaining.find((a) => a.kind === 'mnemonic')?.answerExcerpt?.slice(0, 400);
+        if (nextMnemonic) {
+          updatedRec.userMnemonic = nextMnemonic;
+        } else {
+          delete updatedRec.userMnemonic;
+        }
       }
 
       const nextMap = { ...conceptProgressRef.current, [key]: updatedRec };
@@ -2855,8 +3629,168 @@ function StudyProviderInner({
     [allStudyReports, activeCourse.meta.id],
   );
 
+  // Cross-tab BroadcastChannel sync preventing stale conceptProgress / fsrsCards overwrites (v4.5 T8.3)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return;
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel('scholarkit-sync');
+      broadcastChannelRef.current = bc;
+      bc.onmessage = (evt: MessageEvent) => {
+        if (evt.data?.type === 'scholarkit-mutation' && !isLocalFileOnlyActive()) {
+          void reloadStorage();
+        }
+      };
+    } catch {
+      bc = null;
+    }
+    return () => {
+      broadcastChannelRef.current = null;
+      try {
+        bc?.close();
+      } catch {
+        // ignore
+      }
+    };
+  }, [reloadStorage]);
+
+  const fsrsDeckSettings = useMemo<FsrsDeckSettings>(() => {
+    const cid = activeCourse.meta.id;
+    if (fsrsDeckSettingsByCourse[cid]) return fsrsDeckSettingsByCourse[cid];
+    if (!isLocalFileOnlyActive()) return loadFsrsDeckSettings(cid);
+    return { ...DEFAULT_FSRS_DECK_SETTINGS };
+  }, [activeCourse.meta.id, fsrsDeckSettingsByCourse]);
+
+  const saveCourseFsrsDeckSettings = useCallback(
+    async (settings: FsrsDeckSettings): Promise<FsrsDeckSettings> => {
+      const cid = activeCourse.meta.id;
+      const normalized = normalizeFsrsDeckSettings(settings);
+      const nextMap = { ...fsrsDeckSettingsByCourseRef.current, [cid]: normalized };
+      fsrsDeckSettingsByCourseRef.current = nextMap;
+      setFsrsDeckSettingsByCourse(nextMap);
+      if (!isLocalFileOnlyActive()) {
+        saveFsrsDeckSettings(cid, normalized);
+        await upsertUserSetting({
+          key: `fsrs_deck_settings:${cid}`,
+          scope: cid,
+          kind: 'fsrs_deck_settings',
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify(normalized),
+        });
+      }
+      broadcastSyncHint('fsrs_deck_settings', cid);
+      void syncToBoundFile();
+      return normalized;
+    },
+    [activeCourse.meta.id, broadcastSyncHint],
+  );
+
+  const srsAutomationRules = useMemo<SrsAutomationRule[]>(() => {
+    const cid = activeCourse.meta.id;
+    if (srsAutomationRulesByCourse[cid]) return srsAutomationRulesByCourse[cid];
+    if (!isLocalFileOnlyActive() && typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(SRS_AUTOMATION_RULES_STORAGE_KEY);
+        if (raw) {
+          const all = JSON.parse(raw) as Record<string, unknown>;
+          if (all && all[cid]) return normalizeSrsAutomationRules(all[cid]);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return DEFAULT_SRS_AUTOMATION_RULES.map((r) => ({ ...r, actions: { ...r.actions } }));
+  }, [activeCourse.meta.id, srsAutomationRulesByCourse]);
+
+  const saveCourseSrsAutomationRules = useCallback(
+    async (rules: SrsAutomationRule[]): Promise<SrsAutomationRule[]> => {
+      const cid = activeCourse.meta.id;
+      const normalized = normalizeSrsAutomationRules(rules);
+      const nextMap = { ...srsAutomationRulesByCourseRef.current, [cid]: normalized };
+      srsAutomationRulesByCourseRef.current = nextMap;
+      setSrsAutomationRulesByCourse(nextMap);
+      if (!isLocalFileOnlyActive()) {
+        try {
+          const raw = window.localStorage.getItem(SRS_AUTOMATION_RULES_STORAGE_KEY);
+          const all = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+          all[cid] = normalized;
+          window.localStorage.setItem(SRS_AUTOMATION_RULES_STORAGE_KEY, JSON.stringify(all));
+        } catch {
+          // ignore
+        }
+        await upsertUserSetting({
+          key: `srs_automation_rules:${cid}`,
+          scope: cid,
+          kind: SRS_AUTOMATION_RULES_SETTING_KIND,
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify(normalized),
+        });
+      }
+      broadcastSyncHint(SRS_AUTOMATION_RULES_SETTING_KIND, cid);
+      void syncToBoundFile();
+      return normalized;
+    },
+    [activeCourse.meta.id, broadcastSyncHint],
+  );
+
+  const courseExamDateTime = useMemo<string>(() => {
+    const cid = activeCourse.meta.id;
+    if (Object.prototype.hasOwnProperty.call(courseExamDateTimeByCourse, cid)) {
+      return courseExamDateTimeByCourse[cid];
+    }
+    return loadCourseExamDate(cid, activeCourse.meta.examDate);
+  }, [activeCourse.meta.id, activeCourse.meta.examDate, courseExamDateTimeByCourse]);
+
+  const saveCourseExamDateTime = useCallback(
+    async (value: string): Promise<void> => {
+      const cid = activeCourse.meta.id;
+      const trimmed = value.trim();
+      const nextVal = trimmed === '' ? '' : isValidExamDateTime(trimmed) ? trimmed : '';
+      const nextMap = { ...courseExamDateTimeByCourseRef.current, [cid]: nextVal };
+      courseExamDateTimeByCourseRef.current = nextMap;
+      setCourseExamDateTimeByCourse(nextMap);
+      if (!isLocalFileOnlyActive()) {
+        saveCourseExamDate(cid, nextVal);
+        await upsertUserSetting({
+          key: `course_exam_datetime:${cid}`,
+          scope: cid,
+          kind: 'course_exam_datetime',
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify({ examDateTime: nextVal }),
+        });
+      } else {
+        saveCourseExamDate(cid, nextVal);
+      }
+      broadcastSyncHint('course_exam_datetime', cid);
+      void syncToBoundFile();
+    },
+    [activeCourse.meta.id, broadcastSyncHint],
+  );
+
+  const saveFlashcardUiPrefs = useCallback(
+    async (nextPrefs: FlashcardUiPrefs): Promise<FlashcardUiPrefs> => {
+      const norm = normalizeFlashcardUiPrefs(nextPrefs);
+      flashcardUiPrefsRef.current = norm;
+      setFlashcardUiPrefs(norm);
+      if (!isLocalFileOnlyActive()) {
+        saveFlashcardUiPrefsLocal(norm);
+        await upsertUserSetting({
+          key: 'flashcard_ui_prefs:global',
+          scope: 'global',
+          kind: 'flashcard_ui_prefs',
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify(norm),
+        });
+      }
+      broadcastSyncHint('flashcard_ui_prefs', 'global');
+      void syncToBoundFile();
+      return norm;
+    },
+    [broadcastSyncHint],
+  );
+
   const rateFsrsCard = useCallback(
-    async (
+    (
       cardId: string,
       grade: ReviewGradeKey,
       durationMs?: number,
@@ -2866,222 +3800,399 @@ function StudyProviderInner({
         leechThreshold?: number;
         buryRelatedClozeSiblings?: boolean;
         todayYmd?: string;
+        schedulingMode?: SchedulingMode;
+        examDateTime?: string;
+        customFormula?: string;
+        customFormulaEnabled?: boolean;
+        isReadOnlyCram?: boolean;
       },
-    ): Promise<FsrsUndoEntry | null> => {
-      const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
-      if (!target) return null;
-      const previousCardSnapshot: StoredFsrsCard = { ...target };
-      const now = new Date();
-      const nowMs = now.getTime();
-      const nowIso = now.toISOString();
-      const prevCard = deserializeCard(target.cardJson);
-      const prevQueueState = getCardQueueState(target.cardJson);
-      const stateBefore = Number(prevCard.state ?? 0);
-      const nextCard = applyFsrsGrade(prevCard, grade, now, options?.requestRetention);
+    ): Promise<FsrsUndoEntry | null> =>
+      enqueueFsrsMutation(async () => {
+        const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+        if (!target) return null;
+        const previousCardSnapshot: StoredFsrsCard = { ...target };
+        const now = new Date();
+        const nowMs = now.getTime();
+        const nowIso = now.toISOString();
+        const prevCard = deserializeCard(target.cardJson);
+        const prevQueueState = getCardQueueState(target.cardJson);
+        const stateBefore = Number(prevCard.state ?? 0);
 
-      const isPass = grade !== 'again';
-      const nextConsecutivePassCount = isPass ? (target.consecutivePassCount ?? 0) + 1 : 0;
-      const shouldAutoCool = (target.priorityBoost ?? 0) > 0 && nextConsecutivePassCount >= 2;
-      const leechThreshold = options?.leechThreshold ?? 4;
-      const nextLeechFlagged = Boolean(target.leechFlagged || nextCard.lapses >= leechThreshold);
-      const shortTermDueAt = computeShortTermLearningDueAt(
-        grade,
-        prevQueueState,
-        nextCard.due.getTime(),
-        nowMs,
-        options?.learningStepsMinutes,
-      );
+        const activeDeck =
+          fsrsDeckSettingsByCourseRef.current[target.courseId] ??
+          (!isLocalFileOnlyActive() ? loadFsrsDeckSettings(target.courseId) : DEFAULT_FSRS_DECK_SETTINGS);
+        const schedulingMode: SchedulingMode =
+          options?.schedulingMode ?? activeDeck.schedulingMode ?? 'fsrs';
+        const effectiveExamDateTime =
+          options?.examDateTime !== undefined
+            ? options.examDateTime
+            : courseExamDateTimeByCourseRef.current[target.courseId] ??
+              loadCourseExamDate(target.courseId, activeCourse.meta.examDate);
+        const effectiveFormula = options?.customFormula ?? activeDeck.customFormula;
+        const effectiveFormulaEnabled =
+          options?.customFormulaEnabled ?? activeDeck.customFormulaEnabled ?? false;
 
-      const updated: StoredFsrsCard = {
-        ...target,
-        dueAt: nextCard.due.getTime(),
-        learningDueAt: shortTermDueAt,
-        reps: nextCard.reps,
-        lapses: nextCard.lapses,
-        cardJson: serializeCard(nextCard),
-        consecutivePassCount: nextConsecutivePassCount,
-        leechFlagged: nextLeechFlagged || undefined,
-        ...(shouldAutoCool
-          ? {
-              priorityBoost: 0 as const,
-              boostReasons: undefined,
-              boostUpdatedAt: nowIso,
-            }
-          : {}),
-        updatedAt: nowIso,
-      };
-      if (shouldAutoCool) {
-        delete updated.boostReasons;
-      }
+        const adaptive = computeAdaptiveSchedule({
+          card: target,
+          grade,
+          mode: schedulingMode,
+          nowMs,
+          requestRetention: options?.requestRetention ?? activeDeck.requestRetention,
+          examDateTime: effectiveExamDateTime || undefined,
+          customFormula: effectiveFormula,
+          customFormulaEnabled: effectiveFormulaEnabled,
+        });
 
-      // Optional Anki-style sibling bury for same-concept cloze cards
-      const buriedSiblingSnapshots: Array<{ id: string; previousBuriedUntilDate?: string }> = [];
-      const todayYmd = options?.todayYmd ?? getLocalYmd(nowMs);
-      let nextFsrsList = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
-      if (options?.buryRelatedClozeSiblings && target.cardType === 'cloze' && target.conceptId) {
-        const siblingsToUpdate: StoredFsrsCard[] = [];
-        nextFsrsList = nextFsrsList.map((c) => {
-          if (
-            c.id !== cardId &&
-            c.courseId === target.courseId &&
-            c.cardType === 'cloze' &&
-            c.conceptId === target.conceptId &&
-            (!c.buriedUntilDate || c.buriedUntilDate < todayYmd)
-          ) {
-            buriedSiblingSnapshots.push({ id: c.id, previousBuriedUntilDate: c.buriedUntilDate });
-            const buriedCard: StoredFsrsCard = {
-              ...c,
-              buriedUntilDate: todayYmd,
-              updatedAt: nowIso,
+        const nextFsrsCard = adaptive.shouldUpdateLongTermFsrs
+          ? applyFsrsGrade(prevCard, grade, now, options?.requestRetention ?? activeDeck.requestRetention)
+          : {
+              ...prevCard,
+              due: new Date(adaptive.dueAt),
+              reps: (prevCard.reps ?? 0) + 1,
+              lapses: (prevCard.lapses ?? 0) + (grade === 'again' ? 1 : 0),
+              last_review: now,
             };
-            siblingsToUpdate.push(buriedCard);
-            return buriedCard;
+
+        const shortTermDueAt =
+          schedulingMode === 'fsrs' && !effectiveFormulaEnabled
+            ? computeShortTermLearningDueAt(
+                grade,
+                prevQueueState,
+                adaptive.dueAt,
+                nowMs,
+                options?.learningStepsMinutes ?? activeDeck.learningStepsMinutes,
+              )
+            : adaptive.learningDueAt;
+
+        const streaksAfter = computeUpdatedCardStreaks(target, grade, nowMs);
+        const leechThreshold = options?.leechThreshold ?? activeDeck.leechThreshold ?? 4;
+        const nextLapses = adaptive.shouldUpdateLongTermFsrs
+          ? nextFsrsCard.lapses
+          : target.lapses + (grade === 'again' ? 1 : 0);
+        const nextReps = adaptive.shouldUpdateLongTermFsrs ? nextFsrsCard.reps : target.reps + 1;
+        const nextLeechFlagged = Boolean(target.leechFlagged || nextLapses >= leechThreshold);
+
+        // Single-source conditional automation engine (replaces legacy hardcoded shouldAutoCool!)
+        const activeRules =
+          srsAutomationRulesByCourseRef.current[target.courseId] ??
+          DEFAULT_SRS_AUTOMATION_RULES;
+        const progressKey = target.conceptId ? `${target.courseId}:${target.conceptId}` : '';
+        const hasValidLinkedConcept = Boolean(
+          target.conceptId && activeCourse.concepts[target.conceptId],
+        );
+        const existingConceptRec = progressKey ? (conceptProgressRef.current[progressKey] ?? null) : null;
+
+        const autoRes = evaluateSrsAutomationRules({
+          rules: activeRules,
+          cardBefore: target,
+          streaksAfter,
+          lapsesAfter: nextLapses,
+          conceptProgressBefore: existingConceptRec,
+          hasValidLinkedConcept,
+          isReadOnlyCram: options?.isReadOnlyCram,
+          nowIso,
+        });
+
+        const updated: StoredFsrsCard = {
+          ...target,
+          dueAt: adaptive.dueAt,
+          learningDueAt: shortTermDueAt,
+          reps: nextReps,
+          lapses: nextLapses,
+          cardJson: serializeCard(nextFsrsCard),
+          memoryScore: adaptive.nextMemoryScore,
+          consecutivePassCount: streaksAfter.consecutivePassCount,
+          consecutiveEasyCount: streaksAfter.consecutiveEasyCount || undefined,
+          consecutiveEasyDates:
+            streaksAfter.consecutiveEasyDates.length > 0
+              ? streaksAfter.consecutiveEasyDates
+              : undefined,
+          consecutiveEasyLastAt: streaksAfter.consecutiveEasyLastAt,
+          consecutiveAgainCount: streaksAfter.consecutiveAgainCount || undefined,
+          consecutiveHardCount: streaksAfter.consecutiveHardCount || undefined,
+          cramCompletedForExamAt: adaptive.cramCompletedForExamAt,
+          lastReviewedAt: nowMs,
+          leechFlagged: nextLeechFlagged || undefined,
+          ...autoRes.cardPatch,
+          updatedAt: nowIso,
+        };
+        if (autoRes.cardPatch.priorityBoost === 0) {
+          delete updated.boostReasons;
+        }
+
+        // Optional Anki-style sibling bury for same-concept cloze cards
+        const buriedSiblingSnapshots: Array<{ id: string; previousBuriedUntilDate?: string }> = [];
+        const todayYmd = options?.todayYmd ?? getLocalYmd(nowMs);
+        let nextFsrsList = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+        const siblingsToUpdate: StoredFsrsCard[] = [];
+        if (options?.buryRelatedClozeSiblings && target.cardType === 'cloze' && target.conceptId) {
+          nextFsrsList = nextFsrsList.map((c) => {
+            if (
+              c.id !== cardId &&
+              c.courseId === target.courseId &&
+              c.cardType === 'cloze' &&
+              c.conceptId === target.conceptId &&
+              (!c.buriedUntilDate || c.buriedUntilDate < todayYmd)
+            ) {
+              buriedSiblingSnapshots.push({ id: c.id, previousBuriedUntilDate: c.buriedUntilDate });
+              const buriedCard: StoredFsrsCard = {
+                ...c,
+                buriedUntilDate: todayYmd,
+                updatedAt: nowIso,
+              };
+              siblingsToUpdate.push(buriedCard);
+              return buriedCard;
+            }
+            return c;
+          });
+        }
+
+        // Apply concept-level automation patch (if any)
+        let nextConceptRecToCommit: ConceptProgressRecord | null = null;
+        if (autoRes.conceptPatch && progressKey && hasValidLinkedConcept) {
+          const baseRec: ConceptProgressRecord = existingConceptRec ?? {
+            key: progressKey,
+            courseId: target.courseId,
+            conceptId: target.conceptId,
+            status: 'unassessed',
+            note: '',
+            flagColor: null,
+            flagged: false,
+            updatedAt: nowIso,
+          };
+          nextConceptRecToCommit = {
+            ...baseRec,
+            ...autoRes.conceptPatch,
+            updatedAt: nowIso,
+          };
+          conceptProgressRef.current = {
+            ...conceptProgressRef.current,
+            [progressKey]: nextConceptRecToCommit,
+          };
+          setConceptProgressMap((prev) => ({
+            ...prev,
+            [progressKey]: nextConceptRecToCommit!,
+          }));
+        }
+
+        allFsrsCardsRef.current = nextFsrsList;
+        setAllFsrsCards(nextFsrsList);
+
+        const clampedDurationMs =
+          typeof durationMs === 'number' && Number.isFinite(durationMs)
+            ? Math.min(120_000, Math.max(0, Math.round(durationMs)))
+            : 0;
+        const prevReviewMs =
+          prevCard.last_review instanceof Date
+            ? prevCard.last_review.getTime()
+            : prevCard.last_review
+              ? Date.parse(String(prevCard.last_review))
+              : NaN;
+        const elapsedDays = Number.isFinite(prevReviewMs)
+          ? Math.max(0, Math.round(((nowMs - prevReviewMs) / 86_400_000) * 100) / 100)
+          : 0;
+        const uniqueSuffix =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${nowMs}-${Math.random().toString(36).slice(2, 8)}`;
+        const logRecord: FsrsReviewLogRecord = {
+          id: `${target.courseId}:${target.id}:${uniqueSuffix}`,
+          courseId: target.courseId,
+          cardId: target.id,
+          conceptId: target.conceptId,
+          ...(target.moduleId ? { moduleId: target.moduleId } : {}),
+          rating: grade,
+          stateBefore: Number.isFinite(stateBefore) ? Math.min(3, Math.max(0, Math.round(stateBefore))) : 0,
+          stabilityAfter: Number.isFinite(nextFsrsCard.stability) ? nextFsrsCard.stability : 0,
+          difficultyAfter: Number.isFinite(nextFsrsCard.difficulty) ? nextFsrsCard.difficulty : 0,
+          elapsedDays,
+          scheduledDays: Number.isFinite(nextFsrsCard.scheduled_days)
+            ? nextFsrsCard.scheduled_days
+            : Math.round((adaptive.intervalHours / 24) * 100) / 100,
+          durationMs: clampedDurationMs,
+          reviewedAt: nowMs,
+        };
+        const nextLogs = [logRecord, ...allFsrsReviewLogsRef.current];
+        allFsrsReviewLogsRef.current = nextLogs;
+        setAllFsrsReviewLogs(nextLogs);
+
+        // Compute atomic daily stat increment
+        const isPass = grade !== 'again';
+        const statDate = getLocalDateKey(nowMs);
+        const statKey = `${target.courseId}:${statDate}`;
+        const existingStat = allDailyStudyStatsRef.current.find((s) => s.key === statKey);
+        const nextStat: DailyStudyStatRecord = {
+          key: statKey,
+          courseId: target.courseId,
+          date: statDate,
+          fsrsReviewed: (existingStat?.fsrsReviewed ?? 0) + 1,
+          fsrsPassed: (existingStat?.fsrsPassed ?? 0) + (isPass ? 1 : 0),
+          fsrsAgain: (existingStat?.fsrsAgain ?? 0) + (isPass ? 0 : 1),
+          examQuestions: existingStat?.examQuestions ?? 0,
+          examCorrect: existingStat?.examCorrect ?? 0,
+          aiTurns: existingStat?.aiTurns ?? 0,
+          annotationsAdded: existingStat?.annotationsAdded ?? 0,
+          conceptsAssessed: existingStat?.conceptsAssessed ?? 0,
+          activeDurationSec: existingStat?.activeDurationSec ?? 0,
+          updatedAt: nowIso,
+        };
+        const nextStatsList = existingStat
+          ? allDailyStudyStatsRef.current.map((s) => (s.key === statKey ? nextStat : s))
+          : [...allDailyStudyStatsRef.current, nextStat];
+        allDailyStudyStatsRef.current = nextStatsList;
+        setAllDailyStudyStats(nextStatsList);
+
+        if (!isLocalFileOnlyActive()) {
+          await commitFsrsReviewAtomic({
+            card: updated,
+            siblingCards: siblingsToUpdate,
+            reviewLog: logRecord,
+            conceptProgress: nextConceptRecToCommit,
+            conceptPatch:
+              autoRes.conceptPatch && progressKey && hasValidLinkedConcept
+                ? {
+                    key: progressKey,
+                    courseId: target.courseId,
+                    conceptId: target.conceptId,
+                    patch: autoRes.conceptPatch,
+                    updatedAt: nowIso,
+                  }
+                : null,
+            dailyStat: nextStat,
+          });
+        }
+
+        broadcastSyncHint('fsrs_review', target.id);
+        void syncToBoundFile();
+
+        const isEn = uiLocaleRef.current === 'en';
+        return {
+          cardId: target.id,
+          previousCard: previousCardSnapshot,
+          reviewLogId: logRecord.id,
+          wasNewCard: prevQueueState === 'new',
+          buriedSiblingSnapshots,
+          dailyStatDelta: {
+            date: statDate,
+            fsrsReviewed: 1,
+            fsrsPassed: isPass ? 1 : 0,
+            fsrsAgain: isPass ? 0 : 1,
+          },
+          conceptId: target.conceptId || undefined,
+          automationRollback:
+            autoRes.casRollbackEntries.length > 0 ? autoRes.casRollbackEntries : undefined,
+          triggeredRuleLabels:
+            autoRes.triggeredRules.length > 0
+              ? autoRes.triggeredRules.map((r) => (isEn ? r.nameEn : r.nameZh))
+              : undefined,
+          createdAt: nowMs,
+        };
+      }),
+    [activeCourse.meta.examDate, activeCourse.concepts, enqueueFsrsMutation, broadcastSyncHint],
+  );
+
+  const undoFsrsRating = useCallback(
+    (entry: FsrsUndoEntry): Promise<boolean> =>
+      enqueueFsrsMutation(async () => {
+        const siblingMap = new Map(
+          entry.buriedSiblingSnapshots.map((s) => [s.id, s.previousBuriedUntilDate]),
+        );
+        let restored = false;
+        const siblingsToRestore: StoredFsrsCard[] = [];
+        const nextFsrsList = allFsrsCardsRef.current.map((c) => {
+          if (c.id === entry.cardId) {
+            restored = true;
+            return entry.previousCard;
+          }
+          if (siblingMap.has(c.id)) {
+            const restoredSib: StoredFsrsCard = {
+              ...c,
+              buriedUntilDate: siblingMap.get(c.id),
+            };
+            siblingsToRestore.push(restoredSib);
+            return restoredSib;
           }
           return c;
         });
-        if (!isLocalFileOnlyActive()) {
-          for (const sib of siblingsToUpdate) {
-            await upsertFsrsCard(sib);
+        if (!restored) return false;
+        const nowIso = new Date().toISOString();
+
+        allFsrsCardsRef.current = nextFsrsList;
+        setAllFsrsCards(nextFsrsList);
+
+        if (entry.reviewLogId) {
+          const nextLogs = allFsrsReviewLogsRef.current.filter((l) => l.id !== entry.reviewLogId);
+          allFsrsReviewLogsRef.current = nextLogs;
+          setAllFsrsReviewLogs(nextLogs);
+        }
+
+        // Field-level CAS rollback on conceptProgress (never overwrites subsequent manual user edits!)
+        let rolledBackConcept: ConceptProgressRecord | null = null;
+        if (entry.conceptId && entry.automationRollback && entry.automationRollback.length > 0) {
+          const progressKey = `${entry.previousCard.courseId}:${entry.conceptId}`;
+          const liveRec = conceptProgressRef.current[progressKey];
+          if (liveRec) {
+            const { next, restoredFieldCount } = applyConceptCasRollback(
+              liveRec,
+              entry.automationRollback,
+              nowIso,
+            );
+            if (restoredFieldCount > 0) {
+              rolledBackConcept = next;
+              conceptProgressRef.current = {
+                ...conceptProgressRef.current,
+                [progressKey]: next,
+              };
+              setConceptProgressMap((prev) => ({ ...prev, [progressKey]: next }));
+            }
           }
         }
-      }
 
-      // BUG-01 FIX: Synchronously update ref BEFORE setState & syncToBoundFile
-      allFsrsCardsRef.current = nextFsrsList;
-      setAllFsrsCards(nextFsrsList);
-      if (!isLocalFileOnlyActive()) {
-        await upsertFsrsCard(updated);
-      }
-
-      // Auto-cooling resolves active ai_* weakness signals on the linked concept
-      if (shouldAutoCool && target.conceptId) {
-        const progressKey = `${target.courseId}:${target.conceptId}`;
-        const existingRec = conceptProgressRef.current[progressKey];
-        if (existingRec?.weaknessSignals && existingRec.weaknessSignals.length > 0) {
-          let changed = false;
-          const cooledSignals = existingRec.weaknessSignals.map((sig) => {
-            if (
-              !sig.resolvedAt &&
-              (sig.source === 'ai_misconception' || sig.source === 'ai_repeat_ask')
-            ) {
-              changed = true;
-              return { ...sig, resolvedAt: nowIso };
-            }
-            return sig;
-          });
-          if (changed) {
-            const nextRec: ConceptProgressRecord = {
-              ...existingRec,
-              weaknessSignals: cooledSignals,
+        // Roll back dailyStudyStats increment
+        let rolledBackStat: DailyStudyStatRecord | null = null;
+        if (entry.dailyStatDelta) {
+          const statKey = `${entry.previousCard.courseId}:${entry.dailyStatDelta.date}`;
+          const liveStat = allDailyStudyStatsRef.current.find((s) => s.key === statKey);
+          if (liveStat) {
+            rolledBackStat = {
+              ...liveStat,
+              fsrsReviewed: Math.max(0, liveStat.fsrsReviewed - entry.dailyStatDelta.fsrsReviewed),
+              fsrsPassed: Math.max(0, liveStat.fsrsPassed - entry.dailyStatDelta.fsrsPassed),
+              fsrsAgain: Math.max(0, liveStat.fsrsAgain - entry.dailyStatDelta.fsrsAgain),
               updatedAt: nowIso,
             };
-            conceptProgressRef.current = { ...conceptProgressRef.current, [progressKey]: nextRec };
-            setConceptProgressMap((prev) => ({ ...prev, [progressKey]: nextRec }));
-            if (!isLocalFileOnlyActive()) {
-              await upsertConceptProgress(nextRec);
-            }
+            const nextStats = allDailyStudyStatsRef.current.map((s) =>
+              s.key === statKey ? rolledBackStat! : s,
+            );
+            allDailyStudyStatsRef.current = nextStats;
+            setAllDailyStudyStats(nextStats);
           }
         }
-      }
 
-      const clampedDurationMs =
-        typeof durationMs === 'number' && Number.isFinite(durationMs)
-          ? Math.min(120_000, Math.max(0, Math.round(durationMs)))
-          : 0;
-      const prevReviewMs =
-        prevCard.last_review instanceof Date
-          ? prevCard.last_review.getTime()
-          : prevCard.last_review
-            ? Date.parse(String(prevCard.last_review))
-            : NaN;
-      const elapsedDays = Number.isFinite(prevReviewMs)
-        ? Math.max(0, Math.round(((nowMs - prevReviewMs) / 86_400_000) * 100) / 100)
-        : 0;
-      const logRecord: FsrsReviewLogRecord = {
-        id: `${target.courseId}:${target.id}:${nowMs}`,
-        courseId: target.courseId,
-        cardId: target.id,
-        conceptId: target.conceptId,
-        ...(target.moduleId ? { moduleId: target.moduleId } : {}),
-        rating: grade,
-        stateBefore: Number.isFinite(stateBefore) ? Math.min(3, Math.max(0, Math.round(stateBefore))) : 0,
-        stabilityAfter: Number.isFinite(nextCard.stability) ? nextCard.stability : 0,
-        difficultyAfter: Number.isFinite(nextCard.difficulty) ? nextCard.difficulty : 0,
-        elapsedDays,
-        scheduledDays: Number.isFinite(nextCard.scheduled_days) ? nextCard.scheduled_days : 0,
-        durationMs: clampedDurationMs,
-        reviewedAt: nowMs,
-      };
-      const nextLogs = [logRecord, ...allFsrsReviewLogsRef.current];
-      allFsrsReviewLogsRef.current = nextLogs;
-      setAllFsrsReviewLogs(nextLogs);
-      if (!isLocalFileOnlyActive()) {
-        await appendFsrsReviewLog(logRecord);
-      }
+        if (!isLocalFileOnlyActive()) {
+          await rollbackFsrsReviewAtomic({
+            card: entry.previousCard,
+            siblingCards: siblingsToRestore,
+            deleteReviewLogId: entry.reviewLogId ?? null,
+            conceptProgress: rolledBackConcept,
+            conceptCasRollback:
+              entry.conceptId && entry.automationRollback && entry.automationRollback.length > 0
+                ? {
+                    key: `${entry.previousCard.courseId}:${entry.conceptId}`,
+                    entries: entry.automationRollback,
+                    updatedAt: nowIso,
+                  }
+                : null,
+            dailyStat: rolledBackStat,
+          });
+        }
 
-      await bumpDailyStudyStat(
-        {
-          fsrsReviewed: 1,
-          fsrsPassed: isPass ? 1 : 0,
-          fsrsAgain: isPass ? 0 : 1,
-        },
-        { skipSync: true },
-      );
-
-      void syncToBoundFile();
-      return {
-        cardId: target.id,
-        previousCard: previousCardSnapshot,
-        reviewLogId: logRecord.id,
-        wasNewCard: prevQueueState === 'new',
-        buriedSiblingSnapshots,
-        createdAt: nowMs,
-      };
-    },
-    [bumpDailyStudyStat],
+        broadcastSyncHint('fsrs_undo', entry.cardId);
+        void syncToBoundFile();
+        return true;
+      }),
+    [enqueueFsrsMutation, broadcastSyncHint],
   );
-
-  const undoFsrsRating = useCallback(async (entry: FsrsUndoEntry): Promise<boolean> => {
-    const siblingMap = new Map(
-      entry.buriedSiblingSnapshots.map((s) => [s.id, s.previousBuriedUntilDate]),
-    );
-    let restored = false;
-    const cardsToPersist: StoredFsrsCard[] = [];
-    const nextFsrsList = allFsrsCardsRef.current.map((c) => {
-      if (c.id === entry.cardId) {
-        restored = true;
-        cardsToPersist.push(entry.previousCard);
-        return entry.previousCard;
-      }
-      if (siblingMap.has(c.id)) {
-        const restoredSib: StoredFsrsCard = {
-          ...c,
-          buriedUntilDate: siblingMap.get(c.id),
-        };
-        cardsToPersist.push(restoredSib);
-        return restoredSib;
-      }
-      return c;
-    });
-    if (!restored) return false;
-    allFsrsCardsRef.current = nextFsrsList;
-    setAllFsrsCards(nextFsrsList);
-    if (!isLocalFileOnlyActive()) {
-      for (const card of cardsToPersist) {
-        await upsertFsrsCard(card);
-      }
-    }
-    if (entry.reviewLogId) {
-      const nextLogs = allFsrsReviewLogsRef.current.filter((l) => l.id !== entry.reviewLogId);
-      allFsrsReviewLogsRef.current = nextLogs;
-      setAllFsrsReviewLogs(nextLogs);
-      if (!isLocalFileOnlyActive()) {
-        await deleteFsrsReviewLogById(entry.reviewLogId).catch(() => undefined);
-      }
-    }
-    void syncToBoundFile();
-    return true;
-  }, []);
 
   const updateFsrsCardMeta = useCallback(
     async (
@@ -3092,6 +4203,10 @@ function StudyProviderInner({
           | 'title'
           | 'frontHtml'
           | 'backHtml'
+          | 'sourceOrigin'
+          | 'frontMarkdown'
+          | 'backMarkdown'
+          | 'autoDeriveBackFromFront'
           | 'paused'
           | 'suspended'
           | 'flagColor'
@@ -3114,7 +4229,7 @@ function StudyProviderInner({
           : patch.paused !== undefined
             ? patch.paused
             : undefined;
-      const updated: StoredFsrsCard = {
+      const updated = sanitizeStoredFsrsCard({
         ...target,
         ...patch,
         ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 120) } : {}),
@@ -3125,7 +4240,7 @@ function StudyProviderInner({
             }
           : {}),
         updatedAt: new Date().toISOString(),
-      };
+      });
       const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
       allFsrsCardsRef.current = nextFsrs;
       setAllFsrsCards(nextFsrs);
@@ -3156,6 +4271,9 @@ function StudyProviderInner({
         const existingFlag = existing
           ? normalizeFlagColor(existing.flagColor, existing.flagged)
           : null;
+        const nextTimestamps = Array.from(
+          new Set([...(existing?.aiAskTimestamps ?? []), nowIso]),
+        ).slice(-24);
         const nextRec: ConceptProgressRecord = {
           key,
           courseId,
@@ -3167,11 +4285,10 @@ function StudyProviderInner({
           ...(existing?.annotations && existing.annotations.length > 0
             ? { annotations: existing.annotations }
             : {}),
-          ...(existing?.weaknessSignals && existing.weaknessSignals.length > 0
-            ? { weaknessSignals: existing.weaknessSignals }
-            : {}),
+          ...preserveConceptProgressExtras(existing),
           aiAskCount: (existing?.aiAskCount ?? 0) + 1,
           lastAiAskedAt: nowIso,
+          aiAskTimestamps: nextTimestamps,
           updatedAt: nowIso,
         };
         conceptProgressRef.current = { ...conceptProgressRef.current, [key]: nextRec };
@@ -3526,6 +4643,72 @@ function StudyProviderInner({
     [activeCourse.meta.id, activeCourse.concepts],
   );
 
+  const persistCustomInlineClozesState = useCallback(
+    async (
+      nextList: CustomInlineClozeRecord[],
+      eventMeta?: { courseId?: string; conceptId?: string },
+    ) => {
+      const deduped = dedupeCustomInlineClozes(nextList);
+      allCustomInlineClozesRef.current = deduped;
+      setAllCustomInlineClozes(deduped);
+      const persistToStorage = !isLocalFileOnlyActive();
+      hydrateInlineClozesMirror(deduped, allSuppressedSystemClozesRef.current, {
+        persistToStorage,
+        source: 'user',
+        courseId: eventMeta?.courseId,
+        conceptId: eventMeta?.conceptId,
+      });
+      if (persistToStorage) {
+        await upsertUserSetting({
+          key: CUSTOM_INLINE_CLOZES_SETTING_KEY,
+          scope: 'global',
+          kind: CUSTOM_INLINE_CLOZES_SETTING_KIND,
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify(deduped),
+        });
+      }
+      broadcastSyncHint(
+        CUSTOM_INLINE_CLOZES_SETTING_KIND,
+        eventMeta?.conceptId ?? activeCourse.meta.id,
+      );
+      void syncToBoundFile();
+    },
+    [activeCourse.meta.id, broadcastSyncHint],
+  );
+
+  const persistSuppressedSystemClozesState = useCallback(
+    async (
+      nextList: SuppressedSystemClozeRecord[],
+      eventMeta?: { courseId?: string; conceptId?: string },
+    ) => {
+      const deduped = dedupeSuppressedSystemClozes(nextList);
+      allSuppressedSystemClozesRef.current = deduped;
+      setAllSuppressedSystemClozes(deduped);
+      const persistToStorage = !isLocalFileOnlyActive();
+      hydrateInlineClozesMirror(allCustomInlineClozesRef.current, deduped, {
+        persistToStorage,
+        source: 'user',
+        courseId: eventMeta?.courseId,
+        conceptId: eventMeta?.conceptId,
+      });
+      if (persistToStorage) {
+        await upsertUserSetting({
+          key: SUPPRESSED_SYSTEM_CLOZES_SETTING_KEY,
+          scope: 'global',
+          kind: SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+          updatedAt: new Date().toISOString(),
+          valueJson: JSON.stringify(deduped),
+        });
+      }
+      broadcastSyncHint(
+        SUPPRESSED_SYSTEM_CLOZES_SETTING_KIND,
+        eventMeta?.conceptId ?? activeCourse.meta.id,
+      );
+      void syncToBoundFile();
+    },
+    [activeCourse.meta.id, broadcastSyncHint],
+  );
+
   const addCustomFsrsCard = useCallback(
     async (input: {
       conceptId?: string;
@@ -3533,6 +4716,11 @@ function StudyProviderInner({
       title: string;
       frontHtml: string;
       backHtml: string;
+      cardType?: StoredFsrsCard['cardType'];
+      sourceOrigin?: StoredFsrsCard['sourceOrigin'];
+      frontMarkdown?: string;
+      backMarkdown?: string;
+      autoDeriveBackFromFront?: boolean;
     }): Promise<StoredFsrsCard> => {
       const now = new Date();
       const nowIso = now.toISOString();
@@ -3540,16 +4728,22 @@ function StudyProviderInner({
       const conceptRec = input.conceptId ? activeCourse.concepts[input.conceptId] : undefined;
       const resolvedModuleId = input.moduleId ?? conceptRec?.concept.moduleId;
       const id = `${activeCourse.meta.id}:custom:${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const newCard: StoredFsrsCard = {
+      const newCard = sanitizeStoredFsrsCard({
         id,
         courseId: activeCourse.meta.id,
-        cardType: 'cloze',
+        cardType: input.cardType ?? 'cloze',
         refId: id,
         conceptId: input.conceptId || '',
         ...(resolvedModuleId ? { moduleId: resolvedModuleId, moduleIds: [resolvedModuleId] } : {}),
         title: input.title.trim().slice(0, 120) || '个人挖空闪卡',
         frontHtml: input.frontHtml,
         backHtml: input.backHtml,
+        sourceOrigin: input.sourceOrigin ?? 'custom_cloze',
+        ...(input.frontMarkdown !== undefined ? { frontMarkdown: input.frontMarkdown } : {}),
+        ...(input.backMarkdown !== undefined ? { backMarkdown: input.backMarkdown } : {}),
+        ...(input.autoDeriveBackFromFront !== undefined
+          ? { autoDeriveBackFromFront: input.autoDeriveBackFromFront }
+          : {}),
         dueAt: now.getTime(),
         reps: 0,
         lapses: 0,
@@ -3558,7 +4752,7 @@ function StudyProviderInner({
         boostReasons: ['个人新建闪卡'],
         boostUpdatedAt: nowIso,
         updatedAt: nowIso,
-      };
+      });
       const nextFsrs = [newCard, ...allFsrsCardsRef.current];
       allFsrsCardsRef.current = nextFsrs;
       setAllFsrsCards(nextFsrs);
@@ -3574,25 +4768,48 @@ function StudyProviderInner({
   const updateCustomFsrsCard = useCallback(
     async (
       cardId: string,
-      patch: { title?: string; frontHtml?: string; backHtml?: string; paused?: boolean },
+      patch: {
+        title?: string;
+        frontHtml?: string;
+        backHtml?: string;
+        paused?: boolean;
+        suspended?: boolean;
+        sourceOrigin?: StoredFsrsCard['sourceOrigin'];
+        frontMarkdown?: string;
+        backMarkdown?: string;
+        autoDeriveBackFromFront?: boolean;
+      },
     ) => {
       const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
       if (!target) return;
-      const updated: StoredFsrsCard = {
+      const nextSuspended =
+        patch.suspended !== undefined
+          ? patch.suspended
+          : patch.paused !== undefined
+            ? patch.paused
+            : undefined;
+      const updated = sanitizeStoredFsrsCard({
         ...target,
         ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 120) } : {}),
         ...(patch.frontHtml !== undefined ? { frontHtml: patch.frontHtml } : {}),
         ...(patch.backHtml !== undefined ? { backHtml: patch.backHtml } : {}),
-        ...(patch.paused !== undefined
+        ...(patch.sourceOrigin !== undefined ? { sourceOrigin: patch.sourceOrigin } : {}),
+        ...(patch.frontMarkdown !== undefined ? { frontMarkdown: patch.frontMarkdown } : {}),
+        ...(patch.backMarkdown !== undefined ? { backMarkdown: patch.backMarkdown } : {}),
+        ...(patch.autoDeriveBackFromFront !== undefined
+          ? { autoDeriveBackFromFront: patch.autoDeriveBackFromFront }
+          : {}),
+        ...(nextSuspended !== undefined
           ? {
-              paused: patch.paused,
-              dueAt: patch.paused
+              paused: nextSuspended || undefined,
+              suspended: nextSuspended || undefined,
+              dueAt: nextSuspended
                 ? Date.now() + 365 * 10 * 24 * 60 * 60 * 1000
                 : Date.now(),
             }
           : {}),
         updatedAt: new Date().toISOString(),
-      };
+      });
       const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
       allFsrsCardsRef.current = nextFsrs;
       setAllFsrsCards(nextFsrs);
@@ -3604,15 +4821,34 @@ function StudyProviderInner({
     [],
   );
 
-  const deleteCustomFsrsCard = useCallback(async (cardId: string) => {
-    const nextFsrs = allFsrsCardsRef.current.filter((c) => c.id !== cardId);
-    allFsrsCardsRef.current = nextFsrs;
-    setAllFsrsCards(nextFsrs);
-    if (!isLocalFileOnlyActive()) {
-      await deleteFsrsCard(cardId).catch(() => undefined);
-    }
-    void syncToBoundFile();
-  }, []);
+  const deleteCustomFsrsCard = useCallback(
+    async (cardId: string) => {
+      const nextFsrs = allFsrsCardsRef.current.filter((c) => c.id !== cardId);
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await deleteFsrsCard(cardId).catch(() => undefined);
+      }
+      // Single-FK cascade delete (`specs/04` §2.1): remove linked inline clozes on card deletion
+      const { nextRecords, removedRecords } = removeInlineClozesLinkedToCard(
+        allCustomInlineClozesRef.current,
+        cardId,
+      );
+      if (removedRecords.length > 0) {
+        const affectedConceptId =
+          removedRecords.every((r) => r.conceptId === removedRecords[0].conceptId)
+            ? removedRecords[0].conceptId
+            : undefined;
+        await persistCustomInlineClozesState(nextRecords, {
+          courseId: removedRecords[0].courseId,
+          conceptId: affectedConceptId,
+        });
+      } else {
+        void syncToBoundFile();
+      }
+    },
+    [persistCustomInlineClozesState],
+  );
 
   const toggleWrongResolved = useCallback(
     async (wrongId: string, resolved: boolean) => {
@@ -3641,7 +4877,13 @@ function StudyProviderInner({
 
   const searchEngine = useMemo(() => {
     const docs = courses.flatMap((c) => c.searchDocs);
-    return new BilingualSearchEngine(docs);
+    // Forward `courses` for v4.7 shared domain-lexicon construction while staying
+    // type-compatible with the 1-arg constructor until Wave 1 updates search.ts.
+    const SearchEngineCtor: new (
+      docs: SearchDocument[],
+      courses?: readonly CompiledCourse[],
+    ) => BilingualSearchEngine = BilingualSearchEngine;
+    return new SearchEngineCtor(docs, courses);
   }, [courses]);
 
   const courseExamAttempts = useMemo(
@@ -3776,8 +5018,35 @@ function StudyProviderInner({
     [activeCourse],
   );
 
-  const courseFilterEnv = useMemo<ConceptFilterEnv>(
-    () => ({
+  const courseFilterEnv = useMemo<ConceptFilterEnv>(() => {
+    // Cache matched conceptIds once per query string to prevent per-card fuzzy scans
+    let lastCachedQuery = '';
+    let lastMatchedSet: Set<string> | null = null;
+    const getQueryMatchedSet = (normalizedQuery: string): Set<string> => {
+      if (lastMatchedSet && lastCachedQuery === normalizedQuery) {
+        return lastMatchedSet;
+      }
+      lastCachedQuery = normalizedQuery;
+      lastMatchedSet = searchEngine.getMatchedConceptIds(
+        normalizedQuery,
+        activeCourse.meta.id,
+      );
+      return lastMatchedSet;
+    };
+
+    const getSearchText = (conceptId: string) => {
+      const base = conceptSearchTextMap.get(conceptId) ?? conceptId.toLowerCase();
+      const note = getConceptNote(conceptId).trim();
+      const anns = getConceptAnnotations(conceptId);
+      const annText = anns
+        .map((a) => [a.quote, a.question, a.answerExcerpt].filter(Boolean).join(' '))
+        .join(' ')
+        .trim();
+      const extra = [note, annText].filter(Boolean).join(' ');
+      return extra ? `${base} ${extra.toLowerCase()}` : base;
+    };
+
+    return {
       getStatus: getConceptStatus,
       getFlag: getConceptFlag,
       getPriority: (conceptId: string): Priority | undefined =>
@@ -3799,31 +5068,39 @@ function StudyProviderInner({
       getCollectionIds: getConceptCollectionIds,
       hasUnresolvedWrong: (conceptId: string) => unresolvedWrongConceptSet.has(conceptId),
       isFsrsDue: (conceptId: string) => dueFsrsConceptSet.has(conceptId),
-      getSearchText: (conceptId: string) => {
-        const base = conceptSearchTextMap.get(conceptId) ?? conceptId.toLowerCase();
+      getSearchText,
+      matchesQuery: (conceptId: string, normalizedQuery: string) => {
+        if (!normalizedQuery) return true;
+        if (getQueryMatchedSet(normalizedQuery).has(conceptId)) return true;
+        const text = getSearchText(conceptId);
+        if (text.includes(normalizedQuery)) return true;
+        // Fallback for personal notes/annotations not inside static searchDocs
         const note = getConceptNote(conceptId).trim();
+        if (note && fuzzyMatchesText(normalizedQuery, note)) return true;
         const anns = getConceptAnnotations(conceptId);
-        const annText = anns
-          .map((a) => [a.quote, a.question, a.answerExcerpt].filter(Boolean).join(' '))
-          .join(' ')
-          .trim();
-        const extra = [note, annText].filter(Boolean).join(' ');
-        return extra ? `${base} ${extra.toLowerCase()}` : base;
+        if (anns.length > 0) {
+          const annText = anns
+            .map((a) => [a.quote, a.question, a.answerExcerpt].filter(Boolean).join(' '))
+            .join(' ');
+          if (annText && fuzzyMatchesText(normalizedQuery, annText)) return true;
+        }
+        return false;
       },
-    }),
-    [
-      activeCourse.concepts,
-      conceptSearchTextMap,
-      courseImportanceMap,
-      dueFsrsConceptSet,
-      getConceptAnnotations,
-      getConceptCollectionIds,
-      getConceptFlag,
-      getConceptNote,
-      getConceptStatus,
-      unresolvedWrongConceptSet,
-    ],
-  );
+    };
+  }, [
+    activeCourse.concepts,
+    activeCourse.meta.id,
+    conceptSearchTextMap,
+    courseImportanceMap,
+    dueFsrsConceptSet,
+    getConceptAnnotations,
+    getConceptCollectionIds,
+    getConceptFlag,
+    getConceptNote,
+    getConceptStatus,
+    searchEngine,
+    unresolvedWrongConceptSet,
+  ]);
 
   const resetConceptFilter = useCallback(() => {
     setFilterEnabled(true);
@@ -4119,6 +5396,524 @@ function StudyProviderInner({
     setExportCenterOpen(false);
   }, []);
 
+  // ───────────────────────────────────────────────────────────────────────────
+  // Lightweight StudyColorLegendContext & InlineClozeContext (EGM R1-P1-3)
+  // ───────────────────────────────────────────────────────────────────────────
+
+  const persistColorLegends = useCallback(
+    async (next: StudyColorLegends): Promise<StudyColorLegends> => {
+      const normalized = normalizeStudyColorLegends(next, new Date().toISOString());
+      colorLegendsRef.current = normalized;
+      setColorLegends(normalized);
+      const persistToStorage = !isLocalFileOnlyActive();
+      saveColorLegendsMirror(normalized, { persistToStorage, source: 'user' });
+      if (persistToStorage) {
+        await upsertUserSetting({
+          key: STUDY_COLOR_LEGENDS_SETTING_KEY,
+          scope: 'global',
+          kind: STUDY_COLOR_LEGENDS_SETTING_KIND,
+          updatedAt: normalized.updatedAt,
+          valueJson: JSON.stringify(normalized),
+        });
+      }
+      broadcastSyncHint(STUDY_COLOR_LEGENDS_SETTING_KIND, 'global');
+      void syncToBoundFile();
+      return normalized;
+    },
+    [broadcastSyncHint],
+  );
+
+  const updateColorLegend = useCallback(
+    async (
+      channel: ColorLegendChannel,
+      color: StudyColor,
+      note: string,
+    ): Promise<StudyColorLegends> => {
+      const updated = applyStudyColorLegendNote(
+        colorLegendsRef.current,
+        channel,
+        color,
+        note,
+        new Date().toISOString(),
+      );
+      return persistColorLegends(updated);
+    },
+    [persistColorLegends],
+  );
+
+  const replaceColorLegends = useCallback(
+    async (next: StudyColorLegends): Promise<StudyColorLegends> => {
+      return persistColorLegends({
+        ...next,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [persistColorLegends],
+  );
+
+  const clearColorLegendChannel = useCallback(
+    async (channel: ColorLegendChannel): Promise<StudyColorLegends> => {
+      const next: StudyColorLegends = {
+        ...colorLegendsRef.current,
+        [channel]: {},
+        updatedAt: new Date().toISOString(),
+      };
+      return persistColorLegends(next);
+    },
+    [persistColorLegends],
+  );
+
+  const resetColorLegends = useCallback(async (): Promise<StudyColorLegends> => {
+    return persistColorLegends(createEmptyStudyColorLegends(new Date().toISOString()));
+  }, [persistColorLegends]);
+
+  const openColorLegendEditor = useCallback((initialTab: ColorLegendChannel = 'flag') => {
+    setColorLegendEditorInitialTab(initialTab);
+    setIsColorLegendEditorOpen(true);
+  }, []);
+
+  const closeColorLegendEditor = useCallback(() => {
+    setIsColorLegendEditorOpen(false);
+  }, []);
+
+  const getColorLegendNoteCb = useCallback(
+    (channel: ColorLegendChannel, color: StudyColor): string | undefined =>
+      getStudyColorLegendNote(colorLegends, channel, color),
+    [colorLegends],
+  );
+
+  const formatColorTooltipCb = useCallback(
+    (channel: ColorLegendChannel, color: StudyColor, extraSuffix?: string): string =>
+      formatStudyColorTooltip(channel, color, colorLegends, uiLocale, extraSuffix),
+    [colorLegends, uiLocale],
+  );
+
+  const colorLegendContextValue = useMemo<StudyColorLegendContextValue>(
+    () => ({
+      colorLegends,
+      getColorLegendNote: getColorLegendNoteCb,
+      formatColorTooltip: formatColorTooltipCb,
+      updateColorLegend,
+      replaceColorLegends,
+      clearColorLegendChannel,
+      resetColorLegends,
+      isColorLegendEditorOpen,
+      colorLegendEditorInitialTab,
+      openColorLegendEditor,
+      closeColorLegendEditor,
+    }),
+    [
+      colorLegends,
+      getColorLegendNoteCb,
+      formatColorTooltipCb,
+      updateColorLegend,
+      replaceColorLegends,
+      clearColorLegendChannel,
+      resetColorLegends,
+      isColorLegendEditorOpen,
+      colorLegendEditorInitialTab,
+      openColorLegendEditor,
+      closeColorLegendEditor,
+    ],
+  );
+
+  const courseCustomInlineClozes = useMemo(
+    () => allCustomInlineClozes.filter((r) => r.courseId === activeCourse.meta.id),
+    [allCustomInlineClozes, activeCourse.meta.id],
+  );
+
+  const courseSuppressedSystemClozes = useMemo(
+    () => allSuppressedSystemClozes.filter((r) => r.courseId === activeCourse.meta.id),
+    [allSuppressedSystemClozes, activeCourse.meta.id],
+  );
+
+  const customClozesByConcept = useMemo<
+    ReadonlyMap<string, readonly CustomInlineClozeRecord[]>
+  >(() => {
+    const grouped = new Map<string, CustomInlineClozeRecord[]>();
+    for (const item of courseCustomInlineClozes) {
+      let arr = grouped.get(item.conceptId);
+      if (!arr) {
+        arr = [];
+        grouped.set(item.conceptId, arr);
+      }
+      arr.push(item);
+    }
+    const prevMap = prevCustomClozesByConceptRef.current;
+    const nextMap = new Map<string, readonly CustomInlineClozeRecord[]>();
+    for (const [conceptId, arr] of grouped) {
+      const prevArr = prevMap.get(conceptId);
+      if (
+        prevArr &&
+        prevArr.length === arr.length &&
+        prevArr.every((p, idx) => p === arr[idx])
+      ) {
+        nextMap.set(conceptId, prevArr);
+      } else {
+        nextMap.set(conceptId, arr);
+      }
+    }
+    prevCustomClozesByConceptRef.current = nextMap;
+    return nextMap;
+  }, [courseCustomInlineClozes]);
+
+  const suppressedClozesByConcept = useMemo<
+    ReadonlyMap<string, readonly SuppressedSystemClozeRecord[]>
+  >(() => {
+    const grouped = new Map<string, SuppressedSystemClozeRecord[]>();
+    for (const item of courseSuppressedSystemClozes) {
+      let arr = grouped.get(item.conceptId);
+      if (!arr) {
+        arr = [];
+        grouped.set(item.conceptId, arr);
+      }
+      arr.push(item);
+    }
+    const prevMap = prevSuppressedClozesByConceptRef.current;
+    const nextMap = new Map<string, readonly SuppressedSystemClozeRecord[]>();
+    for (const [conceptId, arr] of grouped) {
+      const prevArr = prevMap.get(conceptId);
+      if (
+        prevArr &&
+        prevArr.length === arr.length &&
+        prevArr.every((p, idx) => p === arr[idx])
+      ) {
+        nextMap.set(conceptId, prevArr);
+      } else {
+        nextMap.set(conceptId, arr);
+      }
+    }
+    prevSuppressedClozesByConceptRef.current = nextMap;
+    return nextMap;
+  }, [courseSuppressedSystemClozes]);
+
+  const suppressedClozeIdSet = useMemo<ReadonlySet<string>>(
+    () => new Set(courseSuppressedSystemClozes.map((r) => r.clozeId)),
+    [courseSuppressedSystemClozes],
+  );
+
+  const EMPTY_CUSTOM_CLOZES = useMemo<readonly CustomInlineClozeRecord[]>(() => [], []);
+  const EMPTY_SUPPRESSED_CLOZES = useMemo<readonly SuppressedSystemClozeRecord[]>(() => [], []);
+
+  const getConceptCustomClozes = useCallback(
+    (conceptId: string, lang?: 'en' | 'zh'): readonly CustomInlineClozeRecord[] => {
+      const list = customClozesByConcept.get(conceptId) ?? EMPTY_CUSTOM_CLOZES;
+      if (!lang || list.length === 0) return list;
+      return list.filter((item) => item.lang === lang);
+    },
+    [customClozesByConcept, EMPTY_CUSTOM_CLOZES],
+  );
+
+  const getConceptSuppressedClozes = useCallback(
+    (conceptId: string): readonly SuppressedSystemClozeRecord[] =>
+      suppressedClozesByConcept.get(conceptId) ?? EMPTY_SUPPRESSED_CLOZES,
+    [suppressedClozesByConcept, EMPTY_SUPPRESSED_CLOZES],
+  );
+
+  const isSystemClozeSuppressed = useCallback(
+    (clozeId: string, courseId?: string): boolean => {
+      if (!courseId || courseId === activeCourse.meta.id) {
+        return suppressedClozeIdSet.has(clozeId);
+      }
+      const key = buildSuppressedSystemClozeKey(courseId, clozeId);
+      return allSuppressedSystemClozesRef.current.some((r) => r.key === key);
+    },
+    [activeCourse.meta.id, suppressedClozeIdSet],
+  );
+
+  const getCardLinkedInlineClozes = useCallback(
+    (cardId: string): CustomInlineClozeRecord[] =>
+      getInlineClozesLinkedToCard(allCustomInlineClozesRef.current, cardId),
+    [],
+  );
+
+  const addCustomInlineCloze = useCallback(
+    async (input: NewCustomInlineClozeInput): Promise<CustomInlineClozeRecord | null> => {
+      const cid = input.courseId ?? activeCourse.meta.id;
+      const candidate = normalizeCustomInlineClozeRecord({
+        ...input,
+        id: input.id ?? createCustomInlineClozeId(),
+        courseId: cid,
+        createdAt: input.createdAt ?? new Date().toISOString(),
+      });
+      if (!candidate) return null;
+      const next = [
+        ...allCustomInlineClozesRef.current.filter((r) => r.id !== candidate.id),
+        candidate,
+      ];
+      await persistCustomInlineClozesState(next, {
+        courseId: candidate.courseId,
+        conceptId: candidate.conceptId,
+      });
+      return candidate;
+    },
+    [activeCourse.meta.id, persistCustomInlineClozesState],
+  );
+
+  const addCustomInlineClozesBatch = useCallback(
+    async (
+      inputs: readonly NewCustomInlineClozeInput[],
+    ): Promise<CustomInlineClozeRecord[]> => {
+      const nowIso = new Date().toISOString();
+      const created: CustomInlineClozeRecord[] = [];
+      for (const input of inputs) {
+        const candidate = normalizeCustomInlineClozeRecord({
+          ...input,
+          id: input.id ?? createCustomInlineClozeId(),
+          courseId: input.courseId ?? activeCourse.meta.id,
+          createdAt: input.createdAt ?? nowIso,
+        });
+        if (candidate) created.push(candidate);
+      }
+      if (created.length === 0) return [];
+      const createdIds = new Set(created.map((c) => c.id));
+      const next = [
+        ...allCustomInlineClozesRef.current.filter((r) => !createdIds.has(r.id)),
+        ...created,
+      ];
+      const singleConceptId = created.every((c) => c.conceptId === created[0].conceptId)
+        ? created[0].conceptId
+        : undefined;
+      await persistCustomInlineClozesState(next, {
+        courseId: created[0].courseId,
+        conceptId: singleConceptId,
+      });
+      return created;
+    },
+    [activeCourse.meta.id, persistCustomInlineClozesState],
+  );
+
+  const updateCustomInlineCloze = useCallback(
+    async (
+      clozeId: string,
+      patch: Partial<
+        Pick<
+          CustomInlineClozeRecord,
+          | 'text'
+          | 'hint'
+          | 'preservedHighlightColor'
+          | 'preservedHighlightId'
+          | 'linkedCardId'
+          | 'prefixContext'
+          | 'suffixContext'
+        >
+      >,
+    ): Promise<CustomInlineClozeRecord | null> => {
+      const target = allCustomInlineClozesRef.current.find((r) => r.id === clozeId);
+      if (!target) return null;
+      const candidate = normalizeCustomInlineClozeRecord({
+        ...target,
+        ...patch,
+      });
+      if (!candidate) return null;
+      const next = allCustomInlineClozesRef.current.map((r) =>
+        r.id === clozeId ? candidate : r,
+      );
+      await persistCustomInlineClozesState(next, {
+        courseId: candidate.courseId,
+        conceptId: candidate.conceptId,
+      });
+      return candidate;
+    },
+    [persistCustomInlineClozesState],
+  );
+
+  const removeCustomInlineCloze = useCallback(
+    async (clozeId: string, options?: { alsoDeleteLinkedCard?: boolean }) => {
+      const target = allCustomInlineClozesRef.current.find((r) => r.id === clozeId);
+      if (!target) return;
+      if (options?.alsoDeleteLinkedCard && target.linkedCardId) {
+        await deleteCustomFsrsCard(target.linkedCardId);
+        return;
+      }
+      const next = allCustomInlineClozesRef.current.filter((r) => r.id !== clozeId);
+      await persistCustomInlineClozesState(next, {
+        courseId: target.courseId,
+        conceptId: target.conceptId,
+      });
+    },
+    [deleteCustomFsrsCard, persistCustomInlineClozesState],
+  );
+
+  const syncCardLinkedInlineClozes = useCallback(
+    async (params: {
+      linkedCardId: string;
+      courseId?: string;
+      moduleId?: string;
+      conceptId: string;
+      lang: 'en' | 'zh';
+      syncToBody: boolean;
+      desiredClozes?: readonly DesiredInlineClozeDescriptor[];
+      nextFrontMarkdown?: string;
+    }): Promise<ReconcileLinkedInlineClozesResult> => {
+      const cid = params.courseId ?? activeCourse.meta.id;
+      const result = reconcileCardLinkedInlineClozes({
+        existingRecords: allCustomInlineClozesRef.current,
+        linkedCardId: params.linkedCardId,
+        courseId: cid,
+        moduleId: params.moduleId,
+        conceptId: params.conceptId,
+        lang: params.lang,
+        syncToBody: params.syncToBody,
+        desiredClozes: params.desiredClozes,
+        nextFrontMarkdown: params.nextFrontMarkdown,
+      });
+      await persistCustomInlineClozesState(result.nextRecords, {
+        courseId: cid,
+        conceptId: params.conceptId || undefined,
+      });
+      return result;
+    },
+    [activeCourse.meta.id, persistCustomInlineClozesState],
+  );
+
+  const suppressSystemCloze = useCallback(
+    async (params: {
+      conceptId: string;
+      clozeId: string;
+      courseId?: string;
+      alsoSuspendFsrsCard?: boolean;
+    }): Promise<SuppressedSystemClozeRecord | null> => {
+      const cid = params.courseId ?? activeCourse.meta.id;
+      const sysCardId = `${cid}:cloze:${params.clozeId}`;
+      const sysCard = allFsrsCardsRef.current.find((c) => c.id === sysCardId);
+      let suspendedCardId: string | undefined;
+      if (params.alsoSuspendFsrsCard !== false && sysCard && !sysCard.suspended && !sysCard.paused) {
+        suspendedCardId = sysCard.id;
+        await updateFsrsCardMeta(sysCard.id, { suspended: true, paused: true });
+      }
+      const record = normalizeSuppressedSystemClozeRecord({
+        courseId: cid,
+        conceptId: params.conceptId,
+        clozeId: params.clozeId,
+        ...(suspendedCardId ? { suspendedCardId } : {}),
+        suppressedAt: new Date().toISOString(),
+      });
+      if (!record) return null;
+      const next = [
+        ...allSuppressedSystemClozesRef.current.filter((r) => r.key !== record.key),
+        record,
+      ];
+      await persistSuppressedSystemClozesState(next, {
+        courseId: record.courseId,
+        conceptId: record.conceptId,
+      });
+      return record;
+    },
+    [activeCourse.meta.id, persistSuppressedSystemClozesState, updateFsrsCardMeta],
+  );
+
+  const restoreSystemCloze = useCallback(
+    async (
+      clozeId: string,
+      options?: {
+        courseId?: string;
+        conceptId?: string;
+        alsoUnsuspendFsrsCard?: boolean;
+      },
+    ) => {
+      const cid = options?.courseId ?? activeCourse.meta.id;
+      const key = buildSuppressedSystemClozeKey(cid, clozeId);
+      const target = allSuppressedSystemClozesRef.current.find((r) => r.key === key);
+      if (!target) return;
+      if (options?.alsoUnsuspendFsrsCard !== false && target.suspendedCardId) {
+        await updateFsrsCardMeta(target.suspendedCardId, {
+          suspended: false,
+          paused: false,
+        });
+      }
+      const next = allSuppressedSystemClozesRef.current.filter((r) => r.key !== key);
+      await persistSuppressedSystemClozesState(next, {
+        courseId: target.courseId,
+        conceptId: options?.conceptId ?? target.conceptId,
+      });
+    },
+    [activeCourse.meta.id, persistSuppressedSystemClozesState, updateFsrsCardMeta],
+  );
+
+  const toggleSystemClozeSuppressed = useCallback(
+    async (params: {
+      conceptId: string;
+      clozeId: string;
+      courseId?: string;
+      suppressed?: boolean;
+    }): Promise<boolean> => {
+      const cid = params.courseId ?? activeCourse.meta.id;
+      const currentlySuppressed = isSystemClozeSuppressed(params.clozeId, cid);
+      const wantSuppressed = params.suppressed ?? !currentlySuppressed;
+      if (wantSuppressed) {
+        await suppressSystemCloze({
+          conceptId: params.conceptId,
+          clozeId: params.clozeId,
+          courseId: cid,
+        });
+        return true;
+      }
+      await restoreSystemCloze(params.clozeId, {
+        courseId: cid,
+        conceptId: params.conceptId,
+      });
+      return false;
+    },
+    [activeCourse.meta.id, isSystemClozeSuppressed, restoreSystemCloze, suppressSystemCloze],
+  );
+
+  const openClozeStudio = useCallback((seed: ClozeStudioSeed) => {
+    setClozeStudioSeed(seed);
+  }, []);
+
+  const closeClozeStudio = useCallback(() => {
+    setClozeStudioSeed(null);
+  }, []);
+
+  const inlineClozeContextValue = useMemo<InlineClozeContextValue>(
+    () => ({
+      customClozes: courseCustomInlineClozes,
+      suppressedClozes: courseSuppressedSystemClozes,
+      customClozesByConcept,
+      suppressedClozesByConcept,
+      suppressedClozeIdSet,
+      getConceptCustomClozes,
+      getConceptSuppressedClozes,
+      isSystemClozeSuppressed,
+      getCardLinkedInlineClozes,
+      addCustomInlineCloze,
+      addCustomInlineClozesBatch,
+      updateCustomInlineCloze,
+      removeCustomInlineCloze,
+      syncCardLinkedInlineClozes,
+      suppressSystemCloze,
+      restoreSystemCloze,
+      toggleSystemClozeSuppressed,
+      clozeStudioSeed,
+      isClozeStudioOpen: clozeStudioSeed !== null,
+      openClozeStudio,
+      closeClozeStudio,
+    }),
+    [
+      courseCustomInlineClozes,
+      courseSuppressedSystemClozes,
+      customClozesByConcept,
+      suppressedClozesByConcept,
+      suppressedClozeIdSet,
+      getConceptCustomClozes,
+      getConceptSuppressedClozes,
+      isSystemClozeSuppressed,
+      getCardLinkedInlineClozes,
+      addCustomInlineCloze,
+      addCustomInlineClozesBatch,
+      updateCustomInlineCloze,
+      removeCustomInlineCloze,
+      syncCardLinkedInlineClozes,
+      suppressSystemCloze,
+      restoreSystemCloze,
+      toggleSystemClozeSuppressed,
+      clozeStudioSeed,
+      openClozeStudio,
+      closeClozeStudio,
+    ],
+  );
+
   const conceptFilterContextValue = useMemo<ConceptFilterContextValue>(
     () => ({
       conceptFilter,
@@ -4276,6 +6071,8 @@ function StudyProviderInner({
       setConceptMastery,
       setConceptNote,
       getConceptAnnotations,
+      getConceptUserMnemonic,
+      saveConceptMnemonic,
       addConceptAnnotation,
       updateConceptAnnotation,
       deleteConceptAnnotation,
@@ -4306,6 +6103,14 @@ function StudyProviderInner({
       deleteCollection,
       fsrsCards: courseFsrsCards,
       dueFsrsCards,
+      fsrsDeckSettings,
+      saveCourseFsrsDeckSettings,
+      srsAutomationRules,
+      saveCourseSrsAutomationRules,
+      courseExamDateTime,
+      saveCourseExamDateTime,
+      flashcardUiPrefs,
+      saveFlashcardUiPrefs,
       rateFsrsCard,
       undoFsrsRating,
       updateFsrsCardMeta,
@@ -4340,11 +6145,18 @@ function StudyProviderInner({
       openConceptDrawer,
       goBackConceptDrawer,
       closeConceptDrawer,
+      annotationsDrawerConceptId,
+      annotationsFocusIds,
+      annotationsTargetId,
+      annotationsReturnToContext,
+      openConceptAnnotationsDrawer,
+      clearAnnotationsFocus,
       rightPanelTab,
       setRightPanelTab,
       aiPanelOpen,
       aiContextSeed,
       openAiTutor,
+      consumeAiSeedExcerpt,
       clearAiContextSeed,
       closeRightPanel,
       inspectedMedia,
@@ -4375,6 +6187,11 @@ function StudyProviderInner({
       promptManagerInitialTab,
       openPromptManager,
       closePromptManager,
+      aiSettingsOpen,
+      aiSettingsInitialTab,
+      openAiSettings,
+      closeAiSettings,
+      setAiSettingsOpen,
       jumpOriginStack,
       ephemeralRevealBlockId,
       jumpToCitationSource,
@@ -4382,6 +6199,9 @@ function StudyProviderInner({
       clearJumpOriginStack,
       commandOpen,
       setCommandOpen,
+      commandInitialQuery,
+      openCommandSearch,
+      consumeCommandInitialQuery,
       exportCenterOpen,
       exportCenterInitialTab,
       openExportCenter,
@@ -4440,6 +6260,8 @@ function StudyProviderInner({
       setConceptMastery,
       setConceptNote,
       getConceptAnnotations,
+      getConceptUserMnemonic,
+      saveConceptMnemonic,
       addConceptAnnotation,
       updateConceptAnnotation,
       deleteConceptAnnotation,
@@ -4468,6 +6290,14 @@ function StudyProviderInner({
       deleteCollection,
       courseFsrsCards,
       dueFsrsCards,
+      fsrsDeckSettings,
+      saveCourseFsrsDeckSettings,
+      srsAutomationRules,
+      saveCourseSrsAutomationRules,
+      courseExamDateTime,
+      saveCourseExamDateTime,
+      flashcardUiPrefs,
+      saveFlashcardUiPrefs,
       rateFsrsCard,
       undoFsrsRating,
       updateFsrsCardMeta,
@@ -4502,11 +6332,18 @@ function StudyProviderInner({
       openConceptDrawer,
       goBackConceptDrawer,
       closeConceptDrawer,
+      annotationsDrawerConceptId,
+      annotationsFocusIds,
+      annotationsTargetId,
+      annotationsReturnToContext,
+      openConceptAnnotationsDrawer,
+      clearAnnotationsFocus,
       rightPanelTab,
       setRightPanelTab,
       aiPanelOpen,
       aiContextSeed,
       openAiTutor,
+      consumeAiSeedExcerpt,
       clearAiContextSeed,
       closeRightPanel,
       inspectedMedia,
@@ -4534,12 +6371,20 @@ function StudyProviderInner({
       promptManagerInitialTab,
       openPromptManager,
       closePromptManager,
+      aiSettingsOpen,
+      aiSettingsInitialTab,
+      openAiSettings,
+      closeAiSettings,
+      setAiSettingsOpen,
       jumpOriginStack,
       ephemeralRevealBlockId,
       jumpToCitationSource,
       returnToJumpOrigin,
       clearJumpOriginStack,
       commandOpen,
+      commandInitialQuery,
+      openCommandSearch,
+      consumeCommandInitialQuery,
       exportCenterOpen,
       exportCenterInitialTab,
       openExportCenter,
@@ -4553,12 +6398,16 @@ function StudyProviderInner({
   return (
     <StudyContext.Provider value={value}>
       <ConceptFilterContext.Provider value={conceptFilterContextValue}>
-        <DrawerLayoutProvider
-          drawerOpen={drawerOpen}
-          tabletDrawerMode={prefs.tabletDrawerMode}
-        >
-          {children}
-        </DrawerLayoutProvider>
+        <StudyColorLegendContext.Provider value={colorLegendContextValue}>
+          <InlineClozeContext.Provider value={inlineClozeContextValue}>
+            <DrawerLayoutProvider
+              drawerOpen={drawerOpen}
+              tabletDrawerMode={prefs.tabletDrawerMode}
+            >
+              {children}
+            </DrawerLayoutProvider>
+          </InlineClozeContext.Provider>
+        </StudyColorLegendContext.Provider>
       </ConceptFilterContext.Provider>
     </StudyContext.Provider>
   );
@@ -4574,4 +6423,76 @@ export function useConceptFilter(): ConceptFilterContextValue {
   const ctx = useContext(ConceptFilterContext);
   if (!ctx) throw new Error('useConceptFilter must be used within StudyProvider');
   return ctx;
+}
+
+const FALLBACK_EMPTY_CUSTOM_CLOZES: readonly CustomInlineClozeRecord[] = [];
+const FALLBACK_EMPTY_SUPPRESSED_CLOZES: readonly SuppressedSystemClozeRecord[] = [];
+const FALLBACK_EMPTY_CUSTOM_MAP: ReadonlyMap<string, readonly CustomInlineClozeRecord[]> = new Map();
+const FALLBACK_EMPTY_SUPPRESSED_MAP: ReadonlyMap<
+  string,
+  readonly SuppressedSystemClozeRecord[]
+> = new Map();
+const FALLBACK_EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+export function useColorLegends(): StudyColorLegendContextValue {
+  const ctx = useContext(StudyColorLegendContext);
+  return useMemo<StudyColorLegendContextValue>(() => {
+    if (ctx) return ctx;
+    const mirror = loadColorLegendsMirror();
+    return {
+      colorLegends: mirror,
+      getColorLegendNote: (channel, color) => getStudyColorLegendNote(mirror, channel, color),
+      formatColorTooltip: (channel, color, extraSuffix) =>
+        formatStudyColorTooltip(channel, color, mirror, loadUiLocale(), extraSuffix),
+      updateColorLegend: async (channel, color, note) =>
+        saveColorLegendsMirror(applyStudyColorLegendNote(loadColorLegendsMirror(), channel, color, note)),
+      replaceColorLegends: async (next) => saveColorLegendsMirror(next),
+      clearColorLegendChannel: async (channel) =>
+        saveColorLegendsMirror({
+          ...loadColorLegendsMirror(),
+          [channel]: {},
+          updatedAt: new Date().toISOString(),
+        }),
+      resetColorLegends: async () => saveColorLegendsMirror(createEmptyStudyColorLegends()),
+      isColorLegendEditorOpen: false,
+      colorLegendEditorInitialTab: 'flag',
+      openColorLegendEditor: () => undefined,
+      closeColorLegendEditor: () => undefined,
+    };
+  }, [ctx]);
+}
+
+export function useInlineClozes(): InlineClozeContextValue {
+  const ctx = useContext(InlineClozeContext);
+  return useMemo<InlineClozeContextValue>(() => {
+    if (ctx) return ctx;
+    return {
+      customClozes: FALLBACK_EMPTY_CUSTOM_CLOZES,
+      suppressedClozes: FALLBACK_EMPTY_SUPPRESSED_CLOZES,
+      customClozesByConcept: FALLBACK_EMPTY_CUSTOM_MAP,
+      suppressedClozesByConcept: FALLBACK_EMPTY_SUPPRESSED_MAP,
+      suppressedClozeIdSet: FALLBACK_EMPTY_STRING_SET,
+      getConceptCustomClozes: () => FALLBACK_EMPTY_CUSTOM_CLOZES,
+      getConceptSuppressedClozes: () => FALLBACK_EMPTY_SUPPRESSED_CLOZES,
+      isSystemClozeSuppressed: () => false,
+      getCardLinkedInlineClozes: () => [],
+      addCustomInlineCloze: async () => null,
+      addCustomInlineClozesBatch: async () => [],
+      updateCustomInlineCloze: async () => null,
+      removeCustomInlineCloze: async () => undefined,
+      syncCardLinkedInlineClozes: async () => ({
+        nextRecords: [],
+        added: [],
+        updated: [],
+        removed: [],
+      }),
+      suppressSystemCloze: async () => null,
+      restoreSystemCloze: async () => undefined,
+      toggleSystemClozeSuppressed: async () => false,
+      clozeStudioSeed: null,
+      isClozeStudioOpen: false,
+      openClozeStudio: () => undefined,
+      closeClozeStudio: () => undefined,
+    };
+  }, [ctx]);
 }

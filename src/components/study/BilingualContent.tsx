@@ -84,10 +84,12 @@ export function BilingualContent({
   zhHtml,
   splitRows,
   effectiveLang,
+  conceptId,
   splitVariant = 'side-by-side',
   masked = false,
   revealSignal = 0,
   hideSignal = 0,
+  zhExpandSignal = 0,
   showColumnHeaders = false,
   showDivider = true,
   zhToggleLabel,
@@ -97,10 +99,12 @@ export function BilingualContent({
   zhHtml: string;
   splitRows?: CompiledBilingualRow[];
   effectiveLang: LanguageMode;
+  conceptId?: string;
   splitVariant?: 'side-by-side' | 'stacked';
   masked?: boolean;
   revealSignal?: number;
   hideSignal?: number;
+  zhExpandSignal?: number;
   showColumnHeaders?: boolean;
   showDivider?: boolean;
   zhToggleLabel?: string;
@@ -109,6 +113,12 @@ export function BilingualContent({
   const { locale } = useI18n();
   const [zhExpanded, setZhExpanded] = useState(false);
   const zhHiddenRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (zhExpandSignal > 0) {
+      setZhExpanded(true);
+    }
+  }, [zhExpandSignal]);
 
   const resolvedZhToggleLabel =
     zhToggleLabel ??
@@ -142,6 +152,8 @@ export function BilingualContent({
           <div data-bilingual-part="en" className="min-w-0">
             <RichHtml
               html={enHtml}
+              conceptId={conceptId}
+              langSide="en"
               masked={masked}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
@@ -153,6 +165,8 @@ export function BilingualContent({
           >
             <RichHtml
               html={zhHtml}
+              conceptId={conceptId}
+              langSide="zh"
               masked={masked}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
@@ -203,6 +217,8 @@ export function BilingualContent({
                     {row.enHtml ? (
                       <RichHtml
                         html={row.enHtml}
+                        conceptId={conceptId}
+                        langSide="en"
                         masked={masked}
                         revealSignal={revealSignal}
                         hideSignal={hideSignal}
@@ -235,6 +251,8 @@ export function BilingualContent({
                     {row.zhHtml ? (
                       <RichHtml
                         html={row.zhHtml}
+                        conceptId={conceptId}
+                        langSide="zh"
                         masked={masked}
                         revealSignal={revealSignal}
                         hideSignal={hideSignal}
@@ -253,23 +271,27 @@ export function BilingualContent({
     return (
       <div className="@container w-full">
         <div className="grid grid-cols-1 gap-4 @[38rem]:grid-cols-2 @[38rem]:divide-x @[38rem]:divide-border">
-          <div className="min-w-0">
+          <div data-bilingual-part="en" className="min-w-0">
             {showColumnHeaders && (
               <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">English</p>
             )}
             <RichHtml
               html={enHtml}
+              conceptId={conceptId}
+              langSide="en"
               masked={masked}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
             />
           </div>
-          <div className="min-w-0 @[38rem]:pl-4">
+          <div data-bilingual-part="zh" className="min-w-0 @[38rem]:pl-4">
             {showColumnHeaders && (
               <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">{zhColumnHeader}</p>
             )}
             <RichHtml
               html={zhHtml}
+              conceptId={conceptId}
+              langSide="zh"
               masked={masked}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
@@ -282,23 +304,31 @@ export function BilingualContent({
 
   if (effectiveLang === 'zh' && zhHtml) {
     return (
-      <RichHtml
-        html={zhHtml}
-        masked={masked}
-        revealSignal={revealSignal}
-        hideSignal={hideSignal}
-      />
+      <div data-bilingual-part="zh" className="min-w-0">
+        <RichHtml
+          html={zhHtml}
+          conceptId={conceptId}
+          langSide="zh"
+          masked={masked}
+          revealSignal={revealSignal}
+          hideSignal={hideSignal}
+        />
+      </div>
     );
   }
 
   return (
     <>
-      <RichHtml
-        html={enHtml}
-        masked={masked}
-        revealSignal={revealSignal}
-        hideSignal={hideSignal}
-      />
+      <div data-bilingual-part="en" className="min-w-0">
+        <RichHtml
+          html={enHtml}
+          conceptId={conceptId}
+          langSide="en"
+          masked={masked}
+          revealSignal={revealSignal}
+          hideSignal={hideSignal}
+        />
+      </div>
       {effectiveLang === 'en_zh' && zhHtml && (
         <div className={cn('mt-2.5', showDivider && 'border-t border-border/70 pt-2.5')}>
           <button
@@ -311,12 +341,15 @@ export function BilingualContent({
           </button>
           <div
             ref={zhHiddenRef}
+            data-bilingual-part="zh"
             hidden={zhExpanded ? undefined : ('until-found' as unknown as boolean)}
             className="mt-2"
           >
             <div className="rounded-xl bg-surface-subtle/60 px-4 py-3">
               <RichHtml
                 html={zhHtml}
+                conceptId={conceptId}
+                langSide="zh"
                 masked={masked}
                 revealSignal={revealSignal}
                 hideSignal={hideSignal}

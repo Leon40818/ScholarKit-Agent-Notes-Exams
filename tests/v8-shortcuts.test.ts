@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SHORTCUTS_STORAGE_KEY,
+  SHORTCUTS_STORAGE_KEY_V1,
   SHORTCUT_DEFINITIONS,
   SHORTCUT_GROUPS,
   countCustomizedShortcuts,
@@ -12,7 +13,10 @@ import {
   isShortcutBlockedTarget,
   isShortcutCustomized,
   loadShortcutBindings,
+  matchFlagShortcutAction,
+  matchesShortcutAction,
   matchesShortcutEvent,
+  migrateShortcutBindingsV1ToV2,
   normalizeShortcutCombo,
   resetAllShortcutBindings,
   resetShortcutBinding,
@@ -132,16 +136,18 @@ test('1. normalizeShortcutCombo, eventToShortcutCombo & formatShortcutCombo (Win
   assert.equal(formatShortcutCombo('Slash'), '/');
   assert.equal(formatShortcutCombo('KeyJ'), 'J');
   assert.equal(formatShortcutCombo('Digit1'), '1');
+  assert.equal(formatShortcutCombo('Digit6'), '6');
+  assert.equal(formatShortcutCombo('Digit0'), '0');
   assert.equal(formatShortcutCombo('Space'), 'Space');
   assert.equal(formatShortcutCombo('Escape'), 'Esc');
   assert.equal(formatShortcutCombo(''), '未绑定');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2. matchesShortcutEvent (Mod cross-platform, exact modifiers, international '?')
+// 2. matchesShortcutEvent & matchesShortcutAction (Mod, aliases, Ctrl/Cmd+S guard)
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('2. matchesShortcutEvent: cross-platform Mod, exact modifiers, ? & unbound', () => {
+test('2. matchesShortcutEvent & matchesShortcutAction: Mod, exact modifiers, aliases & unbound', () => {
   // Mod matches Ctrl or Meta, but rejects extra Shift/Alt
   assert.equal(matchesShortcutEvent({ code: 'KeyK', ctrlKey: true }, 'Mod+KeyK'), true);
   assert.equal(matchesShortcutEvent({ code: 'KeyK', metaKey: true }, 'Mod+KeyK'), true);
@@ -177,34 +183,61 @@ test('2. matchesShortcutEvent: cross-platform Mod, exact modifiers, ? & unbound'
   assert.equal(matchesShortcutEvent({ key: '/', code: 'Slash' }, 'Slash'), true);
   assert.equal(matchesShortcutEvent({ key: '?', code: 'Slash', shiftKey: true }, 'Slash'), false);
 
-  // Plain keys require no unexpected modifiers
+  // Plain keys require no unexpected modifiers (Ctrl/Cmd+S MUST NOT trigger KeyS bookmark!)
+  assert.equal(matchesShortcutEvent({ code: 'KeyS', key: 's' }, 'KeyS'), true);
+  assert.equal(matchesShortcutEvent({ code: 'KeyS', key: 's', ctrlKey: true }, 'KeyS'), false);
+  assert.equal(matchesShortcutEvent({ code: 'KeyS', key: 's', metaKey: true }, 'KeyS'), false);
   assert.equal(matchesShortcutEvent({ code: 'KeyJ', key: 'j' }, 'KeyJ'), true);
   assert.equal(matchesShortcutEvent({ code: 'KeyJ', key: 'J', shiftKey: true }, 'KeyJ'), false);
   assert.equal(matchesShortcutEvent({ code: 'Space', key: ' ' }, 'Space'), true);
+
+  // secondaryCombos matching via matchesShortcutAction
+  const defaults = getDefaultShortcutBindings();
+  assert.equal(
+    matchesShortcutAction({ code: 'KeyB', ctrlKey: true }, 'toggle-left-sidebar', defaults),
+    true,
+  );
+  assert.equal(
+    matchesShortcutAction({ code: 'ArrowRight' }, 'exam-next', defaults),
+    true,
+  );
+  assert.equal(
+    matchesShortcutAction({ code: 'KeyE' }, 'exam-option-5', defaults),
+    true,
+  );
+  assert.equal(
+    matchFlagShortcutAction({ code: 'Digit6' }, 'module', defaults),
+    'red',
+  );
+  assert.equal(
+    matchFlagShortcutAction({ code: 'Digit0' }, 'flashcards', defaults),
+    'purple',
+  );
 
   // Unbound '' never matches
   assert.equal(matchesShortcutEvent({ code: 'KeyJ', key: 'j' }, ''), false);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3. scopesOverlap & findShortcutConflicts
+// 3. scopesOverlap, v2 Registry & findShortcutConflicts
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('3. scopesOverlap & findShortcutConflicts: scope-aware conflict detection', () => {
+test('3. scopesOverlap & findShortcutConflicts: v2 3-tier registry & filterable <-> flashcards overlap', () => {
   // Global overlaps with everything
   for (const scope of ['global', 'module', 'filterable', 'exam', 'flashcards'] as const) {
     assert.equal(scopesOverlap('global', scope), true);
     assert.equal(scopesOverlap(scope, 'global'), true);
   }
 
-  // module <-> filterable overlap, but neither overlaps exam or flashcards
+  // filterable overlaps BOTH module AND flashcards (unified `\` filter trigger), but NOT exam
   assert.equal(scopesOverlap('module', 'module'), true);
   assert.equal(scopesOverlap('module', 'filterable'), true);
   assert.equal(scopesOverlap('filterable', 'module'), true);
+  assert.equal(scopesOverlap('filterable', 'flashcards'), true);
+  assert.equal(scopesOverlap('flashcards', 'filterable'), true);
   assert.equal(scopesOverlap('module', 'exam'), false);
   assert.equal(scopesOverlap('module', 'flashcards'), false);
   assert.equal(scopesOverlap('filterable', 'exam'), false);
-  assert.equal(scopesOverlap('filterable', 'flashcards'), false);
 
   // exam <-> flashcards do not overlap
   assert.equal(scopesOverlap('exam', 'exam'), true);
@@ -214,9 +247,20 @@ test('3. scopesOverlap & findShortcutConflicts: scope-aware conflict detection',
 
   const defaults = getDefaultShortcutBindings();
 
-  // All built-in defaults must have zero self-conflicts (even though card-next and exam-next share KeyJ)
-  assert.equal(SHORTCUT_DEFINITIONS.length, 24);
+  // v2 registry: 50 definitions across 3 derived groups, KeyS bookmark, 6–0 flags, zero self-conflicts
+  assert.equal(SHORTCUT_DEFINITIONS.length, 50);
   assert.equal(SHORTCUT_GROUPS.length, 3);
+  const derivedTotal = SHORTCUT_GROUPS.reduce((acc, g) => acc + g.items.length, 0);
+  assert.equal(derivedTotal, SHORTCUT_DEFINITIONS.length);
+  assert.equal(defaults['card-bookmark'], 'KeyS');
+  assert.equal(defaults['card-flag-red'], 'Digit6');
+  assert.equal(defaults['card-flag-purple'], 'Digit0');
+  assert.equal(defaults['card-flag-picker'], 'Shift+KeyF');
+  assert.equal(defaults['flashcard-flag-red'], 'Digit6');
+  assert.equal(defaults['flashcard-flag-purple'], 'Digit0');
+  assert.equal(defaults['flashcard-bookmark'], 'KeyS');
+  assert.equal(defaults['exam-option-5'], 'Digit5');
+
   for (const def of SHORTCUT_DEFINITIONS) {
     const conflicts = findShortcutConflicts(def.id, defaults[def.id], defaults);
     assert.deepEqual(
@@ -226,20 +270,22 @@ test('3. scopesOverlap & findShortcutConflicts: scope-aware conflict detection',
     );
   }
 
-  // Global vs module conflict: binding a module action to Mod+KeyK conflicts with open-command-palette
+  // Global vs module conflict
   const globalConflicts = findShortcutConflicts('card-next', 'Mod+KeyK', defaults);
   assert.equal(globalConflicts.length, 1);
   assert.equal(globalConflicts[0].id, 'open-command-palette');
 
-  // Module vs filterable conflict: binding card-next to Backslash conflicts with toggle-filter-bar
-  const filterableConflicts = findShortcutConflicts('card-next', 'Backslash', defaults);
-  assert.equal(filterableConflicts.length, 1);
-  assert.equal(filterableConflicts[0].id, 'toggle-filter-bar');
+  // Module vs filterable conflict AND Flashcards vs filterable conflict
+  assert.equal(findShortcutConflicts('card-next', 'Backslash', defaults)[0]?.id, 'toggle-filter-bar');
+  assert.equal(
+    findShortcutConflicts('flashcard-flip', 'Backslash', defaults)[0]?.id,
+    'toggle-filter-bar',
+  );
 
-  // Module vs exam does NOT conflict: binding exam-flag to KeyB (card-bookmark in module) is clean
-  assert.deepEqual(findShortcutConflicts('exam-flag', 'KeyB', defaults), []);
+  // Module vs exam does NOT conflict (e.g. exam-flag -> KeyS used by card-bookmark in module)
+  assert.deepEqual(findShortcutConflicts('exam-flag', 'KeyS', defaults), []);
 
-  // Flashcards vs module does NOT conflict: binding flashcard-flip to KeyJ is clean
+  // Flashcards vs module does NOT conflict
   assert.deepEqual(findShortcutConflicts('flashcard-flip', 'KeyJ', defaults), []);
 
   // Global action binding to KeyJ conflicts with BOTH card-next (module) and exam-next (exam)
@@ -252,16 +298,47 @@ test('3. scopesOverlap & findShortcutConflicts: scope-aware conflict detection',
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 4. updateShortcutBinding, conflict replacement, reset & customization counts
+// 4. Persistence, v1 -> v2 Migration, Conflict Replacement & Reset
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('4. persistence & mutations: rebind, conflict replacement, reset & countCustomizedShortcuts', () => {
+test('4. persistence & v1->v2 migration: KeyB->KeyS, conflict pruning, rebind & reset', () => {
   withMockLocalStorage((storage) => {
+    assert.equal(SHORTCUTS_STORAGE_KEY, 'scholarkit:shortcuts:v2');
+    assert.equal(SHORTCUTS_STORAGE_KEY_V1, 'scholarkit:shortcuts:v1');
+
+    // Deterministic v1 -> v2 migration unit check
+    const migratedDirect = migrateShortcutBindingsV1ToV2({
+      'card-bookmark': 'KeyB', // legacy v1 default -> skipped -> adopts KeyS
+      'card-next': 'KeyL', // non-conflicting custom -> preserved
+      'card-note': 'Digit6', // conflicts with new v2 card-flag-red -> pruned back to KeyN
+      'card-ask-ai': '', // explicit unbind -> preserved
+    });
+    assert.equal(migratedDirect['card-bookmark'], 'KeyS');
+    assert.equal(migratedDirect['card-next'], 'KeyL');
+    assert.equal(migratedDirect['card-note'], 'KeyN');
+    assert.equal(migratedDirect['card-ask-ai'], '');
+
+    // Lazy storage migration on loadShortcutBindings()
+    storage.setItem(
+      SHORTCUTS_STORAGE_KEY_V1,
+      JSON.stringify({
+        'card-bookmark': 'KeyB',
+        'card-next': 'KeyL',
+        'card-note': 'Digit7',
+      }),
+    );
+    const loadedFromV1 = loadShortcutBindings();
+    assert.equal(loadedFromV1['card-bookmark'], 'KeyS');
+    assert.equal(loadedFromV1['card-next'], 'KeyL');
+    assert.equal(loadedFromV1['card-note'], 'KeyN');
+    assert.ok(storage.getItem(SHORTCUTS_STORAGE_KEY)?.includes('"card-next":"KeyL"'));
+
+    resetAllShortcutBindings();
     const defaults = getDefaultShortcutBindings();
     assert.equal(countCustomizedShortcuts(defaults), 0);
     assert.equal(isShortcutCustomized('card-next', defaults), false);
 
-    // Normal non-conflicting rebind persists to localStorage
+    // Normal non-conflicting rebind persists to v2 localStorage
     const rebindRes = updateShortcutBinding('card-next', 'KeyL');
     assert.equal(rebindRes.applied, true);
     assert.deepEqual(rebindRes.conflicts, []);
@@ -304,7 +381,7 @@ test('4. persistence & mutations: rebind, conflict replacement, reset & countCus
     assert.equal(isShortcutCustomized('card-prev', afterSingleReset), false);
     assert.equal(countCustomizedShortcuts(afterSingleReset), 1); // card-next is still unbound ''
 
-    // saveShortcutBindings with empty overrides + resetAllShortcutBindings cleans storage
+    // saveShortcutBindings with custom override + resetAllShortcutBindings cleans storage
     const savedCustom = saveShortcutBindings({ 'toggle-ai-tutor': 'Alt+KeyQ' });
     assert.equal(savedCustom['toggle-ai-tutor'], 'Alt+KeyQ');
     assert.equal(countCustomizedShortcuts(savedCustom), 1);
@@ -317,10 +394,10 @@ test('4. persistence & mutations: rebind, conflict replacement, reset & countCus
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 5. isShortcutBlockedTarget recording guard
+// 5. Hardened isShortcutBlockedTarget guard (recording, any popover, ARIA inputs)
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('5. isShortcutBlockedTarget: always blocks when [data-sk-shortcut-recording="true"] is present', () => {
+test('5. isShortcutBlockedTarget: recording, any [data-sk-popover="true"] & ARIA input roles', () => {
   const plainEvent = {
     target: {
       tagName: 'DIV',
@@ -343,26 +420,38 @@ test('5. isShortcutBlockedTarget: always blocks when [data-sk-shortcut-recording
     true,
   );
 
-  // Target-level ancestor recording attribute also blocks
+  // ANY open [data-sk-popover="true"] (even without data-sk-modal-keys) blocks bare shortcuts!
+  const popoverDoc = {
+    querySelector: (sel: string) => (sel === '[data-sk-popover="true"]' ? {} : null),
+  };
+  assert.equal(isShortcutBlockedTarget(plainEvent, { documentRef: popoverDoc }), true);
   assert.equal(
-    isShortcutBlockedTarget(
-      {
-        target: {
-          tagName: 'BUTTON',
-          closest: (sel: string) =>
-            sel.includes('data-sk-shortcut-recording="true"') ? {} : null,
-        },
-      },
-      {
-        allowWhenDialogOpen: true,
-        allowInDrawer: true,
-        documentRef: { querySelector: () => null },
-      },
-    ),
-    true,
+    isShortcutBlockedTarget(plainEvent, {
+      allowWhenPopoverOpen: true,
+      documentRef: popoverDoc,
+    }),
+    false,
   );
 
-  // When not recording and no modal/input, target is not blocked
+  // ARIA typing roles (textbox, searchbox, combobox, spinbutton) are blocked
+  for (const role of ['textbox', 'searchbox', 'combobox', 'spinbutton']) {
+    assert.equal(
+      isShortcutBlockedTarget(
+        {
+          target: {
+            tagName: 'DIV',
+            getAttribute: (name: string) => (name === 'role' ? role : null),
+            closest: () => null,
+          },
+        },
+        { documentRef: { querySelector: () => null } },
+      ),
+      true,
+      `ARIA role="${role}" must block shortcuts`,
+    );
+  }
+
+  // Plain non-editing target with no open modal/popover is allowed
   assert.equal(
     isShortcutBlockedTarget(plainEvent, {
       documentRef: { querySelector: () => null },

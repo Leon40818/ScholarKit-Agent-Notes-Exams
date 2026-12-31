@@ -33,8 +33,10 @@ import { evaluateQuestion, hasQuestionAnswer } from './grading';
 import { useI18n } from '@/lib/i18n';
 import {
   formatShortcutCombo,
-  matchesShortcutEvent,
+  isShortcutBlockedTarget,
+  matchesShortcutAction,
   useShortcutBindings,
+  type ShortcutActionId,
 } from '@/lib/shortcuts';
 import { cn, formatTimer, isObjectiveType } from '@/lib/utils';
 
@@ -694,7 +696,8 @@ export function ExamWorkbench({
           patch.isCorrect !== undefined ||
           patch.checkedRubricIds !== undefined ||
           patch.partCheckedRubricIds !== undefined ||
-          patch.partEarnedMarks !== undefined;
+          patch.partEarnedMarks !== undefined ||
+          patch.rubricSelfGraded !== undefined;
         if (currentQ && rubricTouched) {
           const sourceExamId = currentQ.examId || exam.id;
           const isWrong = updatedResp.isCorrect === false;
@@ -857,58 +860,54 @@ export function ExamWorkbench({
     showToast,
   ]);
 
-  // Power-user keyboard shortcuts (disabled when typing, recording shortcuts, or when any modal dialog is open)
+  // Layer-2 Exam Keyboard Routing via central shortcuts registry (preserves 5 options: 1–5 / A–E; 6–0 & Shift+F stay silent)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      if (document.querySelector('[data-sk-shortcut-recording="true"]')) return;
+      if (confirmSubmitOpen || scratchpadOpen) return;
 
       const target = e.target as HTMLElement | null;
       const activeEl = document.activeElement as HTMLElement | null;
-      const isTyping =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable ||
-          target.getAttribute('role') === 'separator');
-      const inOverlay = Boolean(
-        target?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]') ||
-          activeEl?.closest('[data-testid="context-drawer"], [data-testid="concept-collection-popover"]'),
-      );
-      if (isTyping || inOverlay || confirmSubmitOpen || scratchpadOpen) return;
+      if (target?.getAttribute('role') === 'separator') return;
+      if (
+        activeEl?.closest('[data-testid="context-drawer"], [data-sk-popover="true"]')
+      ) {
+        return;
+      }
 
-      const hasModalDialog = Boolean(
-        document.querySelector('[role="dialog"], [role="alertdialog"]'),
-      );
-
-      if (matchesShortcutEvent(e, shortcutBindings['toggle-shortcut-help'])) {
-        if (hasModalDialog && !shortcutsOpen) return;
+      if (matchesShortcutAction(e, 'toggle-shortcut-help', shortcutBindings)) {
+        if (isShortcutBlockedTarget(e, { allowWhenDialogOpen: shortcutsOpen })) return;
+        const otherModal = document.querySelector(
+          '[role="dialog"]:not([data-testid="exam-shortcuts-dialog"]), [role="alertdialog"]',
+        );
+        if (otherModal) return;
         e.preventDefault();
         setShortcutsOpen((v) => !v);
         return;
       }
-      if (shortcutsOpen || hasModalDialog || showReport) return;
 
-      const noMods = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
-      const key = e.key.toLowerCase();
+      if (shortcutsOpen || showReport) return;
+      if (isShortcutBlockedTarget(e)) return;
 
-      if (
-        matchesShortcutEvent(e, shortcutBindings['exam-next']) ||
-        (noMods && e.key === 'ArrowRight')
-      ) {
+      if (matchesShortcutAction(e, 'exam-next', shortcutBindings)) {
         e.preventDefault();
         navigateToQuestion(latestRef.current.currentIndex + 1);
-      } else if (
-        matchesShortcutEvent(e, shortcutBindings['exam-prev']) ||
-        (noMods && e.key === 'ArrowLeft')
-      ) {
+        return;
+      }
+
+      if (matchesShortcutAction(e, 'exam-prev', shortcutBindings)) {
         e.preventDefault();
         navigateToQuestion(latestRef.current.currentIndex - 1);
-      } else if (matchesShortcutEvent(e, shortcutBindings['exam-flag'])) {
+        return;
+      }
+
+      if (matchesShortcutAction(e, 'exam-flag', shortcutBindings)) {
         e.preventDefault();
         updateCurrentResponse({ flagged: !currentResp.flagged });
-      } else if (noMods && key === 'enter' && mode === 'practice' && !currentResp.submitted) {
+        return;
+      }
+
+      const noMods = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      if (noMods && e.key.toLowerCase() === 'enter' && mode === 'practice' && !currentResp.submitted) {
         if (
           target?.closest(
             'button, a, summary, [role="button"], [role="menuitem"], [role="option"]',
@@ -918,21 +917,23 @@ export function ExamWorkbench({
         }
         e.preventDefault();
         handleCheckPractice();
-      } else if (
-        noMods &&
+        return;
+      }
+
+      if (
         currentQuestion &&
         isObjectiveType(currentQuestion.type) &&
         currentQuestion.options
       ) {
-        const numIdx = ['1', '2', '3', '4', '5'].indexOf(key);
-        const byLetter = currentQuestion.options.find(
-          (o) => o.key.toLowerCase() === key,
-        );
-        const targetOpt =
-          numIdx >= 0 ? currentQuestion.options[numIdx] : byLetter;
         const isLocked =
           finished || (mode === 'practice' && Boolean(currentResp.submitted));
-        if (targetOpt && !isLocked) {
+        if (isLocked) return;
+
+        for (let optIdx = 0; optIdx < 5; optIdx++) {
+          const actionId = `exam-option-${optIdx + 1}` as ShortcutActionId;
+          if (!matchesShortcutAction(e, actionId, shortcutBindings)) continue;
+          const targetOpt = currentQuestion.options[optIdx];
+          if (!targetOpt) return;
           e.preventDefault();
           handleTelemetryModality('keyboard');
           const curSel = currentResp.selectedKeys ?? [];
@@ -944,6 +945,7 @@ export function ExamWorkbench({
           } else {
             updateCurrentResponse({ selectedKeys: [targetOpt.key] });
           }
+          return;
         }
       }
     };
@@ -1558,14 +1560,14 @@ export function ExamWorkbench({
 
       {/* Shortcuts Help Modal */}
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-        <DialogContent>
+        <DialogContent data-testid="exam-shortcuts-dialog">
           <DialogTitle>
             {locale === 'en' ? 'Exam Keyboard Shortcuts' : '刷题快捷键一览'}
           </DialogTitle>
           <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
             {[
               [
-                '1–5 / A–D',
+                '1–5 / A–E',
                 locale === 'en' ? 'Select or toggle option' : '选择或勾选选项',
               ],
               [

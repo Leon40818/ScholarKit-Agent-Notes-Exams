@@ -53,8 +53,8 @@ export function WriteOnlySecretInput({
         data-testid={testId}
         data-secret-state="vault_locked"
         className={cn(
-          'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sem-warn/40 bg-sem-warn-soft/35 px-3',
-          compact ? 'py-1.5' : 'py-2',
+          'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sem-warn/40 bg-sem-warn-soft/35',
+          compact ? 'px-3 py-1.5' : 'min-h-10 px-3.5 py-2',
           className,
         )}
       >
@@ -88,8 +88,8 @@ export function WriteOnlySecretInput({
         data-testid={testId}
         data-secret-state="persisted_locked"
         className={cn(
-          'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/50 px-3',
-          compact ? 'py-1.5' : 'py-2',
+          'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/50',
+          compact ? 'px-3 py-1.5' : 'min-h-10 px-3.5 py-2',
           className,
         )}
       >
@@ -139,8 +139,8 @@ export function WriteOnlySecretInput({
         data-testid={testId}
         data-secret-state="clearing"
         className={cn(
-          'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sem-core/35 bg-sem-core-soft/35 px-3',
-          compact ? 'py-1.5' : 'py-2',
+          'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sem-core/35 bg-sem-core-soft/35',
+          compact ? 'px-3 py-1.5' : 'min-h-10 px-3.5 py-2',
           className,
         )}
       >
@@ -216,8 +216,8 @@ export function WriteOnlySecretInput({
               }
             }}
             className={cn(
-              'w-full rounded-lg border border-border bg-surface pl-3 pr-9 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground/80 focus:border-primary focus:outline-none',
-              compact ? 'h-8' : 'h-9',
+              'w-full rounded-lg border border-border bg-surface font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground/80 focus:border-primary focus:outline-none',
+              compact ? 'h-8 pl-3 pr-9' : 'h-10 pl-3.5 pr-10',
             )}
           />
           <button

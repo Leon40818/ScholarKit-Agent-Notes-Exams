@@ -605,12 +605,25 @@ test('2. ai-compaction & ai-store: closeFencesAndMath, degraded/LLM rehydration,
     },
   );
 
-  // 2d. detectRepeatAskStall counts across compaction_anchor and triggers at >= 3
+  // 2d. detectRepeatAskStall counts across compaction_anchor, triggers at >= 3,
+  // and (B10) is NEVER polluted by passive assistant.citedConcepts!
   const stallMessages: AiMessageRecord[] = [
     { id: 'u-1', role: 'user', content: '2PL 怎么保证可串行化？', anchorConceptId: 'c-2pl', createdAt: 1 },
-    { id: 'a-1', role: 'assistant', content: '按锁点排序', createdAt: 2 },
+    {
+      id: 'a-1',
+      role: 'assistant',
+      content: '按锁点排序',
+      citedConcepts: [{ conceptId: 'c-aries', titleZh: 'ARIES', titleEn: 'ARIES', moduleId: 'mod-2' }],
+      createdAt: 2,
+    },
     { id: 'u-2', role: 'user', content: '那 2PL 为什么会死锁？', anchorConceptId: 'c-2pl', createdAt: 3 },
-    { id: 'a-2', role: 'assistant', content: '等待图可能成环', createdAt: 4 },
+    {
+      id: 'a-2',
+      role: 'assistant',
+      content: '等待图可能成环',
+      citedConcepts: [{ conceptId: 'c-aries', titleZh: 'ARIES', titleEn: 'ARIES', moduleId: 'mod-2' }],
+      createdAt: 4,
+    },
     {
       id: 'anc-mid',
       role: 'assistant',
@@ -620,13 +633,23 @@ test('2. ai-compaction & ai-store: closeFencesAndMath, degraded/LLM rehydration,
       createdAt: 5,
     },
     { id: 'u-3', role: 'user', content: '还是没太明白 2PL 的锁点', anchorConceptId: 'c-2pl', createdAt: 6 },
-    { id: 'a-3', role: 'assistant', content: '换个例子解释', createdAt: 7 },
+    {
+      id: 'a-3',
+      role: 'assistant',
+      content: '换个例子解释',
+      citedConcepts: [{ conceptId: 'c-aries', titleZh: 'ARIES', titleEn: 'ARIES', moduleId: 'mod-2' }],
+      createdAt: 7,
+    },
   ];
   assert.equal(detectRepeatAskStall(stallMessages.slice(0, 4), 'c-2pl').stalled, false);
   const stall = detectRepeatAskStall(stallMessages, 'c-2pl');
   assert.equal(stall.stalled, true);
   assert.equal(stall.count, 3);
   assert.equal(stall.suggestedModeId, 'feynman_intuition');
+  // B10 isolation: passive RAG citations on c-aries across 3 turns MUST NOT falsely flag c-aries as stalled
+  const passiveStall = detectRepeatAskStall(stallMessages, 'c-aries');
+  assert.equal(passiveStall.stalled, false);
+  assert.equal(passiveStall.count, 0);
 
   // 2e. buildHistoryWindow anchors compaction_anchor & adds conceptPointers to deliveredConceptIds
   const win = buildHistoryWindow(stallMessages, 'standard');

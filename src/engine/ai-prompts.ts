@@ -133,6 +133,17 @@ export const EXTENDED_EXPERT_AGENTS: readonly AiPromptMode[] = [
       '【专项技能：考后诊断与学习规划师 (exam_coach)】严格按以下 3 个结构化板块输出：\n1. **失分归因诊断**：明确区分「核心知识缺口」vs「审题/节奏失误（快而错、时间沉没、对改错、后半程疲软）」vs「特定考察类型解题策略缺失」；\n2. **按天可执行复习日程表**：结合距考天数、薄弱知识点优先级与每日闪卡复习负荷，具体安排每天看哪几张知识卡、刷哪组闪卡、练哪类题型；\n3. **最薄弱考察类型破题方法论 + 2–3 道即时定向变式微练题**（先出题给提示，答案与逐项排错解析放在文末分隔线后）。',
     starterPrompt: '请根据我本场考试的 8 维诊断数据，给出失分归因、按天复习日程以及 2–3 道薄弱考察类型定向微练题。',
   },
+  {
+    id: 'mnemonic_master',
+    label: '认知速记口诀师',
+    shortLabel: '速记口诀',
+    description: '5 步防幻觉口诀生成法：严格提炼原子考眼、输出 ≤28 字短句口诀、逐字反向解码校验并标出防套错例外。',
+    ragBias: 'balanced',
+    isBuiltIn: true,
+    systemInstruction:
+      '【专项技能：认知速记口诀师 (mnemonic_master)】严禁为了押韵而篡改、遗漏或捏造学科原意！严格按以下 5 步输出：\n1. **原子考眼拆解**：先剥离出 3–6 个最核心且不可省略的原始要点（保留英文术语）；\n2. **双方案短口诀**：分别给出「短句顺口溜」和「画面/首字联想法」各 1 个，每条口诀正文严格 **≤ 28 字**；\n3. **100% 逐字反向解码校验表**：用表格把推荐口诀的每个字/词严格映射回原始要点，确认零漏项、零篡改；\n4. **防套错例外提醒**：用 1 句话指出该口诀不适用的边界或考试最爱挖的坑；\n5. **统一可提取区块**：在文末单独输出一行标准引用块，格式严格为：\n> **速记口诀**：<最佳 1 条 ≤28 字口诀正文>',
+    starterPrompt: '请用 5 步防幻觉口诀法，帮我为当前核心知识点提炼一条忠于原意的速记口诀并附上逐字解码表。',
+  },
 ] as const;
 
 export const ALL_BUILT_IN_AGENTS: readonly AiPromptMode[] = [
@@ -156,7 +167,42 @@ export const WORKFLOW_PROMPT_MODE_IDS = [
   'cram_quiz',
   'drill_from_errors',
   'exam_coach',
+  'mnemonic_master',
 ] as const;
+
+/**
+ * Strictly O(N) single-pass line scanner extracting the standardized mnemonic callout
+ * (`> **速记口诀**：...` or `> **Mnemonic**: ...`) with zero backtracking regexes (ReDoS-proof).
+ */
+export function extractMnemonicBlock(markdown: string): string | null {
+  if (typeof markdown !== 'string' || !markdown) return null;
+  const lines = markdown.split(/\r?\n/);
+  const prefixes = [
+    '**速记口诀**：',
+    '**速记口诀**:',
+    '速记口诀：',
+    '速记口诀:',
+    '**Mnemonic**:',
+    '**Mnemonic**：',
+    'Mnemonic:',
+  ];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].trim();
+    if (!line.startsWith('>')) continue;
+    while (line.startsWith('>')) {
+      line = line.slice(1).trimStart();
+    }
+    for (const prefix of prefixes) {
+      if (line.startsWith(prefix)) {
+        const body = line.slice(prefix.length).trim();
+        if (body.length > 0) {
+          return body.slice(0, 200);
+        }
+      }
+    }
+  }
+  return null;
+}
 
 export type AiSkillId = 'cite' | 'pitfall' | 'compare' | 'derive' | 'quiz' | 'draw';
 

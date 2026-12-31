@@ -12,10 +12,61 @@ import {
 import { formatRelativeDue } from '@/lib/utils';
 import type { FlagColor } from '@/lib/flags';
 import { isWeakMastery } from '@/lib/mastery';
+import type { AutomationCasFieldEntry } from '@/lib/srs-automation-rules';
+import {
+  computeAdaptiveSchedule,
+  validateCustomFormulaSandbox,
+  type SchedulingMode,
+} from '@/lib/srs-formula';
 
 export const FSRS_DECK_SETTINGS_KEY = 'scholarkit:fsrs-deck-settings:v1';
 export const FSRS_DAILY_NEW_TRACKER_KEY = 'scholarkit:fsrs-daily-new:v1';
+export const FLASHCARD_UI_PREFS_KEY = 'scholarkit:flashcard-ui-prefs:v1';
 export const MAX_FSRS_UNDO_STACK = 10;
+
+export type FlashcardViewMode = 'standard' | 'vertical_feed';
+
+export interface FlashcardUiPrefs {
+  viewMode: FlashcardViewMode;
+  feedGuideSeen?: boolean;
+}
+
+export const DEFAULT_FLASHCARD_UI_PREFS: FlashcardUiPrefs = {
+  viewMode: 'standard',
+  feedGuideSeen: false,
+};
+
+export function normalizeFlashcardUiPrefs(raw: unknown): FlashcardUiPrefs {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_FLASHCARD_UI_PREFS };
+  const obj = raw as Record<string, unknown>;
+  return {
+    viewMode: obj.viewMode === 'vertical_feed' ? 'vertical_feed' : 'standard',
+    feedGuideSeen: Boolean(obj.feedGuideSeen),
+  };
+}
+
+export function loadFlashcardUiPrefs(): FlashcardUiPrefs {
+  if (typeof window === 'undefined') return { ...DEFAULT_FLASHCARD_UI_PREFS };
+  try {
+    const raw = window.localStorage.getItem(FLASHCARD_UI_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_FLASHCARD_UI_PREFS };
+    return normalizeFlashcardUiPrefs(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_FLASHCARD_UI_PREFS };
+  }
+}
+
+export function saveFlashcardUiPrefsLocal(prefs: FlashcardUiPrefs): FlashcardUiPrefs {
+  const norm = normalizeFlashcardUiPrefs(prefs);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(FLASHCARD_UI_PREFS_KEY, JSON.stringify(norm));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return norm;
+}
 
 export interface FsrsDeckSettings {
   requestRetention: number; // 0.80..0.95 (default 0.90)
@@ -24,6 +75,10 @@ export interface FsrsDeckSettings {
   learningStepsMinutes: number[]; // strictly < 1440 (default [1, 10])
   buryRelatedClozeSiblings: boolean; // default true
   leechThreshold: number; // default 4
+  /** Unified v4.5 scheduling mode: 'cram' (exam adaptive) | 'long_term' (score exponential) | 'fsrs' (smart curve). */
+  schedulingMode?: SchedulingMode;
+  customFormulaEnabled?: boolean;
+  customFormula?: string;
 }
 
 export const DEFAULT_FSRS_DECK_SETTINGS: FsrsDeckSettings = {
@@ -33,6 +88,9 @@ export const DEFAULT_FSRS_DECK_SETTINGS: FsrsDeckSettings = {
   learningStepsMinutes: [1, 10],
   buryRelatedClozeSiblings: true,
   leechThreshold: 4,
+  schedulingMode: 'fsrs',
+  customFormulaEnabled: false,
+  customFormula: '',
 };
 
 export interface FsrsUndoEntry {
@@ -41,6 +99,15 @@ export interface FsrsUndoEntry {
   reviewLogId?: string;
   wasNewCard: boolean;
   buriedSiblingSnapshots: Array<{ id: string; previousBuriedUntilDate?: string }>;
+  dailyStatDelta?: {
+    date: string;
+    fsrsReviewed: number;
+    fsrsPassed: number;
+    fsrsAgain: number;
+  };
+  conceptId?: string;
+  automationRollback?: AutomationCasFieldEntry[];
+  triggeredRuleLabels?: string[];
   createdAt: number;
 }
 
@@ -113,6 +180,14 @@ export function normalizeFsrsDeckSettings(raw: unknown): FsrsDeckSettings {
       .map((n) => Math.round(n));
     if (valid.length > 0) learningStepsMinutes = valid.slice(0, 4);
   }
+  const schedulingMode: SchedulingMode =
+    obj.schedulingMode === 'cram' || obj.schedulingMode === 'long_term' || obj.schedulingMode === 'fsrs'
+      ? obj.schedulingMode
+      : 'fsrs';
+  const rawFormula = typeof obj.customFormula === 'string' ? obj.customFormula.trim().slice(0, 256) : '';
+  const formulaValid = rawFormula ? validateCustomFormulaSandbox(rawFormula).ok : false;
+  const customFormulaEnabled = Boolean(obj.customFormulaEnabled && formulaValid);
+
   return {
     requestRetention: clampRequestRetention(
       typeof obj.requestRetention === 'number' ? obj.requestRetention : undefined,
@@ -125,6 +200,9 @@ export function normalizeFsrsDeckSettings(raw: unknown): FsrsDeckSettings {
         ? obj.buryRelatedClozeSiblings
         : DEFAULT_FSRS_DECK_SETTINGS.buryRelatedClozeSiblings,
     leechThreshold,
+    schedulingMode,
+    customFormulaEnabled,
+    customFormula: formulaValid ? rawFormula : '',
   };
 }
 
@@ -154,8 +232,17 @@ export function saveFsrsDeckSettings(courseId: string, settings: FsrsDeckSetting
   return normalized;
 }
 
-export function loadDailyNewStudiedCount(courseId: string, todayYmd = getLocalYmd()): number {
-  if (typeof window === 'undefined') return 0;
+const memoryDailyNewMap: Record<string, { date: string; count: number }> = {};
+
+export function loadDailyNewStudiedCount(
+  courseId: string,
+  todayYmd = getLocalYmd(),
+  options?: { memoryOnly?: boolean },
+): number {
+  if (options?.memoryOnly || typeof window === 'undefined') {
+    const entry = memoryDailyNewMap[courseId];
+    return entry && entry.date === todayYmd ? Math.max(0, entry.count) : 0;
+  }
   try {
     const raw = window.localStorage.getItem(FSRS_DAILY_NEW_TRACKER_KEY);
     if (!raw) return 0;
@@ -172,10 +259,12 @@ export function updateDailyNewStudiedCount(
   courseId: string,
   delta: number,
   todayYmd = getLocalYmd(),
+  options?: { memoryOnly?: boolean },
 ): number {
-  const prev = loadDailyNewStudiedCount(courseId, todayYmd);
+  const prev = loadDailyNewStudiedCount(courseId, todayYmd, options);
   const next = Math.max(0, prev + delta);
-  if (typeof window !== 'undefined') {
+  memoryDailyNewMap[courseId] = { date: todayYmd, count: next };
+  if (!options?.memoryOnly && typeof window !== 'undefined') {
     try {
       const raw = window.localStorage.getItem(FSRS_DAILY_NEW_TRACKER_KEY);
       const all = raw ? (JSON.parse(raw) as Record<string, { date: string; count: number }>) : {};
@@ -446,14 +535,52 @@ export function pushUndoEntry(
 }
 
 export function previewDualTrackGrades(
-  cardJson: string,
+  cardOrJson: string | StoredFsrsCard,
   now = new Date(),
   settings?: Partial<FsrsDeckSettings>,
+  examDateTime?: string,
 ): GradePreview[] {
   const norm = normalizeFsrsDeckSettings(settings);
+  const cardJson = typeof cardOrJson === 'string' ? cardOrJson : cardOrJson.cardJson;
   const prevState = getCardQueueState(cardJson);
   const nowMs = now.getTime();
   const basePreviews = previewCardGrades(deserializeCard(cardJson), now, norm.requestRetention);
+  const mode = norm.schedulingMode ?? 'fsrs';
+
+  if (
+    typeof cardOrJson !== 'string' &&
+    (mode !== 'fsrs' || norm.customFormulaEnabled || (prevState === 'new'))
+  ) {
+    return basePreviews.map((g) => {
+      const sched = computeAdaptiveSchedule({
+        card: cardOrJson,
+        grade: g.key,
+        mode,
+        nowMs,
+        requestRetention: norm.requestRetention,
+        examDateTime,
+        customFormula: norm.customFormula,
+        customFormulaEnabled: norm.customFormulaEnabled,
+      });
+      const shortDue =
+        mode === 'fsrs' && !norm.customFormulaEnabled
+          ? computeShortTermLearningDueAt(
+              g.key,
+              prevState,
+              sched.dueAt,
+              nowMs,
+              norm.learningStepsMinutes,
+            )
+          : sched.learningDueAt;
+      const effectiveDue = shortDue ?? sched.dueAt;
+      return {
+        ...g,
+        dueAt: effectiveDue,
+        nextDueLabel: formatRelativeDue(effectiveDue, nowMs),
+      };
+    });
+  }
+
   return basePreviews.map((g) => {
     const shortDue = computeShortTermLearningDueAt(
       g.key,

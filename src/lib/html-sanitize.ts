@@ -11,6 +11,21 @@
  *   `.sk-cloze` / `.sk-term` interactive spans/buttons, GFM tables, lists, and raster images.
  */
 
+import { isStudyColor } from './annotation-colors';
+import { USER_CLOZE_ID_RE } from './inline-clozes';
+
+export type SanitizeHtmlMode = 'default' | 'user_flashcard';
+
+export interface SanitizeStudyHtmlOptions {
+  /**
+   * - `'default'`: Allows standard study layout classes on compiled course HTML.
+   * - `'user_flashcard'`: Strictly allowlists safe rendering class tokens (`sk-*`, `katex*`,
+   *   Shiki, and benign inline typography) while stripping positioning/overlay/UI-redressing
+   *   classes (`fixed`, `absolute`, `sticky`, `inset-*`, `z-*`, `w-screen`, `h-screen`, etc.).
+   */
+  mode?: SanitizeHtmlMode;
+}
+
 const ALLOWED_HTML_TAGS = new Set<string>([
   'p',
   'div',
@@ -122,6 +137,10 @@ const ALLOWED_GLOBAL_HTML_ATTRS = new Set<string>([
   'aria-pressed',
   'aria-expanded',
   'data-cloze-id',
+  'data-cloze-color',
+  'data-checked',
+  'data-user-cloze-id',
+  'data-sk-suppressed-cloze-id',
   'data-answer',
   'data-hint',
   'data-hint-label',
@@ -370,7 +389,164 @@ export function isSafeImageSrc(raw: string): boolean {
   return false;
 }
 
-export function sanitizeInlineStyle(rawStyle: string): string {
+const SUPPRESSED_CLOZE_ID_RE = /^[a-z0-9_:.-]{1,120}$/i;
+
+// Positioning / viewport / stacking / overlay tokens strictly blocked in `user_flashcard` mode
+const UI_REDRESSING_CLASS_TOKEN_RE =
+  /(?:^|:)!?-?(?:fixed|absolute|sticky|static|relative|inset(?:-|$)|top-|right-|bottom-|left-|start-|end-|z-|w-screen|h-screen|min-w-screen|min-h-screen|max-w-screen|max-h-screen|w-dvw|h-dvh|min-h-dvh|backdrop-|pointer-events-|overscroll-|translate-|scale-|rotate-)/i;
+
+// Known internal KaTeX layout & symbol classes emitted by `katex.renderToString`
+const KATEX_INTERNAL_SAFE_CLASSES = new Set<string>([
+  'base',
+  'strut',
+  'pstrut',
+  'mord',
+  'mbin',
+  'mrel',
+  'mopen',
+  'mclose',
+  'mpunct',
+  'minner',
+  'mop',
+  'msubsup',
+  'msupsub',
+  'vlist',
+  'vlist-t',
+  'vlist-t2',
+  'vlist-r',
+  'vlist-s',
+  'sizing',
+  'mtight',
+  'mfrac',
+  'frac-line',
+  'mspace',
+  'sqrt',
+  'sqrt-sign',
+  'sqrt-line',
+  'accent',
+  'accent-body',
+  'overline',
+  'overline-line',
+  'underline',
+  'underline-line',
+  'delimsizing',
+  'delimcenter',
+  'delim-size1',
+  'delim-size4',
+  'nulldelimiter',
+  'op-symbol',
+  'small-op',
+  'large-op',
+  'op-limits',
+  'mtable',
+  'arraycolsep',
+  'vertical-separator',
+  'eqn-num',
+  'tag',
+  'amsrm',
+  'svg-align',
+  'hide-tail',
+  'halfarrow-left',
+  'halfarrow-right',
+  'brace-left',
+  'brace-center',
+  'brace-right',
+  'stretchy',
+  'x-arrow',
+  'boxpad',
+  'fbox',
+  'colorbox',
+  'Rule',
+]);
+
+// Benign typography / spacing classes used by built-in seed & personal flashcard templates
+const SAFE_FLASHCARD_TYPOGRAPHY_CLASSES = new Set<string>([
+  'shiki',
+  'line',
+  'text-xs',
+  'text-sm',
+  'text-base',
+  'text-lg',
+  'font-medium',
+  'font-semibold',
+  'font-bold',
+  'font-mono',
+  'italic',
+  'uppercase',
+  'tracking-wide',
+  'leading-relaxed',
+  'text-foreground',
+  'text-muted-foreground',
+  'text-primary',
+  'text-sem-ok',
+  'text-inherit',
+  'mt-1',
+  'mt-2',
+  'mt-3',
+  'mb-1',
+  'mb-2',
+  'my-2',
+  'my-3',
+  'px-0.5',
+  'px-1',
+  'px-1.5',
+  'py-0.5',
+  'rounded',
+  'rounded-sm',
+  'border',
+  'border-border',
+]);
+
+const SAFE_FLASHCARD_CLASS_PREFIX_RE =
+  /^(?:sk-[a-z0-9_-]+|katex(?:-[a-z0-9_-]+)?|language-[a-z0-9_+-]+|reset-size(?:[1-9]|1[01])|size(?:[1-9]|1[01])|col-align-[clr]|math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|normal)?)$/i;
+
+export function sanitizeHtmlClassValue(
+  rawClass: string,
+  mode: SanitizeHtmlMode = 'default',
+): string {
+  if (typeof rawClass !== 'string' || !rawClass.trim()) return '';
+  if (mode !== 'user_flashcard') {
+    return rawClass;
+  }
+  const kept: string[] = [];
+  for (const token of rawClass.trim().split(/\s+/)) {
+    if (!token) continue;
+    if (UI_REDRESSING_CLASS_TOKEN_RE.test(token)) continue;
+    if (
+      SAFE_FLASHCARD_CLASS_PREFIX_RE.test(token) ||
+      KATEX_INTERNAL_SAFE_CLASSES.has(token) ||
+      SAFE_FLASHCARD_TYPOGRAPHY_CLASSES.has(token)
+    ) {
+      kept.push(token);
+    }
+  }
+  return kept.join(' ');
+}
+
+function validateStrictCustomDataAttribute(attrLower: string, rawVal: string): string | null {
+  if (attrLower === 'data-cloze-color') {
+    const trimmed = rawVal.trim().toLowerCase();
+    return isStudyColor(trimmed) ? trimmed : null;
+  }
+  if (attrLower === 'data-checked') {
+    const trimmed = rawVal.trim().toLowerCase();
+    return trimmed === 'true' || trimmed === 'false' ? trimmed : null;
+  }
+  if (attrLower === 'data-user-cloze-id') {
+    const trimmed = rawVal.trim();
+    return USER_CLOZE_ID_RE.test(trimmed) ? trimmed : null;
+  }
+  if (attrLower === 'data-sk-suppressed-cloze-id') {
+    const trimmed = rawVal.trim();
+    return SUPPRESSED_CLOZE_ID_RE.test(trimmed) ? trimmed : null;
+  }
+  return rawVal;
+}
+
+export function sanitizeInlineStyle(
+  rawStyle: string,
+  mode: SanitizeHtmlMode = 'default',
+): string {
   if (!rawStyle) return '';
   const decoded = decodeEntitiesForInspection(rawStyle);
   if (/(?:expression|url\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding)/i.test(decoded)) {
@@ -385,6 +561,9 @@ export function sanitizeInlineStyle(rawStyle: string): string {
     if (!prop || !val) continue;
     if (!ALLOWED_INLINE_CSS_PROPS.has(prop)) continue;
     if (/[<>\\]|url\s*\(|expression\s*\(|javascript:/i.test(val)) continue;
+    if (mode === 'user_flashcard' && /\b\d+(?:\.\d+)?(?:vw|vh|dvw|dvh|svw|svh|lvw|lvh)\b/i.test(val)) {
+      continue;
+    }
     kept.push(`${prop}: ${val}`);
   }
   return kept.join('; ');
@@ -415,7 +594,10 @@ function escapeAttrValue(val: string): string {
 // Browser DOMParser Implementation (Primary)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function sanitizeHtmlWithDomParser(rawHtml: string): string {
+function sanitizeHtmlWithDomParser(
+  rawHtml: string,
+  mode: SanitizeHtmlMode = 'default',
+): string {
   const parser = new DOMParser();
   const doc = parser.parseFromString(`<body>${rawHtml}</body>`, 'text/html');
 
@@ -445,8 +627,20 @@ function sanitizeHtmlWithDomParser(rawHtml: string): string {
         } else {
           const wrapper = doc.createElement('span');
           wrapper.innerHTML = cleanedSvg;
-          if (wrapper.firstChild) {
-            el.parentNode?.replaceChild(wrapper.firstChild, el);
+          const svgChild = wrapper.firstElementChild;
+          if (svgChild) {
+            if (mode === 'user_flashcard' && svgChild.hasAttribute('class')) {
+              const safeSvgClass = sanitizeHtmlClassValue(
+                svgChild.getAttribute('class') ?? '',
+                mode,
+              );
+              if (safeSvgClass) svgChild.setAttribute('class', safeSvgClass);
+              else svgChild.removeAttribute('class');
+            }
+            if (mode === 'user_flashcard') {
+              svgChild.removeAttribute('id');
+            }
+            el.parentNode?.replaceChild(svgChild, el);
           } else {
             el.parentNode?.removeChild(el);
           }
@@ -477,7 +671,20 @@ function sanitizeHtmlWithDomParser(rawHtml: string): string {
           el.removeAttribute(attr.name);
           continue;
         }
-        if (attrName === 'href') {
+        if (attrName === 'class') {
+          const safeClass = sanitizeHtmlClassValue(attr.value, mode);
+          if (safeClass) el.setAttribute('class', safeClass);
+          else el.removeAttribute(attr.name);
+        } else if (
+          attrName === 'data-cloze-color' ||
+          attrName === 'data-checked' ||
+          attrName === 'data-user-cloze-id' ||
+          attrName === 'data-sk-suppressed-cloze-id'
+        ) {
+          const checkedVal = validateStrictCustomDataAttribute(attrName, attr.value);
+          if (checkedVal !== null) el.setAttribute(attrName, checkedVal);
+          else el.removeAttribute(attr.name);
+        } else if (attrName === 'href') {
           if (!isSafeLinkHref(attr.value)) {
             el.removeAttribute(attr.name);
           }
@@ -486,7 +693,7 @@ function sanitizeHtmlWithDomParser(rawHtml: string): string {
             el.removeAttribute(attr.name);
           }
         } else if (attrName === 'style') {
-          const safeCss = sanitizeInlineStyle(attr.value);
+          const safeCss = sanitizeInlineStyle(attr.value, mode);
           if (safeCss) el.setAttribute('style', safeCss);
           else el.removeAttribute(attr.name);
         } else if (attrName === 'type' && tag === 'button') {
@@ -634,11 +841,22 @@ function parseTagAttributes(attrString: string): Array<{ name: string; value: st
   return attrs;
 }
 
-function sanitizeHtmlFallback(rawHtml: string): string {
+function sanitizeHtmlFallback(
+  rawHtml: string,
+  mode: SanitizeHtmlMode = 'default',
+): string {
   // Handle nested <svg> blocks explicitly via sanitizeSvgFallback (strictly disallow <style> inside study HTML)
-  let out = rawHtml.replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, (svgBlock) =>
-    sanitizeSvgFallback(svgBlock, { allowStyleTag: false }),
-  );
+  let out = rawHtml.replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, (svgBlock) => {
+    const cleaned = sanitizeSvgFallback(svgBlock, { allowStyleTag: false });
+    if (mode !== 'user_flashcard' || !cleaned) return cleaned;
+    // Strip id & unsafe classes on SVG inside user_flashcard mode to prevent DOM Clobbering / UI Redressing
+    return cleaned
+      .replace(/\s+id="[^"]*"/gi, '')
+      .replace(/\s+class="([^"]*)"/gi, (_m, cls: string) => {
+        const safe = sanitizeHtmlClassValue(cls, mode);
+        return safe ? ` class="${escapeAttrValue(safe)}"` : '';
+      });
+  });
   out = stripDropBlocks(out, DROP_WITH_CONTENT_HTML_TAGS);
 
   return out.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g, (_match, slash: string, rawTag: string, rawAttrs: string) => {
@@ -662,7 +880,20 @@ function sanitizeHtmlFallback(rawHtml: string): string {
       const allowed = ALLOWED_GLOBAL_HTML_ATTRS.has(lower) || Boolean(tagSpecific?.has(lower));
       if (!allowed) continue;
 
-      if (lower === 'href') {
+      if (lower === 'class') {
+        const safeClass = sanitizeHtmlClassValue(value, mode);
+        if (safeClass) outAttrs.push(`class="${escapeAttrValue(safeClass)}"`);
+      } else if (
+        lower === 'data-cloze-color' ||
+        lower === 'data-checked' ||
+        lower === 'data-user-cloze-id' ||
+        lower === 'data-sk-suppressed-cloze-id'
+      ) {
+        const checkedVal = validateStrictCustomDataAttribute(lower, value);
+        if (checkedVal !== null) {
+          outAttrs.push(`${lower}="${escapeAttrValue(checkedVal)}"`);
+        }
+      } else if (lower === 'href') {
         if (!isSafeLinkHref(value)) continue;
         hasSafeHref = true;
         outAttrs.push(`href="${escapeAttrValue(value)}"`);
@@ -670,7 +901,7 @@ function sanitizeHtmlFallback(rawHtml: string): string {
         if (!isSafeImageSrc(value)) continue;
         outAttrs.push(`src="${escapeAttrValue(value)}"`);
       } else if (lower === 'style') {
-        const safeCss = sanitizeInlineStyle(value);
+        const safeCss = sanitizeInlineStyle(value, mode);
         if (safeCss) outAttrs.push(`style="${escapeAttrValue(safeCss)}"`);
       } else if (lower === 'type' && tag === 'button') {
         outAttrs.push('type="button"');
@@ -745,16 +976,20 @@ function sanitizeSvgFallback(rawSvg: string, options?: SanitizeSvgOptions): stri
 // Public API
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function sanitizeStudyHtml(rawHtml: string): string {
+export function sanitizeStudyHtml(
+  rawHtml: string,
+  options?: SanitizeStudyHtmlOptions,
+): string {
   if (!rawHtml || typeof rawHtml !== 'string') return '';
+  const mode: SanitizeHtmlMode = options?.mode ?? 'default';
   if (typeof DOMParser !== 'undefined') {
     try {
-      return sanitizeHtmlWithDomParser(rawHtml);
+      return sanitizeHtmlWithDomParser(rawHtml, mode);
     } catch {
-      return sanitizeHtmlFallback(rawHtml);
+      return sanitizeHtmlFallback(rawHtml, mode);
     }
   }
-  return sanitizeHtmlFallback(rawHtml);
+  return sanitizeHtmlFallback(rawHtml, mode);
 }
 
 export function sanitizeRenderedSvg(rawSvg: string, options?: SanitizeSvgOptions): string {

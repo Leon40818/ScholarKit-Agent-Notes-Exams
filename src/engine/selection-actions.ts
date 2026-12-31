@@ -99,6 +99,19 @@ export const DEFAULT_SELECTION_ACTIONS: readonly SelectionActionRecord[] = [
     order: 2,
     isDefault: true,
   },
+  {
+    id: 'default_mnemonic',
+    label: '口诀',
+    labelEn: 'Mnemonic',
+    icon: 'lightbulb',
+    promptTemplate:
+      '请把下面这段划词内容提炼为忠于原意、绝不篡改要点的速记口诀与逐字解码校验表：\n\n「{{selection}}」',
+    linkedModeId: 'mnemonic_master',
+    behavior: 'prefill',
+    enabled: true,
+    order: 3,
+    isDefault: true,
+  },
 ] as const;
 
 const DEFAULT_ID_SET = new Set(DEFAULT_SELECTION_ACTIONS.map((a) => a.id));

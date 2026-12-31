@@ -802,12 +802,9 @@ export function detectRepeatAskStall(
 
   for (const pair of recent) {
     const u = pair.user;
-    const a = pair.assistant;
+    // B10: Only count explicit user focus / direct mention of targetId; never let passive RAG citedConcepts pollute stall detection.
     const matchesConcept =
-      u.anchorConceptId === targetId ||
-      u.content.includes(targetId) ||
-      a?.anchorConceptId === targetId ||
-      Boolean(a?.citedConcepts?.some((c) => c.conceptId === targetId));
+      u.anchorConceptId === targetId || u.content.includes(targetId);
     if (matchesConcept) {
       count++;
       if (DERIVATION_CUE_REGEX.test(u.content)) {

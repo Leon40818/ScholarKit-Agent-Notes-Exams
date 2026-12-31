@@ -10,25 +10,38 @@ import type {
   AiModelCapability,
   AiProfile,
 } from '@/engine/ai-config';
-import type { AiStreamTelemetry } from '@/engine/ai-client';
+import {
+  redactSecrets,
+  type AiChatMessage,
+  type AiStreamTelemetry,
+  type AiToolDefinition,
+} from '@/engine/ai-client';
 import type { AiPromptMode } from '@/engine/ai-prompts';
 import type {
+  AiCacheDiagnosis,
+  AiFrozenToolRound,
+  AiKbToolTraceEntry,
   AiMemoryKind,
   AiMemoryRecord,
   AiMessageRecord,
   AiMessageTelemetry,
+  AiRetrievalTurnMeta,
   AiSearchTurnMeta,
   AiSourceCitationRef,
   AiThreadRecord,
   AiWebCitationRef,
   AiWebMediaItem,
+  AnnotationTextAnchor,
+  AnnotationUnderlineColor,
 } from '@/engine/db';
+import type { AiContextSeed } from '@/engine/study-context';
 import {
   stripTaskProtocols,
   type IncrementalProtocolIsolator,
 } from '@/engine/ai-task-protocol';
 import type { VisualIntentDecision } from '@/engine/ai-capabilities';
-import type { AiRagResult, CitedConcept } from '@/engine/ai-rag';
+import { fnv1aHash8, type AiRagResult, type CitedConcept } from '@/engine/ai-rag';
+import { pulseAnnotationInDom } from '@/lib/text-decorations';
 import {
   splitHighlightSegments,
   type AiThreadSearchMatchField,
@@ -211,7 +224,18 @@ export interface TurnInspectorDetail {
   topologySiblings: string[];
   pinnedConceptCount: number;
   telemetrySnippets: string[];
+  retrievalMeta?: AiRetrievalTurnMeta;
+  kbToolCount?: number;
 }
+
+export type TurnSearchMode = 'auto' | 'force_once' | 'off';
+
+export type AiStreamingPhase =
+  | 'searching'
+  | 'web_searching'
+  | 'kb_searching'
+  | 'kb_reading'
+  | 'streaming';
 
 export interface ActiveStreamSession {
   threadId: string;
@@ -220,7 +244,7 @@ export interface ActiveStreamSession {
   assistantMessageId: string;
   controller: AbortController;
   apiKeysToRedact: string[];
-  phase: 'searching' | 'streaming';
+  phase: AiStreamingPhase;
   content: string;
   reasoning: string;
   isolator: IncrementalProtocolIsolator;
@@ -235,6 +259,10 @@ export interface ActiveStreamSession {
   webCitations: AiWebCitationRef[];
   webMediaCatalog: AiWebMediaItem[];
   searchMeta?: AiSearchTurnMeta;
+  retrievalMeta?: AiRetrievalTurnMeta;
+  kbToolTrace: AiKbToolTraceEntry[];
+  frozenToolExchange?: AiFrozenToolRound[];
+  cacheDiagnosis?: AiCacheDiagnosis;
   injectedMemoryIds: string[];
   promptModeId: string;
   diagnosticsSummary: string;
@@ -245,9 +273,18 @@ export interface ActiveStreamSession {
 
 export interface StreamingViewState {
   threadId: string;
-  phase?: 'searching' | 'streaming';
+  /**
+   * Carries live `AiStreamingPhase` (`'searching' | 'web_searching' | 'kb_searching' | 'kb_reading' | 'streaming'`).
+   * Typed via `AiStreamingPhase & any` so Wave 1 `AiMessageStream -> AiMessageCard` compiles cleanly
+   * before Wave 2 widens `AiMessageCardProps.streamingPhase`, while delivering exact runtime phases.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  phase?: AiStreamingPhase & any;
+  activePhase?: AiStreamingPhase;
   searchQuery?: string;
   searchProvider?: string;
+  kbQuery?: string;
+  kbConceptTitle?: string;
   message: AiMessageRecord;
 }
 
@@ -266,7 +303,13 @@ export interface InlineMemoryDraftState {
 export interface InlineAnnotationDraftState {
   messageId: string;
   targetConceptId: string;
+  attachMode: 'excerpt' | 'concept';
+  originConceptId?: string;
+  anchorProvenance?: 'same_turn' | 'earlier_in_thread' | 'seed';
+  availableAnchors: AnnotationTextAnchor[];
+  anchorLang?: 'en' | 'zh';
   quote: string;
+  underlineColor: AnnotationUnderlineColor;
   question: string;
   answerExcerpt: string;
   sourceThreadId?: string;
@@ -284,6 +327,330 @@ export interface SavedAnnotationFeedback {
   conceptTitle: string;
   moduleId: string;
   annotationId: string;
+  scope: 'excerpt' | 'concept';
+  underlineColor?: AnnotationUnderlineColor;
+  anchorLang?: 'en' | 'zh';
+}
+
+export interface ResolvedTurnSelectionAnchor {
+  anchors: AnnotationTextAnchor[];
+  anchorLang?: 'en' | 'zh';
+  quote: string;
+  provenance: 'same_turn' | 'earlier_in_thread' | 'seed';
+  originConceptId: string;
+}
+
+function inferAnchorLangFromQuote(quote: string): 'en' | 'zh' {
+  return /[\u3400-\u9fff]/.test(quote) ? 'zh' : 'en';
+}
+
+function extractAnchorsFromMessageOrSeed(
+  anchors?: readonly AnnotationTextAnchor[],
+  selectedQuote?: string,
+  anchorLang?: 'en' | 'zh',
+): { anchors: AnnotationTextAnchor[]; anchorLang?: 'en' | 'zh'; quote: string } | null {
+  const validAnchors: AnnotationTextAnchor[] = (anchors ?? [])
+    .filter((a): a is AnnotationTextAnchor => Boolean(a && typeof a.quote === 'string' && a.quote.trim().length > 0))
+    .slice(0, 4)
+    .map((a) => ({
+      lang: a.lang === 'zh' ? 'zh' : 'en',
+      quote: a.quote.trim().slice(0, 600),
+      ...(a.prefixContext ? { prefixContext: a.prefixContext } : {}),
+      ...(a.suffixContext ? { suffixContext: a.suffixContext } : {}),
+    }));
+  const cleanQuote = (selectedQuote ?? validAnchors[0]?.quote ?? '').trim().slice(0, 600);
+  if (validAnchors.length > 0) {
+    return {
+      anchors: validAnchors,
+      anchorLang: anchorLang ?? validAnchors[0].lang,
+      quote: cleanQuote || validAnchors[0].quote,
+    };
+  }
+  if (cleanQuote) {
+    const inferredLang = anchorLang ?? inferAnchorLangFromQuote(cleanQuote);
+    return {
+      anchors: [{ lang: inferredLang, quote: cleanQuote }],
+      anchorLang: inferredLang,
+      quote: cleanQuote,
+    };
+  }
+  return null;
+}
+
+/**
+ * Pure single-source-of-truth anchor resolver (B12 + EGM E10):
+ * Derives exact bilingual selection anchors strictly from messages after the latest
+ * `compaction_anchor` / `context_divider` boundary (or transient `activeSeed`), eliminating
+ * stale `thread.originSelection` ghost state and cross-boundary leakage.
+ */
+export function resolveTurnSelectionAnchors(
+  messages: readonly AiMessageRecord[],
+  assistantMsgId: string,
+  targetConceptId: string,
+  activeSeed?: AiContextSeed | null,
+): ResolvedTurnSelectionAnchor | null {
+  const cleanTarget = (targetConceptId ?? '').trim();
+  if (!cleanTarget) return null;
+
+  const assistantIdx = messages.findIndex((m) => m.id === assistantMsgId);
+  const scanEnd = assistantIdx >= 0 ? assistantIdx - 1 : messages.length - 1;
+
+  // Locate the latest context boundary strictly before the assistant message
+  let boundaryIdx = -1;
+  for (let i = scanEnd; i >= 0; i--) {
+    const k = messages[i]?.kind;
+    if (k === 'compaction_anchor' || k === 'context_divider') {
+      boundaryIdx = i;
+      break;
+    }
+  }
+
+  // Step 1: Locate immediate preceding user message after the boundary
+  let prevUserIdx = -1;
+  for (let i = scanEnd; i > boundaryIdx; i--) {
+    const m = messages[i];
+    if (m && m.role === 'user' && m.kind !== 'compaction_anchor' && m.kind !== 'context_divider') {
+      prevUserIdx = i;
+      break;
+    }
+  }
+  const prevUserMsg = prevUserIdx >= 0 ? messages[prevUserIdx] : null;
+
+  // Step 2: Same-turn selection anchors matching targetConceptId
+  if (prevUserMsg && prevUserMsg.anchorConceptId === cleanTarget) {
+    const sameTurn = extractAnchorsFromMessageOrSeed(
+      prevUserMsg.selectionAnchors,
+      prevUserMsg.selectedQuote,
+      prevUserMsg.anchorLang,
+    );
+    if (sameTurn) {
+      return {
+        ...sameTurn,
+        provenance: 'same_turn',
+        originConceptId: cleanTarget,
+      };
+    }
+  }
+
+  // Step 3: Follow-up turn without its own selection anchors -> scan backward after latest boundary
+  // Guard: skip if there is a conflicting exam/question focus or conflicting explicit concept anchor
+  const hasExamConflict = Boolean(activeSeed?.examId || activeSeed?.questionId);
+  const prevHasDifferentConcept = Boolean(
+    prevUserMsg?.anchorConceptId && prevUserMsg.anchorConceptId !== cleanTarget,
+  );
+  if (!hasExamConflict && !prevHasDifferentConcept && prevUserIdx > boundaryIdx) {
+    for (let i = prevUserIdx - 1; i > boundaryIdx; i--) {
+      const m = messages[i];
+      if (!m || m.role !== 'user' || m.kind === 'compaction_anchor' || m.kind === 'context_divider') {
+        continue;
+      }
+      if (m.anchorConceptId !== cleanTarget) continue;
+      const earlier = extractAnchorsFromMessageOrSeed(
+        m.selectionAnchors,
+        m.selectedQuote,
+        m.anchorLang,
+      );
+      if (earlier) {
+        return {
+          ...earlier,
+          provenance: 'earlier_in_thread',
+          originConceptId: cleanTarget,
+        };
+      }
+    }
+  }
+
+  // Step 4: Fallback to active transient selection seed when matching targetConceptId
+  if (!hasExamConflict && activeSeed?.conceptId === cleanTarget) {
+    const fromSeed = extractAnchorsFromMessageOrSeed(
+      activeSeed.selectionAnchors,
+      activeSeed.selectedText,
+      activeSeed.anchorLang,
+    );
+    if (fromSeed) {
+      return {
+        ...fromSeed,
+        provenance: 'seed',
+        originConceptId: cleanTarget,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Waits across two animation frames (plus up to 5 x 50ms retries, 250ms cap) for the
+ * newly-saved excerpt underline span to mount after `ensureCardShowsLang()`, then triggers
+ * a 2.6s DOM pulse without switching away from the AI Tutor tab (EGM E10).
+ */
+export function waitAndPulseAnnotationInDom(
+  annotationId: string,
+  options?: { conceptId?: string; durationMs?: number; scrollIntoView?: boolean },
+): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !annotationId) {
+    return Promise.resolve(false);
+  }
+  const pulseOpts = {
+    conceptId: options?.conceptId,
+    durationMs: options?.durationMs ?? 2600,
+    scrollIntoView: options?.scrollIntoView ?? true,
+  };
+  return new Promise<boolean>((resolve) => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (pulseAnnotationInDom(annotationId, pulseOpts)) {
+          resolve(true);
+          return;
+        }
+        let attempt = 0;
+        const maxRetries = 5;
+        const tryPulse = () => {
+          attempt++;
+          if (pulseAnnotationInDom(annotationId, pulseOpts)) {
+            resolve(true);
+            return;
+          }
+          if (attempt >= maxRetries) {
+            resolve(false);
+            return;
+          }
+          window.setTimeout(tryPulse, 50);
+        };
+        window.setTimeout(tryPulse, 50);
+      });
+    });
+  });
+}
+
+/**
+ * Produces byte-identical Turn-1 wire & persisted frozen payloads by construction (Gate 1 Bug 1A):
+ * redacts secrets and clamps `userPayload` to 24,000 chars and `systemPrompt` to 16,000 chars
+ * BEFORE sending Turn 1 so Turn 1 wire bytes === persisted `frozenModelPayload`/`frozenSystemPrompt`
+ * === Turn 2+ replayed prefix.
+ */
+export function prepareFrozenTurnWirePayloads(params: {
+  rawUserPayload: string;
+  rawSystemPrompt: string;
+  secrets: readonly string[];
+}): {
+  frozenUserPayload: string;
+  frozenSystemPrompt: string;
+} {
+  const secretList = [...params.secrets];
+  return {
+    frozenUserPayload: redactSecrets(params.rawUserPayload, secretList).slice(0, 24_000),
+    frozenSystemPrompt: redactSecrets(params.rawSystemPrompt, secretList).slice(0, 16_000),
+  };
+}
+
+/**
+ * Decides whether a turn should freeze/rebuild `frozenSystemPrompt` (Gate 3 Bug 3A):
+ * defers compaction-triggered systemPrompt rebuild until a post-anchor user turn is actually
+ * committed (`activeCompactionAnchorId !== null && historyTurnsKept === 0`), so immediate
+ * Undo Compaction retains the original `frozenSystemPrompt` + `frozenSystemPromptMeta` 100% losslessly.
+ */
+export function shouldRebuildFrozenSystemPrompt(params: {
+  forceRebuild?: boolean;
+  hasPendingRebuildFlag?: boolean;
+  activeCompactionAnchorId?: string | null;
+  historyTurnsKept: number;
+  existingFrozenSystemPrompt?: string | null;
+}): boolean {
+  const isFirstCommittedTurnAfterCompaction =
+    Boolean(params.activeCompactionAnchorId) && params.historyTurnsKept === 0;
+  return (
+    Boolean(params.forceRebuild) ||
+    Boolean(params.hasPendingRebuildFlag) ||
+    isFirstCommittedTurnAfterCompaction ||
+    !params.existingFrozenSystemPrompt ||
+    params.existingFrozenSystemPrompt.trim().length === 0
+  );
+}
+
+/**
+ * Computes an 8-char FNV-1a hex fingerprint over `[toolsSchema, systemPrompt, serializedHistoryPrefix]`.
+ */
+export function computePrefixFingerprint(params: {
+  tools?: readonly AiToolDefinition[];
+  systemPrompt: string;
+  historyMessages: readonly AiChatMessage[];
+}): string {
+  const normalizedHistory = params.historyMessages.map((m) => ({
+    role: m.role,
+    content: m.content,
+    ...(m.tool_calls && m.tool_calls.length > 0 ? { tool_calls: m.tool_calls } : {}),
+    ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
+    ...(m.name ? { name: m.name } : {}),
+  }));
+  const payload = JSON.stringify({
+    tools: params.tools ?? [],
+    system: params.systemPrompt,
+    history: normalizedHistory,
+  });
+  return fnv1aHash8(payload);
+}
+
+/**
+ * Attributes a turn's prompt-cache outcome into a plain-language diagnosis category (B7).
+ */
+export function computeTurnCacheDiagnosis(params: {
+  telemetry?: AiMessageTelemetry;
+  prefixHash: string;
+  isFirstTurnAfterBoundary: boolean;
+  prefixRebuiltThisTurn: boolean;
+}): AiCacheDiagnosis {
+  const { telemetry, prefixHash, isFirstTurnAfterBoundary, prefixRebuiltThisTurn } = params;
+  if (
+    !telemetry ||
+    telemetry.usageSource === 'estimated' ||
+    typeof telemetry.cachedInputTokens !== 'number' ||
+    !Number.isFinite(telemetry.cachedInputTokens)
+  ) {
+    return { reason: 'usage_unavailable', prefixHash };
+  }
+  if (telemetry.cachedInputTokens > 0) {
+    return { reason: 'hit', prefixHash };
+  }
+  if (prefixRebuiltThisTurn) {
+    return { reason: 'prefix_rebuilt_role_or_compact', prefixHash };
+  }
+  if (isFirstTurnAfterBoundary) {
+    return { reason: 'cold_start', prefixHash };
+  }
+  return { reason: 'provider_routing_miss', prefixHash };
+}
+
+export function formatPlainLanguageCacheStatus(
+  diagnosis: AiCacheDiagnosis | undefined,
+  telemetry: AiMessageTelemetry | undefined,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): { label: string; tone: 'ok' | 'neutral' | 'warn'; hitPct: number | null } | null {
+  const turnCache = computeTurnCacheHitRate(telemetry);
+  const reason = diagnosis?.reason;
+  if (!reason && turnCache.hitPct === null) return null;
+
+  if (reason === 'hit' || (turnCache.hitPct !== null && turnCache.cachedTokens > 0)) {
+    const pct = turnCache.hitPct !== null ? Math.round(turnCache.hitPct) : 0;
+    return {
+      label: t('ai.cache.hitSaved', { percent: pct }),
+      tone: 'ok',
+      hitPct: turnCache.hitPct,
+    };
+  }
+  if (reason === 'cold_start') {
+    return { label: t('ai.cache.coldStart'), tone: 'neutral', hitPct: turnCache.hitPct };
+  }
+  if (reason === 'prefix_rebuilt_role_or_compact') {
+    return { label: t('ai.cache.prefixRebuilt'), tone: 'warn', hitPct: turnCache.hitPct };
+  }
+  if (reason === 'provider_routing_miss') {
+    return { label: t('ai.cache.providerRoutingMiss'), tone: 'warn', hitPct: turnCache.hitPct };
+  }
+  if (reason === 'usage_unavailable') {
+    return { label: t('ai.cache.usageUnavailable'), tone: 'neutral', hitPct: null };
+  }
+  return null;
 }
 
 export function renderHighlightedText(text: string, query: string): React.ReactNode {
@@ -446,6 +813,8 @@ export function buildInspectorDetail(
   rag: AiRagResult,
   promptMode: AiPromptMode,
   memories: readonly AiMemoryRecord[],
+  retrievalMeta?: AiRetrievalTurnMeta,
+  kbToolCount?: number,
 ): TurnInspectorDetail {
   const comparisonsCount = (rag.turnContextBlock.match(/#### 易混对比矩阵：/g) ?? []).length;
   const examplesCount = (rag.turnContextBlock.match(/#### 例题\/演算：/g) ?? []).length;
@@ -478,6 +847,8 @@ export function buildInspectorDetail(
     topologySiblings: rag.diagnostics.topologySiblings ?? [],
     pinnedConceptCount: rag.diagnostics.pinnedConceptCount ?? 0,
     telemetrySnippets,
+    ...(retrievalMeta ? { retrievalMeta } : {}),
+    ...(kbToolCount && kbToolCount > 0 ? { kbToolCount } : {}),
   };
 }
 
@@ -489,6 +860,14 @@ export function buildPersistedDiagnosticsSummary(detail: TurnInspectorDetail): s
     `笔记:${detail.citedCount}条`,
     `记忆:${totalMem}条(置顶${detail.pinnedMemoryCount}/动态${detail.dynamicMemoryCount})`,
   ];
+  if (detail.retrievalMeta) {
+    parts.push(
+      `筛选:留${detail.retrievalMeta.keptCount}/滤${detail.retrievalMeta.filteredCount}(${detail.retrievalMeta.scoreKind === 'relevance' ? '精排' : '初排'})`,
+    );
+  }
+  if (detail.kbToolCount && detail.kbToolCount > 0) {
+    parts.push(`翻查:${detail.kbToolCount}次`);
+  }
   if (detail.pinnedConceptCount > 0) {
     parts.push(`跨章串联:${detail.pinnedConceptCount}项`);
   }

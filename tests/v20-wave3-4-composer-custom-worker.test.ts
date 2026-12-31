@@ -17,8 +17,9 @@ import { classifyAttachmentFile } from '../src/engine/file-attachments';
 // ─────────────────────────────────────────────────────────────────────────────
 
 test('V20-1: SelectionAskBar defaults, normalization, merge, and single-pass prompt rendering', () => {
-  assert.equal(DEFAULT_SELECTION_ACTIONS.length, 3);
+  assert.equal(DEFAULT_SELECTION_ACTIONS.length, 4);
   assert.equal(SELECTION_ACTION_ICON_IDS.length, 12);
+  assert.ok(DEFAULT_SELECTION_ACTIONS.some((a) => a.id === 'default_mnemonic'));
   for (const act of DEFAULT_SELECTION_ACTIONS) {
     assert.equal(act.behavior, 'prefill');
   }
@@ -50,7 +51,7 @@ test('V20-1: SelectionAskBar defaults, normalization, merge, and single-pass pro
   assert.equal(badIcon?.icon, 'sparkles');
 
   const merged = mergeSelectionActionsWithDefaults([custom!]);
-  assert.equal(merged.length, 4);
+  assert.equal(merged.length, 5);
   const rendered = renderSelectionActionPrompt(custom!, {
     concept: 'ARIES Recovery',
     selection: 'Analysis -> Redo -> Undo',

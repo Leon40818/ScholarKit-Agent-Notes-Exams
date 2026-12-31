@@ -39,15 +39,16 @@ import {
   MAX_CONTEXT_WINDOW_TOKENS,
   PROVIDER_LABEL,
   allowsEmptyApiKey,
-  clearAllVaultSecretsOnly,
+  changeAiVaultPassphrase,
   createModelEntry,
   createProfileFromPreset,
   deriveModelGroupName,
   deriveProxyHealthUrl,
-  disableAiVaultEncryption,
   duplicateProfileSafely,
   enableAiVaultEncryption,
+  getAiSetupState,
   getSanitizedAiConfigForUi,
+  getVaultUnlockBackoffStatus,
   isAiVaultLocked,
   isAiVaultUnlocked,
   isHttpOrigin,
@@ -60,10 +61,9 @@ import {
   parseMultiApiKeysInput,
   previewProviderEndpointUrl,
   probeSameOriginProxy,
+  resetVaultAndSecrets,
   resolveChatKeyPortal,
-  saveAiConfigAsync,
-  saveAiConfigWithSecretPatches,
-  shouldPromptVaultOnboarding,
+  saveAndEncryptAiConfigWithSecretPatches,
   unlockAiVault,
   validateAiBaseUrl,
   validateCorsProxyUrl,
@@ -84,6 +84,7 @@ import {
   type SecretSlotIntent,
   type SecretSlotSummary,
 } from '@/engine/ai-config';
+import { clearUserNoteVectors } from '@/engine/vector-store';
 import {
   checkProfileKeysHealth,
   fetchProviderModels,
@@ -91,7 +92,7 @@ import {
   probeOllamaModelContextWindow,
   type ProfileHealthCheckSummary,
 } from '@/engine/ai-client';
-import { isWebCryptoVaultSupported } from '@/lib/crypto-vault';
+import { isWebCryptoVaultSupported, validateVaultPassphrase } from '@/lib/crypto-vault';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
@@ -103,21 +104,30 @@ import {
 } from '@/components/ui/dialog';
 import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import { WorkflowStepper, type WorkflowStepItem } from '@/components/ui/workflow-stepper';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { AiMediaEmbeddingSettingsTab } from './AiMediaEmbeddingSettingsTab';
 import { formatCompactTokens, inferModelContextLimit } from '@/lib/context-metrics';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
-type SettingsTabId = 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport';
+export type SettingsTabId = 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport';
 type PresetCategoryFilter = 'all' | AiPresetCategory;
 
-const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; labelZh: string; labelEn: string }> = [
-  { id: 'connection', labelZh: '连接与密钥', labelEn: 'Connection & Keys' },
-  { id: 'models', labelZh: '模型与参数', labelEn: 'Models & Params' },
-  { id: 'thinking', labelZh: '思考与扩展', labelEn: 'Thinking & Extras' },
-  { id: 'media_rag', labelZh: '向量与绘图', labelEn: 'Embedding & Image' },
-  { id: 'transport', labelZh: '传输与隐私', labelEn: 'Transport & Privacy' },
+const SETTINGS_STEPS: ReadonlyArray<{
+  id: SettingsTabId;
+  stepNum: number;
+  labelZh: string;
+  labelEn: string;
+  optional?: boolean;
+}> = [
+  { id: 'connection', stepNum: 1, labelZh: '连接与密钥', labelEn: 'Connect & Key' },
+  { id: 'models', stepNum: 2, labelZh: '模型与参数', labelEn: 'Models' },
+  { id: 'thinking', stepNum: 3, labelZh: '思考与扩展', labelEn: 'Thinking', optional: true },
+  { id: 'media_rag', stepNum: 4, labelZh: '向量与生图', labelEn: 'Search & Image', optional: true },
+  { id: 'transport', stepNum: 5, labelZh: '传输与密码', labelEn: 'Transport & Lock' },
 ];
 
 const PRESET_CATEGORIES: ReadonlyArray<{
@@ -152,10 +162,206 @@ const DEFAULT_BASE_URL_BY_PROVIDER: Record<AiProvider, string> = {
 
 function getInputClassName(hasError?: boolean): string {
   return cn(
-    'h-9 w-full rounded-md border bg-surface px-2.5 text-xs text-foreground placeholder:text-muted-foreground transition-colors focus:outline-none',
+    'sk-field-input h-10 w-full rounded-lg border bg-surface px-3.5 text-xs text-foreground placeholder:text-muted-foreground transition-colors focus:outline-none',
     hasError
       ? 'border-sem-core focus:border-sem-core'
       : 'border-border focus:border-primary',
+  );
+}
+
+/**
+ * Reusable 5-step Workflow Stepper for AI Settings (Contract C10 thin wrapper over `<WorkflowStepper>`).
+ * Softly locks Steps 2–5 only when `isInitialized === false` (fresh/post-reset users).
+ */
+function SettingsWorkflowStepper({
+  activeTab,
+  isInitialized,
+  tabHasError,
+  isEn,
+  onSelectTab,
+  className,
+}: {
+  activeTab: SettingsTabId;
+  isInitialized: boolean;
+  tabHasError: Record<SettingsTabId, boolean>;
+  isEn: boolean;
+  onSelectTab: (tab: SettingsTabId) => void;
+  className?: string;
+}) {
+  const steps: readonly WorkflowStepItem<SettingsTabId>[] = SETTINGS_STEPS.map((step) => {
+    const lockedStep = !isInitialized && step.id !== 'connection';
+    return {
+      id: step.id,
+      stepNum: step.stepNum,
+      label: isEn ? step.labelEn : step.labelZh,
+      completed: isInitialized && step.id === 'connection',
+      locked: lockedStep,
+      hasError: tabHasError[step.id],
+      optional: step.optional,
+      'data-testid': `ai-settings-tab-${step.id}`,
+      title: lockedStep
+        ? isEn
+          ? 'Complete Step 1 connection and key protection first'
+          : '请先完成第 1 步连接与密钥保护'
+        : step.optional
+          ? isEn
+            ? `${step.labelEn} (Optional)`
+            : `${step.labelZh}（选配）`
+          : undefined,
+    };
+  });
+
+  return (
+    <WorkflowStepper<SettingsTabId>
+      steps={steps}
+      activeId={activeTab}
+      onSelect={onSelectTab}
+      ariaLabel={isEn ? 'AI setup workflow steps' : 'AI 配置步骤流'}
+      data-testid="ai-workflow-stepper"
+      className={className}
+    />
+  );
+}
+
+/**
+ * Reusable Inline Mandatory Local Passphrase Gate (Zero jargon, 3 plain-language points).
+ * Used in Step 1 (initial setup) and in-place on Step 3/4 when adding cloud keys after keyless setup.
+ */
+function VaultPassphraseGate({
+  passphrase,
+  confirmPassphrase,
+  onPassphraseChange,
+  onConfirmChange,
+  error,
+  isEn,
+  contextNote,
+  testId = 'ai-vault-passphrase-gate',
+}: {
+  passphrase: string;
+  confirmPassphrase: string;
+  onPassphraseChange: (v: string) => void;
+  onConfirmChange: (v: string) => void;
+  error?: string | null;
+  isEn: boolean;
+  contextNote?: string;
+  testId?: string;
+}) {
+  const passCheck = passphrase.length > 0 ? validateVaultPassphrase(passphrase) : null;
+  const mismatch =
+    confirmPassphrase.length > 0 && passphrase !== confirmPassphrase;
+
+  return (
+    <section
+      data-testid={testId}
+      className="rounded-xl border border-primary/35 bg-primary-soft/20 p-4 space-y-3"
+    >
+      <div className="flex items-start gap-2.5">
+        <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
+          <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </span>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-xs font-semibold text-foreground">
+              {isEn
+                ? 'Add a local protection password for your API key (Required)'
+                : '给密钥加一把本地保护锁（必填 · 不可跳过）'}
+            </h4>
+          </div>
+          {contextNote && (
+            <p className="text-[11px] text-primary font-medium">{contextNote}</p>
+          )}
+          <ol className="list-decimal pl-4 space-y-1 text-[11.5px] leading-relaxed text-muted-foreground">
+            {isEn ? (
+              <>
+                <li>
+                  Pick any simple password of 4+ characters (
+                  <strong className="font-medium text-foreground">not</strong> your provider
+                  account password).
+                </li>
+                <li>
+                  It stays only in this browser to protect your AI keys — reading notes, flashcards,
+                  and exams never asks for it; you only enter it once after reopening the browser
+                  when using AI.
+                </li>
+                <li>
+                  If you forget it, you can reset keys anytime in Step 5 —{' '}
+                  <strong className="font-medium text-foreground">
+                    your notes and study progress are never affected
+                  </strong>
+                  .
+                </li>
+              </>
+            ) : (
+              <>
+                <li>
+                  自己随手设一个 4 位以上密码（
+                  <strong className="font-medium text-foreground">不是</strong>
+                  平台登录密码）；
+                </li>
+                <li>
+                  只留在你的浏览器里加密保护 AI 密钥，日常看笔记、刷卡、刷题绝不弹窗，仅重启浏览器后首次用
+                  AI 时输入一次；
+                </li>
+                <li>
+                  忘记密码随时可在第 5 步重置密钥，
+                  <strong className="font-medium text-foreground">
+                    绝不影响你的笔记和刷题进度
+                  </strong>
+                  。
+                </li>
+              </>
+            )}
+          </ol>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <FormFieldHeader
+            label={isEn ? 'Local protection password (4+ chars)' : '设置本地保护密码（至少 4 位）'}
+            htmlFor={`${testId}-pass`}
+          />
+          <input
+            id={`${testId}-pass`}
+            type="password"
+            autoComplete="new-password"
+            data-1p-ignore="true"
+            data-testid="ai-step1-passphrase-input"
+            value={passphrase}
+            onChange={(e) => onPassphraseChange(e.target.value)}
+            placeholder={isEn ? 'Enter 4+ non-space characters' : '输入 4 位以上密码'}
+            className={getInputClassName(Boolean(passCheck && !passCheck.ok))}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <FormFieldHeader
+            label={isEn ? 'Confirm password' : '再次确认密码'}
+            htmlFor={`${testId}-confirm`}
+          />
+          <input
+            id={`${testId}-confirm`}
+            type="password"
+            autoComplete="new-password"
+            data-1p-ignore="true"
+            data-testid="ai-step1-passphrase-confirm"
+            value={confirmPassphrase}
+            onChange={(e) => onConfirmChange(e.target.value)}
+            placeholder={isEn ? 'Re-enter the same password' : '再输入一遍以防打错'}
+            className={getInputClassName(mismatch)}
+          />
+        </div>
+      </div>
+
+      {passCheck && !passCheck.ok && (
+        <p className="text-[11px] text-sem-core">{passCheck.error}</p>
+      )}
+      {mismatch && (
+        <p className="text-[11px] text-sem-core">
+          {isEn ? 'Passwords do not match yet.' : '两次输入的密码不一致，请核对后再保存。'}
+        </p>
+      )}
+      {error && <p className="text-[11px] text-sem-core">{error}</p>}
+    </section>
   );
 }
 
@@ -211,22 +417,36 @@ export function AiSettingsDialog({
   const [testErrorBanner, setTestErrorBanner] = useState<string | null>(null);
   const [auth401HelpOpen, setAuth401HelpOpen] = useState(false);
 
-  // Local WebCrypto passphrase vault UI state (passphrase never persisted)
+  // Local passphrase vault UI state (passphrase never persisted)
   const [vaultPassphrase, setVaultPassphrase] = useState('');
   const [vaultPassphraseConfirm, setVaultPassphraseConfirm] = useState('');
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultFeedback, setVaultFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [vaultTick, setVaultTick] = useState(0);
   const [confirmClearSecrets, setConfirmClearSecrets] = useState(false);
+  const [unlockCooldownSec, setUnlockCooldownSec] = useState(0);
+  const [unlockFailures, setUnlockFailures] = useState(0);
 
-  // Gentle post-save passphrase onboarding & skip-risk confirmation
-  const [vaultOnboardingStep, setVaultOnboardingStep] = useState<'idle' | 'prompt' | 'skip_confirm'>('idle');
-  const [onboardingPass, setOnboardingPass] = useState('');
-  const [onboardingPassConfirm, setOnboardingPassConfirm] = useState('');
-  const [onboardingError, setOnboardingError] = useState<string | null>(null);
-  const pendingSavedConfigRef = useRef<AiConfigState | null>(null);
+  // Step 5 atomic passphrase rotation state
+  const [changePassOpen, setChangePassOpen] = useState(false);
+  const [currentPassInput, setCurrentPassInput] = useState('');
+  const [nextPassInput, setNextPassInput] = useState('');
+  const [nextPassConfirmInput, setNextPassConfirmInput] = useState('');
+
+  // Step 1 / in-place mandatory passphrase gate & workflow banners
+  const [gatePass, setGatePass] = useState('');
+  const [gatePassConfirm, setGatePassConfirm] = useState('');
+  const [gateError, setGateError] = useState<string | null>(null);
+  const [step2ReadyBanner, setStep2ReadyBanner] = useState(false);
+  const [returnedFromAuthError, setReturnedFromAuthError] = useState(false);
+  const deferredTargetTabRef = useRef<SettingsTabId | null>(null);
 
   const webCryptoSupported = isWebCryptoVaultSupported();
+  const setupStatus = useMemo(() => {
+    void vaultTick;
+    void open;
+    return getAiSetupState();
+  }, [open, draft.vaultEncrypted, draft.setupCompleted, draft.storageMode, vaultTick]);
   const vaultLocked = useMemo(() => {
     void vaultTick;
     return isAiVaultLocked();
@@ -235,6 +455,17 @@ export function AiSettingsDialog({
     void vaultTick;
     return isAiVaultUnlocked();
   }, [open, draft.vaultEncrypted, vaultTick]);
+
+  // Countdown tick for unlock exponential backoff
+  useEffect(() => {
+    if (unlockCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      const status = getVaultUnlockBackoffStatus();
+      const rem = Math.ceil(status.cooldownRemainingMs / 1000);
+      setUnlockCooldownSec(rem);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [unlockCooldownSec]);
 
   const testAbortRef = useRef<AbortController | null>(null);
   const fetchModelsAbortRef = useRef<AbortController | null>(null);
@@ -267,24 +498,42 @@ export function AiSettingsDialog({
       fetchModelsAbortRef.current = null;
       setTesting(false);
       setFetchingModels(false);
-      setVaultOnboardingStep('idle');
-      setOnboardingPass('');
-      setOnboardingPassConfirm('');
-      setOnboardingError(null);
+      setGatePass('');
+      setGatePassConfirm('');
+      setGateError(null);
+      setChangePassOpen(false);
+      setCurrentPassInput('');
+      setNextPassInput('');
+      setNextPassConfirmInput('');
+      setStep2ReadyBanner(false);
+      setReturnedFromAuthError(false);
       setConfirmClearSecrets(false);
+      deferredTargetTabRef.current = null;
       return;
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
     const snap = getSanitizedAiConfigForUi();
+    const status = getAiSetupState();
+    const nextConfig: AiConfigState = !status.webCryptoSupported
+      ? { ...snap.config, storageMode: 'session' }
+      : snap.config;
     const nextActive =
-      snap.config.profiles.find((p) => p.id === snap.config.activeProfileId) ?? snap.config.profiles[0];
+      nextConfig.profiles.find((p) => p.id === nextConfig.activeProfileId) ??
+      nextConfig.profiles[0];
     setSanitizedSnap(snap);
-    setDraft(snap.config);
+    setDraft(nextConfig);
     setSecretPatches({});
     setNewSensitiveHeaderName('');
     setNewSensitiveHeaderValue('');
-    setActiveTab(initialTab ?? (snap.vaultLocked ? 'transport' : 'connection'));
+    if (!status.isInitialized) {
+      deferredTargetTabRef.current =
+        initialTab && initialTab !== 'connection' ? initialTab : null;
+      setActiveTab('connection');
+    } else {
+      deferredTargetTabRef.current = null;
+      setActiveTab(initialTab ?? (snap.vaultLocked ? 'transport' : 'connection'));
+    }
     setSidebarSearch('');
     setPresetCategory('all');
     setPresetCreateMode(false);
@@ -297,7 +546,14 @@ export function AiSettingsDialog({
     setHealthSummary(null);
     setTestErrorBanner(null);
     setAuth401HelpOpen(false);
-    setVaultOnboardingStep('idle');
+    setGatePass('');
+    setGatePassConfirm('');
+    setGateError(null);
+    setStep2ReadyBanner(false);
+    setReturnedFromAuthError(false);
+    const backoff = getVaultUnlockBackoffStatus();
+    setUnlockFailures(backoff.failureCount);
+    setUnlockCooldownSec(Math.ceil(backoff.cooldownRemainingMs / 1000));
     setVaultTick((n) => n + 1);
   }, [open, config, initialTab]);
 
@@ -428,6 +684,12 @@ export function AiSettingsDialog({
             apiKey: applyIntent(live.embedding?.apiKey ?? '', secretPatches.embeddingApiKey),
           }
         : live.embedding,
+      rerank: draft.rerank
+        ? {
+            ...draft.rerank,
+            apiKey: applyIntent(live.rerank?.apiKey ?? '', secretPatches.rerankApiKey),
+          }
+        : live.rerank,
       imageGen: draft.imageGen
         ? {
             ...draft.imageGen,
@@ -580,6 +842,7 @@ export function AiSettingsDialog({
   }, [presetCategory]);
 
   const handleSelectPreset = (preset: AiPresetTemplate) => {
+    if (vaultLocked) return;
     if (presetCreateMode) {
       const newProfile = createProfileFromPreset(preset);
       clearTestFeedback();
@@ -932,27 +1195,33 @@ export function AiSettingsDialog({
     setNewModelIdInput('');
   };
 
-  const handleFetchModels = async () => {
+  const handleFetchModels = async (runtimeProfileOverride?: AiProfile) => {
     if (fetchingModels) {
       fetchModelsAbortRef.current?.abort();
       return;
     }
-    if (!baseUrlValidation.ok) {
-      setFetchModelsFeedback({ ok: false, message: baseUrlValidation.error });
-      return;
-    }
-    if (!customHeadersValidation.ok) {
-      setFetchModelsFeedback({ ok: false, message: customHeadersValidation.error });
-      return;
+    if (!runtimeProfileOverride) {
+      if (!baseUrlValidation.ok) {
+        setFetchModelsFeedback({ ok: false, message: baseUrlValidation.error });
+        return;
+      }
+      if (!customHeadersValidation.ok) {
+        setFetchModelsFeedback({ ok: false, message: customHeadersValidation.error });
+        return;
+      }
     }
     const controller = new AbortController();
     fetchModelsAbortRef.current = controller;
     setFetchingModels(true);
     setFetchModelsFeedback(null);
     try {
-      const runtimeCfg = buildTransientRuntimeConfig();
       const runtimeProfile =
-        runtimeCfg.profiles.find((p) => p.id === activeProfile.id) ?? activeProfile;
+        runtimeProfileOverride ??
+        (() => {
+          const runtimeCfg = buildTransientRuntimeConfig();
+          return runtimeCfg.profiles.find((p) => p.id === activeProfile.id) ?? activeProfile;
+        })();
+      const targetProfileId = runtimeProfile.id;
       const res = await fetchProviderModels({
         profile: runtimeProfile,
         kind: 'chat',
@@ -962,29 +1231,35 @@ export function AiSettingsDialog({
       });
       setFetchModelsFeedback({ ok: res.ok, message: res.message });
       if (res.ok && res.models.length > 0) {
-        const existingById = new Map((activeProfile.models ?? []).map((m) => [m.id, m]));
-        const merged: AiModelEntry[] = [];
-        const seen = new Set<string>();
-        for (const fetched of res.models) {
-          seen.add(fetched.id);
-          const prev = existingById.get(fetched.id);
-          merged.push(
-            prev
-              ? {
-                  ...fetched,
-                  capabilities: prev.capabilities ?? fetched.capabilities,
-                  contextWindow: fetched.contextWindow ?? prev.contextWindow,
-                  maxOutputTokens: fetched.maxOutputTokens ?? prev.maxOutputTokens,
-                }
-              : fetched,
-          );
-        }
-        for (const prev of activeProfile.models ?? []) {
-          if (!seen.has(prev.id)) {
-            merged.push(prev);
-          }
-        }
-        updateActiveProfile({ models: merged });
+        setDraft((prev) => ({
+          ...prev,
+          profiles: prev.profiles.map((p) => {
+            if (p.id !== targetProfileId) return p;
+            const existingById = new Map((p.models ?? []).map((m) => [m.id, m]));
+            const merged: AiModelEntry[] = [];
+            const seen = new Set<string>();
+            for (const fetched of res.models) {
+              seen.add(fetched.id);
+              const prevEntry = existingById.get(fetched.id);
+              merged.push(
+                prevEntry
+                  ? {
+                      ...fetched,
+                      capabilities: prevEntry.capabilities ?? fetched.capabilities,
+                      contextWindow: fetched.contextWindow ?? prevEntry.contextWindow,
+                      maxOutputTokens: fetched.maxOutputTokens ?? prevEntry.maxOutputTokens,
+                    }
+                  : fetched,
+              );
+            }
+            for (const prevEntry of p.models ?? []) {
+              if (!seen.has(prevEntry.id)) {
+                merged.push(prevEntry);
+              }
+            }
+            return { ...p, models: merged };
+          }),
+        }));
       }
     } finally {
       setFetchingModels(false);
@@ -1185,8 +1460,60 @@ export function AiSettingsDialog({
     }
   };
 
-  const commitSaveWithPatches = async (draftOverride?: AiConfigState): Promise<boolean> => {
-    const effectiveDraft = draftOverride ?? draft;
+  const hasPendingNewSecret = useMemo(() => {
+    if (secretPatches.embeddingApiKey?.action === 'replace' && secretPatches.embeddingApiKey.value.trim()) return true;
+    if (secretPatches.rerankApiKey?.action === 'replace' && secretPatches.rerankApiKey.value.trim()) return true;
+    if (secretPatches.imageGenApiKey?.action === 'replace' && secretPatches.imageGenApiKey.value.trim()) return true;
+    if (secretPatches.webSearchApiKey?.action === 'replace' && secretPatches.webSearchApiKey.value.trim()) return true;
+    for (const pp of Object.values(secretPatches.profiles ?? {})) {
+      if (pp.primaryKey?.action === 'replace' && pp.primaryKey.value.trim()) return true;
+      if (pp.apiKeys?.some((k) => k.intent.action === 'replace' && k.intent.value.trim())) return true;
+      if (
+        pp.customHeaders &&
+        Object.values(pp.customHeaders.sensitivePatches).some(
+          (intent) => intent.action === 'replace' && intent.value.trim(),
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [secretPatches]);
+
+  // Require mandatory inline passphrase gate whenever saving local cloud secrets without an active vault
+  const needsInlinePassphraseGate = useMemo(() => {
+    if (!webCryptoSupported || vaultLocked || vaultUnlocked || draft.vaultEncrypted) return false;
+    if (draft.storageMode !== 'local') return false;
+    if (hasPendingNewSecret) return true;
+    if (!setupStatus.isInitialized && !allowsEmptyApiKey(activeProfile)) {
+      return getProfileEffectiveKeyCount(activeProfile.id).enabled > 0;
+    }
+    return false;
+  }, [
+    webCryptoSupported,
+    vaultLocked,
+    vaultUnlocked,
+    draft.vaultEncrypted,
+    draft.storageMode,
+    hasPendingNewSecret,
+    setupStatus.isInitialized,
+    activeProfile,
+  ]);
+
+  const inlinePassphraseReady = useMemo(() => {
+    if (!needsInlinePassphraseGate) return true;
+    const checked = validateVaultPassphrase(gatePass);
+    return checked.ok && gatePass === gatePassConfirm;
+  }, [needsInlinePassphraseGate, gatePass, gatePassConfirm]);
+
+  const commitSaveWithPatches = async (options?: {
+    draftOverride?: AiConfigState;
+    advanceWorkflow?: boolean;
+  }): Promise<boolean> => {
+    const baseDraft = options?.draftOverride ?? draft;
+    const effectiveDraft: AiConfigState = !webCryptoSupported
+      ? { ...baseDraft, storageMode: 'session' }
+      : baseDraft;
     if (!baseUrlValidation.ok) {
       setActiveTab('connection');
       setTestErrorBanner(baseUrlValidation.error);
@@ -1209,8 +1536,20 @@ export function AiSettingsDialog({
       return false;
     }
 
-    const prevRealConfig = loadAiConfig();
-    // Reconcile latest nonSensitiveJson for EVERY profile that carries customHeaders secret patches
+    if (needsInlinePassphraseGate) {
+      const checked = validateVaultPassphrase(gatePass);
+      if (!checked.ok) {
+        setGateError(checked.error);
+        return false;
+      }
+      if (gatePass !== gatePassConfirm) {
+        setGateError(
+          isEn ? 'Passwords do not match.' : '两次输入的本地保护密码不一致，请核对。',
+        );
+        return false;
+      }
+    }
+
     const reconciledProfilePatches: NonNullable<AiConfigSecretPatches['profiles']> = {
       ...(secretPatches.profiles ?? {}),
     };
@@ -1232,24 +1571,55 @@ export function AiSettingsDialog({
     };
 
     setVaultBusy(true);
+    setGateError(null);
     try {
-      const res = await saveAiConfigWithSecretPatches(effectiveDraft, patchesWithNonSensitive);
+      const res = await saveAndEncryptAiConfigWithSecretPatches(
+        effectiveDraft,
+        patchesWithNonSensitive,
+        {
+          passphrase: needsInlinePassphraseGate ? gatePass : undefined,
+          markSetupCompleted: true,
+          // Never lock out pre-v4.6 legacy_plaintext users making non-secret edits;
+          // still strictly require encryption whenever they add/replace any secret locally.
+          enforceEncryptionForLocalSecrets:
+            setupStatus.state !== 'legacy_plaintext' || hasPendingNewSecret,
+        },
+      );
       if (!res.ok) {
-        setActiveTab('transport');
-        setVaultFeedback({ ok: false, msg: res.message });
+        if (res.error === 'vault_locked') {
+          setActiveTab('transport');
+          setVaultFeedback({ ok: false, msg: res.message });
+        } else if (needsInlinePassphraseGate) {
+          setGateError(res.message);
+        } else {
+          setTestErrorBanner(res.message);
+        }
         return false;
       }
       onSave(res.config);
-      if (shouldPromptVaultOnboarding(prevRealConfig, res.config, res.secretMutated)) {
-        pendingSavedConfigRef.current = res.config;
-        setOnboardingPass('');
-        setOnboardingPassConfirm('');
-        setOnboardingError(null);
-        setVaultOnboardingStep('prompt');
-        refreshSanitizedFromStore(activeProfile.id);
+      setGatePass('');
+      setGatePassConfirm('');
+      setReturnedFromAuthError(false);
+      refreshSanitizedFromStore(activeProfile.id);
+
+      if (options?.advanceWorkflow) {
+        const deferred = deferredTargetTabRef.current;
+        deferredTargetTabRef.current = null;
+        if (deferred && deferred !== 'connection') {
+          setActiveTab(deferred);
+        } else {
+          setActiveTab('models');
+          setStep2ReadyBanner(true);
+          const savedRuntimeProfile =
+            res.config.profiles.find((p) => p.id === activeProfile.id) ??
+            res.config.profiles[0];
+          if (savedRuntimeProfile) {
+            void handleFetchModels(savedRuntimeProfile);
+          }
+        }
         return true;
       }
-      refreshSanitizedFromStore(activeProfile.id);
+
       onOpenChange(false);
       return true;
     } finally {
@@ -1259,36 +1629,9 @@ export function AiSettingsDialog({
 
   const handleSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await commitSaveWithPatches();
+    const shouldAdvance = !setupStatus.isInitialized && activeTab === 'connection';
+    await commitSaveWithPatches({ advanceWorkflow: shouldAdvance });
   };
-
-  const handleTestAndSave = async () => {
-    const res = await handleTestConnection();
-    if (!res.ok) {
-      // Keep unsaved editing state unlocked so user can fix 401/typos immediately!
-      return;
-    }
-    await commitSaveWithPatches(res.draftSnapshot);
-  };
-
-  const hasPendingNewSecret = useMemo(() => {
-    if (secretPatches.embeddingApiKey?.action === 'replace' && secretPatches.embeddingApiKey.value.trim()) return true;
-    if (secretPatches.imageGenApiKey?.action === 'replace' && secretPatches.imageGenApiKey.value.trim()) return true;
-    if (secretPatches.webSearchApiKey?.action === 'replace' && secretPatches.webSearchApiKey.value.trim()) return true;
-    for (const pp of Object.values(secretPatches.profiles ?? {})) {
-      if (pp.primaryKey?.action === 'replace' && pp.primaryKey.value.trim()) return true;
-      if (pp.apiKeys?.some((k) => k.intent.action === 'replace' && k.intent.value.trim())) return true;
-      if (
-        pp.customHeaders &&
-        Object.values(pp.customHeaders.sensitivePatches).some(
-          (intent) => intent.action === 'replace' && intent.value.trim(),
-        )
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }, [secretPatches]);
 
   const localEmptyKeyAllowed = allowsEmptyApiKey(activeProfile);
   const { enabled: enabledKeysCount, total: totalKeysCount } = getProfileEffectiveKeyCount(
@@ -1314,21 +1657,21 @@ export function AiSettingsDialog({
         data-testid="ai-settings-dialog"
         className="w-[min(96vw,58rem)] max-h-[90dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
-        {/* Top Modal Header */}
-        <div className="shrink-0 border-b border-border bg-surface px-5 py-3.5 pr-12">
+        {/* Top Modal Header (C9 Unified Skeleton) */}
+        <div className="sk-modal-header shrink-0 bg-surface">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle className="text-sm font-semibold leading-snug text-foreground">
               {isEn ? 'AI Tutor API Settings' : 'AI 助教 API 配置'}
             </DialogTitle>
-            <span className="inline-flex h-5 items-center gap-1 rounded border border-border bg-surface-subtle px-1.5 text-[10.5px] font-medium leading-none text-muted-foreground">
-              <ShieldCheck className="h-3 w-3 shrink-0 text-sem-ok" strokeWidth={1.75} />
-              <span>{isEn ? 'Your Own Keys · Local Browser Only' : '自有密钥 · 仅存本机浏览器'}</span>
-            </span>
+            <Badge variant="ok" size="compact">
+              <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              <span>{isEn ? 'Local Browser Only' : '自有密钥 · 仅存本机浏览器'}</span>
+            </Badge>
           </div>
           <DialogDescription className="mt-1 text-xs leading-snug text-muted-foreground">
             {isEn
-              ? 'Supports OpenAI Chat, OpenAI Responses, Anthropic Claude, and Google Gemini with multi-key rotation and automatic failover.'
-              : '支持 OpenAI Chat、OpenAI Responses、Anthropic Claude 与 Google Gemini 协议，多 Key 自动轮询与故障降级。'}
+              ? 'Follow the 5-step workflow: connect & encrypt your key first, then optionally customize models, thinking, or semantic search.'
+              : '按 5 步引导完成配置：第 1 步选服务商并加密保护密钥，第 2 步起即可开始对话或按需微调模型与语义功能。'}
           </DialogDescription>
         </div>
 
@@ -1461,12 +1804,21 @@ export function AiSettingsDialog({
                           {draft.profiles.length > 1 && (
                             <button
                               type="button"
+                              disabled={vaultLocked}
                               onClick={() => handleDeleteProfile(profile.id)}
-                              title={isEn ? 'Delete profile' : '删除此配置'}
+                              title={
+                                vaultLocked
+                                  ? isEn
+                                    ? 'Unlock vault to delete'
+                                    : '请先解锁保护密码再删除配置'
+                                  : isEn
+                                    ? 'Delete profile'
+                                    : '删除此配置'
+                              }
                               aria-label={
                                 isEn ? `Delete profile ${profile.name}` : `删除配置 ${profile.name}`
                               }
-                              className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core cursor-pointer"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-sem-core-soft/60 hover:text-sem-core disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                             >
                               <Trash2 className="h-3 w-3" strokeWidth={1.75} />
                             </button>
@@ -1483,8 +1835,17 @@ export function AiSettingsDialog({
                   type="button"
                   size="xs"
                   variant="outline"
+                  disabled={vaultLocked}
                   data-testid="ai-add-profile-btn"
+                  title={
+                    vaultLocked
+                      ? isEn
+                        ? 'Unlock local password in Step 5 before adding a profile'
+                        : '保护密码锁定中，请先在第 5 步解锁后再新增配置'
+                      : undefined
+                  }
                   onClick={() => {
+                    if (vaultLocked) return;
                     setPresetCreateMode((prev) => !prev);
                     setActiveTab('connection');
                   }}
@@ -1498,61 +1859,99 @@ export function AiSettingsDialog({
 
             {/* Right Configuration Workspace */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
-              {/* Calm Neutral 4-Tab Bar */}
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/25 px-5 py-2">
-                <div
-                  role="tablist"
-                  aria-label={isEn ? 'AI settings sections' : 'AI 配置分区'}
-                  className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5"
-                >
-                  {SETTINGS_TABS.map((tab) => {
-                    const selected = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        data-testid={`ai-settings-tab-${tab.id}`}
-                        onClick={() => setActiveTab(tab.id)}
-                        className={cn(
-                          'relative inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2.5 py-0 text-xs leading-none transition-colors cursor-pointer whitespace-nowrap',
-                          selected
-                            ? 'bg-surface text-foreground font-semibold shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <span>{isEn ? tab.labelEn : tab.labelZh}</span>
-                        {tabHasError[tab.id] && (
-                          <span
-                            className="h-1.5 w-1.5 rounded-full bg-sem-core"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="hidden sm:flex h-7 items-center gap-1.5 text-[11px] leading-none text-muted-foreground">
-                  <span
-                    className={cn(
-                      'h-1.5 w-1.5 rounded-full',
-                      isDraftProfileReady(activeProfile) ? 'bg-sem-ok' : 'bg-border-strong',
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span className="max-w-[14rem] truncate font-mono">
-                    {activeProfile.model || (isEn ? 'No model set' : '未填模型')}
-                  </span>
-                </div>
+              {/* 5-Step Workflow Stepper (zero gray pill wrapper; hairline bottom rule) */}
+              <div className="shrink-0 bg-surface">
+                <SettingsWorkflowStepper
+                  activeTab={activeTab}
+                  isInitialized={setupStatus.isInitialized}
+                  tabHasError={tabHasError}
+                  isEn={isEn}
+                  onSelectTab={(tab) => {
+                    setStep2ReadyBanner(false);
+                    setActiveTab(tab);
+                  }}
+                  className="px-6 pt-1"
+                />
               </div>
 
-              {/* Scrollable Tab Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-5 pt-4 space-y-4 sk-safe-bottom [--sk-pb:1.25rem]">
-                {/* ================= TAB 1: 连接与密钥 ================= */}
+              {/* Scrollable Tab Body (C9 .sk-modal-body) */}
+              <div className="sk-modal-body flex-1 min-h-0 overflow-y-auto sk-scroll-pane space-y-5">
+                {/* Non-blocking upgrade banner for pre-v4.6 legacy plaintext users */}
+                {setupStatus.state === 'legacy_plaintext' && activeTab !== 'transport' && (
+                  <div
+                    data-testid="ai-legacy-plaintext-banner"
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sem-warn/40 bg-sem-warn-soft/35 px-4 py-2.5 text-xs"
+                  >
+                    <span className="text-foreground">
+                      {isEn
+                        ? 'Your previously saved API key is not encrypted yet. Set a 4+ char local password in Step 5 to protect it anytime.'
+                        : '检测到此前保存的密钥尚未设置本地保护密码，可随时前往第 5 步一键加密（不影响现有配置）。'}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setActiveTab('transport')}
+                    >
+                      <Lock className="h-3 w-3" strokeWidth={1.75} />
+                      {isEn ? 'Protect in Step 5' : '前往第 5 步加密'}
+                    </Button>
+                  </div>
+                )}
+
+                {/* Locked-vault freeze notice on Step 1–4 */}
+                {vaultLocked && activeTab !== 'transport' && (
+                  <div
+                    data-testid="ai-vault-locked-freeze-banner"
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sem-warn/45 bg-sem-warn-soft/40 px-4 py-2.5 text-xs"
+                  >
+                    <span className="inline-flex items-center gap-2 text-foreground">
+                      <Lock className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                      {isEn
+                        ? 'Keys, provider endpoints, and profile list are frozen while locked to prevent accidental secret leaks.'
+                        : '保护密码锁定中，服务商线路、地址与配置增删已冻结防误发密钥。请先解锁再修改连接设置。'}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setActiveTab('transport')}
+                    >
+                      <Unlock className="h-3 w-3" strokeWidth={1.75} />
+                      {isEn ? 'Unlock in Step 5' : '去第 5 步解锁'}
+                    </Button>
+                  </div>
+                )}
+
+                {/* ================= TAB 1: 连接与加密密钥 ================= */}
                 {activeTab === 'connection' && (
                   <>
+                    {!webCryptoSupported && (
+                      <div
+                        data-testid="ai-step1-session-ephemeral-banner"
+                        className="flex items-start gap-2 rounded-xl border border-sem-warn/45 bg-sem-warn-soft/35 px-4 py-2.5 text-xs text-foreground"
+                      >
+                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                        <span className="leading-relaxed">
+                          {isEn
+                            ? 'Local browser encryption is unavailable in this offline context — keys are locked to "Clear on tab close" and will not be saved persistently.'
+                            : '当前离线打开环境缺少浏览器加密模块，密钥已自动锁定为「仅本次有效（关闭页面自动清除）」，不会明文保存在本机。'}
+                        </span>
+                      </div>
+                    )}
+                    {returnedFromAuthError && (
+                      <div
+                        data-testid="ai-step1-replace-key-hint"
+                        className="flex items-center gap-2 rounded-xl border border-primary/35 bg-primary-soft/25 px-4 py-2.5 text-xs text-foreground"
+                      >
+                        <KeyRound className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
+                        <span>
+                          {isEn
+                            ? 'Paste the corrected API key below and save to overwrite it directly — no need to set your password again.'
+                            : '直接粘贴新密钥保存即可覆盖，无需重设本地保护密码。'}
+                        </span>
+                      </div>
+                    )}
                     {/* Categorized Preset Picker */}
                     <section
                       className={cn(
@@ -1585,36 +1984,20 @@ export function AiSettingsDialog({
                           )}
                         </div>
 
-                        <div
-                          role="tablist"
-                          aria-label={isEn ? 'Provider preset categories' : '预设服务商分类'}
-                          className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-                        >
-                          {PRESET_CATEGORIES.map((cat) => {
-                            const selected = presetCategory === cat.id;
-                            return (
-                              <button
-                                key={cat.id}
-                                type="button"
-                                role="tab"
-                                aria-selected={selected}
-                                data-testid={`ai-preset-cat-${cat.id}`}
-                                onClick={() => setPresetCategory(cat.id)}
-                                className={cn(
-                                  'rounded px-2 py-0.5 transition-colors cursor-pointer whitespace-nowrap',
-                                  selected
-                                    ? 'bg-surface font-semibold text-foreground shadow-xs'
-                                    : 'text-muted-foreground hover:text-foreground',
-                                )}
-                              >
-                                {isEn ? cat.labelEn : cat.labelZh}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <UnderlineTabs<PresetCategoryFilter>
+                          items={PRESET_CATEGORIES.map((cat) => ({
+                            id: cat.id,
+                            label: isEn ? cat.labelEn : cat.labelZh,
+                            'data-testid': `ai-preset-cat-${cat.id}`,
+                          }))}
+                          value={presetCategory}
+                          onChange={setPresetCategory}
+                          ariaLabel={isEn ? 'Provider preset categories' : '预设服务商分类'}
+                          size="xs"
+                        />
                       </div>
 
-                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
                         {filteredPresets.map((preset) => {
                           const isSelected =
                             !presetCreateMode &&
@@ -1622,85 +2005,64 @@ export function AiSettingsDialog({
                             activeProfile.baseUrl.replace(/\/+$/, '') ===
                               preset.baseUrl.replace(/\/+$/, '');
                           return (
-                            <div
+                            <button
                               key={preset.key}
+                              type="button"
+                              disabled={vaultLocked}
+                              data-testid={`ai-preset-${preset.key}`}
+                              onClick={() => handleSelectPreset(preset)}
+                              title={
+                                vaultLocked
+                                  ? isEn
+                                    ? 'Unlock in Step 5 to switch provider templates'
+                                    : '锁定状态下不可切换服务商模板，请先在第 5 步解锁'
+                                  : preset.description
+                              }
                               className={cn(
-                                'group relative flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors',
+                                'group relative flex flex-col items-start rounded-lg border px-3.5 py-2.5 text-left transition-colors',
+                                vaultLocked && 'opacity-55 cursor-not-allowed',
+                                !vaultLocked && 'cursor-pointer',
                                 isSelected
                                   ? 'border-foreground/35 bg-surface text-foreground shadow-xs ring-1 ring-primary/25'
                                   : 'border-border bg-surface/70 text-foreground hover:border-border-strong hover:bg-surface',
                               )}
                             >
-                              <button
-                                type="button"
-                                data-testid={`ai-preset-${preset.key}`}
-                                onClick={() => handleSelectPreset(preset)}
-                                title={preset.description}
-                                className="flex w-full flex-col items-start text-left cursor-pointer pr-5"
-                              >
-                                <div className="flex w-full items-center gap-1">
-                                  <span className="truncate text-xs font-semibold leading-tight">
-                                    {preset.label}
-                                  </span>
-                                  {isSelected && (
-                                    <Check
-                                      className="h-3 w-3 shrink-0 text-primary"
-                                      strokeWidth={2}
-                                    />
-                                  )}
-                                </div>
-                                <span className="mt-0.5 truncate text-[10px] text-muted-foreground">
-                                  {preset.badge}
+                              <div className="flex w-full items-center justify-between gap-1.5">
+                                <span className="truncate text-xs font-semibold leading-snug">
+                                  {preset.label}
                                 </span>
-                              </button>
-                              {preset.docsUrl && (
-                                <a
-                                  href={preset.docsUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  data-testid={`ai-preset-key-link-${preset.key}`}
-                                  onClick={(e) => e.stopPropagation()}
-                                  title={
-                                    preset.allowsEmptyKey
-                                      ? isEn
-                                        ? `Download ${preset.label}`
-                                        : `前往下载 ${preset.label}`
-                                      : isEn
-                                        ? `Get ${preset.label} API Key`
-                                        : `直达获取 ${preset.label} API Key`
-                                  }
-                                  aria-label={
-                                    isEn
-                                      ? `Open ${preset.label} API Key page`
-                                      : `打开 ${preset.label} API Key 页面`
-                                  }
-                                  className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground/75 hover:bg-primary-soft/50 hover:text-primary transition-colors"
-                                >
-                                  <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
-                                </a>
-                              )}
-                            </div>
+                                {isSelected && (
+                                  <Check
+                                    className="h-3.5 w-3.5 shrink-0 text-primary"
+                                    strokeWidth={2}
+                                  />
+                                )}
+                              </div>
+                              <span className="mt-1 truncate text-[10.5px] text-muted-foreground">
+                                {preset.badge}
+                              </span>
+                            </button>
                           );
                         })}
                       </div>
 
-                      {/* Quick Portal Strip for Current Selected Provider */}
+                      {/* SINGLE Deduplicated "Get API Key" Portal Bar for Selected Provider */}
                       {(() => {
                         const activePortal = resolveChatKeyPortal(activeProfile);
                         if (!activePortal) return null;
                         return (
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[11.5px] text-muted-foreground">
                             <span>
                               {isEn
-                                ? `Need a key for "${activeProfile.name}"? Open its official console directly:`
-                                : `还没有「${activeProfile.name}」的密钥？直达官方控制台获取：`}
+                                ? `Need a key for "${activeProfile.name}"?`
+                                : `还没有「${activeProfile.name}」的密钥？`}
                             </span>
                             <a
                               href={activePortal.url}
                               target="_blank"
                               rel="noopener noreferrer"
                               data-testid="ai-preset-active-key-bar"
-                              className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary-soft/35 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-soft/60 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary-soft/35 px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary-soft/60 transition-colors"
                             >
                               <span>{isEn ? activePortal.labelEn : activePortal.labelZh}</span>
                               <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.75} />
@@ -1729,7 +2091,7 @@ export function AiSettingsDialog({
                           />
                         </div>
 
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           <FormFieldHeader
                             label={isEn ? 'API Protocol' : '接口协议'}
                             htmlFor="ai-profile-provider"
@@ -1737,11 +2099,16 @@ export function AiSettingsDialog({
                           <select
                             id="ai-profile-provider"
                             data-testid="ai-setting-provider"
+                            disabled={vaultLocked}
                             value={activeProfile.provider}
-                            onChange={(e) =>
-                              updateActiveProfile({ provider: e.target.value as AiProvider })
-                            }
-                            className={getInputClassName()}
+                            onChange={(e) => {
+                              if (vaultLocked) return;
+                              updateActiveProfile({ provider: e.target.value as AiProvider });
+                            }}
+                            className={cn(
+                              getInputClassName(),
+                              vaultLocked && 'opacity-60 cursor-not-allowed',
+                            )}
                           >
                             <option value="openai-compatible">
                               OpenAI Chat (/chat/completions)
@@ -1777,17 +2144,23 @@ export function AiSettingsDialog({
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
+                                disabled={vaultLocked}
+                                onClick={() => {
+                                  if (vaultLocked) return;
                                   updateActiveProfile({
                                     baseUrl: DEFAULT_BASE_URL_BY_PROVIDER[activeProfile.provider],
-                                  })
-                                }
+                                  });
+                                }}
                                 title={
-                                  isEn
-                                    ? 'Reset to default official endpoint for this protocol'
-                                    : '重置为该协议默认官方地址'
+                                  vaultLocked
+                                    ? isEn
+                                      ? 'Unlock in Step 5 to reset Base URL'
+                                      : '锁定状态下不可重置地址，请先在第 5 步解锁'
+                                    : isEn
+                                      ? 'Reset to default official endpoint for this protocol'
+                                      : '重置为该协议默认官方地址'
                                 }
-                                className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                                className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                               >
                                 <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
                                 {t('common.reset')}
@@ -1801,14 +2174,19 @@ export function AiSettingsDialog({
                           type="text"
                           inputMode="url"
                           spellCheck={false}
+                          disabled={vaultLocked}
                           value={activeProfile.baseUrl}
-                          onChange={(e) => updateActiveProfile({ baseUrl: e.target.value })}
+                          onChange={(e) => {
+                            if (vaultLocked) return;
+                            updateActiveProfile({ baseUrl: e.target.value });
+                          }}
                           placeholder="https://api.openai.com/v1"
                           className={cn(
                             getInputClassName(
                               !baseUrlValidation.ok && activeProfile.baseUrl.trim().length > 0,
                             ),
                             'font-mono',
+                            vaultLocked && 'opacity-60 cursor-not-allowed',
                           )}
                         />
                         {!baseUrlValidation.ok && activeProfile.baseUrl.trim() ? (
@@ -1863,52 +2241,35 @@ export function AiSettingsDialog({
                         )}
                       </div>
 
-                      {/* Primary API Key + Official Key Portal Direct Link + Multi-Key Pool */}
-                      <div className="space-y-1.5">
-                        {(() => {
-                          const chatPortal = resolveChatKeyPortal(activeProfile);
-                          return (
-                            <FormFieldHeader
-                              label="API Key"
-                              htmlFor="ai-profile-apikey"
-                              action={
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {localEmptyKeyAllowed ? (
-                                    <span className="text-[11px] font-medium text-sem-ok">
-                                      {isEn ? 'Optional for local server' : '本地服务可留空'}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] text-muted-foreground tabular-nums">
-                                      {totalKeysCount > 1
-                                        ? isEn
-                                          ? `Key Pool: ${enabledKeysCount}/${totalKeysCount}`
-                                          : `Key 池：${enabledKeysCount}/${totalKeysCount}`
-                                        : enabledKeysCount === 1
-                                          ? isEn
-                                            ? 'Protected'
-                                            : '已保护'
-                                          : isEn
-                                            ? 'Not set'
-                                            : '未填写'}
-                                    </span>
-                                  )}
-                                  {chatPortal && (
-                                    <a
-                                      href={chatPortal.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      data-testid="ai-chat-key-portal"
-                                      className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/75 px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary-soft/40 transition-colors"
-                                    >
-                                      <span>{isEn ? chatPortal.labelEn : chatPortal.labelZh}</span>
-                                      <ExternalLink className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                                    </a>
-                                  )}
-                                </div>
-                              }
-                            />
-                          );
-                        })()}
+                      {/* Primary API Key + Multi-Key Pool (Deduplicated: Get API Key lives strictly in Provider Grid footer bar) */}
+                      <div className="space-y-2">
+                        <FormFieldHeader
+                          label="API Key"
+                          htmlFor="ai-profile-apikey"
+                          action={
+                            <div className="flex flex-wrap items-center gap-2">
+                              {localEmptyKeyAllowed ? (
+                                <span className="text-[11px] font-medium text-sem-ok">
+                                  {isEn ? 'Optional for local server' : '本地服务可留空'}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                  {totalKeysCount > 1
+                                    ? isEn
+                                      ? `Key Pool: ${enabledKeysCount}/${totalKeysCount}`
+                                      : `Key 池：${enabledKeysCount}/${totalKeysCount}`
+                                    : enabledKeysCount === 1
+                                      ? isEn
+                                        ? 'Protected'
+                                        : '已保护'
+                                      : isEn
+                                        ? 'Not set'
+                                        : '未填写'}
+                                </span>
+                              )}
+                            </div>
+                          }
+                        />
                         <WriteOnlySecretInput
                           testId="ai-setting-apikey"
                           summary={activeSecretSummary.primaryKey}
@@ -2101,12 +2462,53 @@ export function AiSettingsDialog({
                         </div>
                       </div>
                     </section>
+
+                    {/* Mandatory Step 1 Local Protection Password Gate when saving local cloud keys */}
+                    {needsInlinePassphraseGate && (
+                      <VaultPassphraseGate
+                        passphrase={gatePass}
+                        confirmPassphrase={gatePassConfirm}
+                        onPassphraseChange={(v) => {
+                          setGatePass(v);
+                          setGateError(null);
+                        }}
+                        onConfirmChange={(v) => {
+                          setGatePassConfirm(v);
+                          setGateError(null);
+                        }}
+                        error={gateError}
+                        isEn={isEn}
+                      />
+                    )}
                   </>
                 )}
 
                 {/* ================= TAB 2: 模型与参数 ================= */}
                 {activeTab === 'models' && (
                   <>
+                    {step2ReadyBanner && (
+                      <div
+                        data-testid="ai-step2-ready-banner"
+                        className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sem-ok/40 bg-sem-ok-soft/35 px-4 py-2.5 text-xs"
+                      >
+                        <span className="inline-flex items-center gap-2 text-foreground">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-sem-ok" strokeWidth={1.75} />
+                          <span>
+                            {isEn
+                              ? 'Recommended model is pre-selected — close now to start chatting, or switch models below.'
+                              : '已选好推荐模型，现在关窗即可直接开聊；或下方换模型。'}
+                          </span>
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => onOpenChange(false)}
+                        >
+                          {isEn ? 'Start chatting' : '关窗去开聊'}
+                        </Button>
+                      </div>
+                    )}
                     {/* Row B1: Default Model | Max Tokens (Pixel-Perfect Aligned) */}
                     <section className="rounded-xl border border-border bg-surface p-4 space-y-3.5">
                       <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 items-start">
@@ -2345,20 +2747,39 @@ export function AiSettingsDialog({
                         {fetchModelsFeedback && (
                           <div
                             className={cn(
-                              'flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]',
+                              'flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11px]',
                               fetchModelsFeedback.ok
                                 ? 'border-sem-ok/30 bg-sem-ok-soft/45 text-sem-ok'
                                 : 'border-sem-core/30 bg-sem-core-soft/45 text-sem-core',
                             )}
                           >
-                            {fetchModelsFeedback.ok ? (
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                            ) : (
-                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              {fetchModelsFeedback.ok ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                              ) : (
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                              )}
+                              <span className="min-w-0 flex-1 break-words">
+                                {fetchModelsFeedback.message}
+                              </span>
+                            </div>
+                            {!fetchModelsFeedback.ok && (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                data-testid="ai-step2-return-step1-btn"
+                                onClick={() => {
+                                  setReturnedFromAuthError(true);
+                                  setActiveTab('connection');
+                                  handlePrimaryKeyIntentChange({ action: 'replace', value: '' });
+                                }}
+                                className="shrink-0"
+                              >
+                                <KeyRound className="h-3 w-3" strokeWidth={1.75} />
+                                {isEn ? 'Back to Step 1 to fix key' : '返回第 1 步修改密钥'}
+                              </Button>
                             )}
-                            <span className="min-w-0 flex-1 break-words">
-                              {fetchModelsFeedback.message}
-                            </span>
                           </div>
                         )}
 
@@ -2783,37 +3204,30 @@ export function AiSettingsDialog({
                           <Brain className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} />
                           {isEn ? 'Thinking Mode & Reasoning Effort' : '思考模式与推理强度'}
                         </span>
-                        <div
-                          role="radiogroup"
-                          aria-label={isEn ? 'Thinking mode' : '思考模式'}
+                        <SegmentedControl<AiThinkingMode>
+                          items={[
+                            {
+                              id: 'default',
+                              label: isEn ? 'Default' : '默认',
+                              'data-testid': 'ai-setting-thinking-mode-default',
+                            },
+                            {
+                              id: 'enabled',
+                              label: isEn ? 'Enabled' : '开启思考',
+                              'data-testid': 'ai-setting-thinking-mode-enabled',
+                            },
+                            {
+                              id: 'disabled',
+                              label: isEn ? 'Disabled' : '关闭思考',
+                              'data-testid': 'ai-setting-thinking-mode-disabled',
+                            },
+                          ]}
+                          value={activeProfile.thinkingMode}
+                          onChange={(mode) => updateActiveProfile({ thinkingMode: mode })}
+                          ariaLabel={isEn ? 'Thinking mode' : '思考模式'}
                           data-testid="ai-setting-thinking-mode"
-                          className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-                        >
-                          {(
-                            [
-                              ['default', isEn ? 'Default' : '默认'],
-                              ['enabled', isEn ? 'Enabled' : '开启思考'],
-                              ['disabled', isEn ? 'Disabled' : '关闭思考'],
-                            ] as Array<[AiThinkingMode, string]>
-                          ).map(([mode, label]) => (
-                            <button
-                              key={mode}
-                              type="button"
-                              role="radio"
-                              aria-checked={activeProfile.thinkingMode === mode}
-                              data-testid={`ai-setting-thinking-mode-${mode}`}
-                              onClick={() => updateActiveProfile({ thinkingMode: mode })}
-                              className={cn(
-                                'rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer whitespace-nowrap',
-                                activeProfile.thinkingMode === mode
-                                  ? 'bg-surface font-semibold text-foreground shadow-xs'
-                                  : 'text-muted-foreground hover:text-foreground',
-                              )}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
+                          size="sm"
+                        />
                       </div>
 
                       {activeProfile.thinkingMode !== 'disabled' && (
@@ -3270,9 +3684,9 @@ export function AiSettingsDialog({
                   </>
                 )}
 
-                {/* ================= TAB 4: 传输与隐私 ================= */}
+                {/* ================= TAB 5: 传输与密码安全 ================= */}
                 {activeTab === 'transport' && (
-                  <>
+                  <div className="flex flex-col gap-5">
                     {/* Transport Reliability & Failover (Collapsed in Standard Mode) */}
                     <CollapsibleAdvancedSection
                       testId="ai-advanced-transport"
@@ -3463,39 +3877,32 @@ export function AiSettingsDialog({
                           <Layers className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} />
                           {isEn ? 'Context Depth' : '上下文深度'}
                         </span>
-                        <div
-                          role="radiogroup"
-                          aria-label={isEn ? 'Context depth' : '上下文深度'}
+                        <SegmentedControl<AiContextDepth>
+                          items={[
+                            {
+                              id: 'compact',
+                              label: isEn ? 'Compact 5k' : '精简 5k',
+                              'data-testid': 'ai-setting-context-depth-compact',
+                            },
+                            {
+                              id: 'standard',
+                              label: isEn ? 'Standard 9.5k' : '标准 9.5k',
+                              'data-testid': 'ai-setting-context-depth-standard',
+                            },
+                            {
+                              id: 'deep',
+                              label: isEn ? 'Deep 15.5k' : '深度 15.5k',
+                              'data-testid': 'ai-setting-context-depth-deep',
+                            },
+                          ]}
+                          value={draft.contextDepth}
+                          onChange={(depth) =>
+                            setDraft((prev) => ({ ...prev, contextDepth: depth }))
+                          }
+                          ariaLabel={isEn ? 'Context depth' : '上下文深度'}
                           data-testid="ai-setting-context-depth"
-                          className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-                        >
-                          {(
-                            [
-                              ['compact', isEn ? 'Compact 5k' : '精简 5k'],
-                              ['standard', isEn ? 'Standard 9.5k' : '标准 9.5k'],
-                              ['deep', isEn ? 'Deep 15.5k' : '深度 15.5k'],
-                            ] as Array<[AiContextDepth, string]>
-                          ).map(([depth, label]) => (
-                            <button
-                              key={depth}
-                              type="button"
-                              role="radio"
-                              aria-checked={draft.contextDepth === depth}
-                              data-testid={`ai-setting-context-depth-${depth}`}
-                              onClick={() =>
-                                setDraft((prev) => ({ ...prev, contextDepth: depth }))
-                              }
-                              className={cn(
-                                'rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer whitespace-nowrap',
-                                draft.contextDepth === depth
-                                  ? 'bg-surface font-semibold text-foreground shadow-xs'
-                                  : 'text-muted-foreground hover:text-foreground',
-                              )}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
+                          size="sm"
+                        />
                       </div>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
                         {isEn
@@ -3671,45 +4078,35 @@ export function AiSettingsDialog({
                           <ShieldCheck className="h-4 w-4 text-sem-ok" strokeWidth={1.75} />
                           {isEn ? 'Key Storage & Privacy Isolation' : '密钥保存方式与隐私隔离'}
                         </span>
-                        <div
-                          role="radiogroup"
-                          aria-label={isEn ? 'API key storage mode' : 'API Key 保存方式'}
-                          className="inline-flex rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-                        >
-                          {(
-                            [
-                              ['local', isEn ? 'Remember in browser' : '保存在本机浏览器'],
-                              [
-                                'session',
-                                isEn ? 'Clear on tab close (Public PC)' : '关闭网页自动清空（公用电脑）',
-                              ],
-                            ] as Array<[AiStorageMode, string]>
-                          ).map(([mode, label]) => (
-                            <button
-                              key={mode}
-                              type="button"
-                              role="radio"
-                              aria-checked={draft.storageMode === mode}
-                              disabled={vaultLocked}
-                              data-testid={`ai-storage-${mode}`}
-                              onClick={() => {
-                                if (vaultLocked) return;
-                                setDraft((prev) => ({ ...prev, storageMode: mode }));
-                              }}
-                              className={cn(
-                                'rounded-md px-2.5 py-1 text-[11px] transition-colors whitespace-nowrap',
-                                vaultLocked
-                                  ? 'opacity-50 cursor-not-allowed'
-                                  : 'cursor-pointer',
-                                draft.storageMode === mode
-                                  ? 'bg-surface font-semibold text-foreground shadow-xs'
-                                  : 'text-muted-foreground hover:text-foreground',
-                              )}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
+                        <SegmentedControl<AiStorageMode>
+                          items={[
+                            {
+                              id: 'local',
+                              label: isEn ? 'Remember in browser' : '保存在本机浏览器',
+                              disabled: vaultLocked || !webCryptoSupported,
+                              'data-testid': 'ai-storage-local',
+                              title: !webCryptoSupported
+                                ? isEn
+                                  ? 'Local browser encryption is unavailable in this offline context; using tab-only mode to keep keys safe.'
+                                  : '当前离线打开方式无浏览器加密模块，已锁定为「仅本次有效」避免明文保存。'
+                                : undefined,
+                            },
+                            {
+                              id: 'session',
+                              label: isEn
+                                ? 'Clear on tab close (Public PC)'
+                                : '仅本次有效（关闭页面自动清除）',
+                              disabled: vaultLocked,
+                              'data-testid': 'ai-storage-session',
+                            },
+                          ]}
+                          value={draft.storageMode}
+                          onChange={(mode) =>
+                            setDraft((prev) => ({ ...prev, storageMode: mode }))
+                          }
+                          ariaLabel={isEn ? 'API key storage mode' : 'API Key 保存方式'}
+                          size="xs"
+                        />
                       </div>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
                         {isEn
@@ -3745,10 +4142,10 @@ export function AiSettingsDialog({
                       </div>
                     </section>
 
-                    {/* Optional Local WebCrypto AES-GCM Passphrase Vault (sk_enc_v2) */}
+                    {/* Step 5: Sole Local Protection Password Maintenance Section (Top-Pinned) */}
                     <section
                       data-testid="ai-vault-section"
-                      className="rounded-xl border border-border bg-surface p-4 space-y-2.5"
+                      className="order-first rounded-xl border border-border bg-surface p-4 space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -3759,11 +4156,14 @@ export function AiSettingsDialog({
                           )}
                           <span>
                             {isEn
-                              ? 'Local Key Passphrase Protection'
-                              : '本地访问密码保护（全部 6 处密钥加密）'}
+                              ? 'Local Key Protection Password'
+                              : '本地保护密码维护（全站唯一密码管理区）'}
                           </span>
                         </div>
-                        <Badge variant={vaultLocked ? 'warn' : draft.vaultEncrypted ? 'ok' : 'neutral'}>
+                        <Badge
+                          size="compact"
+                          variant={vaultLocked ? 'warn' : draft.vaultEncrypted ? 'ok' : 'neutral'}
+                        >
                           {vaultLocked
                             ? isEn
                               ? 'Locked'
@@ -3777,33 +4177,39 @@ export function AiSettingsDialog({
                                 : '未开启'}
                         </Badge>
                       </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      <p className="text-[11.5px] leading-relaxed text-muted-foreground">
                         {!webCryptoSupported
                           ? isEn
-                            ? 'Local encryption is unavailable in this file:// browser context. Switch to "Clear on tab close" above for shared computers.'
-                            : '当前 file:// 离线环境浏览器不支持本地加密接口，公用电脑建议直接在上方切换为「关闭网页自动清空」。'
+                            ? 'Local browser encryption is unavailable in this offline file context, so keys are locked to tab-only mode and cleared automatically when closed.'
+                            : '当前双击离线环境缺少浏览器加密模块，已自动锁定为「仅本次有效（关闭页面自动清除）」，避免明文留存。'
                           : isEn
-                            ? 'Encrypts all 6 secret slots (including multi-key pools & sensitive auth headers) with a single-pass local key. Your passphrase is never stored; notes and study progress are never locked.'
-                            : '使用访问密码一次性加密全部 6 处密钥（含多 Key 池与敏感鉴权请求头），密码永不落盘。此密码仅保护 AI 密钥，不影响看笔记、错题和复习进度。'}
+                            ? 'Your local password stays strictly in this browser to protect all saved AI keys. Reading notes, flashcards, and exams never ask for it.'
+                            : '保护密码只留在你的浏览器里加密全部 6 处 AI 密钥，日常看笔记、刷卡、刷题绝不弹窗；忘记密码可随时重置密钥，笔记和刷题进度完好无损。'}
                       </p>
 
                       {!webCryptoSupported ? null : vaultLocked ? (
-                        <div className="space-y-2 pt-1">
+                        <div className="space-y-3 pt-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <input
                               type="password"
                               data-testid="ai-vault-unlock-input"
                               value={vaultPassphrase}
                               onChange={(e) => setVaultPassphrase(e.target.value)}
-                              placeholder={isEn ? 'Enter passphrase to unlock...' : '输入访问密码解锁…'}
-                              className={cn(getInputClassName(), 'max-w-[240px]')}
+                              placeholder={
+                                isEn ? 'Enter local protection password...' : '输入本地保护密码解锁…'
+                              }
+                              className={cn(getInputClassName(), 'max-w-[260px]')}
                             />
                             <Button
                               type="button"
-                              size="xs"
-                              variant="outline"
+                              size="sm"
+                              variant="default"
                               data-testid="ai-vault-unlock-btn"
-                              disabled={vaultBusy || vaultPassphrase.length < 4}
+                              disabled={
+                                vaultBusy ||
+                                unlockCooldownSec > 0 ||
+                                vaultPassphrase.trim().length < 4
+                              }
                               onClick={async () => {
                                 setVaultBusy(true);
                                 setVaultFeedback(null);
@@ -3811,33 +4217,55 @@ export function AiSettingsDialog({
                                 setVaultBusy(false);
                                 if (res.ok) {
                                   setVaultPassphrase('');
+                                  setUnlockFailures(0);
+                                  setUnlockCooldownSec(0);
                                   refreshSanitizedFromStore(activeProfile.id);
                                   onSave(res.config);
                                   setVaultFeedback({
                                     ok: true,
                                     msg: isEn
-                                      ? 'Unlocked for this tab.'
+                                      ? 'Unlocked for this browser session.'
                                       : '已解锁，密钥仅驻留当前页面内存。',
                                   });
                                 } else {
+                                  const fails = res.failureCount ?? unlockFailures + 1;
+                                  setUnlockFailures(fails);
+                                  if (res.retryAfterMs && res.retryAfterMs > 0) {
+                                    setUnlockCooldownSec(Math.ceil(res.retryAfterMs / 1000));
+                                  }
                                   setVaultFeedback({
                                     ok: false,
-                                    msg: isEn ? 'Incorrect passphrase.' : '访问密码不正确，无法解密。',
+                                    msg:
+                                      fails >= 5
+                                        ? isEn
+                                          ? 'Password still incorrect. If you forgot it, click "Reset Password & Keys" below — your notes and study progress stay intact.'
+                                          : '密码仍不正确。如果忘记了，可点击下方「重置密码与密钥」，你的笔记和刷题进度完全不受影响。'
+                                        : res.retryAfterMs && res.retryAfterMs > 0
+                                          ? res.error
+                                          : isEn
+                                            ? 'Incorrect password, unable to unlock.'
+                                            : '保护密码不正确，无法解锁。',
                                   });
                                 }
                               }}
                             >
                               <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              {isEn ? 'Unlock' : '解锁'}
+                              {unlockCooldownSec > 0
+                                ? isEn
+                                  ? `Wait ${unlockCooldownSec}s`
+                                  : `请稍候 ${unlockCooldownSec}s`
+                                : isEn
+                                  ? 'Unlock'
+                                  : '解锁'}
                             </Button>
                           </div>
 
-                          {/* Zero-panic forgotten passphrase recovery */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-surface-subtle/40 px-2.5 py-2 text-[11px] text-muted-foreground">
+                          {/* Reset Password & Keys (2-step confirmation) */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-surface-subtle/40 px-3 py-2.5 text-[11px] text-muted-foreground">
                             <span>
                               {isEn
-                                ? 'Forgot passphrase? Clearing keys does NOT affect your notes, mistakes, or review progress.'
-                                : '忘记密码？点右侧「清空密钥并重填」，笔记、错题和复习进度完全不受影响。'}
+                                ? 'Forgot password? Resetting clears only saved AI keys — your notes, mistakes, and progress stay intact.'
+                                : '忘记密码？重置仅清空已存 AI 密钥并回到第 1 步重新配置，你的笔记、错题和刷题进度完好无损。'}
                             </span>
                             {!confirmClearSecrets ? (
                               <Button
@@ -3848,7 +4276,7 @@ export function AiSettingsDialog({
                                 onClick={() => setConfirmClearSecrets(true)}
                                 className="text-sem-core hover:text-sem-core"
                               >
-                                {isEn ? 'Clear Keys & Re-enter' : '清空密钥并重填'}
+                                {isEn ? 'Reset Password & Keys' : '重置密码与密钥'}
                               </Button>
                             ) : (
                               <div className="flex items-center gap-1.5">
@@ -3858,19 +4286,18 @@ export function AiSettingsDialog({
                                   variant="destructive"
                                   data-testid="ai-vault-forgot-clear-confirm-btn"
                                   onClick={() => {
-                                    const cleaned = clearAllVaultSecretsOnly();
+                                    const cleaned = resetVaultAndSecrets();
+                                    void clearUserNoteVectors();
                                     setConfirmClearSecrets(false);
+                                    setVaultPassphrase('');
+                                    setUnlockFailures(0);
+                                    setUnlockCooldownSec(0);
                                     onSave(cleaned);
                                     refreshSanitizedFromStore(activeProfile.id);
-                                    setVaultFeedback({
-                                      ok: true,
-                                      msg: isEn
-                                        ? 'Cleared encrypted keys. Your study data is intact; you can paste new keys now.'
-                                        : '已清空旧密钥与密码锁（学习笔记与进度完好无损），现在可重新填写密钥。',
-                                    });
+                                    setActiveTab('connection');
                                   }}
                                 >
-                                  {isEn ? 'Confirm Clear Keys' : '确认仅清空密钥'}
+                                  {isEn ? 'Confirm Reset Keys' : '确认重置密钥'}
                                 </Button>
                                 <Button
                                   type="button"
@@ -3885,43 +4312,176 @@ export function AiSettingsDialog({
                           </div>
                         </div>
                       ) : draft.vaultEncrypted && vaultUnlocked ? (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            data-testid="ai-vault-lock-btn"
-                            onClick={() => {
-                              lockAiVaultInMemory();
-                              refreshSanitizedFromStore(activeProfile.id);
-                              setVaultFeedback({
-                                ok: true,
-                                msg: isEn ? 'Locked in memory.' : '已立即清空内存明文并上锁。',
-                              });
-                            }}
-                          >
-                            <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            {isEn ? 'Lock Now' : '立即上锁'}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            disabled={vaultBusy}
-                            onClick={async () => {
-                              setVaultBusy(true);
-                              const plain = await disableAiVaultEncryption();
-                              onSave(plain);
-                              refreshSanitizedFromStore(activeProfile.id);
-                              setVaultBusy(false);
-                              setVaultFeedback({
-                                ok: true,
-                                msg: isEn ? 'Passphrase protection disabled.' : '已关闭访问密码加密。',
-                              });
-                            }}
-                          >
-                            {isEn ? 'Disable Passphrase Lock' : '关闭加密保护'}
-                          </Button>
+                        <div className="space-y-3 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              data-testid="ai-vault-change-pass-toggle-btn"
+                              onClick={() => {
+                                setChangePassOpen((v) => !v);
+                                setCurrentPassInput('');
+                                setNextPassInput('');
+                                setNextPassConfirmInput('');
+                                setVaultFeedback(null);
+                              }}
+                            >
+                              <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              {isEn ? 'Change Password' : '修改密码'}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              data-testid="ai-vault-lock-btn"
+                              onClick={() => {
+                                lockAiVaultInMemory();
+                                setSecretPatches({});
+                                setGatePass('');
+                                setGatePassConfirm('');
+                                setChangePassOpen(false);
+                                refreshSanitizedFromStore(activeProfile.id);
+                                setVaultFeedback({
+                                  ok: true,
+                                  msg: isEn
+                                    ? 'Locked immediately and cleared in-memory secrets.'
+                                    : '已立即上锁，并中止在途请求与清空未保存密钥草稿。',
+                                });
+                              }}
+                            >
+                              <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              {isEn ? 'Lock Now' : '立即上锁'}
+                            </Button>
+                            {!confirmClearSecrets ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                data-testid="ai-vault-reset-btn"
+                                onClick={() => setConfirmClearSecrets(true)}
+                                className="text-sem-core hover:text-sem-core"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                {isEn ? 'Reset Password & Keys' : '重置密码与密钥'}
+                              </Button>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="destructive"
+                                  data-testid="ai-vault-reset-confirm-btn"
+                                  onClick={() => {
+                                    const cleaned = resetVaultAndSecrets();
+                                    void clearUserNoteVectors();
+                                    setConfirmClearSecrets(false);
+                                    setChangePassOpen(false);
+                                    onSave(cleaned);
+                                    refreshSanitizedFromStore(activeProfile.id);
+                                    setActiveTab('connection');
+                                  }}
+                                >
+                                  {isEn ? 'Confirm Reset (Notes Safe)' : '确认重置（保留笔记）'}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => setConfirmClearSecrets(false)}
+                                >
+                                  {t('common.cancel')}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Atomic Passphrase Rotation Form */}
+                          {changePassOpen && (
+                            <div
+                              data-testid="ai-vault-change-pass-form"
+                              className="rounded-lg border border-border bg-surface-subtle/40 p-3.5 space-y-3"
+                            >
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                <input
+                                  type="password"
+                                  data-testid="ai-vault-current-pass"
+                                  value={currentPassInput}
+                                  onChange={(e) => setCurrentPassInput(e.target.value)}
+                                  placeholder={isEn ? 'Current password' : '输入当前密码'}
+                                  className={getInputClassName()}
+                                />
+                                <input
+                                  type="password"
+                                  data-testid="ai-vault-next-pass"
+                                  value={nextPassInput}
+                                  onChange={(e) => setNextPassInput(e.target.value)}
+                                  placeholder={isEn ? 'New password (4+ chars)' : '新密码（至少 4 位）'}
+                                  className={getInputClassName()}
+                                />
+                                <input
+                                  type="password"
+                                  data-testid="ai-vault-next-pass-confirm"
+                                  value={nextPassConfirmInput}
+                                  onChange={(e) => setNextPassConfirmInput(e.target.value)}
+                                  placeholder={isEn ? 'Confirm new password' : '确认新密码'}
+                                  className={getInputClassName()}
+                                />
+                              </div>
+                              <div className="flex items-center justify-end gap-2">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => setChangePassOpen(false)}
+                                >
+                                  {t('common.cancel')}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="default"
+                                  data-testid="ai-vault-change-pass-submit-btn"
+                                  disabled={
+                                    vaultBusy ||
+                                    !currentPassInput ||
+                                    !validateVaultPassphrase(nextPassInput).ok ||
+                                    nextPassInput !== nextPassConfirmInput
+                                  }
+                                  onClick={async () => {
+                                    setVaultBusy(true);
+                                    setVaultFeedback(null);
+                                    try {
+                                      const res = await changeAiVaultPassphrase(
+                                        currentPassInput,
+                                        nextPassInput,
+                                      );
+                                      if (res.ok) {
+                                        onSave(res.config);
+                                        setChangePassOpen(false);
+                                        setCurrentPassInput('');
+                                        setNextPassInput('');
+                                        setNextPassConfirmInput('');
+                                        setVaultTick((n) => n + 1);
+                                        setVaultFeedback({
+                                          ok: true,
+                                          msg: isEn
+                                            ? 'Password updated cleanly without interrupting your session.'
+                                            : '保护密码已安全更新，未中断当前对话，未保存的非密钥草稿已保留。',
+                                        });
+                                      } else {
+                                        setVaultFeedback({ ok: false, msg: res.message });
+                                      }
+                                    } finally {
+                                      setVaultBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {isEn ? 'Update Password' : '确认修改密码'}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -3930,25 +4490,25 @@ export function AiSettingsDialog({
                             data-testid="ai-vault-new-passphrase"
                             value={vaultPassphrase}
                             onChange={(e) => setVaultPassphrase(e.target.value)}
-                            placeholder={isEn ? 'Set passphrase (min 4 chars)' : '设置访问密码（至少 4 位）'}
-                            className={cn(getInputClassName(), 'max-w-[190px]')}
+                            placeholder={isEn ? 'Set password (4+ chars)' : '设置保护密码（至少 4 位）'}
+                            className={cn(getInputClassName(), 'max-w-[200px]')}
                           />
                           <input
                             type="password"
                             data-testid="ai-vault-confirm-passphrase"
                             value={vaultPassphraseConfirm}
                             onChange={(e) => setVaultPassphraseConfirm(e.target.value)}
-                            placeholder={isEn ? 'Confirm passphrase' : '确认访问密码'}
-                            className={cn(getInputClassName(), 'max-w-[170px]')}
+                            placeholder={isEn ? 'Confirm password' : '确认保护密码'}
+                            className={cn(getInputClassName(), 'max-w-[180px]')}
                           />
                           <Button
                             type="button"
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             data-testid="ai-vault-enable-btn"
                             disabled={
                               vaultBusy ||
-                              vaultPassphrase.length < 4 ||
+                              !validateVaultPassphrase(vaultPassphrase).ok ||
                               vaultPassphrase !== vaultPassphraseConfirm
                             }
                             onClick={async () => {
@@ -3968,7 +4528,7 @@ export function AiSettingsDialog({
                                   ok: true,
                                   msg: isEn
                                     ? 'All 6 secret slots are now encrypted locally.'
-                                    : '已启用单次高速加密保护，浏览器存储中不再留存明文密钥。',
+                                    : '已一键加密保护全部已存密钥，浏览器本地不再留存明文。',
                                 });
                               } catch (err) {
                                 setVaultFeedback({
@@ -3989,7 +4549,7 @@ export function AiSettingsDialog({
                       {vaultFeedback && (
                         <div
                           className={cn(
-                            'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                            'rounded-lg border px-3 py-2 text-[11px]',
                             vaultFeedback.ok
                               ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-foreground'
                               : 'border-sem-core/40 bg-sem-core-soft/35 text-sem-core',
@@ -4084,31 +4644,86 @@ export function AiSettingsDialog({
                         </div>
                       )}
                     </CollapsibleAdvancedSection>
-                  </>
+                  </div>
                 )}
 
                 {activeTab === 'media_rag' && (
-                  <AiMediaEmbeddingSettingsTab
-                    draft={draft}
-                    setDraft={setDraft}
-                    secrets={{
-                      embeddingSummary: sanitizedSnap.embeddingApiKey,
-                      imageGenSummary: sanitizedSnap.imageGenApiKey,
-                      webSearchSummary: sanitizedSnap.webSearchApiKey,
-                      embeddingIntent: secretPatches.embeddingApiKey ?? { action: 'keep' },
-                      imageGenIntent: secretPatches.imageGenApiKey ?? { action: 'keep' },
-                      webSearchIntent: secretPatches.webSearchApiKey ?? { action: 'keep' },
-                      onEmbeddingIntentChange: (next) =>
-                        setSecretPatches((prev) => ({ ...prev, embeddingApiKey: next })),
-                      onImageGenIntentChange: (next) =>
-                        setSecretPatches((prev) => ({ ...prev, imageGenApiKey: next })),
-                      onWebSearchIntentChange: (next) =>
-                        setSecretPatches((prev) => ({ ...prev, webSearchApiKey: next })),
-                      onRequestUnlock: () => setActiveTab('transport'),
-                      resolveTransientRuntimeConfig: buildTransientRuntimeConfig,
-                    }}
-                  />
+                  <>
+                    <AiMediaEmbeddingSettingsTab
+                      draft={draft}
+                      setDraft={setDraft}
+                      secrets={{
+                        vaultLocked,
+                        embeddingSummary: sanitizedSnap.embeddingApiKey,
+                        rerankSummary: sanitizedSnap.rerankApiKey,
+                        imageGenSummary: sanitizedSnap.imageGenApiKey,
+                        webSearchSummary: sanitizedSnap.webSearchApiKey,
+                        embeddingIntent: secretPatches.embeddingApiKey ?? { action: 'keep' },
+                        rerankIntent: secretPatches.rerankApiKey ?? { action: 'keep' },
+                        imageGenIntent: secretPatches.imageGenApiKey ?? { action: 'keep' },
+                        webSearchIntent: secretPatches.webSearchApiKey ?? { action: 'keep' },
+                        onEmbeddingIntentChange: (next) =>
+                          setSecretPatches((prev) => ({ ...prev, embeddingApiKey: next })),
+                        onRerankIntentChange: (next) =>
+                          setSecretPatches((prev) => ({ ...prev, rerankApiKey: next })),
+                        onImageGenIntentChange: (next) =>
+                          setSecretPatches((prev) => ({ ...prev, imageGenApiKey: next })),
+                        onWebSearchIntentChange: (next) =>
+                          setSecretPatches((prev) => ({ ...prev, webSearchApiKey: next })),
+                        onRequestUnlock: () => setActiveTab('transport'),
+                        resolveTransientRuntimeConfig: buildTransientRuntimeConfig,
+                      }}
+                    />
+                    {/* In-place mandatory passphrase gate when adding cloud keys in Step 4 after keyless setup */}
+                    {needsInlinePassphraseGate && (
+                      <VaultPassphraseGate
+                        passphrase={gatePass}
+                        confirmPassphrase={gatePassConfirm}
+                        onPassphraseChange={(v) => {
+                          setGatePass(v);
+                          setGateError(null);
+                        }}
+                        onConfirmChange={(v) => {
+                          setGatePassConfirm(v);
+                          setGateError(null);
+                        }}
+                        error={gateError}
+                        isEn={isEn}
+                        contextNote={
+                          isEn
+                            ? 'You added a cloud API key here — set a local protection password right below without losing your edits.'
+                            : '检测到新填写了云端密钥，直接在下方补设本地保护密码即可加密保存，无需退回第 1 步。'
+                        }
+                        testId="ai-step4-passphrase-gate"
+                      />
+                    )}
+                  </>
                 )}
+
+                {/* In-place mandatory passphrase gate when switching to Step 2/3/5 with pending cloud secrets */}
+                {(activeTab === 'thinking' || activeTab === 'models' || activeTab === 'transport') &&
+                  needsInlinePassphraseGate && (
+                    <VaultPassphraseGate
+                      passphrase={gatePass}
+                      confirmPassphrase={gatePassConfirm}
+                      onPassphraseChange={(v) => {
+                        setGatePass(v);
+                        setGateError(null);
+                      }}
+                      onConfirmChange={(v) => {
+                        setGatePassConfirm(v);
+                        setGateError(null);
+                      }}
+                      error={gateError}
+                      isEn={isEn}
+                      contextNote={
+                        isEn
+                          ? 'You have an unsaved cloud API key or auth header — set a local protection password below to save encrypted.'
+                          : '检测到待保存的云端密钥或敏感鉴权请求头，请在下方补设本地保护密码后加密保存。'
+                      }
+                      testId={`ai-step-${activeTab}-passphrase-gate`}
+                    />
+                  )}
 
                 {/* Dedicated 401 Auth Troubleshooting Card */}
                 {auth401HelpOpen && (
@@ -4294,148 +4909,8 @@ export function AiSettingsDialog({
             </div>
           </div>
 
-          {/* Gentle Single-Layer Save-Time Passphrase Onboarding Overlay */}
-          {vaultOnboardingStep !== 'idle' && (
-            <div
-              data-testid="ai-vault-onboarding-panel"
-              className="shrink-0 border-t border-primary/35 bg-primary-soft/25 px-5 py-3.5 space-y-2.5"
-            >
-              {vaultOnboardingStep === 'prompt' ? (
-                <>
-                  <div className="flex items-start gap-2">
-                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-xs font-semibold text-foreground">
-                        {isEn
-                          ? 'Protect your saved API keys with a local access password?'
-                          : '为刚保存的 API 密钥设置本地访问密码？'}
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {isEn
-                          ? 'Optional: encrypts all 6 secret slots locally. This password ONLY locks AI keys — viewing notes, flashcards, and exams never asks for it.'
-                          : '开启后全部 6 处密钥以密文保存在浏览器中；日常看笔记、刷题、复盘绝不弹密码，忘记密码也能随时清空密钥重填。'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="password"
-                      data-testid="ai-onboarding-pass-input"
-                      value={onboardingPass}
-                      onChange={(e) => {
-                        setOnboardingPass(e.target.value);
-                        setOnboardingError(null);
-                      }}
-                      placeholder={isEn ? 'Passphrase (min 4 chars)' : '输入访问密码（至少 4 位）'}
-                      className={cn(getInputClassName(), 'max-w-[200px]')}
-                    />
-                    <input
-                      type="password"
-                      data-testid="ai-onboarding-pass-confirm"
-                      value={onboardingPassConfirm}
-                      onChange={(e) => {
-                        setOnboardingPassConfirm(e.target.value);
-                        setOnboardingError(null);
-                      }}
-                      placeholder={isEn ? 'Confirm passphrase' : '确认访问密码'}
-                      className={cn(getInputClassName(), 'max-w-[180px]')}
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="default"
-                      data-testid="ai-onboarding-encrypt-btn"
-                      disabled={
-                        vaultBusy ||
-                        onboardingPass.length < 4 ||
-                        onboardingPass !== onboardingPassConfirm
-                      }
-                      onClick={async () => {
-                        setVaultBusy(true);
-                        setOnboardingError(null);
-                        try {
-                          const targetCfg = pendingSavedConfigRef.current ?? loadAiConfig();
-                          const enc = await enableAiVaultEncryption(onboardingPass, targetCfg);
-                          onSave(enc);
-                          setVaultOnboardingStep('idle');
-                          onOpenChange(false);
-                        } catch (err) {
-                          setOnboardingError(err instanceof Error ? err.message : String(err));
-                        } finally {
-                          setVaultBusy(false);
-                        }
-                      }}
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      {isEn ? 'Encrypt & Finish' : '加密保护并完成'}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      data-testid="ai-onboarding-later-btn"
-                      onClick={() => setVaultOnboardingStep('skip_confirm')}
-                    >
-                      {isEn ? 'Not now' : '暂不设置'}
-                    </Button>
-                  </div>
-                  {onboardingError && (
-                    <p className="text-[11px] text-sem-core">{onboardingError}</p>
-                  )}
-                </>
-              ) : (
-                <div data-testid="ai-vault-skip-confirm" className="space-y-2">
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-semibold text-foreground">
-                        {isEn
-                          ? 'Skip passphrase protection?'
-                          : '确认暂不设置本地访问密码？'}
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {isEn
-                          ? 'UI will still hide your keys after save, but anyone with direct browser DevTools access on this device could read localStorage.'
-                          : '界面仍会隐藏明文，但若他人直接操作这台电脑的浏览器开发者工具，仍可能读到 localStorage 中的密钥。'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="default"
-                      data-testid="ai-onboarding-continue-setup-btn"
-                      onClick={() => setVaultOnboardingStep('prompt')}
-                    >
-                      {isEn ? 'Continue setting password' : '继续设置密码'}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      data-testid="ai-onboarding-skip-confirm-btn"
-                      onClick={async () => {
-                        const targetCfg = pendingSavedConfigRef.current ?? loadAiConfig();
-                        const saved = await saveAiConfigAsync({
-                          ...targetCfg,
-                          vaultOnboardingSkipped: true,
-                        });
-                        onSave(saved);
-                        setVaultOnboardingStep('idle');
-                        onOpenChange(false);
-                      }}
-                    >
-                      {isEn ? 'Skip protection & save' : '跳过保护并保存'}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Strict Single Primary CTA Footer (Docs link removed; Test & Save prioritized for new keys) */}
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/25 px-5 pt-3 sk-safe-bottom [--sk-pb:0.85rem]">
+          {/* Single-Primary Sticky Footer (C9 .sk-modal-footer; legacy bottom onboarding panel removed) */}
+          <div className="sk-modal-footer shrink-0 flex flex-wrap items-center justify-between bg-surface-subtle/25">
             <div className="flex items-center gap-2">
               <Button
                 type="button"
@@ -4457,7 +4932,7 @@ export function AiSettingsDialog({
               </Button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <Button
                 type="button"
                 size="sm"
@@ -4466,44 +4941,36 @@ export function AiSettingsDialog({
               >
                 {t('common.cancel')}
               </Button>
-              {hasPendingNewSecret ? (
-                <>
-                  <Button
-                    type="submit"
-                    size="sm"
-                    variant="outline"
-                    data-testid="ai-save-settings-btn"
-                    disabled={!canSave || vaultBusy}
-                  >
-                    {isEn ? 'Save Directly' : '直接保存'}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="default"
-                    data-testid="ai-test-and-save-btn"
-                    disabled={!canSave || testing || vaultBusy}
-                    onClick={() => void handleTestAndSave()}
-                  >
-                    {testing ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
-                    ) : (
-                      <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    )}
-                    {isEn ? 'Test & Save' : '测试连接并保存'}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="default"
-                  data-testid="ai-save-settings-btn"
-                  disabled={!canSave || vaultBusy}
-                >
-                  {isEn ? 'Save Settings' : '保存配置'}
-                </Button>
-              )}
+              <Button
+                type="submit"
+                size="sm"
+                variant="default"
+                data-testid="ai-save-settings-btn"
+                disabled={!canSave || vaultBusy || !inlinePassphraseReady}
+              >
+                {vaultBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                ) : needsInlinePassphraseGate ? (
+                  <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+                {!setupStatus.isInitialized && activeTab === 'connection'
+                  ? needsInlinePassphraseGate
+                    ? isEn
+                      ? 'Encrypt, Save & Next →'
+                      : '加密保存并下一步 →'
+                    : isEn
+                      ? 'Save & Next →'
+                      : '保存并下一步 →'
+                  : needsInlinePassphraseGate
+                    ? isEn
+                      ? 'Encrypt & Save'
+                      : '加密并保存'
+                    : isEn
+                      ? 'Save Settings'
+                      : '保存配置'}
+              </Button>
             </div>
           </div>
         </form>

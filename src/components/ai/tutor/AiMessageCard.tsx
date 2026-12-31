@@ -21,8 +21,10 @@ import {
   Info,
   KeyRound,
   Layers,
+  Lightbulb,
   Loader2,
   Minimize2,
+  Palette,
   Paperclip,
   Quote,
   RefreshCw,
@@ -38,8 +40,22 @@ import {
 import type { CompiledCourse } from '@schema/index';
 import { PROVIDER_LABEL, type AiConfigState, type AiProfile } from '@/engine/ai-config';
 import type { AiTransportEvent } from '@/engine/ai-client';
-import type { AiMemoryKind, AiMessageRecord } from '@/engine/db';
+import type {
+  AiMemoryKind,
+  AiMessageRecord,
+  AiRetrievalTurnMeta,
+} from '@/engine/db';
+import { extractMnemonicBlock } from '@/engine/ai-prompts';
+import { useColorLegends } from '@/engine/study-context';
 import type { AiThreadSearchMatch } from '@/lib/ai-thread-nav';
+import {
+  STUDY_COLORS,
+  formatStudyColorTooltip,
+  getStudyColorImmutablePrefix,
+  getStudyColorShortLabel,
+  normalizeStudyColor,
+  type StudyColor,
+} from '@/lib/annotation-colors';
 import {
   computeTurnCacheHitRate,
   formatCompactTokens,
@@ -51,9 +67,11 @@ import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { AiMarkdown } from '../AiMarkdown';
 import {
   formatCompactTelemetry,
+  formatPlainLanguageCacheStatus,
   formatSearchMatchFieldLabel,
   formatSec,
   renderHighlightedText,
+  type AiStreamingPhase,
   type InlineAnnotationDraftState,
   type InlineMemoryDraftState,
   type SavedAnnotationFeedback,
@@ -62,11 +80,60 @@ import {
 import type { AiMessageCardActions, AiTutorController } from './useAiTutorController';
 import { cn } from '@/lib/utils';
 
+const AI_UNDERLINE_COLOR_STYLES: Readonly<
+  Record<StudyColor, { swatchClass: string; waveDecorationClass: string }>
+> = {
+  red: {
+    swatchClass: 'bg-[var(--sk-ann-red)]',
+    waveDecorationClass: 'decoration-[var(--sk-ann-red)]',
+  },
+  yellow: {
+    swatchClass: 'bg-[var(--sk-ann-yellow)]',
+    waveDecorationClass: 'decoration-[var(--sk-ann-yellow)]',
+  },
+  green: {
+    swatchClass: 'bg-[var(--sk-ann-green)]',
+    waveDecorationClass: 'decoration-[var(--sk-ann-green)]',
+  },
+  blue: {
+    swatchClass: 'bg-[var(--sk-ann-blue)]',
+    waveDecorationClass: 'decoration-[var(--sk-ann-blue)]',
+  },
+  purple: {
+    swatchClass: 'bg-[var(--sk-ann-purple)]',
+    waveDecorationClass: 'decoration-[var(--sk-ann-purple)]',
+  },
+};
+
+function formatRetrievalFilterReason(
+  reason: string | undefined,
+  isEn: boolean,
+  threshold?: number,
+  topN?: number,
+): string {
+  switch (reason) {
+    case 'below_rerank_threshold':
+      return isEn
+        ? `Below threshold (${(threshold ?? 0.35).toFixed(2)})`
+        : `低于严格度阈值 (${(threshold ?? 0.35).toFixed(2)})`;
+    case 'top_n_trimmed':
+      return isEn
+        ? `Trimmed by Top-${topN ?? 5} cap`
+        : `超出 Top-${topN ?? 5} 参考上限`;
+    case 'below_relative_cliff':
+      return isEn ? 'Relative relevance drop-off' : '相关性断崖淘汰';
+    case 'low_lexical_vector_floor':
+      return isEn ? 'Below base match floor' : '低于基础匹配底线';
+    default:
+      return isEn ? 'Filtered low relevance' : '低相关已过滤';
+  }
+}
+
 export interface AiMessageCardProps {
   turn: AiMessageRecord & { streaming?: boolean };
   idx: number;
   activeThreadId?: string;
-  streamingPhase?: 'searching' | 'streaming';
+  streamingPhase?: AiStreamingPhase;
   streamingSearchQuery?: string;
   streamingSearchProvider?: string;
   isStreaming: boolean;
@@ -163,6 +230,7 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
     actionsRef,
   } = props;
 
+  const { colorLegends, getColorLegendNote, openColorLegendEditor } = useColorLegends();
   const [editingSearchQuery, setEditingSearchQuery] = useState(false);
   const [searchQueryDraft, setSearchQueryDraft] = useState(
     () => turn.searchMeta?.query || streamingSearchQuery || '',
@@ -615,6 +683,15 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                 inspectorDetail.pinnedConceptCount > 0),
           );
 
+          const retrievalMeta: AiRetrievalTurnMeta | undefined =
+            turn.retrievalTelemetry ?? turn.retrievalMeta ?? inspectorDetail?.retrievalMeta;
+          const kbToolTrace = turn.kbToolTrace;
+          const hasKbToolTrace = Boolean(kbToolTrace && kbToolTrace.length > 0);
+          const isWebSearchingPhase =
+            streamingPhase === 'searching' || streamingPhase === 'web_searching';
+          const isKbStreamingPhase =
+            streamingPhase === 'kb_searching' || streamingPhase === 'kb_reading';
+
           return (
             <div
               key={turn.id}
@@ -673,6 +750,34 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                 </div>
               )}
 
+              {/* Prominent Rerank Persistent Configuration Alert (HTTP 401/403/404) */}
+              {retrievalMeta?.rerank?.persistentError && (
+                <div
+                  data-testid="ai-rerank-config-alert"
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sem-core/45 bg-sem-core-soft/40 px-2.5 py-1.5 text-[11px] text-sem-core"
+                >
+                  <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-sem-core" strokeWidth={1.75} />
+                    <span className="break-words">
+                      {t('ai.rag.rerankConfigAlert', {
+                        status: retrievalMeta.rerank.httpStatus ?? 404,
+                      })}
+                      {retrievalMeta.rerank.model ? ` (${retrievalMeta.rerank.model})` : ''}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="ai-rerank-alert-open-settings-btn"
+                    onClick={() => actionsRef.current.setSettingsOpen(true)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-sem-core/35 bg-surface px-2 py-0.5 text-[10.5px] font-medium text-sem-core hover:bg-sem-core-soft/45 transition-colors cursor-pointer"
+                  >
+                    <Settings className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    <span>{isEn ? 'Check Settings' : '检查设置'}</span>
+                  </button>
+                </div>
+              )}
+
               {/* Clickable Cited Course Notes Pills */}
               {turn.citedConcepts && turn.citedConcepts.length > 0 && (
                 <div
@@ -705,8 +810,49 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                 </div>
               )}
 
+              {/* Student-Friendly 1-Line Precision Retrieval Summary Badge */}
+              {retrievalMeta &&
+                (retrievalMeta.keptCount > 0 ||
+                  retrievalMeta.filteredCount > 0 ||
+                  retrievalMeta.emptyAbstained) && (
+                  <div
+                    data-testid="ai-retrieval-summary-badge"
+                    className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border/75 bg-surface/85 px-2.5 py-1 text-[10.5px] text-muted-foreground"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <Sparkles className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
+                      <span className="text-foreground/90">
+                        {retrievalMeta.keptCount > 0
+                          ? t('ai.rag.turnSummary', {
+                              kept: retrievalMeta.keptCount,
+                              filtered: retrievalMeta.filteredCount,
+                            })
+                          : isEn
+                            ? `Focused on current card (${retrievalMeta.filteredCount} unrelated candidates ignored)`
+                            : `已聚焦当前上下文作答（已自动忽略 ${retrievalMeta.filteredCount} 段无关内容）`}
+                      </span>
+                    </span>
+                    {hasKbToolTrace && (
+                      <span
+                        data-testid="ai-kb-lookup-count-pill"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary-soft/45 px-2 py-0.2 font-medium text-primary"
+                      >
+                        <BookOpen className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                        <span>
+                          {isEn
+                            ? `Note lookup ${kbToolTrace!.length}x`
+                            : `自主翻阅 ${kbToolTrace!.length} 次`}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
               {/* Compact Collapsible Context Inspector */}
-              {(turn.diagnosticsSummary || inspectorDetail) && (
+              {(turn.diagnosticsSummary ||
+                inspectorDetail ||
+                retrievalMeta ||
+                hasKbToolTrace) && (
                 <details
                   data-testid="ai-context-inspector"
                   className="rounded-lg border border-border/70 bg-surface/80 px-2.5 py-1 text-[11px]"
@@ -719,6 +865,16 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                         {isEn
                           ? `· Memories ${injectedMemCount} · Notes ${turn.citedConcepts?.length ?? 0}`
                           : `· 记忆 ${injectedMemCount} · 笔记 ${turn.citedConcepts?.length ?? 0}`}
+                        {retrievalMeta
+                          ? isEn
+                            ? ` · Kept ${retrievalMeta.keptCount} / Filtered ${retrievalMeta.filteredCount}`
+                            : ` · 精选 ${retrievalMeta.keptCount} / 过滤 ${retrievalMeta.filteredCount}`
+                          : ''}
+                        {hasKbToolTrace
+                          ? isEn
+                            ? ` · Lookups ${kbToolTrace!.length}`
+                            : ` · 翻查 ${kbToolTrace!.length}`
+                          : ''}
                         {inspectorDetail && inspectorDetail.pinnedConceptCount > 0
                           ? isEn
                             ? ` · Pinned ${inspectorDetail.pinnedConceptCount}`
@@ -741,6 +897,241 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                     </span>
                   </summary>
                   <div className="mt-1.5 space-y-1.5 border-t border-border/60 pt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
+                    {/* Structured V48-8 Precision Retrieval & Rerank Telemetry */}
+                    {retrievalMeta && (() => {
+                      const qEmb = retrievalMeta.queryEmbedding;
+                      const rr = retrievalMeta.rerank;
+                      const timings = retrievalMeta.stageTimingsMs;
+                      const hits = retrievalMeta.hits ?? [];
+                      const keptHits = hits.filter((h) => h.kept);
+                      const filteredHits = hits.filter((h) => !h.kept);
+                      const citationNumByConcept = new Map<string, number>();
+                      for (const sc of turn.sourceCitations ?? []) {
+                        if (sc.conceptId && !citationNumByConcept.has(sc.conceptId)) {
+                          citationNumByConcept.set(sc.conceptId, sc.num);
+                        }
+                      }
+                      return (
+                        <div
+                          data-testid="ai-retrieval-telemetry-panel"
+                          className="rounded-md border border-border/65 bg-surface-subtle/45 px-2 py-1.5 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 font-medium text-foreground">
+                            <span>
+                              {isEn
+                                ? '5-Stage Precision Note Filtering'
+                                : '五阶段精准笔记筛选遥测'}
+                            </span>
+                            {timings?.totalMs !== undefined && (
+                              <span className="rounded border border-border bg-surface px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground tabular-nums">
+                                {isEn
+                                  ? `Total ${timings.totalMs}ms`
+                                  : `总耗时 ${timings.totalMs}ms`}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+                            <span>
+                              {isEn ? 'Query Vector: ' : '提问语义向量：'}
+                              <strong className="text-foreground">
+                                {qEmb?.used
+                                  ? isEn
+                                    ? `Active${qEmb.cacheHit ? ' (cache hit)' : ''}${qEmb.latencyMs !== undefined ? ` · ${qEmb.latencyMs}ms` : ''}`
+                                    : `已启用${qEmb.cacheHit ? '（缓存命中）' : ''}${qEmb.latencyMs !== undefined ? ` · ${qEmb.latencyMs}ms` : ''}`
+                                  : qEmb?.attempted
+                                    ? isEn
+                                      ? `Fallback (${qEmb.fallbackReason || 'lexical'})`
+                                      : `已回退词法（${qEmb.fallbackReason || '未达门禁'}）`
+                                    : isEn
+                                      ? 'Offline lexical'
+                                      : '离线词法匹配'}
+                              </strong>
+                              {qEmb?.courseCoverage !== undefined && (
+                                <span className="ml-1 text-muted-foreground">
+                                  ({isEn ? 'Course ' : '课程 '}
+                                  {Math.round(qEmb.courseCoverage * 100)}%)
+                                </span>
+                              )}
+                            </span>
+
+                            <span>
+                              {isEn ? 'Precision Rerank: ' : '二次精排：'}
+                              <strong className="text-foreground">
+                                {rr?.used
+                                  ? `${rr.model || rr.provider || 'Rerank'}${rr.cacheHit ? (isEn ? ' · cached' : ' · 缓存') : ''}${rr.latencyMs !== undefined ? ` · ${rr.latencyMs}ms` : ''}${rr.normalizedFromLogits ? ' · sigmoid' : ''}`
+                                  : rr?.degraded
+                                    ? isEn
+                                      ? `Fallback (${rr.httpStatus ? `HTTP ${rr.httpStatus}` : 'hybrid'})`
+                                      : `已自动回退（${rr.httpStatus ? `HTTP ${rr.httpStatus}` : '混合初排'}）`
+                                    : isEn
+                                      ? 'Hybrid RRF'
+                                      : '混合排序（未开重排）'}
+                              </strong>
+                            </span>
+
+                            <span>
+                              {isEn
+                                ? `Candidates: ${retrievalMeta.candidateCount ?? hits.length} -> Kept ${retrievalMeta.keptCount} / Ignored ${retrievalMeta.filteredCount}`
+                                : `候选 ${retrievalMeta.candidateCount ?? hits.length} 段 → 保留 ${retrievalMeta.keptCount} 段 / 忽略 ${retrievalMeta.filteredCount} 段`}
+                            </span>
+                          </div>
+
+                          {rr?.persistentError && (
+                            <div
+                              data-testid="ai-inspector-rerank-error"
+                              className="rounded border border-sem-core/40 bg-sem-core-soft/35 px-2 py-1 text-[10px] font-medium text-sem-core"
+                            >
+                              {t('ai.rag.rerankConfigAlert', {
+                                status: rr.httpStatus ?? 404,
+                              })}
+                              {rr.errorReason ? ` — ${rr.errorReason}` : ''}
+                            </div>
+                          )}
+                          {!rr?.persistentError && rr?.degraded && rr.errorReason && (
+                            <div className="rounded border border-sem-warn/40 bg-sem-warn-soft/30 px-2 py-1 text-[10px] text-foreground">
+                              {isEn
+                                ? `Rerank degraded gracefully: ${rr.errorReason}`
+                                : `精准重排临时降级（已平滑回退基础匹配）：${rr.errorReason}`}
+                            </div>
+                          )}
+
+                          {keptHits.length > 0 && (
+                            <div className="space-y-1 pt-0.5">
+                              <div className="text-[10px] font-medium text-foreground/85">
+                                {isEn
+                                  ? `Kept Passages (${keptHits.length}):`
+                                  : `保留高相关段落（${keptHits.length} 段）：`}
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {keptHits.map((hit, hIdx) => {
+                                  const sNum =
+                                    hit.citationNum ??
+                                    (hit.conceptId
+                                      ? citationNumByConcept.get(hit.conceptId)
+                                      : undefined);
+                                  const scoreText =
+                                    hit.scoreKind === 'relevance'
+                                      ? hit.score.toFixed(2)
+                                      : hit.score.toFixed(3);
+                                  return (
+                                    <span
+                                      key={hit.chunkId ?? `kept-${hIdx}`}
+                                      data-testid="ai-retrieval-kept-hit-pill"
+                                      className="inline-flex max-w-full items-center gap-1 rounded border border-sem-ok/35 bg-sem-ok-soft/35 px-1.5 py-0.2 text-[10px] text-foreground tabular-nums"
+                                    >
+                                      {sNum !== undefined && (
+                                        <span className="font-mono font-semibold text-primary">
+                                          [S{sNum}]
+                                        </span>
+                                      )}
+                                      <span className="max-w-[11rem] truncate">
+                                        {hit.title || hit.conceptId || hit.chunkId}
+                                      </span>
+                                      <span className="font-mono text-sem-ok font-medium">
+                                        {scoreText}
+                                      </span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {filteredHits.length > 0 && (
+                            <details
+                              data-testid="ai-retrieval-filtered-details"
+                              className="rounded border border-border/60 bg-surface/75 px-2 py-1 text-[10px]"
+                            >
+                              <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground select-none">
+                                {isEn
+                                  ? `Filtered Noise (${filteredHits.length} passages dropped)`
+                                  : `已自动过滤噪声明细（共剔除 ${filteredHits.length} 段）`}
+                              </summary>
+                              <div className="mt-1 space-y-0.5 border-t border-border/50 pt-1 tabular-nums">
+                                {filteredHits.map((hit, fIdx) => (
+                                  <div
+                                    key={hit.chunkId ?? `filt-${fIdx}`}
+                                    className="flex flex-wrap items-center justify-between gap-1.5 text-muted-foreground"
+                                  >
+                                    <span className="min-w-0 flex-1 truncate">
+                                      {hit.title || hit.conceptId || hit.chunkId}
+                                    </span>
+                                    <span className="shrink-0 font-mono">
+                                      {hit.scoreKind === 'relevance'
+                                        ? hit.score.toFixed(2)
+                                        : hit.score.toFixed(3)}{' '}
+                                      ·{' '}
+                                      {formatRetrievalFilterReason(
+                                        hit.filterReason,
+                                        isEn,
+                                        retrievalMeta.threshold,
+                                        retrievalMeta.topN,
+                                      )}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Collapsible Local KB Agent Tool Trace (`kb_search` / `kb_read`) */}
+                    {hasKbToolTrace && (
+                      <details
+                        data-testid="ai-kb-tool-trace"
+                        className="rounded-md border border-border/65 bg-surface-subtle/45 px-2 py-1.5 text-[10px]"
+                      >
+                        <summary className="cursor-pointer font-medium text-foreground hover:text-primary select-none">
+                          {isEn
+                            ? `Local Note Lookup Trace (${kbToolTrace!.length} step${kbToolTrace!.length > 1 ? 's' : ''} · zero search cost)`
+                            : `AI 自主翻查课程笔记轨迹（${kbToolTrace!.length} 步 · 本地免费查阅）`}
+                        </summary>
+                        <div className="mt-1.5 space-y-1 border-t border-border/55 pt-1.5 tabular-nums">
+                          {kbToolTrace!.map((entry, tIdx) => (
+                            <div
+                              key={entry.toolCallId ?? `kb-${tIdx}`}
+                              data-testid="ai-kb-tool-trace-item"
+                              className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-border/60 bg-surface px-2 py-1"
+                            >
+                              <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+                                <span className="shrink-0 rounded bg-surface-subtle px-1 py-0.2 font-mono text-[9.5px] text-muted-foreground">
+                                  R{entry.round}
+                                </span>
+                                <span className="min-w-0 truncate text-foreground">
+                                  {entry.toolName === 'kb_search'
+                                    ? isEn
+                                      ? `Searched notes: "${entry.query ?? ''}"`
+                                      : `翻查笔记：「${entry.query ?? ''}」`
+                                    : isEn
+                                      ? `Read card: "${entry.conceptTitle || entry.conceptId || ''}"`
+                                      : `精读卡片：《${entry.conceptTitle || entry.conceptId || ''}》`}
+                                </span>
+                              </span>
+                              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] text-muted-foreground">
+                                {entry.hitCount !== undefined && (
+                                  <span>
+                                    {isEn ? `${entry.hitCount} hits` : `${entry.hitCount} 段`}
+                                  </span>
+                                )}
+                                {entry.citationNums && entry.citationNums.length > 0 && (
+                                  <span className="text-primary">
+                                    {entry.citationNums.map((n) => `[S${n}]`).join('')}
+                                  </span>
+                                )}
+                                {entry.latencyMs !== undefined && <span>{entry.latencyMs}ms</span>}
+                                {!entry.ok && entry.error && (
+                                  <span className="text-sem-warn">{entry.error}</span>
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+
                     {inspectorDetail ? (
                       <>
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
@@ -881,9 +1272,9 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                           </div>
                         )}
                       </>
-                    ) : (
+                    ) : turn.diagnosticsSummary ? (
                       <div className="break-words">{turn.diagnosticsSummary}</div>
-                    )}
+                    ) : null}
                   </div>
                 </details>
               )}
@@ -916,19 +1307,50 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                 </details>
               )}
 
+              {/* Gentle Local Course Note Lookup / Reading Progress Pill */}
+              {turn.streaming && isKbStreamingPhase && (
+                <div
+                  data-testid="ai-kb-streaming-pill"
+                  data-kb-phase={streamingPhase}
+                  className="flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary-soft/35 px-2.5 py-1.5 text-[11px] text-foreground"
+                >
+                  <Loader2
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-primary"
+                    strokeWidth={1.75}
+                  />
+                  <BookOpen
+                    className="h-3.5 w-3.5 shrink-0 text-primary/85"
+                    strokeWidth={1.75}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {streamingPhase === 'kb_searching'
+                      ? streamingSearchQuery
+                        ? t('ai.rag.phaseKbSearching', { query: streamingSearchQuery })
+                        : isEn
+                          ? 'Looking up course notes…'
+                          : '正在翻查课程笔记…'
+                      : streamingSearchQuery
+                        ? t('ai.rag.phaseKbReading', { title: streamingSearchQuery })
+                        : isEn
+                          ? 'Reading concept card…'
+                          : '正在精读知识点…'}
+                  </span>
+                </div>
+              )}
+
               {/* Web Search Status / Editable Re-Search Pill */}
-              {(streamingPhase === 'searching' || turn.searchMeta) && (
+              {(isWebSearchingPhase || turn.searchMeta) && (
                 <div
                   data-testid="ai-search-meta-pill"
                   className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/80 bg-surface px-2.5 py-1.5 text-[11px]"
                 >
-                  {streamingPhase === 'searching' ? (
+                  {isWebSearchingPhase ? (
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" strokeWidth={1.75} />
                   ) : (
                     <Globe className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                   )}
                   <span className="font-medium text-foreground">
-                    {streamingPhase === 'searching'
+                    {isWebSearchingPhase
                       ? isEn
                         ? 'Searching web'
                         : '正在联网检索'
@@ -1009,7 +1431,28 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
 
               {/* Streamed Answer Markdown + KaTeX (Dedicated AI Typography Domain) */}
               {turn.content ? (
-                <div data-ai-answer-bubble={turn.id} className="sk-ai-prose select-text">
+                <div data-ai-answer-bubble={turn.id} className="relative sk-ai-prose select-text">
+                  {/* Persistent Top-Right Save-Annotation Pill on Long AI Replies */}
+                  {!turn.streaming &&
+                    turn.content.length >= 420 &&
+                    orderedCourseConcepts.length > 0 && (
+                      <div className="mb-1.5 flex justify-end">
+                        <button
+                          type="button"
+                          data-testid="ai-long-reply-annotate-pill"
+                          onClick={() =>
+                            isInlineAnnotationOpen
+                              ? actionsRef.current.setInlineAnnotationDraft(null)
+                              : actionsRef.current.openInlineAnnotationForm(turn)
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary-soft/55 px-2.5 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary-soft transition-colors cursor-pointer"
+                        >
+                          <BookmarkPlus className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                          <span>{isEn ? 'Save as note' : '存为批注'}</span>
+                        </button>
+                      </div>
+                    )}
+
                   <AiMarkdown
                     content={turn.content}
                     className="sk-ai-prose text-[length:var(--sk-ai-font-size,14px)]"
@@ -1033,18 +1476,75 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                       void actionsRef.current.handleMuteActiveThreadImageGen()
                     }
                   />
+
+                  {/* T5: Linear-Scanned Mnemonic Callout Card (Plain Text Render + 1-Click Save Single-Source) */}
+                  {!turn.streaming &&
+                    orderedCourseConcepts.length > 0 &&
+                    (() => {
+                      const detectedMnemonic = extractMnemonicBlock(turn.content);
+                      if (!detectedMnemonic) return null;
+                      return (
+                        <div
+                          data-testid="ai-detected-mnemonic-card"
+                          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-warn/35 bg-sem-warn-soft/35 px-3 py-2 text-xs"
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
+                            <Lightbulb
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sem-warn"
+                              strokeWidth={1.75}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-[10.5px] font-semibold text-sem-warn">
+                                {isEn ? 'Mnemonic Detected' : '速记口诀'}
+                              </div>
+                              <p className="mt-0.5 text-xs font-medium text-foreground break-words">
+                                {detectedMnemonic}
+                              </p>
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="soft"
+                            data-testid="ai-save-mnemonic-btn"
+                            onClick={() =>
+                              void actionsRef.current.handleSaveMnemonicFromTurn(
+                                turn,
+                                detectedMnemonic,
+                              )
+                            }
+                            className="shrink-0"
+                          >
+                            <Lightbulb className="h-3 w-3" strokeWidth={1.75} />
+                            {isEn ? 'Save as Concept Mnemonic' : '一键存为本知识点口诀'}
+                          </Button>
+                        </div>
+                      );
+                    })()}
                 </div>
               ) : turn.streaming ? (
                 <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
                   <Sparkles className="h-3.5 w-3.5 animate-pulse text-muted-foreground" strokeWidth={1.75} />
                   <span>
-                    {streamingPhase === 'searching'
+                    {isWebSearchingPhase
                       ? isEn
                         ? 'Retrieving web sources & rich media...'
                         : '正在联网检索网页与多媒体资料…'
-                      : isEn
-                        ? 'Searching course notes and drafting answer...'
-                        : 'AI 助教正在检索课程笔记并组织回答…'}
+                      : streamingPhase === 'kb_searching'
+                        ? streamingSearchQuery
+                          ? t('ai.rag.phaseKbSearching', { query: streamingSearchQuery })
+                          : isEn
+                            ? 'Looking up course notes…'
+                            : '正在翻查课程笔记…'
+                        : streamingPhase === 'kb_reading'
+                          ? streamingSearchQuery
+                            ? t('ai.rag.phaseKbReading', { title: streamingSearchQuery })
+                            : isEn
+                              ? 'Reading concept card…'
+                              : '正在精读知识点…'
+                          : isEn
+                            ? 'Searching course notes and drafting answer...'
+                            : 'AI 助教正在检索课程笔记并组织回答…'}
                   </span>
                 </div>
               ) : null}
@@ -1102,8 +1602,8 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
               {!turn.streaming && (turn.content || turn.error || turn.errorInfo) && (
                 <div className="space-y-1.5 border-t border-border/60 pt-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    {/* Left: Telemetry Pill */}
-                    <div className="flex min-w-0 items-center gap-1">
+                    {/* Left: Telemetry Pill + Plain-Language Cache Diagnosis Badge */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
                       {(compactTelemetryText || turn.modelName) && (
                         <button
                           type="button"
@@ -1129,6 +1629,50 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                           </span>
                         </button>
                       )}
+                      {(() => {
+                        const cacheBadge = formatPlainLanguageCacheStatus(
+                          turn.cacheDiagnosis,
+                          turn.telemetry,
+                          t,
+                        );
+                        if (!cacheBadge) return null;
+                        const turnCache = computeTurnCacheHitRate(turn.telemetry);
+                        const hash = turn.cacheDiagnosis?.prefixHash ?? '—';
+                        const detailTooltip = [
+                          t('ai.cache.tooltipTitle'),
+                          turnCache.totalInputTokens > 0
+                            ? t('ai.cache.tooltipHitDetail', {
+                                cached: formatCompactTokens(turnCache.cachedTokens),
+                                prompt: formatCompactTokens(turnCache.totalInputTokens),
+                                hash,
+                              })
+                            : `Prefix #${hash}`,
+                          t('ai.cache.tooltipProviderNote'),
+                        ].join('\n');
+                        return (
+                          <button
+                            type="button"
+                            data-testid="ai-cache-status-badge"
+                            data-cache-reason={turn.cacheDiagnosis?.reason ?? 'hit'}
+                            onClick={() =>
+                              actionsRef.current.setOpenTelemetryId((prev) =>
+                                prev === turn.id ? null : turn.id,
+                              )
+                            }
+                            title={detailTooltip}
+                            className={cn(
+                              'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer',
+                              cacheBadge.tone === 'ok'
+                                ? 'border-sem-ok/35 bg-sem-ok-soft/45 text-sem-ok'
+                                : cacheBadge.tone === 'warn'
+                                  ? 'border-sem-warn/35 bg-sem-warn-soft/40 text-sem-warn'
+                                  : 'border-border/75 bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            <span className="truncate">{cacheBadge.label}</span>
+                          </button>
+                        );
+                      })()}
                     </div>
 
                     {/* Right: Quiet Linear Action Buttons */}
@@ -1208,23 +1752,23 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                               : '将本条 AI 解答以 PDF 式结构化问答批注写回知识点卡片（也支持直接划选上方回复片段）'
                           }
                           className={cn(
-                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors cursor-pointer',
+                            'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
                             isInlineAnnotationOpen
-                              ? 'bg-surface text-foreground font-medium'
+                              ? 'border-primary bg-primary-soft text-primary'
                               : isAnnotatedJustNow
-                                ? 'text-sem-ok font-medium'
-                                : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                                ? 'border-sem-ok/40 bg-sem-ok-soft/60 text-sem-ok'
+                                : 'border-primary/35 bg-primary-soft/45 text-primary hover:bg-primary-soft/80',
                           )}
                         >
                           {isAnnotatedJustNow ? (
                             <>
                               <Check className="h-3 w-3" strokeWidth={1.75} />
-                              {isEn ? 'Annotated' : '已批注回笔记'}
+                              {isEn ? 'Saved to notes' : '已存为批注'}
                             </>
                           ) : (
                             <>
                               <BookmarkPlus className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                              <span>{isEn ? 'Annotate' : '批注回笔记'}</span>
+                              <span>{isEn ? 'Save as Note' : '存为批注'}</span>
                             </>
                           )}
                         </button>
@@ -1284,28 +1828,45 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                     </div>
                   </div>
 
-                  {/* Inline Confirmation Pill & Jump-to-Card Link After Saving Annotation */}
+                  {/* Non-disruptive Inline Feedback Badge After Saving Annotation (B12 + EGM E10) */}
                   {savedAnnFeedback && (
-                    <div className="flex flex-wrap items-center pt-0.5">
-                      <button
-                        type="button"
-                        data-testid="ai-annotation-saved-link"
-                        onClick={() => actionsRef.current.handleJumpToSavedAnnotation(savedAnnFeedback)}
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary/50 hover:bg-surface-subtle transition-colors cursor-pointer"
-                      >
+                    <div
+                      data-testid="ai-annotation-saved-badge"
+                      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]"
+                    >
+                      <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-sem-ok/35 bg-sem-ok-soft/35 px-2.5 py-0.5 font-medium text-foreground">
                         <BookmarkCheck
                           className="h-3 w-3 shrink-0 text-sem-ok"
                           strokeWidth={1.75}
                         />
                         <span className="truncate">
-                          {isEn
-                            ? `Annotated to "${savedAnnFeedback.conceptTitle}" · View`
-                            : `已批注至「${savedAnnFeedback.conceptTitle}」 · 查看批注`}
+                          {savedAnnFeedback.scope === 'excerpt'
+                            ? t('ai.reanchor.savedBadge')
+                            : t('ai.reanchor.savedConceptBadge')}
                         </span>
-                        <ArrowUpRight
-                          className="h-3 w-3 shrink-0 text-muted-foreground"
-                          strokeWidth={1.75}
-                        />
+                      </span>
+                      {savedAnnFeedback.scope === 'excerpt' && (
+                        <button
+                          type="button"
+                          data-testid="ai-annotation-locate-excerpt-btn"
+                          onClick={() =>
+                            actionsRef.current.handleLocateSavedAnnotationExcerpt(savedAnnFeedback)
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:border-primary/50 hover:bg-surface-subtle transition-colors cursor-pointer"
+                        >
+                          <span>{t('ai.reanchor.locateExcerpt')}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="ai-annotation-saved-link"
+                        onClick={() =>
+                          actionsRef.current.handleOpenSavedAnnotationInDrawer(savedAnnFeedback)
+                        }
+                        className="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground transition-colors cursor-pointer"
+                      >
+                        <span>{t('ai.reanchor.openAnnotations')}</span>
+                        <ArrowUpRight className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                       </button>
                     </div>
                   )}
@@ -1416,6 +1977,40 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                           </span>
                         )}
                       </div>
+                      {/* Plain-Language Prefix Cache Attribution & Provider Note (B7) */}
+                      {(() => {
+                        const cacheBadge = formatPlainLanguageCacheStatus(
+                          turn.cacheDiagnosis,
+                          turn.telemetry,
+                          t,
+                        );
+                        if (!cacheBadge && !turn.cacheDiagnosis) return null;
+                        const turnCache = computeTurnCacheHitRate(turn.telemetry);
+                        const hash = turn.cacheDiagnosis?.prefixHash ?? '—';
+                        return (
+                          <div className="mt-1.5 rounded-md border border-border/70 bg-surface-subtle/45 p-2 space-y-1 text-[10px]">
+                            <div className="flex items-center justify-between gap-2 font-medium text-foreground">
+                              <span>{t('ai.cache.tooltipTitle')}</span>
+                              <span className="font-mono text-muted-foreground">#{hash}</span>
+                            </div>
+                            {cacheBadge && (
+                              <div className="text-foreground/90">{cacheBadge.label}</div>
+                            )}
+                            {turnCache.totalInputTokens > 0 && (
+                              <div className="font-mono text-muted-foreground">
+                                {t('ai.cache.tooltipHitDetail', {
+                                  cached: formatCompactTokens(turnCache.cachedTokens),
+                                  prompt: formatCompactTokens(turnCache.totalInputTokens),
+                                  hash,
+                                })}
+                              </div>
+                            )}
+                            <p className="leading-snug text-muted-foreground">
+                              {t('ai.cache.tooltipProviderNote')}
+                            </p>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -1475,7 +2070,7 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                 </div>
               )}
 
-              {/* Compact Inline PDF-Style Concept Annotation Form */}
+              {/* Compact Inline AI Re-Anchor Annotation Form (B12 + EGM E10) */}
               {isInlineAnnotationOpen && inlineAnnotationDraft && (
                 <form
                   ref={actionsRef.current.annotationFormRef}
@@ -1486,9 +2081,7 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-foreground">
                       <BookmarkPlus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                      <span>
-                        {isEn ? 'Save as Concept Q&A Annotation' : '存为知识点 PDF 式问答批注'}
-                      </span>
+                      <span>{t('ai.reanchor.formTitle')}</span>
                     </span>
                     <button
                       type="button"
@@ -1508,11 +2101,22 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                       aria-label={isEn ? 'Select target concept' : '选择目标知识点'}
                       data-testid="ai-annotation-concept-select"
                       value={inlineAnnotationDraft.targetConceptId}
-                      onChange={(e) =>
-                        actionsRef.current.setInlineAnnotationDraft((prev) =>
-                          prev ? { ...prev, targetConceptId: e.target.value } : prev,
-                        )
-                      }
+                      onChange={(e) => {
+                        const nextCid = e.target.value;
+                        actionsRef.current.setInlineAnnotationDraft((prev) => {
+                          if (!prev) return prev;
+                          const matchesOrigin =
+                            Boolean(prev.originConceptId) &&
+                            nextCid === prev.originConceptId &&
+                            prev.availableAnchors.length > 0;
+                          // Preserve availableAnchors lossless so switching back to originConceptId restores excerpt mode!
+                          return {
+                            ...prev,
+                            targetConceptId: nextCid,
+                            attachMode: matchesOrigin ? 'excerpt' : 'concept',
+                          };
+                        });
+                      }}
                       className="h-7 w-full min-w-0 max-w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
                     >
                       {recommendedAnnotationConceptIds.length > 0 && (
@@ -1544,29 +2148,205 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                           ))}
                       </optgroup>
                     </select>
+                    {inlineAnnotationDraft.availableAnchors.length > 0 &&
+                      inlineAnnotationDraft.originConceptId &&
+                      inlineAnnotationDraft.targetConceptId !==
+                        inlineAnnotationDraft.originConceptId && (
+                        <p
+                          data-testid="ai-reanchor-target-changed-hint"
+                          className="text-[10.5px] leading-snug text-sem-warn"
+                        >
+                          {t('ai.reanchor.targetChangedHint')}
+                        </p>
+                      )}
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-[10.5px] font-medium text-muted-foreground">
-                      {isEn ? 'Quoted Note Excerpt (optional)' : '摘录原文（可选）'}
-                    </label>
-                    <input
-                      type="text"
-                      data-testid="ai-annotation-quote-input"
-                      value={inlineAnnotationDraft.quote}
-                      onChange={(e) =>
-                        actionsRef.current.setInlineAnnotationDraft((prev) =>
-                          prev ? { ...prev, quote: e.target.value } : prev,
-                        )
-                      }
-                      placeholder={
-                        isEn
-                          ? 'Highlighted sentence from notes (leave blank to omit)'
-                          : '划选的笔记原文句子（留空则不显示摘录框）'
-                      }
-                      className="h-7 w-full rounded border border-border bg-surface-subtle/40 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                    />
-                  </div>
+                  {/* Explicit 2-state Attachment Toggle when original excerpt anchors belong to target concept */}
+                  {inlineAnnotationDraft.availableAnchors.length > 0 &&
+                    inlineAnnotationDraft.targetConceptId ===
+                      inlineAnnotationDraft.originConceptId && (
+                      <div
+                        data-testid="ai-reanchor-mode-toggle"
+                        className="grid grid-cols-2 gap-1 rounded-md border border-border bg-surface-subtle/45 p-0.5"
+                      >
+                        <button
+                          type="button"
+                          data-testid="ai-reanchor-mode-excerpt"
+                          onClick={() =>
+                            actionsRef.current.setInlineAnnotationDraft((prev) =>
+                              prev ? { ...prev, attachMode: 'excerpt' } : prev,
+                            )
+                          }
+                          className={cn(
+                            'rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                            inlineAnnotationDraft.attachMode === 'excerpt'
+                              ? 'bg-surface text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {t('ai.reanchor.modeExcerpt')}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="ai-reanchor-mode-concept"
+                          onClick={() =>
+                            actionsRef.current.setInlineAnnotationDraft((prev) =>
+                              prev ? { ...prev, attachMode: 'concept' } : prev,
+                            )
+                          }
+                          className={cn(
+                            'rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                            inlineAnnotationDraft.attachMode === 'concept'
+                              ? 'bg-surface text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {t('ai.reanchor.modeConcept')}
+                        </button>
+                      </div>
+                    )}
+
+                  {/* Read-Only Anchor Provenance Preview & Unified 5-Color Wavy Underline Picker */}
+                  {inlineAnnotationDraft.attachMode === 'excerpt' &&
+                    (inlineAnnotationDraft.availableAnchors.length > 0 ||
+                      inlineAnnotationDraft.quote.trim().length > 0) && (() => {
+                      const langs = new Set(
+                        inlineAnnotationDraft.availableAnchors.map((a) => a.lang),
+                      );
+                      const langBadge =
+                        langs.has('en') && langs.has('zh')
+                          ? 'EN+中'
+                          : (inlineAnnotationDraft.anchorLang ??
+                                inlineAnnotationDraft.availableAnchors[0]?.lang) === 'zh'
+                            ? '中'
+                            : 'EN';
+                      const provenanceLabel =
+                        inlineAnnotationDraft.anchorProvenance === 'earlier_in_thread'
+                          ? t('ai.reanchor.sourceEarlierTurn')
+                          : inlineAnnotationDraft.anchorProvenance === 'seed'
+                            ? t('ai.reanchor.sourceSeed')
+                            : t('ai.reanchor.sourceSameTurn');
+                      const primaryLang =
+                        inlineAnnotationDraft.anchorLang ??
+                        inlineAnnotationDraft.availableAnchors[0]?.lang;
+                      const currentLangMode = actionsRef.current.languageMode;
+                      const isAnchorLangHidden = Boolean(
+                        primaryLang &&
+                          ((currentLangMode === 'zh' && primaryLang === 'en') ||
+                            (currentLangMode === 'en' && primaryLang === 'zh')),
+                      );
+                      const activeUnderlineColor: StudyColor =
+                        normalizeStudyColor(inlineAnnotationDraft.underlineColor) ?? 'purple';
+                      return (
+                        <div
+                          data-testid="ai-reanchor-preview-card"
+                          className="rounded-md border border-border bg-surface-subtle/40 p-2 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                            <span className="rounded border border-primary/30 bg-primary-soft/45 px-1.5 py-0.2 font-medium text-foreground">
+                              {provenanceLabel}
+                            </span>
+                            <span className="rounded border border-border bg-surface px-1.5 py-0.2 font-mono font-medium text-muted-foreground">
+                              {langBadge}
+                            </span>
+                          </div>
+                          <p
+                            data-testid="ai-annotation-quote-preview"
+                            className="line-clamp-2 border-l-2 border-primary/50 pl-2 text-[11px] leading-snug text-foreground/90 break-words"
+                          >
+                            {inlineAnnotationDraft.quote ||
+                              inlineAnnotationDraft.availableAnchors[0]?.quote}
+                          </p>
+                          {inlineAnnotationDraft.anchorProvenance === 'earlier_in_thread' && (
+                            <p className="text-[10px] text-muted-foreground">
+                              {t('ai.reanchor.earlierTurnHint')}
+                            </p>
+                          )}
+
+                          {/* Unified 5-Color Wavy Underline Picker (red -> yellow -> green -> blue -> purple) */}
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-[10px] font-medium text-muted-foreground">
+                                {t('ai.reanchor.underlineColorLabel')}
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="ai-reanchor-color-legend-btn"
+                                onClick={() => openColorLegendEditor('underline')}
+                                title={t('selection.colorLegendBtn')}
+                                aria-label={t('selection.colorLegendBtn')}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-surface hover:text-primary transition-colors cursor-pointer"
+                              >
+                                <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                <span>{t('selection.colorLegendBtn')}</span>
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {STUDY_COLORS.map((color) => {
+                                const active = activeUnderlineColor === color;
+                                const styleMeta = AI_UNDERLINE_COLOR_STYLES[color];
+                                const tooltip = formatStudyColorTooltip(
+                                  'underline',
+                                  color,
+                                  colorLegends,
+                                  locale,
+                                );
+                                const customNote = getColorLegendNote('underline', color);
+                                const pillLabel = customNote
+                                  ? `${getStudyColorShortLabel(color, locale)} · ${customNote}`
+                                  : getStudyColorImmutablePrefix('underline', color, locale);
+                                return (
+                                  <button
+                                    key={color}
+                                    type="button"
+                                    data-testid={`ai-reanchor-color-${color}`}
+                                    aria-pressed={active}
+                                    title={tooltip}
+                                    aria-label={tooltip}
+                                    onClick={() =>
+                                      actionsRef.current.setInlineAnnotationDraft((prev) =>
+                                        prev ? { ...prev, underlineColor: color } : prev,
+                                      )
+                                    }
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer',
+                                      active
+                                        ? 'border-border-strong bg-surface font-semibold text-foreground ring-1 ring-primary/40'
+                                        : 'border-border bg-surface/60 text-muted-foreground hover:text-foreground',
+                                    )}
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className={cn(
+                                        'h-2.5 w-2.5 rounded-full shrink-0',
+                                        styleMeta.swatchClass,
+                                      )}
+                                    />
+                                    <span
+                                      className={cn(
+                                        'underline decoration-wavy underline-offset-2',
+                                        styleMeta.waveDecorationClass,
+                                      )}
+                                    >
+                                      {pillLabel}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {isAnchorLangHidden && (
+                            <p
+                              data-testid="ai-reanchor-hidden-lang-hint"
+                              className="text-[10px] leading-snug text-sem-warn"
+                            >
+                              {t('ai.reanchor.hiddenLangHint')}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                   <div className="space-y-1">
                     <label className="text-[10.5px] font-medium text-muted-foreground">
@@ -1632,7 +2412,11 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                       className="h-6 border-border-strong px-2.5 text-[11px]"
                     >
                       <Check className="h-3 w-3" strokeWidth={1.75} />
-                      {isEn ? 'Save to Concept Card' : '确认写入知识卡'}
+                      {inlineAnnotationDraft.attachMode === 'excerpt'
+                        ? t('ai.reanchor.modeExcerpt')
+                        : isEn
+                          ? 'Save to Concept Card'
+                          : '确认写入知识卡'}
                     </Button>
                   </div>
                 </form>
