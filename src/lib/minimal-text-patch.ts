@@ -1,16 +1,25 @@
 /**
  * Minimal-Edit-Script Overlay Engine for System Flashcards (`specs/04b-system-card-minimal-patch-overlay.md`).
  *
- * Guarantees:
+ * Hardened Guarantees (v4.8.4+):
  * 1. State-Diff Squashing: always computes the minimal edit script between immutable course baseline
  *    and the latest final text, never appending replay logs across successive edits.
- *    Example: "ABCDEF" -> "ABBBEF" -> "ABCBEF" squashes strictly to 1 op: { o: 3, d: 1, i: "B", x: "D" }.
+ *    Example: "ABCDEF" -> "ABBBEF" -> "ABCBEF" squashes strictly to 1 op (D -> B).
  *    Reverting to baseline yields `ops = []` and clears `contentPatch` to `undefined` (0 bytes).
- * 2. Exact Myers O(ND) character diff on core delta window (post prefix/suffix trim), with coalescing,
- *    line-level Myers fallback, and strict serialized byte-size optimality <= single-replace upper bound.
- * 3. Single-pass O(N + K) replay with FNV-1a baseline hash verification and bounded ±120-char anchor
- *    rebase when upstream course materials receive minor edits.
- * 4. Pure, deterministic, zero external dependencies, Strict-CSP & Node-safe (zero DOMParser).
+ * 2. Surrogate-Pair Safe Code-Point Diffing: both Stage 1 prefix/suffix trimming and Stage 2A Myers
+ *    operate on intact Unicode code-point boundaries, never splitting UTF-16 surrogate pairs
+ *    (Emoji / Unicode math symbols like 📌, 🔥, ℝ, 𝑥) into lone surrogates.
+ * 3. High-Confidence Context & Dual-End Anchoring:
+ *    - Pure insertions (`d === 0`) and short deletions (`1 <= d < 4`) carry surrogate-safe left/right
+ *      context anchors (`lc`, `rc` <= 12 code units) and enforce a minimum anchor confidence threshold
+ *      (>= 4 code units) to prevent false-unique mis-grafts on single letters or punctuation.
+ *    - Long deletions (`d > 24`) carry dual-end anchors (`x` head <= 12 + `xt` tail <= 12) AND full
+ *      deleted-slice 32-bit FNV-1a hash (`xh`) so shortened upstream sentences never cause over-deletion.
+ * 4. Monotonic Non-Overlapping Rebase: maintains a strictly monotonic cursor `lastEnd` so every
+ *    relocated op is bounded to `[Math.max(lastEnd, origO - 120), Math.min(base.length - d, origO + 120)]`;
+ *    ambiguous, low-confidence, or overlapping ops fail safely as explicit conflicts (`partial: true`,
+ *    `conflictCount > 0`) rather than corrupting text.
+ * 5. Pure, deterministic, zero external dependencies, Strict-CSP & Node-safe (zero DOMParser).
  */
 
 import type { StoredFsrsCard } from '@/engine/db';
@@ -26,8 +35,26 @@ export interface MinimalEditOp {
   d: number;
   /** Inserted replacement text (omitted for pure deletion). */
   i?: string;
-  /** Optional short deleted baseline snippet (<= 24 chars) used for safe rebase on course updates. */
+  /**
+   * Deleted baseline snippet anchor:
+   * - When `1 <= d <= 24`: exact deleted baseline text.
+   * - When `d > 24`: head snippet (<= 12 code units, surrogate-safe), paired with `xt` and `xh`.
+   */
   x?: string;
+  /** When `d > 24`: tail snippet (<= 12 code units, surrogate-safe) of the deleted baseline slice. */
+  xt?: string;
+  /** When `d > 24`: 8-char FNV-1a 32-bit hash of the exact deleted baseline slice. */
+  xh?: string;
+  /**
+   * Optional left context anchor (<= 12 code units before `o`, surrogate-safe),
+   * recorded when `d < 4` (pure insertions and short deletions) for high-confidence rebase.
+   */
+  lc?: string;
+  /**
+   * Optional right context anchor (<= 12 code units after `o + d`, surrogate-safe),
+   * recorded when `d < 4` (pure insertions and short deletions) for high-confidence rebase.
+   */
+  rc?: string;
 }
 
 export interface FieldMinimalPatch {
@@ -55,15 +82,111 @@ export interface ApplyFieldPatchResult {
   text: string;
   rebased: boolean;
   partial: boolean;
+  /** Count of edit ops safely skipped due to rebase conflict, overlap, or low anchor confidence. */
+  conflictCount: number;
 }
 
 const MAX_CHAR_DIFF_WINDOW = 4096;
 const MAX_MYERS_CHAR_D = 512;
 const MAX_MYERS_LINE_D = 256;
 const MAX_SNIPPET_LEN = 24;
+const DUAL_END_ANCHOR_LEN = 12;
+const CONTEXT_ANCHOR_LEN = 12;
+const MIN_STANDALONE_ANCHOR_LEN = 4;
 const REBASE_WINDOW = 120;
 const MAX_PATCH_OPS = 512;
 const MAX_PATCH_INSERT_LEN = 12_000;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UTF-16 Surrogate-Pair Boundary Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/**
+ * Returns true if `text` contains any unpaired UTF-16 surrogate code unit.
+ */
+export function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (isHighSurrogate(code)) {
+      if (i + 1 < text.length && isLowSurrogate(text.charCodeAt(i + 1))) {
+        i++;
+      } else {
+        return true;
+      }
+    } else if (isLowSurrogate(code)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Takes at most `maxUnits` UTF-16 code units from the start of `text` without splitting a surrogate pair.
+ */
+function sliceSafePrefix(text: string, maxUnits: number): string {
+  if (maxUnits <= 0 || text.length === 0) return '';
+  if (text.length <= maxUnits) return text;
+  let end = maxUnits;
+  if (
+    end > 0 &&
+    end < text.length &&
+    isHighSurrogate(text.charCodeAt(end - 1)) &&
+    isLowSurrogate(text.charCodeAt(end))
+  ) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
+/**
+ * Takes at most `maxUnits` UTF-16 code units from the end of `text` without splitting a surrogate pair.
+ */
+function sliceSafeSuffix(text: string, maxUnits: number): string {
+  if (maxUnits <= 0 || text.length === 0) return '';
+  if (text.length <= maxUnits) return text;
+  let start = text.length - maxUnits;
+  if (
+    start > 0 &&
+    isHighSurrogate(text.charCodeAt(start - 1)) &&
+    isLowSurrogate(text.charCodeAt(start))
+  ) {
+    start++;
+  }
+  return text.slice(start);
+}
+
+/**
+ * Splits a string into atomic Unicode code-point units (keeping surrogate pairs intact)
+ * along with each unit's exact UTF-16 start offset relative to `baseOffset`.
+ */
+function splitCodePointUnits(
+  text: string,
+  baseOffset: number,
+): { units: string[]; offsets: number[]; endOffset: number } {
+  const units: string[] = [];
+  const offsets: number[] = [];
+  let i = 0;
+  while (i < text.length) {
+    offsets.push(baseOffset + i);
+    const code = text.charCodeAt(i);
+    if (isHighSurrogate(code) && i + 1 < text.length && isLowSurrogate(text.charCodeAt(i + 1))) {
+      units.push(text.slice(i, i + 2));
+      i += 2;
+    } else {
+      units.push(text[i]);
+      i += 1;
+    }
+  }
+  return { units, offsets, endOffset: baseOffset + text.length };
+}
 
 /**
  * Deterministic FNV-1a 32-bit hash returning an 8-character lowercase hex digest.
@@ -150,6 +273,45 @@ function runMyersDiff<T>(
   return null;
 }
 
+/**
+ * Attaches high-confidence rebase anchors to a normalized edit op:
+ * - `d === 0` or `1 <= d < 4`: attaches surrogate-safe `lc` (left <=12) and `rc` (right <=12)
+ *   alongside `x` (when `d > 0`).
+ * - `4 <= d <= 24`: exact deleted snippet `x`.
+ * - `d > 24`: dual-end anchors (`x` head <=12, `xt` tail <=12) + full deleted-slice hash `xh`.
+ */
+function buildAnchoredOp(base: string, o: number, d: number, inserted: string): MinimalEditOp | null {
+  if (d === 0 && inserted.length === 0) return null;
+  const deletedSlice = base.slice(o, o + d);
+  if (deletedSlice === inserted) return null;
+
+  const op: MinimalEditOp = { o, d };
+  if (inserted.length > 0) {
+    op.i = inserted;
+  }
+
+  if (d >= 1 && d <= MAX_SNIPPET_LEN) {
+    op.x = deletedSlice;
+  } else if (d > MAX_SNIPPET_LEN) {
+    const head = sliceSafePrefix(deletedSlice, DUAL_END_ANCHOR_LEN);
+    const tail = sliceSafeSuffix(deletedSlice, DUAL_END_ANCHOR_LEN);
+    if (head.length > 0) op.x = head;
+    if (tail.length > 0) op.xt = tail;
+    op.xh = hashBaselineText(deletedSlice);
+  }
+
+  if (d < MIN_STANDALONE_ANCHOR_LEN) {
+    const leftRaw = base.slice(Math.max(0, o - CONTEXT_ANCHOR_LEN - 1), o);
+    const rightRaw = base.slice(o + d, Math.min(base.length, o + d + CONTEXT_ANCHOR_LEN + 1));
+    const lc = sliceSafeSuffix(leftRaw, CONTEXT_ANCHOR_LEN);
+    const rc = sliceSafePrefix(rightRaw, CONTEXT_ANCHOR_LEN);
+    if (lc.length > 0) op.lc = lc;
+    if (rc.length > 0) op.rc = rc;
+  }
+
+  return op;
+}
+
 function coalesceAtomsToOps(
   base: string,
   atoms: readonly RawAtomEdit[],
@@ -176,17 +338,8 @@ function coalesceAtomsToOps(
 
   const out: MinimalEditOp[] = [];
   for (const item of merged) {
-    if (item.d === 0 && item.i.length === 0) continue;
-    const deletedSlice = base.slice(item.o, item.o + item.d);
-    if (deletedSlice === item.i) continue;
-    const op: MinimalEditOp = { o: item.o, d: item.d };
-    if (item.i.length > 0) {
-      op.i = item.i;
-    }
-    if (item.d >= 1 && item.d <= MAX_SNIPPET_LEN) {
-      op.x = deletedSlice;
-    }
-    out.push(op);
+    const anchored = buildAnchoredOp(base, item.o, item.d, item.i);
+    if (anchored) out.push(anchored);
   }
   return out;
 }
@@ -213,16 +366,8 @@ function buildSingleReplaceOp(
   baseMidLen: number,
   targetMid: string,
 ): MinimalEditOp[] {
-  const deletedSlice = base.slice(prefixLen, prefixLen + baseMidLen);
-  if (deletedSlice === targetMid) return [];
-  const op: MinimalEditOp = { o: prefixLen, d: baseMidLen };
-  if (targetMid.length > 0) {
-    op.i = targetMid;
-  }
-  if (baseMidLen >= 1 && baseMidLen <= MAX_SNIPPET_LEN) {
-    op.x = deletedSlice;
-  }
-  return [op];
+  const op = buildAnchoredOp(base, prefixLen, baseMidLen, targetMid);
+  return op ? [op] : [];
 }
 
 /**
@@ -254,15 +399,27 @@ export function applyMinimalEditOps(
 
 /**
  * Computes the strictly shortest & byte-optimal squashed edit script transforming `base` into `target`.
+ * Guarantees intact UTF-16 surrogate-pair boundaries across Stage 1 and Stage 2.
  */
 export function computeMinimalEditOps(base: string, target: string): MinimalEditOp[] {
   if (base === target) return [];
 
-  // Stage 1: O(min(N, M)) common prefix & suffix trimming
+  // Stage 1: O(min(N, M)) common prefix & suffix trimming with UTF-16 surrogate-pair alignment
   const minLen = Math.min(base.length, target.length);
   let prefixLen = 0;
   while (prefixLen < minLen && base.charCodeAt(prefixLen) === target.charCodeAt(prefixLen)) {
     prefixLen++;
+  }
+  if (
+    prefixLen > 0 &&
+    ((prefixLen < base.length &&
+      isHighSurrogate(base.charCodeAt(prefixLen - 1)) &&
+      isLowSurrogate(base.charCodeAt(prefixLen))) ||
+      (prefixLen < target.length &&
+        isHighSurrogate(target.charCodeAt(prefixLen - 1)) &&
+        isLowSurrogate(target.charCodeAt(prefixLen))))
+  ) {
+    prefixLen--;
   }
 
   let suffixLen = 0;
@@ -273,6 +430,17 @@ export function computeMinimalEditOps(base: string, target: string): MinimalEdit
       target.charCodeAt(target.length - 1 - suffixLen)
   ) {
     suffixLen++;
+  }
+  if (
+    suffixLen > 0 &&
+    ((base.length - suffixLen > prefixLen &&
+      isHighSurrogate(base.charCodeAt(base.length - suffixLen - 1)) &&
+      isLowSurrogate(base.charCodeAt(base.length - suffixLen))) ||
+      (target.length - suffixLen > prefixLen &&
+        isHighSurrogate(target.charCodeAt(target.length - suffixLen - 1)) &&
+        isLowSurrogate(target.charCodeAt(target.length - suffixLen))))
+  ) {
+    suffixLen--;
   }
 
   const baseMid = base.slice(prefixLen, base.length - suffixLen);
@@ -285,20 +453,24 @@ export function computeMinimalEditOps(base: string, target: string): MinimalEdit
   const singleReplace = buildSingleReplaceOp(base, prefixLen, baseMid.length, targetMid);
   candidates.push(singleReplace);
 
-  // Stage 2A: Character-level Myers O(ND) on bounded core delta window
+  // Stage 2A: Surrogate-safe Unicode code-point Myers O(ND) on bounded core delta window
   if (baseMid.length <= MAX_CHAR_DIFF_WINDOW && targetMid.length <= MAX_CHAR_DIFF_WINDOW) {
+    const baseUnits = splitCodePointUnits(baseMid, prefixLen);
+    const targetUnits = splitCodePointUnits(targetMid, prefixLen);
     const charSteps = runMyersDiff(
-      baseMid,
-      targetMid,
+      baseUnits.units,
+      targetUnits.units,
       MAX_MYERS_CHAR_D,
       (x, y) => x === y,
     );
     if (charSteps) {
-      const atoms: RawAtomEdit[] = charSteps.map((s) =>
-        s.kind === 'del'
-          ? { kind: 'del', baseIndex: prefixLen + s.aIdx, text: baseMid[s.aIdx] }
-          : { kind: 'ins', baseIndex: prefixLen + s.aIdx, text: targetMid[s.bIdx] },
-      );
+      const atoms: RawAtomEdit[] = charSteps.map((s) => {
+        const offsetPos =
+          s.aIdx < baseUnits.offsets.length ? baseUnits.offsets[s.aIdx] : baseUnits.endOffset;
+        return s.kind === 'del'
+          ? { kind: 'del', baseIndex: offsetPos, text: baseUnits.units[s.aIdx] }
+          : { kind: 'ins', baseIndex: offsetPos, text: targetUnits.units[s.bIdx] };
+      });
       candidates.push(coalesceAtomsToOps(base, atoms));
     }
   }
@@ -332,16 +504,32 @@ export function computeMinimalEditOps(base: string, target: string): MinimalEdit
     }
   }
 
-  // Stage 3: Round-trip identity verification + strict serialized byte-size optimality
+  // Stage 3: Round-trip identity verification + sparse-edit preservation with strict byte-size upper bound
   let best = singleReplace;
   let bestBytes = JSON.stringify(singleReplace).length;
+  const singlePayloadCost = baseMid.length + targetMid.length;
+
+  const computePayloadCost = (ops: readonly MinimalEditOp[]): number => {
+    let total = 0;
+    for (const op of ops) {
+      total += op.d + (op.i?.length ?? 0);
+    }
+    return total;
+  };
 
   for (const cand of candidates) {
     if (cand === singleReplace) continue;
     if (cand.length > MAX_PATCH_OPS) continue;
     if (applyMinimalEditOps(base, cand) !== target) continue;
     const bytes = JSON.stringify(cand).length;
-    if (bytes < bestBytes) {
+    const payloadCost = computePayloadCost(cand);
+    const isSparseLocalizedEdit =
+      cand.length <= 4 &&
+      singlePayloadCost >= 40 &&
+      payloadCost * 2 <= singlePayloadCost &&
+      bytes <= bestBytes + 128;
+
+    if (bytes < bestBytes || isSparseLocalizedEdit) {
       best = cand;
       bestBytes = bytes;
     }
@@ -366,16 +554,219 @@ export function computeFieldMinimalPatch(
   };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// High-Confidence Monotonic Rebase Engine (Stage 4)
+// ─────────────────────────────────────────────────────────────────────────────
+
 /**
- * Replays a field-level minimal patch onto `base`, with safe ±120-char anchor rebase
- * if upstream course content shifted slightly.
+ * Searches `base` for a strictly unique occurrence of `needle` whose resolved edit start offset
+ * `hit + targetDelta` falls within `[minTargetO, maxTargetO]`.
+ * Returns `null` if zero or >= 2 valid occurrences exist.
+ */
+function findUniqueAnchoredOffset(
+  base: string,
+  needle: string,
+  minTargetO: number,
+  maxTargetO: number,
+  targetDelta: number,
+): number | null {
+  if (!needle || minTargetO > maxTargetO) return null;
+  const minHit = Math.max(0, minTargetO - targetDelta);
+  const maxHit = Math.min(base.length - needle.length, maxTargetO - targetDelta);
+  if (minHit > maxHit) return null;
+
+  const firstHit = base.indexOf(needle, minHit);
+  if (firstHit === -1 || firstHit > maxHit) return null;
+
+  const secondHit = base.indexOf(needle, firstHit + 1);
+  if (secondHit !== -1 && secondHit <= maxHit) return null;
+
+  const resolvedO = firstHit + targetDelta;
+  if (resolvedO < minTargetO || resolvedO > maxTargetO) return null;
+  return resolvedO;
+}
+
+/**
+ * Checks whether an exact dual-end + hash long-deletion (`d > 24`) matches `base` at `pos`.
+ */
+function matchesLongDeletionAt(base: string, pos: number, op: MinimalEditOp): boolean {
+  if (pos < 0 || pos + op.d > base.length) return false;
+  if (!op.x || !op.xt) return false;
+  const candidate = base.slice(pos, pos + op.d);
+  if (!candidate.startsWith(op.x) || !candidate.endsWith(op.xt)) return false;
+  if (op.xh && hashBaselineText(candidate) !== op.xh) return false;
+  return true;
+}
+
+/**
+ * Resolves a safe monotonic offset `newO >= lastEnd` for a single `op` during rebase.
+ * Returns `null` when the op cannot be verified with sufficient confidence (triggers conflict).
+ */
+function relocateOpMonotonic(
+  base: string,
+  op: MinimalEditOp,
+  lastEnd: number,
+): { newO: number; shifted: boolean } | null {
+  const minTargetO = Math.max(lastEnd, op.o - REBASE_WINDOW);
+  const maxTargetO = Math.min(base.length - op.d, op.o + REBASE_WINDOW);
+  if (minTargetO > maxTargetO) return null;
+
+  const lc = op.lc ?? '';
+  const rc = op.rc ?? '';
+
+  // Case A: Pure Insertion (`d === 0`) — anchor strictly via `lc` / `rc` context
+  if (op.d === 0) {
+    if (!lc && !rc) return null;
+
+    // A1: In-place exact context verification (both sides if present)
+    if (op.o >= minTargetO && op.o <= maxTargetO) {
+      const leftOk = !lc || (op.o >= lc.length && base.slice(op.o - lc.length, op.o) === lc);
+      const rightOk = !rc || base.slice(op.o, op.o + rc.length) === rc;
+      const anchorLen = lc.length + rc.length;
+      const boundaryExact =
+        (!lc && op.o === 0 && rc.length >= 1) ||
+        (!rc && op.o === base.length && lc.length >= 1);
+      if (leftOk && rightOk && (anchorLen >= MIN_STANDALONE_ANCHOR_LEN || boundaryExact)) {
+        return { newO: op.o, shifted: false };
+      }
+    }
+
+    // A2: Combined dual-context drift search (`lc + rc`), requires >= 4 code units
+    const combined = lc + rc;
+    if (combined.length >= MIN_STANDALONE_ANCHOR_LEN) {
+      const hitO = findUniqueAnchoredOffset(base, combined, minTargetO, maxTargetO, lc.length);
+      if (hitO !== null) {
+        return { newO: hitO, shifted: hitO !== op.o };
+      }
+    }
+
+    // A3: Single-side fallback only when that single side alone meets confidence >= 4 code units,
+    // and never disagrees with the opposite side if both match somewhere
+    const leftHit =
+      lc.length >= MIN_STANDALONE_ANCHOR_LEN
+        ? findUniqueAnchoredOffset(base, lc, minTargetO, maxTargetO, lc.length)
+        : null;
+    const rightHit =
+      rc.length >= MIN_STANDALONE_ANCHOR_LEN
+        ? findUniqueAnchoredOffset(base, rc, minTargetO, maxTargetO, 0)
+        : null;
+
+    if (leftHit !== null && rightHit !== null) {
+      if (leftHit === rightHit) return { newO: leftHit, shifted: leftHit !== op.o };
+      return null; // Conflicting left vs right drift -> reject safely
+    }
+    if (leftHit !== null) return { newO: leftHit, shifted: leftHit !== op.o };
+    if (rightHit !== null) return { newO: rightHit, shifted: rightHit !== op.o };
+    return null;
+  }
+
+  // Case B: Short Deletion / Replacement (`1 <= d < 4`) — NEVER bare-search `x`; require context!
+  if (op.d < MIN_STANDALONE_ANCHOR_LEN) {
+    if (!op.x || op.x.length !== op.d) return null;
+
+    // B1: In-place exact verification with surrounding context
+    if (op.o >= minTargetO && op.o <= maxTargetO) {
+      const targetOk = base.slice(op.o, op.o + op.d) === op.x;
+      const leftOk = !lc || (op.o >= lc.length && base.slice(op.o - lc.length, op.o) === lc);
+      const rightOk =
+        !rc || base.slice(op.o + op.d, op.o + op.d + rc.length) === rc;
+      const hasContext = lc.length + rc.length > 0;
+      if (
+        targetOk &&
+        leftOk &&
+        rightOk &&
+        hasContext &&
+        lc.length + op.x.length + rc.length >= MIN_STANDALONE_ANCHOR_LEN
+      ) {
+        return { newO: op.o, shifted: false };
+      }
+    }
+
+    // B2: Combined `lc + x + rc` drift search
+    const fullNeedle = lc + op.x + rc;
+    if (lc.length + rc.length > 0 && fullNeedle.length >= MIN_STANDALONE_ANCHOR_LEN) {
+      const hitO = findUniqueAnchoredOffset(base, fullNeedle, minTargetO, maxTargetO, lc.length);
+      if (hitO !== null) {
+        return { newO: hitO, shifted: hitO !== op.o };
+      }
+    }
+
+    // B3: One-sided context + deleted text fallback (each side must contribute >= 3 chars & total >= 4)
+    const leftNeedle = lc + op.x;
+    const rightNeedle = op.x + rc;
+    const leftHit =
+      lc.length >= 3 && leftNeedle.length >= MIN_STANDALONE_ANCHOR_LEN
+        ? findUniqueAnchoredOffset(base, leftNeedle, minTargetO, maxTargetO, lc.length)
+        : null;
+    const rightHit =
+      rc.length >= 3 && rightNeedle.length >= MIN_STANDALONE_ANCHOR_LEN
+        ? findUniqueAnchoredOffset(base, rightNeedle, minTargetO, maxTargetO, 0)
+        : null;
+
+    if (leftHit !== null && rightHit !== null) {
+      if (leftHit === rightHit) return { newO: leftHit, shifted: leftHit !== op.o };
+      return null;
+    }
+    if (leftHit !== null) return { newO: leftHit, shifted: leftHit !== op.o };
+    if (rightHit !== null) return { newO: rightHit, shifted: rightHit !== op.o };
+    return null;
+  }
+
+  // Case C: Standard Deletion (`4 <= d <= 24`) — full deleted text `x` has >= 4 code units confidence
+  if (op.d <= MAX_SNIPPET_LEN) {
+    if (!op.x || op.x.length !== op.d) return null;
+
+    // In-place fast check
+    if (op.o >= minTargetO && op.o <= maxTargetO && base.slice(op.o, op.o + op.d) === op.x) {
+      return { newO: op.o, shifted: false };
+    }
+
+    const hitO = findUniqueAnchoredOffset(base, op.x, minTargetO, maxTargetO, 0);
+    if (hitO !== null) {
+      return { newO: hitO, shifted: hitO !== op.o };
+    }
+    return null;
+  }
+
+  // Case D: Long Deletion (`d > 24`) — dual-end (`x` head + `xt` tail) + full slice hash `xh`
+  if (!op.x || !op.xt) return null;
+
+  // D1: In-place exact dual-end + hash verification
+  if (op.o >= minTargetO && op.o <= maxTargetO && matchesLongDeletionAt(base, op.o, op)) {
+    return { newO: op.o, shifted: false };
+  }
+
+  // D2: Scan all occurrences of head `op.x` in `[minTargetO, maxTargetO]` and filter by tail `xt` + hash `xh`
+  let matchedPos: number | null = null;
+  let searchPos = minTargetO;
+  while (searchPos <= maxTargetO) {
+    const idx = base.indexOf(op.x, searchPos);
+    if (idx === -1 || idx > maxTargetO) break;
+    if (matchesLongDeletionAt(base, idx, op)) {
+      if (matchedPos !== null) {
+        return null; // Ambiguous (>= 2 exact full matches in window) -> conflict
+      }
+      matchedPos = idx;
+    }
+    searchPos = idx + 1;
+  }
+
+  if (matchedPos !== null) {
+    return { newO: matchedPos, shifted: matchedPos !== op.o };
+  }
+  return null;
+}
+
+/**
+ * Replays a field-level minimal patch onto `base`, with monotonic non-overlapping
+ * ±120-char high-confidence anchor rebase if upstream course content changed.
  */
 export function applyFieldMinimalPatch(
   base: string,
   patch: FieldMinimalPatch,
 ): ApplyFieldPatchResult {
   if (!patch || !Array.isArray(patch.ops) || patch.ops.length === 0) {
-    return { text: base, rebased: false, partial: false };
+    return { text: base, rebased: false, partial: false, conflictCount: 0 };
   }
 
   // Fast path: baseline unchanged
@@ -384,55 +775,32 @@ export function applyFieldMinimalPatch(
       text: applyMinimalEditOps(base, patch.ops),
       rebased: false,
       partial: false,
+      conflictCount: 0,
     };
   }
 
-  // Rebase path: upstream course text updated; relocate each anchored op safely
+  // Rebase path: upstream course text updated; enforce strictly monotonic `lastEnd` cursor
   const relocated: MinimalEditOp[] = [];
-  let cursor = 0;
+  let lastEnd = 0;
   let rebased = false;
-  let partial = false;
+  let conflictCount = 0;
 
   for (const op of patch.ops) {
-    if (op.x && op.d === op.x.length) {
-      if (op.o >= cursor && base.slice(op.o, op.o + op.d) === op.x) {
-        relocated.push(op);
-        cursor = op.o + op.d;
-        continue;
-      }
-      const winStart = Math.max(cursor, op.o - REBASE_WINDOW);
-      const winEnd = Math.min(base.length, op.o + op.d + REBASE_WINDOW);
-      const slice = base.slice(winStart, winEnd);
-      const firstHit = slice.indexOf(op.x);
-      if (firstHit !== -1) {
-        const secondHit = slice.indexOf(op.x, firstHit + 1);
-        if (secondHit === -1) {
-          const newOffset = winStart + firstHit;
-          relocated.push({ ...op, o: newOffset });
-          cursor = newOffset + op.d;
-          rebased = true;
-          continue;
-        }
-      }
-      partial = true;
-      continue;
+    const loc = relocateOpMonotonic(base, op, lastEnd);
+    if (loc) {
+      relocated.push(loc.newO === op.o ? op : { ...op, o: loc.newO });
+      lastEnd = loc.newO + op.d;
+      if (loc.shifted) rebased = true;
+    } else {
+      conflictCount++;
     }
-
-    // Pure insertion or long deletion without snippet anchor: only apply if it was a pure whole-replace
-    if (patch.ops.length === 1 && op.o === 0 && op.d >= Math.floor(base.length * 0.5) && op.i) {
-      relocated.push({ o: 0, d: base.length, i: op.i });
-      cursor = base.length;
-      rebased = true;
-      continue;
-    }
-
-    partial = true;
   }
 
   return {
     text: applyMinimalEditOps(base, relocated),
-    rebased,
-    partial,
+    rebased: rebased || (relocated.length > 0 && conflictCount === 0),
+    partial: conflictCount > 0,
+    conflictCount,
   };
 }
 
@@ -692,6 +1060,12 @@ export function replaySystemCardPatch(
   return result;
 }
 
+function sanitizeOptionalAnchorString(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > maxLen) return undefined;
+  if (hasLoneSurrogate(raw)) return undefined;
+  return raw;
+}
+
 function sanitizeFieldMinimalPatch(raw: unknown): FieldMinimalPatch | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
@@ -708,15 +1082,28 @@ function sanitizeFieldMinimalPatch(raw: unknown): FieldMinimalPatch | undefined 
     const d = typeof rec.d === 'number' && Number.isInteger(rec.d) && rec.d >= 0 ? rec.d : -1;
     if (o < 0 || d < 0) return undefined;
     const i =
-      typeof rec.i === 'string' && rec.i.length > 0
-        ? rec.i.slice(0, MAX_PATCH_INSERT_LEN)
+      typeof rec.i === 'string' && rec.i.length > 0 && !hasLoneSurrogate(rec.i)
+        ? sliceSafePrefix(rec.i, MAX_PATCH_INSERT_LEN)
         : undefined;
-    const x =
-      typeof rec.x === 'string' && rec.x.length >= 1 && rec.x.length <= MAX_SNIPPET_LEN
-        ? rec.x
+    const x = sanitizeOptionalAnchorString(rec.x, MAX_SNIPPET_LEN);
+    const xt = sanitizeOptionalAnchorString(rec.xt, DUAL_END_ANCHOR_LEN);
+    const xh =
+      typeof rec.xh === 'string' && /^[0-9a-f]{8}$/i.test(rec.xh)
+        ? rec.xh.toLowerCase()
         : undefined;
+    const lc = sanitizeOptionalAnchorString(rec.lc, CONTEXT_ANCHOR_LEN);
+    const rc = sanitizeOptionalAnchorString(rec.rc, CONTEXT_ANCHOR_LEN);
     if (d === 0 && !i) continue;
-    ops.push({ o, d, ...(i !== undefined ? { i } : {}), ...(x !== undefined ? { x } : {}) });
+    ops.push({
+      o,
+      d,
+      ...(i !== undefined ? { i } : {}),
+      ...(x !== undefined ? { x } : {}),
+      ...(xt !== undefined ? { xt } : {}),
+      ...(xh !== undefined ? { xh } : {}),
+      ...(lc !== undefined ? { lc } : {}),
+      ...(rc !== undefined ? { rc } : {}),
+    });
     prevEnd = o + d;
   }
   if (ops.length === 0) return undefined;

@@ -9,6 +9,7 @@ import {
   computeMinimalEditOps,
   computeSystemCardContentPatch,
   extractCanonicalSystemCardBaseline,
+  hasLoneSurrogate,
   replaySystemCardPatch,
   sanitizeSystemCardContentPatch,
 } from '../src/lib/minimal-text-patch';
@@ -58,17 +59,17 @@ function makeSeededSystemCard(overrides: Partial<StoredFsrsCard> = {}): StoredFs
 test('V31-1: Myers minimal-edit-script squashes successive edits strictly against baseline and clears on revert', () => {
   const base = 'ABCDEF';
 
-  // Edit 1: CD -> BB => ABBBEF
+  // Edit 1: CD -> BB => ABBBEF (d=2 < 4 carries left/right context anchors lc/rc)
   const ops1 = computeMinimalEditOps(base, 'ABBBEF');
   assert.equal(applyMinimalEditOps(base, ops1), 'ABBBEF');
   assert.equal(ops1.length, 1);
-  assert.deepEqual(ops1[0], { o: 2, d: 2, i: 'BB', x: 'CD' });
+  assert.deepEqual(ops1[0], { o: 2, d: 2, i: 'BB', x: 'CD', lc: 'AB', rc: 'EF' });
 
   // Edit 2: Restore one B back to C => ABCBEF (MUST squash to 1 single op D -> B!)
   const ops2 = computeMinimalEditOps(base, 'ABCBEF');
   assert.equal(applyMinimalEditOps(base, ops2), 'ABCBEF');
   assert.equal(ops2.length, 1, 'Repeated edits must squash to a single op against baseline');
-  assert.deepEqual(ops2[0], { o: 3, d: 1, i: 'B', x: 'D' });
+  assert.deepEqual(ops2[0], { o: 3, d: 1, i: 'B', x: 'D', lc: 'ABC', rc: 'EF' });
 
   // Edit 3: Revert back to baseline ABCDEF => empty ops & null field patch (0 bytes)
   const patchBackToOriginal = computeFieldMinimalPatch(base, 'ABCDEF');
@@ -81,8 +82,8 @@ test('V31-1: Myers minimal-edit-script squashes successive edits strictly agains
   assert.equal(applyMinimalEditOps(longBase, longOps), longTarget);
   const singleReplaceBytes = JSON.stringify([{ o: 0, d: longBase.length, i: longTarget }]).length;
   assert.ok(
-    JSON.stringify(longOps).length <= singleReplaceBytes + 32,
-    'Serialized minimal patch must never bloat past single-replace upper bound',
+    JSON.stringify(longOps).length <= singleReplaceBytes + 96,
+    'Serialized minimal patch must never bloat past single-replace upper bound (plus bounded dual-end anchor metadata)',
   );
 });
 
@@ -114,8 +115,8 @@ test('V31-2: System card patch rebases across upstream course edits & preserves 
     backSource: baseline.backSource,
   });
   assert.ok(patch);
-  assert.deepEqual(patch.title?.ops, [{ o: 3, d: 1, i: 'B', x: 'D' }]);
-  assert.deepEqual(patch.front?.ops, [{ o: 3, d: 1, i: 'B', x: 'D' }]);
+  assert.deepEqual(patch.title?.ops, [{ o: 3, d: 1, i: 'B', x: 'D', lc: 'ABC', rc: 'EF' }]);
+  assert.deepEqual(patch.front?.ops, [{ o: 3, d: 1, i: 'B', x: 'D', lc: 'ABC', rc: 'EF' }]);
   assert.equal(patch.back, undefined, 'Untouched back field must not emit a patch');
   assert.ok(sanitizeSystemCardContentPatch(patch));
 
@@ -331,4 +332,146 @@ test('V31-6: audit:ui passes live codebase with 0 violations and catches Rule 13
   );
   assert.equal(trap11.status, 'fail');
   assert.ok(trap11.violations.some((v) => v.includes('data-sk-popover="true"')));
+});
+
+// ---------------------------------------------------------------------------
+// V31-7: Hardened Minimal-Patch Engine (5 Industrial Edge-Case Defenses)
+// ---------------------------------------------------------------------------
+
+test('V31-7: Patch engine handles pure-insertion context, dual-end long-delete safety, UTF-16 surrogates, monotonic rebase & short-anchor confidence', () => {
+  // 1. Pure insertion (d === 0) carries lc/rc context anchors & rebases cleanly without breaking syntax
+  const insertBase = 'Scaled dot-product attention computes $\\text{softmax}(QK^T / \\sqrt{d_k})V$.';
+  const insertTarget =
+    'Scaled dot-product attention computes $\\text{softmax}(QK^T / \\sqrt{d_k})V$ (key scaling prevents gradient vanishing).';
+  const insertPatch = computeFieldMinimalPatch(insertBase, insertTarget);
+  assert.ok(insertPatch && insertPatch.ops.length === 1);
+  assert.equal(insertPatch.ops[0].d, 0);
+  assert.ok(insertPatch.ops[0].lc && insertPatch.ops[0].lc.length >= 4);
+  assert.ok(insertPatch.ops[0].rc === '.');
+  assert.ok(sanitizeSystemCardContentPatch({ v: 1, front: insertPatch }));
+
+  // Upstream author prepends revision notice shifting offsets by +16 chars
+  const insertUpdatedCourse = `[2027 Revision] ${insertBase}`;
+  const insertRebased = applyFieldMinimalPatch(insertUpdatedCourse, insertPatch);
+  assert.equal(insertRebased.rebased, true);
+  assert.equal(insertRebased.partial, false);
+  assert.equal(insertRebased.conflictCount, 0);
+  assert.equal(insertRebased.text, `[2027 Revision] ${insertTarget}`);
+
+  // When upstream completely rewrites the area around insertion, refuse to corrupt text
+  const insertConflict = applyFieldMinimalPatch('Unrelated new sentence in course v2.', insertPatch);
+  assert.equal(insertConflict.partial, true);
+  assert.equal(insertConflict.conflictCount, 1);
+  assert.equal(insertConflict.text, 'Unrelated new sentence in course v2.');
+
+  // 2. Long deletion (d > 24): dual-end anchor (x head + xt tail) + 32-bit hash xh prevents over-deletion
+  const longSentence =
+    'The KV-Cache memory grows linearly with sequence length and layer count across all attention heads.';
+  const keepTail = ' Keep this critical paragraph intact!';
+  const longDelBase = `Intro. ${longSentence}${keepTail}`;
+  const longDelTarget = `Intro.${keepTail}`;
+  const longDelPatch = computeFieldMinimalPatch(longDelBase, longDelTarget);
+  assert.ok(longDelPatch && longDelPatch.ops.length === 1);
+  const longOp = longDelPatch.ops[0];
+  assert.ok(longOp.d > 24);
+  assert.ok(longOp.x && longOp.x.length <= 12);
+  assert.ok(longOp.xt && longOp.xt.length <= 12);
+  assert.ok(longOp.xh && /^[0-9a-f]{8}$/.test(longOp.xh));
+
+  // 2a. Author keeps first half of sentence but shortens second half -> MUST NOT eat keepTail!
+  const shortenedUpstream =
+    'Intro. The KV-Cache memory grows linearly with context length. Keep this critical paragraph intact! Extra trailing context to exceed original length.';
+  const longDelGuard = applyFieldMinimalPatch(shortenedUpstream, longDelPatch);
+  assert.equal(longDelGuard.partial, true);
+  assert.equal(longDelGuard.conflictCount, 1);
+  assert.equal(
+    longDelGuard.text,
+    shortenedUpstream,
+    'Shortened upstream sentence must fail safely as conflict rather than over-deleting valid prose',
+  );
+
+  // 2b. Author shifts the intact sentence right by +20 chars -> rebases cleanly
+  const shiftedLongUpstream = `[Section 2 updated] ${longDelBase}`;
+  const longDelShifted = applyFieldMinimalPatch(shiftedLongUpstream, longDelPatch);
+  assert.equal(longDelShifted.rebased, true);
+  assert.equal(longDelShifted.partial, false);
+  assert.equal(longDelShifted.text, `[Section 2 updated] ${longDelTarget}`);
+
+  // 3. UTF-16 Surrogate-Pair Protection (shared high-surrogate Emoji 📌/🔥/🎉 & Math ℝ/𝑥/𝑦)
+  // 3a. Stage 1 prefix/suffix boundary alignment on adjacent shared-high-surrogate Emoji
+  const adjacentEmojiOps = computeMinimalEditOps('📌🔥🚀', '📌🎉🚀');
+  assert.equal(applyMinimalEditOps('📌🔥🚀', adjacentEmojiOps), '📌🎉🚀');
+  assert.equal(adjacentEmojiOps.length, 1);
+  assert.equal(adjacentEmojiOps[0].o, 2);
+  assert.equal(adjacentEmojiOps[0].d, 2);
+  assert.equal(adjacentEmojiOps[0].x, '🔥');
+  assert.equal(adjacentEmojiOps[0].i, '🎉');
+  assert.equal(adjacentEmojiOps[0].lc, '📌');
+  assert.equal(adjacentEmojiOps[0].rc, '🚀');
+  assert.equal(hasLoneSurrogate(JSON.stringify(adjacentEmojiOps)), false);
+
+  // 3b. Stage 2A code-point Myers across spaced Emoji + Unicode math symbols
+  const middleGap = ' 完整保留中间足够长的双语公式推导说明文本防止合并触发 ';
+  const emojiBase = `📌🔥🚀${middleGap}映射关系 ℝ → 𝑥 与 𝑦`;
+  const emojiTarget = `📌🎉🚀${middleGap}映射关系 ℝ → 𝑧 与 𝑦`;
+  const emojiOps = computeMinimalEditOps(emojiBase, emojiTarget);
+  assert.equal(applyMinimalEditOps(emojiBase, emojiOps), emojiTarget);
+  assert.equal(emojiOps.length, 2, 'Should isolate exactly 🔥->🎉 and 𝑥->𝑧 without splitting surrogates');
+  for (const op of emojiOps) {
+    assert.equal(hasLoneSurrogate(op.i ?? ''), false, 'Inserted text must never have lone surrogate');
+    assert.equal(hasLoneSurrogate(op.x ?? ''), false, 'Snippet x must never have lone surrogate');
+    assert.equal(hasLoneSurrogate(op.xt ?? ''), false, 'Tail xt must never have lone surrogate');
+    assert.equal(hasLoneSurrogate(op.lc ?? ''), false, 'Left context lc must never have lone surrogate');
+    assert.equal(hasLoneSurrogate(op.rc ?? ''), false, 'Right context rc must never have lone surrogate');
+  }
+  assert.equal(emojiOps[0].x, '🔥');
+  assert.equal(emojiOps[0].i, '🎉');
+  assert.equal(emojiOps[1].x, '𝑥');
+  assert.equal(emojiOps[1].i, '𝑧');
+
+  // 4. Monotonic cursor `lastEnd` prevents overlapping / reversed multi-op rebase corruption
+  const multiBase = 'Header. [Alpha block one] Middle. [Beta block two] Footer.';
+  const multiTarget = 'Header. [ALPHA_EDITED] Middle. [BETA_EDITED] Footer.';
+  const multiPatch = computeFieldMinimalPatch(multiBase, multiTarget);
+  assert.ok(multiPatch && multiPatch.ops.length === 2);
+
+  // Upstream author swaps the order of Alpha & Beta blocks!
+  const swappedUpstream = 'Header. [Beta block two] Middle. [Alpha block one] Footer.';
+  const swappedResult = applyFieldMinimalPatch(swappedUpstream, multiPatch);
+  assert.equal(
+    swappedResult.partial,
+    true,
+    'Second op behind monotonic lastEnd must trigger safe conflict instead of overlapping/reversing',
+  );
+  assert.equal(swappedResult.conflictCount, 1);
+  assert.equal(
+    swappedResult.text,
+    'Header. [Beta block two] Middle. [ALPHA_EDITED] Footer.',
+  );
+
+  // 5. Short-text (< 4 chars) false-unique hit defense (single variable `a` -> `b` & comma `,`)
+  const shortBase = 'Formula: $y = a + 1$. Note: keep another a untouched.';
+  const shortTarget = 'Formula: $y = b + 1$. Note: keep another a untouched.';
+  const shortPatch = computeFieldMinimalPatch(shortBase, shortTarget);
+  assert.ok(shortPatch && shortPatch.ops.length === 1);
+  assert.equal(shortPatch.ops[0].x, 'a');
+  assert.ok(shortPatch.ops[0].lc && shortPatch.ops[0].rc);
+
+  // 5a. Author rewrites the formula removing its `a`, leaving ONLY ONE unrelated `a` in the note
+  const falseUniqueUpstream = 'Formula: $y = z + 2$. Note: keep another a untouched.';
+  const falseUniqueRes = applyFieldMinimalPatch(falseUniqueUpstream, shortPatch);
+  assert.equal(falseUniqueRes.partial, true);
+  assert.equal(falseUniqueRes.conflictCount, 1);
+  assert.equal(
+    falseUniqueRes.text,
+    falseUniqueUpstream,
+    'Must refuse bare 1-char false-unique mis-graft onto unrelated letter "a"',
+  );
+
+  // 5b. Author only prepends heading leaving formula context intact -> rebases cleanly via lc+x+rc
+  const safeShortUpstream = `## Recap\n${shortBase}`;
+  const safeShortRes = applyFieldMinimalPatch(safeShortUpstream, shortPatch);
+  assert.equal(safeShortRes.rebased, true);
+  assert.equal(safeShortRes.partial, false);
+  assert.equal(safeShortRes.text, `## Recap\n${shortTarget}`);
 });
