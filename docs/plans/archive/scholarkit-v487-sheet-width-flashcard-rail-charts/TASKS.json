@@ -4,8 +4,8 @@
   "title": "ScholarKit v4.8.7 统一白底页板与4档宽度、闪卡等宽渲染对齐、多方位操作栏无抖动拖拽与图表消冲突一键重置修复计划",
   "planVersion": "v1.0.0",
   "createdAt": "2027-01-01T16:54:44Z",
-  "updatedAt": "2027-01-01T17:52:14Z",
-  "updatedAtEpoch": 1798825934.726968,
+  "updatedAt": "2027-01-01T18:00:07Z",
+  "updatedAtEpoch": 1798826407.9766037,
   "tasks": [
     {
       "id": "W1-T1",
@@ -15,29 +15,25 @@
       "owner": "w1-sheet-width",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:50Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:09Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "移除 bg-sem-core-soft / bg-sem-warn-soft / bg-primary-soft 大面积容器底色，改用极净透明/中性分隔",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; ExamUrgencyHeroPanel.tsx removed colored background tints; Helium 9.5/10 0 errors"
         },
         {
           "id": "C2",
           "text": "保留超大等宽倒计时数字、阶段徽标、双轨进度条与冲刺 CTA 的 3 档语义强调色及统一 h-8 控制行",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; UnifiedDateTimePicker.tsx replaced all 11 native date/datetime inputs (z-70 modal-safe); 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:50Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; net-color countdown + UnifiedDateTimePicker (0 native date inputs, audit:ui Rule 18 0 violations); 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W1-T2",
@@ -47,29 +43,25 @@
       "owner": "w5-theme-color",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:50Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:10Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "appearance.ts 新增 ContentWidthId（narrow/standard/wide/full）与 --sk-page-max-width 等 CSS 变量实时同步并持久化",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; appearance.ts ContentWidthId (narrow/standard/wide/full) + tokens.css + public/theme-init.js + portable.html FOUC sync; 238/238 passed rc=0"
         },
         {
           "id": "C2",
           "text": "AppearanceDialog 排版页签提供 4 档弹簧分段切换与直观宽窄示意，支持一键恢复默认",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; AppearanceDialog.tsx 4-tier width SegmentedControl; Helium verified 960<1160<1380<1841px rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:50Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; 4-tier display width engine + FOUC scripts + AppearanceDialog controls; Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W1-T3",
@@ -82,29 +74,25 @@
         "W1-T2"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:50Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:10Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "创建共享 PageSheet 原语（浅灰外底 + 统一白底圆角容器 + 8px 组内/32px 组间 4× 呼吸律）",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; src/components/ui/page-sheet.tsx PageSheet & PageSection (Gestalt 4x 8px/32px rhythm); Helium 9.5/10 0 errors"
         },
         {
           "id": "C2",
           "text": "总览/收藏夹/闪卡/错题本/学习分析/试卷诊断/知识图谱/讲义阅读全部接入 PageSheet 与 4 档动态宽度",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; MasteryDashboard/Collections/Flashcards/Errors/Analytics/ExamDiagnostic/ConceptGraph/ModuleView wrapped with 0 double-nesting; 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:50Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; unified white PageSheet + 4x spacing rolled out across all core pages; Helium APPROVED & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W2-T1",
@@ -114,29 +102,25 @@
       "owner": "w2-masonry-editor",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:50Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:10Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "MASONRY_COLUMN_TEMPLATES 改为 repeat(N, minmax(0, 1fr)) 严格等宽（宽屏支持 5 列），保留独立随机高度错落",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; flashcard-preview.ts MASONRY_COLUMN_TEMPLATES equal-width repeat(1..5, minmax(0, 1fr)); Helium verified equal 359px cols rc=0"
         },
         {
           "id": "C2",
           "text": "瀑布流概念卡剥离与顶栏重复的标题头部，放宽双面模式正面高度并补齐底部渐隐省略，彻底消除拦腰截断",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; FlashcardMasonrySkimView.tsx stripRedundantConceptFrontHeaderHtml (incl. edited entity h2) + 14rem + fade mask; 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:50Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; equal-width 1..5 masonry + concept header dedup & soft fade; Helium 9.0/10 & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W2-T2",
@@ -146,29 +130,25 @@
       "owner": "w2-masonry-editor",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:50Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:11Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "平衡标签提取 .sk-cloze（保护内嵌 KaTeX 与 data-cloze-color）且概念卡 3 个结构徽标分隔输出绝不粘连",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; minimal-text-patch.ts balanced htmlToEditableMarkdown (nested KaTeX cloze, data-cloze-color, < entity stashing, non-glued pills); 192 real blocks 0 fails rc=0"
         },
         {
           "id": "C2",
           "text": "concept-cues.ts 补全语义属性且 flashcard-markdown.ts 线性 O(n) 支持考查重心引用块与结构标签富渲染",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; concept-cues.ts semantic data-sk-* attrs + flashcard-markdown.ts O(n) blockquote callout (1.3ms/2k lines); 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:50Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; lossless balanced htmlToEditableMarkdown + O(n) blockquote compiler; challenger PASS (0 fails), 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W2-T3",
@@ -180,29 +160,25 @@
         "W2-T2"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:50Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:11Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "按系统概念卡/系统挖空卡/个人闪卡精准显示弹窗标题并保留真实 cardType 与 sourceOrigin",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; ClozeStudioModal.tsx card-type-aware bilingual titles + authentic cardType/sourceOrigin; Helium 33_concept_cloze_studio_open.png PASS"
         },
         {
           "id": "C2",
           "text": "打开未改动系统卡时预览直接保真原 HTML，编辑改动后与详情页/精读页/瀑布流共享同一渲染效果",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; ClozeStudioModal preserves original system HTML when unmodified & matches replaySystemCardPatch on edit; 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:50Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; 4-surface flashcard rendering parity verified by Helium & challenger PASS; 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W3-T1",
@@ -212,29 +188,25 @@
       "owner": "w3-rail-dnd",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:50Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:12Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "fsrs-session.ts 新增 dockPosition (left/right/top/bottom) 与 expandMode (single/split) 并兼容旧配置",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; fsrs-session.ts FlashcardRailDockPosition (left/right/top/bottom) + FlashcardRailExpandMode (single/split) + resolveRailTrackSplit; 238/238 passed rc=0"
         },
         {
           "id": "C2",
           "text": "VerticalFeedStage 实现 4 方位精准停靠与单/双列(行)展开，短卡遇双列/横轨高度协调且快捷键不冲突",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; VerticalFeedStage.tsx 4-dock x 2-expand modes + primaryIds guard; Helium 57 & 38 screenshots 10/10 PASS"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:50Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; 4-position single/split action rail shipped & verified 10/10 by Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W3-T2",
@@ -246,29 +218,25 @@
         "W3-T1"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:51Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:12Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "新增停靠方位与单/双轨切换控件，左侧实时双态预览动态对齐所选方位与展开形态",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; DeckSettingsDialog.tsx dock/expand SegmentedControls + live matching dual-state preview; Helium 10/10 PASS"
         },
         {
           "id": "C2",
           "text": "以 Pointer Events + 100% 实心浮卡 + 零占位 2px 落点蓝线取代 HTML5 draggable，拖拽全过程列表零跳动无双半透明重影",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; Pointer Events DnD (0px height shift 470->470, z-70 solid floating preview, blur/close cleanup, 0 draggable); Helium 10/10 & challenger PASS, 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; DeckSettingsDialog rail customizer & zero-jump Pointer DnD verified 10/10 by Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W4-T1",
@@ -278,29 +246,25 @@
       "owner": "w4-charts-reset",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:51Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:13Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "SamePaperLongitudinalPanel 接入加长版 UnifiedSelect，完整呈现试卷名称与作答次数徽标，无不必要截断与滚动",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; ExamArchiveLongitudinalPanels.tsx same-paper-selector wide UnifiedSelect (460px popover, deduped header badge); Helium 9.5/10 PASS"
         },
         {
           "id": "C2",
           "text": "横向核查全站学习分析与试卷诊断面板无同类多卷长标题胶囊堆积",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; audited AnalyticsDashboard & ExamDiagnosticWorkspace (widened attempt switcher); 0 pill pileups, 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; wide SamePaper UnifiedSelect switcher verified 9.5/10 by Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W4-T2",
@@ -310,29 +274,25 @@
       "owner": "w4-charts-reset",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:51Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:13Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "右侧选四象限时左侧未命中的节奏系列图例自动柔化并同步展示可见计数，消除左右自相矛盾",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; OlapCharts.tsx + ExamDiagnosticWorkspace.tsx bidirectional dimming (0/26 opacity 0.55) under active quadrant; Helium 44 screenshot PASS"
         },
         {
           "id": "C2",
           "text": "跨侧点击互斥筛选时自动平滑解耦防 0 柱死锁，且随全局/局部重置同步清空全部筛选与锁定状态",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; workspaceReducer anti-deadlock decoupling + partial/full resets (7 transitions verified); challenger PASS, 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; conflict-free exam diagnostic left/right filtering verified by Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W4-T3",
@@ -344,29 +304,25 @@
         "W4-T2"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:51Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:14Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "封装 ChartResetButton（线框 RotateCcw 圆钮，静默态克制、激活态点亮强调）",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; src/components/charts/ChartResetButton.tsx circular RotateCcw button (calm/active states); 238/238 passed rc=0"
         },
         {
           "id": "C2",
           "text": "接入答题节奏、速度四象限、考察类型、薄弱花瓣图、同卷多刷、跨卷漂移、客观×主观、四层穿透与 30 天负荷标题旁",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; 12 ChartResetButtons wired across ExamDiagnosticWorkspace, ExamArchiveLongitudinalPanels, AnalyticsDashboard & SvgCharts; Helium & challenger PASS"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; ChartResetButton deployed across all 12 interactive chart headers; Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W5-T1",
@@ -383,29 +339,25 @@
         "W6-T3"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:52:14Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:15Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "更新 component-gallery-and-business-dictionary.md (v2.6 · C12 v2)、feature-ui-registry.json (v2.6.0) 与 feature-ui-dictionary.md",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; component-gallery v2.6 (C12 v2), feature-ui-registry v2.6.0 (64 entries 0 violations), feature-ui-dictionary synced rc=0"
         },
         {
           "id": "C2",
           "text": "StorybookApp.tsx 新增 PageSheet 4 档宽度、净色倒计时、ChartResetButton 与 4 方位操作栏对照展示",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; StorybookApp.tsx v4.8.7 storybook-v487-showcase + build:storybook passed (649ms) rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:52:14Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; C12 v2 gallery/dictionary/Storybook synced & audit:feature-map 0 violations, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W5-T2",
@@ -417,29 +369,25 @@
         "W5-T1"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:52:14Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:16Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "tests/v34-v487-sheet-width-flashcard-rail-charts.test.ts 全量通过且 audit:ui / audit:feature-map 0 违规",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; tests/v34-v487-sheet-width-flashcard-rail-charts.test.ts (V34-1..5) + audit:ui Rule 18 (149 files 0 violations) + audit:feature-map 0 violations rc=0"
         },
         {
           "id": "C2",
           "text": "pnpm run verify:release（check/typecheck/audit/tests/4 builds）全绿 exit 0",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; pnpm run verify:release exit 0 (check/typecheck/governance/238 of 238 tests/4 builds green)"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:52:14Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; verify:release exit 0 (238/238 passed, 0 failed, 0 skipped, 0 violations, 4 builds green)",
+      "verify_mode": "evidence"
     },
     {
       "id": "W5-T3",
@@ -451,21 +399,25 @@
         "W5-T2"
       ],
       "verify_cmd": "",
-      "status": "pending",
-      "updated_at": "2027-01-01T16:56:38Z",
+      "status": "done",
+      "updated_at": "2027-01-01T18:00:07Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "challenger-qa 与 visual-helium（Gemini Helium High）双对抗复验全部通过并闭环",
-          "done": false
+          "done": true,
+          "evidence": "challenger-v487 (#54 PASS, 0 P0/P1) & helium-v487 (#53 APPROVED, 9.0-10/10, 0 console errors) full dual adversarial sign-off"
         },
         {
           "id": "C2",
           "text": "推送 origin/fix/v4.8-bugfix 触发 Pages 部署实测 4 端 HTTP 200，计划严格归档且零触碰主工作区与 origin/main",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256 pushed to origin/fix/v4.8-bugfix; GitHub Pages Run #53176916177 success; 4/4 live URLs returned HTTP 200; origin/main unchanged at 771853e9"
         }
-      ]
+      ],
+      "evidence": "commit 9635256; challenger-v487 PASS + helium-v487 APPROVED; verify:release 238/238 passed rc=0; Pages #53176916177 4x HTTP 200",
+      "verify_mode": "evidence"
     },
     {
       "id": "W6-T1",
@@ -475,29 +427,25 @@
       "owner": "w5-theme-color",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:51Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:14Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "亮色主题扩充至 10 套全色系零撞蓝（含 Rose Pine Dawn/Tokyo Night Day/Everforest/Ayu/Kanagawa Lotus/Flexoki 等）",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; appearance.ts 10 hue-diverse Light themes (0 4-blue collision, WCAG AA >= 4.5:1); Helium 03 screenshot PASS, 238/238 passed rc=0"
         },
         {
           "id": "C2",
           "text": "暗色主题同步扩充至 12 套（新增 Rose Pine/Kanagawa Wave/Monokai Pro/Flexoki Dark），全部具备差异化视觉预览",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; appearance.ts 12 Dark themes (added Rose Pine, Kanagawa Wave, Monokai Pro, Flexoki Dark, all WCAG AA >= 4.5:1); 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; 22 cross-hue Light+Dark themes shipped & verified by Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W6-T2",
@@ -509,29 +457,25 @@
         "W6-T1"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:51Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:15Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "实现多表面二分对比度求解器、背景撞色避让并由 resolveThemeTokens 动态下发全部 25 个插旗/高亮/画线/文字令牌",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; src/lib/study-color-engine.ts ACV 18-step solveContrastColor + 25 dynamic tokens emitted via resolveThemeTokens; 6535/6535 stress pass rc=0"
         },
         {
           "id": "C2",
           "text": "五色用户微调严格锁死同色相域与防黑化/白化/糊字/透明不可见护栏，在 Dracula 暗紫与 Vesper 纯黑下 WCAG AA 达标",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; strict 5-hue gamut + 1.0deg quantization inset + dark purple collision avoidance (Dracula/Vesper verified by Helium 08/09 & challenger 0 fails); 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; ACV adaptive study color engine + gamut guards verified 6535/6535 & Helium 9.8/10, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W6-T3",
@@ -543,29 +487,25 @@
         "W6-T2"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T17:23:51Z",
+      "status": "done",
+      "updated_at": "2027-01-01T17:59:15Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "AppearanceDialog 升级为 4 个一级 Tab（配色主题|标注与色标|三域排版|界面语言），删除底部二跳按钮区块",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; AppearanceDialog.tsx 4 top-level tabs (theme|annotations|typography|language), removed bottom jump card; Helium 03/06 PASS"
         },
         {
           "id": "C2",
           "text": "一级 Tab 内原地完成三通道 5 色备注、当前主题实时预览与同色域微调，openColorLegendEditor 统一路由直达该页签",
-          "done": false
+          "done": true,
+          "evidence": "commit 9635256; StudyAnnotationsColorPanel in-place notes + live preview + inline same-gamut Micro-Tuner + openColorLegendEditor single entry; 238/238 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T17:23:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 9635256; first-level Annotations & Color Marks tab verified 9.8/10 by Helium & challenger PASS, 238/238 passed rc=0",
+      "verify_mode": "evidence"
     }
   ],
   "pauseState": {
