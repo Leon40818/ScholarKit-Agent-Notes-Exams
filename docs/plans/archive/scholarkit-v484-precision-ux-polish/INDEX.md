@@ -19,14 +19,11 @@
 ## 二、任务完成情况表单（plan_ctl 自动同步）
 
 <!-- plan-tasks:start -->
-> **完成表单状态**：`15/16` 已验收（跳过 `0` · 进度 `94%` · 进行中 `1` · 待验证 `0` · 失败 `0` · 受阻 `0` · 待开始 `0`）｜**门禁判定**：未全部验收 · 禁止宣告完工  
+> **完成表单状态**：`16/16` 已验收（跳过 `0` · 进度 `100%` · 进行中 `0` · 待验证 `0` · 失败 `0` · 受阻 `0` · 待开始 `0`）｜**门禁判定**：全部验收通过 · 可归档  
 > **状态图例**：`[x]` 已验收 · `[?]` 待验证 · `[~]` 进行中 · `[!]` 失败 · `[!B]` 受阻 · `[-]` 跳过 · `[ ]` 待开始（**严禁手改勾选框**，经 `plan_ctl.py` 原子更新）
 
-| ID | 状态 | 波次 | 任务目标 | 规范 | 依赖 | 验收实证 / 备注 |
-| :--- | :---: | :---: | :--- | :--- | :--- | :--- |
-| `W5-T2` | `[~]` 进行中 | Wave 5 · 同行同列… | 扩展 C11 同行同列对齐验收标准、audit:ui Rule 13/14、v31 回归测试与线上重新部署 (`qa-governance-lead`… | [05-row-alignment-gover…](specs/05-row-alignment-governance-and-release.md) | — | — |
 
-<details><summary>已验收 / 跳过任务（15 项）</summary>
+<details><summary>已验收 / 跳过任务（16 项）</summary>
 
 - `W1-T1` `[x]` 重构 GapFirstNightingaleRoseChart：拆分 shortLabel/fullLabel、消除文… — tsc --noEmit 0 errors; audit:ui 134 files 0 violations
 - `W1-T2` `[x]` 升级深入查看一键重置、删除冗余趋势/题型胶囊，并实现多选知识点/题型联合对比同屏下钻 — tsc --noEmit 0 errors; audit:ui 134 files 0 violations
@@ -40,6 +37,7 @@
 - `W4-T2` `[x]` 实现同心 5 等分扇形熟练度圆环 RadialMasteryRing 并接入单轴熟练度按钮 — tsc --noEmit 0 errors; audit:ui 136 files 0 violations
 - `W4-T3` `[x]` 将窄屏操作栏下移至评分按钮与卡片底部下方形成拇指热区 — tsc --noEmit 0 errors; audit:ui 136 files 0 violations
 - `W5-T1` `[x]` UnifiedSelect 支持 leadingIcon 并拉齐全仓 5 处游离排序图标与同行按钮高度 — verify:release exit 0; audit:ui 136 files 0 violations
+- `W5-T2` `[x]` 扩展 C11 同行同列对齐验收标准、audit:ui Rule 13/14、v31 回归测试与线上重新部署 — verify:release exit 0 (224/224 tests, 0 audit violations, 4 builds);…
 - `W3-T4` `[x]` 顶栏合体 Split 控件与单卡极简 3 态挖空显示模式（全局覆写单卡 & 全隐藏自动隐去冗余显隐钮） — tsc --noEmit 0 errors; audit:ui 134 files 0 violations
 - `W4-T4` `[x]` 复习设置「界面与操作栏」：小眼睛显隐 + 拖拽/上下排序 + 可拖 >-------< 虚线分界 + 左侧双列预览 — tsc --noEmit 0 errors; audit:ui 136 files 0 violations
 - `W4-T5` `[x]` 实现系统闪卡最短编辑脚本（Myers State-Diff Squashing）补丁重播与 Tombstone 逻辑删… — tsc --noEmit 0 errors; audit:ui 136 files 0 violations

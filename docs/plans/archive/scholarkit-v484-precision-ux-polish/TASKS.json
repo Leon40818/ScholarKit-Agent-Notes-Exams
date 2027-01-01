@@ -4,8 +4,8 @@
   "title": "ScholarKit v4.8.4 精密交互修复、同排对齐契约与闪卡单轴环形重构计划",
   "planVersion": "v1.3.0",
   "createdAt": "2027-01-01T09:52:14Z",
-  "updatedAt": "2027-01-01T11:12:17Z",
-  "updatedAtEpoch": 1798801937.5484824,
+  "updatedAt": "2027-01-01T11:14:23Z",
+  "updatedAtEpoch": 1798802063.126622,
   "tasks": [
     {
       "id": "W1-T1",
@@ -30,20 +30,6 @@
           "text": "底部一体化详情条完整展示 fullLabel（不再 7 字截断）+ 4 项指标 + 联动聚焦按钮",
           "done": true,
           "evidence": "src/components/charts/OlapCharts.tsx rose-detail-strip shows untruncated fullLabel + 4D metrics + focus CTA, 0 errors"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T10:42:15Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:45:28Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
         }
       ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
@@ -74,20 +60,6 @@
           "evidence": "src/components/charts/OlapCharts.tsx MultiConceptComparisonDock & MultiTypeComparisonDock wired in exam-layer2-focus-dock, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T10:42:16Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:45:29Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
-        }
-      ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -114,20 +86,6 @@
           "text": "下方锁定状态条与峰值胶囊提供显式「查看 Q# 原题」按钮（及双击柱子）安全打开单题抽屉",
           "done": true,
           "evidence": "src/components/charts/OlapCharts.tsx pacing-open-pinned-question-btn + double-click open drawer safely, 0 errors"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T10:42:16Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:45:29Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
         }
       ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
@@ -158,20 +116,6 @@
           "evidence": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx max-h-[22rem] soft fade + zero rating buttons, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T10:45:29Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:47:37Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
-        }
-      ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -192,20 +136,6 @@
           "text": "FlashcardDetailEditModal 左侧预览区传 scrollMode='flow'，全区域滚轮顺滑滚动",
           "done": true,
           "evidence": "src/components/retention/flashcards/FlashcardCardFace.tsx scrollMode=flow applied to FlashcardDetailEditModal & ClozeStudioModal, 0 errors"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T10:45:29Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:47:37Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
         }
       ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
@@ -236,20 +166,6 @@
           "evidence": "SelectionAskBar shows Delete N Clozes count across all 3 viewports, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T10:47:38Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:57:17Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
-        }
-      ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -278,20 +194,6 @@
           "evidence": "KnowledgeCard custom & default cloze rows support explicit Locate + stable Delete/Restore, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T10:47:38Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:57:17Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
-        }
-      ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -312,20 +214,6 @@
           "text": "KnowledgeCard 折叠笔记预览条与 FlashcardCardFace 背面批注精华均优先显示置顶项",
           "done": true,
           "evidence": "sortAnnotationsPinnedFirst synced across KnowledgeCard preview strip & FlashcardCardFace back preview, 0 errors"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T10:47:38Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:57:18Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
         }
       ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
@@ -356,20 +244,6 @@
           "evidence": "FlashcardSession persists feedMoreMenuOpen in localStorage across cards & buttons blur on click with zero shortcut blocking, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T10:57:18Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:04:42Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
-        }
-      ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -398,20 +272,6 @@
           "evidence": "RadialMasteryRing trigger displays live 1-5 score & semantic ringCssVar color when rated, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T10:57:19Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:04:43Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
-        }
-      ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -432,20 +292,6 @@
           "text": "<840px 辅助操作栏渲染在卡片及 4 档熟练度按钮正下方，展开「更多」在底栏下方顺延零遮挡",
           "done": true,
           "evidence": "VerticalFeedStage moved feed-mobile-bottom-tools below feed-hero-card & 4-rating bar with hairline-separated in-flow More, 0 errors"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T10:57:19Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:04:43Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
         }
       ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
@@ -476,20 +322,6 @@
           "evidence": "FlashcardCatalogGrid & GraphInlineFilterPanel top rows unified to h-8 / size=sm, audit:ui 136 files 0 violations"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T11:04:44Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:12:17Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "verify:release exit 0; audit:ui 136 files 0 violations"
-        }
-      ],
       "evidence": "verify:release exit 0; audit:ui 136 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -501,8 +333,8 @@
       "owner": "qa-governance-lead",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T11:12:17Z",
+      "status": "done",
+      "updated_at": "2027-01-01T11:14:23Z",
       "fail_count": 0,
       "checks": [
         {
@@ -514,17 +346,12 @@
         {
           "id": "C2",
           "text": "新增 v31 单测通过全量 verify:release、推送 fix/v4.8-bugfix 并重部署 Pages（4 URL HTTP 200）且归档计划",
-          "done": false
+          "done": true,
+          "evidence": "tests/v31 added; verify:release 224/224 pass; pushed b78b28c to origin/fix/v4.8-bugfix; Pages run #53130352874 green; all 4 URLs HTTP 200"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T11:04:44Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "verify:release exit 0 (224/224 tests, 0 audit violations, 4 builds); Pages #53130352874 HTTP 200 x4",
+      "verify_mode": "evidence"
     },
     {
       "id": "W3-T4",
@@ -549,20 +376,6 @@
           "text": "知识卡内联挖空管理顶部整合单卡三态覆盖（跟随全局/全部/仅我的/隐藏），剔除默认挖空时正文仅留个人挖空并精准计数",
           "done": true,
           "evidence": "KnowledgeCard inline panel 3-state SegmentedControl + BilingualContent/RichHtml/text-decorations clozeVisibilityMode, global overwrites card, 0 errors"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T10:47:38Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T10:57:18Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
         }
       ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
@@ -593,20 +406,6 @@
           "evidence": "resolveVisibleRailBuckets yields 0 More items when divider at bottom or hidden; VerticalFeedStage omits More button & divider cleanly, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T10:57:19Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:04:43Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
-        }
-      ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
       "verify_mode": "evidence"
     },
@@ -633,20 +432,6 @@
           "text": "全站闪卡队列/网格/瀑布流过滤 deletedAt；系统卡支持直进 ClozeStudio 编辑、逻辑删除撤销与准备台随时恢复及还原原版",
           "done": true,
           "evidence": "ClozeStudioModal + FlashcardDetailEditModal + FlashcardSession support direct edit, revert original, soft-delete filtering & Setup restore tray, 0 errors"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T10:57:19Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:04:44Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
         }
       ],
       "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",

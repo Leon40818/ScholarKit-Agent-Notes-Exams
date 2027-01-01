@@ -1,0 +1,27 @@
+{
+  "planId": "scholarkit-v484-precision-ux-polish",
+  "finalVersion": "v1.3.0",
+  "archivedAt": "2027-01-01T11:14:23Z",
+  "archivedAtEpoch": 1798802063.5758271,
+  "ttlDays": 90,
+  "pin": false,
+  "forced": false,
+  "reason": "All tasks verified and archived cleanly.",
+  "taskSummary": {
+    "has_ledger": true,
+    "total": 16,
+    "done": 16,
+    "skipped": 0,
+    "in_progress": 0,
+    "awaiting_verify": 0,
+    "failed": 0,
+    "blocked": 0,
+    "pending": 0,
+    "unapproved_skips": 0,
+    "paused": false,
+    "all_verified": true,
+    "open_ids": [],
+    "active_work_ids": [],
+    "next_ready_ids": []
+  }
+}
