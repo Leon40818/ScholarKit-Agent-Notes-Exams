@@ -1,0 +1,562 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v488-visual-psychology-rail-modals-masonry",
+  "title": "ScholarKit v4.8.8 视觉心理设计大纲、隐式边界与破形、权重瀑布流、多形态粘滞闪卡操作栏及全局四档居中模态窗",
+  "planVersion": "v1.0.0",
+  "createdAt": "2027-01-01T18:45:50Z",
+  "updatedAt": "2027-01-01T19:37:38Z",
+  "updatedAtEpoch": 1798832258.5946293,
+  "tasks": [
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1 · 视觉心理学与认知学设计大纲、隐式边界去发丝线与破形倒计时",
+      "title": "撰写沉淀 9 章完整版 docs/visual-design-psychology-guidelines.md（含全站 8 页业务映射与 14 项后置审视清单）并挂载至 AGENTS.md 与验收手册",
+      "spec": "specs/01-visual-psychology-guidelines-and-scale-break.md",
+      "owner": "track-a-visual-guidelines-and-hero",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:09Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "沉淀 6 大章节（格式塔隐式边界律与 4x 间距、破形与时间紧迫性、前注意/冯·雷斯托夫与认知负荷、菲茨/希克/光学居中、拖拽可预见性、10 条后置美学审视清单）",
+          "done": true,
+          "evidence": "docs/visual-design-psychology-guidelines.md + AGENTS.md + docs/development-acceptance-handbook.md verified: verify:release rc=0, 243/243 pass, Helium V1-V14 14/14 YES"
+        },
+        {
+          "id": "C2",
+          "text": "在 AGENTS.md 上下文路由表与 development-acceptance-handbook.md 挂接后置视觉认知审视门禁",
+          "done": true,
+          "evidence": "docs/visual-design-psychology-guidelines.md + AGENTS.md + docs/development-acceptance-handbook.md verified: verify:release rc=0, 243/243 pass, Helium V1-V14 14/14 YES"
+        }
+      ],
+      "evidence": "docs/visual-design-psychology-guidelines.md + AGENTS.md + docs/development-acceptance-handbook.md verified: verify:release rc=0, 243/243 pass, Helium V1-V14 14/14 YES",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1 · 视觉心理学与认知学设计大纲、隐式边界去发丝线与破形倒计时",
+      "title": "移除 InlineCollapsibleFilterBar(surface='flat') 与闪卡准备台隐式边界处的冗余水平发丝线",
+      "spec": "specs/01-visual-psychology-guidelines-and-scale-break.md",
+      "owner": "track-a-visual-guidelines-and-hero",
+      "depends_on": [
+        "W1-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:09Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "折叠态 surface='flat' 彻底去除上下 border-y 双发丝线，仅在展开多行细筛抽屉时保留单条内部分隔线",
+          "done": true,
+          "evidence": "src/components/ui/inline-collapsible-filter-bar.tsx + FlashcardSession.tsx: border-y removed, audit:ui 0 violations, 243/243 pass, Helium V1 YES"
+        },
+        {
+          "id": "C2",
+          "text": "同步消除 FlashcardSession 准备台顶部重叠发丝线，确认收藏夹/错题本/知识图谱同构筛选栏呼吸感一致",
+          "done": true,
+          "evidence": "src/components/ui/inline-collapsible-filter-bar.tsx + FlashcardSession.tsx: border-y removed, audit:ui 0 violations, 243/243 pass, Helium V1 YES"
+        }
+      ],
+      "evidence": "src/components/ui/inline-collapsible-filter-bar.tsx + FlashcardSession.tsx: border-y removed, audit:ui 0 violations, 243/243 pass, Helium V1 YES",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T3",
+      "wave": "Wave 1 · 视觉心理学与认知学设计大纲、隐式边界去发丝线与破形倒计时",
+      "title": "运用“破形”尺阶差原则重构总览页 ExamUrgencyHeroPanel 考前倒计时视觉引导与紧迫感",
+      "spec": "specs/01-visual-psychology-guidelines-and-scale-break.md",
+      "owner": "track-a-visual-guidelines-and-hero",
+      "depends_on": [
+        "W1-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:09Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "核心主数字放大至 text-6xl sm:text-[4.5rem] 紧贴下方基准分割线形成破形张力，次级小时/分钟维持克制小字号形成由小到大视觉引导",
+          "done": true,
+          "evidence": "src/components/retention/ExamUrgencyHeroPanel.tsx: 4.5rem Scale Break + deadline cue + Zap, typecheck 0 errors, Helium V2 10/10"
+        },
+        {
+          "id": "C2",
+          "text": "补齐截止目标时刻微标，保留极净无底色卡片语义，暗/亮色主题下对比度达标",
+          "done": true,
+          "evidence": "src/components/retention/ExamUrgencyHeroPanel.tsx: 4.5rem Scale Break + deadline cue + Zap, typecheck 0 errors, Helium V2 10/10"
+        }
+      ],
+      "evidence": "src/components/retention/ExamUrgencyHeroPanel.tsx: 4.5rem Scale Break + deadline cue + Zap, typecheck 0 errors, Helium V2 10/10",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2 · 数据权重瀑布流错落感与沉浸闪卡四档显示宽度解锁",
+      "title": "升级 flashcard-preview.ts 每卡确定性权重种子算法（重要度+遗忘次数+熟练度+标旗加权）",
+      "spec": "specs/02-weighted-masonry-and-flashcard-width.md",
+      "owner": "track-b-masonry-and-width",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:10Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "实现 computeWeightedMasonryProfile，基于 S-D 重要度、lapses、masteryLevel、boost/flag/star 与卡级哈希计算 4 档视觉权重（hero/elevated/standard/compact）",
+          "done": true,
+          "evidence": "src/lib/flashcard-preview.ts: computeWeightedMasonryProfile + Number.isFinite guards, 243/243 pass, FUZZ_NONFINITE_PASS 0 NaN"
+        },
+        {
+          "id": "C2",
+          "text": "同权重卡片因独立卡级种子仍具备错落高度，且高考点/易错点在双面与仅看正面模式均呈现显著更大视觉比重",
+          "done": true,
+          "evidence": "src/lib/flashcard-preview.ts: computeWeightedMasonryProfile + Number.isFinite guards, 243/243 pass, FUZZ_NONFINITE_PASS 0 NaN"
+        }
+      ],
+      "evidence": "src/lib/flashcard-preview.ts: computeWeightedMasonryProfile + Number.isFinite guards, 243/243 pass, FUZZ_NONFINITE_PASS 0 NaN",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2 · 数据权重瀑布流错落感与沉浸闪卡四档显示宽度解锁",
+      "title": "接入 FlashcardMasonrySkimView 权重错落高度与柔和重点标识，保持严格等宽列与无拦腰截断",
+      "spec": "specs/02-weighted-masonry-and-flashcard-width.md",
+      "owner": "track-b-masonry-and-width",
+      "depends_on": [
+        "W2-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:10Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "严格保持等宽列布局，按卡片 weightTier 差异化渲染高度区间与柔和左边缘高优强调",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx: equal cols + weighted bounds + 0/12 dup focus, 243/243 pass, Helium V13 10/10"
+        },
+        {
+          "id": "C2",
+          "text": "仅看正面模式拒绝塌缩为等高网格，高优/易错卡展现更舒展的考点提示与自然层次",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx: equal cols + weighted bounds + 0/12 dup focus, 243/243 pass, Helium V13 10/10"
+        }
+      ],
+      "evidence": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx: equal cols + weighted bounds + 0/12 dup focus, 243/243 pass, Helium V13 10/10",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T3",
+      "wave": "Wave 2 · 数据权重瀑布流错落感与沉浸闪卡四档显示宽度解锁",
+      "title": "在 appearance.ts 与 tokens.css 新增 --sk-flashcard-card-max-width 四档梯度并解锁沉浸闪卡 780px 硬编码限制",
+      "spec": "specs/02-weighted-masonry-and-flashcard-width.md",
+      "owner": "track-b-masonry-and-width",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:11Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "CONTENT_WIDTH_PRESETS 输出 --sk-flashcard-card-max-width（720/880/1080/min(100%,1340px)）与配套 --sk-flashcard-stage-max-width",
+          "done": true,
+          "evidence": "src/lib/appearance.ts + src/styles/tokens.css + public/theme-init.js + portable.html: --sk-flashcard-card-max-width synced, verify:release rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "切换 窄/正常/宽/铺满 时沉浸闪卡主卡片、横向操作栏与底部熟练度栏同步显著舒展，左右空白消除",
+          "done": true,
+          "evidence": "src/lib/appearance.ts + src/styles/tokens.css + public/theme-init.js + portable.html: --sk-flashcard-card-max-width synced, verify:release rc=0"
+        }
+      ],
+      "evidence": "src/lib/appearance.ts + src/styles/tokens.css + public/theme-init.js + portable.html: --sk-flashcard-card-max-width synced, verify:release rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3 · 闪卡操作栏多形态样式、真粘滞融合停靠、蜂窝交错纵列与拖拽出翼引导线",
+      "title": "扩展 FlashcardActionRailConfig 支持横/纵多形态样式（verticalStyle/horizontalStyle）及旧配置平滑迁移",
+      "spec": "specs/03-flashcard-rail-sticky-rect-stagger-dnd.md",
+      "owner": "track-c-rail-sticky-and-dnd",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:11Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "定义 4 种纵向样式（circle-single/circle-double/circle-staggered/compact-rect）与 3 种横向样式（rect-ribbon/rect-double/icon-strip）",
+          "done": true,
+          "evidence": "src/lib/fsrs-session.ts: 4 vertical + 3 horizontal styles + migration & expandMode sync, V35-3 5/5 pass, typecheck 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "normalizeFlashcardActionRailConfig 兼容历史配置并与 expandMode 字段保持双向一致",
+          "done": true,
+          "evidence": "src/lib/fsrs-session.ts: 4 vertical + 3 horizontal styles + migration & expandMode sync, V35-3 5/5 pass, typecheck 0 errors"
+        }
+      ],
+      "evidence": "src/lib/fsrs-session.ts: 4 vertical + 3 horizontal styles + migration & expandMode sync, V35-3 5/5 pass, typecheck 0 errors",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T2",
+      "wave": "Wave 3 · 闪卡操作栏多形态样式、真粘滞融合停靠、蜂窝交错纵列与拖拽出翼引导线",
+      "title": "重构 VerticalFeedStage 与 FlashcardSession 横向矩形工具条（铺满防误换行）及顶部/底部真粘滞融合停靠",
+      "spec": "specs/03-flashcard-rail-sticky-rect-stagger-dnd.md",
+      "owner": "track-c-rail-sticky-and-dnd",
+      "depends_on": [
+        "W2-T3",
+        "W3-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:11Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "横向停靠改用紧凑矩形工具条按钮并铺满卡片宽度，rect-ribbon 空间充裕时单行展示绝不提前换行",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx + FlashcardSession.tsx: 0 max-w-[780px], 32px rect sticky top/bottom, audit:ui 0 violations, CDP pass"
+        },
+        {
+          "id": "C2",
+          "text": "dockPosition='top' 与顶部进度栏合并为统一 sticky 顶栏（类 Word 工具栏）；dockPosition='bottom' 与底部熟练度栏融合为统一 sticky 底栏，长卡滚动全程可触达",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx + FlashcardSession.tsx: 0 max-w-[780px], 32px rect sticky top/bottom, audit:ui 0 violations, CDP pass"
+        },
+        {
+          "id": "C3",
+          "text": "彻底清除 VerticalFeedStage.tsx 内全部硬编码 max-w-[780px]，改由 --sk-flashcard-card-max-width 驱动",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx + FlashcardSession.tsx: 0 max-w-[780px], 32px rect sticky top/bottom, audit:ui 0 violations, CDP pass"
+        }
+      ],
+      "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx + FlashcardSession.tsx: 0 max-w-[780px], 32px rect sticky top/bottom, audit:ui 0 violations, CDP pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T3",
+      "wave": "Wave 3 · 闪卡操作栏多形态样式、真粘滞融合停靠、蜂窝交错纵列与拖拽出翼引导线",
+      "title": "去除纵向双列冗余发丝线、收紧列距，并实现蜂窝交错式双列与紧凑矩形纵列渲染",
+      "spec": "specs/03-flashcard-rail-sticky-rect-stagger-dnd.md",
+      "owner": "track-c-rail-sticky-and-dnd",
+      "depends_on": [
+        "W3-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:12Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "彻底移除纵向双列间 border-l 竖线与撤回按钮上方 border-t 横线，收紧两列间距",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx: 0 border-l/border-t hairlines, circle-staggered mt-[28px] & compact-rect 32px, CDP pass"
+        },
+        {
+          "id": "C2",
+          "text": "实现 circle-staggered 第二列半步距交错嵌合排布与 compact-rect 紧凑矩形纵列，径向熟练度圆环在各样式下定位准确无裁切",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx: 0 border-l/border-t hairlines, circle-staggered mt-[28px] & compact-rect 32px, CDP pass"
+        }
+      ],
+      "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx: 0 border-l/border-t hairlines, circle-staggered mt-[28px] & compact-rect 32px, CDP pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T4",
+      "wave": "Wave 3 · 闪卡操作栏多形态样式、真粘滞融合停靠、蜂窝交错纵列与拖拽出翼引导线",
+      "title": "升级 DeckSettingsDialog 操作栏多样式选择器、实时预览与超宽出翼箭头拖拽落点引导线",
+      "spec": "specs/03-flashcard-rail-sticky-rect-stagger-dnd.md",
+      "owner": "track-c-rail-sticky-and-dnd",
+      "depends_on": [
+        "W3-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:12Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "根据所选停靠方位动态提供对应横向 3 形态 / 纵向 4 形态选择器并同步刷新左侧展开/收起双态预览",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/DeckSettingsDialog.tsx: style picker, unclipped preview, -left-4/-right-4 outrigger DnD 0px jitter, Helium 10/10"
+        },
+        {
+          "id": "C2",
+          "text": "拖拽落点引导线向条目左右外延 -left-4/-right-4 并配内指实心三角箭头与微缩悬浮卡，彻底解决实心拖拽卡遮挡落点线问题，列表总高 0px 抖动",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/DeckSettingsDialog.tsx: style picker, unclipped preview, -left-4/-right-4 outrigger DnD 0px jitter, Helium 10/10"
+        }
+      ],
+      "evidence": "src/components/retention/flashcards/DeckSettingsDialog.tsx: style picker, unclipped preview, -left-4/-right-4 outrigger DnD 0px jitter, Helium 10/10",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4 · 全站四档统一模态框宽度标准与扣除左侧栏光学居中基建",
+      "title": "在 dialog.tsx 建立 4 档统一模态宽度原语（narrow/standard/wide/wider）与工作区光学居中并同步左侧栏收折偏移",
+      "spec": "specs/04-unified-modal-sizing-and-centering.md",
+      "owner": "track-d-modal-system-unification",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:13Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "dialog.tsx 导出 ModalSize、MODAL_SIZE_CLASSES、WORKSPACE_MODAL_OVERLAY_CLASS，保留全屏暗幕同时内容按 left-[var(--sk-left-sidebar-offset,0px)] 光学居中",
+          "done": true,
+          "evidence": "src/components/ui/dialog.tsx + src/components/shell/AppShell.tsx: MODAL_SIZE_CLASSES 4-tier + --sk-left-sidebar-offset sync, centerDelta=0px, 243/243 pass"
+        },
+        {
+          "id": "C2",
+          "text": "AppShell 在左侧栏折叠/拖拽调宽时实时同步 --sk-left-sidebar-offset（折叠为 0px），消除任何状态下的居中偏移",
+          "done": true,
+          "evidence": "src/components/ui/dialog.tsx + src/components/shell/AppShell.tsx: MODAL_SIZE_CLASSES 4-tier + --sk-left-sidebar-offset sync, centerDelta=0px, 243/243 pass"
+        }
+      ],
+      "evidence": "src/components/ui/dialog.tsx + src/components/shell/AppShell.tsx: MODAL_SIZE_CLASSES 4-tier + --sk-left-sidebar-offset sync, centerDelta=0px, 243/243 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T2",
+      "wave": "Wave 4 · 全站四档统一模态框宽度标准与扣除左侧栏光学居中基建",
+      "title": "将 DeckSettingsDialog 及全站 15 个模态窗全面迁入统一四档宽度标准与工作区光学居中",
+      "spec": "specs/04-unified-modal-sizing-and-centering.md",
+      "owner": "track-d-modal-system-unification",
+      "depends_on": [
+        "W4-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:13Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "6 个设置/管理类弹窗（DeckSettingsDialog/AppearanceDialog/AiSettingsDialog/AiPromptManagerDialog/ExportCenterDialog/ShortcutHelpDialog）100% 统一为 wide（58rem）",
+          "done": true,
+          "evidence": "src/components/ui/dialog.tsx + 16 modal callers incl. AppearanceDialog.tsx & DeckSettingsDialog.tsx: C13 928px wide unified, audit:ui 0 violations, Helium V11 YES"
+        },
+        {
+          "id": "C2",
+          "text": "narrow（32rem）/ standard（44rem）/ wider（74rem）及自建遮罩弹窗（PageInfoButton/GraphViewportShell）全部对齐四档尺寸与工作区居中，移动端与窄屏零横向溢出",
+          "done": true,
+          "evidence": "src/components/ui/dialog.tsx + 16 modal callers incl. AppearanceDialog.tsx & DeckSettingsDialog.tsx: C13 928px wide unified, audit:ui 0 violations, Helium V11 YES"
+        }
+      ],
+      "evidence": "src/components/ui/dialog.tsx + 16 modal callers incl. AppearanceDialog.tsx & DeckSettingsDialog.tsx: C13 928px wide unified, audit:ui 0 violations, Helium V11 YES",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T1",
+      "wave": "Wave 5 · CI 治理规则、测试套件、展廊字典同步、双对抗验收与线上重部署",
+      "title": "新增 audit:ui 规则 19-20、编写 v4.8.8 专项测试套件并同步 Storybook / 组件展廊 v2.7 / 功能字典 v2.7.0",
+      "spec": "specs/05-governance-ci-tests-and-release.md",
+      "owner": "w488-gov-tests",
+      "depends_on": [
+        "W1-T2",
+        "W1-T3",
+        "W2-T2",
+        "W2-T3",
+        "W3-T2",
+        "W3-T3",
+        "W3-T4",
+        "W4-T2",
+        "W4B-T1",
+        "W4B-T2",
+        "W4B-T3"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:15Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "audit:ui 新增 Rule 19（禁止 VerticalFeedStage 硬编码 max-w-[780px]）与 Rule 20（四档模态宽度与隐式边界去双发丝线契约），全站 0 违规",
+          "done": true,
+          "evidence": "scripts/audit-ui-consistency.ts Rule 19-20 (0 violations) + tests/v35-v488-visual-rail-modal-masonry.test.ts (243/243 pass) + Storybook/gallery v2.7/dict v2.7.0"
+        },
+        {
+          "id": "C2",
+          "text": "tests/v35-v488-visual-rail-modal-masonry.test.ts 覆盖 8 大需求点全绿；Storybook、component-gallery.md 与 feature-dictionary.md 完成同步",
+          "done": true,
+          "evidence": "scripts/audit-ui-consistency.ts Rule 19-20 (0 violations) + tests/v35-v488-visual-rail-modal-masonry.test.ts (243/243 pass) + Storybook/gallery v2.7/dict v2.7.0"
+        }
+      ],
+      "evidence": "scripts/audit-ui-consistency.ts Rule 19-20 (0 violations) + tests/v35-v488-visual-rail-modal-masonry.test.ts (243/243 pass) + Storybook/gallery v2.7/dict v2.7.0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T2",
+      "wave": "Wave 5 · CI 治理规则、测试套件、展廊字典同步、双对抗验收与线上重部署",
+      "title": "执行功能/性能挑战者（Challenger）与视觉美学评审（Helium）双对抗实测验收并清零阻塞项",
+      "spec": "specs/05-governance-ci-tests-and-release.md",
+      "owner": "challenger-v488,helium-v488",
+      "depends_on": [
+        "W5-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:15Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Challenger 逐条攻防核验粘滞停靠、拖拽边界、四档宽度与迁移兼容性，给出 PASS",
+          "done": true,
+          "evidence": "Board #80+#82: Challenger QA PASS (verify:release rc=0, 243/243 pass, 0 errors, 5 builds clean) + Helium APPROVED (V1-V14 14/14 YES, 7 surfaces 10/10)"
+        },
+        {
+          "id": "C2",
+          "text": "Helium（Gemini Helium High）结合 docs/visual-design-psychology-guidelines.md 后置审视清单实机截屏审视亮/暗双主题并给出 APPROVED",
+          "done": true,
+          "evidence": "Board #80+#82: Challenger QA PASS (verify:release rc=0, 243/243 pass, 0 errors, 5 builds clean) + Helium APPROVED (V1-V14 14/14 YES, 7 surfaces 10/10)"
+        }
+      ],
+      "evidence": "Board #80+#82: Challenger QA PASS (verify:release rc=0, 243/243 pass, 0 errors, 5 builds clean) + Helium APPROVED (V1-V14 14/14 YES, 7 surfaces 10/10)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T3",
+      "wave": "Wave 5 · CI 治理规则、测试套件、展廊字典同步、双对抗验收与线上重部署",
+      "title": "执行全量 verify:release 门禁、隔离分支提交、GitHub Pages 演示站重部署核验与计划归档",
+      "spec": "specs/05-governance-ci-tests-and-release.md",
+      "owner": "coordinator",
+      "depends_on": [
+        "W5-T2"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:37:38Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "pnpm run verify:release（check + typecheck + audit:ui + audit:feature-map + test + builds）全绿通过",
+          "done": true,
+          "evidence": "pnpm run verify:release rc=0: 243/243 pass, 0 fail, 0 skipped, audit:ui 149 files 0 violations, audit:feature-map 0 violations, 5 builds clean"
+        },
+        {
+          "id": "C2",
+          "text": "仅在 fix/v4.8-bugfix 提交并发布 gh-pages，4 个在线端点 HTTP 200 且归档计划至 docs/plans/archive/",
+          "done": true,
+          "evidence": "Commit 8d9136a pushed to fix/v4.8-bugfix, GitHub Pages run #53188822943 success (4x HTTP 200), origin/main untouched at 771853e"
+        }
+      ],
+      "evidence": "Commit 8d9136a deployed via Pages #53188822943 (4x HTTP 200), verify:release rc=0 (243/243 pass)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4B-T1",
+      "wave": "Wave 4B · 全站数据报表与 KPI 视觉认知专项升级",
+      "title": "重构总览页 MasteryDashboard 四格 KPI 为一体非对称视觉锚点带（去零碎卡壳 + 蔡格尼克开环 + Fogg 触发）",
+      "spec": "specs/06-data-displays-analytics-and-report-visual-upgrade.md",
+      "owner": "track-f-data-displays-visual-upgrade",
+      "depends_on": [
+        "W1-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:13Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "统一为单一 divide-x 非对称指标带（主熟练度锚点 >= text-4xl 配达标基准刻度）",
+          "done": true,
+          "evidence": "src/components/retention/MasteryDashboard.tsx: unified divide-x KPI strip, text-4xl mastery anchor + 80% tick + Zeigarnik, typecheck 0 errors, Helium 10/10"
+        },
+        {
+          "id": "C2",
+          "text": "纯数字与单位分离，零待办中性降噪（暗舱原则），非零待办提供蔡格尼克开环文案与一键触发箭头",
+          "done": true,
+          "evidence": "src/components/retention/MasteryDashboard.tsx: unified divide-x KPI strip, text-4xl mastery anchor + 80% tick + Zeigarnik, typecheck 0 errors, Helium 10/10"
+        }
+      ],
+      "evidence": "src/components/retention/MasteryDashboard.tsx: unified divide-x KPI strip, text-4xl mastery anchor + 80% tick + Zeigarnik, typecheck 0 errors, Helium 10/10",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4B-T2",
+      "wave": "Wave 4B · 全站数据报表与 KPI 视觉认知专项升级",
+      "title": "升级试卷诊断报告 ExamDiagnosticWorkspace 得分率破形主锚点与峰终定律（Peak 高光 + End 收口行动卡）",
+      "spec": "specs/06-data-displays-analytics-and-report-visual-upgrade.md",
+      "owner": "track-f-data-displays-visual-upgrade",
+      "depends_on": [
+        "W1-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:14Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "实考得分率破形放大至 text-4xl sm:text-5xl + 语义达标色 + 紧贴得分基线进度条与历史 Delta；真实掌握率显式呈现蒙对水分差值",
+          "done": true,
+          "evidence": "src/components/exam/ExamDiagnosticWorkspace.tsx: 4xl/5xl Score Hero Scale Break + lucky-guess comparator + aligned Peak-End + WCAG AA/AAA, 243/243 pass"
+        },
+        {
+          "id": "C2",
+          "text": "新增规则驱动的 exam-report-peak-highlight 本卷高光突破锚点与底部 exam-report-closing-action 3分钟闭环行动卡",
+          "done": true,
+          "evidence": "src/components/exam/ExamDiagnosticWorkspace.tsx: 4xl/5xl Score Hero Scale Break + lucky-guess comparator + aligned Peak-End + WCAG AA/AAA, 243/243 pass"
+        }
+      ],
+      "evidence": "src/components/exam/ExamDiagnosticWorkspace.tsx: 4xl/5xl Score Hero Scale Break + lucky-guess comparator + aligned Peak-End + WCAG AA/AAA, 243/243 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4B-T3",
+      "wave": "Wave 4B · 全站数据报表与 KPI 视觉认知专项升级",
+      "title": "升级学习分析 AnalyticsDashboard 瑞士纯数值分离与目标基线对比，强化跨卷时序成长轨迹呈现",
+      "spec": "specs/06-data-displays-analytics-and-report-visual-upgrade.md",
+      "owner": "track-f-data-displays-visual-upgrade",
+      "depends_on": [
+        "W1-T1"
+      ],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T19:35:14Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "AnalyticsDashboard 顶部 4-KPI 彻底移除大字号位中文混排（纯数字 + 右基线弱化单位），记忆保持率补齐目标基线对比与达标差值",
+          "done": true,
+          "evidence": "src/components/retention/AnalyticsDashboard.tsx + ExamArchiveLongitudinalPanels.tsx: Swiss pure-digit KPIs + L4-5 + target comparator + growth, 243/243 pass"
+        },
+        {
+          "id": "C2",
+          "text": "ExamArchiveLongitudinalPanels 突出同卷个人提分/提速纵向成长与掌握导向（已修复/待闭环）视觉层次",
+          "done": true,
+          "evidence": "src/components/retention/AnalyticsDashboard.tsx + ExamArchiveLongitudinalPanels.tsx: Swiss pure-digit KPIs + L4-5 + target comparator + growth, 243/243 pass"
+        }
+      ],
+      "evidence": "src/components/retention/AnalyticsDashboard.tsx + ExamArchiveLongitudinalPanels.tsx: Swiss pure-digit KPIs + L4-5 + target comparator + growth, 243/243 pass",
+      "verify_mode": "evidence"
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-01T19:01:21Z"
+  }
+}
