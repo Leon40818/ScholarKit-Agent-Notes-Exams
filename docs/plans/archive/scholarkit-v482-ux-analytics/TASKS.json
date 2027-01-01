@@ -4,8 +4,8 @@
   "title": "ScholarKit v4.8.2 UX Polish, Flashcard Catalog, Chart Aesthetics & Rule-Routed Pedagogical Insights",
   "planVersion": "v1.1.0",
   "createdAt": "2027-01-01T01:12:22Z",
-  "updatedAt": "2027-01-01T01:58:15Z",
-  "updatedAtEpoch": 1798768695.2256432,
+  "updatedAt": "2027-01-01T01:59:44Z",
+  "updatedAtEpoch": 1798768784.2923965,
   "tasks": [
     {
       "id": "W1-T1",
@@ -36,20 +36,6 @@
           "text": "audit-ui-consistency.ts 新增防 overflow-x-auto + -bottom-px 守卫",
           "done": true,
           "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T01:30:13Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 1 Batch 1A implementation"
-        },
-        {
-          "at": "2027-01-01T01:36:34Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
         }
       ],
       "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
@@ -86,20 +72,6 @@
           "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:30:13Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 1 Batch 1A implementation"
-        },
-        {
-          "at": "2027-01-01T01:36:33Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
-        }
-      ],
       "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
       "verify_mode": "evidence"
     },
@@ -132,20 +104,6 @@
           "text": "7 处 bg-surface p-0.5 野生滑块全部收敛至 SegmentedControl 并扩展 audit:ui 守卫",
           "done": true,
           "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T01:31:31Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 1 Batch 1B implementation"
-        },
-        {
-          "at": "2027-01-01T01:36:32Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
         }
       ],
       "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
@@ -182,20 +140,6 @@
           "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:30:13Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 1 Batch 1A implementation"
-        },
-        {
-          "at": "2027-01-01T01:36:35Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
-        }
-      ],
       "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
       "verify_mode": "evidence"
     },
@@ -224,20 +168,6 @@
           "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:30:13Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 1 Batch 1A implementation"
-        },
-        {
-          "at": "2027-01-01T01:36:33Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
-        }
-      ],
       "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
       "verify_mode": "evidence"
     },
@@ -264,20 +194,6 @@
           "text": "新建 FlashcardCatalogGrid.tsx（3 列商品网格、顶部 2.5px 旗色信号条、重要度/类型/队列/旗标/星标/硬骨头/熟练度徽章、3 行截断省略号、排序与 ListPaginationBar）",
           "done": true,
           "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T01:36:19Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 2 FlashcardCatalogGrid & FlashcardDetailEditModal"
-        },
-        {
-          "at": "2027-01-01T01:40:04Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrate"
         }
       ],
       "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated",
@@ -314,20 +230,6 @@
           "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:36:19Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 2 FlashcardCatalogGrid & FlashcardDetailEditModal"
-        },
-        {
-          "at": "2027-01-01T01:40:04Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrate"
-        }
-      ],
       "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated",
       "verify_mode": "evidence"
     },
@@ -360,20 +262,6 @@
           "text": "所有引擎均展示当前真实生效公式/规则 + 4 档实时试算预览表 + 一键派生自定义，消除空白占位符错觉",
           "done": true,
           "evidence": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-blank preview"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T01:40:04Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 3 DeckSettingsDialog mental model redesign"
-        },
-        {
-          "at": "2027-01-01T01:42:11Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-bla"
         }
       ],
       "evidence": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-blank preview",
@@ -410,20 +298,6 @@
           "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:42:11Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 4 chart palette & pacing layout polish"
-        },
-        {
-          "at": "2027-01-01T01:46:23Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across toke"
-        }
-      ],
       "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added",
       "verify_mode": "evidence"
     },
@@ -452,20 +326,6 @@
           "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:42:11Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 4 chart palette & pacing layout polish"
-        },
-        {
-          "at": "2027-01-01T01:46:24Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across toke"
-        }
-      ],
       "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added",
       "verify_mode": "evidence"
     },
@@ -492,20 +352,6 @@
           "text": "实现轻量 C1 风格 ChartInsightBanner.tsx（定性徽章 + 结论 + 实证点名归因 + 下一步微建议 + 可选直达动作）",
           "done": true,
           "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T01:46:33Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T01:58:13Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnostic"
         }
       ],
       "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation",
@@ -542,20 +388,6 @@
           "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:46:33Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T01:58:14Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnostic"
-        }
-      ],
       "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation",
       "verify_mode": "evidence"
     },
@@ -584,20 +416,6 @@
           "evidence": "Wave 6 T1 verified: v29-v482-ux-analytics.test.ts 6/6 pass + full verify:release exit 0 (audit:ui 0 violations, audit:feature-map 0 violations, Storybook & gallery/dictionary synced)"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:58:14Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T01:58:14Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 6 T1 verified: v29-v482-ux-analytics.test.ts 6/6 pass + full verify:release exit 0 (audit:ui 0 violations, audit:feature-map 0 violatio"
-        }
-      ],
       "evidence": "Wave 6 T1 verified: v29-v482-ux-analytics.test.ts 6/6 pass + full verify:release exit 0 (audit:ui 0 violations, audit:feature-map 0 violations, Storybook & gallery/dictionary synced)",
       "verify_mode": "evidence"
     },
@@ -609,8 +427,8 @@
       "owner": "qa-governance-lead",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T01:58:15Z",
+      "status": "done",
+      "updated_at": "2027-01-01T01:59:44Z",
       "fail_count": 0,
       "checks": [
         {
@@ -622,17 +440,12 @@
         {
           "id": "C2",
           "text": "仅在隔离分支 fix/v4.8-bugfix 提交推送并触发 pages.yml 重部署，确认主工作区与 origin/main 零改动",
-          "done": false
+          "done": true,
+          "evidence": "Pushed 1763fa5 to origin/fix/v4.8-bugfix, Pages Run #53072617562 succeeded, all 4 live URLs returned HTTP 200; origin/main untouched at 771853e9c9bbb2f3dd8594145dbdeae0b8d2f949"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:58:15Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "Pushed 1763fa5 to origin/fix/v4.8-bugfix, Pages Run #53072617562 succeeded, all 4 live URLs returned HTTP 200; origin/main untouched at 771853e9c9bbb2f3dd8594145dbdeae0b8d2f949",
+      "verify_mode": "evidence"
     },
     {
       "id": "W1-T6",
@@ -665,20 +478,6 @@
           "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T01:31:32Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 1 Batch 1B implementation"
-        },
-        {
-          "at": "2027-01-01T01:36:35Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
-        }
-      ],
       "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
       "verify_mode": "evidence"
     },
@@ -705,20 +504,6 @@
           "text": "audit-ui-consistency.ts 新增禁止 UI JSX 出现 Extended_Pictographic Emoji 的静态守卫",
           "done": true,
           "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T01:30:13Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "Starting Wave 1 Batch 1A implementation"
-        },
-        {
-          "at": "2027-01-01T01:36:34Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
         }
       ],
       "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
