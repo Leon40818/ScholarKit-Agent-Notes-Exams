@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -313,23 +313,27 @@ export function DeckSettingsDialog({
     ? 'custom'
     : currentMode;
 
+  const prevOpenRef = useRef(false);
+  const learningStepsKey = (deckSettings.learningStepsMinutes ?? [1, 10]).join(', ');
+
+  // Edge-triggered open reset: ONLY initialize active tab when opening (false -> true).
+  // Never re-run on `deckSettings` updates (e.g. dragging/clicking rail items) so the active tab never jumps!
   useEffect(() => {
-    if (open) {
+    if (open && !prevOpenRef.current) {
       setTab(resolveDialogTab(initialTab));
       setFormulaNotice(null);
       setDraggingRailItem(null);
       setDragOverSlot(null);
     }
+    prevOpenRef.current = open;
+  }, [open, initialTab]);
+
+  // Separate draft synchronization keyed by primitive string values (never mutates `tab`)
+  useEffect(() => {
     const existingFormula = deckSettings.customFormula?.trim();
     setFormulaDraft(existingFormula || BUILTIN_EQUIVALENT_FORMULAS[deckSettings.schedulingMode ?? 'cram']);
-    setStepsDraft((deckSettings.learningStepsMinutes ?? [1, 10]).join(', '));
-  }, [
-    deckSettings.customFormula,
-    deckSettings.schedulingMode,
-    deckSettings.learningStepsMinutes,
-    open,
-    initialTab,
-  ]);
+    setStepsDraft(learningStepsKey);
+  }, [deckSettings.customFormula, deckSettings.schedulingMode, learningStepsKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -1616,8 +1620,8 @@ export function DeckSettingsDialog({
                   </div>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
                     {isEn
-                      ? 'Toggle eye icons to show/hide buttons, drag or use arrows to reorder, and drag the dashed divider (>-------<) to decide what folds into More. Moving it to the bottom disables More.'
-                      : '点击小眼睛切换显隐（关闭即变灰不显示），拖拽条目或点上下箭头调整高低顺序；拖动灰色虚线（>-------<）决定哪些常态显示、哪些进入「更多」，拖到底部即可让「更多」为 0 项直接全部显示。'}
+                      ? 'Toggle eye icons to show/hide buttons, drag or use arrows to reorder, and drag (or focus + press ↑/↓ on) the dashed divider (>-------<) to decide what folds into More. Moving it to the bottom disables More.'
+                      : '点击小眼睛切换显隐（关闭即变灰不显示），拖拽条目或点上下箭头调整高低顺序；拖动灰色虚线（>-------<）或点击选中后按 ↑/↓ 方向键调整「常态显示」与「更多」分界，移到底部即可让「更多」为 0 项。'}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -1760,8 +1764,8 @@ export function DeckSettingsDialog({
                   )}
                 </div>
 
-                {/* Right Streamlined Action List with Eye Switch, Up/Down Arrows & Draggable >-------< Divider */}
-                <div className="space-y-1">
+                {/* Right Streamlined Action List with Eye Switch, Up/Down Arrows & Draggable/Keyboard >-------< Divider */}
+                <div className="space-y-1 px-1.5">
                   {Array.from({ length: railLayout.order.length + 1 }, (_, slotIdx) => {
                     const isDividerHere = slotIdx === railLayout.moreDividerIndex;
                     const itemId = slotIdx < railLayout.order.length ? railLayout.order[slotIdx] : null;
@@ -1789,11 +1793,37 @@ export function DeckSettingsDialog({
                           />
                         )}
 
-                        {/* Draggable Gray Dashed Divider (>-------<) */}
+                        {/* Draggable & Keyboard-Adjustable Gray Dashed Divider (>-------<) extending slightly past row corners */}
                         {isDividerHere && (
                           <div
                             draggable
+                            tabIndex={0}
+                            role="separator"
+                            aria-orientation="horizontal"
+                            aria-valuemin={0}
+                            aria-valuemax={railLayout.order.length}
+                            aria-valuenow={railLayout.moreDividerIndex}
+                            aria-label={
+                              isEn
+                                ? `More fold divider: ${railBuckets.pinned.length} pinned above, ${railBuckets.more.length} in More below. Drag or use Up/Down arrow keys to move.`
+                                : `常态与更多分界线：上方常态 ${railBuckets.pinned.length} 项、下方更多 ${railBuckets.more.length} 项。可拖拽或按上下方向键调整。`
+                            }
                             data-testid="rail-more-divider"
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                moveRailDividerTo(railLayout.moreDividerIndex - 1);
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                moveRailDividerTo(railLayout.moreDividerIndex + 1);
+                              } else if (e.key === 'Home') {
+                                e.preventDefault();
+                                moveRailDividerTo(0);
+                              } else if (e.key === 'End') {
+                                e.preventDefault();
+                                moveRailDividerTo(railLayout.order.length);
+                              }
+                            }}
                             onDragStart={(e) => {
                               setDraggingRailItem('divider');
                               e.dataTransfer.effectAllowed = 'move';
@@ -1813,42 +1843,28 @@ export function DeckSettingsDialog({
                             }}
                             title={
                               isEn
-                                ? 'Drag up/down to set where "More" starts'
-                                : '上下拖动此虚线调整「常态显示」与「更多折叠」分界位置'
+                                ? 'Drag up/down or focus and press ↑/↓ keys to adjust where "More" starts'
+                                : '上下拖动虚线，或点击聚焦后直接按 ↑/↓ 方向键调整分界位置'
                             }
-                            className="group my-1.5 flex items-center gap-1.5 rounded-lg px-1 py-1 text-muted-foreground select-none cursor-grab active:cursor-grabbing hover:bg-surface-subtle/70"
+                            className="group -mx-1.5 -my-0.5 flex h-4 items-center gap-0.5 rounded px-0 text-muted-foreground select-none cursor-grab active:cursor-grabbing hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                           >
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75" strokeWidth={1.75} />
-                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/55" />
-                            <span className="shrink-0 rounded-full border border-dashed border-border-strong bg-surface px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            <ChevronRight
+                              className="h-3.5 w-3.5 -mr-1 shrink-0 text-muted-foreground/80 group-hover:text-primary group-focus-visible:text-primary transition-colors"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/60 group-hover:border-primary/65 group-focus-visible:border-primary transition-colors" />
+                            <span className="shrink-0 bg-surface px-1.5 text-[10px] font-medium leading-none text-muted-foreground group-hover:text-foreground transition-colors">
                               {isEn
-                                ? `Pinned (${railBuckets.pinned.length}) ↑ · ↓ More (${railBuckets.more.length})`
+                                ? `Pinned (${railBuckets.pinned.length}) · More (${railBuckets.more.length})`
                                 : `上方常态 (${railBuckets.pinned.length}) · 下方更多 (${railBuckets.more.length})`}
                             </span>
-                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/55" />
-                            <ChevronLeft className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75" strokeWidth={1.75} />
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              <button
-                                type="button"
-                                data-testid="rail-divider-up"
-                                disabled={railLayout.moreDividerIndex <= 0}
-                                aria-label={isEn ? 'Move More divider up' : '分界线上移一格'}
-                                onClick={() => moveRailDividerTo(railLayout.moreDividerIndex - 1)}
-                                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground disabled:opacity-30 cursor-pointer"
-                              >
-                                <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="rail-divider-down"
-                                disabled={railLayout.moreDividerIndex >= railLayout.order.length}
-                                aria-label={isEn ? 'Move More divider down' : '分界线下移一格'}
-                                onClick={() => moveRailDividerTo(railLayout.moreDividerIndex + 1)}
-                                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground disabled:opacity-30 cursor-pointer"
-                              >
-                                <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
-                              </button>
-                            </div>
+                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/60 group-hover:border-primary/65 group-focus-visible:border-primary transition-colors" />
+                            <ChevronLeft
+                              className="h-3.5 w-3.5 -ml-1 shrink-0 text-muted-foreground/80 group-hover:text-primary group-focus-visible:text-primary transition-colors"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
                           </div>
                         )}
 

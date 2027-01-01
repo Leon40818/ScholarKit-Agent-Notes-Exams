@@ -1,7 +1,7 @@
-# ScholarKit 统一组件展廊、交互契约与功能业务字典（v2.3 · v4.8.4 同行同列对齐与图标内嵌规范 C11 / 闪卡单轴圆形折叠与同心 5 等分圆环 / 系统闪卡 Myers 最短补丁重播 / 顶栏与单卡 3 态挖空显示基线）
+# ScholarKit 统一组件展廊、交互契约与功能业务字典（v2.4 · v4.8.5 非对称列种子瀑布流 / 全能力 4 周 24 概念 32 题演示数据 / 内联筛选栏去重收起钮与复习设置防跳页及嵌合分界线基线）
 
 > **定位与用途**：本文档是 ScholarKit 系统的**统一组件目录、全局红线契约与业务联动地图**。今后凡新增、调整或重构任何功能模块，均须先对照「Part A 宪章 (`C1–C11`)」校验体验、单一入口与安全红线，再按「Part B 组件展廊」复用公共原语，并在 [原生交互式 Storybook](storybook.html)（`pnpm run dev:storybook`）并排核验新旧页面对齐，最后同步更新 [原子级双向功能字典](feature-ui-dictionary.md) 与 [feature-ui-registry.json](architecture/feature-ui-registry.json) 并通过 [阶段开发验收手册](development-acceptance-handbook.md) 全部 CI 门禁。
-> *本文件随 ScholarKit v4.8.4 扩展契约 C11（追加「同行同列等高同构、图标统一内嵌、零嵌套滚轮锁死与零快捷键阻断」）、花瓣图防撞字与多选对比下钻、自然参差瀑布流、明文挖空无阻划选与 3 态挖空显示模式、闪卡单轴圆形向下折叠+同心 5 等分 `<RadialMasteryRing>`+复习设置自定义操作栏，以及系统闪卡最短编辑脚本补丁重播与 Tombstone 逻辑删除恢复升级至 **v2.3**，同时完整保留 v2.2–v1.4 变更历史。*
+> *本文件随 ScholarKit v4.8.5 升级至 **v2.4**：新增非对称多列宽度模板与列独立确定性种子瀑布流（1.5× 最大高度 `33rem` + 正面自测防塌缩）、AI301 四周 24 知识点（S–D 全 5 档）+ 32 题全真综合卷（解锁 IQR 四分位盒须图与 5 场历史快照）、`InlineCollapsibleFilterBar` 移除底部重复「完成并收起」按钮（CI Rule 15），以及 `DeckSettingsDialog` / `ColorLegendEditorDialog` 边沿触发防跳页与无胶囊键盘嵌合式 `>-------<` 分界线（CI Rule 16），同时完整保留 v2.3–v1.4 变更历史。*
 
 ---
 

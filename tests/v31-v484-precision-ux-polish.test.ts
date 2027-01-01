@@ -227,7 +227,11 @@ test('V31-5: Wave 1–5 structural & UX wiring invariants across Exam, Masonry, 
   const masonry = readRepoFile('src/components/retention/flashcards/FlashcardMasonrySkimView.tsx');
   const face = readRepoFile('src/components/retention/flashcards/FlashcardCardFace.tsx');
   const detailModal = readRepoFile('src/components/retention/flashcards/FlashcardDetailEditModal.tsx');
-  assert.ok(masonry.includes('extractFlashcardBackBlocks') && masonry.includes('columns-1'));
+  assert.ok(
+    masonry.includes('extractFlashcardBackBlocks') &&
+      masonry.includes('MASONRY_COLUMN_TEMPLATES') &&
+      masonry.includes('distributeMasonryColumns'),
+  );
   assert.ok(face.includes("scrollMode = 'internal'") && detailModal.includes('scrollMode="flow"'));
 
   // Wave 3: Cloze edge selection, multi-delete count, inline non-dimming manager, 3-state split topbar, pinned preview

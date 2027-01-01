@@ -46,7 +46,7 @@ graph LR
   AG --> WO["Concat Heads & Linear W_O"]
 ```
 
-::::concept{id="attn-scaled-dot" titleEn="Scaled Dot-Product Attention" titleZh="缩放点积注意力" priority="core" importance="96" src="vaswani2017:sec3.2.1" reason="Transformer 的核心计算原语，方差缩放是高频推导与梯度稳定考点"}
+::::concept{id="attn-scaled-dot" titleEn="Scaled Dot-Product Attention" titleZh="缩放点积注意力" priority="core" importance="96" relations="supersedes:attn-rnn-historical-context" src="vaswani2017:sec3.2.1" reason="Transformer 的核心计算原语，方差缩放是高频推导与梯度稳定考点"}
 :::en
 - **Core formulation:** Given query matrix $Q \in \mathbb{R}^{n \times d_k}$, key matrix $K \in \mathbb{R}^{m \times d_k}$, and value matrix $V \in \mathbb{R}^{m \times d_v}$, :term[Scaled Dot-Product Attention]{id="scaled-dot-product"} computes: $$\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V$$
 - **Variance stabilization:** If components of $q, k \in \mathbb{R}^{d_k}$ are i.i.d. with mean $0$ and variance $1$, their dot product $q \cdot k$ has variance ==$d_k$::未缩放点积方差==; dividing by ==$\sqrt{d_k}$::缩放因子== restores unit variance ($\mathrm{Var} = 1$).
@@ -249,6 +249,19 @@ Because matrix multiplication and row-wise softmax treat input tokens as an unor
 - **单层时间复杂度：** 合并线性 Q/K/V/O 投影开销 $O(n d^2)$ 与两两注意力矩阵乘开销 $O(n^2 d)$，长度为 $n$、隐层宽度为 $d = d_{\text{model}}$ 时的单层总计算复杂度为 ==$O(n^2 d + n d^2)$::单层总时间复杂度==。
 - **显存与路径长度：** 显式构造完整注意力权重矩阵需占用每头 ==$O(n^2)$::标准注意力矩阵显存== 激活显存，换取任意两 token 之间仅 ==$O(1)$::任意两 token 最长信号路径== 的最长信息路径与全序列并行训练能力（对比 RNN 的 $O(n)$ 串行步）。
 - **瓶颈拐点：** 短序列（$n \ll d$）时线性投影 $O(n d^2)$ 占主导；长上下文（$n \gg d$）时二次注意力 $O(n^2 d)$ 与 $O(n^2)$ 显存成为核心瓶颈。
+:::
+::::
+
+::::concept{id="attn-rnn-historical-context" titleEn="Historical Sequence Baselines: RNN, LSTM & Seq2Seq Bottlenecks" titleZh="历史序列基线：RNN、LSTM 与 Seq2Seq 信息瓶颈" priority="background" importance="22" relations="relates:attn-complexity" src="vaswani2017:sec1" reason="了解前 Transformer 时代的循环序列建模背景与历史演进脉络"}
+:::en
+- **Sequential recurrence barrier:** Classical RNNs and LSTMs compute hidden state $h_t = f(h_{t-1}, x_t)$ strictly left-to-right, capping training parallelism at ==$O(n)$ sequential steps::循环结构并行限制==.
+- **Fixed-width context bottleneck:** Early Seq2Seq encoders compressed the entire source sentence into one final hidden vector, losing fine-grained detail on long sentences before additive attention appeared.
+- **Legacy niche:** Understanding RNN history clarifies why self-attention's $O(1)$ path length was transformative, though exam focus stays on Transformer mechanisms.
+:::
+:::zh
+- **串行递推壁垒：** 经典 RNN 与 LSTM 严格按时间步递推计算隐藏状态 $h_t = f(h_{t-1}, x_t)$，训练期被迫经历 ==$O(n)$ 串行计算步::循环结构并行限制==，难以吃满现代 GPU 矩阵算力。
+- **定长向量瓶颈：** 早期 Seq2Seq 编码器将整句源文本压进单个末态隐藏向量，长句细节在传递末尾严重衰减，由此催生了注意力机制。
+- **背景定位：** 回顾 RNN 历史有助于体会自注意力 $O(1)$ 信号路径的范式跃迁，但在本课程考核中属于了解型背景知识。
 :::
 ::::
 

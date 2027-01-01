@@ -219,7 +219,10 @@ test('V30-5: extractFlashcardBackExcerpt reveals answers cleanly & FlashcardMaso
   assert.ok(skimView.includes('data-testid="flashcard-masonry-skim-grid"'));
   assert.ok(skimView.includes('IMPORTANCE_CARD_STYLE'));
   assert.ok(skimView.includes('useState(false)'), 'hideAnswers must default to false (both sides expanded)');
-  assert.ok(skimView.includes('line-clamp-6'));
+  assert.ok(
+    skimView.includes('profile.maxBackHeightRem') && skimView.includes('backPreview.truncated'),
+    'Masonry skim cards must bound back height organically and fade/ellipsize overflow',
+  );
   assert.equal(skimView.includes('feed-rate-'), false, 'Masonry skim mode must never render FSRS rating buttons');
   assert.equal(skimView.includes('onRate'), false, 'Masonry skim mode must never accept rating callbacks');
 });

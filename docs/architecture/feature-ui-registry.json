@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "2.3.0",
-  "generatedFor": "ScholarKit v4.8.4 (fix/v4.8-bugfix)",
+  "schemaVersion": "2.4.0",
+  "generatedFor": "ScholarKit v4.8.5 (fix/v4.8-bugfix)",
   "pages": [
     {
       "id": "shell-global",
@@ -301,12 +301,12 @@
         },
         {
           "id": "flashcards.masonry-skim",
-          "uiControl": "考前无界瀑布流速览模式（多列窄高双面展开卡 + 最大高度句尾省略 + 零熟练度打分摩擦）",
+          "uiControl": "考前无界非对称多列瀑布流速览模式（不等宽列比 + 1.5x 最大高度 33rem + 列独立确定性种子 + 正面自测防塌缩）",
           "primitive": "FlashcardMasonrySkimView + SegmentedControl",
           "file": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx",
           "testId": "flashcard-masonry-skim-grid",
-          "userAction": "考前无界纵览全部正反面展开闪卡、按需收起背面抽查，点击任意卡片打开默认双面详情编辑星标/标旗/批注/口诀",
-          "engineBinding": "flashcard-preview.ts extractFlashcardBackExcerpt + FlashcardSession immersiveMode (focus | skim)",
+          "userAction": "考前无界纵览自然错落的多列正反面展开闪卡、按需收起背面保持参差自测，点击任意卡片打开默认双面详情编辑星标/标旗/批注/口诀",
+          "engineBinding": "flashcard-preview.ts MASONRY_COLUMN_TEMPLATES + computeColumnSeededMasonryProfile + distributeMasonryColumns + extractFlashcardFrontBlocks + extractFlashcardBackBlocks",
           "navigationOrSync": "与精刷模式共享沉浸微顶栏、筛选条件与 4 槽视觉语义，且完全禁用评分快捷键防误改记忆曲线",
           "status": "bound"
         },
@@ -323,12 +323,12 @@
         },
         {
           "id": "flashcards.review-settings",
-          "uiControl": "复习设置弹窗（全页单一入口，3 正交 Tab：策略引擎 / 自动标注 / 界面与操作栏自定义）",
+          "uiControl": "复习设置弹窗（全页单一入口，3 正交 Tab + 边沿触发防跳页 + 键盘/拖拽可调 >-------< 无胶囊嵌合分界线）",
           "primitive": "UnderlineTabs + UnifiedSelect + SegmentedControl + PageInfoButton",
           "actionGroup": "review-settings",
           "file": "src/components/retention/flashcards/DeckSettingsDialog.tsx",
           "testId": "deck-settings-dialog",
-          "userAction": "套用预设、4 选 1 切换间隔引擎、配置自动标注，并在「界面与操作栏」用小眼睛显隐、拖拽/上下箭头排序、拖动 >-------< 虚线分界与左侧双列实时预览定制单轴操作栏",
+          "userAction": "套用预设、4 选 1 切换间隔引擎、配置自动标注，并在「界面与操作栏」用小眼睛显隐、拖拽/上下箭头排序、拖动或聚焦按 ↑/↓ 移动略宽嵌合圆角缝隙的 >-------< 虚线与左侧双列实时预览定制单轴操作栏",
           "engineBinding": "fsrs-session.ts FsrsDeckSettings (incl. railLayout) + srs-formula.ts evaluateSafeSrsFormulaHours",
           "navigationOrSync": "同步 Dexie userSettings 与本地挂载快照",
           "status": "bound"

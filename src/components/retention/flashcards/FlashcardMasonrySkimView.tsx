@@ -25,8 +25,11 @@ import {
 } from '@/lib/concept-importance';
 import { FLAG_META } from '@/lib/flags';
 import {
+  MASONRY_COLUMN_TEMPLATES,
+  computeColumnSeededMasonryProfile,
+  distributeMasonryColumns,
   extractFlashcardBackBlocks,
-  extractFlashcardFrontExcerpt,
+  extractFlashcardFrontBlocks,
   isPersonalFlashcard,
 } from '@/lib/flashcard-preview';
 import type { UiLocale } from '@/lib/i18n';
@@ -50,14 +53,22 @@ export interface FlashcardMasonrySkimViewProps {
 const INITIAL_BATCH_SIZE = 48;
 const LOAD_MORE_STEP = 36;
 
+function resolveColumnCountForWidth(widthPx: number): 1 | 2 | 3 | 4 {
+  if (widthPx >= 1180) return 4;
+  if (widthPx >= 840) return 3;
+  if (widthPx >= 540) return 2;
+  return 1;
+}
+
 /**
- * Pre-Exam Infinite Masonry Skim Mode (`v4.8.4` Organic-Height Masonry Redesign).
- * - Preserves true vertical masonry rhythm: short cloze/definition cards stay compact (~150px),
- *   multi-bullet concepts breathe naturally (~240–340px), and long derivations expand gracefully
- *   up to `max-h-[24rem]` with a soft bottom fade + trailing ellipsis (`…`).
- * - Front and back are expanded by default (optional `hideAnswers` self-check toggle).
+ * Pre-Exam Infinite Masonry Skim Mode (`v4.8.5` Asymmetric Multi-Column Seeded Waterfall):
+ * - Uses explicit asymmetric-width columns (`MASONRY_COLUMN_TEMPLATES`, e.g. 1.09fr / 0.90fr / 1.06fr / 0.95fr)
+ *   and greedy shortest-column packing for authentic visual rhythm without column-splitting artifacts.
+ * - Expands maximum single-card back height 1.5x to `33rem` (528px) and applies an independent
+ *   deterministic random seed per column to modulate card height & excerpt cadence smoothly.
+ * - Preserves true staggered heights even when "Hide Answers (Self-Check)" is active by rendering
+ *   spoiler-free structured front blocks (no uniform 3-line grid collapse!).
  * - Strictly ZERO mastery/rating buttons on cards so rapid skimming never perturbs FSRS intervals.
- * - Clicking any card opens `FlashcardDetailEditModal` (defaults to Both Sides for reading & edits).
  */
 export function FlashcardMasonrySkimView({
   cards,
@@ -74,6 +85,10 @@ export function FlashcardMasonrySkimView({
   const { colorLegends } = useColorLegends();
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH_SIZE);
   const [hideAnswers, setHideAnswers] = useState(false);
+  const [columnCount, setColumnCount] = useState<1 | 2 | 3 | 4>(() =>
+    typeof window !== 'undefined' ? resolveColumnCountForWidth(window.innerWidth - 280) : 4,
+  );
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const moduleTitleById = useMemo(() => {
@@ -87,6 +102,21 @@ export function FlashcardMasonrySkimView({
   useEffect(() => {
     setVisibleCount(INITIAL_BATCH_SIZE);
   }, [cards.length]);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const sync = (w: number) => {
+      if (w > 0) setColumnCount(resolveColumnCountForWidth(w));
+    };
+    sync(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) sync(rect.width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const hasMore = visibleCount < cards.length;
 
@@ -108,6 +138,26 @@ export function FlashcardMasonrySkimView({
 
   const visibleCards = useMemo(() => cards.slice(0, visibleCount), [cards, visibleCount]);
 
+  // Distribute cards across asymmetric columns using greedy shortest-column packing & per-column seeds
+  const distributedColumns = useMemo(() => {
+    return distributeMasonryColumns(visibleCards, columnCount, (card, colIdx) => {
+      const isPersonal = isPersonalFlashcard(card);
+      const isCompactCloze = card.cardType === 'cloze' && !isPersonal;
+      const profile = computeColumnSeededMasonryProfile(card.id, colIdx, isCompactCloze);
+      const frontLen = (card.frontMarkdown || card.frontHtml || card.title).length;
+      const backLen = (card.backHtml || card.frontMarkdown || '').length;
+      if (hideAnswers) {
+        const clampedFront = Math.min(frontLen, profile.maxFrontChars);
+        return Math.min(profile.maxFrontHeightRem * 16, 118 + clampedFront * 0.42) + profile.extraBottomPadPx;
+      }
+      const clampedBack = Math.min(backLen, profile.maxBackChars);
+      return (
+        Math.min(profile.maxBackHeightRem * 16, 155 + Math.min(frontLen, 180) * 0.25 + clampedBack * 0.36) +
+        profile.extraBottomPadPx
+      );
+    });
+  }, [visibleCards, columnCount, hideAnswers]);
+
   return (
     <div data-testid="flashcard-masonry-skim-view" className="w-full space-y-3">
       {/* Slim Pre-Exam Skim Context Bar */}
@@ -123,8 +173,8 @@ export function FlashcardMasonrySkimView({
           </span>
           <span>
             {isEn
-              ? 'Natural staggered layout · Read-only scan (click any card for dual-side view & edits)'
-              : '按内容密度自然参差排布 · 只读扫盲不改写记忆曲线，点击任意卡片进入双面详情与编辑'}
+              ? 'Organic staggered widths & heights · Read-only scan (click any card for dual-side view & edits)'
+              : '宽窄与高度自然错落排布 · 只读扫盲不改写记忆曲线，点击任意卡片进入双面详情与编辑'}
           </span>
         </div>
 
@@ -157,271 +207,325 @@ export function FlashcardMasonrySkimView({
         </button>
       </div>
 
-      {/* Organic Multi-Column Vertical Infinite Masonry Waterfall */}
+      {/* Explicit Asymmetric-Width Multi-Column Waterfall Container */}
       <div
+        ref={gridContainerRef}
         data-testid="flashcard-masonry-skim-grid"
-        className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 gap-3.5"
+        data-masonry-columns={columnCount}
+        style={{ gridTemplateColumns: MASONRY_COLUMN_TEMPLATES[columnCount] }}
+        className="grid items-start gap-3.5"
       >
-        {visibleCards.map((card) => {
-          const concept = card.conceptId ? course.concepts[card.conceptId]?.concept : undefined;
-          const displayTitle =
-            card.cardType === 'concept' && concept
-              ? pickText({ en: concept.titleEn, zh: concept.titleZh }, card.title)
-              : card.title;
-          const modId = card.moduleId ?? card.moduleIds?.[0] ?? concept?.moduleId;
-          const modLabel = modId ? moduleTitleById.get(modId) : undefined;
-          const importance = card.conceptId ? importanceMap.get(card.conceptId) : undefined;
-          const tier: ImportanceTier | undefined = importance?.tier;
-          const tierMeta = tier ? IMPORTANCE_TIER_META[tier] : null;
-          const tierStyle = tier ? IMPORTANCE_CARD_STYLE[tier] : null;
-          const masteryStatus = card.conceptId ? getConceptStatus(card.conceptId) : null;
-          const masteryLevel = masteryStatus ? masteryToScore(masteryStatus) : 0;
-          const isPersonal = isPersonalFlashcard(card);
-          const isLeech = Boolean(card.leechFlagged || card.lapses >= leechThreshold);
+        {distributedColumns.map((colEntries, colIdx) => (
+          <div
+            key={colIdx}
+            data-masonry-col={colIdx}
+            className="flex min-w-0 flex-col gap-3.5"
+          >
+            {colEntries.map(({ item: card }) => {
+              const concept = card.conceptId ? course.concepts[card.conceptId]?.concept : undefined;
+              const displayTitle =
+                card.cardType === 'concept' && concept
+                  ? pickText({ en: concept.titleEn, zh: concept.titleZh }, card.title)
+                  : card.title;
+              const modId = card.moduleId ?? card.moduleIds?.[0] ?? concept?.moduleId;
+              const modLabel = modId ? moduleTitleById.get(modId) : undefined;
+              const importance = card.conceptId ? importanceMap.get(card.conceptId) : undefined;
+              const tier: ImportanceTier | undefined = importance?.tier;
+              const tierMeta = tier ? IMPORTANCE_TIER_META[tier] : null;
+              const tierStyle = tier ? IMPORTANCE_CARD_STYLE[tier] : null;
+              const masteryStatus = card.conceptId ? getConceptStatus(card.conceptId) : null;
+              const masteryLevel = masteryStatus ? masteryToScore(masteryStatus) : 0;
+              const isPersonal = isPersonalFlashcard(card);
+              const isLeech = Boolean(card.leechFlagged || card.lapses >= leechThreshold);
 
-          // Adaptive prompt & structured back content to create authentic staggered card heights
-          const isCompactCloze = card.cardType === 'cloze' && !isPersonal;
-          const frontExcerpt = extractFlashcardFrontExcerpt(card, isCompactCloze ? 130 : 210);
-          const frontDiffersFromTitle =
-            frontExcerpt.trim().toLowerCase() !== displayTitle.trim().toLowerCase();
-          const backPreview = extractFlashcardBackBlocks(card, {
-            maxBlocks: isCompactCloze ? 2 : 5,
-            maxChars: isCompactCloze ? 220 : 580,
-          });
-          const mnemonic =
-            card.userMnemonic?.trim() ||
-            (card.conceptId ? getConceptUserMnemonic(card.conceptId)?.trim() : undefined) ||
-            concept?.memoryAnchor?.trim() ||
-            '';
-          const flagColor = card.flagColor ?? null;
-          const flagMeta = flagColor ? FLAG_META[flagColor] : null;
-          const flagTooltip = flagColor
-            ? formatStudyColorTooltip('flag', flagColor, colorLegends, locale)
-            : undefined;
+              // Column-independent deterministic profile controls height ceiling (up to 33rem = 1.5x) & block budgets
+              const isCompactCloze = card.cardType === 'cloze' && !isPersonal;
+              const profile = computeColumnSeededMasonryProfile(card.id, colIdx, isCompactCloze);
 
-          const TypeIcon = isPersonal
-            ? PenLine
-            : card.cardType === 'question'
-              ? AlertCircle
-              : card.cardType === 'cloze'
-                ? Layers
-                : BookOpen;
-
-          const typeLabel = isPersonal
-            ? isEn
-              ? 'Personal'
-              : '个人'
-            : card.cardType === 'question'
-              ? isEn
-                ? 'Exam Q'
-                : '题型'
-              : card.cardType === 'cloze'
-                ? isEn
-                  ? 'Cloze'
-                  : '挖空'
-                : isEn
-                  ? 'Concept'
-                  : '概念';
-
-          const healthBadge = isLeech
-            ? {
-                icon: AlertTriangle,
-                label: isEn ? `Fragile ×${card.lapses}` : `易忘 ×${card.lapses}`,
-                cls: 'border-sem-core/40 bg-sem-core-soft/45 text-sem-core',
-              }
-            : masteryLevel >= 4
-              ? {
-                  icon: CheckCircle2,
-                  label: isEn ? 'Mastered' : '已掌握',
-                  cls: 'border-sem-ok/35 bg-sem-ok-soft/40 text-sem-ok',
-                }
-              : masteryLevel > 0 && masteryLevel <= 2
-                ? {
-                    icon: CircleDot,
-                    label: isEn ? `Weak ${masteryLevel}/5` : `薄弱 ${masteryLevel}/5`,
-                    cls: 'border-sem-warn/40 bg-sem-warn-soft/45 text-sem-warn',
-                  }
+              const frontPreview = extractFlashcardFrontBlocks(card, {
+                maxBlocks: hideAnswers ? profile.maxFrontBlocks : 2,
+                maxChars: hideAnswers ? profile.maxFrontChars : isCompactCloze ? 160 : 240,
+              });
+              const backPreview = !hideAnswers
+                ? extractFlashcardBackBlocks(card, {
+                    maxBlocks: profile.maxBackBlocks,
+                    maxChars: profile.maxBackChars,
+                  })
                 : null;
 
-          return (
-            <article
-              key={card.id}
-              data-testid={`flashcard-skim-card-${card.id}`}
-              data-importance-tier={tier ?? 'none'}
-              data-masonry-density={backPreview.density}
-              role="button"
-              tabIndex={0}
-              onClick={() => onInspectCard(card)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onInspectCard(card);
-                }
-              }}
-              style={
-                tierStyle?.spineStyle
-                  ? { borderLeftColor: tierStyle.spineStyle }
-                  : undefined
-              }
-              className={cn(
-                'group relative mb-3.5 inline-flex w-full break-inside-avoid flex-col rounded-xl border p-3.5 text-left transition-all cursor-pointer',
-                'hover:shadow-md hover:border-primary/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                tierStyle ? tierStyle.cardClass : 'border-border bg-surface',
-              )}
-            >
-              {/* SLOT 1 (Top-Left: Objective Identity) + SLOT 2 (Top-Right: Personal Marks ONLY) */}
-              <div className="flex items-center justify-between gap-2 pb-1.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  {tier && tierMeta && tierStyle && (
-                    <span
-                      title={
-                        importance ? formatImportanceEvidenceTooltip(importance, locale) : undefined
+              const mnemonic =
+                card.userMnemonic?.trim() ||
+                (card.conceptId ? getConceptUserMnemonic(card.conceptId)?.trim() : undefined) ||
+                concept?.memoryAnchor?.trim() ||
+                '';
+              const flagColor = card.flagColor ?? null;
+              const flagMeta = flagColor ? FLAG_META[flagColor] : null;
+              const flagTooltip = flagColor
+                ? formatStudyColorTooltip('flag', flagColor, colorLegends, locale)
+                : undefined;
+
+              const TypeIcon = isPersonal
+                ? PenLine
+                : card.cardType === 'question'
+                  ? AlertCircle
+                  : card.cardType === 'cloze'
+                    ? Layers
+                    : BookOpen;
+
+              const typeLabel = isPersonal
+                ? isEn
+                  ? 'Personal'
+                  : '个人'
+                : card.cardType === 'question'
+                  ? isEn
+                    ? 'Exam Q'
+                    : '题型'
+                  : card.cardType === 'cloze'
+                    ? isEn
+                      ? 'Cloze'
+                      : '挖空'
+                    : isEn
+                      ? 'Concept'
+                      : '概念';
+
+              const healthBadge = isLeech
+                ? {
+                    icon: AlertTriangle,
+                    label: isEn ? `Fragile ×${card.lapses}` : `易忘 ×${card.lapses}`,
+                    cls: 'border-sem-core/40 bg-sem-core-soft/45 text-sem-core',
+                  }
+                : masteryLevel >= 4
+                  ? {
+                      icon: CheckCircle2,
+                      label: isEn ? 'Mastered' : '已掌握',
+                      cls: 'border-sem-ok/35 bg-sem-ok-soft/40 text-sem-ok',
+                    }
+                  : masteryLevel > 0 && masteryLevel <= 2
+                    ? {
+                        icon: CircleDot,
+                        label: isEn ? `Weak ${masteryLevel}/5` : `薄弱 ${masteryLevel}/5`,
+                        cls: 'border-sem-warn/40 bg-sem-warn-soft/45 text-sem-warn',
+                      }
+                    : null;
+
+              const isTruncatedAny = hideAnswers
+                ? frontPreview.truncated
+                : Boolean(backPreview?.truncated || frontPreview.truncated);
+
+              return (
+                <article
+                  key={card.id}
+                  data-testid={`flashcard-skim-card-${card.id}`}
+                  data-importance-tier={tier ?? 'none'}
+                  data-masonry-density={hideAnswers ? frontPreview.density : (backPreview?.density ?? frontPreview.density)}
+                  data-masonry-max-rem={
+                    hideAnswers ? profile.maxFrontHeightRem : profile.maxBackHeightRem
+                  }
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onInspectCard(card)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onInspectCard(card);
+                    }
+                  }}
+                  style={{
+                    ...(tierStyle?.spineStyle ? { borderLeftColor: tierStyle.spineStyle } : {}),
+                    paddingBottom: `${14 + profile.extraBottomPadPx}px`,
+                  }}
+                  className={cn(
+                    'group relative flex w-full flex-col rounded-xl border p-3.5 text-left transition-all cursor-pointer',
+                    'hover:shadow-md hover:border-primary/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    tierStyle ? tierStyle.cardClass : 'border-border bg-surface',
+                  )}
+                >
+                  {/* SLOT 1 (Top-Left: Objective Identity) + SLOT 2 (Top-Right: Personal Marks ONLY) */}
+                  <div className="flex items-center justify-between gap-2 pb-1.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {tier && tierMeta && tierStyle && (
+                        <span
+                          title={
+                            importance
+                              ? formatImportanceEvidenceTooltip(importance, locale)
+                              : undefined
+                          }
+                          className={cn(
+                            'inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
+                            tierStyle.badgeClass,
+                          )}
+                        >
+                          {tier}
+                        </span>
+                      )}
+                      <span className="inline-flex h-5 items-center gap-1 rounded-md border border-border/75 bg-surface-subtle/60 px-1.5 text-[10.5px] font-medium text-muted-foreground">
+                        <TypeIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        <span>{typeLabel}</span>
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {flagMeta && (
+                        <span
+                          title={flagTooltip}
+                          className={cn(
+                            'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium',
+                            flagMeta.badgeClass,
+                          )}
+                        >
+                          <Flag className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        </span>
+                      )}
+                      {card.starred && (
+                        <span
+                          title={isEn ? 'Starred' : '已收藏'}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-sem-warn-soft/65 text-sem-warn"
+                        >
+                          <Star className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card Title + Module Context */}
+                  <h3 className="text-[13.5px] font-semibold leading-snug text-foreground group-hover:text-primary transition-colors">
+                    {displayTitle}
+                  </h3>
+                  {modLabel && (
+                    <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground/80">
+                      {modLabel}
+                    </div>
+                  )}
+
+                  {/* Front Prompt: Full Organic Height When Front-Only (NO 3-line grid collapse!) */}
+                  {frontPreview.blocks.length > 0 && (
+                    <div
+                      data-testid={`flashcard-skim-front-${card.id}`}
+                      style={
+                        hideAnswers
+                          ? { maxHeight: `${profile.maxFrontHeightRem}rem` }
+                          : undefined
                       }
                       className={cn(
-                        'inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
-                        tierStyle.badgeClass,
+                        'relative mt-2 space-y-1.5 text-[12px] leading-relaxed text-foreground/85 break-words overflow-hidden',
+                        !hideAnswers && 'max-h-[8.5rem]',
                       )}
                     >
-                      {tier}
-                    </span>
-                  )}
-                  <span className="inline-flex h-5 items-center gap-1 rounded-md border border-border/75 bg-surface-subtle/60 px-1.5 text-[10.5px] font-medium text-muted-foreground">
-                    <TypeIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                    <span>{typeLabel}</span>
-                  </span>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  {flagMeta && (
-                    <span
-                      title={flagTooltip}
-                      className={cn(
-                        'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium',
-                        flagMeta.badgeClass,
-                      )}
-                    >
-                      <Flag className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    </span>
-                  )}
-                  {card.starred && (
-                    <span
-                      title={isEn ? 'Starred' : '已收藏'}
-                      className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-sem-warn-soft/65 text-sem-warn"
-                    >
-                      <Star className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Front Prompt (Natural Typographic Hierarchy — Zero Boilerplate Uppercase Headers) */}
-              <h3 className="text-[13.5px] font-semibold leading-snug text-foreground group-hover:text-primary transition-colors">
-                {displayTitle}
-              </h3>
-              {modLabel && (
-                <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground/80">
-                  {modLabel}
-                </div>
-              )}
-
-              {frontDiffersFromTitle && (
-                <p
-                  data-testid={`flashcard-skim-front-${card.id}`}
-                  className="mt-2 text-[12px] leading-relaxed text-foreground/85 line-clamp-3 break-words"
-                >
-                  {frontExcerpt}
-                </p>
-              )}
-
-              {/* Back Answer (Organically Sized Structured Blocks: Short Crisp -> Medium Bullets -> Rich Fade) */}
-              {!hideAnswers && backPreview.blocks.length > 0 && (
-                <div
-                  data-testid={`flashcard-skim-back-${card.id}`}
-                  className="relative mt-2.5 border-t border-border/65 pt-2.5 max-h-[22rem] overflow-hidden"
-                >
-                  <div className="space-y-1.5 border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words">
-                    {backPreview.blocks.map((blk, bIdx) => {
-                      if (blk.kind === 'headline') {
-                        return (
-                          <div
-                            key={bIdx}
-                            className="font-semibold text-[12.5px] text-sem-ok leading-snug"
-                          >
-                            {blk.text}
-                          </div>
-                        );
-                      }
-                      if (blk.kind === 'bullet') {
-                        return (
-                          <div key={bIdx} className="flex items-start gap-1.5">
+                      {frontPreview.blocks.map((blk, fIdx) =>
+                        blk.kind === 'bullet' ? (
+                          <div key={fIdx} className="flex items-start gap-1.5">
                             <span
                               aria-hidden="true"
-                              className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-primary/60"
+                              className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
                             />
-                            <span className="line-clamp-4">{blk.text}</span>
+                            <span>{blk.text}</span>
                           </div>
-                        );
-                      }
-                      return (
-                        <p key={bIdx} className="line-clamp-6">
-                          {blk.text}
-                        </p>
-                      );
-                    })}
-                  </div>
-                  {backPreview.truncated && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-surface via-surface/80 to-transparent"
-                    />
-                  )}
-                </div>
-              )}
-
-              {/* Optional Compact 1-Line Mnemonic Cue */}
-              {!hideAnswers && mnemonic && (
-                <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-surface-subtle/60 px-2 py-1 text-[11px] text-foreground/85">
-                  <Lightbulb className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />
-                  <span className="truncate">{mnemonic}</span>
-                </div>
-              )}
-
-              {/* Footer: Read-Only Health State + Dual-View Cue (ZERO mastery rating buttons!) */}
-              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/55 pt-2 text-[10.5px]">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  {healthBadge ? (
-                    <span
-                      className={cn(
-                        'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium whitespace-nowrap',
-                        healthBadge.cls,
+                        ) : (
+                          <p
+                            key={fIdx}
+                            className={cn(blk.kind === 'headline' && 'font-medium text-foreground')}
+                          >
+                            {blk.text}
+                          </p>
+                        ),
                       )}
-                    >
-                      <healthBadge.icon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                      <span>{healthBadge.label}</span>
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground/70">
-                      {isEn ? 'Unrated' : '未评估'}
-                    </span>
+                      {hideAnswers && frontPreview.truncated && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-surface via-surface/80 to-transparent"
+                        />
+                      )}
+                    </div>
                   )}
-                </div>
 
-                <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-muted-foreground group-hover:text-primary transition-colors">
-                  <Maximize2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  <span>
-                    {backPreview.truncated
-                      ? isEn
-                        ? 'Read full'
-                        : '展开全文'
-                      : isEn
-                        ? 'Dual View'
-                        : '双面详情'}
-                  </span>
-                </span>
-              </div>
-            </article>
-          );
-        })}
+                  {/* Back Answer (Organically Sized up to 33rem = 1.5x per independent column seed) */}
+                  {!hideAnswers && backPreview && backPreview.blocks.length > 0 && (
+                    <div
+                      data-testid={`flashcard-skim-back-${card.id}`}
+                      style={{ maxHeight: `${profile.maxBackHeightRem}rem` }}
+                      className="relative mt-2.5 border-t border-border/65 pt-2.5 overflow-hidden"
+                    >
+                      <div className="space-y-1.5 border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words">
+                        {backPreview.blocks.map((blk, bIdx) => {
+                          if (blk.kind === 'headline') {
+                            return (
+                              <div
+                                key={bIdx}
+                                className="font-semibold text-[12.5px] text-sem-ok leading-snug"
+                              >
+                                {blk.text}
+                              </div>
+                            );
+                          }
+                          if (blk.kind === 'bullet') {
+                            return (
+                              <div key={bIdx} className="flex items-start gap-1.5">
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-primary/60"
+                                />
+                                <span>{blk.text}</span>
+                              </div>
+                            );
+                          }
+                          return <p key={bIdx}>{blk.text}</p>;
+                        })}
+                      </div>
+                      {backPreview.truncated && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-surface via-surface/85 to-transparent"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {/* Optional Compact 1-Line Mnemonic Cue */}
+                  {!hideAnswers && mnemonic && (
+                    <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-surface-subtle/60 px-2 py-1 text-[11px] text-foreground/85">
+                      <Lightbulb className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                      <span className="truncate">{mnemonic}</span>
+                    </div>
+                  )}
+
+                  {/* Footer: Read-Only Health State + Dual-View Cue (ZERO mastery rating buttons!) */}
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/55 pt-2 text-[10.5px]">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {healthBadge ? (
+                        <span
+                          className={cn(
+                            'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium whitespace-nowrap',
+                            healthBadge.cls,
+                          )}
+                        >
+                          <healthBadge.icon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                          <span>{healthBadge.label}</span>
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground/70">
+                          {isEn ? 'Unrated' : '未评估'}
+                        </span>
+                      )}
+                    </div>
+
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-muted-foreground group-hover:text-primary transition-colors">
+                      <Maximize2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                      <span>
+                        {isTruncatedAny
+                          ? isEn
+                            ? 'Read full'
+                            : '展开全文'
+                          : isEn
+                            ? 'Dual View'
+                            : '双面详情'}
+                      </span>
+                    </span>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ))}
       </div>
 
       {/* Infinite Scroll Sentinel + Fallback Load All */}

@@ -49,9 +49,9 @@ export const DEMO_SCENARIOS: readonly DemoScenarioMeta[] = [
     labelZh: '桌面全信号冲刺',
     labelEn: 'Desktop Full-Signal Sprint',
     taglineZh:
-      '45 天连续复习 · 3 场进阶模考（62.5% → 75.0% → 82.5%）· 完整鼠标停留热力、改选/排除法、自评虚高盲区与 AI 存档报告',
+      '45 天连续复习 · 5 场跨 21 天进阶模考（56% → 81%，含 32 题全真综合大卷）· 解锁完整 IQR 四分位盒须图、四象限、自评盲区与 AI 报告',
     taglineEn:
-      '45-day streak · 3 progressive mock exams (62.5% → 75.0% → 82.5%) · Full hover dwell heatmaps, answer reversals, self-rating blindspots & archived AI reports',
+      '45-day streak · 5 progressive mocks over 21 days (56% → 81%, ending on the 32-question comprehensive paper) · Full IQR box plots, 4-quadrant mastery & AI reports',
     badgeZh: '全信号满配',
     badgeEn: 'Full Signals',
     daysUntilExam: 9,
@@ -674,9 +674,11 @@ export function buildAnalyticsDemoDataset(
   }> =
     scenarioId === 'sprint_full'
       ? [
-          { examIdx: 0, daysAgo: 14, targetAcc: 0.625, titleSuffixZh: '（第 1 次摸底）', attemptId: `${courseId}:demo-att-1` },
-          { examIdx: Math.min(1, baseExamCount - 1), daysAgo: 6, targetAcc: 0.75, titleSuffixZh: '（第 2 次强化）', attemptId: `${courseId}:demo-att-2` },
-          { examIdx: Math.min(2, baseExamCount - 1), daysAgo: 1, targetAcc: 0.825, titleSuffixZh: '（考前全真模拟）', attemptId: `${courseId}:demo-att-3` },
+          { examIdx: 0, daysAgo: 21, targetAcc: 0.56, titleSuffixZh: '（第 1 次全课摸底）', attemptId: `${courseId}:demo-att-1` },
+          { examIdx: Math.min(1, baseExamCount - 1), daysAgo: 15, targetAcc: 0.65, titleSuffixZh: '（第 2 次推理专项冲刺）', attemptId: `${courseId}:demo-att-2` },
+          { examIdx: 0, daysAgo: 10, targetAcc: 0.71, titleSuffixZh: '（第 3 次期中综合演练）', attemptId: `${courseId}:demo-att-3` },
+          { examIdx: Math.min(1, baseExamCount - 1), daysAgo: 5, targetAcc: 0.78, titleSuffixZh: '（第 4 次高阶大题强化）', attemptId: `${courseId}:demo-att-4` },
+          { examIdx: 0, daysAgo: 1, targetAcc: 0.81, titleSuffixZh: '（第 5 次考前全真大考）', attemptId: `${courseId}:demo-att-5` },
         ]
       : scenarioId === 'touch_degraded'
         ? [

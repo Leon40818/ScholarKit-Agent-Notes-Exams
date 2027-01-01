@@ -1,0 +1,342 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v485-masonry-demo-filter-rail",
+  "title": "ScholarKit v4.8.5 瀑布流错落重塑、全能力演示数据扩容、内联筛选去重与复习设置精修计划",
+  "planVersion": "v1.0.0",
+  "createdAt": "2027-01-01T11:38:29Z",
+  "updatedAt": "2027-01-01T12:08:06Z",
+  "updatedAtEpoch": 1798805286.6571376,
+  "tasks": [
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1 · 瀑布流显式多列不等宽与独立列种子高度重塑",
+      "title": "重构 FlashcardMasonrySkimView 为显式不等宽多列 + 1.5x 最大高度（33rem）+ 列独立确定性随机种子",
+      "spec": "specs/01-masonry-staggered-columns.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:54:10Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "最高单卡高度扩大至 33rem（原 22rem 的 1.5 倍），且每列宽度按非等宽比例错落排布（如 1.09fr/0.91fr/1.05fr/0.95fr）",
+          "done": true,
+          "evidence": "MASONRY_COLUMN_TEMPLATES (1.09fr/0.90fr/1.06fr/0.95fr) + computeColumnSeededMasonryProfile ceiling 33rem (1.5x); typecheck + audit:ui pass"
+        },
+        {
+          "id": "C2",
+          "text": "每列拥有独立确定性种子调控容器高度与篇幅节奏，最短列优先分配且重渲染零抖动",
+          "done": true,
+          "evidence": "src/lib/flashcard-preview.ts computeColumnSeededMasonryProfile & distributeMasonryColumns verified; tsc --noEmit rc=0"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T11:49:31Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:54:10Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "FlashcardMasonrySkimView.tsx + flashcard-preview.ts updated; tsc --noEmit rc=0 & audit:ui 0 violations"
+        }
+      ],
+      "evidence": "FlashcardMasonrySkimView.tsx + flashcard-preview.ts updated; tsc --noEmit rc=0 & audit:ui 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1 · 瀑布流显式多列不等宽与独立列种子高度重塑",
+      "title": "根治仅显示正面问题时的网格塌缩：释放真实题干长度并按列种子呈现参差高度",
+      "spec": "specs/01-masonry-staggered-columns.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:54:11Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "收起背面答案后，废除固定 3 行截断，长题自然展开、短题紧致呈现，正面模式依然保持明显错落瀑布流",
+          "done": true,
+          "evidence": "src/lib/flashcard-preview.ts extractFlashcardFrontBlocks + FlashcardMasonrySkimView.tsx maxFrontHeightRem up to 23rem; tsc rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "保留零熟练度按钮与双面详情编辑入口不变",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx 0 mastery rating buttons, click invokes onInspectCard; audit:ui 0 violations"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T11:49:31Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:54:11Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Front-only masonry collapse fixed cleanly; tsc rc=0 & audit:ui 0 violations"
+        }
+      ],
+      "evidence": "Front-only masonry collapse fixed cleanly; tsc rc=0 & audit:ui 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2 · 旗舰演示课与全能力模拟数据扩容",
+      "title": "扩容 AI301 演示课程至 4 周 24 知识点并覆盖 S–D 全 5 档重要度与完整双语构件",
+      "spec": "specs/02-showcase-demo-data-expansion.md",
+      "owner": "demo-data-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T12:08:04Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新增 Week 4 模块与全课 24 个完整双语知识点（含 S/A/B/C/D 五档重要度、6 类关系、公式/图表/对比块/挖空）",
+          "done": true,
+          "evidence": "courses/ml-transformer-demo/modules/01..04.md expanded to 4 weeks 24 bilingual concepts covering S/A/B/C/D tiers; V32-2 passed"
+        },
+        {
+          "id": "C2",
+          "text": "通过 pnpm run check 零 schema 警告与零断链",
+          "done": true,
+          "evidence": "pnpm run check rc=0: 3 courses, 7 modules, 35 concepts, 57 questions, 0 warnings"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T11:53:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T12:08:04Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "AI301 expanded to 4w/24 concepts with all 5 S-D tiers; check & V32-2 passed"
+        }
+      ],
+      "evidence": "AI301 expanded to 4w/24 concepts with all 5 S-D tiers; check & V32-2 passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2 · 旗舰演示课与全能力模拟数据扩容",
+      "title": "扩容模拟试卷题库（单卷 32 题、核心题型均 >= 6 题）与全场景演示种子数据",
+      "spec": "specs/02-showcase-demo-data-expansion.md",
+      "owner": "demo-data-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T12:08:04Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "llm-systems-mock.yaml 扩至 32 题（多个核心考察题型稳定 >= 6 题），100% 解锁 IQR 四分位盒须图、4 单元花瓣图与难度×题型矩阵",
+          "done": true,
+          "evidence": "llm-systems-mock.yaml 32 Qs (calculation_trace=7, boundary_discrimination=7, misconception_critique=6) + serving-systems-sprint 16 Qs; V32-2 IQR non-null verified"
+        },
+        {
+          "id": "C2",
+          "text": "升级 showcase-seed.ts 与 analytics-mock-data.ts（递增 SHOWCASE_SEED_VERSION），预置 5 场历史作答、四象限、30 天负荷、错题回炉、5 色标注与系统卡补丁样例",
+          "done": true,
+          "evidence": "SHOWCASE_SEED_VERSION=v4.8.5-ai301-full-showcase-2, 5 progressive attempts ending on 32-Q mock + Myers system card patch; V32-2 passed"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T11:53:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T12:08:04Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Dual mock exams & showcase seed expanded; V32-2 & verify:release rc=0"
+        }
+      ],
+      "evidence": "Dual mock exams & showcase seed expanded; V32-2 & verify:release rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3 · 内联过滤器去重收起按钮与全站样式同步",
+      "title": "从 InlineCollapsibleFilterBar 移除右下角重复「完成并收起」按钮并同步全站 5 处内联筛选栏",
+      "spec": "specs/03-inline-filter-footer-dedup.md",
+      "owner": "ui-consistency-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T12:08:05Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "删除 InlineCollapsibleFilterBar 默认底栏中的「完成并收起」按钮并清理 5 处调用方与 Storybook 残余 prop",
+          "done": true,
+          "evidence": "inline-collapsible-filter-bar.tsx removed Done & collapse button, cleaned FlashcardInlineFilterPanel & GraphInlineFilterPanel; V32-3 passed"
+        },
+        {
+          "id": "C2",
+          "text": "展开态底栏仅在有摘要或重置项时精简呈现，同步核查全部内联与浮动筛选器无重复收起入口",
+          "done": true,
+          "evidence": "Footer renders conditionally on summary/reset only; audit:ui Rule 15 0 violations & V32-3 passed"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T12:08:04Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T12:08:05Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "All 5 Carrier B inline filters synced with zero duplicate collapse buttons; V32-3 & verify:release rc=0"
+        }
+      ],
+      "evidence": "All 5 Carrier B inline filters synced with zero duplicate collapse buttons; V32-3 & verify:release rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4 · 复习设置页签跳变修复、分界虚线美学精修与发布验收",
+      "title": "根治 DeckSettingsDialog 操作栏拖拽/点击导致页签跳回首 Tab 的 Bug（并横向排查其余多 Tab 弹窗）",
+      "spec": "specs/04-settings-tab-and-divider-polish.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T12:08:05Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "分离弹窗打开边沿初始化与草稿同步 useEffect，在「界面与操作栏」执行任意点击/拖拽/小眼睛切换 100% 停留在当前 Tab",
+          "done": true,
+          "evidence": "DeckSettingsDialog.tsx split into prevOpenRef edge-triggered open effect & primitive learningStepsKey draft sync; V32-4 passed"
+        },
+        {
+          "id": "C2",
+          "text": "横向审计其余多 Tab 弹窗确认无同类跳变隐患",
+          "done": true,
+          "evidence": "Audited all multi-tab dialogs & fixed same bug in color-legend-editor-dialog.tsx using prevOpenRef; V32-4 passed"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T12:08:05Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T12:08:05Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Tab-jump bug eliminated in DeckSettingsDialog & ColorLegendEditorDialog; V32-4 & audit:ui Rule 16 passed"
+        }
+      ],
+      "evidence": "Tab-jump bug eliminated in DeckSettingsDialog & ColorLegendEditorDialog; V32-4 & audit:ui Rule 16 passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T2",
+      "wave": "Wave 4 · 复习设置页签跳变修复、分界虚线美学精修与发布验收",
+      "title": "精修 >-------< 分界虚线：删冗余上下箭头改键盘方向键、宽出条目嵌圆角缝隙、去文字胶囊框并收紧边距",
+      "spec": "specs/04-settings-tab-and-divider-polish.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T12:08:06Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "删除虚线右侧 ↑/↓ 按钮，虚线支持 tabIndex=0 聚焦后直接用 ArrowUp/ArrowDown/Home/End 键盘调整高度",
+          "done": true,
+          "evidence": "Removed rail-divider-up/down buttons; rail-more-divider now focusable separator (tabIndex=0, ArrowUp/ArrowDown/Home/End); V32-4 passed"
+        },
+        {
+          "id": "C2",
+          "text": "虚线比条目略宽（-mx-1.5）使左右箭头嵌入上下条目圆角三角空隙，文字取消虚线胶囊边框并压紧垂直边距",
+          "done": true,
+          "evidence": "Divider widened (-mx-1.5) to nestle into rounded-lg corner gaps, borderless center label, compact -my-0.5 spacing; V32-4 passed"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T12:08:05Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T12:08:06Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Refined >-------< divider aesthetics & keyboard accessibility verified; V32-4 & audit:ui Rule 16 passed"
+        }
+      ],
+      "evidence": "Refined >-------< divider aesthetics & keyboard accessibility verified; V32-4 & audit:ui Rule 16 passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T3",
+      "wave": "Wave 4 · 复习设置页签跳变修复、分界虚线美学精修与发布验收",
+      "title": "补充 CI 守卫、v32 回归测试、全量 verify:release 与线上 GitHub Pages 重部署",
+      "spec": "specs/04-settings-tab-and-divider-polish.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T12:08:06Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "更新 audit:ui 与展廊/字典/Storybook，新增 tests/v32-v485-masonry-demo-filter-rail.test.ts 通过全量 verify:release",
+          "done": true,
+          "evidence": "Added audit:ui Rules 15-16, updated gallery/registry/Storybook, created tests/v32-v485-masonry-demo-filter-rail.test.ts; pnpm run verify:release rc=0 (229/229 tests pass, 4 builds green)"
+        },
+        {
+          "id": "C2",
+          "text": "推送 origin/fix/v4.8-bugfix、重部署 Pages 并实测 4 个线上地址 HTTP 200，归档计划且零触碰主工作区与 origin/main",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T12:08:06Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-01T11:49:31Z"
+  }
+}

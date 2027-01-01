@@ -22,11 +22,16 @@ import {
 } from '@/lib/inline-clozes';
 import type { TextHighlightRecord } from '@/lib/text-highlights';
 import { createInitialFsrsCard, serializeCard } from '@/engine/fsrs';
+import {
+  computeSystemCardContentPatch,
+  extractCanonicalSystemCardBaseline,
+  replaySystemCardPatch,
+} from '@/lib/minimal-text-patch';
 import { State } from 'ts-fsrs';
 import { buildAnalyticsDemoDataset } from './analytics-mock-data';
 
 export const SHOWCASE_SEED_STORAGE_KEY = 'scholarkit:showcase-seed:version';
-export const SHOWCASE_SEED_VERSION = 'v4.8-ai301-showcase-1';
+export const SHOWCASE_SEED_VERSION = 'v4.8.5-ai301-full-showcase-2';
 
 /**
  * Sorts compiled courses so the flagship `ml-transformer-demo` (AI301) opens first,
@@ -273,6 +278,79 @@ export function buildFullShowcaseSnapshot(
         flagColor: null,
         flagged: false,
       },
+      'srv-moe-expert-parallelism': {
+        status: 'level_3',
+        flagColor: 'yellow',
+        flagged: true,
+        note: '生产部署牢记 Attention DP + FFN EP 组合；All-to-All 属于全局同步栅栏，必须防热点专家拖尾。',
+      },
+      'trn-rmsnorm-preln': {
+        status: 'level_5',
+        flagColor: 'green',
+        flagged: true,
+        note: 'Pre-LN 留住残差梯度通道、RMSNorm 省去均值归约提速 10%–40%，是百层 Transformer 标配组合。',
+      },
+      'trn-swiglu-moe': {
+        status: 'level_4',
+        flagColor: 'blue',
+        flagged: true,
+        note: 'SwiGLU 三矩阵参数守恒宽度 = 8/3 d_model；MoE 算力看激活参数，但 HBM 容量仍看全量总参数！',
+      },
+      'trn-long-context-yarn': {
+        status: 'level_3',
+        flagColor: 'purple',
+        flagged: true,
+        note: 'YaRN 高频局部维不缩放 + 低频全局维平滑插值 + 温度稳熵，彻底克服线性位置插值模糊近邻词序的顽疾。',
+        annotations: [
+          {
+            id: 'ann-ai301-yarn-1',
+            scope: 'excerpt',
+            kind: 'note',
+            origin: 'user',
+            quote: 'high-frequency local dimensions unscaled',
+            anchorLang: 'en',
+            underlineColor: 'purple',
+            anchors: [
+              {
+                lang: 'en',
+                quote: 'high-frequency local dimensions unscaled',
+                prefixContext: 'leaving ',
+                suffixContext: ', smoothly',
+              },
+            ],
+            answerExcerpt: '必记对比：线性 PI 全频一刀切会糊掉相邻词序，YaRN 分频处理同时保住局部与 128K 长程。',
+            pinned: true,
+            createdAt: new Date(nowMs - 2 * dayMs).toISOString(),
+          },
+        ],
+      },
+      'trn-bf16-zero-memory': {
+        status: 'level_2',
+        flagColor: 'red',
+        flagged: true,
+        note: '高频计算易错点：BF16+FP32 AdamW 静态基线 16Ψ（优化器占 12Ψ）；ZeRO-1/2 通信量仍为 1.0× DDP，仅 ZeRO-3 升至 1.5×！',
+      },
+      'trn-rlhf-dpo-alignment': {
+        status: 'level_4',
+        flagColor: 'blue',
+        flagged: true,
+        note: 'DPO 虽省掉独立 Reward/Critic（4 模型 -> 2 模型），但仍必须保留冻结参考策略 π_ref 与 β KL 锚点。',
+      },
+      'attn-rnn-historical-context': {
+        status: 'level_5',
+        flagColor: null,
+        flagged: false,
+      },
+      'inf-roofline-hardware-basics': {
+        status: 'level_4',
+        flagColor: null,
+        flagged: false,
+      },
+      'trn-eval-benchmarks-history': {
+        status: 'level_4',
+        flagColor: null,
+        flagged: false,
+      },
     };
 
     // Merge curated AI301 overrides into conceptProgress cleanly
@@ -365,7 +443,97 @@ export function buildFullShowcaseSnapshot(
         color: 'purple',
         createdAt: new Date(nowMs - dayMs).toISOString(),
       },
+      {
+        id: 'hl-ai301-7',
+        courseId: cid,
+        moduleId: 'mod-04-training-alignment',
+        conceptId: 'trn-bf16-zero-memory',
+        lang: 'zh',
+        text: '通信量仍与 DDP 持平',
+        color: 'blue',
+        createdAt: new Date(nowMs - dayMs).toISOString(),
+      },
+      {
+        id: 'hl-ai301-8',
+        courseId: cid,
+        moduleId: 'mod-04-training-alignment',
+        conceptId: 'trn-rlhf-dpo-alignment',
+        lang: 'en',
+        text: 'cancel the intractable partition function',
+        color: 'green',
+        createdAt: new Date(nowMs - dayMs).toISOString(),
+      },
     );
+
+    // v4.8.5 Showcase: Apply a real Myers minimal diff patch (`SystemCardContentPatch`) to one
+    // system concept flashcard so visitors can immediately inspect non-destructive edits & Restore.
+    const kvSystemCard = mergedFsrsCards.find(
+      (fc) => fc.id === `${cid}:concept:inf-kv-cache`,
+    );
+    if (kvSystemCard) {
+      const baseline = extractCanonicalSystemCardBaseline(kvSystemCard);
+      const patchedBack = `${baseline.backSource}\n\n- **考场口算自检：** 先核对系数 2（K+V），再核对 GQA 使用 $n_{\\mathrm{kv}}$ 而非 $n_q$，最后把乘积化作 $2^k$ 直接除以 $2^{30}$ 得 GiB。`;
+      const patch = computeSystemCardContentPatch(baseline, {
+        title: baseline.title,
+        frontSource: baseline.frontSource,
+        backSource: patchedBack,
+      });
+      if (patch) {
+        const replayed = replaySystemCardPatch(kvSystemCard, patch);
+        kvSystemCard.contentPatch = patch;
+        kvSystemCard.title = replayed.title;
+        kvSystemCard.frontHtml = replayed.frontHtml;
+        kvSystemCard.backHtml = replayed.backHtml;
+        kvSystemCard.flagColor = 'red';
+        kvSystemCard.starred = true;
+        kvSystemCard.deckTags = ['考前必背', '已自修补丁'];
+        kvSystemCard.updatedAt = nowIso;
+      }
+    }
+
+    // Second custom personal cloze card (Week 4 ZeRO Stage 1-3 memory sizing) for richer waterfall mix
+    const zeroCustomCardId = `${cid}:custom:cloze-zero-stages`;
+    const zeroFsrsObj = {
+      ...createInitialFsrsCard(new Date(nowMs)),
+      due: new Date(nowMs + 2 * 3600_000),
+      stability: 5.8,
+      difficulty: 5.2,
+      scheduled_days: 5,
+      learning_steps: 0,
+      reps: 3,
+      lapses: 0,
+      state: State.Review,
+      last_review: new Date(nowMs - 4 * dayMs),
+    };
+    mergedFsrsCards.unshift({
+      id: zeroCustomCardId,
+      courseId: cid,
+      cardType: 'cloze',
+      refId: 'custom-cloze-zero-stages',
+      conceptId: 'trn-bf16-zero-memory',
+      moduleId: 'mod-04-training-alignment',
+      moduleIds: ['mod-04-training-alignment'],
+      title: 'ZeRO Stage 1–3 单卡显存与通信倍率 · 个人速记卡',
+      sourceOrigin: 'custom_cloze',
+      frontMarkdown:
+        'BF16 + FP32 AdamW 混合精度训练静态显存基线为 {{@blue|16Ψ 字节::静态显存基线}}（其中优化器与主权重占 `12Ψ`）。在 $N_d$ 卡集群上，**ZeRO-2** 将单卡显存压至 {{@green|2Ψ + 14Ψ/N_d::ZeRO-2 显存公式}} 且通信量相对 DDP 保持 {{@yellow|1.0×（零额外通信）::ZeRO-2 通信倍率}}；仅 **ZeRO-3** 升至 `1.5×` 通信。',
+      backMarkdown:
+        '**7B @ 8×80GB 速算示例：** DDP = `112 GB`（OOM）→ ZeRO-1 = `38.5 GB` → **ZeRO-2 = `26.25 GB`（甜点区）** → ZeRO-3 = `14.0 GB`。\n\n**避坑：** ZeRO 不切分前向激活值，长序列仍须配合 FlashAttention / 激活重计算。',
+      autoDeriveBackFromFront: false,
+      frontHtml:
+        '<p>BF16 + FP32 AdamW 混合精度训练静态显存基线为 <span class="sk-cloze sk-cloze-user" data-color="blue">[静态显存基线]</span>（其中优化器与主权重占 <code>12Ψ</code>）。在 N_d 卡集群上，<strong>ZeRO-2</strong> 将单卡显存压至 <span class="sk-cloze sk-cloze-user" data-color="green">[ZeRO-2 显存公式]</span> 且通信量相对 DDP 保持 <span class="sk-cloze sk-cloze-user" data-color="yellow">[ZeRO-2 通信倍率]</span>；仅 <strong>ZeRO-3</strong> 升至 <code>1.5×</code> 通信。</p>',
+      backHtml:
+        '<p><strong>7B @ 8×80GB 速算示例：</strong> DDP = 112 GB（OOM）→ ZeRO-1 = 38.5 GB → <strong>ZeRO-2 = 26.25 GB（甜点区）</strong> → ZeRO-3 = 14.0 GB。</p><p><strong>避坑：</strong> ZeRO 不切分前向激活值，长序列仍须配合 FlashAttention / 激活重计算。</p>',
+      dueAt: nowMs + 2 * 3600_000,
+      reps: 3,
+      lapses: 0,
+      flagColor: 'blue',
+      starred: true,
+      userMnemonic: '口诀：16 拆成 2+2+12，S1 切 12、S2 切 14 通信零涨，S3 全切涨 1.5 倍！',
+      deckTags: ['公式推导', '第4周核心'],
+      cardJson: serializeCard(zeroFsrsObj),
+      updatedAt: new Date(nowMs - dayMs).toISOString(),
+    });
 
     // v4.8 Custom Cloze Studio linked card + inline cloze with preserved highlight color fingerprint
     const customClozeCardId = `${cid}:custom:cloze-spec-lossless`;
@@ -473,9 +641,26 @@ export function buildFullShowcaseSnapshot(
           'srv-continuous-batching',
           'srv-kv-quantization',
           'srv-prefix-caching',
+          'srv-moe-expert-parallelism',
         ],
         isDefault: false,
         createdAt: new Date(nowMs - 10 * dayMs).toISOString(),
+        updatedAt: new Date(nowMs - dayMs).toISOString(),
+      },
+      {
+        id: `${cid}:col-week4-training`,
+        courseId: cid,
+        name: '训练显存与后训练对齐',
+        accent: 'ok',
+        conceptIds: [
+          'trn-rmsnorm-preln',
+          'trn-swiglu-moe',
+          'trn-long-context-yarn',
+          'trn-bf16-zero-memory',
+          'trn-rlhf-dpo-alignment',
+        ],
+        isDefault: false,
+        createdAt: new Date(nowMs - 6 * dayMs).toISOString(),
         updatedAt: new Date(nowMs - dayMs).toISOString(),
       },
     );

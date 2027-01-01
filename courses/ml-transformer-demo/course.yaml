@@ -8,8 +8,8 @@ title:
   en: "Transformer Architecture & LLM Inference Systems"
   zh: "Transformer 架构与大模型推理系统"
 description:
-  en: "Flagship v4.8 bilingual showcase covering Scaled Dot-Product Attention, Multi-Head & Causal Masking, RoPE, Prefill/Decode rooflines, KV-Cache sizing, GQA, FlashAttention, PagedAttention, Continuous Batching, Speculative Decoding, KV Quantization, and PD Disaggregation — complete with paired bilingual widgets, 6 typed semantic relations, and dual multi-type mock exams."
-  zh: "ScholarKit 最新旗舰双语示范课：系统贯通缩放点积注意力、多头/因果掩码、RoPE、Prefill/Decode 屋顶线、KV-Cache 显存核算、GQA、FlashAttention、PagedAttention、连续批处理、投机解码、KV 量化与 PD 分离架构；全面演示全双语教学块、6 类语义关系图谱与双套全题型模拟考。"
+  en: "Flagship v4.8.5 bilingual showcase spanning 4 weeks and 24 atomic concepts across Attention, LLM Inference & KV-Cache, Serving Systems, and Large-Scale Training, Long-Context & Alignment — complete with S–D 5-tier importance coverage, 6 typed semantic relations, paired bilingual widgets, and high-sample 32-question + 16-question mock exams."
+  zh: "ScholarKit 旗舰双语示范课（4 周 · 24 知识点）：系统贯通自注意力、KV-Cache 与推理屋顶线、投机解码/量化/PD 分离与 MoE 专家并行，以及 Pre-LN/RMSNorm、SwiGLU/MoE、YaRN 长上下文、ZeRO 显存与 DPO 对齐；全面覆盖 S–D 五档重要度、6 类语义关系图谱与 32 题+16 题高样本双套模拟卷。"
 defaultLanguageMode: en_zh
 sources:
   - id: vaswani2017
@@ -40,6 +40,30 @@ sources:
     label: "Zhong et al. (2024) · DistServe (PD Disaggregation)"
     url: "https://arxiv.org/abs/2401.09670"
     description: "Disaggregating prefill and decode computation onto separate GPU pools to eliminate inter-phase interference and tighten TTFT/TPOT SLOs (OSDI 2024)."
+  - id: zhang2019
+    label: "Zhang & Sennrich (2019) · Root Mean Square Layer Normalization"
+    url: "https://arxiv.org/abs/1910.07467"
+    description: "Introduces RMSNorm, removing mean re-centering from LayerNorm for faster, equally stable deep Transformer training (NeurIPS 2019)."
+  - id: shazeer2020
+    label: "Shazeer (2020) · GLU Variants & Sparse MoE"
+    url: "https://arxiv.org/abs/2002.05202"
+    description: "Demonstrates SwiGLU gated linear units and sparse expert FFN scaling for modern LLM architectures."
+  - id: peng2023
+    label: "Peng et al. (2023) · YaRN Context Window Extension"
+    url: "https://arxiv.org/abs/2309.00071"
+    description: "Frequency-banded NTK-by-parts RoPE scaling and attention temperature adjustment for efficient long-context extension (ICLR 2024)."
+  - id: rajbhandari2020
+    label: "Rajbhandari et al. (2020) · ZeRO Memory Optimizations"
+    url: "https://arxiv.org/abs/1910.02054"
+    description: "Zero Redundancy Optimizer partitioning optimizer states, gradients, and parameters across data-parallel workers (SC20)."
+  - id: rafailov2023
+    label: "Rafailov et al. (2023) · Direct Preference Optimization (DPO)"
+    url: "https://arxiv.org/abs/2305.18290"
+    description: "Closed-form preference optimization eliminating explicit reward-model training and unstable PPO rollouts (NeurIPS 2023)."
+  - id: hendrycks2021
+    label: "Hendrycks et al. (2021) · MMLU & LLM Evaluation"
+    url: "https://arxiv.org/abs/2009.03300"
+    description: "Multi-task benchmark methodology and evaluation pitfalls including perplexity mismatch and benchmark contamination (ICLR 2021)."
 glossary:
   - id: scaled-dot-product
     en: "Scaled Dot-Product Attention"
@@ -146,3 +170,38 @@ glossary:
     shortDefZh: "将算力受限的 Prefill 节点与显存带宽受限的 Decode 节点物理隔离并通过高速互联传输 KV-Cache，杜绝长提示词预填充阻塞正在解码请求的尾延迟。"
     conceptId: srv-disaggregated-serving
     moduleId: mod-03-serving-frontier
+  - id: rmsnorm
+    en: "RMSNorm (Root Mean Square Normalization)"
+    zh: "均方根层归一化（RMSNorm）"
+    shortDefEn: "Normalization layer that rescales activations by their root-mean-square magnitude without subtracting the mean, cutting kernel latency by 10%–40%."
+    shortDefZh: "省去均值中心化、仅按均方根幅度缩放的层归一化算子，保持同等训练稳定性的同时将归一化耗时压低 10%–40%。"
+    conceptId: trn-rmsnorm-preln
+    moduleId: mod-04-training-alignment
+  - id: swiglu-moe
+    en: "SwiGLU & Sparse MoE"
+    zh: "SwiGLU 门控前馈与稀疏 MoE"
+    shortDefEn: "Three-matrix gated FFN scaled to 8/3 d_model for parameter parity, optionally multiplied across E sparse experts with top-k routing."
+    shortDefZh: "采用三矩阵门控（隐层宽度 8/3 d_model 保参数守恒）的前馈架构，并可扩展为 E 选 k 稀疏混合专家实现算力与参数容量解耦。"
+    conceptId: trn-swiglu-moe
+    moduleId: mod-04-training-alignment
+  - id: yarn-rope
+    en: "YaRN (NTK-by-parts RoPE Scaling)"
+    zh: "YaRN 分频段 RoPE 长上下文外推"
+    shortDefEn: "Long-context RoPE extension preserving high-frequency local dimensions while interpolating low-frequency dimensions plus attention temperature scaling."
+    shortDefZh: "按波长分带处理 RoPE 频率并配合注意力温度修正的长上下文外推方法，兼顾近邻分辨力与 128K+ 窗口泛化。"
+    conceptId: trn-long-context-yarn
+    moduleId: mod-04-training-alignment
+  - id: zero-optimizer
+    en: "ZeRO (Zero Redundancy Optimizer)"
+    zh: "零冗余优化器（ZeRO Stage 1–3）"
+    shortDefEn: "Distributed training sharding strategy partitioning FP32 optimizer states (Stage 1), gradients (Stage 2), and model parameters (Stage 3) across data-parallel GPUs."
+    shortDefZh: "按阶段将优化器状态（S1）、梯度（S2）与模型参数（S3）切分至多卡以消除冗余显存占用的分布式训练框架。"
+    conceptId: trn-bf16-zero-memory
+    moduleId: mod-04-training-alignment
+  - id: dpo-alignment
+    en: "Direct Preference Optimization (DPO)"
+    zh: "直接偏好优化（DPO）"
+    shortDefEn: "Closed-form preference alignment loss eliminating separate reward and critic models by optimizing policy log-ratios directly on (chosen, rejected) pairs."
+    shortDefZh: "利用最优策略闭式解省去独立奖励与 Critic 模型，直接基于偏好对优化策略对数概率比的后训练对齐方法。"
+    conceptId: trn-rlhf-dpo-alignment
+    moduleId: mod-04-training-alignment

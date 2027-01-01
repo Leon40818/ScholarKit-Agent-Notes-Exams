@@ -759,7 +759,6 @@ function GraphInlineFilterPanelInner({
           ? `Showing ${displayedCount} of ${totalCount} concepts`
           : `当前显示 ${displayedCount} / ${totalCount} 知识点`
       }
-      doneTestId="graph-inline-filter-done"
     >
       {/* Presets & Enable/Pause Row */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1">

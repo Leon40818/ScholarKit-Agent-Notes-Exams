@@ -264,3 +264,16 @@ These three techniques optimize orthogonal layers and multiply each other rather
 - **PagedAttention 就是 GPU 版的 OS 虚拟内存分页：** 操作系统从不要求每个进程占满一整块连续 16 GB 物理内存，而是按 4 KB 页表动态映射物理页框；PagedAttention 把完全相同的页表哲学搬进了 KV-Cache 显存池。
 :::
 ::::
+
+::::concept{id="inf-roofline-hardware-basics" titleEn="GPU Memory Hierarchy & Roofline Hardware Model" titleZh="GPU 显存层级与屋顶线硬件性能模型" priority="background" importance="24" relations="relates:inf-prefill-decode" src="dao2022:sec2" reason="补充 GPU SRAM/HBM 带宽层级与屋顶线算术强度拐点的硬件背景常识"}
+:::en
+- **Two-tier GPU memory:** High-bandwidth off-chip HBM provides tens of GB capacity (~2–3.35 TB/s on H100), whereas on-chip SRAM holds only tens of MB at **>10× higher bandwidth** (~19 TB/s).
+- **Roofline ridge point:** A kernel's achievable throughput is bounded by $\min(\text{Peak FLOP/s},\; \text{Arithmetic Intensity} \times \text{HBM Bandwidth})$; the hardware ==ridge point::屋顶线算力带宽拐点== occurs at $\text{AI}^* = \text{Peak FLOP/s} / \text{HBM BW}$ (~295 FLOPs/Byte on H100 FP16).
+- **Background utility:** Knowing this hardware constant quickly explains why small-batch Decode ($AI \approx 1$) stalls on HBM while Prefill ($AI \gg 300$) saturates Tensor Cores.
+:::
+:::zh
+- **GPU 两级存储鸿沟：** 片外 HBM 容量高达数十 GB（H100 带宽约 3.35 TB/s），而片上 SRAM 容量仅数十 MB 但带宽高出 **一个数量级以上**（约 19 TB/s）。
+- **屋顶线拐点（Ridge Point）：** 任意核函数的实际吞吐受限于 $\min(\text{峰值算力},\; \text{算术强度} \times \text{HBM 带宽})$，硬件 ==屋顶线拐点::屋顶线算力带宽拐点== 位于 $\text{AI}^* = \text{Peak FLOP/s} / \text{HBM BW}$（H100 FP16 下约 295 FLOPs/Byte）。
+- **背景参考价值：** 掌握该硬件常数可直觉判断小批 Decode（$\text{AI} \approx 1$）必然卡显存带宽，而长提示 Prefill（$\text{AI} \gg 300$）必然打满 Tensor Core。
+:::
+::::

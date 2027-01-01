@@ -136,14 +136,22 @@ export function ColorLegendEditorDialog({
   );
   const [saving, setSaving] = useState(false);
   const composingMapRef = useRef<Record<string, boolean>>({});
+  const prevOpenRef = useRef(false);
+
+  // Edge-trigger tab reset ONLY when opening (false -> true) so saving legends never jumps tabs
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setActiveTab(resolvedInitialTab);
+      composingMapRef.current = {};
+    }
+    prevOpenRef.current = open;
+  }, [open, resolvedInitialTab]);
 
   useEffect(() => {
     if (open) {
-      setActiveTab(resolvedInitialTab);
       setDrafts(buildDraftsFromLegends(colorLegends));
-      composingMapRef.current = {};
     }
-  }, [open, resolvedInitialTab, colorLegends]);
+  }, [open, colorLegends]);
 
   const tabItems = useMemo<readonly UnderlineTabItem<ColorLegendChannel>[]>(
     () => [

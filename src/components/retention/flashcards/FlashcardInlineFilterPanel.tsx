@@ -590,7 +590,6 @@ function FlashcardInlineFilterPanelInner({
         data-testid="flashcard-inline-filter"
         collapsedRowTestId="flashcard-unified-filter-row"
         panelTestId="flashcard-unified-filter-body"
-        doneTestId="flashcard-filter-done-btn"
         filterGroupId="flashcard-filter"
         triggerRef={triggerRef}
         hiddenActiveCount={hiddenActiveCount}

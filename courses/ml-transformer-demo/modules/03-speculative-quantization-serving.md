@@ -143,7 +143,7 @@ Suppose a 70B target model takes $T_p = 30\text{ ms}$ per step, a 1B draft model
 :::
 ::::
 
-::::concept{id="srv-prefix-caching" titleEn="RadixAttention & Automatic Prefix Caching" titleZh="基数树注意力与自动前缀缓存" priority="important" importance="76" prereqs="inf-paged-attention,attn-causal-mask" relations="extends:inf-paged-attention" src="kwon2023:sec4" reason="多轮对话、Agent 工具循环与长系统提示词场景下大幅压低 TTFT 的核心机制"}
+::::concept{id="srv-prefix-caching" titleEn="RadixAttention & Automatic Prefix Caching" titleZh="基数树注意力与自动前缀缓存" priority="important" importance="48" prereqs="inf-paged-attention,attn-causal-mask" relations="extends:inf-paged-attention" src="kwon2023:sec4" reason="多轮对话、Agent 工具循环与长系统提示词场景下大幅压低 TTFT 的核心机制"}
 :::en
 - **Prefix reuse invariant:** Because causal attention ensures prefix tokens $[x_1, \dots, x_k]$ never depend on later tokens, any request sharing that exact prefix can directly reuse its immutable physical KV blocks via ==content-addressed hashing or a Radix Tree::前缀匹配索引结构==.
 - **LRU eviction pool:** Instead of freeing KV blocks immediately when a chat turn ends, :term[RadixAttention]{id="prefix-caching"} retains leaf blocks in an LRU cache so subsequent multi-turn user messages skip almost the entire Prefill stage.
@@ -156,7 +156,7 @@ Suppose a 70B target model takes $T_p = 30\text{ ms}$ per step, a 1B draft model
 :::
 ::::
 
-::::concept{id="srv-disaggregated-serving" titleEn="Prefill-Decode Disaggregation (DistServe)" titleZh="PD 分离推理架构（Prefill-Decode Disaggregation）" priority="background" importance="68" prereqs="inf-prefill-decode,srv-continuous-batching" relations="extends:srv-continuous-batching,contrasts:srv-prefix-caching" src="zhong2024:sec3" reason="超大规模集群中彻底消除 TTFT 与 TPOT 相互干扰的下一代服务架构"}
+::::concept{id="srv-disaggregated-serving" titleEn="Prefill-Decode Disaggregation (DistServe)" titleZh="PD 分离推理架构（Prefill-Decode Disaggregation）" priority="background" importance="42" prereqs="inf-prefill-decode,srv-continuous-batching" relations="extends:srv-continuous-batching,contrasts:srv-prefix-caching" src="zhong2024:sec3" reason="超大规模集群中彻底消除 TTFT 与 TPOT 相互干扰的下一代服务架构"}
 :::en
 - **Why colocation fails at scale:** Prefill needs high compute parallelism (low TP, compute-dense GPUs) to meet **TTFT** SLOs, whereas Decode needs high aggregate HBM capacity and bandwidth to meet **TPOT** SLOs.
 - **:term[Physical disaggregation]{id="pd-disaggregation"}:** Splits the cluster into dedicated **Prefill pool** and **Decode pool** connected by high-bandwidth interconnects (NVLink / RDMA), transferring the computed KV-Cache once after prefill finishes.
@@ -166,6 +166,19 @@ Suppose a 70B target model takes $T_p = 30\text{ ms}$ per step, a 1B draft model
 - **混布架构的固有矛盾：** Prefill 追求高算力吞吐以守住 **TTFT** SLO，而 Decode 追求大 HBM 容量与高带宽以守住 **TPOT** SLO，二者在同一张卡上必然互相抢占。
 - **:term[物理 PD 分离]{id="pd-disaggregation"}：** 将集群拆分为专职 **Prefill 实例池** 与 **Decode 实例池**，预填充完成后经由 NVLink / RDMA 高速互联一次性将 KV-Cache 移交至解码节点。
 - **工程权衡边界：** 彻底杜绝长提示词阻塞解码尾延迟，但前提是跨节点 KV 传输耗时须远低于混布排队与干扰开销。
+:::
+::::
+
+::::concept{id="srv-moe-expert-parallelism" titleEn="MoE Expert Parallelism & All-to-All Serving Bottlenecks" titleZh="MoE 专家并行与 All-to-All 推理通信瓶颈" priority="important" importance="76" prereqs="inf-prefill-decode,srv-disaggregated-serving" relations="extends:srv-disaggregated-serving,relates:trn-swiglu-moe" src="shazeer2020:sec3" reason="稀疏大模型在线部署核心系统考点，涉及专家负载均衡与跨卡通信延迟"}
+:::en
+- **Expert Parallelism (EP):** Shards the $E$ feed-forward experts of a sparse Mixture-of-Experts layer across GPUs so each device stores $E / \text{EP}$ experts, dispatching tokens via ==All-to-All collective communication::跨卡专家令牌路由原语== and gathering results back.
+- **Decode batch amplification:** Because each token only activates top-$k$ experts (e.g. $k=2$ out of $E=64$), small-batch Decode leaves most experts starved with tiny GEMVs; combining **Data Parallelism for Attention + Expert Parallelism for FFN** pools tokens across replicas to raise expert arithmetic intensity.
+- **Straggler & load-imbalance risk:** Skewed router distributions cause one hot GPU to process $3\times$–$5\times$ more tokens than peers, turning **All-to-All synchronization** into the dominant TPOT tail-latency bottleneck unless mitigated by capacity factors or redundant hot-expert placement.
+:::
+:::zh
+- **专家并行（EP）：** 将稀疏混合专家层的 $E$ 个前馈专家切分到多张 GPU 上（每卡存 $E / \text{EP}$ 个），推理时经由 ==All-to-All 集合通信::跨卡专家令牌路由原语== 把每个 token 路由到目标专家卡，算完再发回原卡。
+- **Decode 批聚合收益：** 每个 token 仅激活 top-$k$ 个专家（如 64 选 2），小并发 Decode 下单个专家收到的 token 极少；生产系统常将 **注意力层数据并行（DP）+ 专家层专家并行（EP）** 组合，把多副本 token 汇聚后再送入专家提升算术强度。
+- **热点专家与长尾风险：** 路由偏斜会使个别热点专家卡负载暴增 $3\times$–$5\times$，导致全集群在 **All-to-All 同步栅栏**处等待最慢卡，必须依赖负载均衡损失或推理期热点专家冗余副本来守住 TPOT。
 :::
 ::::
 
@@ -211,9 +224,9 @@ graph LR
 
 ::::note{titleEn="Exam Revision Synthesis Anchor" titleZh="考前速记总览锚点"}
 :::en
-Switch the topbar reading mode to **Cram** (`速记`) and toggle **Cloze** (`Alt+C`) to drill all 15 atomic concepts across Weeks 1–3 with zero narrative filler, or open the **Knowledge Graph** (`知识图谱`) to inspect both the **Prerequisite DAG** and the **VOSviewer Semantic Bubble Network** across all three clusters.
+Switch the topbar reading mode to **Cram** (`速记`) and toggle **Cloze** (`Alt+C`) to drill all 24 atomic concepts across Weeks 1–4 with zero narrative filler, or open the **Knowledge Graph** (`知识图谱`) to inspect both the **Prerequisite DAG** and the **VOSviewer Semantic Bubble Network** across all four clusters.
 :::
 :::zh
-将顶栏切换为 **速记（Cram）** 并开启 **挖空（`Alt+C`）**，即可零铺垫速刷第 1–3 周全部 15 张核心概念卡；或打开 **知识图谱** 在「先修依赖 DAG」与「VOSviewer 语义气泡网络」之间一键切换，俯瞰三大知识簇的依赖脉络与重要性排名。
+将顶栏切换为 **速记（Cram）** 并开启 **挖空（`Alt+C`）**，即可零铺垫速刷第 1–4 周全部 24 张核心概念卡；或打开 **知识图谱** 在「先修依赖 DAG」与「VOSviewer 语义气泡网络」之间一键切换，俯瞰四大知识簇的依赖脉络与 S–D 五档重要度梯度。
 :::
 ::::

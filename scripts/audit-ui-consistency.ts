@@ -300,6 +300,29 @@ export function auditUiConsistencyFromEntries(
         );
       }
     }
+
+    // Rule 15 (v4.8.5 C11): Ban duplicate "Done & collapse" button in InlineCollapsibleFilterBar
+    if (entry.relPath === 'src/components/ui/inline-collapsible-filter-bar.tsx') {
+      if (/完成并收起|Done & collapse|doneTestId|doneLabel/.test(code)) {
+        violations.push(
+          `${entry.relPath} re-introduces redundant bottom-right "Done & collapse" button (v4.8.5 C11 single-entry violation; top-right UnifiedFilterTrigger already handles collapse)`,
+        );
+      }
+    }
+
+    // Rule 16 (v4.8.5): Ban trailing arrow buttons on rail-more-divider & non-edge-triggered setTab in DeckSettingsDialog
+    if (entry.relPath === 'src/components/retention/flashcards/DeckSettingsDialog.tsx') {
+      if (code.includes('rail-divider-up') || code.includes('rail-divider-down')) {
+        violations.push(
+          `${entry.relPath} renders redundant rail-divider-up/down buttons beside rail-more-divider (v4.8.5 violation; use keyboard ArrowUp/ArrowDown on the focusable separator instead)`,
+        );
+      }
+      if (!code.includes('prevOpenRef')) {
+        violations.push(
+          `${entry.relPath} must use edge-triggered prevOpenRef when resetting active tab so editing rail settings never jumps back to Tab 1 (v4.8.5 W4-T1 guard)`,
+        );
+      }
+    }
   }
 
   // Rule 7: Verify all 8 core views/dialogs mount <PageInfoButton>

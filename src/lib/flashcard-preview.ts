@@ -339,6 +339,294 @@ export function extractFlashcardBackBlocks(
   return { blocks: out, truncated, density };
 }
 
+/**
+ * Extracts spoiler-free structured blocks from a flashcard's FRONT face for Masonry Skim
+ * "Hide Answers (Self-Check)" mode so front-only cards retain organic multi-paragraph
+ * height variation instead of collapsing into a uniform 3-line grid.
+ */
+export function extractFlashcardFrontBlocks(
+  card: Pick<StoredFsrsCard, 'frontHtml' | 'frontMarkdown' | 'title' | 'cardType'>,
+  opts?: { maxBlocks?: number; maxChars?: number },
+): FlashcardStructuredBackPreview {
+  const maxBlocks = opts?.maxBlocks ?? 6;
+  const maxChars = opts?.maxChars ?? 520;
+  const rawBlocks: FlashcardBackContentBlock[] = [];
+
+  if (card.frontMarkdown && card.frontMarkdown.trim()) {
+    const sanitized = card.frontMarkdown
+      .replace(/\{\{(?:@[a-z]+\|)?([^}]+?)\}\}/gi, (_m, inner: string) => {
+        const sep = inner.indexOf('::');
+        if (sep >= 0) {
+          const hint = inner.slice(sep + 2).trim();
+          if (hint) return `[${hint}]`;
+        }
+        return '[ ___ ]';
+      })
+      .replace(/==[a-z]+:([\s\S]*?)==/gi, '$1')
+      .replace(/\[(?:red|yellow|green|blue|purple):([\s\S]*?)\]/gi, '$1')
+      .replace(/```[a-z0-9_-]*\n?/gi, '\n')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/(\*\*|\*|~~|\+\+)/g, '');
+
+    const lines = sanitized
+      .split(/\r?\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      if (/^#{1,6}\s+/.test(line)) {
+        rawBlocks.push({ kind: 'headline', text: line.replace(/^#{1,6}\s+/, '').trim() });
+      } else if (/^[-*+•]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
+        rawBlocks.push({
+          kind: 'bullet',
+          text: line.replace(/^(?:[-*+•]|\d+\.)\s+/, '').trim(),
+        });
+      } else {
+        rawBlocks.push({ kind: 'paragraph', text: line });
+      }
+    }
+  } else if (card.frontHtml && card.frontHtml.trim()) {
+    let html = card.frontHtml
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+    html = stripKatexToLatexText(html);
+    html = html.replace(
+      /<(span|button)\b([^>]*class="[^"]*\bsk-cloze\b[^"]*"[^>]*)>[\s\S]*?<\/\1>/gi,
+      (_m, _tag: string, attrs: string) => {
+        const hintMatch = /\bdata-hint="([^"]+)"/i.exec(attrs);
+        const hint = hintMatch?.[1] ? decodeBasicHtmlEntities(hintMatch[1]).trim() : '';
+        return hint ? ` [${hint}] ` : ' [ ___ ] ';
+      },
+    );
+
+    const blockRe = /<(h[1-6]|p|li|blockquote|div|tr)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    const seen = new Set<string>();
+    let match: RegExpExecArray | null;
+    while ((match = blockRe.exec(html)) !== null) {
+      const tag = match[1].toLowerCase();
+      // Skip wrapper divs that still contain inner block tags so we don't duplicate parent + child
+      if (tag === 'div' && /<(?:h[1-6]|p|li|blockquote|div|ul|ol|table)\b/i.test(match[2])) {
+        continue;
+      }
+      const inner = decodeBasicHtmlEntities(
+        match[2]
+          .replace(/<br\s*\/?>/gi, ' · ')
+          .replace(/<[^>]+>/g, ' '),
+      )
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!inner) continue;
+      // Avoid repeating the card title verbatim as the very first block
+      if (rawBlocks.length === 0 && inner === card.title.trim()) continue;
+      const dedupeKey = inner.slice(0, 80);
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const kind: FlashcardBackContentBlock['kind'] = tag.startsWith('h')
+        ? 'headline'
+        : tag === 'li'
+          ? 'bullet'
+          : 'paragraph';
+      rawBlocks.push({ kind, text: inner });
+    }
+  }
+
+  if (rawBlocks.length === 0) {
+    const fallback = extractFlashcardFrontExcerpt(card, maxChars);
+    if (!fallback) {
+      return { blocks: [], truncated: false, density: 'compact' };
+    }
+    const truncated = fallback.endsWith('…');
+    return {
+      blocks: [{ kind: 'paragraph', text: fallback }],
+      truncated,
+      density: fallback.length <= 100 ? 'compact' : fallback.length <= 240 ? 'medium' : 'rich',
+    };
+  }
+
+  const out: FlashcardBackContentBlock[] = [];
+  let usedChars = 0;
+  let truncated = false;
+
+  for (let i = 0; i < rawBlocks.length; i++) {
+    if (out.length >= maxBlocks) {
+      truncated = true;
+      break;
+    }
+    const blk = rawBlocks[i];
+    const remaining = maxChars - usedChars;
+    if (remaining <= 24) {
+      truncated = true;
+      break;
+    }
+    if (blk.text.length > remaining) {
+      out.push({
+        kind: blk.kind,
+        text: `${blk.text.slice(0, Math.max(20, remaining - 1)).trimEnd()}…`,
+      });
+      usedChars = maxChars;
+      truncated = true;
+      break;
+    }
+    out.push(blk);
+    usedChars += blk.text.length;
+  }
+
+  const density: FlashcardStructuredBackPreview['density'] =
+    out.length <= 1 && usedChars <= 100
+      ? 'compact'
+      : out.length <= 3 && usedChars <= 260
+        ? 'medium'
+        : 'rich';
+
+  return { blocks: out, truncated, density };
+}
+
+/**
+ * Explicit asymmetric column width templates for the Pre-Exam Masonry Waterfall.
+ * Subtle width variation (9%–19% span) eliminates the mechanical rigid-grid look while
+ * keeping every column comfortable for dense bilingual academic text & formulas.
+ */
+export const MASONRY_COLUMN_TEMPLATES: Record<1 | 2 | 3 | 4, string> = {
+  1: 'minmax(0, 1fr)',
+  2: 'minmax(0, 1.07fr) minmax(0, 0.93fr)',
+  3: 'minmax(0, 1.08fr) minmax(0, 0.91fr) minmax(0, 1.01fr)',
+  4: 'minmax(0, 1.09fr) minmax(0, 0.90fr) minmax(0, 1.06fr) minmax(0, 0.95fr)',
+};
+
+/** Independent deterministic per-column seed salts so each column develops its own height rhythm. */
+const MASONRY_COLUMN_SEED_SALTS = [
+  0x9e3779b1,
+  0x85ebca6b,
+  0xc2b2ae35,
+  0x27d4eb2f,
+] as const;
+
+function fnv1a32(input: string, seed: number): number {
+  let hash = (0x811c9dc5 ^ seed) >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  // Avalanche mix
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x7feb352d) >>> 0;
+  hash ^= hash >>> 15;
+  hash = Math.imul(hash, 0x846ca68b) >>> 0;
+  hash ^= hash >>> 16;
+  return hash >>> 0;
+}
+
+export interface ColumnSeededMasonryProfile {
+  /** Independent per-column seed salt used for deterministic height modulation. */
+  columnSeed: number;
+  /** Normalized deterministic factor in [0, 1] for this (card, column) pair. */
+  heightFactor: number;
+  /** Dual-side back maximum height in rem (1.5x ceiling up to 33rem = 528px). */
+  maxBackHeightRem: number;
+  /** Dual-side back structured block budget. */
+  maxBackBlocks: number;
+  /** Dual-side back character budget. */
+  maxBackChars: number;
+  /** Front-only self-check maximum height in rem (prevents grid collapse). */
+  maxFrontHeightRem: number;
+  /** Front-only structured block budget. */
+  maxFrontBlocks: number;
+  /** Front-only character budget. */
+  maxFrontChars: number;
+  /** Subtle per-card bottom breathing offset (0–16px) to break horizontal baseline lockstep. */
+  extraBottomPadPx: number;
+}
+
+/**
+ * Computes a deterministic, flicker-free masonry profile using an independent seed per column.
+ * Maximum expanded back height is scaled 1.5x from the legacy 22rem ceiling to 33rem (528px).
+ */
+export function computeColumnSeededMasonryProfile(
+  cardId: string,
+  columnIndex: number,
+  isCompactCloze: boolean,
+): ColumnSeededMasonryProfile {
+  const safeCol = Math.abs(Math.floor(columnIndex)) % MASONRY_COLUMN_SEED_SALTS.length;
+  const columnSeed = MASONRY_COLUMN_SEED_SALTS[safeCol];
+  const h1 = fnv1a32(`${cardId}#col${safeCol}`, columnSeed);
+  const h2 = fnv1a32(`${cardId}#pad${safeCol}`, columnSeed ^ 0xa5a5a5a5);
+
+  const heightFactor = Number(((h1 % 1000) / 999).toFixed(4));
+  const padFactor = (h2 % 1000) / 999;
+
+  // Dual-side back ceilings: non-compact cards span 19.0..33.0rem (1.5x of legacy 22rem)
+  const maxBackHeightRem = isCompactCloze
+    ? Number((14.5 + heightFactor * 10.0).toFixed(1)) // 14.5rem .. 24.5rem
+    : Number((19.0 + heightFactor * 14.0).toFixed(1)); // 19.0rem .. 33.0rem
+
+  const maxBackBlocks = isCompactCloze
+    ? 3 + Math.round(heightFactor * 3) // 3 .. 6
+    : 4 + Math.round(heightFactor * 5); // 4 .. 9
+
+  const maxBackChars = isCompactCloze
+    ? Math.round(280 + heightFactor * 420) // 280 .. 700
+    : Math.round(440 + heightFactor * 740); // 440 .. 1180
+
+  // Front-only self-check ceilings: wide dynamic range so front-only view never collapses into equal rows
+  const maxFrontHeightRem = isCompactCloze
+    ? Number((9.5 + heightFactor * 8.0).toFixed(1)) // 9.5rem .. 17.5rem
+    : Number((13.0 + heightFactor * 10.0).toFixed(1)); // 13.0rem .. 23.0rem
+
+  const maxFrontBlocks = isCompactCloze
+    ? 2 + Math.round(heightFactor * 3) // 2 .. 5
+    : 3 + Math.round(heightFactor * 4); // 3 .. 7
+
+  const maxFrontChars = isCompactCloze
+    ? Math.round(180 + heightFactor * 240) // 180 .. 420
+    : Math.round(280 + heightFactor * 400); // 280 .. 680
+
+  const extraBottomPadPx = Math.round(padFactor * 16); // 0 .. 16px
+
+  return {
+    columnSeed,
+    heightFactor,
+    maxBackHeightRem,
+    maxBackBlocks,
+    maxBackChars,
+    maxFrontHeightRem,
+    maxFrontBlocks,
+    maxFrontChars,
+    extraBottomPadPx,
+  };
+}
+
+/**
+ * Greedy shortest-column-first packer for explicit multi-column masonry layouts.
+ * Preserves natural left-to-right reading order on the top row and keeps column bottoms
+ * balanced yet organically staggered.
+ */
+export function distributeMasonryColumns<T>(
+  items: readonly T[],
+  columnCount: number,
+  estimateHeightPx: (item: T, columnIndex: number) => number,
+): Array<Array<{ item: T; index: number }>> {
+  const cols = Math.max(1, Math.min(4, Math.floor(columnCount)));
+  const columns: Array<Array<{ item: T; index: number }>> = Array.from({ length: cols }, () => []);
+  const heights = new Array<number>(cols).fill(0);
+
+  for (let i = 0; i < items.length; i++) {
+    let bestCol = 0;
+    for (let c = 1; c < cols; c++) {
+      if (heights[c] < heights[bestCol]) {
+        bestCol = c;
+      }
+    }
+    const item = items[i];
+    columns[bestCol].push({ item, index: i });
+    const est = Math.max(60, estimateHeightPx(item, bestCol));
+    heights[bestCol] += est + 14;
+  }
+
+  return columns;
+}
+
 export function formatCardDueSummary(
   card: StoredFsrsCard,
   nowMs: number,

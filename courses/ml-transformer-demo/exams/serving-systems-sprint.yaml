@@ -1,9 +1,9 @@
 id: serving-systems-sprint
 courseId: ml-transformer-demo
 title: "AI301 · Serving Systems & Subjective Mastery Sprint"
-subtitle: "聚焦第 2–3 周推理调度、投机解码、KV 量化与 PD 分离 · 8 题（4 客观 + 4 主观大题）· 28 分"
+subtitle: "聚焦第 2–4 周推理调度、投机解码、KV 量化、MoE 并行与分布式显存 · 16 题（8 客观 + 8 主观大题）· 56 分"
 modeDefault: practice
-timeLimitMinutes: 30
+timeLimitMinutes: 55
 passingPercent: 70
 instructions: |
   - 本套专项冲刺卷刻意平衡 **客观辨析题** 与 **高杠杆主观推导/架构设计题**，在考情诊断工作台中与综合卷自动联合构建「客观 × 主观四象限诊断矩阵」。
@@ -249,3 +249,257 @@ questions:
         criterionZh: "准确解释分块融合、在线 Softmax 维护 m/l 的数学精确性以及 O(N) 显存+反向重算机制"
     explanationZh: |
       精准抓住「SRAM 极快但小、HBM 极大但慢」与「在线 Softmax 精确重缩放」两大核心要点即可拿满分。
+
+  - id: s9
+    type: single_choice
+    marks: 2
+    estimatedSec: 65
+    cognitiveLevel: application
+    difficultyScore: 5
+    assessmentType: clue_evidence
+    conceptIds: ["srv-moe-expert-parallelism", "trn-swiglu-moe"]
+    sourceRef: "shazeer2020:sec3"
+    stem: |
+      Profiling an 8-GPU MoE inference server reveals that **GPU-5 processes 3.8× as many routed tokens** as the average GPU per layer while every peer waits idle at `ncclAllToAll`. Which root cause directly explains this telemetry signature?
+    options:
+      - key: A
+        text: "Skewed expert-routing distribution creating a hot-expert straggler that stalls the synchronous All-to-All collective."
+        rationaleZh: "正确：All-to-All 属于全局同步集合通信，个别热点专家卡 token 过载直接迫使全部同辈卡空等，形成典型长尾尖峰。"
+      - key: B
+        text: "Missing causal mask in the attention layer causing tokens to attend to future timestamps."
+        rationaleZh: "干扰项：因果掩码错误影响输出正确性，不会导致单个专家卡路由负载暴增 3.8 倍。"
+      - key: C
+        text: "Using Pre-LN RMSNorm instead of Post-LN LayerNorm."
+        rationaleZh: "干扰项：归一化算子按样本逐元素执行，完全不涉及跨卡专家路由偏斜。"
+      - key: D
+        text: "Enabling FP8 KV-Cache quantization during decode."
+        rationaleZh: "干扰项：KV 量化压缩的是注意力缓存体积，与 MoE FFN 专家路由均衡无关。"
+    answer: ["A"]
+    explanationZh: |
+      监控线索 `单卡负载 3.8× + 其余卡空等 ncclAllToAll` 精准指向 **热点专家路由偏斜（Hot-Expert Straggler）**。
+
+  - id: s10
+    type: single_choice
+    marks: 2
+    estimatedSec: 65
+    cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: clue_evidence
+    conceptIds: ["trn-long-context-yarn", "attn-positional"]
+    sourceRef: "peng2023:sec3"
+    stem: |
+      After stretching a 4K-context model to 32K using uniform **linear Position Interpolation** ($s = 8$), accuracy on long-range needle retrieval improves, yet **local syntax and adjacent-token code completion degrade noticeably**. What clue explains this failure?
+    options:
+      - key: A
+        text: "Uniformly dividing all RoPE frequencies by $8$ over-compressed high-frequency local dimensions; switching to YaRN (NTK-by-parts) preserves high-frequency local resolution."
+        rationaleZh: "正确：线性 PI 一刀切缩小所有维度旋转角，令负责分辨近邻词序的高频维变糊；YaRN 按频带保留高频维即可化解。"
+      - key: B
+        text: "Linear PI disabled causal masking on positions beyond 4096."
+        rationaleZh: "干扰项：位置插值只调整 RoPE 旋转频率，不改变因果掩码。"
+      - key: C
+        text: "Linear PI converted GQA heads back into full MHA heads."
+        rationaleZh: "干扰项：位置编码缩放不改变注意力头数结构。"
+      - key: D
+        text: "Linear PI switched the training precision from BF16 to FP32."
+        rationaleZh: "干扰项：数值精度与高频位置分辨力退化无直接因果关系。"
+    answer: ["A"]
+    explanationZh: |
+      「长距变好但近邻局部变糊」是线性位置插值过度压缩高频 RoPE 维度的经典信号，正解是 **YaRN 分频段外推**。
+
+  - id: s11
+    type: single_choice
+    marks: 2
+    estimatedSec: 70
+    cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: calculation_trace
+    conceptIds: ["trn-bf16-zero-memory"]
+    sourceRef: "rajbhandari2020:sec3"
+    stem: |
+      A 14B-parameter LLM ($\Psi = 14 \times 10^9$) is trained with BF16 + FP32 AdamW ($16\Psi = 224\text{ GB}$ static state) across **$N_d = 16$ GPUs** using **ZeRO Stage 3**. Ignoring activations, how much static model/gradient/optimizer memory does **each GPU** hold?
+    options:
+      - key: A
+        text: "$14.0\\text{ GB}$ ($\\frac{16\\Psi}{16} = 1.0\\Psi$ bytes)"
+        rationaleZh: "正确：ZeRO-3 将全部 16Ψ 静态状态（参数+梯度+优化器）线性切分至 16 卡，单卡 = 224 / 16 = 14.0 GB。"
+      - key: B
+        text: "$40.25\\text{ GB}$ ($2\\Psi + \\frac{14\\Psi}{16}$)"
+        rationaleZh: "干扰项：这是仅切分优化器与梯度的 ZeRO Stage 2。"
+      - key: C
+        text: "$66.5\\text{ GB}$ ($4\\Psi + \\frac{12\\Psi}{16}$)"
+        rationaleZh: "干扰项：这是仅切分优化器状态的 ZeRO Stage 1。"
+      - key: D
+        text: "$224.0\\text{ GB}$ ($16\\Psi$)"
+        rationaleZh: "干扰项：这是未分片的标准 DDP 单卡显存。"
+    answer: ["A"]
+    explanationZh: |
+      ZeRO-3 单卡静态显存 $= \frac{16\Psi}{N_d} = \frac{16 \times 14\text{ GB}}{16} = \mathbf{14.0\text{ GB}}$。
+
+  - id: s12
+    type: single_choice
+    marks: 2
+    estimatedSec: 65
+    cognitiveLevel: understanding
+    difficultyScore: 5
+    assessmentType: boundary_discrimination
+    conceptIds: ["trn-rlhf-dpo-alignment", "trn-rmsnorm-preln"]
+    sourceRef: "rafailov2023:sec4"
+    stem: |
+      In the **Direct Preference Optimization (DPO)** loss $\mathcal{L}_{\text{DPO}}$, why does the objective still require forward passes through the frozen **reference policy** $\pi_{\text{ref}}$ even though no explicit Reward Model is trained?
+    options:
+      - key: A
+        text: "Because the closed-form implicit reward $r(x, y) = \\beta \\log(\\pi_\\theta / \\pi_{\\text{ref}}) + \\beta \\log Z(x)$ anchors $\\pi_\\theta$ via KL regularization against $\\pi_{\\text{ref}}$, preventing reward hacking and language collapse."
+        rationaleZh: "正确：DPO 省掉的是独立 Reward/Critic 模型，但闭式推导仍内置了以冻结 π_ref 为基线的 KL 信任域约束。"
+      - key: B
+        text: "Because $\\pi_{\\text{ref}}$ generates new online rollouts at every DPO gradient step."
+        rationaleZh: "干扰项：标准 DPO 使用静态离线偏好对，不执行在线采样。"
+      - key: C
+        text: "Because $\\pi_{\\text{ref}}$ updates its own weights in lockstep with $\\pi_\\theta$ via AdamW."
+        rationaleZh: "干扰项：π_ref 必须全程冻结（frozen），绝不参与梯度更新。"
+      - key: D
+        text: "Because $\\pi_{\\text{ref}}$ computes the auxiliary load-balancing loss for MoE routing."
+        rationaleZh: "干扰项：混淆了后训练对齐与 MoE 路由均衡。"
+    answer: ["A"]
+    explanationZh: |
+      DPO 是「2 模型」而非「1 模型」：冻结参考策略 $\pi_{\text{ref}}$ 是 KL 正则化闭式推导不可省略的数学锚点。
+
+  - id: s13
+    type: short_answer
+    marks: 5
+    estimatedSec: 185
+    cognitiveLevel: application
+    difficultyScore: 8
+    assessmentType: scenario_calculation
+    conceptIds: ["trn-bf16-zero-memory", "trn-swiglu-moe"]
+    sourceRef: "rajbhandari2020:sec3 · shazeer2020:sec2"
+    stem: |
+      A 12B-parameter BF16 model ($\Psi = 12 \times 10^9$) trains with FP32 AdamW across **$N_d = 8$ GPUs** (80 GB HBM each). **(1)** Compute exact static memory per GPU under **DDP**, **ZeRO-1**, **ZeRO-2**, and **ZeRO-3**. **(2)** State which ZeRO stage achieves the best throughput/memory trade-off if per-GPU activations need **28 GB**, justifying your choice using communication volume.
+    referenceAnswerEn: |
+      1. **Static Memory per GPU ($\Psi = 12\text{B}$, $N_d = 8$):**
+         - **DDP:** $16\Psi = \mathbf{192\text{ GB}}$ (OOM).
+         - **ZeRO-1:** $4\Psi + 12\Psi/8 = 5.5\Psi = \mathbf{66.0\text{ GB}}$ (plus 28 GB activations = 94 GB → OOM).
+         - **ZeRO-2:** $2\Psi + 14\Psi/8 = 3.75\Psi = \mathbf{45.0\text{ GB}}$ (plus 28 GB activations = **73.0 GB ≤ 80 GB** → fits!).
+         - **ZeRO-3:** $16\Psi/8 = 2.0\Psi = \mathbf{24.0\text{ GB}}$ (fits easily, total 52 GB).
+      2. **Optimal Choice — ZeRO-2:** ZeRO-2 fits comfortably inside 80 GB (73 GB total) while keeping total collective communication volume at **$1.0\times$ DDP ($2\Psi$)**, avoiding ZeRO-3's $1.5\times$ ($3\Psi$) AllGather parameter traffic.
+    referenceAnswerZh: |
+      1. **各阶段单卡静态显存（$\Psi = 12\text{B}, N_d = 8$）：**
+         - **DDP：** $16\Psi = \mathbf{192\text{ GB}}$（OOM）；
+         - **ZeRO-1：** $5.5\Psi = \mathbf{66.0\text{ GB}}$（加 28 GB 激活 = 94 GB → OOM）；
+         - **ZeRO-2：** $3.75\Psi = \mathbf{45.0\text{ GB}}$（加 28 GB 激活 = **73.0 GB ≤ 80 GB**，刚好稳稳装下！）；
+         - **ZeRO-3：** $2.0\Psi = \mathbf{24.0\text{ GB}}$（加激活 52 GB，余量最足）。
+      2. **最优吞吐选型 — ZeRO-2：** 在 80 GB 约束下，ZeRO-2 既满足显存预算，又保持与 DDP 完全一致的 **$2\Psi$（$1.0\times$）通信量**，避免了 ZeRO-3 的 $1.5\times$ 额外参数 AllGather 带宽损耗。
+    rubric:
+      - id: s13-r1
+        marks: 2.5
+        criterionEn: "Accurately computes static memory for DDP (192 GB), ZeRO-1 (66 GB), ZeRO-2 (45 GB), and ZeRO-3 (24 GB)."
+        criterionZh: "精准算出 DDP（192 GB）、ZeRO-1（66 GB）、ZeRO-2（45 GB）与 ZeRO-3（24 GB）"
+      - id: s13-r2
+        marks: 2.5
+        criterionEn: "Checks 80 GB budget with 28 GB activations and justifies ZeRO-2 (1x comm) over ZeRO-3 (1.5x comm)."
+        criterionZh: "结合 28 GB 激活预算校验装卡可行性，并以通信量 1.0× vs 1.5× 论证优选 ZeRO-2"
+    explanationZh: |
+      工程黄金准则：**在装得下激活的前提下，尽量选阶数最低的 ZeRO（尤其是 ZeRO-2）以避开 ZeRO-3 的 $1.5\times$ 通信开销**。
+
+  - id: s14
+    type: short_answer
+    marks: 5
+    estimatedSec: 180
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: trace_execution
+    conceptIds: ["trn-long-context-yarn", "inf-flash-attention"]
+    sourceRef: "peng2023:sec3 · dao2022:sec3"
+    stem: |
+      Trace step-by-step how **Ring Attention** computes exact full self-attention for a 128K-token sequence split evenly across **$P = 4$ GPUs** (32K tokens per GPU), explicitly showing **(1)** what each GPU stores locally, **(2)** how K/V blocks circulate across the 4 steps, and **(3)** how online softmax merges partial outputs without ever assembling the full 128K × 128K attention matrix.
+    referenceAnswerEn: |
+      1. **Initial Partition:** GPU $i \in \{0,1,2,3\}$ holds its local 32K shard $(Q_i, K_i, V_i)$ and maintains running FlashAttention statistics $(O_i, m_i, \ell_i)$.
+      2. **4-Step Ring Circulation:** In step $t \in \{0,1,2,3\}$, GPU $i$ computes local FlashAttention between $Q_i$ and the currently held $(K, V)$ shard while **asynchronously** sending its current $(K, V)$ shard to GPU $(i+1)\bmod 4$ and receiving the next shard from GPU $(i-1)\bmod 4$.
+      3. **Exact Online Softmax Merge:** After each received $(K, V)$ shard finishes FlashAttention, GPU $i$ updates its row-wise maximum $m_i^{\text{new}} = \max(m_i, \tilde{m})$, rescales previous accumulators by $e^{m_i - m_i^{\text{new}}}$, and merges $\ell_i, O_i$—producing mathematically exact 128K attention after 4 ring hops with communication hidden behind compute.
+    referenceAnswerZh: |
+      1. **初始切分：** 每张卡 GPU $i \in \{0,1,2,3\}$ 仅常驻本地 32K 分片 $(Q_i, K_i, V_i)$ 与在线 Softmax 统计量 $(O_i, m_i, \ell_i)$。
+      2. **4 步环形轮转与通信隐藏：** 在第 $t \in \{0,1,2,3\}$ 步，GPU $i$ 用本地 $Q_i$ 与当前持有的 $(K, V)$ 执行片上 FlashAttention，同时**异步**把当前 $(K, V)$ 发给下一跳 $(i+1)\bmod 4$ 并接收来自 $(i-1)\bmod 4$ 的下一块，使点对点通信隐藏在计算之后。
+      3. **在线 Softmax 精确归并：** 每算完一块，按新行最大值 $m_i^{\text{new}} = \max(m_i, \tilde{m})$ 动态重缩放历史累加器并更新 $(\ell_i, O_i)$；4 步走完即得数学严格等价的 128K 全注意力，全程不物化 $128\text{K} \times 128\text{K}$ 矩阵。
+    rubric:
+      - id: s14-r1
+        marks: 1.5
+        criterionEn: "Describes 32K per-GPU sharding of (Q_i, K_i, V_i) and local running stats."
+        criterionZh: "说明 4 卡各持 32K 分片及本地统计量"
+      - id: s14-r2
+        marks: 2
+        criterionEn: "Traces 4-hop ring K/V circulation overlapped asynchronously with local FlashAttention compute."
+        criterionZh: "清晰追踪 4 步环形 K/V 传递与本地计算异步重叠隐藏通信"
+      - id: s14-r3
+        marks: 1.5
+        criterionEn: "Explains exact online softmax merging (running max/normalizer rescaling) avoiding O(N^2) HBM materialization."
+        criterionZh: "阐明在线 Softmax 动态重缩放归并保证精确等价且无 O(N^2) 显存物化"
+    explanationZh: |
+      Ring Attention 本质上是把 **FlashAttention 的在线 Softmax 分块思想** 从「单卡 SRAM↔HBM」推广到了「多卡环形互联」。
+
+  - id: s15
+    type: short_answer
+    marks: 5
+    estimatedSec: 185
+    cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: comparative_tradeoff
+    conceptIds: ["srv-moe-expert-parallelism", "trn-swiglu-moe", "inf-prefill-decode"]
+    sourceRef: "shazeer2020:sec2 · shazeer2020:sec3"
+    stem: |
+      Compare serving a **64-expert Sparse MoE model** (47B total / 13B active params) against a **Dense 47B model** and a **Dense 13B model** across **(1)** GPU HBM capacity, **(2)** low-batch Decode latency, and **(3)** high-batch aggregate throughput & communication bottlenecks.
+    referenceAnswerEn: |
+      1. **GPU HBM Capacity:** Sparse MoE (47B total) needs nearly the **same HBM capacity as Dense 47B** (and ~3.6× more than Dense 13B) because all experts must stay resident in HBM for arbitrary routing.
+      2. **Low-Batch Decode Latency ($B=1$):** Each token streams only ~13B active expert weights from HBM, achieving Decode TPOT close to **Dense 13B** (much faster than Dense 47B), minus minor router & EP All-to-All overhead.
+      3. **High-Batch Throughput & Bottlenecks:** At high batch $B$, more distinct experts activate simultaneously per step, increasing aggregate HBM reads and introducing **All-to-All load-imbalance / straggler stalls** that dense models do not face; pairing Attention DP + FFN EP mitigates small-expert starvation.
+    referenceAnswerZh: |
+      1. **HBM 显存容量：** 稀疏 MoE 必须将全部 47B 专家权重常驻显存，容量需求接近 **Dense 47B**（远大于 Dense 13B）。
+      2. **低并发 Decode 延迟（$B=1$）：** 单 token 仅搬运约 13B 激活权重，单流 TPOT 接近 **Dense 13B**（显著快于 Dense 47B），仅增加少量路由与跨卡通信开销。
+      3. **高并发吞吐与新瓶颈：** 批大小增大后单步内各样本会命中几乎所有专家，总访存趋向全量权重，且新增稠密模型不存在的 **All-to-All 热点专家负载不均与同步木桶效应**；工程上须结合 Attention DP + FFN EP 与热点专家冗余应对。
+    rubric:
+      - id: s15-r1
+        marks: 1.5
+        criterionEn: "Correctly maps HBM capacity to total params (~Dense 47B)."
+        criterionZh: "明确 HBM 容量看总参数（接近 Dense 47B）"
+      - id: s15-r2
+        marks: 1.5
+        criterionEn: "Correctly maps low-batch Decode latency to active params (~Dense 13B)."
+        criterionZh: "明确低并发单流延迟看激活参数（接近 Dense 13B）"
+      - id: s15-r3
+        marks: 2
+        criterionEn: "Analyzes high-batch multi-expert union reads and All-to-All load imbalance bottleneck."
+        criterionZh: "分析高并发多专家同时激活开销以及 All-to-All 负载均衡木桶瓶颈"
+    explanationZh: |
+      三维度口诀：**显存看总参、单流看激活、大并发看 All-to-All 均衡**。
+
+  - id: s16
+    type: short_answer
+    marks: 5
+    estimatedSec: 185
+    cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: proof_and_argument
+    conceptIds: ["trn-rlhf-dpo-alignment"]
+    sourceRef: "rafailov2023:sec4"
+    stem: |
+      Starting from the KL-constrained RLHF objective $\max_\pi \mathbb{E}[r(x,y)] - \beta\, D_{\mathrm{KL}}(\pi(\cdot|x)\,\|\,\pi_{\text{ref}}(\cdot|x))$, derive the **closed-form optimal reward reparameterization** $r^*(x, y)$ and explain clearly how the intractable partition function **$Z(x)$ cancels out** when substituted into the Bradley-Terry preference model to yield **DPO**.
+    referenceAnswerEn: |
+      1. **Optimal Policy Solution:** Maximizing the KL-regularized objective yields the Gibbs policy $\pi^*(y|x) = \frac{1}{Z(x)} \pi_{\text{ref}}(y|x)\exp\!\left(\frac{1}{\beta} r(x,y)\right)$, where $Z(x) = \sum_y \pi_{\text{ref}}(y|x)\exp(\frac{1}{\beta} r(x,y))$.
+      2. **Rearranging for Implicit Reward:** Taking logs and solving for $r(x,y)$ gives $r^*(x,y) = \beta \log \frac{\pi^*(y|x)}{\pi_{\text{ref}}(y|x)} + \beta \log Z(x)$.
+      3. **Cancellation of $Z(x)$ in Bradley-Terry:** Under Bradley-Terry, $P(y_w \succ y_l | x) = \sigma(r^*(x, y_w) - r^*(x, y_l))$. Because $\beta \log Z(x)$ depends **only on prompt $x$** and not on response $y$, subtracting $r^*(x, y_w) - r^*(x, y_l)$ cancels $\beta \log Z(x)$ identically, leaving $\sigma\!\left(\beta \log\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \log\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}\right)$.
+    referenceAnswerZh: |
+      1. **KL 约束最优策略解：** 令目标泛函变分为零得吉布斯分布 $\pi^*(y|x) = \frac{1}{Z(x)} \pi_{\text{ref}}(y|x)\exp\!\left(\frac{1}{\beta} r(x,y)\right)$，其中配分函数 $Z(x) = \sum_y \pi_{\text{ref}}(y|x)\exp(\frac{1}{\beta} r(x,y))$。
+      2. **反解隐式奖励函数：** 两边取对数并移项，得到 $r^*(x,y) = \beta \log \frac{\pi^*(y|x)}{\pi_{\text{ref}}(y|x)} + \beta \log Z(x)$。
+      3. **Bradley-Terry 差分消去 $Z(x)$：** 代入成对偏好概率 $P(y_w \succ y_l | x) = \sigma(r^*(x, y_w) - r^*(x, y_l))$；由于 $\beta \log Z(x)$ **仅依赖提示词 $x$ 而与具体回复 $y$ 无关**，在两项相减时精确抵消，从而消除所有不可计算配分项，直接导出 DPO 二元交叉熵损失。
+    rubric:
+      - id: s16-r1
+        marks: 2
+        criterionEn: "Writes optimal Gibbs policy pi*(y|x) with partition function Z(x)."
+        criterionZh: "正确写出 KL 约束最优策略的吉布斯形式及配分函数 Z(x)"
+      - id: s16-r2
+        marks: 1.5
+        criterionEn: "Inverts equation to express r*(x,y) = beta log(pi*/pi_ref) + beta log Z(x)."
+        criterionZh: "反解出隐式奖励表达式 r*(x,y) = β log(π*/π_ref) + β log Z(x)"
+      - id: s16-r3
+        marks: 1.5
+        criterionEn: "Substitutes into Bradley-Terry difference and proves prompt-only beta log Z(x) cancels identically."
+        criterionZh: "代入 Bradley-Terry 差分并阐明仅依赖 x 的 β log Z(x) 精确抵消"
+    explanationZh: |
+      DPO 论文最惊艳的一步代数魔法：**把难算的 $Z(x)$ 留在只与 $x$ 有关的常数项里，借 Bradley-Terry 成对做差一举消去**！

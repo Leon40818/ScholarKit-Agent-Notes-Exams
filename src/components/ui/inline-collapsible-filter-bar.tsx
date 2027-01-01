@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type * as React from 'react';
-import { ChevronUp, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
 import { useI18n } from '@/lib/i18n';
 import {
@@ -66,13 +66,13 @@ export interface InlineCollapsibleFilterBarProps {
   filterGroupId?: string;
   /**
    * Optional footer rendered at the bottom of the expanded panel.
-   * When omitted (`undefined`), renders a standard footer with `footerSummary`, optional reset action,
-   * and a primary "Done & collapse" button. Pass `null` to suppress the footer completely.
+   * When omitted (`undefined`), renders a compact footer ONLY when `footerSummary`/`summary`
+   * or an active `onReset` action is present (no redundant collapse button — the top-right
+   * `<UnifiedFilterTrigger variant="inline-expand" />` is the single collapse entry).
+   * Pass `null` to suppress the footer completely.
    */
   footer?: React.ReactNode;
   footerSummary?: React.ReactNode;
-  doneLabel?: React.ReactNode;
-  doneTestId?: string;
   className?: string;
   collapsedRowClassName?: string;
   bodyClassName?: string;
@@ -130,8 +130,6 @@ export function InlineCollapsibleFilterBar({
   filterGroupId,
   footer,
   footerSummary,
-  doneLabel,
-  doneTestId,
   className,
   collapsedRowClassName,
   bodyClassName,
@@ -214,14 +212,12 @@ export function InlineCollapsibleFilterBar({
     onOpenChangeRef.current(!open);
   }, [open]);
 
-  const handleCollapse = useCallback(() => {
-    onOpenChangeRef.current(false);
-  }, []);
-
   const resolvedResetText = resetLabel ?? (isEn ? 'Reset all' : '全部重置');
-  const resolvedDoneText = doneLabel ?? (isEn ? 'Done & collapse' : '完成并收起');
   const hasCustomCollapsedActions = collapsedActions !== undefined;
   const hasCustomFooter = footer !== undefined;
+  const resolvedFooterSummary = footerSummary ?? summary ?? null;
+  const showDefaultReset = totalActiveCount > 0 && Boolean(onReset);
+  const showDefaultFooter = Boolean(resolvedFooterSummary) || showDefaultReset;
 
   return (
     <PopoverOwnerContext.Provider value={ownerContext}>
@@ -348,13 +344,13 @@ export function InlineCollapsibleFilterBar({
                   {footer}
                 </div>
               ) : null
-            ) : (
+            ) : showDefaultFooter ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2 rounded-b-xl">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
-                  {footerSummary ?? summary ?? null}
+                  {resolvedFooterSummary}
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {totalActiveCount > 0 && onReset ? (
+                {showDefaultReset && onReset ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={onReset}
@@ -367,24 +363,10 @@ export function InlineCollapsibleFilterBar({
                       <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       <span>{resolvedResetText}</span>
                     </button>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    data-testid={doneTestId}
-                    onClick={handleCollapse}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1 rounded-lg border border-primary/40 bg-primary-soft/55 px-2.5 text-[11px] font-semibold text-primary transition-colors cursor-pointer',
-                      'hover:bg-primary-soft/80',
-                      'focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    )}
-                  >
-                    <span>{resolvedDoneText}</span>
-                    <ChevronUp className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-                  </button>
-                </div>
+                  </div>
+                ) : null}
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       </section>

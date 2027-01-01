@@ -1,9 +1,9 @@
 id: llm-systems-mock
 courseId: ml-transformer-demo
-title: "AI301 · Transformer & LLM Inference Full-Feature Mock Exam"
-subtitle: "覆盖第 1–3 周全部 15 个核心概念 · 12 题 · 41 分 · 全 8 类题型与完整难度/考察维度标注"
+title: "AI301 · Transformer & LLM Systems Full-Feature Mock Exam"
+subtitle: "覆盖第 1–4 周 24 个知识点 · 32 题（26 客观 + 6 主观大题）· 105 分 · 完整 IQR 四分位样本与全维度诊断"
 modeDefault: practice
-timeLimitMinutes: 45
+timeLimitMinutes: 90
 passingPercent: 70
 instructions: |
   - **Practice Mode（随堂练习）**：逐题即时判分、展示逐选项中文排错解析，并可在右侧滑出零模糊知识溯源抽屉不离场核对公式与对比矩阵。
@@ -484,3 +484,586 @@ questions:
             criterionZh: "指出跨过屋顶线拐点后转为算力受限且继续扩容会拉长 TPOT"
     explanationZh: |
       单请求显存 $= 2 \times 32 \times 8 \times 128 \times 2048 \times 2 = 2^{28}\text{ B} = 0.25\text{ GiB}$，故 $B = 4$ 占 **$1.0\text{ GiB}$**，$B_{\max} = 8.0 / 0.25 = \mathbf{32}$。
+
+  - id: q13
+    type: single_choice
+    marks: 3
+    estimatedSec: 85
+    cognitiveLevel: application
+    difficultyScore: 5
+    assessmentType: calculation_trace
+    conceptIds: ["trn-bf16-zero-memory"]
+    sourceRef: "rajbhandari2020:sec3"
+    stem: |
+      A team pretrains a **7B-parameter** Transformer ($\Psi = 7 \times 10^9$) in **BF16 mixed precision** with FP32 AdamW master/optimizer states ($16\Psi$ static baseline) across **$N_d = 8$ GPUs** using **ZeRO Stage 2**. Ignoring activations, how much static model, gradient, and optimizer memory is stored **per GPU**?
+    options:
+      - key: A
+        text: "$26.25\\text{ GB}$ ($3.75\\Psi$ bytes)"
+        rationaleZh: "正确：ZeRO-2 保留完整 BF16 参数（2Ψ），将 BF16 梯度（2Ψ）与 FP32 主权重+动量/方差（12Ψ）共 14Ψ 均分到 8 卡，单卡 = (2 + 14/8)Ψ = 3.75Ψ = 3.75 × 7 = 26.25 GB。"
+      - key: B
+        text: "$14.0\\text{ GB}$ ($2.0\\Psi$ bytes)"
+        rationaleZh: "干扰项（混淆阶段）：16Ψ / 8 = 2Ψ = 14.0 GB 是把参数也切分的 ZeRO Stage 3，而非保留完整参数的 Stage 2。"
+      - key: C
+        text: "$38.5\\text{ GB}$ ($5.5\\Psi$ bytes)"
+        rationaleZh: "干扰项（混淆阶段）：(4 + 12/8)Ψ = 5.5Ψ = 38.5 GB 是仅切分优化器状态的 ZeRO Stage 1。"
+      - key: D
+        text: "$112.0\\text{ GB}$ ($16\\Psi$ bytes)"
+        rationaleZh: "干扰项：16Ψ = 112.0 GB 是未启用任何 ZeRO 切分的标准 DDP 单卡静态显存。"
+    answer: ["A"]
+    explanationZh: |
+      牢记三阶单卡公式：DDP $= 16\Psi$，ZeRO-1 $= 4\Psi + \frac{12\Psi}{N_d}$，**ZeRO-2 $= 2\Psi + \frac{14\Psi}{N_d}$**，ZeRO-3 $= \frac{16\Psi}{N_d}$。代入 $N_d=8, \Psi=7\text{B}$ 得 $3.75 \times 7 = \mathbf{26.25\text{ GB}}$。
+
+  - id: q14
+    type: single_choice
+    marks: 3
+    estimatedSec: 75
+    cognitiveLevel: application
+    difficultyScore: 4
+    assessmentType: calculation_trace
+    conceptIds: ["trn-swiglu-moe"]
+    sourceRef: "shazeer2020:sec2"
+    stem: |
+      A Transformer layer with hidden dimension $d_{\text{model}} = 4096$ upgrades its standard 2-matrix ReLU FFN ($d_{\text{ff}} = 4 d_{\text{model}}$, total $8 d_{\text{model}}^2$ parameters) to a 3-matrix **SwiGLU** FFN. To keep total FFN parameter count **unchanged**, what should the SwiGLU intermediate width $d_{\text{swiglu}}$ be (rounded to a multiple of 256)?
+    options:
+      - key: A
+        text: "$\\approx 10,923 \\to 11,008$ ($\\frac{8}{3} d_{\\text{model}}$)"
+        rationaleZh: "正确：SwiGLU 含 W_gate、W_up、W_down 共 3 个矩阵，参数量为 3 × d_model × d_swiglu。令其等于 8 d_model^2 得 d_swiglu = (8/3) d_model ≈ 10,923（常对齐至 256 的倍数 11,008）。"
+      - key: B
+        text: "$16,384$ ($4 d_{\\text{model}}$)"
+        rationaleZh: "干扰项：保持 4 d_model 会使 3 矩阵总参数量膨胀至 12 d_model^2（暴涨 1.5 倍）。"
+      - key: C
+        text: "$8,192$ ($2 d_{\\text{model}}$)"
+        rationaleZh: "干扰项：2 d_model 仅产生 6 d_model^2 参数，比原 FFN 少了 25%。"
+      - key: D
+        text: "$21,845$ ($\\frac{16}{3} d_{\\text{model}}$)"
+        rationaleZh: "干扰项：多乘了一个因子 2，会导致参数量翻倍至 16 d_model^2。"
+    answer: ["A"]
+    explanationZh: |
+      由 $3 \cdot d_{\text{model}} \cdot d_{\text{swiglu}} = 8 d_{\text{model}}^2 \implies d_{\text{swiglu}} = \frac{8}{3} d_{\text{model}}$。
+
+  - id: q15
+    type: single_choice
+    marks: 3
+    estimatedSec: 90
+    cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: calculation_trace
+    conceptIds: ["inf-kv-cache", "srv-kv-quantization", "inf-mha-mqa-gqa"]
+    sourceRef: "ainslie2023:sec2 · kwon2023:sec4"
+    stem: |
+      A 32-layer GQA LLM ($n_{\mathrm{kv}} = 8$, $d_h = 128$) serves requests of length $S = 4096$ using **FP8 KV-Cache** ($b = 1\text{ Byte/element}$). What is the exact KV-Cache footprint for **one single request** ($B = 1$)? ($1\text{ GiB} = 2^{30}\text{ Bytes}$)
+    options:
+      - key: A
+        text: "$0.25\\text{ GiB}$ ($256\\text{ MiB}$)"
+        rationaleZh: "正确：2 × 32 × 8 × 128 × 4096 × 1 × 1 = 2 × 2^5 × 2^3 × 2^7 × 2^12 = 2^28 B = 0.25 GiB（256 MiB）。"
+      - key: B
+        text: "$0.50\\text{ GiB}$ ($512\\text{ MiB}$)"
+        rationaleZh: "干扰项：这是 FP16（b = 2 B）下的显存占用，忘记了题干已切换至 FP8（b = 1 B）。"
+      - key: C
+        text: "$0.125\\text{ GiB}$ ($128\\text{ MiB}$)"
+        rationaleZh: "干扰项：漏掉了同时存储 Key 与 Value 的首项因子 2。"
+      - key: D
+        text: "$1.00\\text{ GiB}$ ($1024\\text{ MiB}$)"
+        rationaleZh: "干扰项：将查询头 n_q = 32 误代为 n_kv，高估了 4 倍。"
+    answer: ["A"]
+    explanationZh: |
+      写成 2 的幂极速口算：$2^1 \times 2^5 \times 2^3 \times 2^7 \times 2^{12} \times 2^0 = 2^{28}\text{ B} = \frac{2^{28}}{2^{30}}\text{ GiB} = \mathbf{0.25\text{ GiB}}$。
+
+  - id: q16
+    type: single_choice
+    marks: 3
+    estimatedSec: 95
+    cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: calculation_trace
+    conceptIds: ["srv-speculative-decoding"]
+    sourceRef: "leviathan2023:sec2"
+    stem: |
+      In Speculative Decoding, a draft model costs $c = T_q / T_p = 0.05$ relative to a target forward pass, proposes $\gamma = 5$ draft tokens per round, and achieves per-token acceptance rate $\alpha = 0.70$ (giving expected accepted tokens per round $\mathbb{E}[N] = \frac{1 - 0.7^6}{1 - 0.7} \approx 2.94$). Under memory-bandwidth-bound decoding, what is the approximate **net speedup**?
+    options:
+      - key: A
+        text: "$\\approx 2.35\\times$"
+        rationaleZh: "正确：每轮总时间成本为 (γ·c + 1) T_p = (5×0.05 + 1) T_p = 1.25 T_p，期望产出 2.94 tokens，净加速比 = 2.94 / 1.25 ≈ 2.35×。"
+      - key: B
+        text: "$\\approx 2.94\\times$"
+        rationaleZh: "干扰项：忘记在分母中计入 5 步草稿模型的开销 γ·c = 0.25 T_p。"
+      - key: C
+        text: "$\\approx 4.00\\times$"
+        rationaleZh: "干扰项：误按 100% 全接受（产出 5 tokens）计算 5 / 1.25 = 4.00×，忽略了 α = 0.70 的拒绝回滚。"
+      - key: D
+        text: "$\\approx 0.80\\times$ (net slowdown)"
+        rationaleZh: "干扰项：将公式上下颠倒成了 1 / 1.25。"
+    answer: ["A"]
+    explanationZh: |
+      投机解码带宽受限净加速比公式：$\text{Speedup} = \frac{\mathbb{E}[N]}{\gamma c + 1} = \frac{2.94}{5 \times 0.05 + 1} = \frac{2.94}{1.25} \approx \mathbf{2.35\times}$。
+
+  - id: q17
+    type: single_choice
+    marks: 3
+    estimatedSec: 80
+    cognitiveLevel: application
+    difficultyScore: 5
+    assessmentType: calculation_trace
+    conceptIds: ["attn-complexity", "attn-scaled-dot"]
+    sourceRef: "vaswani2017:sec4"
+    stem: |
+      Consider a single Transformer attention layer with hidden width $d = 4096$. Compare the approximate scaling ratio between pairwise attention cost ($2 n^2 d$) and linear Q/K/V/O projection cost ($8 n d^2$). At roughly what sequence length $n$ do pairwise attention FLOPs overtake projection FLOPs?
+    options:
+      - key: A
+        text: "$n > 4 d = 16,384$ tokens"
+        rationaleZh: "正确：令 2 n^2 d = 8 n d^2 约去 2nd 得 n = 4d = 16,384。低于 16K 时线性投影主导算力，超过 16K 后二次注意力算力正式反超。"
+      - key: B
+        text: "$n > d / 4 = 1,024$ tokens"
+        rationaleZh: "干扰项：把系数比 8/2 = 4 算反成了 1/4。"
+      - key: C
+        text: "$n > d = 4,096$ tokens"
+        rationaleZh: "干扰项：忽略了 4 个线性投影矩阵（W_Q, W_K, W_V, W_O）共 8 n d^2 与注意力 2 n^2 d 之间 4 倍常数差。"
+      - key: D
+        text: "Pairwise attention FLOPs never overtake linear projection FLOPs at any finite $n$."
+        rationaleZh: "干扰项：二次项 O(n^2 d) 随 n 增长速度严格快于线性项 O(n d^2)，超过拐点后必然反超。"
+    answer: ["A"]
+    explanationZh: |
+      联立 $2 n^2 d = 8 n d^2 \implies n = 4d = 4 \times 4096 = \mathbf{16,384}$；这解释了为何 32K–128K 长上下文必须叠加 FlashAttention 与稀疏/环形优化。
+
+  - id: q18
+    type: single_choice
+    marks: 3
+    estimatedSec: 85
+    cognitiveLevel: application
+    difficultyScore: 6
+    assessmentType: calculation_trace
+    conceptIds: ["inf-paged-attention", "inf-kv-cache"]
+    sourceRef: "kwon2023:sec4"
+    stem: |
+      Under **PagedAttention** with fixed block size $B_{\text{blk}} = 16$ tokens, an active request currently has length $S = 100$ tokens (with max generation cap $2048$). Compared against static contiguous pre-allocation reserving all $2048$ slots, how many **physical KV token slots** are actually allocated and how many remain wasted as internal fragmentation?
+    options:
+      - key: A
+        text: "$112$ slots allocated ($7$ blocks), wasting only $12$ slots (vs. $1,948$ wasted under static pre-allocation)."
+        rationaleZh: "正确：ceil(100 / 16) = 7 个物理块 = 112 个槽位，仅最后一块产生 112 - 100 = 12 个内部碎片槽位（碎片上限恒 < B_blk），相比静态预留节省了 1,936 槽位。"
+      - key: B
+        text: "$100$ slots allocated with $0$ fragmentation."
+        rationaleZh: "干扰项：固定 16-token 块粒度必然在最后一个未满块产生 12 个内部碎片，并非绝对零碎片。"
+      - key: C
+        text: "$128$ slots allocated ($8$ blocks), wasting $28$ slots."
+        rationaleZh: "干扰项：7 × 16 = 112 已足以容纳 100 个 token，无需分配第 8 块。"
+      - key: D
+        text: "$2,048$ slots allocated immediately on request arrival to guarantee contiguous HBM reads."
+        rationaleZh: "干扰项：这正是 PagedAttention 要淘汰的传统静态连续预留策略。"
+    answer: ["A"]
+    explanationZh: |
+      按需分页核心公式：已分配块数 $= \lceil S / B_{\text{blk}} \rceil = \lceil 100/16 \rceil = 7$ 块（$112$ 槽位），最大内部碎片严格有界且 $< B_{\text{blk}}$。
+
+  - id: q19
+    type: single_choice
+    marks: 3
+    estimatedSec: 70
+    cognitiveLevel: understanding
+    difficultyScore: 4
+    assessmentType: boundary_discrimination
+    conceptIds: ["trn-rmsnorm-preln"]
+    sourceRef: "zhang2019:sec3"
+    stem: |
+      Which statement accurately contrasts **Pre-LN RMSNorm** against the original 2017 **Post-LN LayerNorm** in deep Transformer training?
+    options:
+      - key: A
+        text: "Pre-LN keeps an uninterrupted identity residual path for stable deep gradients, and RMSNorm drops mean subtraction to cut normalization overhead without hurting convergence."
+        rationaleZh: "正确：Pre-LN 把归一化移入子层分支内保护了残差恒等梯度通道；RMSNorm 去掉均值中心化节省一次归约，提速 10%–40% 且精度无损。"
+      - key: B
+        text: "Pre-LN places normalization after the residual addition so every layer's output variance is clipped to 1.0 before entering the next block."
+        rationaleZh: "干扰项（定义颠倒）：把归一化放在残差相加之后是 Post-LN，而非 Pre-LN。"
+      - key: C
+        text: "RMSNorm replaces scaling weights $\\gamma$ with mean subtraction only, eliminating all learnable parameters in normalization layers."
+        rationaleZh: "干扰项（算子反转）：RMSNorm 去掉的是「减均值」，保留的是均方根缩放与可学习增益参数 γ。"
+      - key: D
+        text: "Post-LN eliminates the need for learning-rate warmup in 100-layer networks, whereas Pre-LN diverges without long warmup."
+        rationaleZh: "干扰项（稳定性颠倒）：恰恰相反，Post-LN 高度依赖长 warmup 才不发散，而 Pre-LN 大幅降低了对 warmup 的脆弱依赖。"
+    answer: ["A"]
+    explanationZh: |
+      两项正交改进：**Pre-LN** 稳梯度（残差高速路），**RMSNorm** 省算子（去均值保留 RMS 缩放）。
+
+  - id: q20
+    type: single_choice
+    marks: 3
+    estimatedSec: 75
+    cognitiveLevel: analysis
+    difficultyScore: 6
+    assessmentType: boundary_discrimination
+    conceptIds: ["trn-long-context-yarn", "attn-positional"]
+    sourceRef: "peng2023:sec3"
+    stem: |
+      When extending a 4K-pretrained RoPE model to **64K context** ($s = 16$), how does **YaRN (NTK-by-parts)** fundamentally differ from naive **linear Position Interpolation (PI)**?
+    options:
+      - key: A
+        text: "YaRN leaves high-frequency local RoPE dimensions unscaled, selectively interpolates low-frequency global dimensions, and adds an attention temperature factor to keep softmax entropy stable."
+        rationaleZh: "正确：线性 PI 把所有频率一刀切除以 16 导致近邻词序模糊；YaRN 分频带保留高频、插值低频并补温度缩放，兼顾局部精度与长程外推。"
+      - key: B
+        text: "YaRN divides every RoPE dimension uniformly by $s = 16$ while linear PI only rescales the highest-frequency pair."
+        rationaleZh: "干扰项（对象颠倒）：统一除以 s 正是线性 PI 的做法；YaRN 刻意不压缩高频局部维。"
+      - key: C
+        text: "YaRN replaces RoPE with learned absolute positional embeddings trained from scratch on 64K tokens."
+        rationaleZh: "干扰项：YaRN 仍在原有 RoPE 旋转基上做分频修正，不退回学习型绝对位置表。"
+      - key: D
+        text: "YaRN eliminates the need for FlashAttention or Ring Attention by compressing 64K KV-Cache tensors into a fixed 4K buffer."
+        rationaleZh: "干扰项：YaRN 解决的是位置角度分布外推问题，不改变 KV-Cache 随序列长度增长的显存规模。"
+    answer: ["A"]
+    explanationZh: |
+      抓核心对比：线性 PI「全频一刀切」伤近邻；YaRN「高频不动保局部 + 低频插值延全局 + 温度稳熵」。
+
+  - id: q21
+    type: single_choice
+    marks: 3
+    estimatedSec: 75
+    cognitiveLevel: understanding
+    difficultyScore: 5
+    assessmentType: boundary_discrimination
+    conceptIds: ["trn-bf16-zero-memory"]
+    sourceRef: "rajbhandari2020:sec3"
+    stem: |
+      Comparing **ZeRO Stage 1**, **ZeRO Stage 2**, and **ZeRO Stage 3** against standard **DDP**, at which exact stage does total inter-GPU collective communication volume first exceed DDP's $2\Psi$ baseline?
+    options:
+      - key: A
+        text: "**ZeRO Stage 3** ($3\\Psi$, i.e. $1.5\\times$ DDP), because sharded model parameters must be AllGathered before forward and backward passes."
+        rationaleZh: "正确：Stage 1 与 Stage 2 仅将 AllReduce 拆为等量的 ReduceScatter + AllGather（总通信量仍恒为 2Ψ）；直到 Stage 3 切分模型参数才新增一次前/反向 AllGather，总通信升至 3Ψ（1.5×）。"
+      - key: B
+        text: "**ZeRO Stage 1**, because partitioning FP32 optimizer states doubles gradient synchronization traffic."
+        rationaleZh: "干扰项：Stage 1 通信量与标准 DDP 完全相同（2Ψ），不增加额外带宽成本。"
+      - key: C
+        text: "**ZeRO Stage 2**, because sharding gradients requires an extra AllReduce after every micro-batch."
+        rationaleZh: "干扰项：Stage 2 用 ReduceScatter 替代 AllReduce，通信量仍保持 2Ψ，这也是它成为单机多卡甜点区的核心原因。"
+      - key: D
+        text: "None of the stages; ZeRO-3 strictly reduces communication volume below DDP."
+        rationaleZh: "干扰项：ZeRO-3 是用 1.5× 通信带宽换取最大线性显存切分，并非降低通信量。"
+    answer: ["A"]
+    explanationZh: |
+      工程铁律：ZeRO-1 & ZeRO-2 通信量 $= 1.0\times$ DDP（零额外通信），**ZeRO-3 通信量 $= 1.5\times$ DDP**。
+
+  - id: q22
+    type: single_choice
+    marks: 3
+    estimatedSec: 75
+    cognitiveLevel: understanding
+    difficultyScore: 5
+    assessmentType: boundary_discrimination
+    conceptIds: ["trn-rlhf-dpo-alignment"]
+    sourceRef: "rafailov2023:sec4"
+    stem: |
+      Which contrast between **RLHF (PPO)** and **Direct Preference Optimization (DPO)** is completely accurate?
+    options:
+      - key: A
+        text: "PPO requires 4 resident models (Policy, Reference, Reward, Critic) with online rollouts, whereas DPO drops the Reward and Critic models to train directly on offline $(y_w, y_l)$ pairs with 2 models."
+        rationaleZh: "正确：PPO 需 4 模型驻留与在线生成探索；DPO 通过闭式隐式奖励映射消除了独立奖励模型与 Critic，仅需 Policy + 冻结 Reference 2 个模型即可在离线偏好对上稳定优化。"
+      - key: B
+        text: "DPO eliminates the frozen reference policy $\\pi_{\\text{ref}}$ altogether so KL regularization is no longer needed."
+        rationaleZh: "干扰项（高频坑）：DPO 损失函数明确包含 log(π_θ / π_ref)，必须保留冻结参考模型 π_ref 提供 KL 锚点。"
+      - key: C
+        text: "PPO operates purely on static offline datasets with zero sampling, whereas DPO requires continuous online reinforcement learning rollouts."
+        rationaleZh: "干扰项（范式颠倒）：PPO 是在线 on-policy 采样，标准 DPO 才是离线静态偏好对训练。"
+      - key: D
+        text: "DPO optimizes an unregularized cross-entropy loss over chosen responses $y_w$ only, ignoring rejected responses $y_l$."
+        rationaleZh: "干扰项：只用 y_w 做交叉熵是 SFT 而非 DPO；DPO 核心是拉大 y_w 与 y_l 的对数概率比差值。"
+    answer: ["A"]
+    explanationZh: |
+      **4 模型在线（PPO） vs. 2 模型离线（DPO）**——但切记 DPO 仍必须保留冻结参考模型 $\pi_{\text{ref}}$ 与 $\beta$ 惩罚项。
+
+  - id: q23
+    type: single_choice
+    marks: 3
+    estimatedSec: 85
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: boundary_discrimination
+    conceptIds: ["srv-moe-expert-parallelism", "trn-swiglu-moe"]
+    sourceRef: "shazeer2020:sec3"
+    stem: |
+      When serving a 64-expert sparse MoE LLM ($k = 2$) across an 8-GPU node at high concurrency, why do modern engines often pair **Data Parallelism (DP) for Attention** with **Expert Parallelism (EP) for FFN** rather than running pure Tensor Parallelism (TP=8) across every expert?
+    options:
+      - key: A
+        text: "DP+EP avoids duplicating KV-Cache across TP ranks and pools tokens across DP replicas into larger per-expert GEMMs, trading TP's frequent AllReduce for All-to-All token dispatch."
+        rationaleZh: "正确：注意力侧用 DP 可避免跨卡复制或小头切分浪费 KV 显存，同时把 8 份副本的 token 经 All-to-All 汇聚到各卡专家，让单专家矩阵乘尺寸放大 8 倍以迈向算力受限区。"
+      - key: B
+        text: "EP eliminates all inter-GPU communication during MoE inference, whereas TP requires network transfers."
+        rationaleZh: "干扰项：EP 并非零通信，每层 MoE 仍需执行两次 All-to-All（分发 token + 汇总输出）。"
+      - key: C
+        text: "Pure TP cannot mathematically compute SiLU activations inside SwiGLU experts."
+        rationaleZh: "干扰项：TP 完全可以计算 SwiGLU（列切分 W_gate/W_up、行切分 W_down），缺点是小专家切太碎导致显存带宽低效与通信频繁。"
+      - key: D
+        text: "EP forces every token to execute all 64 experts sequentially on a single GPU."
+        rationaleZh: "干扰项：每个 token 仍只激活 top-k = 2 个专家并由持有对应专家的 GPU 并行执行。"
+    answer: ["A"]
+    explanationZh: |
+      MoE 生产部署黄金组合：**Attention DP（省 KV 冗余）+ FFN EP（聚批提专家算术强度）**，核心代价转向监控 All-to-All 负载均衡。
+
+  - id: q24
+    type: single_choice
+    marks: 3
+    estimatedSec: 80
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: boundary_discrimination
+    conceptIds: ["srv-disaggregated-serving", "srv-continuous-batching"]
+    sourceRef: "zhong2024:sec3 · yu2022:sec3"
+    stem: |
+      Both **Chunked Prefill** and **Prefill-Decode (PD) Disaggregation** mitigate decode TPOT spikes caused by long prompts. Which criterion best distinguishes **when PD Disaggregation beats colocated Chunked Prefill**?
+    options:
+      - key: A
+        text: "In multi-node / multi-GPU clusters with fast RDMA/NVLink where independent parallelism strategies (e.g. high-compute Prefill pool vs. large-HBM Decode pool) and strict TTFT/TPOT isolation justify one-time KV transfer."
+        rationaleZh: "正确：单卡或慢互联下 Chunked Prefill 零 KV 拷贝更划算；当集群多机多卡且互联足够快时，PD 分离能分别定制最优并行度并彻底隔离 TTFT 与 TPOT SLO。"
+      - key: B
+        text: "On a single standalone GPU with no interconnect, because PD Disaggregation splits one chip into two independent HBM banks."
+        rationaleZh: "干扰项：单张 GPU 无法物理隔离两套实例池，单卡场景只能依赖 Chunked Prefill。"
+      - key: C
+        text: "Only when KV-Cache is disabled and prompts are recomputed on every decode step."
+        rationaleZh: "干扰项：PD 分离的核心机制恰恰是在 Prefill 池算完后通过高速网络移交完整 KV-Cache 给 Decode 池。"
+      - key: D
+        text: "Whenever the workload consists exclusively of 16-token ultra-short prompts with zero long-context traffic."
+        rationaleZh: "干扰项：超短提示词几乎不阻塞 Decode，跨节点传输 KV 反而得不偿失。"
+    answer: ["A"]
+    explanationZh: |
+      单机轻量抗抖动选 **Chunked Prefill**；大规模多机异构集群严守双 SLO 且具备高速互联（NVLink/RDMA）选 **PD 分离**。
+
+  - id: q25
+    type: multi_choice
+    marks: 3
+    estimatedSec: 95
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: misconception_critique
+    conceptIds: ["trn-bf16-zero-memory"]
+    sourceRef: "rajbhandari2020:sec3"
+    stem: |
+      Select **ALL** statements that accurately refute common misconceptions about **BF16 mixed-precision training** and **ZeRO memory sharding**.
+    options:
+      - key: A
+        text: "BF16 avoids FP16's frequent gradient overflow without dynamic loss scaling because BF16 retains FP32's full 8-bit exponent range."
+        rationaleZh: "正确：BF16 拥有与 FP32 一致的 8 位指数（范围 ~1e38），不像 5 位指数的 FP16（上限仅 65504）动辄上溢下溢。"
+      - key: B
+        text: "In BF16 AdamW training, optimizer states and FP32 master weights ($12\\Psi$) consume $3\\times$ more memory than the BF16 parameters and gradients combined ($4\\Psi$)."
+        rationaleZh: "正确：2Ψ 参数 + 2Ψ 梯度 = 4Ψ，而 FP32 主权重(4Ψ) + 动量(4Ψ) + 方差(4Ψ) = 12Ψ，正好占总静态显存 16Ψ 的 75%（3 倍）。"
+      - key: C
+        text: "ZeRO Stage 2 shards gradients without increasing collective communication volume beyond standard DDP ($2\\Psi$)."
+        rationaleZh: "正确：ZeRO-2 通信量严格持平 DDP，是破解优化器显存墙的零通信惩罚利器。"
+      - key: D
+        text: "Enabling ZeRO Stage 3 automatically eliminates activation memory so gradient checkpointing is never needed on long sequences."
+        rationaleZh: "错误（核心误区）：ZeRO 1–3 仅切分模型静态状态（参数/梯度/优化器），不切分前向激活值；长序列激活显存仍需 FlashAttention、激活重计算或序列并行化解。"
+    answer: ["A", "B", "C"]
+    explanationZh: |
+      D 是分布式训练最常见误区之一：**ZeRO 管静态状态（$16\Psi$），激活值另有激活重计算与 Ring/FlashAttention 负责**。
+
+  - id: q26
+    type: single_choice
+    marks: 3
+    estimatedSec: 70
+    cognitiveLevel: understanding
+    difficultyScore: 4
+    assessmentType: misconception_critique
+    conceptIds: ["trn-rmsnorm-preln"]
+    sourceRef: "zhang2019:sec3"
+    stem: |
+      A junior engineer argues: *"Switching from LayerNorm to RMSNorm will break deep Transformer convergence because RMSNorm removes mean-centering and cuts half the learnable scale parameters."* What is the most accurate critique of this claim?
+    options:
+      - key: A
+        text: "Empirical and theoretical analyses show re-scaling invariance drives LayerNorm's stability; RMSNorm retains the learnable gain $\\gamma$ (dropping only the shift $\\beta$ and mean pass) and matches convergence while running 10%–40% faster."
+        rationaleZh: "正确：LayerNorm 真正起稳定作用的是缩放不变性而非均值平移；RMSNorm 保留缩放增益 γ、仅去掉减均值与偏置 β，收敛精度持平且显著减少归约耗时。"
+      - key: B
+        text: "The engineer is correct: RMSNorm only works on 2-layer toy models and cannot scale beyond 1B parameters."
+        rationaleZh: "干扰项：Llama、Qwen、DeepSeek 等百亿至万亿级前沿模型几乎全部采用 RMSNorm。"
+      - key: C
+        text: "RMSNorm actually adds two extra mean-subtraction passes per layer, making it slower than LayerNorm."
+        rationaleZh: "干扰项：RMSNorm 恰恰省去了均值计算这一趟统计归约，速度更快。"
+      - key: D
+        text: "RMSNorm removes all residual connections from the Transformer block."
+        rationaleZh: "干扰项：RMSNorm 只是归一化算子，与 Pre-LN 残差连接完全正交共存。"
+    answer: ["A"]
+    explanationZh: |
+      RMSNorm 的关键洞见：**重缩放不变性（Re-scaling invariance）** 贡献了主要稳定性，去均值换取更低显存读写延迟。
+
+  - id: q27
+    type: single_choice
+    marks: 3
+    estimatedSec: 80
+    cognitiveLevel: analysis
+    difficultyScore: 7
+    assessmentType: misconception_critique
+    conceptIds: ["trn-rlhf-dpo-alignment"]
+    sourceRef: "rafailov2023:sec4"
+    stem: |
+      Which critique accurately exposes a **subtle flaw** in the claim: *"Because DPO removes the explicit reward model and PPO loop, setting $\beta = 0$ and discarding $\pi_{\text{ref}}$ gives an even faster, strictly superior alignment algorithm"*?
+    options:
+      - key: A
+        text: "Removing $\\pi_{\\text{ref}}$ and $\\beta$ eliminates the KL trust-region anchor, allowing $\\pi_\\theta$ to collapse probability mass onto narrow preference heuristics and suffer catastrophic reward hacking / degeneration."
+        rationaleZh: "正确：β 与冻结参考模型 π_ref 构成 DPO 的隐式 KL 信任域约束；若取消它（β=0 甚至退化失锚），模型会疯狂压低 y_l 概率甚至同步压低 y_w，诱发语言能力崩塌。"
+      - key: B
+        text: "Without $\\pi_{\\text{ref}}$, DPO automatically turns into FlashAttention and stops updating model weights."
+        rationaleZh: "干扰项：完全混淆了对齐目标函数与底层注意力算子。"
+      - key: C
+        text: "Setting $\\beta = 0$ forces DPO to instantiate a 4-model PPO Critic loop in GPU memory."
+        rationaleZh: "干扰项：β 是标量超参，设 0 不会引入额外模型，而是让损失梯度直接退化为零（log σ(0) 常数）。"
+      - key: D
+        text: "The claim is valid: $\\pi_{\\text{ref}}$ is purely an optional logging metric never used inside $\\mathcal{L}_{\\text{DPO}}$."
+        rationaleZh: "干扰项：π_ref 的对数概率是 DPO 闭式隐式奖励的核心分母项，绝非可选日志。"
+    answer: ["A"]
+    explanationZh: |
+      $\mathcal{L}_{\text{DPO}}$ 依赖 $\beta \log(\pi_\theta / \pi_{\text{ref}})$：既防止偏离预训练语言分布，又给每个偏好对赋予自适应梯度权重。
+
+  - id: q28
+    type: single_choice
+    marks: 3
+    estimatedSec: 80
+    cognitiveLevel: analysis
+    difficultyScore: 6
+    assessmentType: misconception_critique
+    conceptIds: ["trn-swiglu-moe", "srv-moe-expert-parallelism"]
+    sourceRef: "shazeer2020:sec2"
+    stem: |
+      A product manager assumes: *"An 8×7B Sparse MoE model activating $k = 2$ experts per token has only ~13B active parameters, so it requires the same GPU HBM capacity to host as a dense 13B model."* What is the exact flaw in this reasoning?
+    options:
+      - key: A
+        text: "Sparse activation cuts per-token **FLOPs** to ~13B scale, but **all 8 experts' weights (~47B total params)** must still reside in GPU HBM simultaneously so any token can route to any expert."
+        rationaleZh: "正确：MoE 解耦的是「计算量（仅算激活的 top-k 专家）」与「总参数容量」，但所有未激活专家的权重仍必须常驻显存随时待命，因此 HBM 容量看总参数（~47B）而非激活参数（~13B）！"
+      - key: B
+        text: "Actually, an 8×7B MoE executes all 8 experts on every token, so its FLOPs equal a 56B dense model."
+        rationaleZh: "干扰项：每 token 仅路由执行 top-k = 2 个专家，单 token 算力确实接近 13B 级稠密模型。"
+      - key: C
+        text: "Sparse MoE eliminates KV-Cache altogether, so total HBM usage is smaller than a 7B dense model."
+        rationaleZh: "干扰项：MoE 仅替换 FFN 层，注意力层的 KV-Cache 照常存在。"
+      - key: D
+        text: "The reasoning is completely sound because inactive experts are unloaded to CPU disk between tokens with zero latency."
+        rationaleZh: "干扰项：PCIe/NVMe 带宽远低于 GPU HBM（相差数十至上百倍），逐 token 换入专家会令 TPOT 暴跌至不可用。"
+    answer: ["A"]
+    explanationZh: |
+      MoE 必背辨析：**算力（FLOPs）看激活参数，显存容量（HBM）看总参数**！
+
+  - id: q29
+    type: multi_choice
+    marks: 3
+    estimatedSec: 95
+    cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: misconception_critique
+    conceptIds: ["trn-long-context-yarn", "inf-flash-attention"]
+    sourceRef: "peng2023:sec3 · dao2022:sec3"
+    stem: |
+      Select **ALL** statements that accurately describe long-context scaling with **YaRN** and **Ring Attention** (rejecting common misconceptions).
+    options:
+      - key: A
+        text: "Ring Attention distributes a long sequence across $P$ GPUs and overlaps K/V block communication with local FlashAttention tile computation, enabling exact full attention beyond single-GPU HBM."
+        rationaleZh: "正确：Ring Attention 结合块级异步通信与 FlashAttention，实现精确全注意力在百万级上下文的跨卡扩展。"
+      - key: B
+        text: "YaRN requires far fewer fine-tuning tokens than training from scratch at 128K because it preserves high-frequency local RoPE geometry while smoothly stretching low-frequency dimensions."
+        rationaleZh: "正确：保护高频局部维极大降低了长窗口微调对短文能力的破坏，少量长文续训即可快速收敛。"
+      - key: C
+        text: "Even with YaRN and Ring Attention, full self-attention's aggregate compute FLOPs across the cluster still scale quadratically as $O(N^2 d)$ with sequence length $N$."
+        rationaleZh: "正确：Ring Attention 解决的是显存与并行扩展问题，总计算量仍是精确注意力的 O(N^2 d)，并未变成线性复杂度。"
+      - key: D
+        text: "Ring Attention approximates attention by restricting each GPU to attend only to its own local sequence shard without exchanging K/V blocks."
+        rationaleZh: "错误（核心误区）：Ring Attention 正是通过在逻辑环上轮转全部 K/V 块保证每个 Query 看到完整上下文，做到数学严格精确。"
+    answer: ["A", "B", "C"]
+    explanationZh: |
+      区分「分布式精确并行（Ring Attention，仍 $O(N^2 d)$ 总 FLOPs）」与「局部窗口近似（Sliding Window）」。
+
+  - id: q30
+    type: short_answer
+    marks: 4
+    estimatedSec: 170
+    cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: diagnosis_and_fix
+    conceptIds: ["srv-moe-expert-parallelism", "trn-swiglu-moe"]
+    sourceRef: "shazeer2020:sec3"
+    stem: |
+      A 64-expert MoE model deployed with **EP = 8** exhibits severe P99 TPOT spikes during peak traffic: telemetry reveals GPU-3 receives **4.2× more tokens** than the median GPU per layer while the other 7 GPUs sit idle at the All-to-All barrier. Diagnose both the **training-time root cause** and the **serving-time mitigation** to restore low-variance TPOT.
+    referenceAnswerEn: |
+      - **Root Cause (Routing Skew / Collapse):** Without effective load balancing during training (or under domain-shifted traffic), router gates concentrate tokens onto a few "hot" experts; because All-to-All is a synchronous collective, all 8 GPUs stall on the slowest straggler GPU-3.
+      - **Training Fix:** Add an **auxiliary load-balancing loss** (or auxiliary-loss-free dynamic router bias updates) penalizing skewed expert token fractions and router probabilities.
+      - **Serving Mitigations:** Deploy **redundant replicas of hot experts** across idle GPUs (dynamic expert placement), apply capacity-factor token dropping/overflow routing where acceptable, and overlap communication with compute via micro-batch pipelining.
+    referenceAnswerZh: |
+      - **根因诊断（路由偏斜与木桶同步栅栏）：** 路由分布高度向少数热门专家倾斜，导致 GPU-3 负载达中位数的 4.2 倍；而 All-to-All 属于全局同步集合通信，其余 7 卡被迫空等最慢卡，直接拉爆 P99 TPOT。
+      - **训练期根治：** 引入**辅助负载均衡损失（Auxiliary Load-Balancing Loss）**或无损路由动态偏置均衡，迫使各专家分摊均匀 token 比例。
+      - **推理期工程缓解：** 为热门专家在闲置卡上部署**冗余副本（Redundant Hot-Expert Placement）**分流、合理配置容量因子并采用双微批通信-计算流水线掩盖 All-to-All 延迟。
+    rubric:
+      - id: q30-r1
+        marks: 1.5
+        criterionEn: "Diagnoses skewed expert routing turning All-to-All synchronization into a straggler bottleneck."
+        criterionZh: "准确指出路由倾斜导致 GPU-3 成木桶短板，拖慢全局 All-to-All 同步"
+      - id: q30-r2
+        marks: 1.5
+        criterionEn: "Prescribes training-time load-balancing loss or bias-based routing balance."
+        criterionZh: "给出训练期负载均衡损失或动态路由偏置均衡方案"
+      - id: q30-r3
+        marks: 1
+        criterionEn: "Prescribes serving-time hot-expert replication / communication-compute overlap."
+        criterionZh: "给出推理期热点专家冗余副本或通信计算重叠优化"
+    explanationZh: |
+      MoE 排障双视角：训练看**均衡损失防塌缩**，推理看**热点专家副本 + 通信掩盖抗尾延迟**。
+
+  - id: q31
+    type: short_answer
+    marks: 5
+    estimatedSec: 195
+    cognitiveLevel: application
+    difficultyScore: 9
+    assessmentType: solution_design
+    conceptIds: ["trn-long-context-yarn", "trn-bf16-zero-memory", "trn-rlhf-dpo-alignment"]
+    sourceRef: "peng2023:sec3 · rajbhandari2020:sec3 · rafailov2023:sec4"
+    stem: |
+      Your lab has a single **8×80GB H100** node and needs to adapt a pretrained **7B 4K-context** LLM into a **64K-context instruction-following assistant** within a tight compute budget. Design a complete two-stage post-training pipeline covering **(1)** context-window extension & activation memory, **(2)** distributed optimizer sharding choice, and **(3)** preference alignment algorithm selection, justifying every decision quantitatively or architecturally.
+    referenceAnswerEn: |
+      1. **Stage 1 — Long-Context Extension (4K → 64K):** Apply **YaRN** (NTK-by-parts RoPE scaling + temperature scaling) so high-frequency local geometry survives with minimal continued-pretraining tokens; enable **FlashAttention + Ring Attention (or Ulysses Sequence Parallelism)** + activation checkpointing so 64K activations fit within 80 GB per GPU without $O(N^2)$ HBM blowup.
+      2. **Distributed Memory Choice:** A 7B BF16+AdamW model needs $16\Psi = 112\text{ GB}$ static state (OOM in DDP). Choose **ZeRO Stage 2** across $N_d = 8$ GPUs, slashing static state to $2\Psi + 14\Psi/8 = \mathbf{26.25\text{ GB/GPU}}$ with **zero extra communication** over DDP (leaving >50 GB/GPU for 64K activations); reserve ZeRO-3 only if sequence activations still overflow.
+      3. **Stage 2 — Preference Alignment:** Select **DPO** over 4-model RLHF (PPO): DPO holds only **2 models** (Policy + frozen Reference) in HBM, runs stably with supervised cross-entropy on curated offline $(y_w, y_l)$ pairs, and avoids PPO's online rollout latency and critic/reward tuning cost under a tight 8-GPU budget.
+    referenceAnswerZh: |
+      1. **阶段一 · 长上下文外推（4K → 64K）：** 采用 **YaRN** 分频带 RoPE 外推与温度修正以低成本保住局部位置精度；叠加 **FlashAttention + Ring Attention（序列并行）+ 激活重计算**，消除 64K 长序列 $O(N^2)$ 显存峰值。
+      2. **分布式显存方案：** 7B 模型 BF16+AdamW 静态占用 $16\Psi = 112\text{ GB}$（DDP 必 OOM）；8 卡下优选 **ZeRO Stage 2**，将单卡静态显存压至 $3.75\Psi = \mathbf{26.25\text{ GB}}$ 且**相对 DDP 通信零增加**，留出 >50 GB 激活余量（仅在极长序列仍 OOM 时切 ZeRO-3）。
+      3. **阶段二 · 偏好对齐：** 在单机 8 卡紧预算下优选 **DPO** 而非 4 模型 PPO：仅需驻留 Policy + 冻结 Reference **2 个模型**，省去独立奖励与 Critic 模型及在线采样开销，用离线偏好对稳定收敛（合理设置 $\beta$ 防退化）。
+    rubric:
+      - id: q31-r1
+        marks: 2
+        criterionEn: "Selects YaRN + FlashAttention/Ring Attention/activation checkpointing for 4K -> 64K scaling."
+        criterionZh: "合理组合 YaRN 与 FlashAttention / Ring Attention / 激活重计算实现 64K 扩窗"
+      - id: q31-r2
+        marks: 1.5
+        criterionEn: "Computes 112 GB baseline and justifies ZeRO-2 (26.25 GB/GPU, 1x DDP comm) over DDP/ZeRO-3."
+        criterionZh: "算出 112 GB 基线并量化论证优选 ZeRO-2（26.25 GB/卡且零额外通信）"
+      - id: q31-r3
+        marks: 1.5
+        criterionEn: "Selects DPO over 4-model PPO for 2-model HBM footprint, stability, and budget efficiency."
+        criterionZh: "论证紧预算下选 DPO（2 模型、稳定离线监督损失）优于 4 模型 PPO"
+    explanationZh: |
+      一道打通第 4 周三大核心（YaRN、ZeRO-2 量化选型、DPO 紧预算对齐）的综合架构设计压轴题。
+
+  - id: q32
+    type: short_answer
+    marks: 5
+    estimatedSec: 185
+    cognitiveLevel: analysis
+    difficultyScore: 8
+    assessmentType: comparative_tradeoff
+    conceptIds: ["trn-rmsnorm-preln", "trn-rlhf-dpo-alignment"]
+    sourceRef: "zhang2019:sec3 · rafailov2023:sec4"
+    stem: |
+      Analyze the **engineering trade-offs** behind two major shifts in modern LLM training stacks: **(a)** replacing Post-LN LayerNorm with **Pre-LN RMSNorm**, and **(b)** replacing online **RLHF (PPO)** with offline **DPO** — explicitly naming both the gains **and** one subtle limitation or failure mode of each newer choice.
+    referenceAnswerEn: |
+      - **(a) Post-LN LayerNorm → Pre-LN RMSNorm:**
+        - *Gains:* Uninterrupted identity residual gradient highway eases deep training without fragile warmup; dropping mean re-centering speeds up normalization kernels by 10%–40%.
+        - *Subtle trade-off:* Deep Pre-LN layers can suffer from **representation collapse / growing residual norm** in top layers (often mitigated with QK-Norm or careful initialization).
+      - **(b) Online RLHF (PPO) → Offline DPO:**
+        - *Gains:* Halves resident models from 4 to 2, removes reward-model training and noisy RL rollouts, and stabilizes optimization into a closed-form binary cross-entropy objective.
+        - *Subtle limitation:* Pure offline DPO suffers from **distribution shift** as the policy moves away from the static dataset and lacks online self-exploration (often mitigated via iterative/online DPO or GRPO).
+    referenceAnswerZh: |
+      - **(a) Post-LN LayerNorm → Pre-LN RMSNorm：**
+        - *核心收益：* 残差恒等梯度通道大幅提升百层网络训练稳定性并减轻 warmup 依赖；省去均值归约令归一化核提速 10%–40%。
+        - *潜在代价：* 极深层 Pre-LN 残差主干幅值易膨胀并引发高层表征退化（前沿模型常辅以 QK-Norm 或残差缩放缓解）。
+      - **(b) 在线 RLHF（PPO）→ 离线 DPO：**
+        - *核心收益：* 显存驻留模型由 4 个减半至 2 个，免去独立奖励模型与高方差在线 RL 采样，训练高度稳定。
+        - *潜在局限：* 纯离线静态偏好对随策略更新易产生**分布漂移**且缺乏在线探索纠错能力（工业界常升级为多轮迭代 DPO 或 GRPO）。
+    rubric:
+      - id: q32-r1
+        marks: 2.5
+        criterionEn: "Articulates both gains AND deep residual-norm/representation trade-off of Pre-LN RMSNorm."
+        criterionZh: "完整说明 Pre-LN RMSNorm 的稳定与提速收益，并点出深层残差幅值/表征退化权衡"
+      - id: q32-r2
+        marks: 2.5
+        criterionEn: "Articulates both gains AND offline distribution-shift / exploration limitation of DPO."
+        criterionZh: "完整说明 DPO 的 2 模型与稳定性收益，并点出离线分布漂移与缺乏在线探索的局限"
+    explanationZh: |
+      真正的架构对比不仅要背出新技术的优点，更要点出它的**新边界与工程补偿手段**。

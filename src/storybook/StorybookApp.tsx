@@ -411,7 +411,7 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.4 · Native Vite 8
+                  v4.8.5 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
