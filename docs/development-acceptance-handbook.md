@@ -6,13 +6,14 @@
 
 ---
 
-## 阶段 0 · 需求与设计准入（改前 3 查）
+## 阶段 0 · 需求与设计准入（改前 4 查）
 
-在编写任何一行新页面、弹窗、按钮或设置项代码之前，**必须**先完成以下 3 项核查：
+在编写任何一行新页面、弹窗、按钮或设置项代码之前，**必须**先完成以下 4 项核查：
 
-1. **查全局宪章与共享原语**：阅读 [docs/component-gallery-and-business-dictionary.md](component-gallery-and-business-dictionary.md)（Part A `C1–C10` 宪章 + Part B 共享原语清单），禁止重复造轮子。
+1. **查全局宪章与共享原语**：阅读 [docs/component-gallery-and-business-dictionary.md](component-gallery-and-business-dictionary.md)（Part A `C1–C11` 宪章 + Part B 共享原语清单 + C11 线性图标语义字典），禁止重复造轮子。
 2. **查双向功能字典与波及面**：阅读 [docs/feature-ui-dictionary.md](feature-ui-dictionary.md) 与 [docs/architecture/feature-ui-registry.json](architecture/feature-ui-registry.json)，确认当前改动影响的所有兄弟页面、存储真相源与抽屉回溯入口。
 3. **打开原生 Storybook 并排对齐**：运行 `pnpm run dev:storybook`（`/storybook.html`），在「**9 大页面骨架并排对齐**」Tab 中对照同类型旧页面，确认新页面的页头位置、筛选载体、切换控件与分页规范完全一致。
+4. **查 C11 单一入口 × 跨页宏一致 × 空间聚类**：逐页核验每个功能组（`actionGroup`）是否仅保留 1 个入口、跨页面同语义功能是否复用同一共享原语族、同类动作是否就近成簇且卡片内客观属性/个人标记/系统健康严格分槽。
 
 ### 强制控件选型决策树（严禁随意混用）
 
@@ -38,7 +39,9 @@
    - 严禁使用裸 Emoji（如 `💬`）替代纯 CSS/Lucide 图标，严禁在静态 `tokens.css` 写入 `data:image/svg+xml`；
    - 严禁在同屏/同弹窗内放置超过 1 个 `<Palette>` 色标说明入口；
    - 严禁绕过 `src/lib/shortcuts.ts` 私写 `Digit0..9` / `KeyF` 监听（仅 `FlagPickerPopover` 模态打开态豁免）；
-   - 严禁在面向学生的 UI 中出现「牌组设置 / Deck Options」或开发/数仓/考培黑话。
+   - 严禁在面向学生的 UI 中出现「牌组设置 / Deck Options」或开发/数仓/考培黑话；
+   - 严禁同页同阶段重复挂接同一功能的两个入口（如在子工具栏再放第二个「复习设置」或重复计数器）；
+   - 严禁将 `<Flame>` 图标用于遗忘、硬骨头、薄弱强化或超时耗损等负向/加练语义（须用 `<AlertTriangle>` / `<Zap>` / `<Hourglass>`），并严禁任何次级弹层向左覆盖遮挡主闪卡或正文内容。
 2. **同步登记义务**：
    - 凡新增页面、核心按钮、快捷键或设置字段，必须在同一个 PR 中更新 `docs/architecture/feature-ui-registry.json` 与 `src/storybook/StorybookApp.tsx`，否则 `pnpm run audit:feature-map` 将直接报错阻断。
 
@@ -67,11 +70,17 @@
   - `pnpm run check`（课程/考卷 Schema 与链接 0 警告）
   - `pnpm run compile`（编译产物同步）
   - `pnpm run typecheck`（TypeScript 7 严格 0 错误）
-  - `pnpm run verify:governance`（`audit:ui` + `audit:feature-map` + `v26` 治理单测全绿）
-  - `pnpm test`（全量单元测试含 `v28` 回归全绿）
+  - `pnpm run verify:governance`（`audit:ui` Rules 1–12 + `audit:feature-map` Checks 1–8 + `v26` 治理单测全绿）
+  - `pnpm test`（全量单元测试含 `v28` / `v29` / `v30` 回归全绿）
   - `pnpm run build`（Studio + Portable 零 CDN 单文件构建全绿）
   - `pnpm run build:demo`（边缘零内联脚本 CSP `/demo.html` + 离线演示包全绿）
   - `pnpm run build:storybook`（交互式 Storybook 构建全绿）
+
+### E. 单页单一入口 × 跨页宏观一致 × 空间聚类逐页核验（Contract C11）
+- [ ] **单页单一入口**：逐页检查当前改动页面，确保同一阶段内设置、筛选、说明、色标、主操作等每个 `actionGroup` 有且仅有 1 个入口，已在 `feature-ui-registry.json` 正确标注 `actionGroup`（互斥阶段标 `exclusivePhase`）。
+- [ ] **跨页宏观一致性**：跨页面相同语义能力（如单题抽屉、页内折叠筛选、页面说明、模式分段切换、统一下拉菜单）在视觉形态、图标语义、键盘交互与反馈上完全一致，并通过 `audit:feature-map` Check 8。
+- [ ] **空间聚类与非冲突槽位**：相近功能就近聚类摆放；多维信息卡片（闪卡网格、瀑布流速览卡、知识卡）内客观身份、个人标记、正文内容与系统健康态分槽清晰、零交叉冲突；所有图标严格 100% 线性 1.75px 且符合正向直觉。
+- [ ] **视窗对称与零遮挡**：双栏图表/卡片使用 Subgrid 或弹性吸底对齐消除大面积不对称留白；沉浸精刷/次级扩展列绝对不遮挡主体阅读或答题内容。
 
 ---
 

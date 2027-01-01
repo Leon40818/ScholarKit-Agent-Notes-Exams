@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   Columns2,
@@ -11,9 +12,11 @@ import {
   Monitor,
   Moon,
   Palette,
+  Play,
   Search,
   Smartphone,
   Sparkles,
+  Star,
   Sun,
   Tablet,
 } from 'lucide-react';
@@ -113,18 +116,20 @@ const PAGE_BLUEPRINTS: readonly PageBlueprintSpec[] = [
     nameZh: '智能记忆复习',
     nameEn: 'Smart Flashcards',
     sourceFile: 'src/components/retention/FlashcardSession.tsx',
-    headerPattern: '开局台 (h1 + <PageInfoButton> + 复习设置) → 学习态 36px 沉浸微条',
+    headerPattern: '开局台 (h1 + <PageInfoButton> + 单一复习设置) → 学习态 36px 沉浸微条 (精刷|考前速览)',
     filterCarrier: 'Carrier B (InlineCollapsibleFilterBar)',
-    modeSwitcher: '统一沉浸横版（废除横/竖分裂）；复习设置采用 <UnderlineTabs> + <SegmentedControl>',
-    itemInspector: '56px 单轴右轨 + 邻列更多（零重复标旗）+ 原卡进 ContextDrawer',
-    paginationPrimitive: '暂停卡列表 <ListPaginationBar>',
+    modeSwitcher: '4 槽商品网格 + 沉浸双模 <SegmentedControl> (专注精刷 | 考前无界瀑布流速览)',
+    itemInspector: '56px 单轴右轨 + 外侧零遮挡更多列 + 双轴光学居中 + 默认双面详情模态',
+    paginationPrimitive: '商品网格 & 暂停卡 <ListPaginationBar> + 速览无界瀑布流',
     keyTestIds: [
       'flashcard-immersive-topbar',
+      'flashcard-immersive-mode-switcher',
+      'flashcard-masonry-skim-grid',
       'feed-more-column',
       'deck-settings-dialog',
       'flashcard-guide-btn',
     ],
-    notesZh: '正反面单击卡片或 Space/Enter 翻面翻回；水平左右滑 & J/K/方向键支持 5 步自动清空评分回退。',
+    notesZh: 'C11 严格单入口（零重复复习设置/零反直觉 Flame）；左 3px S–D 色脊与个人标旗/健康态严格分槽；考前速览零打分摩擦。',
   },
   {
     id: 'exam',
@@ -146,13 +151,13 @@ const PAGE_BLUEPRINTS: readonly PageBlueprintSpec[] = [
     nameZh: '考后多维诊断',
     nameEn: 'Exam Diagnostics',
     sourceFile: 'src/components/exam/ExamDiagnosticWorkspace.tsx',
-    headerPattern: '诊断头 + 分享/AI 动作 + 活跃切片条',
+    headerPattern: '4 层认知金字塔：L1 结论 → L2 Subgrid 齐平 + 同屏聚焦下钻 → L3 节奏×四象限 → L4 横向处方',
     filterCarrier: 'None / Local Tabs',
     modeSwitcher: '5 组图表视图切换全部收敛为 <SegmentedControl size="xs">',
-    itemInspector: '逐题表 & 图表下钻 → ContextDrawer 单题抽屉（历史报告已修复）',
+    itemInspector: '同屏 Focus+Context 零跳滚下钻 + 逐题表直通 ContextDrawer 单题抽屉',
     paginationPrimitive: '<DataLedgerTable>',
-    keyTestIds: ['diagnostic-ledger-table'],
-    notesZh: '与学习分析页共享 ExamDiagnosticWorkspace 单一真相源，保证原题抽屉体验一致。',
+    keyTestIds: ['diagnostic-ledger-table', 'exam-layer2-focus-dock', 'speed-accuracy-quadrant-strip'],
+    notesZh: '248px 大花瓣图与左栏 Subgrid 3 行严格齐平，彻底取消下钻 scrollIntoView 跳滚与底部空白。',
   },
   {
     id: 'collections',
@@ -193,8 +198,13 @@ const PAGE_BLUEPRINTS: readonly PageBlueprintSpec[] = [
     modeSwitcher: 'SvgCharts 热力图范围/周期全部采用 <SegmentedControl size="xs">',
     itemInspector: '历史试卷报告完整透传 onJumpToQuestion → ContextDrawer 单题抽屉',
     paginationPrimitive: '<DataLedgerTable> + <ListPaginationBar>',
-    keyTestIds: ['analytics-info-btn', 'analytics-dashboard'],
-    notesZh: '与边缘 /demo.html 演示沙箱共享 4 稳定 data-analytics-anchor。',
+    keyTestIds: [
+      'analytics-info-btn',
+      'analytics-dashboard',
+      'forecast-weekly-breakdown',
+      'module-mastery-funnel',
+    ],
+    notesZh: 'formatCleanDecimal 根治浮点尾数；4 周负荷带 + 掌握漏斗/Top-3 薄弱直达彻底消除卡片底部留白。',
   },
   {
     id: 'graph',
@@ -397,13 +407,13 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.2 · Native Vite 8
+                  v4.8.3 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {isEn
-                  ? 'Live Atoms, C1–C10 Organisms & Side-by-Side 9-Page Blueprint Alignment'
-                  : '原子控件 · C1–C10 复合原语 · 9 大页面骨架并排对齐工作室'}
+                  ? 'Live Atoms, C1–C11 Organisms & Side-by-Side 9-Page Blueprint Alignment'
+                  : '原子控件 · C1–C11 复合原语 · 9 大页面骨架并排对齐工作室'}
               </p>
             </div>
           </div>
@@ -490,7 +500,7 @@ export function StorybookApp() {
               },
               {
                 id: 'organisms',
-                label: isEn ? '2. Organisms & C1–C10 Contracts' : '2. 复合原语与 C1–C10 契约',
+                label: isEn ? '2. Organisms & C1–C11 Contracts' : '2. 复合原语与 C1–C11 契约',
                 icon: <LayoutTemplate className="h-3.5 w-3.5" />,
                 'data-testid': 'sb-tab-organisms',
               },
@@ -1000,6 +1010,92 @@ export function StorybookApp() {
                     }}
                     onAction={() => undefined}
                   />
+                </div>
+              </section>
+
+              {/* C11 Flashcard 4-Slot Spatial Hierarchy & S vs D Contrast Preview (v4.8.3) */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold">
+                    {isEn
+                      ? 'C11 Flashcard 4-Slot Spatial Semantics & S–D Pre-Attentive Contrast (v4.8.3)'
+                      : 'C11 闪卡双正交通道 × 4 固定槽位视觉层级规范（v4.8.3）'}
+                  </h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {isEn
+                      ? 'Left 3px spine encodes S–D importance; Slot 1 Identity, Slot 2 Personal Flag/Star ONLY, Slot 3 Excerpt, Slot 4 Mutually-Exclusive Health (AlertTriangle/CheckCircle2 — never Flame) + Single Play button.'
+                      : '左 3px 色脊编码 S–D 重要度；槽位 1 客观身份、槽位 2 纯个人旗标与星标、槽位 3 正文摘录、槽位 4 互斥健康态（禁用反直觉 Flame）+ 单一开刷键。'}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {/* S-Tier Fragile + Flagged + Starred */}
+                  <div
+                    className="rounded-xl border border-l-[3px] border-border border-t-sem-core/25 bg-surface p-3.5 space-y-2"
+                    style={{ borderLeftColor: 'var(--sk-chart-core, var(--sem-core))' }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border border-sem-core bg-sem-core px-1.5 font-mono text-[10px] font-bold text-white">
+                          S
+                        </span>
+                        <span className="inline-flex h-5 items-center gap-1 rounded-md border border-border bg-surface-subtle/60 px-1.5 text-[10.5px] text-muted-foreground">
+                          <Layers className="h-3 w-3" strokeWidth={1.75} />
+                          {isEn ? 'Cloze' : '挖空'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-sem-warn-soft/65 text-sem-warn">
+                          <Star className="h-3 w-3" strokeWidth={1.75} />
+                        </span>
+                        <span className="inline-flex h-5 items-center rounded-md border border-sem-core/35 bg-sem-core-soft/55 px-1.5 text-sem-core">
+                          <Flag className="h-3 w-3" strokeWidth={1.75} />
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-[13px] font-semibold">KV-Cache 精确显存公式与分页块对齐</div>
+                    <p className="text-xs text-muted-foreground line-clamp-2">
+                      Decode 阶段每 Token 需读写全部历史层 K/V 张量，容量下界为 [ ___ ] 字节…
+                    </p>
+                    <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[10.5px]">
+                      <span className="inline-flex items-center gap-1 rounded-md border border-sem-core/40 bg-sem-core-soft/45 px-1.5 py-0.5 font-medium text-sem-core">
+                        <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
+                        {isEn ? 'Fragile ×4' : '易忘 ×4'}
+                      </span>
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground">
+                        <Play className="h-3 w-3" strokeWidth={1.75} />
+                      </span>
+                    </div>
+                  </div>
+                  {/* D-Tier Mastered (Calmly Receded) */}
+                  <div className="rounded-xl border border-border/75 bg-surface/90 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border border-border/75 bg-transparent px-1.5 font-mono text-[10px] font-bold text-muted-foreground/85">
+                          D
+                        </span>
+                        <span className="inline-flex h-5 items-center gap-1 rounded-md border border-border bg-surface-subtle/60 px-1.5 text-[10.5px] text-muted-foreground">
+                          <BookOpen className="h-3 w-3" strokeWidth={1.75} />
+                          {isEn ? 'Concept' : '概念'}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground/60">
+                        {isEn ? 'Slot 2 empty' : '槽位 2 静默留白'}
+                      </span>
+                    </div>
+                    <div className="text-[13px] font-semibold">发展历史与早期 RNN 编码器背景</div>
+                    <p className="text-xs text-muted-foreground line-clamp-2">
+                      了解 Seq2Seq 信息瓶颈如何催生 Bahdanau 注意力机制即可，非核心计算考点。
+                    </p>
+                    <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[10.5px]">
+                      <span className="inline-flex items-center gap-1 rounded-md border border-sem-ok/35 bg-sem-ok-soft/40 px-1.5 py-0.5 font-medium text-sem-ok">
+                        <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                        {isEn ? 'Mastered' : '已掌握'}
+                      </span>
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground">
+                        <Play className="h-3 w-3" strokeWidth={1.75} />
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </section>
 

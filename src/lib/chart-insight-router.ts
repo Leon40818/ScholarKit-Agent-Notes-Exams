@@ -83,6 +83,16 @@ export interface ChartInsightResult {
   cta?: ChartInsightAction;
 }
 
+/**
+ * Formats numbers cleanly without IEEE 754 floating-point artifacts
+ * (e.g. `19.200000000000003` -> `"19.2"`, `15.0` -> `"15"`).
+ */
+export function formatCleanDecimal(value: number, maxDecimals = 1): string {
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Number(value.toFixed(maxDecimals));
+  return Object.is(rounded, -0) ? '0' : String(rounded);
+}
+
 function bandRangeLabel(band: DifficultyBand): string {
   switch (band) {
     case 'easy':
@@ -760,16 +770,17 @@ export function routeSelfVsExamInsight(
 
   if (overEstimated.length > 0) {
     const worst = overEstimated[0];
+    const gapStr = formatCleanDecimal(worst.gap);
     return {
       chartId: 'self_vs_exam',
       tierId: 'illusion_of_competence',
       severity: 'critical',
       tagZh: '假熟练预警',
       tagEn: 'Fluency Illusion',
-      headlineZh: `「${worst.mod.titleZh}」自评比实考高出 ${worst.gap}%`,
-      headlineEn: `"${worst.mod.titleEn}" rated ${worst.gap}% higher than exam reality`,
-      diagnosisZh: `你在笔记中给该单元自评 ${worst.mod.masteryScore}%，但本场实考仅得 ${worst.mod.scorePct}%（落差 ${worst.gap} 个百分点）。看懂讲义带来的“熟悉感”掩盖了合上书后独立提取的漏洞。`,
-      diagnosisEn: `You rated this unit ${worst.mod.masteryScore}% in notes but scored ${worst.mod.scorePct}% on the exam (−${worst.gap} pts). Recognition while reading felt like mastery, but recall broke under test conditions.`,
+      headlineZh: `「${worst.mod.titleZh}」自评比实考高出 ${gapStr}%`,
+      headlineEn: `"${worst.mod.titleEn}" rated ${gapStr}% higher than exam reality`,
+      diagnosisZh: `你在笔记中给该单元自评 ${formatCleanDecimal(worst.mod.masteryScore)}%，但本场实考仅得 ${formatCleanDecimal(worst.mod.scorePct)}%（落差 ${gapStr} 个百分点）。看懂讲义带来的“熟悉感”掩盖了合上书后独立提取的漏洞。`,
+      diagnosisEn: `You rated this unit ${formatCleanDecimal(worst.mod.masteryScore)}% in notes but scored ${formatCleanDecimal(worst.mod.scorePct)}% on the exam (−${gapStr} pts). Recognition while reading felt like mastery, but recall broke under test conditions.`,
       actionTipZh: '立刻下调该单元薄弱知识点的自评分，改用“遮挡挖空 + 空白纸默写推导”代替反复通读讲义。',
       actionTipEn: 'Lower your mastery rating for this unit and switch from re-reading to cloze recall and blank-page retrieval.',
       cta: {
@@ -788,16 +799,17 @@ export function routeSelfVsExamInsight(
 
   if (underEstimated.length > 0) {
     const best = underEstimated[0];
+    const gapStr = formatCleanDecimal(best.gap);
     return {
       chartId: 'self_vs_exam',
       tierId: 'underestimated_confidence',
       severity: 'opportunity',
       tagZh: '低估实力',
       tagEn: 'Hidden Strength',
-      headlineZh: `「${best.mod.titleZh}」实考比自评高出 ${best.gap}%`,
-      headlineEn: `"${best.mod.titleEn}" outperformed your self-rating by ${best.gap}%`,
-      diagnosisZh: `你对该单元自评仅 ${best.mod.masteryScore}%，但考场上拿到了 ${best.mod.scorePct}%，说明你的真实应用能力比自己感觉的更扎实，不必过度焦虑。`,
-      diagnosisEn: `You self-rated ${best.mod.masteryScore}% yet scored ${best.mod.scorePct}%—your actual command is stronger than it feels.`,
+      headlineZh: `「${best.mod.titleZh}」实考比自评高出 ${gapStr}%`,
+      headlineEn: `"${best.mod.titleEn}" outperformed your self-rating by ${gapStr}%`,
+      diagnosisZh: `你对该单元自评仅 ${formatCleanDecimal(best.mod.masteryScore)}%，但考场上拿到了 ${formatCleanDecimal(best.mod.scorePct)}%，说明你的真实应用能力比自己感觉的更扎实，不必过度焦虑。`,
+      diagnosisEn: `You self-rated ${formatCleanDecimal(best.mod.masteryScore)}% yet scored ${formatCleanDecimal(best.mod.scorePct)}%—your actual command is stronger than it feels.`,
       actionTipZh: '顺手把该单元稳妥拿分的知识点调高至 4–5 分，把有限精力省下来投向真正的薄弱区。',
       actionTipEn: 'Raise mastery ratings on solid concepts here so your review queue shifts focus to genuine weak spots.',
     };
@@ -823,6 +835,7 @@ export function routeSelfVsExamInsight(
     (a, b) => Math.abs(b.masteryScore - b.scorePct) - Math.abs(a.masteryScore - a.scorePct),
   )[0];
   const drift = maxDrift.masteryScore - maxDrift.scorePct;
+  const driftStr = drift > 0 ? `+${formatCleanDecimal(drift)}` : formatCleanDecimal(drift);
   return {
     chartId: 'self_vs_exam',
     tierId: 'mixed_calibration',
@@ -831,7 +844,7 @@ export function routeSelfVsExamInsight(
     tagEn: 'Mild Calibration Drift',
     headlineZh: `整体判断基本准确，「${maxDrift.titleZh}」略有落差`,
     headlineEn: `Mostly calibrated; mild gap on "${maxDrift.titleEn}"`,
-    diagnosisZh: `最大偏差出现在「${maxDrift.titleZh}」（自评 ${maxDrift.masteryScore}% vs 实考 ${maxDrift.scorePct}%，差 ${drift > 0 ? `+${drift}` : drift}%），属轻度波动范围。`,
+    diagnosisZh: `最大偏差出现在「${maxDrift.titleZh}」（自评 ${formatCleanDecimal(maxDrift.masteryScore)}% vs 实考 ${formatCleanDecimal(maxDrift.scorePct)}%，差 ${driftStr}%），属轻度波动范围。`,
     diagnosisEn: `Largest drift is on "${maxDrift.titleEn}" (self ${maxDrift.masteryScore}% vs exam ${maxDrift.scorePct}%), a mild gap worth a quick calibration.`,
     actionTipZh: '考后顺手按本场真实表现微调该单元知识点的掌握度评分。',
     actionTipEn: 'Nudge this unit’s mastery ratings in your notes to reflect today’s exam outcome.',
@@ -866,14 +879,15 @@ export function routePacingPulseInsight(
   // 1) Late-stage stamina drop
   if (pacing.endCollapseDetected || staminaDrop >= 15) {
     const worstSink = timeSinks[0] ?? [...pts].sort((a, b) => b.actualSec - a.actualSec)[0];
+    const dropStr = formatCleanDecimal(Math.max(0, staminaDrop));
     return {
       chartId: 'pacing_pulse',
       tierId: 'end_stamina_drop',
       severity: 'critical',
       tagZh: '后程滑坡',
       tagEn: 'Late Fatigue Drop',
-      headlineZh: `后 1/3 正确率较前段骤降 ${Math.max(0, staminaDrop)}%，考场后劲不足`,
-      headlineEn: `Last-third accuracy dropped ${Math.max(0, staminaDrop)}% vs the opening third`,
+      headlineZh: `后 1/3 正确率较前段骤降 ${dropStr}%，考场后劲不足`,
+      headlineEn: `Last-third accuracy dropped ${dropStr}% vs the opening third`,
       diagnosisZh: `三段走势为「前 ${pacing.earlyAccuracyPct}% → 中 ${pacing.midAccuracyPct}% → 后 ${pacing.lateAccuracyPct}%」${timeSinks.length > 0 ? `，且中前段在 Q${worstSink.index + 1}（${worstSink.actualSec}s）等题上消耗过多精力` : ''}，导致后段赶时间或注意力疲劳频频失手。`,
       diagnosisEn: `Accuracy slid from ${pacing.earlyAccuracyPct}% (early) → ${pacing.midAccuracyPct}% (mid) → ${pacing.lateAccuracyPct}% (late)${timeSinks.length > 0 ? `, compounded by heavy drains like Q${worstSink.index + 1} (${worstSink.actualSec}s)` : ''}.`,
       actionTipZh: '给每道题设定“1.5 倍建议时间硬止损线”：到点还没思路就先标旗跳过，保住后段易拿分。',
@@ -1077,6 +1091,7 @@ export function routeHabitsCertaintyInsight(
   const luckyCount = confidence.luckyGuesses.length;
   const luckySharePct = facts.length > 0 ? Math.round((luckyCount / facts.length) * 100) : 0;
   const inflationGap = Math.max(0, scorePct - trueMasteryPct);
+  const inflationGapStr = formatCleanDecimal(inflationGap);
   if (luckyCount > 0 && (luckySharePct >= 15 || inflationGap >= 12)) {
     return {
       chartId: 'habits_certainty',
@@ -1084,8 +1099,8 @@ export function routeHabitsCertaintyInsight(
       severity: 'warning',
       tagZh: '蒙对虚高',
       tagEn: 'Guess Inflation',
-      headlineZh: `有 ${luckyCount} 题属于蒙对，真实掌握比卷面低 ${inflationGap}%`,
-      headlineEn: `${luckyCount} lucky guess(es) inflate score by ${inflationGap}% above real mastery`,
+      headlineZh: `有 ${luckyCount} 题属于蒙对，真实掌握比卷面低 ${inflationGapStr}%`,
+      headlineEn: `${luckyCount} lucky guess(es) inflate score by ${inflationGapStr}% above real mastery`,
       diagnosisZh: `卷面得分率 ${scorePct}%，但剔除把握极低的蒙对项后稳妥掌握仅 ${trueMasteryPct}%（蒙对占比 ${luckySharePct}%）。换一套选项排列就可能翻车。`,
       diagnosisEn: `Paper score is ${scorePct}%, but excluding low-confidence guesses leaves ${trueMasteryPct}% solid mastery (${luckySharePct}% guessed)—fragile on a retest.`,
       actionTipZh: '不要因为标绿就跳过这几题，把蒙对题当成错题一样看懂每个干扰项为什么错。',
@@ -1218,7 +1233,7 @@ export function routeActivityHeatmapInsight(
 export function routeForecast30dInsight(
   forecast30d: readonly ForecastDayItem[],
   peakDay: ForecastDayItem,
-  dailyCapacity = 25,
+  dailyCapacity = 20,
 ): ChartInsightResult {
   const total30 = forecast30d.reduce((s, d) => s + d.totalDue, 0);
   if (forecast30d.length === 0 || total30 === 0) {
@@ -1272,14 +1287,15 @@ export function routeForecast30dInsight(
   }
 
   if (peakDay.totalDue >= 18 && avg30 > 0 && peakDay.totalDue >= avg30 * 2.2) {
+    const spikeRatioStr = formatCleanDecimal(peakDay.totalDue / avg30);
     return {
       chartId: 'forecast_30d',
       tierId: 'spike_day_ahead',
       severity: 'warning',
       tagZh: '峰值日错峰',
       tagEn: 'Upcoming Spike',
-      headlineZh: `${peakDay.date.slice(5)} 将出现 ${peakDay.totalDue} 张小高峰（日均的 ${(peakDay.totalDue / avg30).toFixed(1)} 倍）`,
-      headlineEn: `${peakDay.date.slice(5)} spikes to ${peakDay.totalDue} cards (${(peakDay.totalDue / avg30).toFixed(1)}× avg)`,
+      headlineZh: `${peakDay.date.slice(5)} 将出现 ${peakDay.totalDue} 张小高峰（日均的 ${spikeRatioStr} 倍）`,
+      headlineEn: `${peakDay.date.slice(5)} spikes to ${peakDay.totalDue} cards (${spikeRatioStr}× avg)`,
       diagnosisZh: `未来 7 天合计 ${next7Total} 张整体可控，但 ${peakDay.date.slice(5)} 单日扎堆到期偏多，通常是因为某一天集中学了一大批新卡。`,
       diagnosisEn: `Next 7 days total ${next7Total} cards, but ${peakDay.date.slice(5)} clusters tightly—usually echoing a heavy earlier new-card batch.`,
       actionTipZh: '可在复习设置里勾选「提前拉取高优卡」，提前 1–2 天分摊掉峰值日的一部分压力。',
@@ -1330,6 +1346,7 @@ export function routeRetentionLineInsight(
   const estCards = retrievabilityHistogram.reduce((s, b) => s + b.count, 0);
 
   if (retentionSource !== 'actual' || reviewedTotal < 5 || retentionDisplayPct === null) {
+    const estPctStr = retentionDisplayPct !== null ? formatCleanDecimal(retentionDisplayPct) : null;
     return {
       chartId: 'retention_line',
       tierId: 'estimated_cold',
@@ -1337,12 +1354,12 @@ export function routeRetentionLineInsight(
       tagZh: '模型估算期',
       tagEn: 'Estimated Baseline',
       headlineZh:
-        retentionDisplayPct !== null
-          ? `暂无足够实测记录，当前估算记住率为 ${retentionDisplayPct}%`
+        estPctStr !== null
+          ? `暂无足够实测记录，当前估算记住率为 ${estPctStr}%`
           : '尚无足够复习日志，完成几轮抽认卡后将呈现真实留存曲线',
       headlineEn:
-        retentionDisplayPct !== null
-          ? `Too few review logs yet—estimated recall sits around ${retentionDisplayPct}%`
+        estPctStr !== null
+          ? `Too few review logs yet—estimated recall sits around ${estPctStr}%`
           : 'Complete a few review sessions to plot your real recall curve',
       diagnosisZh:
         estCards > 0
@@ -1357,7 +1374,10 @@ export function routeRetentionLineInsight(
     };
   }
 
+  const retStr = formatCleanDecimal(retentionDisplayPct);
+  const targetStr = formatCleanDecimal(targetRetentionPct);
   const diff = retentionDisplayPct - targetRetentionPct;
+  const absDiffStr = formatCleanDecimal(Math.abs(diff));
   if (retentionDisplayPct < 80) {
     return {
       chartId: 'retention_line',
@@ -1365,8 +1385,8 @@ export function routeRetentionLineInsight(
       severity: 'critical',
       tagZh: '遗忘偏快',
       tagEn: 'Low Retention',
-      headlineZh: `实测记住率 ${retentionDisplayPct}%，低于 ${targetRetentionPct}% 目标 ${Math.abs(diff)}%`,
-      headlineEn: `Measured recall is ${retentionDisplayPct}%, ${Math.abs(diff)}% below your ${targetRetentionPct}% goal`,
+      headlineZh: `实测记住率 ${retStr}%，低于 ${targetStr}% 目标 ${absDiffStr}%`,
+      headlineEn: `Measured recall is ${retStr}%, ${absDiffStr}% below your ${targetStr}% goal`,
       diagnosisZh: `近 12 周共实测 ${reviewedTotal} 次，回忆成功率偏低，说明要么一次塞入太多大段复杂卡片，要么复习间隔拉得偏长导致反复忘光重背。`,
       diagnosisEn: `Across ${reviewedTotal} logged reviews, recall lags your target—usually caused by oversized cards or intervals stretching faster than understanding.`,
       actionTipZh: '把容易反复忘的长卡片拆成“一卡一问”，或在设置中适度提高目标记住率并减少每日新卡。',
@@ -1381,10 +1401,10 @@ export function routeRetentionLineInsight(
       severity: 'opportunity',
       tagZh: '复习略过勤',
       tagEn: 'Over-Reviewing',
-      headlineZh: `记住率高达 ${retentionDisplayPct}%，其实可以适当拉长间隔省时间`,
-      headlineEn: `Recall is ${retentionDisplayPct}%—you can stretch intervals and save time`,
-      diagnosisZh: `你的记忆非常牢固（高出 ${targetRetentionPct}% 目标线 ${diff}%），但超过 95% 往往意味着在已经很熟的卡片上投入了过多重复刷卡时间。`,
-      diagnosisEn: `Your memory is rock solid (+${diff}% over your ${targetRetentionPct}% target), which also means extra time is going into cards you already know well.`,
+      headlineZh: `记住率高达 ${retStr}%，其实可以适当拉长间隔省时间`,
+      headlineEn: `Recall is ${retStr}%—you can stretch intervals and save time`,
+      diagnosisZh: `你的记忆非常牢固（高出 ${targetStr}% 目标线 ${absDiffStr}%），但超过 95% 往往意味着在已经很熟的卡片上投入了过多重复刷卡时间。`,
+      diagnosisEn: `Your memory is rock solid (+${absDiffStr}% over your ${targetStr}% target), which also means extra time is going into cards you already know well.`,
       actionTipZh: '可在复习设置中把目标记住率微调至 88%–90%，能省下 20%–30% 刷卡耗时用来攻克难题。',
       actionTipEn: 'Trimming target retention to 88–90% in settings can cut review volume by 20–30% without hurting exam scores.',
     };
@@ -1396,8 +1416,8 @@ export function routeRetentionLineInsight(
     severity: 'healthy',
     tagZh: '黄金性价比区',
     tagEn: 'Optimal Zone',
-    headlineZh: `实测记住率 ${retentionDisplayPct}%，正落在 85%–94% 黄金高效区间`,
-    headlineEn: `Measured recall at ${retentionDisplayPct}%—right inside the 85–94% sweet spot`,
+    headlineZh: `实测记住率 ${retStr}%，正落在 85%–94% 黄金高效区间`,
+    headlineEn: `Measured recall at ${retStr}%—right inside the 85–94% sweet spot`,
     diagnosisZh: `基于 ${reviewedTotal} 次真实复习统计，既保证了高掌握度，又刚好在“快忘未忘”时触发提取强化，单位时间记忆产出最高。`,
     diagnosisEn: `Across ${reviewedTotal} reviews, you are retrieving right before forgetting—maximizing retention per minute spent.`,
     actionTipZh: '当前复习节奏参数非常匹配你的记忆曲线，无需折腾设置，保持即可。',

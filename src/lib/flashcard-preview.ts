@@ -40,6 +40,45 @@ function decodeBasicHtmlEntities(raw: string): string {
 }
 
 /**
+ * Replaces rendered KaTeX blocks with their clean LaTeX annotation while stripping the
+ * entire nested `<span class="katex-html">...</span>` visual layer (handling nested spans).
+ */
+function stripKatexToLatexText(html: string): string {
+  // 1) Replace every `<span class="katex-mathml">...<annotation>TEX</annotation>...</span>` with ` TEX `
+  let out = html.replace(
+    /<span[^>]*class="[^"]*\bkatex-mathml\b[^"]*"[^>]*>[\s\S]*?<annotation[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/span>/gi,
+    (_m, tex: string) => ` ${tex.trim()} `,
+  );
+
+  // 2) Strip balanced `<span class="katex-html"...>...</span>` blocks (may contain arbitrary nested spans)
+  const startRe = /<span\b[^>]*class="[^"]*\bkatex-html\b[^"]*"[^>]*>/gi;
+  let result = '';
+  let cursor = 0;
+  let m: RegExpExecArray | null;
+  while ((m = startRe.exec(out)) !== null) {
+    if (m.index < cursor) continue;
+    result += out.slice(cursor, m.index);
+    let depth = 1;
+    let pos = startRe.lastIndex;
+    const tagRe = /<\/?span\b[^>]*>/gi;
+    tagRe.lastIndex = pos;
+    let tm: RegExpExecArray | null;
+    while (depth > 0 && (tm = tagRe.exec(out)) !== null) {
+      if (tm[0].startsWith('</')) {
+        depth -= 1;
+      } else {
+        depth += 1;
+      }
+      pos = tagRe.lastIndex;
+    }
+    cursor = pos;
+    startRe.lastIndex = cursor;
+  }
+  result += out.slice(cursor);
+  return result;
+}
+
+/**
  * Extracts a spoiler-free plain-text excerpt of a flashcard's FRONT face for catalog cards.
  * - Replaces all cloze blanks (`{{answer::hint}}`, `{{@color|answer}}`, `.sk-cloze`) with
  *   `[hint]` or `[ ___ ]` so answers are NEVER leaked in the browsing grid.
@@ -81,10 +120,7 @@ export function extractFlashcardFrontExcerpt(
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
     // Replace KaTeX rendered blocks with their LaTeX annotation (avoids doubled MathML + HTML gibberish)
-    html = html.replace(
-      /<span[^>]*class="[^"]*\bkatex\b[^"]*"[^>]*>[\s\S]*?<annotation[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/span>(?:\s*<\/span>)*/gi,
-      (_m, tex: string) => ` ${tex.trim()} `,
-    );
+    html = stripKatexToLatexText(html);
     // Replace any `.sk-cloze` span/button with spoiler-free placeholder (`[hint]` or `[ ___ ]`)
     html = html.replace(
       /<(span|button)\b([^>]*class="[^"]*\bsk-cloze\b[^"]*"[^>]*)>[\s\S]*?<\/\1>/gi,
@@ -107,6 +143,66 @@ export function extractFlashcardFrontExcerpt(
     return `${text.slice(0, Math.max(20, maxChars - 1)).trimEnd()}…`;
   }
   return text;
+}
+
+/**
+ * Extracts a clean, formula-readable plain-text excerpt of a flashcard's BACK (answer) face
+ * for the Pre-Exam Infinite Masonry Skim mode.
+ * - Keeps revealed cloze answers intact (unlike `extractFlashcardFrontExcerpt`).
+ * - Replaces rendered KaTeX blocks with their LaTeX annotation to avoid duplicated MathML/HTML text.
+ * - Normalizes list/paragraph boundaries and appends a trailing ellipsis (`…`) when truncated.
+ */
+export function extractFlashcardBackExcerpt(
+  card: Pick<StoredFsrsCard, 'backHtml' | 'frontMarkdown' | 'frontHtml' | 'title'>,
+  maxChars = 320,
+): { text: string; truncated: boolean } {
+  let text = '';
+
+  if (card.backHtml && card.backHtml.trim()) {
+    let html = card.backHtml
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+    // Replace KaTeX blocks with clean LaTeX annotation
+    html = stripKatexToLatexText(html);
+    // Preserve natural phrasing across paragraphs / list items / breaks
+    html = html
+      .replace(/<\s*br\s*\/?>/gi, ' · ')
+      .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, ' · ')
+      .replace(/<[^>]+>/g, ' ');
+    text = decodeBasicHtmlEntities(html)
+      .replace(/(?:\s*·\s*){2,}/g, ' · ')
+      .replace(/^\s*·\s*|\s*·\s*$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  } else if (card.frontMarkdown && card.frontMarkdown.trim()) {
+    // Reveal cloze answers cleanly from markdown fallback
+    text = card.frontMarkdown
+      .replace(/\{\{(?:@[a-z]+\|)?([^}]+?)\}\}/gi, (_m, inner: string) => {
+        const sep = inner.indexOf('::');
+        return (sep >= 0 ? inner.slice(0, sep) : inner).trim();
+      })
+      .replace(/==[a-z]+:([\s\S]*?)==/gi, '$1')
+      .replace(/\[(?:red|yellow|green|blue|purple):([\s\S]*?)\]/gi, '$1')
+      .replace(/```[a-z0-9_-]*\n?/gi, ' ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/(\*\*|\*|~~|\+\+)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  if (!text) {
+    text = extractFlashcardFrontExcerpt(card, maxChars);
+  }
+
+  if (text.length > maxChars) {
+    return {
+      text: `${text.slice(0, Math.max(24, maxChars - 1)).trimEnd()}…`,
+      truncated: true,
+    };
+  }
+  return { text, truncated: false };
 }
 
 export function formatCardDueSummary(

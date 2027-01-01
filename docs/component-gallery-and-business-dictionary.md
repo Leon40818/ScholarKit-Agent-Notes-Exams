@@ -1,11 +1,11 @@
-# ScholarKit 统一组件展廊、交互契约与功能业务字典（v2.0 · v4.8.1 原子级全站一致性收敛 / 原生 Storybook / 双向功能字典与自动化 CI 治理门禁基线）
+# ScholarKit 统一组件展廊、交互契约与功能业务字典（v2.2 · v4.8.3 单页单一入口与跨页宏观语义一致性 C11 / 4 层考后认知报告 / 闪卡 4 槽语义与考前无界瀑布流基线）
 
-> **定位与用途**：本文档是 ScholarKit 系统的**统一组件目录、全局红线契约与业务联动地图**。今后凡新增、调整或重构任何功能模块，均须先对照「Part A 宪章」校验体验与安全红线，再按「Part B 组件展廊」复用公共原语，并在 [原生交互式 Storybook](storybook.html)（`pnpm run dev:storybook`）并排核验新旧页面对齐，最后同步更新 [原子级双向功能字典](feature-ui-dictionary.md) 与 [feature-ui-registry.json](architecture/feature-ui-registry.json) 并通过 [阶段开发验收手册](development-acceptance-handbook.md) 全部 CI 门禁。
-> *本文件随 ScholarKit v4.8.1 全站组件一致性审计收敛（[ui-consistency-audit.md](architecture/ui-consistency-audit.md)）、共享 `<MasteryRatingStrip>`、原生 Vite 8 交互式 Component & Page Storybook（`storybook.html` + `src/storybook/StorybookApp.tsx`）、原子级双向功能字典与正反向孤儿清零（[feature-ui-orphan-report.md](architecture/feature-ui-orphan-report.md)）及自动化治理脚本（`audit:ui`、`audit:feature-map`、`verify:governance`、`verify:release`）升级至 **v2.0**，同时完整保留 v1.7、v1.6、v1.5 与 v1.4 基线变更历史。*
+> **定位与用途**：本文档是 ScholarKit 系统的**统一组件目录、全局红线契约与业务联动地图**。今后凡新增、调整或重构任何功能模块，均须先对照「Part A 宪章 (`C1–C11`)」校验体验、单一入口与安全红线，再按「Part B 组件展廊」复用公共原语，并在 [原生交互式 Storybook](storybook.html)（`pnpm run dev:storybook`）并排核验新旧页面对齐，最后同步更新 [原子级双向功能字典](feature-ui-dictionary.md) 与 [feature-ui-registry.json](architecture/feature-ui-registry.json) 并通过 [阶段开发验收手册](development-acceptance-handbook.md) 全部 CI 门禁。
+> *本文件随 ScholarKit v4.8.3 新增契约 C11（单页单一入口 × 跨页宏观语义一致性 × 空间聚类 × 线性图标正语义字典）、4 层考后诊断认知金字塔（CSS Subgrid + Focus+Context 零跳滚同屏下钻 + 节奏×四象限双栏对称）、闪卡双正交通道 4 固定槽位卡片与考前无界瀑布流速览模式升级至 **v2.2**，同时完整保留 v2.1–v1.4 变更历史。*
 
 ---
 
-## Part A · 全局设计、安全与分析交互宪章（10 条硬契约）
+## Part A · 全局设计、安全与分析交互宪章（11 条硬契约）
 
 | 编号 | 契约名称 | 强制执行标准 |
 | :---: | :--- | :--- |
@@ -19,6 +19,19 @@
 | **C8** | **视图对等、单一真相源可加性与自适应降级契约** | 相似视图共享外壳（`GraphViewportShell` / `ExamDiagnosticWorkspace`）；所有统计由单一引擎（重构后的 `exam-diagnostics.ts`）从原子事实聚合，严守 Kimball 可加性（先求和再算比率、复合题耗时按分值分摊、多概念上卷按去重 `(attemptId, questionId)` 聚合、空单元标 `—`）；所有主观标注/鼠标停留分析必须经 `AdaptiveSignalEngine`（基础集一次计算防闪屏、行为推演对 `isCorrect` 盲视、小样本护栏 $N \ge 6$）优雅降级并透明提示；行为遥测仅存 4 类高信噪比摘要（单题 `<= 220B`，零 `pointermove`，100% 本地且可关闭）。 |
 | **C9** | **4px 间距标尺、1:2:3 表单亲密律、Modal 三段骨架与三级密度豁免契约** | 全站弹窗与表单严格遵循 4px 基准令牌（`--sk-space-field-help: 6px` / `--sk-space-field-label: 8px (1×)` / `--sk-space-field-gap: 16px (2×)` / `--sk-space-section-gap: 24px (3×)` / `--sk-panel-pad: 20px` > `--sk-inset-pad-x: 16px`）；**严禁**在全局 CSS 对裸 `<input>`/`<select>` 设 `h-10`，一律使用 `.sk-field-input` 仅作用于 Tier 1 弹窗表单；8 个主弹窗统一采用 `.sk-modal-header` (`px-6 py-4 pr-12`，`CommandPalette` `px-6 py-3.5` 无 `pr-12`) / `.sk-modal-body` (`px-6 py-5`) / `.sk-modal-footer` (`px-6 py-4 gap-3 sk-safe-bottom`)；Tier 2 基础原语提供 `Button` `2xs/xs/sm/default` 与 `Badge` `size="default" (24px) | "compact" (20px)`；Tier 3 高密度工具栏硬豁免（`AppShell` 48px 顶栏、`ConceptFilterBar` 吸顶条、`DataLedgerTable` 工具栏/分页、`AiComposer` 窄抽屉、`FlashcardSession` 顶栏、`GraphViewportShell` HUD、`KnowledgeCard` L1 与 `CommandPalette` 结果行徽标）严格保持紧凑高度零溢出。 |
 | **C10** | **控件语义边界、双筛选载体、统一五色自治与嵌套 Portal 栈强制契约** | 全站严禁手写野生 `role="tablist"` 灰底胶囊滑块、严禁筛选触发按钮外层包 `bg-surface-subtle p-0.5` 双层套壳、严禁流式 `shadow-sm` 筛选大卡片与手写胶囊旗标替代 `<FilterCheckbox>`。核心交互语义严格绑定强制共享原语：**下划线页签 `<UnderlineTabs>`**、**工作流步骤条 `<WorkflowStepper>`**、**分段模式开关 `<SegmentedControl>`**（仅 2–4 项互斥视图/模式开关）、以及 **双载体统一筛选体系**——**载体 A `<UnifiedFilterTrigger>` + `<UnifiedFilterPopover>`**（浮动 Portal，用于长列表/图谱/批注抽屉）与 **载体 B `<InlineCollapsibleFilterBar>` + `<UnifiedFilterTrigger variant="inline-expand">`**（页内嵌入式双态折叠筛选栏，用于 `FlashcardSession` 等全页工作台，`inert` 防 `Tab` 穿透 + `hiddenActiveCount`/`totalActiveCount` 分离 + LIFO `Esc`），两者 100% 共享 `<FilterSection>`、`<FilterCheckbox>` 与 `<SearchableMultiSelect>`（支持 `compact`）。全站旗帜、高亮、波浪画线与闪卡富文本严格统一为 **5 色 `StudyColor = 'red' | 'yellow' | 'green' | 'blue' | 'purple'`** 同序排列，**彻底废除一切官方强加预设含义**，统一由 `<ColorLegendEditorDialog>` 提供 `<= 10` 字素簇用户自定义备注。嵌套浮层遵守严格 Z-Index 令牌阶梯（`--z-drawer: 40` < `--z-filter-popover: 45` < `--z-selection-bar: 46` < `--z-nested-popover: 48` < `--z-modal: 50`）。由 `tests/v26-component-governance.test.ts`（含 `V26-GOV-8`）全仓静态守卫锁死。 |
+| **C11** | **单页单一入口、跨页宏观语义一致性、功能空间聚类与线性图标正语义契约（v4.8.3 NEW）** | 1）**单页单一入口**：同一页面同阶段内，每个功能组（`actionGroup`，如复习设置、页内筛选、页头说明、色标说明、挖空开关）仅允许存在 **1 个**唯一交互入口（互斥阶段须在 `feature-ui-registry.json` 显式声明 `exclusivePhase`），严禁页头与子工具栏双挂重复按钮；2）**跨页宏观一致性**：跨页面相同语义功能必须共享完全一致的原语族（`PageInfoButton` / `InlineCollapsibleFilterBar` / `UnifiedSelect` / `SegmentedControl` / `ContextDrawer`）与交互心智模型；3）**空间聚类与非冲突槽位**：同类动作就近成簇，卡片内部不同属性严格分槽（如闪卡采用双正交通道：左 `3px` 重要度色脊 + 槽位 1 客观身份 / 槽位 2 纯个人旗标与星标 / 槽位 3 正文内容 / 槽位 4 互斥学习健康态与单动按钮），绝不让系统告警侵入个人标记区；4）**线性图标正语义**：全站严格 100% `1.75px` 线性 SVG/Lucide 图标，`<Flame>` 仅限正向连续学习 Streak / 缓存热态，严禁用于高频遗忘、硬骨头、薄弱强化或超时耗损（须分别使用 `<AlertTriangle>` / `<Zap>` / `<Hourglass>`）。由 `audit:ui`（Rule 11–12）与 `audit:feature-map`（Check 7–8）在 CI 自动硬阻断。 |
+
+### C11 线性图标语义字典与闪卡 4 槽空间语义规范
+
+| 语义场景 | 唯一推荐线性图标 (`strokeWidth={1.75}`) | 严禁的反直觉误用 |
+| :--- | :--- | :--- |
+| **正向连续学习打卡 (Streak)** | `<Flame>`（暖琥珀） | 不得用于错题、遗忘或薄弱告警 |
+| **高频遗忘 / 易忘卡 (Leech)** | `<AlertTriangle>` + `易忘 ×N`（珊瑚红） | 严禁使用 `<Flame>` 或挤占个人旗标槽 |
+| **优先强化 / 提速冲刺 (Boost)** | `<Zap>`（琥珀/主色） | 严禁使用 `<Flame>` |
+| **超时死磕 / 时间耗损 (Time-Sink)** | `<Hourglass>`（珊瑚红） | 严禁使用 `<Flame>` |
+| **已掌握 / 达标** | `<CheckCircle2>`（翠绿） | — |
+| **薄弱待补 / 待攻克** | `<CircleDot>`（琥珀） | — |
+| **个人标旗 / 个人收藏** | `<Flag>` / `<Star>`（独占卡片右上槽位 2） | 严禁与系统健康态共用同一槽位 |
 
 ### C10 精确豁免名单（Explicit Exemption Registry）
 
@@ -112,6 +125,11 @@
 
 ## 文档变更日志（Changelog）
 
+- **v2.2（ScholarKit v4.8.3 浮点精度根治、4 层考后诊断认知重构、闪卡 4 槽语义与考前无界瀑布流速览、C11 治理与 CI 门禁）**：
+  - **学习分析精修与视觉均衡**：新增 `formatCleanDecimal` 彻底清除 `19.200000000000003%` 等 IEEE 754 浮点精度尾数；同步 30 天预测图 `forecastCapacity` 与规则路由解读（20 张基线一致）；`ChartCardShell` 主体吸底对齐，并分别补齐 **4 周负荷分段汇总带**（`forecast-weekly-breakdown`）与 **全课掌握漏斗 + Top-3 薄弱点抽屉直达**（`module-mastery-funnel`），彻底消除底部留白。
+  - **考后多维诊断 4 层认知金字塔**：废除下钻时的视窗强行跳滚 `scrollIntoView`；新增 `.sk-diag-subgrid`（`@supports (grid-template-rows: subgrid)` 3 行标题/图区/解读齐平对齐），放大花瓣图至 `248px` 并补齐 `rose-detail-strip`；新增紧贴 Layer 2 正下方的同屏聚焦下钻带（`exam-layer2-focus-dock`，Focus+Context 零上下文丢失）；Layer 3 重排为 `1.25fr : 1fr` 节奏脉冲 × 速度准确四象限（`speed-accuracy-quadrant-strip`）双栏对称，Layer 4 独立横向 3 列考后提分处方。
+  - **闪卡 4 槽语义、双轴光学居中与考前无界瀑布流速览**：重构 `FlashcardCatalogGrid` 为双正交通道（左 `3px` S–D 重要度色脊 + 4 非冲突槽位），删除重复「复习设置」按钮、重复三色计数与悬停多余「详情 ↗」，纠偏全仓反直觉 `<Flame>`；重构 `VerticalFeedStage` 外侧零遮挡「更多」列与双轴视觉光学居中；修复 `FlashcardDetailEditModal` 默认双面对照；新增 `extractFlashcardBackExcerpt` 与 `FlashcardMasonrySkimView` 考前无界多列瀑布流速览（默认正反展开、限高省略号截断、零熟练度打分摩擦、点击进双面详情编辑）。
+  - **C11 治理体系与 CI 自动化守卫**：新增契约 **C11** 与验收手册 Section E，写入工作树 `AGENTS.md`，升级 `audit:ui`（Rule 11 单页单一入口/零遮挡 + Rule 12 反直觉 `<Flame>` 阻断）与 `audit:feature-map`（Check 7 单页 `actionGroup` 唯一性 + Check 8 跨页原语宏一致），补充 `tests/v30-v483-layout-flashcard-governance.test.ts` 并同步原生 Storybook。
 - **v2.1（ScholarKit v4.8.2 几何/滚动/下拉统一、闪卡电商目录、4 选 1 复习设置、清透图表色板与 13 图表零模型规则解读引擎）**：
   - **跨浏览器一致原语与几何收敛**：新增 `<UnifiedSelect>` 与 `<HoverMarqueeText>`，重构 `AppShell` 左侧多课程切换器（溢出悬停滚播 + 多行完整菜单）并将全仓 17 文件 36 处裸原生 `<select>` 与 Storybook 下拉全部收敛；根治 `<UnderlineTabs>`/`<WorkflowStepper>` Windows 竖向滚动条（`bottom-0` + `overflow-y-hidden`）；移除 `.sk-scroll-pane` 无差别 17px `scrollbar-gutter: stable` 对齐批注头体边界；拉齐 `ExamDiagnosticWorkspace` 嵌入态宽度与沉浸闪卡顶栏 `max-w-[940px]`，清零全仓剩余 7 处 `bg-surface p-0.5` 野生滑块；优化挖空明文态 `cursor: text` 与拖拽/双击防误触划词；澄清 `CommandPalette` 动态课程码并移除多余关闭 `×`；建立全站 100% 1.75px 线性图标、零 Emoji UI Icon 铁律并在 `audit:ui` 固化 4 项新 CI 静态守卫。
   - **闪卡电商商品网格与心智模型重构**：新增 `flashcard-preview.ts` 无剧透正面摘录、`FlashcardCatalogGrid` 3 列商品网格（线性徽章/3 行省略/排序/分页）与 `FlashcardDetailEditModal` 双面预览编辑模态；修复「距开考」重复文案，将 `DeckSettingsDialog` 重构为 2 正交 Tab + 统一 4 选 1 间隔引擎与永不空白的实时 4 档试算表。

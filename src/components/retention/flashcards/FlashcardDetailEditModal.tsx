@@ -4,13 +4,13 @@ import {
   Check,
   CopyPlus,
   Flag,
-  Flame,
   PauseCircle,
   PenLine,
   Play,
   Star,
   Tag,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import type { CompiledConceptBlock, MasteryStatus } from '@schema/index';
 import type { ConceptAnnotationRecord, StoredFsrsCard } from '@/engine/db';
@@ -102,7 +102,7 @@ export function FlashcardDetailEditModal({
 
   useEffect(() => {
     if (!open || !card) return;
-    setPreviewSide('front');
+    setPreviewSide('both');
     setTitleDraft(card.title);
     setMnemonicDraft(card.userMnemonic ?? '');
     setTagsDraft((card.deckTags ?? []).join(', '));
@@ -359,7 +359,7 @@ export function FlashcardDetailEditModal({
               <div className="border-t border-border/75 pt-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5">
-                    <Flame className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
+                    <Zap className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
                     <span className="font-medium text-foreground">
                       {isEn ? 'Priority Boost (72h pull)' : '加入优先强化队列（提前拉取）'}
                     </span>

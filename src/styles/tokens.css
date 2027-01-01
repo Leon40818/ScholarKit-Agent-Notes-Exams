@@ -1631,3 +1631,24 @@ pre code .line.sk-diff-del {
     display: none !important;
   }
 }
+
+/* v4.8.3 CSS Subgrid 3-Row Section Alignment for Side-by-Side Diagnostic Panels */
+.sk-diag-subgrid-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+@media (min-width: 1024px) {
+  @supports (grid-template-rows: subgrid) {
+    .sk-diag-subgrid {
+      grid-template-rows: auto 1fr auto;
+    }
+    .sk-diag-subgrid-col {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 3;
+      row-gap: 0.875rem;
+    }
+  }
+}

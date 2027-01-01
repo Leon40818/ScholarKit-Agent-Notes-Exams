@@ -16,7 +16,6 @@ import {
   Download,
   FileText,
   Flag,
-  Flame,
   HardDrive,
   Info,
   Layers,
@@ -28,6 +27,7 @@ import {
   Trash2,
   TrendingDown,
   X,
+  Zap,
 } from 'lucide-react';
 import type { CompiledCourse } from '@schema/index';
 import {
@@ -767,6 +767,8 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
     [activeCourse, analytics, aiMemories, wrongItems],
   );
 
+  const [forecastCapacity, setForecastCapacity] = useState<number>(20);
+
   const chartInsights = useMemo(
     () => ({
       heatmap: routeActivityHeatmapInsight(
@@ -774,7 +776,11 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         analytics.kpis.currentStreakDays,
         analytics.kpis.longestStreakDays,
       ),
-      forecast: routeForecast30dInsight(analytics.forecast30d, analytics.peakDay),
+      forecast: routeForecast30dInsight(
+        analytics.forecast30d,
+        analytics.peakDay,
+        forecastCapacity,
+      ),
       retention: routeRetentionLineInsight(
         analytics.retentionWeekly,
         analytics.retrievabilityHistogram,
@@ -789,7 +795,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
       examTrendBloom: routeExamTrendBloomInsight(analytics.examTrend, analytics.bloomStats),
       quadrant: routeWeaknessQuadrantInsight(analytics.quadrantPoints),
     }),
-    [analytics],
+    [analytics, forecastCapacity],
   );
 
   const handleChartInsightAction = useCallback(
@@ -1449,7 +1455,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 );
               }}
             >
-              <Flame className="h-3 w-3" strokeWidth={1.75} />
+              <Zap className="h-3 w-3" strokeWidth={1.75} />
               {isEn ? 'Boost' : '强化'}
             </Button>
           </div>
@@ -2426,7 +2432,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                     });
                   }}
                 >
-                  <Flame className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />
                   {isEn ? 'Drill Top 8 Cards' : '刷前 8 个薄弱卡'}
                 </Button>
               ) : null
@@ -2670,6 +2676,8 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
           <StackedForecastBarSvg
             forecast30d={analytics.forecast30d}
             peakDay={analytics.peakDay}
+            capacity={forecastCapacity}
+            onCapacityChange={setForecastCapacity}
             insight={
               <ChartInsightBanner
                 insight={chartInsights.forecast}
@@ -2708,6 +2716,9 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
             moduleMastery={analytics.moduleMastery}
             onSelectModule={(moduleId) => navigate({ view: 'module', moduleId })}
             moduleTitles={moduleTitles}
+            weakConcepts={analytics.quadrantPoints}
+            onSelectConcept={(cid) => openConceptDrawer(cid)}
+            conceptTitles={conceptTitles}
             insight={
               <ChartInsightBanner
                 insight={chartInsights.moduleMastery}

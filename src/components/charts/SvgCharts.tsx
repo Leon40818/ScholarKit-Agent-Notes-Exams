@@ -171,12 +171,16 @@ export function ChartCardShell({
           </p>
         </div>
       ) : (
-        <div className="relative min-w-0">{children}</div>
+        <div className="relative flex flex-1 flex-col justify-between min-w-0">{children}</div>
       )}
 
-      {insight && <div className="min-w-0">{insight}</div>}
+      {insight && <div className="mt-auto min-w-0">{insight}</div>}
 
-      {footer && <div className="border-t border-border/70 pt-2.5">{footer}</div>}
+      {footer && (
+        <div className={cn('border-t border-border/70 pt-2.5', !insight && 'mt-auto')}>
+          {footer}
+        </div>
+      )}
     </section>
   );
 }
@@ -855,16 +859,41 @@ export function ActivityHeatmapSvg({
 export function StackedForecastBarSvg({
   forecast30d,
   peakDay,
+  capacity: controlledCapacity,
+  onCapacityChange,
   insight,
 }: {
   forecast30d: ForecastDayItem[];
   peakDay: ForecastDayItem;
+  capacity?: number;
+  onCapacityChange?: (next: number) => void;
   insight?: React.ReactNode;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
-  const [capacity, setCapacity] = useState<number>(20);
+  const [internalCapacity, setInternalCapacity] = useState<number>(20);
+  const capacity = controlledCapacity ?? internalCapacity;
+  const setCapacity = (next: number) => {
+    setInternalCapacity(next);
+    onCapacityChange?.(next);
+  };
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const weeklyBuckets = useMemo(() => {
+    const spans = [
+      { id: 'w1', labelZh: '第 1 周 (D1–7)', labelEn: 'Week 1 (D1–7)', start: 0, end: 7 },
+      { id: 'w2', labelZh: '第 2 周 (D8–14)', labelEn: 'Week 2 (D8–14)', start: 7, end: 14 },
+      { id: 'w3', labelZh: '第 3 周 (D15–21)', labelEn: 'Week 3 (D15–21)', start: 14, end: 21 },
+      { id: 'w4', labelZh: '第 4 周 (D22–30)', labelEn: 'Week 4 (D22–30)', start: 21, end: 30 },
+    ];
+    return spans.map((sp) => {
+      const slice = forecast30d.slice(sp.start, sp.end);
+      const total = slice.reduce((s, d) => s + safeNum(d.totalDue), 0);
+      const avg = slice.length > 0 ? Math.round(total / slice.length) : 0;
+      const overDays = slice.filter((d) => safeNum(d.totalDue) > capacity).length;
+      return { ...sp, total, avg, overDays };
+    });
+  }, [forecast30d, capacity]);
 
   const totalDue30d = useMemo(
     () => forecast30d.reduce((sum, d) => sum + safeNum(d.totalDue), 0),
@@ -1157,6 +1186,61 @@ export function StackedForecastBarSvg({
           className="pointer-events-none"
         />
       </svg>
+
+      {/* 4-Week Review Load Breakdown Strip (Eliminates bottom whitespace & aids weekly pacing) */}
+      <div
+        data-testid="forecast-weekly-breakdown"
+        className="mt-3 pt-2.5 border-t border-border/60 space-y-1.5"
+      >
+        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <span className="font-medium text-foreground/90">
+            {isEn ? '4-Week Workload Breakdown' : '未来 4 周分周负荷汇总'}
+          </span>
+          <span className="tabular-nums">
+            {isEn ? `Cap ${capacity}/day` : `日容量基准 ${capacity} 张`}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border/70 border border-border/70 rounded-lg bg-surface-subtle/20 tabular-nums">
+          {weeklyBuckets.map((wb) => (
+            <div key={wb.id} className="px-2.5 py-2 space-y-0.5">
+              <div className="text-[10.5px] text-muted-foreground truncate">
+                {isEn ? wb.labelEn : wb.labelZh}
+              </div>
+              <div className="flex items-baseline gap-1.5 font-mono text-xs">
+                <strong className="text-foreground">
+                  {wb.total} {isEn ? 'cards' : '张'}
+                </strong>
+                <span className="text-[10px] text-muted-foreground">
+                  {isEn ? `~${wb.avg}/d` : `日均 ${wb.avg}`}
+                </span>
+              </div>
+              <div
+                className="text-[10px] font-medium"
+                style={{
+                  color:
+                    wb.overDays > 0
+                      ? 'var(--sk-chart-core-ink, var(--sem-core))'
+                      : wb.total > 0
+                        ? 'var(--sk-chart-ok-ink, var(--sem-ok))'
+                        : 'var(--muted-foreground)',
+                }}
+              >
+                {wb.overDays > 0
+                  ? isEn
+                    ? `${wb.overDays}d over cap`
+                    : `${wb.overDays} 天超容量`
+                  : wb.total > 0
+                    ? isEn
+                      ? 'Within cap'
+                      : '容量充裕'
+                    : isEn
+                      ? 'Clear'
+                      : '暂无到期'}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </ChartCardShell>
   );
 }
@@ -1821,11 +1905,17 @@ export function ModuleMasteryBarSvg({
   moduleMastery,
   onSelectModule,
   moduleTitles,
+  weakConcepts,
+  onSelectConcept,
+  conceptTitles,
   insight,
 }: {
   moduleMastery: ModuleMasteryItem[];
   onSelectModule: (moduleId: string) => void;
   moduleTitles?: BilingualTitleMap;
+  weakConcepts?: ConceptQuadrantPoint[];
+  onSelectConcept?: (conceptId: string) => void;
+  conceptTitles?: BilingualTitleMap;
   insight?: React.ReactNode;
 }) {
   const { locale, pickText } = useI18n();
@@ -1835,6 +1925,33 @@ export function ModuleMasteryBarSvg({
 
   const resolveModuleTitle = (mod: ModuleMasteryItem) =>
     moduleTitles?.[mod.moduleId] ? pickText(moduleTitles[mod.moduleId], mod.titleZh) : mod.titleZh;
+
+  const funnelStats = useMemo(() => {
+    let total = 0;
+    let proficient = 0;
+    let shaky = 0;
+    let unassessed = 0;
+    for (const m of moduleMastery) {
+      total += m.total;
+      proficient += m.levels[4] + m.levels[5];
+      shaky += m.levels[1] + m.levels[2] + m.levels[3];
+      unassessed += m.unassessed;
+    }
+    const rated = total - unassessed;
+    const coveragePct = total > 0 ? Math.round((rated / total) * 100) : 0;
+    return { total, proficient, shaky, unassessed, coveragePct };
+  }, [moduleMastery]);
+
+  const priorityWeakList = useMemo(() => {
+    if (!weakConcepts || weakConcepts.length === 0) return [];
+    return [...weakConcepts]
+      .filter((p) => p.masteryScore > 0 && p.masteryScore <= 3)
+      .sort(
+        (a, b) =>
+          a.masteryScore - b.masteryScore || b.frictionScore - a.frictionScore,
+      )
+      .slice(0, 3);
+  }, [weakConcepts]);
 
   return (
     <ChartCardShell
@@ -1980,6 +2097,94 @@ export function ModuleMasteryBarSvg({
             </button>
           );
         })}
+      </div>
+
+      {/* Course Mastery Funnel Strip + Quick-Jump Weakest Concepts (Balances height beside Stability + High-Lapse list) */}
+      <div
+        data-testid="module-mastery-funnel"
+        className="mt-3 pt-2.5 border-t border-border/60 space-y-2.5"
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border/70 rounded-lg border border-border/70 bg-surface-subtle/20 tabular-nums">
+          <div className="px-2.5 py-2 space-y-0.5">
+            <div className="text-[10.5px] text-muted-foreground">
+              {isEn ? 'Rated Coverage' : '自评覆盖率'}
+            </div>
+            <div className="font-mono text-xs font-semibold text-foreground">
+              {funnelStats.coveragePct}%
+            </div>
+          </div>
+          <div className="px-2.5 py-2 space-y-0.5">
+            <div className="text-[10.5px] text-muted-foreground">
+              {isEn ? 'Proficient (4–5)' : '熟练 (4–5分)'}
+            </div>
+            <div
+              className="font-mono text-xs font-semibold"
+              style={{ color: 'var(--sk-chart-ok-ink, var(--sem-ok))' }}
+            >
+              {funnelStats.proficient} {isEn ? 'items' : '项'}
+            </div>
+          </div>
+          <div className="px-2.5 py-2 space-y-0.5">
+            <div className="text-[10.5px] text-muted-foreground">
+              {isEn ? 'Needs Polish (1–3)' : '待打磨 (1–3分)'}
+            </div>
+            <div
+              className="font-mono text-xs font-semibold"
+              style={{ color: 'var(--sk-chart-warn-ink, var(--sem-warn))' }}
+            >
+              {funnelStats.shaky} {isEn ? 'items' : '项'}
+            </div>
+          </div>
+          <div className="px-2.5 py-2 space-y-0.5">
+            <div className="text-[10.5px] text-muted-foreground">
+              {isEn ? 'Unrated' : '尚未评估'}
+            </div>
+            <div className="font-mono text-xs font-semibold text-muted-foreground">
+              {funnelStats.unassessed} {isEn ? 'items' : '项'}
+            </div>
+          </div>
+        </div>
+
+        {priorityWeakList.length > 0 && onSelectConcept && (
+          <div className="space-y-1">
+            <div className="text-[10.5px] font-medium text-muted-foreground">
+              {isEn
+                ? 'Priority concepts to lift (click to open drawer)'
+                : '优先提拉薄弱知识点（点击抽屉复盘）'}
+            </div>
+            <div className="divide-y divide-border/60 rounded-lg border border-border/75 bg-surface-subtle/25">
+              {priorityWeakList.map((pt) => {
+                const cTitle = conceptTitles?.[pt.conceptId]
+                  ? pickText(conceptTitles[pt.conceptId], pt.titleZh)
+                  : pt.titleZh;
+                return (
+                  <button
+                    key={pt.conceptId}
+                    type="button"
+                    onClick={() => onSelectConcept(pt.conceptId)}
+                    className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-surface-subtle transition-colors cursor-pointer"
+                  >
+                    <span className="min-w-0 truncate text-foreground">{cTitle}</span>
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
+                      <span
+                        className="font-semibold"
+                        style={{
+                          color:
+                            pt.masteryScore <= 2
+                              ? 'var(--sk-chart-core-ink, var(--sem-core))'
+                              : 'var(--sk-chart-warn-ink, var(--sem-warn))',
+                        }}
+                      >
+                        {isEn ? `Lv${pt.masteryScore}` : `${pt.masteryScore}分`}
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </ChartCardShell>
   );

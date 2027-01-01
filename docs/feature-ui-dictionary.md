@@ -38,16 +38,21 @@
 - **划词批注气泡与右轨**：正文内联批注气泡采用纯 CSS 纸墨轮廓+左下尖尾+居中数字（零 Emoji）；`migrateLegacyConceptNote` 保证右轨角标与批注抽屉条数 100% 一致。
 - **关联习题芯片**：底部关联习题点击直接走 `openQuestionDrawer` 在右侧抽屉预览/试做，绝不打断讲义阅读位置。
 
-### 2.3 智能记忆复习（`FlashcardSession.tsx` + `FlashcardCatalogGrid.tsx` + `FlashcardDetailEditModal.tsx` + `VerticalFeedStage.tsx` + `DeckSettingsDialog.tsx` · `view: 'flashcards'`）
-- **电商商品网格准备台与双面详情模态**：开局准备台内置紧凑开刷条与实时响应筛选的 3 列电商商品卡片网格 (`flashcard-catalog-grid`：2.5px 顶部旗色条 + 100% 线性 1.75px 图标徽章 + 正面无剧透 3 行省略号摘录 + 排序与 `<ListPaginationBar>`)；点击任意卡片打开 `<FlashcardDetailEditModal>` (`flashcard-detail-edit-modal`) 支持正/背/双面真实预览、元数据实时编辑、个人卡直通 `ClozeStudioModal`、系统卡一键派生与单卡定点开刷；进入学习态切为 36px `flashcard-immersive-topbar`（`max-w-[940px]` 与卡片同宽）。
-- **统一沉浸横版交互**：正反两面点击卡片空白处或 `Space`/`Enter` 自由翻面与翻回；移动端水平左右滑 & 桌面 `J`/`K`/`←`/`→` 切上下题；上一题自动清空上一题熟练度评分（最多 5 步记忆栈）；下一题执行 `quickNextRating`（默认 `good`，可在复习设置切 `easy`/`hard`/`skip`）。
-- **56px 单轴右轨**：标旗、收藏、批注、口诀、原卡、更多 + 底部「撤回 N/5」；点击「更多」紧贴右轨另起一列纵向展开 (`feed-more-column`)，零重复标旗。
+### 2.3 智能记忆复习（`FlashcardSession.tsx` + `FlashcardCatalogGrid.tsx` + `FlashcardMasonrySkimView.tsx` + `FlashcardDetailEditModal.tsx` + `VerticalFeedStage.tsx` + `DeckSettingsDialog.tsx` · `view: 'flashcards'`）
+- **4 槽语义商品网格与单一入口**：开局准备台内置精简工具条（严格移除重复「复习设置」按钮与重复三色计数）与实时响应筛选的 3 列电商商品卡片网格 (`flashcard-catalog-grid`)：左侧 `3px` S–D 重要度色脊 + 槽位 1（客观重要度/类型）+ 槽位 2（纯个人五色旗标与星标）+ 槽位 3（悬停滚播标题与 3 行无剧透摘录）+ 槽位 4（互斥学习健康胶囊 `AlertTriangle 易忘 ×N` / `已掌握` / `薄弱` / `未评` + 单一启动键 `[▶]`，无冗余悬停「详情 ↗」）；点击卡片打开**默认双面对照**的 `<FlashcardDetailEditModal>` (`flashcard-detail-edit-modal`)。
+- **双模沉浸复习（专注精刷 | 考前无界瀑布流速览）**：准备台可一键直入「沉浸精刷」或「考前速览」，进入学习态后 36px 沉浸微顶栏提供 `<SegmentedControl>` (`flashcard-immersive-mode-switcher`) 无缝互切：
+  - **沉浸精刷 (`focus`)**：主区采用双轴视觉光学居中 (`flashcard-focus-optical-stage`)，56px 单轴右轨外侧展开零遮挡「更多」列 (`feed-more-column`)，支持正反面点击翻面/翻回与 5 步清空评分回退。
+  - **考前无界瀑布流速览 (`skim`)**：`<FlashcardMasonrySkimView>` (`flashcard-masonry-skim-grid`) 以响应式多列纵向无界瀑布流展开全部正反面窄高矩形卡片，背面答案默认展开并按最大高度截断追加句尾省略号，零熟练度打分按钮（防误改 FSRS 曲线），点击任意卡进入默认双面对照详情编辑收藏/标旗/批注/口诀。
 - **复习设置弹窗 (`DeckSettingsDialog`)**：精简为 2 正交 `<UnderlineTabs>`（复习策略与间隔引擎 | 条件自动标注），顶部一键预设联动 2×2 **统一 4 选 1 间隔引擎**（智能记忆曲线 / 考前突击 / 长效积累 / 自定义公式），所有引擎均常显真实生效规则与 4 档实时试算预览表（零空白占位错觉）及一键派生自定义公式。
 
 ### 2.4 练习与模考及考后多维诊断（`ExamWorkbench.tsx` + `QuestionCard.tsx` + `ExamDiagnosticWorkspace.tsx` · `view: 'exam'`）
 - **顶栏模式切换**：`<SegmentedControl>` (`exam-mode-switcher`：练习 | 模考) + `<PageInfoButton>` (`exam-info-btn`)。
 - **答题卡与置信度**：答题卡 3 态过滤（全部/未答/标旗）与题卡底部置信度（确信/犹豫/蒙的）全部统一为 `<SegmentedControl size="xs">`。
-- **交卷报告单题抽屉、清透色板与规则路由专项解读**：逐题表现表点击原题或图表下钻点击走 `openQuestionDrawer`，完整保留报告页与筛选切片状态；报告嵌入态自动消除双重 `px-4` 拉齐顶栏宽度；图表全面采用 `--sk-chart-*` 双层清透色板；答题节奏下方补齐 4 格发丝线微指标带 (`pacing-micro-kpi-strip`，超时峰值题号直通抽屉)；6 大诊断模块全部挂载随筛选切片实时重算的 `<ChartInsightBanner>` 零模型白话解读与联动 CTA。
+- **4 层认知金字塔诊断报告（零跳滚 Focus+Context + Subgrid 齐平 + 节奏×四象限对称）**：
+  - Layer 1 总览结论；
+  - Layer 2（`exam-layer2-structure`）通过 `.sk-diag-subgrid` 保证左题型双轴图与右 `248px` 放大花瓣图标题/图区/解读 3 行严格齐平，点击后直接在紧邻下方的 `exam-layer2-focus-dock` 同屏展开细分曲线（彻底取消 `scrollIntoView` 跳滚）；
+  - Layer 3（`exam-layer3-process`）以 `1.25fr : 1fr` 并排展示答题节奏脉冲图（`pacing-micro-kpi-strip`）与自感/速度×正确率四象限分布带（`speed-accuracy-quadrant-strip`），消除底部空白；
+  - Layer 4（`exam-layer4-action-plan`）独立横向 3 列考后提分处方；逐题明细与图表下钻统一走 `openQuestionDrawer`。
 
 ### 2.5 我的收藏夹（`CollectionsView.tsx` + `CollectionsInlineFilterPanel.tsx` · `view: 'collections'`）
 - **页头与挖空**：`h1` + `<PageInfoButton>` (`collections-info-btn`) + 定宽零位移 `collections-cloze-toggle`（开启后页内展开全揭晓/全重遮横幅）。
@@ -59,7 +64,7 @@
 
 ### 2.7 学习分析与演示沙箱（`AnalyticsDashboard.tsx` + `AnalyticsDemoApp.tsx` + `SvgCharts.tsx` · `view: 'analytics'`）
 - **页头与图表切换**：`h1` + `<PageInfoButton>` (`analytics-info-btn`) + `<UnderlineTabs>`；热力图范围/周期切换统一为 `<SegmentedControl size="xs">`。
-- **历史报告原题抽屉与 7 图表零模型规则解读闭环**：向 `<ExamDiagnosticWorkspace>` 透传真实 `onJumpToQuestion` → `openQuestionDrawer`，恢复「查看原题与解析」按钮与图表点击下钻；7 大全局分析图表全面迁移至 `--sk-chart-*` 双层清透色板并通过 `ChartCardShell.insight` 挂载 `<ChartInsightBanner>` 专项白话诊断与直达 CTA；`AnalyticsDemoApp` 切换 3 套学生画像时全部 13 处解读实时动态分化。
+- **历史报告原题抽屉、浮点精度清洗与双栏均衡**：向 `<ExamDiagnosticWorkspace>` 透传真实 `onJumpToQuestion` → `openQuestionDrawer`；`formatCleanDecimal` 彻底清除留存差值等浮点精度尾数；30 天预测图同步 `forecastCapacity` 并内置 **4 周负荷分段带** (`forecast-weekly-breakdown`)，章节掌握图内置 **掌握漏斗 + Top-3 优先薄弱知识点直达** (`module-mastery-funnel`)，通过 `ChartCardShell` 吸底均衡消除双栏留白；7 大全局图表全量接入 `<ChartInsightBanner>` 并在 `AnalyticsDemoApp` 3 套画像间实时分化。
 
 ### 2.8 知识图谱（`ConceptGraph.tsx` + `SemanticBubbleGraph.tsx` + `GraphInlineFilterPanel.tsx` · `view: 'graph'`）
 - **单行精准顶栏**：动态展示当前视图节点/边/主题组计数 + `<SegmentedControl role="tablist">` (`graph-view-switcher`) + 动态着色图例。

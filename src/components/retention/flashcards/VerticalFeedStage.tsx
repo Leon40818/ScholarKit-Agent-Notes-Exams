@@ -540,14 +540,14 @@ export function VerticalFeedStage({
       data-testid="flashcard-horizontal-stage"
       className="@container relative flex w-full flex-col gap-2"
     >
-      {/* Narrow / Portrait Tablet & Mobile (@container < 840px): Compact Auxiliary Row */}
-      <div
-        ref={mobileToolsRef}
-        data-testid="feed-mobile-top-tools"
-        role="toolbar"
-        aria-label={isEn ? 'Flashcard tools' : '闪卡辅助工具栏'}
-        className="@[840px]:hidden relative flex w-full items-center justify-between gap-1 rounded-xl border border-border bg-surface px-1.5 py-1"
-      >
+      {/* Narrow / Portrait Tablet & Mobile (@container < 840px): Compact Auxiliary Row + In-Flow Expandable More Panel (0px card overlap) */}
+      <div ref={mobileToolsRef} className="@[840px]:hidden flex w-full flex-col gap-2">
+        <div
+          data-testid="feed-mobile-top-tools"
+          role="toolbar"
+          aria-label={isEn ? 'Flashcard tools' : '闪卡辅助工具栏'}
+          className="relative flex w-full items-center justify-between gap-1 rounded-xl border border-border bg-surface px-1.5 py-1"
+        >
         <div className="flex min-w-0 flex-1 items-center justify-around gap-0.5">
           {allActionItems.map((item) => (
             <button
@@ -599,23 +599,27 @@ export function VerticalFeedStage({
             {isEn ? `Prev ${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
           </span>
         </button>
+        </div>
 
-        {/* Mobile Vertical Secondary Column Anchored Below Right Edge (never inserted inside card top!) */}
+        {/* Mobile In-Flow Secondary Panel Directly Below Toolbar (pushes card down, 0px overlap!) */}
         {moreOpen && moreColumnNode && (
           <div
             data-testid="feed-more-column-mobile"
             data-sk-popover="true"
-            className="absolute right-0 top-[calc(100%+6px)] z-30 w-44 rounded-xl border border-border-strong bg-surface p-1.5 shadow-xl"
+            className="w-full rounded-xl border border-border-strong bg-surface p-2 shadow-sm animate-in fade-in duration-120 motion-reduce:animate-none"
           >
             {moreColumnNode}
           </div>
         )}
       </div>
 
-      {/* Main Horizontal Immersive Stage: Hero Card (max-w-[820px]) + Single-Axis 56px Rail (+ Adjacent More Column) */}
-      <div className="mx-auto flex w-full max-w-[920px] items-stretch justify-center gap-3.5">
+      {/* Main Horizontal Immersive Stage: Left Optical Symmetry Rail + Hero Card (max-w-[780px]) + Single-Axis 56px Rail + Zero-Overlap Outer More Column */}
+      <div className="mx-auto flex w-full max-w-[1160px] items-stretch justify-center gap-3.5">
+        {/* Left Optical Balance Spacer on Wide Viewports (centers Hero Card optically in main pane) */}
+        <div aria-hidden="true" className="hidden @[1040px]:block w-14 shrink-0" />
+
         {/* Hero Horizontal Card Container */}
-        <div className="relative flex min-w-0 flex-1 max-w-[820px] flex-col">
+        <div className="relative flex min-w-0 flex-1 max-w-[780px] flex-col">
           <div
             ref={stageRef}
             data-testid="feed-hero-card"
@@ -776,10 +780,10 @@ export function VerticalFeedStage({
           )}
         </div>
 
-        {/* Desktop / Landscape Tablet (@container >= 840px): Single-Axis 56px (`w-14`) Rail + Adjacent Vertical More Column */}
+        {/* Desktop / Landscape Tablet (@container >= 840px): Single-Axis 56px (`w-14`) Rail + Zero-Overlap Outer More Column */}
         <div
           ref={railColumnWrapperRef}
-          className="hidden @[840px]:flex relative shrink-0 items-stretch"
+          className="hidden @[840px]:flex relative shrink-0 items-stretch gap-2.5"
         >
           <aside
             data-testid="feed-single-axis-rail"
@@ -860,12 +864,12 @@ export function VerticalFeedStage({
             </div>
           </aside>
 
-          {/* Adjacent Vertical More Column (expands beside right rail without pushing card top!) */}
+          {/* Outer Right-Side Vertical More Column: dedicated column outside the 56px rail with 0px card overlap */}
           {moreOpen && moreColumnNode && (
             <div
               data-testid="feed-more-column"
               data-sk-popover="true"
-              className="absolute right-[calc(100%+8px)] @[1080px]:right-auto @[1080px]:left-[calc(100%+8px)] top-1 z-30 w-40 rounded-2xl border border-border-strong bg-surface p-2 shadow-xl animate-in fade-in duration-120 motion-reduce:animate-none"
+              className="self-start mt-1 w-44 shrink-0 rounded-2xl border border-border-strong bg-surface p-2 shadow-lg animate-in fade-in duration-120 motion-reduce:animate-none @[1220px]:absolute @[1220px]:left-[calc(100%+10px)] @[1220px]:top-1 @[1220px]:mt-0 @[1220px]:z-30"
             >
               {moreColumnNode}
             </div>

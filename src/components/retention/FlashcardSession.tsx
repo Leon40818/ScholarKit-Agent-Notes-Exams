@@ -74,6 +74,7 @@ import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { PageInfoButton } from '@/components/ui/page-info-button';
 import { Progress } from '@/components/ui/progress';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { FlagPickerPopover, notifyFlagFeedback } from '@/components/study/FlagPickerPopover';
 import type { FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
@@ -94,6 +95,7 @@ import { cn } from '@/lib/utils';
 import { DeckSettingsDialog, type SettingsDialogTab } from './flashcards/DeckSettingsDialog';
 import { FlashcardCatalogGrid } from './flashcards/FlashcardCatalogGrid';
 import { FlashcardDetailEditModal } from './flashcards/FlashcardDetailEditModal';
+import { FlashcardMasonrySkimView } from './flashcards/FlashcardMasonrySkimView';
 import {
   FlashcardInlineFilterPanel,
   getFlashcardTypeFilterLabel,
@@ -108,6 +110,7 @@ const EMPTY_FSRS_CARDS: StoredFsrsCard[] = [];
 const MAX_BACKTRACK_STEPS = 5;
 
 type FlashcardStudyPhase = 'setup' | 'studying';
+type FlashcardImmersiveMode = 'focus' | 'skim';
 
 type FlashcardBacktrackEntry =
   | { kind: 'fsrs'; entry: FsrsUndoEntry }
@@ -263,6 +266,7 @@ export function FlashcardSession() {
   );
   const [pullBoosted, setPullBoosted] = useState(true);
   const [studyPhase, setStudyPhase] = useState<FlashcardStudyPhase>('setup');
+  const [immersiveMode, setImmersiveMode] = useState<FlashcardImmersiveMode>('focus');
   const [immersiveFilterModalOpen, setImmersiveFilterModalOpen] = useState(false);
   const [inspectedCardId, setInspectedCardId] = useState<string | null>(null);
   const [activeRhythmPreset, setActiveRhythmPreset] = useState<
@@ -830,6 +834,7 @@ export function FlashcardSession() {
 
   const handleStartFromCatalogCard = useCallback((card: StoredFsrsCard) => {
     setPinnedUndoCardId(card.id);
+    setImmersiveMode('focus');
     setFlipped(false);
     setStudyPhase('studying');
   }, []);
@@ -1154,7 +1159,7 @@ export function FlashcardSession() {
         return;
       }
 
-      if (studyPhase !== 'studying') return;
+      if (studyPhase !== 'studying' || immersiveMode !== 'focus') return;
 
       // Z undo / K or ArrowLeft previous card (available on BOTH front & back faces; clears previous rating, max 5 steps)
       if (
@@ -1662,9 +1667,14 @@ export function FlashcardSession() {
     <div
       data-testid="flashcard-session-root"
       data-study-phase={studyPhase}
+      data-immersive-mode={studyPhase === 'studying' ? immersiveMode : 'setup'}
       className={cn(
         'mx-auto w-full',
-        studyPhase === 'studying' ? 'max-w-[940px] space-y-2.5 pb-4' : 'max-w-5xl space-y-4 pb-12',
+        studyPhase === 'studying'
+          ? immersiveMode === 'skim'
+            ? 'max-w-7xl space-y-3 pb-12'
+            : 'max-w-[1220px] flex min-h-[calc(100dvh-var(--sk-topbar-h)-2.5rem)] flex-col gap-2.5 pb-4'
+          : 'max-w-5xl space-y-4 pb-12',
       )}
     >
       {/* Dual-Side Flashcard Detail & Metadata Editor Modal (launched from Catalog Grid) */}
@@ -1857,7 +1867,10 @@ export function FlashcardSession() {
       {studyPhase === 'studying' ? (
         <div
           data-testid="flashcard-immersive-topbar"
-          className="mx-auto flex w-full max-w-[940px] flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/95 px-3 py-1.5 text-xs"
+          className={cn(
+            'mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/95 px-3 py-1.5 text-xs',
+            immersiveMode === 'skim' ? 'max-w-7xl' : 'max-w-[960px]',
+          )}
         >
           <div className="flex min-w-0 items-center gap-2">
             <button
@@ -1869,6 +1882,29 @@ export function FlashcardSession() {
               <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               <span>{isEn ? 'Setup' : '返回准备台'}</span>
             </button>
+            <SegmentedControl<FlashcardImmersiveMode>
+              size="xs"
+              data-testid="flashcard-immersive-mode-switcher"
+              ariaLabel={isEn ? 'Immersive study mode' : '沉浸复习模式切换'}
+              value={immersiveMode}
+              onChange={(nextMode) => {
+                setImmersiveMode(nextMode);
+                setFeedMoreMenuOpen(false);
+                setFlipped(false);
+              }}
+              items={[
+                {
+                  id: 'focus',
+                  label: isEn ? 'Focus' : '精刷',
+                  'data-testid': 'flashcard-mode-focus-btn',
+                },
+                {
+                  id: 'skim',
+                  label: isEn ? 'Skim' : '考前速览',
+                  'data-testid': 'flashcard-mode-skim-btn',
+                },
+              ]}
+            />
             {scopedConceptSet && (
               <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/35 px-2 py-0.5 text-[10.5px] font-medium text-primary truncate max-w-[180px]">
                 <Bookmark className="h-2.5 w-2.5 shrink-0 fill-current" />
@@ -1878,34 +1914,45 @@ export function FlashcardSession() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            <span className="font-mono text-[11px] font-medium text-foreground tabular-nums whitespace-nowrap">
-              {sessionDoneCount} / {totalSession}
-            </span>
-            <div className="hidden sm:block w-24">
-              <Progress value={pct} />
-            </div>
-            <div
-              data-testid="fsrs-three-color-counters"
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-subtle/50 px-2 py-0.5 text-[10.5px] font-mono tabular-nums"
-              title={
-                isEn
-                  ? 'Blue: New · Red: Learning · Green: Review'
-                  : '蓝：新卡 · 红：巩固 · 绿：复习'
-              }
-            >
-              <span className="inline-flex items-center gap-1 text-primary font-semibold">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                {dualTrack.counts.newReady}
+            {immersiveMode === 'skim' ? (
+              <span
+                data-testid="flashcard-skim-count-pill"
+                className="font-mono text-[11px] font-medium text-muted-foreground tabular-nums whitespace-nowrap"
+              >
+                {isEn ? `${queue.length} cards · Read-only` : `共 ${queue.length} 张 · 只读速览`}
               </span>
-              <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
-                <span className="h-1.5 w-1.5 rounded-full bg-sem-core" />
-                {dualTrack.counts.learningActive}
-              </span>
-              <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
-                <span className="h-1.5 w-1.5 rounded-full bg-sem-ok" />
-                {dualTrack.counts.reviewReady}
-              </span>
-            </div>
+            ) : (
+              <>
+                <span className="font-mono text-[11px] font-medium text-foreground tabular-nums whitespace-nowrap">
+                  {sessionDoneCount} / {totalSession}
+                </span>
+                <div className="hidden sm:block w-24">
+                  <Progress value={pct} />
+                </div>
+                <div
+                  data-testid="fsrs-three-color-counters"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-subtle/50 px-2 py-0.5 text-[10.5px] font-mono tabular-nums"
+                  title={
+                    isEn
+                      ? 'Blue: New · Red: Learning · Green: Review'
+                      : '蓝：新卡 · 红：巩固 · 绿：复习'
+                  }
+                >
+                  <span className="inline-flex items-center gap-1 text-primary font-semibold">
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                    {dualTrack.counts.newReady}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
+                    <span className="h-1.5 w-1.5 rounded-full bg-sem-core" />
+                    {dualTrack.counts.learningActive}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
+                    <span className="h-1.5 w-1.5 rounded-full bg-sem-ok" />
+                    {dualTrack.counts.reviewReady}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-1">
@@ -2373,24 +2420,25 @@ export function FlashcardSession() {
               isEn={isEn}
               locale={locale}
               pickText={pickText}
-              queueCounts={dualTrack.counts}
               sessionDoneCount={sessionDoneCount}
               onStartImmersive={() => {
+                setImmersiveMode('focus');
+                setFlipped(false);
+                setStudyPhase('studying');
+              }}
+              onStartSkim={() => {
+                setImmersiveMode('skim');
                 setFlipped(false);
                 setStudyPhase('studying');
               }}
               onStartFromCard={handleStartFromCatalogCard}
               onInspectCard={(card) => setInspectedCardId(card.id)}
-              onOpenSettings={() => {
-                setSettingsTab('schedule');
-                setSettingsOpen(true);
-              }}
             />
           )}
         </>
       )}
 
-      {/* Active Immersive Flashcard OR Empty/Waiting State */}
+      {/* Active Immersive Flashcard (Focus / Pre-Exam Skim) OR Empty/Waiting State */}
       {(studyPhase === 'studying' || !currentCard) && (!currentCard ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
           {scope === 'due' && waitingWakeupMin !== null ? (
@@ -2504,6 +2552,19 @@ export function FlashcardSession() {
             </>
           )}
         </div>
+      ) : studyPhase === 'studying' && immersiveMode === 'skim' ? (
+        <FlashcardMasonrySkimView
+          cards={queue}
+          course={activeCourse}
+          importanceMap={courseImportanceMap}
+          getConceptStatus={getConceptStatus}
+          getConceptUserMnemonic={getConceptUserMnemonic}
+          leechThreshold={deckSettings.leechThreshold}
+          isEn={isEn}
+          locale={locale}
+          pickText={pickText}
+          onInspectCard={(card) => setInspectedCardId(card.id)}
+        />
       ) : (() => {
         const effectiveFrontHtml =
           currentCard.cardType === 'concept' &&
@@ -2858,7 +2919,10 @@ export function FlashcardSession() {
         );
 
         return (
-          <div className="relative">
+          <div
+            data-testid="flashcard-focus-optical-stage"
+            className="relative flex flex-1 flex-col justify-center pt-1 pb-6"
+          >
             <div
               ref={feedFlagAnchorRef}
               aria-hidden="true"

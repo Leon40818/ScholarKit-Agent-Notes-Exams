@@ -1,19 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-interface RegistryEntry {
+export interface RegistryEntry {
   id: string;
   uiControl: string;
   primitive: string;
   file: string;
   testId?: string;
+  actionGroup?: string;
+  exclusivePhase?: string;
+  allowMultipleReason?: string;
   userAction: string;
   engineBinding: string;
   navigationOrSync: string;
   status: 'bound' | 'internal-only' | 'deprecated';
 }
 
-interface RegistryPage {
+export interface RegistryPage {
   id: string;
   name: string;
   routeView: string;
@@ -28,7 +32,7 @@ interface WhitelistEntry {
   reason: string;
 }
 
-interface FeatureUiRegistry {
+export interface FeatureUiRegistry {
   schemaVersion: string;
   generatedFor: string;
   pages: RegistryPage[];
@@ -37,6 +41,66 @@ interface FeatureUiRegistry {
     skCssClasses: WhitelistEntry[];
     contextCompatApis: WhitelistEntry[];
   };
+}
+
+const CROSS_PAGE_PRIMITIVE_CONTRACTS: Readonly<Record<string, readonly string[]>> = {
+  'page-info': ['PageInfoButton'],
+  'inline-filter': ['InlineCollapsibleFilterBar'],
+  'question-drawer': ['ContextDrawer', 'DrawerQuestionPreview'],
+  'cloze-toggle': ['Button (Toggle)'],
+  'mode-switcher': ['SegmentedControl'],
+};
+
+/**
+ * Pure Contract C11 consistency validator over a parsed FeatureUiRegistry:
+ * - Check 7: Single Entry Point per Page + Phase (duplicate `actionGroup` without distinct `exclusivePhase`
+ *   or explicit `allowMultipleReason` fails CI).
+ * - Check 8: Cross-Page Macro Primitive Consistency (same `actionGroup` across pages must use the mandated
+ *   shared primitive family).
+ */
+export function auditFeatureRegistryConsistency(registry: Pick<FeatureUiRegistry, 'pages'>): string[] {
+  const errors: string[] = [];
+
+  for (const page of registry.pages ?? []) {
+    const groupCounts = new Map<string, RegistryEntry[]>();
+
+    for (const entry of page.entries ?? []) {
+      const actionGroup = entry.actionGroup?.trim();
+      if (!actionGroup) continue;
+
+      // Check 8: Cross-page primitive family macro consistency
+      const requiredPrimitives = CROSS_PAGE_PRIMITIVE_CONTRACTS[actionGroup];
+      if (
+        requiredPrimitives &&
+        !requiredPrimitives.some((token) => entry.primitive.includes(token))
+      ) {
+        errors.push(
+          `Cross-page primitive drift (C11 Check 8): entry "${entry.id}" on page "${page.id}" in actionGroup "${actionGroup}" uses "${entry.primitive}", expected one of [${requiredPrimitives.join(' | ')}]`,
+        );
+      }
+
+      // Check 7 grouping key: page + actionGroup + exclusivePhase
+      const phaseKey = `${actionGroup}::${entry.exclusivePhase?.trim() || 'always'}`;
+      const bucket = groupCounts.get(phaseKey) ?? [];
+      bucket.push(entry);
+      groupCounts.set(phaseKey, bucket);
+    }
+
+    for (const [phaseKey, bucket] of groupCounts) {
+      if (bucket.length <= 1) continue;
+      const allJustified = bucket.every(
+        (e) => typeof e.allowMultipleReason === 'string' && e.allowMultipleReason.trim().length >= 8,
+      );
+      if (!allJustified) {
+        const [actionGroup, phase] = phaseKey.split('::');
+        errors.push(
+          `Duplicate single-entry actionGroup "${actionGroup}" (phase=${phase}) on page "${page.id}" (C11 Check 7): [${bucket.map((e) => e.id).join(', ')}]`,
+        );
+      }
+    }
+  }
+
+  return errors;
 }
 
 const REPO_ROOT = path.resolve(process.cwd());
@@ -219,6 +283,9 @@ function main(): void {
     }
   }
 
+  // 7 & 8 (v4.8.3 C11): Single-entry per page/phase & cross-page macro primitive consistency
+  errors.push(...auditFeatureRegistryConsistency(registry));
+
   if (errors.length > 0) {
     console.error(`[audit:feature-map] FAIL (${errors.length} violation(s)):`);
     for (const err of errors) {
@@ -240,4 +307,10 @@ function main(): void {
   );
 }
 
-main();
+if (
+  typeof process !== 'undefined' &&
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
+  main();
+}

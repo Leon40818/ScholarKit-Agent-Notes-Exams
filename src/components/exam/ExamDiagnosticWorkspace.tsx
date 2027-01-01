@@ -8,13 +8,13 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Flame,
   GitBranch,
   RotateCcw,
   Share2,
   Sparkles,
   Target,
   X,
+  Zap,
 } from 'lucide-react';
 import type { AssessmentType, CompiledQuestion, DifficultyBand } from '@schema/index';
 import type { ExamAttemptRecord, QuestionResponse } from '@/engine/db';
@@ -314,8 +314,8 @@ export function ExamDiagnosticWorkspace({
   }, [examId, currentAttemptId]);
 
   const pulseZone3 = useCallback(() => {
+    // v4.8.3: Never hijack viewport scroll — in-place Focus Strip renders directly below Layer 2
     setStagePulse(true);
-    zone3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     window.setTimeout(() => setStagePulse(false), 900);
   }, []);
 
@@ -1188,7 +1188,7 @@ export function ExamDiagnosticWorkspace({
               </Button>
             ) : (
               <Button size="xs" onClick={() => handleJumpWeakFlashcards()}>
-                <Flame className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />
                 {isEn ? 'Drill Weak Cards' : '强化本场薄弱卡'}
               </Button>
             )}
@@ -1334,7 +1334,7 @@ export function ExamDiagnosticWorkspace({
                     )
                   }
                 >
-                  <Flame className="h-3 w-3" strokeWidth={1.75} />
+                  <Zap className="h-3 w-3" strokeWidth={1.75} />
                   {isEn
                     ? `Boost top ${top3ConceptIds.length} to flashcards`
                     : `把这 ${top3ConceptIds.length} 个薄弱点加入今日闪卡`}
@@ -1431,23 +1431,24 @@ export function ExamDiagnosticWorkspace({
         </div>
       )}
 
-      {/* ZONE 2: Symmetric 1fr : 1fr Hairline Split (>=1024px 2-col, <1024px stacked) */}
-      <section className="rounded-xl border border-border bg-surface overflow-hidden">
-        <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-border">
-          {/* Zone 2 Left: Assessment Type Dual-Axis <-> Difficulty Ladder & Cross-Matrices */}
-          <div className="p-4 sm:p-5 space-y-3.5 min-w-0">
+      {/* LAYER 2: Macro Structure Diagnosis (CSS Subgrid 3-Row Alignment + In-Place Zero-Scroll Focus Strip) */}
+      <section
+        data-testid="exam-layer2-structure"
+        className="rounded-xl border border-border bg-surface overflow-hidden"
+      >
+        <div className="sk-diag-subgrid grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-border">
+          {/* Layer 2 Left: Assessment Type Dual-Axis <-> Difficulty Ladder & Cross-Matrices */}
+          <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                  {state.zone2LeftTab === 'type_dual'
-                    ? isEn
-                      ? 'Assessment Type Time & Score'
-                      : '各考察类型用时与得分率'
-                    : isEn
-                      ? 'Difficulty Ladder & Breakdown'
-                      : '难度阶梯与交叉分布'}
-                </h2>
-              </div>
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                {state.zone2LeftTab === 'type_dual'
+                  ? isEn
+                    ? 'Assessment Type Time & Score'
+                    : '各考察类型用时与得分率'
+                  : isEn
+                    ? 'Difficulty Ladder & Breakdown'
+                    : '难度阶梯与交叉分布'}
+              </h2>
               <SegmentedControl<'type_dual' | 'difficulty_matrix'>
                 size="xs"
                 ariaLabel={isEn ? 'Left chart panel switch' : '左侧分析图表切换'}
@@ -1460,28 +1461,29 @@ export function ExamDiagnosticWorkspace({
               />
             </div>
 
-            {state.zone2LeftTab === 'type_dual' ? (
-              <>
+            <div className="flex min-w-0 flex-col">
+              {state.zone2LeftTab === 'type_dual' ? (
                 <AssessmentTypeDualAxisChart
                   types={typeChartReport.assessmentTypes}
                   selectedTypes={state.filter.assessmentTypes ?? []}
                   onSelectType={(type) => {
+                    const alreadySole =
+                      state.filter.assessmentTypes?.length === 1 &&
+                      state.filter.assessmentTypes[0] === type;
                     dispatch({ type: 'TOGGLE_ASSESSMENT_TYPE', value: type });
-                    pulseZone3();
+                    if (alreadySole) {
+                      dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } });
+                    } else {
+                      dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
+                      pulseZone3();
+                    }
                   }}
                   onDrillType={(type) => {
                     dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
                     pulseZone3();
                   }}
                 />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.assessmentType}
-                  onAction={handleDiagnosticInsightAction}
-                  compact
-                />
-              </>
-            ) : (
-              <>
+              ) : (
                 <DifficultyLadderAndMatrixChart
                   bands={difficultyChartReport.difficultyBands}
                   cliff={difficultyChartReport.difficultyCliff}
@@ -1494,20 +1496,26 @@ export function ExamDiagnosticWorkspace({
                   selectedTiers={state.filter.difficultyTiers ?? []}
                   onSelectMatrixCell={({ moduleId, tier, type }) => {
                     dispatch({ type: 'SET_MATRIX_CELL', moduleId, tier, assessmentType: type });
+                    dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
                     pulseZone3();
                   }}
                 />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.difficultyMatrix}
-                  onAction={handleDiagnosticInsightAction}
-                  compact
-                />
-              </>
-            )}
+              )}
+            </div>
+
+            <ChartInsightBanner
+              insight={
+                state.zone2LeftTab === 'type_dual'
+                  ? diagnosticInsights.assessmentType
+                  : diagnosticInsights.difficultyMatrix
+              }
+              onAction={handleDiagnosticInsightAction}
+              compact
+            />
           </div>
 
-          {/* Zone 2 Right: Gap-First Nightingale Rose <-> Self-vs-Exam Dumbbell */}
-          <div className="p-4 sm:p-5 space-y-3.5 min-w-0">
+          {/* Layer 2 Right: Gap-First Nightingale Rose (248px) <-> Self-vs-Exam Dumbbell */}
+          <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold tracking-tight text-foreground">
                 {state.zone2RightTab === 'rose'
@@ -1530,8 +1538,8 @@ export function ExamDiagnosticWorkspace({
               />
             </div>
 
-            {state.zone2RightTab === 'rose' ? (
-              <>
+            <div className="flex min-w-0 flex-col">
+              {state.zone2RightTab === 'rose' ? (
                 <GapFirstNightingaleRoseChart
                   modules={moduleChartReport.moduleRollup}
                   concepts={moduleChartReport.conceptMatrix}
@@ -1545,197 +1553,203 @@ export function ExamDiagnosticWorkspace({
                     pulseZone3();
                   }}
                 />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.weaknessRose}
-                  onAction={handleDiagnosticInsightAction}
-                  compact
-                />
-              </>
-            ) : (
-              <>
+              ) : (
                 <SelfVsExamDumbbellChart
                   modules={moduleChartReport.moduleRollup}
                   adaptiveProfile={adaptiveProfile}
                   selectedModuleIds={state.filter.moduleIds ?? []}
                   onSelectModule={(mid) => dispatch({ type: 'TOGGLE_MODULE', value: mid })}
                 />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.selfVsExam}
-                  onAction={handleDiagnosticInsightAction}
-                  compact
-                />
-              </>
+              )}
+            </div>
+
+            <ChartInsightBanner
+              insight={
+                state.zone2RightTab === 'rose'
+                  ? diagnosticInsights.weaknessRose
+                  : diagnosticInsights.selfVsExam
+              }
+              onAction={handleDiagnosticInsightAction}
+              compact
+            />
+          </div>
+        </div>
+
+        {/* In-Place Focus+Context Drill-Down Strip (Coexists in same viewport directly beneath Layer 2 — zero scroll jump!) */}
+        {((state.zone3Stage.kind === 'type_drill' && typeDrilldownData) ||
+          (state.zone3Stage.kind === 'concept_profile' && conceptProfileData)) && (
+          <div
+            ref={zone3Ref}
+            data-testid="exam-layer2-focus-dock"
+            className={cn(
+              'border-t border-border bg-surface-subtle/25 p-4 sm:p-5 transition-colors duration-300',
+              stagePulse && 'bg-primary-soft/20',
             )}
+          >
+            {state.zone3Stage.kind === 'type_drill' && typeDrilldownData ? (
+              <TypeTimingDrilldownChart
+                drilldown={typeDrilldownData}
+                onClickQuestion={onJumpToQuestion}
+                onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
+              />
+            ) : state.zone3Stage.kind === 'concept_profile' && conceptProfileData ? (
+              <ConceptLongitudinalChart
+                conceptRow={conceptProfileData.row}
+                history={conceptProfileData.history}
+                onOpenNote={(cid) => openConceptDrawer(cid)}
+                onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
+              />
+            ) : null}
+          </div>
+        )}
+      </section>
+
+      {/* LAYER 3: Process & Time Psychology (Balanced Side-by-Side: Pacing Pulse | Speed×Accuracy Quadrants & Habits) */}
+      <section
+        data-testid="exam-layer3-process"
+        className="rounded-xl border border-border bg-surface overflow-hidden"
+      >
+        <div className="sk-diag-subgrid grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border">
+          {/* Layer 3 Left: Full-Exam Pacing Pulse + 4-KPI Strip + Pacing Insight */}
+          <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                {isEn ? 'Full-Exam Pacing Pulse' : '全卷逐题答题节奏'}
+              </h2>
+              <span className="text-[11px] text-muted-foreground">
+                {isEn ? 'Drag bars to slice · Click peak Q# for drawer' : '拖拽框选题段 · 点击峰值题号抽屉复盘'}
+              </span>
+            </div>
+
+            <div className="flex min-w-0 flex-col justify-between">
+              <PacingPulseChart
+                pacing={pacingChartReport.pacing}
+                totalQuestionCount={baseFacts.length}
+                activeRange={state.filter.questionIndexRange}
+                onlyOverBudget={state.filter.onlyOverBudget}
+                onSelectRange={(range) => dispatch({ type: 'SET_INDEX_RANGE', range })}
+                onToggleOverBudget={() => dispatch({ type: 'TOGGLE_OVER_BUDGET' })}
+                onClickQuestion={onJumpToQuestion}
+              />
+            </div>
+
+            <ChartInsightBanner
+              insight={diagnosticInsights.pacingPulse}
+              onAction={handleDiagnosticInsightAction}
+              compact
+            />
+          </div>
+
+          {/* Layer 3 Right: Speed×Accuracy Quadrants + Confidence, Elimination & Answer-Change Habits */}
+          <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                {isEn ? 'Speed Quadrants, Certainty & Habits' : '速度象限、把握度与做题习惯'}
+              </h2>
+              <span className="text-[11px] text-muted-foreground">
+                {isEn ? 'Click traps to isolate items' : '点击快错/慢错可即时筛题'}
+              </span>
+            </div>
+
+            <div className="flex min-w-0 flex-col justify-between">
+              <ConfidenceAndHabitsPanel
+                facts={filteredFacts}
+                adaptiveProfile={adaptiveProfile}
+                confidenceCalibration={activeReport.confidenceCalibration}
+                eliminationAudit={activeReport.eliminationAudit}
+                answerChangeAudit={activeReport.answerChangeAudit}
+                quadrants={activeReport.quadrants}
+                selectedCertainties={state.filter.behavioralCertainties ?? []}
+                onSelectCertainty={(c) => dispatch({ type: 'TOGGLE_CERTAINTY', value: c })}
+                onFilterEliminatedCorrect={() =>
+                  dispatch({ type: 'TOGGLE_LOSS_REASON', value: 'eliminated_correct' })
+                }
+                onFilterLossReason={(reason) =>
+                  dispatch({ type: 'TOGGLE_LOSS_REASON', value: reason })
+                }
+              />
+            </div>
+
+            <ChartInsightBanner
+              insight={diagnosticInsights.habitsCertainty}
+              onAction={handleDiagnosticInsightAction}
+              compact
+            />
           </div>
         </div>
       </section>
 
-      {/* ZONE 3: 1.35fr : 1fr Hairline Split — Deep Drill-Down Stage + 3-Step Remediation Checklist */}
+      {/* LAYER 4: Dedicated Horizontal 3-Column Post-Exam Action Plan (Natural Decision Closure) */}
       <section
-        ref={zone3Ref}
-        className={cn(
-          'rounded-xl border bg-surface overflow-hidden transition-all duration-300',
-          stagePulse ? 'border-primary ring-2 ring-primary/25' : 'border-border',
-        )}
+        data-testid="exam-layer4-action-plan"
+        className="rounded-xl border border-border bg-surface overflow-hidden"
       >
-        <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border">
-          {/* Zone 3 Left: Main Drill-Down Stage */}
-          <div className="p-4 sm:p-5 space-y-3.5 min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {state.zone3Stage.kind === 'type_drill'
-                  ? isEn
-                    ? 'Single-Type Timing Breakdown'
-                    : '单题型逐题用时下钻'
-                  : state.zone3Stage.kind === 'concept_profile'
-                    ? isEn
-                      ? 'Concept Longitudinal Trend'
-                      : '单知识点历次变化曲线'
-                    : state.zone3Stage.kind === 'habits'
-                      ? isEn
-                        ? 'Confidence, Reading & Habits'
-                        : '答题把握度与过程习惯'
-                      : isEn
-                        ? 'Full-Exam Pacing Pulse'
-                        : '全卷逐题答题节奏'}
-              </h2>
-              <SegmentedControl<'pacing' | 'habits'>
-                size="xs"
-                ariaLabel={isEn ? 'Drill-down stage switch' : '下钻分析视图切换'}
-                value={state.zone3Stage.kind === 'habits' ? 'habits' : 'pacing'}
-                onChange={(kind) => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind } })}
-                items={[
-                  { id: 'pacing', label: isEn ? 'Pacing' : '答题节奏' },
-                  { id: 'habits', label: isEn ? 'Habits & Certainty' : '把握与习惯' },
-                ]}
-              />
-            </div>
-
-            {state.zone3Stage.kind === 'type_drill' && typeDrilldownData ? (
-              <>
-                <TypeTimingDrilldownChart
-                  drilldown={typeDrilldownData}
-                  onClickQuestion={onJumpToQuestion}
-                  onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
-                />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.assessmentType}
-                  onAction={handleDiagnosticInsightAction}
-                />
-              </>
-            ) : state.zone3Stage.kind === 'concept_profile' && conceptProfileData ? (
-              <>
-                <ConceptLongitudinalChart
-                  conceptRow={conceptProfileData.row}
-                  history={conceptProfileData.history}
-                  onOpenNote={(cid) => openConceptDrawer(cid)}
-                  onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
-                />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.weaknessRose}
-                  onAction={handleDiagnosticInsightAction}
-                />
-              </>
-            ) : state.zone3Stage.kind === 'habits' ? (
-              <>
-                <ConfidenceAndHabitsPanel
-                  facts={filteredFacts}
-                  adaptiveProfile={adaptiveProfile}
-                  confidenceCalibration={activeReport.confidenceCalibration}
-                  eliminationAudit={activeReport.eliminationAudit}
-                  answerChangeAudit={activeReport.answerChangeAudit}
-                  selectedCertainties={state.filter.behavioralCertainties ?? []}
-                  onSelectCertainty={(c) => dispatch({ type: 'TOGGLE_CERTAINTY', value: c })}
-                  onFilterEliminatedCorrect={() =>
-                    dispatch({ type: 'TOGGLE_LOSS_REASON', value: 'eliminated_correct' })
-                  }
-                />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.habitsCertainty}
-                  onAction={handleDiagnosticInsightAction}
-                />
-              </>
-            ) : (
-              <>
-                <PacingPulseChart
-                  pacing={pacingChartReport.pacing}
-                  totalQuestionCount={baseFacts.length}
-                  activeRange={state.filter.questionIndexRange}
-                  onlyOverBudget={state.filter.onlyOverBudget}
-                  onSelectRange={(range) => dispatch({ type: 'SET_INDEX_RANGE', range })}
-                  onToggleOverBudget={() => dispatch({ type: 'TOGGLE_OVER_BUDGET' })}
-                  onClickQuestion={onJumpToQuestion}
-                />
-                <ChartInsightBanner
-                  insight={diagnosticInsights.pacingPulse}
-                  onAction={handleDiagnosticInsightAction}
-                />
-              </>
-            )}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/20 px-4 sm:px-5 py-3">
+          <div className="flex items-center gap-2">
+            <Target className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
+            <h2 className="text-sm font-semibold tracking-tight text-foreground">
+              {isEn ? '3-Step Post-Exam Action Plan' : '考后 3 步提分行动清单'}
+            </h2>
           </div>
-
-          {/* Zone 3 Right: Deterministic 3-Step Remediation Checklist + Root Cause Hints */}
-          <div className="p-4 sm:p-5 space-y-4 min-w-0 bg-surface-subtle/15">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {isEn ? '3-Step Post-Exam Action Plan' : '考后 3 步提分行动清单'}
-              </h2>
-              <Button size="xs" variant="ghost" onClick={() => void handleLaunchExamCoach()}>
-                {copiedCoachPrompt ? (
-                  <Check className="h-3.5 w-3.5 text-sem-ok" strokeWidth={2} />
-                ) : aiProfileReady ? (
-                  <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                )}
-                {aiProfileReady
-                  ? isEn
-                    ? 'AI Coach'
-                    : 'AI 复盘规划'
-                  : isEn
-                    ? 'Copy Prompt'
-                    : '复制 AI 提示词'}
-              </Button>
-            </div>
-
-            {/* Root-Cause Upstream Prerequisites (Cycle-Safe DAG) */}
-            {baseReport.rootCauseCandidates.length > 0 && (
-              <div className="rounded-lg border border-sem-core/30 bg-sem-core-soft/35 p-3 space-y-2 text-xs">
-                <div className="flex items-center gap-1.5 font-semibold text-sem-core">
-                  <GitBranch className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  {isEn ? 'Upstream Prerequisite Root Causes' : '连锁失分的前置根因知识点'}
-                </div>
-                <div className="space-y-1.5">
-                  {baseReport.rootCauseCandidates.slice(0, 2).map((rc) => (
-                    <div
-                      key={rc.conceptId}
-                      className="flex items-center justify-between gap-2 rounded bg-surface/85 px-2.5 py-1.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-foreground">
-                          {isEn ? rc.titleEn : rc.titleZh}
-                        </div>
-                        <div className="text-[10.5px] text-muted-foreground">
-                          {isEn
-                            ? `Impacts ${rc.downstreamMissedCount} downstream missed concepts`
-                            : `影响下游 ${rc.downstreamMissedCount} 个失分知识点`}
-                        </div>
-                      </div>
-                      <Button
-                        size="xs"
-                        variant="soft"
-                        onClick={() => openConceptDrawer(rc.conceptId)}
-                      >
-                        {isEn ? 'Review' : '补基础'}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              </div>
+          <Button size="xs" variant="ghost" onClick={() => void handleLaunchExamCoach()}>
+            {copiedCoachPrompt ? (
+              <Check className="h-3.5 w-3.5 text-sem-ok" strokeWidth={2} />
+            ) : aiProfileReady ? (
+              <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+            ) : (
+              <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
             )}
+            {aiProfileReady
+              ? isEn
+                ? 'AI Coach'
+                : 'AI 复盘规划'
+              : isEn
+                ? 'Copy Prompt'
+                : '复制 AI 提示词'}
+          </Button>
+        </div>
 
-            {/* Step 1: Boost Weak Flashcards (dropMasteryOnApply defaults to false!) */}
-            <div className="space-y-2 border-b border-border/80 pb-3.5 text-xs">
+        {/* Optional Horizontal Upstream Root-Cause Strip */}
+        {baseReport.rootCauseCandidates.length > 0 && (
+          <div className="border-b border-border bg-sem-core-soft/25 px-4 sm:px-5 py-3 space-y-2 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-sem-core">
+              <GitBranch className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              {isEn ? 'Upstream Prerequisite Root Causes' : '连锁失分的前置根因知识点（建议优先打通）'}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {baseReport.rootCauseCandidates.slice(0, 2).map((rc) => (
+                <div
+                  key={rc.conceptId}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-sem-core/25 bg-surface px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-foreground">
+                      {isEn ? rc.titleEn : rc.titleZh}
+                    </div>
+                    <div className="text-[10.5px] text-muted-foreground">
+                      {isEn
+                        ? `Impacts ${rc.downstreamMissedCount} downstream missed concepts`
+                        : `影响下游 ${rc.downstreamMissedCount} 个失分知识点`}
+                    </div>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant="soft"
+                    onClick={() => openConceptDrawer(rc.conceptId)}
+                  >
+                    {isEn ? 'Review' : '补基础'}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Horizontal 3-Column Remediation Steps */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-border text-xs">
+          {/* Step 1: Boost Weak Flashcards */}
+          <div className="p-4 sm:p-5 flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-foreground">
                   {isEn ? '1. Reinforce Weak Flashcards' : '1. 强化薄弱点闪卡'}
@@ -1783,34 +1797,6 @@ export function ExamDiagnosticWorkspace({
                         : '同时将笔记掌握度下调为「需巩固 (L2)」（默认保留原自评）'
                     }
                   />
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <Button
-                      size="xs"
-                      variant={step1Applied ? 'outline' : 'soft'}
-                      disabled={selectedStep1Ids.length === 0}
-                      onClick={() => void handleBoostConceptsToFlashcards(selectedStep1Ids)}
-                    >
-                      {step1Applied ? (
-                        <Check className="h-3 w-3 text-sem-ok" strokeWidth={2} />
-                      ) : (
-                        <Flame className="h-3 w-3" strokeWidth={1.75} />
-                      )}
-                      {step1Applied
-                        ? isEn
-                          ? 'Added to queue'
-                          : '已加入强化队列'
-                        : isEn
-                          ? `Boost ${selectedStep1Ids.length} concepts`
-                          : `加入今日优先闪卡 (${selectedStep1Ids.length})`}
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => handleJumpWeakFlashcards(selectedStep1Ids)}
-                    >
-                      {isEn ? 'Start Flashcards' : '立即刷卡'}
-                    </Button>
-                  </div>
                 </>
               ) : (
                 <p className="text-[11.5px] text-muted-foreground">
@@ -1821,67 +1807,96 @@ export function ExamDiagnosticWorkspace({
               )}
             </div>
 
-            {/* Step 2: Revisit Top Weak Concept Notes */}
-            <div className="space-y-2 border-b border-border/80 pb-3.5 text-xs">
-              <div className="font-semibold text-foreground">
-                {isEn ? '2. Re-read Priority Concept Notes' : '2. 回看最薄弱的 3 个知识卡'}
+            {baseReport.prescription.step1ConceptIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  size="xs"
+                  variant={step1Applied ? 'outline' : 'soft'}
+                  disabled={selectedStep1Ids.length === 0}
+                  onClick={() => void handleBoostConceptsToFlashcards(selectedStep1Ids)}
+                >
+                  {step1Applied ? (
+                    <Check className="h-3 w-3 text-sem-ok" strokeWidth={2} />
+                  ) : (
+                    <Zap className="h-3 w-3" strokeWidth={1.75} />
+                  )}
+                  {step1Applied
+                    ? isEn
+                      ? 'Added to queue'
+                      : '已加入强化队列'
+                    : isEn
+                      ? `Boost ${selectedStep1Ids.length} concepts`
+                      : `加入今日优先闪卡 (${selectedStep1Ids.length})`}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => handleJumpWeakFlashcards(selectedStep1Ids)}
+                >
+                  {isEn ? 'Start Flashcards' : '立即刷卡'}
+                </Button>
               </div>
-              {baseReport.prescription.step2TopConcepts.length > 0 ? (
-                <div className="space-y-1.5">
-                  {baseReport.prescription.step2TopConcepts.map((c) => (
-                    <div
-                      key={c.conceptId}
-                      className="flex items-center justify-between gap-2 rounded-md border border-border/80 bg-surface px-2.5 py-1.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-foreground">
-                          {isEn ? c.titleEn : c.titleZh}
-                        </div>
-                        <div className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                          {isEn ? `Score ${c.scorePct}%` : `得分率 ${c.scorePct}%`} ·{' '}
-                          {c.missedQuestionIds.length} {isEn ? 'missed' : '题失分'}
-                        </div>
-                      </div>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => openConceptDrawer(c.conceptId)}
-                      >
-                        <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        {isEn ? 'Open' : '查看'}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[11.5px] text-muted-foreground">
-                  {isEn ? 'No urgent concept gaps.' : '暂无急需回看的薄弱概念。'}
-                </p>
-              )}
-            </div>
+            )}
+          </div>
 
-            {/* Step 3: Cross-Exam Weakest Type Drill */}
-            <div className="space-y-2 text-xs">
+          {/* Step 2: Revisit Top Weak Concept Notes */}
+          <div className="p-4 sm:p-5 space-y-2.5">
+            <div className="font-semibold text-foreground">
+              {isEn ? '2. Re-read Priority Concept Notes' : '2. 回看最薄弱的 3 个知识卡'}
+            </div>
+            {baseReport.prescription.step2TopConcepts.length > 0 ? (
+              <div className="space-y-1.5">
+                {baseReport.prescription.step2TopConcepts.map((c) => (
+                  <div
+                    key={c.conceptId}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/80 bg-surface-subtle/20 px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-foreground">
+                        {isEn ? c.titleEn : c.titleZh}
+                      </div>
+                      <div className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {isEn ? `Score ${c.scorePct}%` : `得分率 ${c.scorePct}%`} ·{' '}
+                        {c.missedQuestionIds.length} {isEn ? 'missed' : '题失分'}
+                      </div>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => openConceptDrawer(c.conceptId)}
+                    >
+                      <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      {isEn ? 'Open' : '查看'}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11.5px] text-muted-foreground">
+                {isEn ? 'No urgent concept gaps.' : '暂无急需回看的薄弱概念。'}
+              </p>
+            )}
+          </div>
+
+          {/* Step 3: Cross-Exam Weakest Type Drill */}
+          <div className="p-4 sm:p-5 flex flex-col justify-between gap-3">
+            <div className="space-y-2">
               <div className="font-semibold text-foreground">
                 {isEn ? '3. Focused Weak-Type Practice' : '3. 同类薄弱考法跨卷专项练'}
               </div>
-              {baseReport.weakestAssessmentType && baseReport.prescription.step3WeakTypeQuestionCount > 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-surface px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="font-medium text-foreground">
-                      {isEn
-                        ? baseReport.weakestAssessmentType.labelEn
-                        : baseReport.weakestAssessmentType.labelZh}
-                    </div>
-                    <div className="text-[11px] text-muted-foreground tabular-nums">
-                      {isEn
-                        ? `${baseReport.prescription.step3WeakTypeQuestionCount} matching items across course`
-                        : `全课共 ${baseReport.prescription.step3WeakTypeQuestionCount} 道同类考法题可专项突破`}
-                    </div>
+              {baseReport.weakestAssessmentType &&
+              baseReport.prescription.step3WeakTypeQuestionCount > 0 ? (
+                <div className="rounded-lg border border-border/80 bg-surface-subtle/20 px-3 py-2.5 space-y-1">
+                  <div className="font-medium text-foreground">
+                    {isEn
+                      ? baseReport.weakestAssessmentType.labelEn
+                      : baseReport.weakestAssessmentType.labelZh}
                   </div>
-                  <Button size="xs" variant="outline" onClick={handlePracticeWeakestTypeCrossExam}>
-                    {isEn ? 'Start Drill' : '专项刷题'}
-                  </Button>
+                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                    {isEn
+                      ? `${baseReport.prescription.step3WeakTypeQuestionCount} matching items across course`
+                      : `全课共 ${baseReport.prescription.step3WeakTypeQuestionCount} 道同类考法题可专项突破`}
+                  </div>
                 </div>
               ) : (
                 <p className="text-[11.5px] text-muted-foreground">
@@ -1891,6 +1906,14 @@ export function ExamDiagnosticWorkspace({
                 </p>
               )}
             </div>
+            {baseReport.weakestAssessmentType &&
+              baseReport.prescription.step3WeakTypeQuestionCount > 0 && (
+                <div>
+                  <Button size="xs" variant="outline" onClick={handlePracticeWeakestTypeCrossExam}>
+                    {isEn ? 'Start Weak-Type Drill' : '开启同类专项刷题'}
+                  </Button>
+                </div>
+              )}
           </div>
         </div>
       </section>

@@ -6,8 +6,8 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
-  Flame,
   Gauge,
+  Hourglass,
   Info,
   Layers,
   Sparkles,
@@ -23,9 +23,11 @@ import type {
   DifficultyBandDiagnostic,
   DifficultyTier3,
   EliminationAuditSummary,
+  LossReasonKey,
   ModuleDiagnosticRow,
   PacingAndStaminaDiagnostic,
   QuestionDiagnosticFact,
+  SpeedAccuracyDiagnostic,
   TypeTimingDrilldownResult,
   AnswerChangeAuditDiagnostic,
   ConfidenceCalibrationDiagnostic,
@@ -108,8 +110,9 @@ export function AssessmentTypeDualAxisChart({
   const activeHover = displayTypes.find((t) => t.type === hovered) ?? null;
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+    <div className="flex flex-1 flex-col justify-between gap-2.5">
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-xs bg-primary/35 border border-primary/60" />
@@ -323,9 +326,10 @@ export function AssessmentTypeDualAxisChart({
           </g>
         ))}
       </svg>
+      </div>
 
-      {/* Detail Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11.5px]">
+      {/* Detail Strip (Aligned height with sibling chart readout strip) */}
+      <div className="flex min-h-[38px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11.5px]">
         {activeHover ? (
           <>
             <span className="font-medium text-foreground">
@@ -340,8 +344,8 @@ export function AssessmentTypeDualAxisChart({
         ) : (
           <span className="text-muted-foreground">
             {isEn
-              ? 'Hover or click any bar to inspect time vs accuracy and open per-question breakdown.'
-              : '悬停或点击柱条查看得分率与耗时差距；点击选中后可在下方查看该题型逐题用时。'}
+              ? 'Click any bar to filter and expand per-question timing inline below.'
+              : '悬停查看用时与得分差距；点击柱条即在下方同屏展开逐题下钻。'}
           </span>
         )}
         {selectedTypes.length === 1 && onDrillType && (
@@ -753,47 +757,48 @@ export function GapFirstNightingaleRoseChart({
     );
   }
 
-  const size = 250;
+  const size = 264;
   const cx = size / 2;
   const cy = size / 2;
-  const maxR = 92;
+  const maxR = 98;
   // Strictly enforce innerRadius >= 28% of maxR to avoid central congestion & small hit targets
-  const innerR = 30;
+  const innerR = 32;
   const stepDeg = 360 / slices.length;
   const gapDeg = slices.length > 1 ? 2.4 : 0;
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl<'module' | 'concept'>
-          size="xs"
-          ariaLabel={isEn ? 'Weakness chart granularity' : '薄弱花瓣图聚合粒度'}
-          value={effectiveGranularity}
-          onChange={(next) => {
-            setGranularity(next);
-            setActiveSliceId(null);
-          }}
-          items={
-            [
-              ...(modules.length > 0
-                ? [{ id: 'module' as const, label: isEn ? 'By Unit' : '按单元汇总' }]
-                : []),
-              { id: 'concept' as const, label: isEn ? 'By Concept' : '按知识点细看' },
-            ] as SegmentedControlItem<'module' | 'concept'>[]
-          }
-        />
-        <span className="text-[10.5px] text-muted-foreground">
-          {isEn ? 'Larger petal = bigger score gap' : '花瓣越长 = 失分缺口越大'}
-        </span>
-      </div>
+    <div className="flex flex-1 flex-col justify-between gap-2.5">
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedControl<'module' | 'concept'>
+            size="xs"
+            ariaLabel={isEn ? 'Weakness chart granularity' : '薄弱花瓣图聚合粒度'}
+            value={effectiveGranularity}
+            onChange={(next) => {
+              setGranularity(next);
+              setActiveSliceId(null);
+            }}
+            items={
+              [
+                ...(modules.length > 0
+                  ? [{ id: 'module' as const, label: isEn ? 'By Unit' : '按单元汇总' }]
+                  : []),
+                { id: 'concept' as const, label: isEn ? 'By Concept' : '按知识点细看' },
+              ] as SegmentedControlItem<'module' | 'concept'>[]
+            }
+          />
+          <span className="text-[10.5px] text-muted-foreground">
+            {isEn ? 'Larger petal = bigger score gap' : '花瓣越长 = 失分缺口越大'}
+          </span>
+        </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-[220px_1fr] items-center gap-3">
-        <svg
-          viewBox={`0 0 ${size} ${size}`}
-          role="img"
-          aria-label={isEn ? 'Gap-first donut rose chart' : '缺口优先薄弱分布花瓣图'}
-          className="mx-auto w-[216px] h-[216px] shrink-0 overflow-visible select-none"
-        >
+        <div className="grid grid-cols-1 sm:grid-cols-[252px_1fr] items-center gap-3.5">
+          <svg
+            viewBox={`0 0 ${size} ${size}`}
+            role="img"
+            aria-label={isEn ? 'Gap-first donut rose chart' : '缺口优先薄弱分布花瓣图'}
+            className="mx-auto w-[248px] h-[248px] shrink-0 overflow-visible select-none"
+          >
           {/* Reference concentric rings */}
           {[0.33, 0.66, 1].map((f) => (
             <circle
@@ -982,6 +987,32 @@ export function GapFirstNightingaleRoseChart({
               </div>
             )}
           </div>
+        )}
+        </div>
+      </div>
+
+      {/* Symmetric Interactive Status Strip (Matches left dual-axis detail strip baseline) */}
+      <div
+        data-testid="rose-detail-strip"
+        className="flex min-h-[38px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11.5px]"
+      >
+        {activeSlice ? (
+          <>
+            <span className="font-medium text-foreground truncate max-w-[200px]">
+              {activeSlice.label}
+            </span>
+            <span className="font-mono text-muted-foreground tabular-nums">
+              {isEn
+                ? `Gap ${activeSlice.gapScore}% · ${activeSlice.wrongCount}/${activeSlice.questionCount} missed · Avg ${activeSlice.avgActiveSec}s`
+                : `缺口 ${activeSlice.gapScore}% · 失分 ${activeSlice.wrongCount}/${activeSlice.questionCount} 题 · 均耗 ${activeSlice.avgActiveSec}s`}
+            </span>
+          </>
+        ) : (
+          <span className="text-muted-foreground">
+            {isEn
+              ? 'Click any petal to filter or inspect its concept trend inline below.'
+              : '点击任意花瓣即可联动筛选，或在下方同屏展开单知识点历次走势。'}
+          </span>
         )}
       </div>
     </div>
@@ -1737,7 +1768,7 @@ export function PacingPulseChart({
         {/* KPI 4: Time-Sink Traps (Click filters over-budget) */}
         <div className="px-2.5 py-2 space-y-1">
           <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
-            <Flame className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            <Hourglass className="h-3 w-3 shrink-0" strokeWidth={1.75} />
             <span className="truncate">{isEn ? 'Time-Sink Traps' : '低效耗损题'}</span>
           </div>
           <div className="flex items-baseline justify-between gap-1 font-mono text-xs tabular-nums">
@@ -1791,22 +1822,33 @@ export function ConfidenceAndHabitsPanel({
   confidenceCalibration,
   eliminationAudit,
   answerChangeAudit,
+  quadrants,
   selectedCertainties,
   onSelectCertainty,
   onFilterEliminatedCorrect,
+  onFilterLossReason,
 }: {
   facts: readonly QuestionDiagnosticFact[];
   adaptiveProfile: AdaptiveSignalProfile;
   confidenceCalibration: ConfidenceCalibrationDiagnostic;
   eliminationAudit: EliminationAuditSummary;
   answerChangeAudit: AnswerChangeAuditDiagnostic;
+  quadrants?: SpeedAccuracyDiagnostic;
   selectedCertainties: readonly BehavioralCertainty[];
   onSelectCertainty: (c: BehavioralCertainty) => void;
   onFilterEliminatedCorrect: () => void;
+  onFilterLossReason?: (reason: LossReasonKey) => void;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const useExplicit = adaptiveProfile.explicitConfidenceTier !== 'degraded';
+
+  const quadTotal = quadrants
+    ? quadrants.counts.fast_right +
+      quadrants.counts.slow_right +
+      quadrants.counts.fast_wrong +
+      quadrants.counts.slow_wrong
+    : 0;
 
   // Average reading latency vs decision time where recorded
   const latencyFacts = facts.filter(
@@ -1828,7 +1870,116 @@ export function ConfidenceAndHabitsPanel({
   const certaintyRows: BehavioralCertainty[] = ['decisive', 'hesitant', 'stalled', 'rapid_guess'];
 
   return (
-    <div className="space-y-3.5 text-xs">
+    <div className="space-y-3 text-xs">
+      {/* Speed × Accuracy 4-Quadrant Distribution Strip (Complements Pacing Pulse side-by-side) */}
+      {quadrants && quadTotal > 0 && (
+        <div
+          data-testid="speed-accuracy-quadrant-strip"
+          className="space-y-2 pb-2.5 border-b border-border/75"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-foreground">
+              {isEn ? 'Speed × Accuracy Quadrants' : '速度 × 准确率四象限分布'}
+            </span>
+            <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+              {quadTotal} {isEn ? 'items' : '题'}
+            </span>
+          </div>
+          <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
+            {(
+              [
+                ['fast_right', CHART_COLORS.ok],
+                ['slow_right', CHART_COLORS.primary],
+                ['fast_wrong', CHART_COLORS.warn],
+                ['slow_wrong', CHART_COLORS.core],
+              ] as const
+            ).map(([k, color]) => {
+              const cnt = quadrants.counts[k];
+              if (cnt <= 0) return null;
+              return (
+                <div
+                  key={k}
+                  style={{ width: `${(cnt / quadTotal) * 100}%`, backgroundColor: color }}
+                />
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 tabular-nums">
+            {(
+              [
+                {
+                  key: 'fast_right' as const,
+                  labelZh: '快而准',
+                  labelEn: 'Fast & Right',
+                  color: CHART_COLORS.ok,
+                  ink: CHART_COLORS.okInk,
+                  lossReason: undefined,
+                },
+                {
+                  key: 'slow_right' as const,
+                  labelZh: '稳而慢',
+                  labelEn: 'Slow & Right',
+                  color: CHART_COLORS.primary,
+                  ink: CHART_COLORS.primary,
+                  lossReason: undefined,
+                },
+                {
+                  key: 'fast_wrong' as const,
+                  labelZh: '冲动快错',
+                  labelEn: 'Rushed Miss',
+                  color: CHART_COLORS.warn,
+                  ink: CHART_COLORS.warnInk,
+                  lossReason: 'rushed_mistake' as LossReasonKey,
+                },
+                {
+                  key: 'slow_wrong' as const,
+                  labelZh: '死磕慢错',
+                  labelEn: 'Slow Miss',
+                  color: CHART_COLORS.core,
+                  ink: CHART_COLORS.coreInk,
+                  lossReason: 'time_sink' as LossReasonKey,
+                },
+              ] as const
+            ).map((q) => {
+              const cnt = quadrants.counts[q.key];
+              const pct = Math.round((cnt / quadTotal) * 100);
+              const clickable = Boolean(q.lossReason && onFilterLossReason && cnt > 0);
+              return clickable ? (
+                <button
+                  key={q.key}
+                  type="button"
+                  onClick={() => onFilterLossReason?.(q.lossReason!)}
+                  className="rounded-lg border border-border/80 bg-surface-subtle/30 px-2 py-1.5 text-left hover:border-primary/45 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: q.color }} />
+                    <span className="truncate">{isEn ? q.labelEn : q.labelZh}</span>
+                  </div>
+                  <div className="mt-0.5 flex items-baseline gap-1 font-mono text-xs">
+                    <strong style={{ color: q.ink }}>{cnt}</strong>
+                    <span className="text-[10px] text-muted-foreground">{pct}%</span>
+                  </div>
+                </button>
+              ) : (
+                <div
+                  key={q.key}
+                  className="rounded-lg border border-border/75 bg-surface-subtle/20 px-2 py-1.5"
+                >
+                  <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: q.color }} />
+                    <span className="truncate">{isEn ? q.labelEn : q.labelZh}</span>
+                  </div>
+                  <div className="mt-0.5 flex items-baseline gap-1 font-mono text-xs">
+                    <strong style={{ color: cnt > 0 ? q.ink : undefined }}>{cnt}</strong>
+                    <span className="text-[10px] text-muted-foreground">{pct}%</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Adaptive Certainty / Confidence Calibration Matrix */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">

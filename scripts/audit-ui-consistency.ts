@@ -214,6 +214,50 @@ export function auditUiConsistencyFromEntries(
         );
       }
     }
+
+    // Rule 11 (v4.8.3 C11): Single-entry enforcement & zero-overlap immersive More column
+    if (entry.relPath === 'src/components/retention/flashcards/FlashcardCatalogGrid.tsx') {
+      if (
+        code.includes('onOpenSettings') ||
+        code.includes('fsrs-deck-settings-btn') ||
+        code.includes('复习设置') ||
+        code.includes('Review Settings')
+      ) {
+        violations.push(
+          `${entry.relPath} duplicates the Review Settings entry (C11 single-entry violation; keep exclusively in FlashcardSession header/topbar)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/retention/flashcards/VerticalFeedStage.tsx') {
+      if (/right-\[calc\(100%\+/.test(code)) {
+        violations.push(
+          `${entry.relPath} positions feed-more-column to the left over card content (right-[calc(100%+...]); place strictly outside the right rail`,
+        );
+      }
+    }
+
+    // Rule 12 (v4.8.3 C11): Ban inverted <Flame> semantics for negative/stubborn/time-sink/boost contexts
+    if (
+      (entry.relPath.startsWith('src/components/') || entry.relPath.startsWith('src/demo/')) &&
+      entry.relPath.endsWith('.tsx') &&
+      code.includes('<Flame')
+    ) {
+      const lines = code.split('\n');
+      const negativeCtxRe =
+        /\b(?:leech|lapses?|timeSink|time_sink|Time-Sink|priorityBoost|boostLevel|weak|fragile)\b|遗忘|硬骨头|易忘|耗损|错题|薄弱|强化/i;
+      for (let idx = 0; idx < lines.length; idx++) {
+        if (!/<Flame\b/.test(lines[idx])) continue;
+        const windowText = lines
+          .slice(Math.max(0, idx - 4), Math.min(lines.length, idx + 5))
+          .join('\n');
+        if (negativeCtxRe.test(windowText)) {
+          violations.push(
+            `${entry.relPath}:${idx + 1} uses <Flame> for negative/weak/boost/time-sink semantics (C11 violation; reserve <Flame> strictly for positive streaks, use <AlertTriangle>/<Hourglass>/<Zap> instead)`,
+          );
+          break;
+        }
+      }
+    }
   }
 
   // Rule 7: Verify all 8 core views/dialogs mount <PageInfoButton>
