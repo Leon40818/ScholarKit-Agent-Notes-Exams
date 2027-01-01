@@ -4,8 +4,8 @@
   "title": "ScholarKit v4.8.6 画布去堆叠与物理滑块、闪卡流式沉浸、全站交互图表与纵深档案、双模学习计划与专注关怀升级计划",
   "planVersion": "v1.0.0",
   "createdAt": "2027-01-01T12:54:58Z",
-  "updatedAt": "2027-01-01T14:07:32Z",
-  "updatedAtEpoch": 1798812452.880963,
+  "updatedAt": "2027-01-01T14:16:19Z",
+  "updatedAtEpoch": 1798812979.5618556,
   "tasks": [
     {
       "id": "W1-T1",
@@ -32,20 +32,6 @@
           "evidence": "segmented-control.tsx cubic-bezier(0.22,1.15,0.36,1) spring + pointer press snap + motion-reduce:transition-none; challenger PASS"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:40Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T14:07:27Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "SegmentedControl upgraded; typecheck rc=0, Helium asym=0px, challenger PASS"
-        }
-      ],
       "evidence": "SegmentedControl upgraded; typecheck rc=0, Helium asym=0px, challenger PASS",
       "verify_mode": "evidence"
     },
@@ -57,8 +43,8 @@
       "owner": "ui-consistency-lead",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:27Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:01Z",
       "fail_count": 0,
       "checks": [
         {
@@ -70,17 +56,12 @@
         {
           "id": "C2",
           "text": "CollectionsInlineFilterPanel 与 ErrorNotebook（2 处）游离 Calendar 全部迁入 UnifiedSelect leadingIcon",
-          "done": false
+          "done": true,
+          "evidence": "CollectionsInlineFilterPanel.tsx & ErrorNotebook.tsx (2x) embedded Calendar into UnifiedSelect leadingIcon; audit:ui Rule 13 0 violations (145 files) rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:40Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; MasteryDashboard 2-row chips + uniform h=32px + 3 embedded calendars; audit:ui 0 violations, verify:release 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W1-T3",
@@ -92,8 +73,8 @@
         "W1-T2"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:27Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:01Z",
       "fail_count": 0,
       "checks": [
         {
@@ -109,14 +90,8 @@
           "evidence": "All 6 core pages & sub-tabs (Overview, Collections, Flashcards, Errors, Analytics 3 tabs, Graph 2 views) refactored to C12 canvas hairline layout; Helium 9.4-9.8/10"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:40Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; C12 de-carding across 6 core pages & sub-tabs + InlineCollapsibleFilterBar surface=flat + Collections deduplicated; Helium 9.4-9.8/10, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W2-T1",
@@ -128,8 +103,8 @@
         "W1-T1"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:28Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:01Z",
       "fail_count": 0,
       "checks": [
         {
@@ -145,14 +120,8 @@
           "evidence": "feed-flow-up-btn refactored to circular icon + feed-flow-undo-badge (1/5) + label below; Helium p2-fc-rail-closeup.png verified 100% circular isomorphism"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:40Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; VerticalFeedStage.tsx scrollMode=flow + sticky bottom 4-rating dock + sticky right rail + circular feed-flow-up-btn; Helium 0 inner scrollbars, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W2-T2",
@@ -179,20 +148,6 @@
           "evidence": "Mobile 768px offset=0px verified scrollWidth 753<=768 with zero overflow; challenger PASS"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:41Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T14:07:28Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Immersive filter modal optical centering verified diff=0px by Helium & challenger PASS"
-        }
-      ],
       "evidence": "Immersive filter modal optical centering verified diff=0px by Helium & challenger PASS",
       "verify_mode": "evidence"
     },
@@ -204,8 +159,8 @@
       "owner": "flashcards-lead",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:29Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:01Z",
       "fail_count": 0,
       "checks": [
         {
@@ -217,17 +172,12 @@
         {
           "id": "C2",
           "text": "沉浸精读编辑按钮打开详情页默认展开编辑区，且与浏览入口折叠记忆完全隔离互不污染",
-          "done": false
+          "done": true,
+          "evidence": "FlashcardDetailEditModal.tsx entrySource=immersive_edit defaults expanded and never mutates scholarkit:fc-detail-browse-editor-open:v1; tests/v33 233/233 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:41Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; dual-source collapsible detail editor (browse persisted vs immersive_edit isolated); challenger PASS, tests/v33 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W3-T1",
@@ -237,8 +187,8 @@
       "owner": "analytics-viz-lead",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:29Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:01Z",
       "fail_count": 0,
       "checks": [
         {
@@ -254,14 +204,8 @@
           "evidence": "InteractiveChartLegend.tsx multi-select & hover micro-scale wired across OlapCharts & SvgCharts (incl. all 4 speed quadrants); challenger & Helium PASS"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:41Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; OlapCharts.tsx pacing-range-custom-pill + InteractiveChartLegend.tsx multi-select & hover scale across OlapCharts/SvgCharts; Helium PASS, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W3-T2",
@@ -288,20 +232,6 @@
           "evidence": "src/lib/exam-longitudinal.ts buildConceptPenetrationMatrix 4-layer cohorts & plain-language insight verified by challenger PASS"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:41Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T14:07:30Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "4D longitudinal & penetration engine verified additive & NaN-safe by challenger PASS"
-        }
-      ],
       "evidence": "4D longitudinal & penetration engine verified additive & NaN-safe by challenger PASS",
       "verify_mode": "evidence"
     },
@@ -316,8 +246,8 @@
         "W3-T2"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:30Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:02Z",
       "fail_count": 0,
       "checks": [
         {
@@ -329,17 +259,12 @@
         {
           "id": "C2",
           "text": "所有异常题号与薄弱知识点均支持点击拉出抽屉复盘或一键加入今日优先闪卡",
-          "done": false
+          "done": true,
+          "evidence": "ExamArchiveLongitudinalPanels.tsx & AnalyticsDashboard.tsx Tab 2 wire anomaly question drawer, concept jump & add-priority-card actions; challenger PASS, 233/233 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:46:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; AnalyticsDashboard Tab 2 4D longitudinal archive + safe-margin Obj-vs-Subj scatter + drilldown drawers; Helium 9.7/10, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W4-T1",
@@ -352,8 +277,8 @@
         "W1-T3"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:30Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:02Z",
       "fail_count": 0,
       "checks": [
         {
@@ -365,17 +290,12 @@
         {
           "id": "C2",
           "text": "一键 AI 定制注入站内功能清单与结构化模板，回复持久化固定在总览并支持规则/AI 双模滑块切换与站内动作锚点点击",
-          "done": false
+          "done": true,
+          "evidence": "StudyPlanPanel.tsx + study-planner.ts pre-injected capability prompt, persisted per-course AI plan with safe [[action:...]] & splitMarkdownTableRow; challenger PASS, 233/233 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:46:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; ExamUrgencyHeroPanel + dual-mode StudyPlanPanel mounted in MasteryDashboard; Helium & challenger PASS, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W4-T2",
@@ -385,8 +305,8 @@
       "owner": "telemetry-core-lead",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:31Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:02Z",
       "fail_count": 0,
       "checks": [
         {
@@ -398,17 +318,12 @@
         {
           "id": "C2",
           "text": "StudyFocusTimerBadge 接入闪卡进度条/讲义/模拟考/错题页并实时沉淀至 dailyStudyStats 驱动总览与分析报表",
-          "done": false
+          "done": true,
+          "evidence": "StudyFocusTimerBadge.tsx mounted in FlashcardSession, ExamWorkbench, ModuleView, ErrorNotebook; flushes durationByMode into dailyStudyStats with 0 per-second StudyContext re-renders; 233/233 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:33:41Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; StudyFocusClock anti-AFK + StudyFocusTimerBadge + db.ts durationByMode; challenger PASS, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W4-T3",
@@ -420,8 +335,8 @@
         "W4-T2"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:31Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:02Z",
       "fail_count": 0,
       "checks": [
         {
@@ -433,17 +348,12 @@
         {
           "id": "C2",
           "text": "统一接入闪卡返回准备台、模拟考中途退出与错题专项重练退出入口",
-          "done": false
+          "done": true,
+          "evidence": "SupportiveExitDialog.tsx wired into FlashcardSession, ExamWorkbench & ErrorNotebook with clean session counter resets; challenger PASS, 233/233 passed rc=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:46:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; SupportiveExitDialog warm exit care across 3 study modes; challenger PASS, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W5-T1",
@@ -456,29 +366,25 @@
         "W5-T3"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:32Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:19Z",
       "fail_count": 0,
       "checks": [
         {
           "id": "C1",
           "text": "升级 audit:ui Rule 13 & 新增 Rule 17，更新展廊 v2.5/字典/Storybook，新增 tests/v33 通过全量 verify:release",
-          "done": false
+          "done": true,
+          "evidence": "audit-ui-consistency.ts Rule 13/17 (145 files 0 violations), feature-ui-registry.json v2.5.0 (59 entries 0 violations), tests/v33, verify:release 233/233 passed rc=0"
         },
         {
           "id": "C2",
           "text": "推送 origin/fix/v4.8-bugfix、重部署 Pages 并实测 4 个线上地址 HTTP 200，归档计划且零触碰主工作区与 origin/main",
-          "done": false
+          "done": true,
+          "evidence": "commit 15aaf24 pushed to origin/fix/v4.8-bugfix; GitHub Pages Run #53150147395 success; 4/4 live URLs returned HTTP 200; origin/main unchanged at 771853e9"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T14:07:32Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; verify:release rc=0 (233/233 passed, 0 failed, 0 skipped, 4 builds green); Pages #53150147395 4x HTTP 200",
+      "verify_mode": "evidence"
     },
     {
       "id": "W5-T2",
@@ -496,8 +402,8 @@
         "W4-T3"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:32Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:03Z",
       "fail_count": 0,
       "checks": [
         {
@@ -513,14 +419,8 @@
           "evidence": "All 10/10 P1 fixes verified in #21, #22 & challenger sign-off #23 PASS"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:53:49Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "challenger-qa Round 1 found 10 P1s (5 W3 + 5 W4); Round 2 verified 10/10 fixed (#21, #22, #23 PASS), 0 perf/render leaks, 233/233 passed rc=0",
+      "verify_mode": "evidence"
     },
     {
       "id": "W5-T3",
@@ -538,8 +438,8 @@
         "W4-T3"
       ],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T14:07:32Z",
+      "status": "done",
+      "updated_at": "2027-01-01T14:16:19Z",
       "fail_count": 0,
       "checks": [
         {
@@ -551,17 +451,12 @@
         {
           "id": "C2",
           "text": "视觉验收官提出的返工项全部闭环修复并二次实拍签收",
-          "done": false
+          "done": true,
+          "evidence": "visual-helium (Gemini Helium High) Round 2 (#20 APPROVED) re-verified 3 P0/P1 + 3 P2 fixes across 6 pages Light/Dark/768px: scores 9.4-9.8/10, consoleErrors=0"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T13:53:49Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "commit 15aaf24; visual-helium Round 1 (#16) -> Round 2 (#20 APPROVED) across 6 pages Light/Dark/768px: 0 errors, asym=0px, filter diff=0px, h=32px, scores 9.4-9.8/10",
+      "verify_mode": "evidence"
     }
   ],
   "pauseState": {
