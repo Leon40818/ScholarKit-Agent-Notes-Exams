@@ -11,6 +11,7 @@ import {
   Strikethrough,
 } from 'lucide-react';
 import type { AssessmentType, CompiledCourse, DifficultyBand } from '@schema/index';
+import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
 import type {
   AssessmentTypeDiagnostic,
   ConceptLongitudinalPoint,
@@ -395,48 +396,21 @@ export function DifficultyLadderAndMatrixChart({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setSubMode('ladder')}
-            className={cn(
-              'rounded px-2 py-0.5 cursor-pointer transition-colors',
-              subMode === 'ladder'
-                ? 'bg-surface font-medium text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {isEn ? 'Difficulty Ladder' : '难度阶梯'}
-          </button>
-          {canTierMatrix && (
-            <button
-              type="button"
-              onClick={() => setSubMode('tier_matrix')}
-              className={cn(
-                'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                subMode === 'tier_matrix'
-                  ? 'bg-surface font-medium text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {isEn ? 'Difficulty × Type' : '难度 × 考法'}
-            </button>
-          )}
-          {canUnitMatrix && (
-            <button
-              type="button"
-              onClick={() => setSubMode('unit_matrix')}
-              className={cn(
-                'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                subMode === 'unit_matrix'
-                  ? 'bg-surface font-medium text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {isEn ? 'Unit × Type' : '单元 × 考法'}
-            </button>
-          )}
-        </div>
+        <SegmentedControl<'ladder' | 'tier_matrix' | 'unit_matrix'>
+          size="xs"
+          ariaLabel={isEn ? 'Difficulty view mode' : '难度分布视图切换'}
+          value={subMode}
+          onChange={setSubMode}
+          items={[
+            { id: 'ladder', label: isEn ? 'Difficulty Ladder' : '难度阶梯' },
+            ...(canTierMatrix
+              ? [{ id: 'tier_matrix' as const, label: isEn ? 'Difficulty × Type' : '难度 × 考法' }]
+              : []),
+            ...(canUnitMatrix
+              ? [{ id: 'unit_matrix' as const, label: isEn ? 'Unit × Type' : '单元 × 考法' }]
+              : []),
+          ]}
+        />
         {subMode !== 'ladder' && !difficultyTierByType.enabled && (
           <span className="text-[10.5px] text-muted-foreground">
             {isEn ? 'Small paper (<15q): sparse cells shown as —' : '题量较少（<15题），空档以 — 标示'}
@@ -787,40 +761,23 @@ export function GapFirstNightingaleRoseChart({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
-          {modules.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setGranularity('module');
-                setActiveSliceId(null);
-              }}
-              className={cn(
-                'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                effectiveGranularity === 'module'
-                  ? 'bg-surface font-medium text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {isEn ? 'By Unit' : '按单元汇总'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setGranularity('concept');
-              setActiveSliceId(null);
-            }}
-            className={cn(
-              'rounded px-2 py-0.5 cursor-pointer transition-colors',
-              effectiveGranularity === 'concept'
-                ? 'bg-surface font-medium text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {isEn ? 'By Concept' : '按知识点细看'}
-          </button>
-        </div>
+        <SegmentedControl<'module' | 'concept'>
+          size="xs"
+          ariaLabel={isEn ? 'Weakness chart granularity' : '薄弱花瓣图聚合粒度'}
+          value={effectiveGranularity}
+          onChange={(next) => {
+            setGranularity(next);
+            setActiveSliceId(null);
+          }}
+          items={
+            [
+              ...(modules.length > 0
+                ? [{ id: 'module' as const, label: isEn ? 'By Unit' : '按单元汇总' }]
+                : []),
+              { id: 'concept' as const, label: isEn ? 'By Concept' : '按知识点细看' },
+            ] as SegmentedControlItem<'module' | 'concept'>[]
+          }
+        />
         <span className="text-[10.5px] text-muted-foreground">
           {isEn ? 'Larger petal = bigger score gap' : '花瓣越长 = 失分缺口越大'}
         </span>

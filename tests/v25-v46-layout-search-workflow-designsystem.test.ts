@@ -140,14 +140,30 @@ test('V25-1: Batch 1 layout symmetry, zero-reflow sidebars, 3-layer KnowledgeCar
   const kc = readRepoFile('src/components/study/KnowledgeCard.tsx');
   const cmdk = readRepoFile('src/components/shell/CommandPalette.tsx');
 
-  // 1.1 Anti-collision 3-col centered topbar at @[1280px]+ only on module view
+  // 1.1 Anti-collision 3-col centered topbar + semantic center/right order & zero-shift cloze toggle
   assert.ok(
     appShell.includes('@[1280px]:grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)]'),
     'AppShell must use anti-collision 3-col topbar grid at @[1280px]+',
   );
   assert.ok(
-    appShell.includes('hidden @[1280px]:inline-flex') && appShell.includes("locale === 'en' ? 'Reveal' : '全揭晓'"),
-    'Cloze Reveal/Hide buttons must shift to @[1280px]+',
+    appShell.includes('data-testid="topbar-cloze-toggle"') &&
+      appShell.includes('aria-pressed={clozeEnabled}') &&
+      !appShell.includes("locale === 'en' ? 'Reveal' : '全揭晓'"),
+    'AppShell cloze toggle must be fixed-width zero-shift without dynamic Reveal/Hide injection',
+  );
+  assert.ok(
+    appShell.indexOf('data-testid="topbar-language-mode-control"') <
+      appShell.indexOf('data-testid="topbar-cloze-toggle"') &&
+      appShell.indexOf('data-testid="topbar-cloze-toggle"') <
+        appShell.indexOf('data-testid="topbar-filter-toggle"'),
+    'AppShell center group must place View sliders -> Cloze toggle -> Filter trigger in order',
+  );
+  assert.ok(
+    appShell.indexOf('data-testid="open-command-palette-btn"') <
+      appShell.indexOf('data-testid="ui-locale-toggle"') &&
+      appShell.indexOf('data-testid="ui-locale-toggle"') <
+        appShell.indexOf('data-testid="open-ai-tutor-btn"'),
+    'AppShell right group must place Search first, Global prefs middle, AI Tutor at right edge',
   );
   assert.ok(
     appShell.includes('hidden @[1320px]:inline rounded border border-border'),
@@ -179,10 +195,12 @@ test('V25-1: Batch 1 layout symmetry, zero-reflow sidebars, 3-layer KnowledgeCar
     'Topbar auto-collapse must apply y>84 / y<48 hysteresis',
   );
   assert.ok(
-    appShell.includes('xl:left-64') &&
-      appShell.includes("'right-0 xl:right-60'") &&
-      !appShell.includes('sk-drawer-aware-fixed-top xl:right-60'),
-    'top-hover-zone must avoid unlayered sk-drawer-aware-fixed-top override on desktop right TOC',
+    appShell.includes('--sk-left-sidebar-offset') &&
+      appShell.includes('--sk-right-toc-offset') &&
+      appShell.includes('!desktopRightTocVisible && \'sk-drawer-aware-fixed-top\'') &&
+      appShell.includes('data-testid="left-sidebar-resize-handle"') &&
+      appShell.includes('data-testid="right-toc-resize-handle"'),
+    'top-hover-zone must track resizable sidebar CSS offsets and avoid unlayered sk-drawer-aware-fixed-top override on desktop right TOC',
   );
   assert.ok(
     diagWs.includes('sticky top-[calc(var(--sk-topbar-h,3rem)+6px)]') && !diagWs.includes('transition-[top]'),
@@ -196,8 +214,10 @@ test('V25-1: Batch 1 layout symmetry, zero-reflow sidebars, 3-layer KnowledgeCar
     'KnowledgeCard popover anchors must be detached from flex gap flow',
   );
   assert.ok(
-    kc.includes('concept-links-toggle-btn') && kc.includes('DEFAULT_VISIBLE_LINKS = 6'),
-    'KnowledgeCard Layer 3 bidirectional links must collapse when > 6 chips',
+    kc.includes('concept-links-toggle-btn') &&
+      kc.includes('concept-relation-group-') &&
+      kc.includes('RelationChipRow'),
+    'KnowledgeCard Layer 3 bidirectional links must render 3 independent rows and collapse per group when > 2 rows',
   );
 
   // 1.4 CommandPalette explicit Clear | linear Close button, zero dead pr-12, zero per-keystroke localStorage parse

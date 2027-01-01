@@ -349,7 +349,30 @@ select:not([multiple]) {
   scrollbar-gutter: stable;
 }
 
-/* Non-Blocking Side-by-Side ContextDrawer Push Layout */
+/* Non-Blocking Side-by-Side ContextDrawer Push Layout & Desktop Resizable Sidebar Offsets */
+:root {
+  --sk-left-sidebar-w: 256px;
+  --sk-left-sidebar-offset: 0px;
+  --sk-right-toc-w: 240px;
+  --sk-right-toc-offset: 0px;
+}
+@media (min-width: 1280px) {
+  html[data-left-sidebar-visible="true"] {
+    --sk-left-sidebar-offset: var(--sk-left-sidebar-w, 256px);
+  }
+  html[data-right-toc-visible="true"] {
+    --sk-right-toc-offset: var(--sk-right-toc-w, 240px);
+  }
+}
+
+html[data-sidebar-resizing="true"] {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+html[data-sidebar-resizing="true"] * {
+  cursor: col-resize !important;
+}
+
 .sk-drawer-aware-main {
   padding-right: 0;
 }
@@ -486,6 +509,43 @@ select:not([multiple]) {
 .sk-drawer-resize-handle:hover .sk-drawer-resize-grip,
 .sk-drawer-resize-handle:focus-visible .sk-drawer-resize-grip,
 .sk-drawer-resize-handle[data-dragging="true"] .sk-drawer-resize-grip {
+  background-color: var(--primary);
+}
+
+.sk-sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 25;
+  width: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background-color: transparent;
+  transition: background-color 140ms ease;
+}
+.sk-sidebar-resize-handle:hover,
+.sk-sidebar-resize-handle:focus-visible,
+.sk-sidebar-resize-handle[data-dragging="true"] {
+  background-color: color-mix(in oklch, var(--primary) 14%, transparent);
+}
+.sk-sidebar-resize-handle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.sk-sidebar-resize-grip {
+  width: 2.5px;
+  height: 2.25rem;
+  border-radius: 9999px;
+  background-color: transparent;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+.sk-sidebar-resize-handle:hover .sk-sidebar-resize-grip,
+.sk-sidebar-resize-handle:focus-visible .sk-sidebar-resize-grip,
+.sk-sidebar-resize-handle[data-dragging="true"] .sk-sidebar-resize-grip {
   background-color: var(--primary);
 }
 
@@ -795,17 +855,17 @@ select:not([multiple]) {
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.sk-cloze-masked .sk-cloze:not([data-revealed="true"]) {
-  display: inline-block;
-  vertical-align: baseline;
-  min-width: 3.6em;
-  max-width: 100%;
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"]),
+.sk-cloze[data-local-masked="true"] {
+  display: inline;
+  font-size: 0;
+  line-height: inherit;
   color: transparent !important;
-  background: var(--primary-soft);
-  border: 1px dashed var(--primary);
-  border-radius: 0.35rem;
-  position: relative;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
   user-select: none;
+  vertical-align: baseline;
 }
 
 /* Aligned Bilingual Split-View Cells */
@@ -820,28 +880,34 @@ select:not([multiple]) {
   margin-bottom: 0;
 }
 
-.sk-cloze-masked .sk-cloze:not([data-revealed="true"]) > * {
-  visibility: hidden;
-  pointer-events: none;
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"]) > *,
+.sk-cloze[data-local-masked="true"] > * {
+  display: none !important;
 }
 
-.sk-cloze-masked .sk-cloze:not([data-revealed="true"])::after {
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"])::after,
+.sk-cloze[data-local-masked="true"]::after {
   content: attr(data-hint-label);
-  position: absolute;
-  inset: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-block;
+  min-width: 3.4em;
+  max-width: 100%;
+  padding: 0.08rem 0.45rem;
+  border-radius: 0.35rem;
+  border: 1px dashed var(--primary);
+  background: var(--primary-soft);
   color: var(--primary);
-  font-size: 0.78em;
+  font-size: 0.82rem;
   font-weight: 560;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding-inline: 0.25rem;
+  line-height: 1.42;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  vertical-align: baseline;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.sk-cloze-masked .sk-cloze:not([data-revealed="true"]):hover {
+.sk-cloze-masked .sk-cloze:not([data-revealed="true"]):hover::after,
+.sk-cloze[data-local-masked="true"]:hover::after {
   background: color-mix(in oklch, var(--primary) 18%, var(--surface));
 }
 
@@ -856,11 +922,13 @@ select:not([multiple]) {
   background: color-mix(in srgb, var(--primary) 16%, transparent);
   border-bottom-color: color-mix(in srgb, var(--primary) 50%, transparent);
 }
-.dark .sk-cloze-masked .sk-cloze:not([data-revealed="true"]) {
+.dark .sk-cloze-masked .sk-cloze:not([data-revealed="true"])::after,
+.dark .sk-cloze[data-local-masked="true"]::after {
   background: color-mix(in srgb, var(--primary) 16%, var(--background));
   border: 1px dashed color-mix(in srgb, var(--primary) 75%, transparent);
 }
-.dark .sk-cloze-masked .sk-cloze:not([data-revealed="true"]):hover {
+.dark .sk-cloze-masked .sk-cloze:not([data-revealed="true"]):hover::after,
+.dark .sk-cloze[data-local-masked="true"]:hover::after {
   background: color-mix(in srgb, var(--primary) 24%, var(--surface));
   border-color: var(--primary);
 }
@@ -868,6 +936,34 @@ select:not([multiple]) {
   background: var(--sem-ok-soft);
   border: 1px solid color-mix(in srgb, var(--sem-ok) 48%, transparent);
   color: var(--sk-strong-fg, #ECEFF4);
+}
+
+@keyframes sk-cloze-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 38%, transparent),
+      0 0 0 5px color-mix(in srgb, var(--primary) 12%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 85%, transparent),
+      0 0 0 8px color-mix(in srgb, var(--primary) 28%, transparent);
+  }
+}
+
+.sk-cloze-pulse {
+  border-radius: 0.35rem;
+  animation: sk-cloze-breathe 1.2s ease-in-out infinite;
+}
+.sk-cloze-masked .sk-cloze-pulse:not([data-revealed="true"])::after,
+.sk-cloze-pulse[data-local-masked="true"]::after {
+  animation: sk-cloze-breathe 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-cloze-pulse,
+  .sk-cloze-masked .sk-cloze-pulse:not([data-revealed="true"])::after,
+  .sk-cloze-pulse[data-local-masked="true"]::after {
+    animation: none !important;
+    box-shadow: 0 0 0 2.5px var(--primary) !important;
+  }
 }
 
 /* Custom Inline Cloze Preserved-Highlight 3-State Tokens (v4.8 · Restores Original Highlight Instead of Green) */
@@ -914,18 +1010,20 @@ select:not([multiple]) {
   border-bottom: 1.5px dashed var(--sk-cloze-hl-accent);
 }
 
-/* 2) Masked recall state: 45% color-mix + 1px dashed border + 3px left accent bar + matching hint label */
-.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"]),
-.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):not([data-revealed="true"]) {
+/* 2) Masked recall state: 45% color-mix + 1px dashed border + 3px left accent bar + matching hint label (rendered on ::after so container auto-grows cleanly) */
+.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"])::after,
+.sk-cloze[data-local-masked="true"]:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color])::after,
+.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):not([data-revealed="true"])::after,
+.dark .sk-cloze[data-local-masked="true"]:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color])::after {
   background: color-mix(in srgb, var(--sk-cloze-hl-bg) 45%, var(--surface));
   border: 1px dashed var(--sk-cloze-hl-accent);
   border-left: 3px solid var(--sk-cloze-hl-accent);
-}
-.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"])::after {
   color: var(--sk-cloze-hl-accent);
 }
-.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"]):hover,
-.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):not([data-revealed="true"]):hover {
+.sk-cloze-masked :is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, .sk-cloze[data-cloze-color]):not([data-revealed="true"]):hover::after,
+.sk-cloze[data-local-masked="true"]:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):hover::after,
+.dark .sk-cloze-masked .sk-cloze:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):not([data-revealed="true"]):hover::after,
+.dark .sk-cloze[data-local-masked="true"]:is(.sk-cloze-hl-red, .sk-cloze-hl-yellow, .sk-cloze-hl-green, .sk-cloze-hl-blue, .sk-cloze-hl-purple, [data-cloze-color]):hover::after {
   background: color-mix(in srgb, var(--sk-cloze-hl-bg) 62%, var(--surface));
   border-color: var(--sk-cloze-hl-accent);
   border-left: 3px solid var(--sk-cloze-hl-accent);
@@ -1142,72 +1240,82 @@ select:not([multiple]) {
   }
 }
 
-/* Clipboard-clean trailing annotation count badge rendered strictly via CSS ::after */
+/* Clipboard-clean paper-ink outline annotation bubble (pure CSS rounded box + bottom-left tail + centered count; zero Emoji / zero data: URI) */
 .sk-ann-badge {
+  --sk-ann-bubble-ink: var(--sk-ann-blue);
+  --sk-ann-bubble-bg: color-mix(in srgb, var(--sk-ann-bubble-ink) 6%, var(--surface));
+  --sk-ann-bubble-border: color-mix(in srgb, var(--sk-ann-bubble-ink) 56%, var(--border-strong));
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  vertical-align: super;
-  margin-left: 0.2rem;
-  padding: 0 0.34rem;
-  min-width: 1.15rem;
-  height: 1.05rem;
-  border-radius: 9999px;
-  border: 1px solid color-mix(in srgb, var(--sk-ann-blue) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-blue) 12%, var(--surface));
-  color: var(--sk-ann-blue);
+  vertical-align: 0.22em;
+  margin-left: 0.26rem;
+  margin-bottom: 0.14rem;
+  padding: 0 0.28rem;
+  min-width: 1.32rem;
+  height: 1.06rem;
+  border-radius: 0.34rem;
+  border: 1.25px solid var(--sk-ann-bubble-border);
+  background: var(--sk-ann-bubble-bg);
+  color: color-mix(in srgb, var(--sk-ann-bubble-ink) 84%, var(--foreground));
   font-family: var(--sk-font-sans);
-  font-size: 0.65rem;
-  font-weight: 650;
+  font-size: 0.64rem;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-  transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease;
+  transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .sk-ann-badge[data-color="red"] {
-  border-color: color-mix(in srgb, var(--sk-ann-red) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-red) 12%, var(--surface));
-  color: var(--sk-ann-red);
+  --sk-ann-bubble-ink: var(--sk-ann-red);
 }
 .sk-ann-badge[data-color="yellow"] {
-  border-color: color-mix(in srgb, var(--sk-ann-yellow) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-yellow) 12%, var(--surface));
-  color: var(--sk-ann-yellow);
+  --sk-ann-bubble-ink: var(--sk-ann-yellow);
 }
 .sk-ann-badge[data-color="green"] {
-  border-color: color-mix(in srgb, var(--sk-ann-green) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-green) 12%, var(--surface));
-  color: var(--sk-ann-green);
+  --sk-ann-bubble-ink: var(--sk-ann-green);
 }
 .sk-ann-badge[data-color="blue"] {
-  border-color: color-mix(in srgb, var(--sk-ann-blue) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-blue) 12%, var(--surface));
-  color: var(--sk-ann-blue);
+  --sk-ann-bubble-ink: var(--sk-ann-blue);
 }
 .sk-ann-badge[data-color="purple"] {
-  border-color: color-mix(in srgb, var(--sk-ann-purple) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-purple) 12%, var(--surface));
-  color: var(--sk-ann-purple);
+  --sk-ann-bubble-ink: var(--sk-ann-purple);
 }
 .sk-ann-badge[data-color="violet"] {
-  border-color: color-mix(in srgb, var(--sk-ann-violet) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-violet) 12%, var(--surface));
-  color: var(--sk-ann-violet);
+  --sk-ann-bubble-ink: var(--sk-ann-violet);
 }
 .sk-ann-badge[data-color="rose"] {
-  border-color: color-mix(in srgb, var(--sk-ann-rose) 40%, var(--border));
-  background: color-mix(in srgb, var(--sk-ann-rose) 12%, var(--surface));
-  color: var(--sk-ann-rose);
+  --sk-ann-bubble-ink: var(--sk-ann-rose);
+}
+.sk-ann-badge::before {
+  content: "";
+  position: absolute;
+  left: 0.24rem;
+  bottom: -0.21rem;
+  width: 0.32rem;
+  height: 0.32rem;
+  background: var(--sk-ann-bubble-bg);
+  border-left: 1.25px solid var(--sk-ann-bubble-border);
+  border-bottom: 1.25px solid var(--sk-ann-bubble-border);
+  border-bottom-left-radius: 1px;
+  transform: rotate(-45deg);
+  pointer-events: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .sk-ann-badge::after {
-  content: attr(data-badge-label);
+  content: attr(data-count);
+  position: relative;
+  z-index: 1;
 }
 .sk-ann-badge:hover,
 .sk-ann-badge:focus-visible {
-  transform: translateY(-1px) scale(1.06);
-  background: color-mix(in srgb, currentColor 20%, var(--surface));
-  border-color: currentColor;
+  --sk-ann-bubble-bg: color-mix(in srgb, var(--sk-ann-bubble-ink) 14%, var(--surface));
+  --sk-ann-bubble-border: var(--sk-ann-bubble-ink);
+  color: var(--sk-ann-bubble-ink);
+  transform: translateY(-0.5px);
 }
 
 /* Flashcard Studio Rich-Text Utilities: 5-Color Text Foreground, Wavy Underline & Pure-CSS Checklist */

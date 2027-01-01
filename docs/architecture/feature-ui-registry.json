@@ -1,0 +1,658 @@
+{
+  "schemaVersion": "2.0.0",
+  "generatedFor": "ScholarKit v4.8.1 (fix/v4.8-bugfix)",
+  "pages": [
+    {
+      "id": "shell-global",
+      "name": "全局外壳（顶栏 / 左右侧栏 / 折叠目录 / 右抽屉）",
+      "routeView": "*",
+      "primaryFile": "src/components/shell/AppShell.tsx",
+      "entries": [
+        {
+          "id": "shell.reading-mode",
+          "uiControl": "顶部阅读模式分段开关（精读 | 速记）",
+          "primitive": "SegmentedControl",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "topbar-reading-mode-control",
+          "userAction": "切换详细精读或考前速记密度",
+          "engineBinding": "StudyContext.setReadingMode -> localStorage prefs:v1",
+          "navigationOrSync": "全局响应所有讲义与知识卡",
+          "status": "bound"
+        },
+        {
+          "id": "shell.language-mode",
+          "uiControl": "顶部正文语言分段开关（纯英 | 英+中 | 双栏 | 中文）",
+          "primitive": "SegmentedControl",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "topbar-language-mode-control",
+          "userAction": "切换双语阅读视图",
+          "engineBinding": "StudyContext.setLanguageMode -> localStorage prefs:v1",
+          "navigationOrSync": "联动 BilingualContent、KnowledgeCard、挖空语言计数",
+          "status": "bound"
+        },
+        {
+          "id": "shell.cloze-toggle",
+          "uiControl": "顶部定宽零位移全页挖空开关",
+          "primitive": "Button (Toggle)",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "topbar-cloze-toggle",
+          "userAction": "开启或关闭全页挖空遮挡（Alt+C）",
+          "engineBinding": "StudyContext.toggleClozeEnabled",
+          "navigationOrSync": "联动 ModuleView 批量揭晓/重遮横幅与 RichHtml 挖空渲染",
+          "status": "bound"
+        },
+        {
+          "id": "shell.filter-trigger",
+          "uiControl": "顶部多维组合筛选触发器",
+          "primitive": "UnifiedFilterTrigger",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "topbar-filter-toggle",
+          "userAction": "展开/收起居中多维筛选浮层（\\ 键）",
+          "engineBinding": "ConceptFilterContext.toggleFilterBar -> ConceptFilterBar",
+          "navigationOrSync": "TopCenterFilterPopover 自动扣除 --sk-left-sidebar-offset 居中主阅读区",
+          "status": "bound"
+        },
+        {
+          "id": "shell.command-palette-btn",
+          "uiControl": "顶部检索入口（Ctrl+K / /）",
+          "primitive": "Button",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "open-command-palette-btn",
+          "userAction": "打开全局检索与快捷动作面板",
+          "engineBinding": "StudyContext.setCommandOpen(true)",
+          "navigationOrSync": "打开 CommandPalette",
+          "status": "bound"
+        },
+        {
+          "id": "shell.locale-toggle",
+          "uiControl": "顶部界面语言切换（中 / EN）",
+          "primitive": "Button",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "ui-locale-toggle",
+          "userAction": "切换简体中文与英文 UI",
+          "engineBinding": "StudyContext.toggleUiLocale -> i18n.ts",
+          "navigationOrSync": "全局刷新 UI 文案与 document.lang",
+          "status": "bound"
+        },
+        {
+          "id": "shell.ai-tutor-btn",
+          "uiControl": "顶部最右端 AI 助教开关",
+          "primitive": "Button",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "open-ai-tutor-btn",
+          "userAction": "展开/收起右侧非阻塞 AI 助教抽屉",
+          "engineBinding": "StudyContext.openAiTutor / closeRightPanel",
+          "navigationOrSync": "切换 ContextDrawer Tab 3 并推拉主阅读区",
+          "status": "bound"
+        },
+        {
+          "id": "shell.left-sidebar-resize",
+          "uiControl": "左侧导航栏自由拖拽调宽手柄",
+          "primitive": "role=separator",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "left-sidebar-resize-handle",
+          "userAction": "拖拽调宽（200–420px）、双击复位 256px、键盘微调",
+          "engineBinding": "sidebar-layout.ts clampSidebarWidths + saveSidebarWidths -> localStorage scholarkit:sidebar-widths:v1",
+          "navigationOrSync": "同步 --sk-left-sidebar-w/--sk-left-sidebar-offset、top-hover-zone 与 useSidebarWidthAnchorPin",
+          "status": "bound"
+        },
+        {
+          "id": "shell.right-toc-resize",
+          "uiControl": "右侧目录栏自由拖拽调宽手柄",
+          "primitive": "role=separator",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "right-toc-resize-handle",
+          "userAction": "拖拽调宽（196–400px）、双击复位 240px、键盘微调",
+          "engineBinding": "sidebar-layout.ts clampSidebarWidths + saveSidebarWidths -> localStorage scholarkit:sidebar-widths:v1",
+          "navigationOrSync": "强制主阅读区 >= 520px 并同步 --sk-right-toc-offset",
+          "status": "bound"
+        },
+        {
+          "id": "shell.toc-grouped-collapse",
+          "uiControl": "右侧章节目录按小节折叠与一键全展/全收",
+          "primitive": "Collapsible TOC Tree",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "toc-grouped-list",
+          "userAction": "按 H2 小节折叠/展开子知识点，定位锚点或标旗跳转自动展开目标小节",
+          "engineBinding": "sidebar-layout.ts groupModuleTocSections + saveCollapsedTocSections -> scholarkit:toc-collapsed:v1",
+          "navigationOrSync": "ScrollSpy 高亮折叠小节头，与标旗上下跳无缝联动",
+          "status": "bound"
+        },
+        {
+          "id": "shell.context-drawer",
+          "uiControl": "右侧三页签非阻塞抽屉（原文/单题 | 批注 | AI 助教）",
+          "primitive": "UnderlineTabs + DrawerQuestionPreview",
+          "file": "src/components/shell/ContextDrawer.tsx",
+          "testId": "drawer-tab-context",
+          "userAction": "不离场查验知识点或关联习题并沿统一回溯栈返回",
+          "engineBinding": "StudyContext.openConceptDrawer / openQuestionDrawer / drawerHistory",
+          "navigationOrSync": "接收知识卡、交卷报告、历史分析、错题本、检索中心全部单题与概念查验",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-dashboard",
+      "name": "课程总览页",
+      "routeView": "dashboard",
+      "primaryFile": "src/components/retention/MasteryDashboard.tsx",
+      "entries": [
+        {
+          "id": "dashboard.page-info",
+          "uiControl": "页面说明按钮",
+          "primitive": "PageInfoButton",
+          "file": "src/components/retention/MasteryDashboard.tsx",
+          "testId": "dashboard-info-btn",
+          "userAction": "查看课程总览页功能与推荐学习流",
+          "engineBinding": "PageInfoButton modal state",
+          "navigationOrSync": "统一全站标题区信息入口规范",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-module",
+      "name": "讲义学习与知识卡页",
+      "routeView": "module",
+      "primaryFile": "src/components/study/ModuleView.tsx",
+      "entries": [
+        {
+          "id": "module.page-info",
+          "uiControl": "讲义页说明按钮",
+          "primitive": "PageInfoButton",
+          "file": "src/components/study/ModuleView.tsx",
+          "testId": "module-info-btn",
+          "userAction": "查看双语阅读、划词批注与挖空操作指南",
+          "engineBinding": "PageInfoButton",
+          "navigationOrSync": "—",
+          "status": "bound"
+        },
+        {
+          "id": "module.kc-relations",
+          "uiControl": "知识卡三组独立关系行（前置 / 解锁后续 / 易混邻近）",
+          "primitive": "RelationChipRow",
+          "file": "src/components/study/KnowledgeCard.tsx",
+          "testId": "concept-links-toggle-btn",
+          "userAction": "独立成行展示，仅当某组实测超过 2 行时展开折叠按钮；点击芯片进概念抽屉",
+          "engineBinding": "concept-topology.ts getConceptTopologyNeighborhood -> openConceptDrawer",
+          "navigationOrSync": "打开 ContextDrawer Tab 1 并压入回溯栈",
+          "status": "bound"
+        },
+        {
+          "id": "module.kc-mastery",
+          "uiControl": "知识卡 1–5 分熟练度评分条",
+          "primitive": "MasteryRatingStrip",
+          "file": "src/components/study/KnowledgeCard.tsx",
+          "testId": "mastery-scale",
+          "userAction": "点选 1–5 分或再次点击清空为未评估",
+          "engineBinding": "StudyContext.setConceptStatus -> Dexie conceptProgress",
+          "navigationOrSync": "同步右侧目录熟练度条、错题薄弱本、图谱着色、分析仪表盘",
+          "status": "bound"
+        },
+        {
+          "id": "module.kc-cloze-toggle",
+          "uiControl": "正文挖空点击直接切换遮挡与答案",
+          "primitive": "RichHtml .sk-cloze",
+          "file": "src/components/study/RichHtml.tsx",
+          "testId": "touch-cloze-chip",
+          "userAction": "单击任意挖空即可在展开答案与遮挡提示间切换（无悬停误触小 x）",
+          "engineBinding": "RichHtml localRevealed / localMasked Set<string>",
+          "navigationOrSync": "与全页挖空和单卡挖空联动",
+          "status": "bound"
+        },
+        {
+          "id": "module.selection-remove-cloze",
+          "uiControl": "划词操作栏删除挖空按钮（1 字符重叠即显示）",
+          "primitive": "SelectionAskBar",
+          "file": "src/components/ai/SelectionAskBar.tsx",
+          "testId": "selection-remove-cloze",
+          "userAction": "选中含系统/个人挖空的任意 1+ 字符后一键删除挖空并弹出撤销提示",
+          "engineBinding": "InlineClozesContext.deleteCustomCloze / suppressSystemCloze",
+          "navigationOrSync": "联动正文渲染、单卡挖空管理卡与闪卡队列",
+          "status": "bound"
+        },
+        {
+          "id": "module.kc-linked-questions",
+          "uiControl": "知识卡底部关联练习题芯片",
+          "primitive": "Button/Chip",
+          "file": "src/components/study/KnowledgeCard.tsx",
+          "userAction": "不离场在右侧抽屉预览/试做关联单题",
+          "engineBinding": "StudyContext.openQuestionDrawer",
+          "navigationOrSync": "打开 ContextDrawer DrawerQuestionPreview",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-flashcards",
+      "name": "智能记忆复习页（统一沉浸横版）",
+      "routeView": "flashcards",
+      "primaryFile": "src/components/retention/FlashcardSession.tsx",
+      "entries": [
+        {
+          "id": "flashcards.page-info",
+          "uiControl": "记忆复习使用指引按钮",
+          "primitive": "PageInfoButton",
+          "file": "src/components/retention/FlashcardSession.tsx",
+          "testId": "flashcard-guide-btn",
+          "userAction": "查看开局配置、左右滑/键盘切题与 5 步回退说明",
+          "engineBinding": "PageInfoButton",
+          "navigationOrSync": "独立置于标题区，绝不混入功能按键列",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.immersive-topbar",
+          "uiControl": "学习态 36px 沉浸顶部微条（进度 / 筛选弹窗 / 复习设置弹窗 / 返回配置）",
+          "primitive": "Immersive Topbar",
+          "file": "src/components/retention/FlashcardSession.tsx",
+          "testId": "flashcard-immersive-topbar",
+          "userAction": "进入学习态收起冗余配置区，将 85%+ 视口让给闪卡",
+          "engineBinding": "FlashcardSession studyPhase setup <-> studying",
+          "navigationOrSync": "弹窗形式复用 FlashcardInlineFilterPanel 与 DeckSettingsDialog",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.right-rail-more",
+          "uiControl": "56px 单轴右轨 + 紧贴邻列展开的「更多」列（无重复标旗）",
+          "primitive": "VerticalFeedStage",
+          "file": "src/components/retention/flashcards/VerticalFeedStage.tsx",
+          "testId": "feed-more-column",
+          "userAction": "展开低频动作（编辑卡、暂停、重置进度等），正反面支持点击卡片翻面/翻回与 5 步撤回",
+          "engineBinding": "FlashcardSession handleQuickNext / handleBacktrackStep / StudyContext FSRS queue",
+          "navigationOrSync": "支持移动端水平滑与桌面 J/K/←/→、Space/Enter、Z",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.review-settings",
+          "uiControl": "复习设置弹窗（节奏与快捷 | 自动标注 | 高级公式引擎）",
+          "primitive": "UnderlineTabs + SegmentedControl + PageInfoButton",
+          "file": "src/components/retention/flashcards/DeckSettingsDialog.tsx",
+          "testId": "deck-settings-dialog",
+          "userAction": "配置考前模式、学习步长 learningStepsMinutes、快捷下一题绑定 quickNextRating 与公式实时沙盒试算",
+          "engineBinding": "fsrs-session.ts FsrsDeckSettings + srs-formula.ts evaluateSafeSrsFormulaHours",
+          "navigationOrSync": "同步 Dexie userSettings 与本地挂载快照",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-exam",
+      "name": "练习与模考工作台及考后诊断",
+      "routeView": "exam",
+      "primaryFile": "src/components/exam/ExamWorkbench.tsx",
+      "entries": [
+        {
+          "id": "exam.mode-switcher",
+          "uiControl": "练习 / 模考模式分段开关",
+          "primitive": "SegmentedControl",
+          "file": "src/components/exam/ExamWorkbench.tsx",
+          "testId": "exam-mode-switcher",
+          "userAction": "切换即时核对练习模式与计时模拟考试模式",
+          "engineBinding": "ExamWorkbench mode state",
+          "navigationOrSync": "—",
+          "status": "bound"
+        },
+        {
+          "id": "exam.page-info",
+          "uiControl": "测验页说明按钮",
+          "primitive": "PageInfoButton",
+          "file": "src/components/exam/ExamWorkbench.tsx",
+          "testId": "exam-info-btn",
+          "userAction": "查看作答快捷键、自信度标记与交卷诊断流程",
+          "engineBinding": "PageInfoButton",
+          "navigationOrSync": "—",
+          "status": "bound"
+        },
+        {
+          "id": "exam.report-question-drawer",
+          "uiControl": "交卷报告逐题明细「查看原题与解析」抽屉入口",
+          "primitive": "ExamDiagnosticWorkspace -> ContextDrawer",
+          "file": "src/components/exam/ExamWorkbench.tsx",
+          "testId": "exam-mode-switcher",
+          "userAction": "点击单题直接以右侧抽屉打开原题与作答快照，完整保留交卷报告页状态",
+          "engineBinding": "StudyContext.openQuestionDrawer",
+          "navigationOrSync": "打开 ContextDrawer DrawerQuestionPreview",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-collections",
+      "name": "我的收藏夹页",
+      "routeView": "collections",
+      "primaryFile": "src/components/retention/CollectionsView.tsx",
+      "entries": [
+        {
+          "id": "collections.page-info",
+          "uiControl": "收藏夹说明按钮",
+          "primitive": "PageInfoButton",
+          "file": "src/components/retention/CollectionsView.tsx",
+          "testId": "collections-info-btn",
+          "userAction": "查看收藏分组、五色标旗与内联筛选说明",
+          "engineBinding": "PageInfoButton",
+          "navigationOrSync": "—",
+          "status": "bound"
+        },
+        {
+          "id": "collections.inline-filter",
+          "uiControl": "收藏夹页内嵌入式双态折叠筛选栏（空组自动隐藏）",
+          "primitive": "InlineCollapsibleFilterBar (Carrier B)",
+          "file": "src/components/retention/CollectionsInlineFilterPanel.tsx",
+          "testId": "collections-inline-filter-panel",
+          "userAction": "在当前收藏组内执行关键词、日期、排序、旗标、掌握度、重要度筛选与单键重置",
+          "engineBinding": "ConceptFilterContext + date-filter.ts",
+          "navigationOrSync": "严格排除 collectionIds 防幽灵角标",
+          "status": "bound"
+        },
+        {
+          "id": "collections.cloze-toggle",
+          "uiControl": "收藏夹定宽零位移挖空开关与内联批量揭晓横幅",
+          "primitive": "Button (Toggle)",
+          "file": "src/components/retention/CollectionsView.tsx",
+          "testId": "collections-cloze-toggle",
+          "userAction": "一键开启或关闭收藏夹卡片挖空遮挡",
+          "engineBinding": "StudyContext.toggleClozeEnabled",
+          "navigationOrSync": "同步全站挖空状态",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-errors",
+      "name": "错题与薄弱知识点本",
+      "routeView": "errors",
+      "primaryFile": "src/components/retention/ErrorNotebook.tsx",
+      "entries": [
+        {
+          "id": "errors.page-info",
+          "uiControl": "错题本说明按钮",
+          "primitive": "PageInfoButton",
+          "file": "src/components/retention/ErrorNotebook.tsx",
+          "testId": "errors-info-btn",
+          "userAction": "查看错题复盘、薄弱归因与一键抽背流程",
+          "engineBinding": "PageInfoButton",
+          "navigationOrSync": "—",
+          "status": "bound"
+        },
+        {
+          "id": "errors.unified-inline-filter",
+          "uiControl": "双 Tab 唯一页内嵌入式折叠筛选栏",
+          "primitive": "InlineCollapsibleFilterBar (Carrier B)",
+          "file": "src/components/retention/ErrorNotebook.tsx",
+          "testId": "errors-inline-filter-bar",
+          "userAction": "按状态、日期、关键词、薄弱源筛选并单键重置",
+          "engineBinding": "ErrorNotebook filter state + weakness-engine.ts",
+          "navigationOrSync": "薄弱卡集成 MasteryRatingStrip 实时更新掌握度",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-analytics",
+      "name": "学习分析与历史试卷诊断",
+      "routeView": "analytics",
+      "primaryFile": "src/components/retention/AnalyticsDashboard.tsx",
+      "entries": [
+        {
+          "id": "analytics.page-info",
+          "uiControl": "学习分析说明按钮",
+          "primitive": "PageInfoButton",
+          "file": "src/components/retention/AnalyticsDashboard.tsx",
+          "testId": "analytics-info-btn",
+          "userAction": "查看四象限图谱、遗忘预测与历史报告查阅说明",
+          "engineBinding": "PageInfoButton",
+          "navigationOrSync": "—",
+          "status": "bound"
+        },
+        {
+          "id": "analytics.history-report-question-drawer",
+          "uiControl": "历史试卷报告「查看原题与解析」与图表下钻点击",
+          "primitive": "ExamDiagnosticWorkspace -> ContextDrawer",
+          "file": "src/components/retention/AnalyticsDashboard.tsx",
+          "testId": "analytics-dashboard",
+          "userAction": "重看历史考后报告时点击任意题直接打开右侧单题复盘抽屉",
+          "engineBinding": "StudyContext.openQuestionDrawer(attemptSnapshot)",
+          "navigationOrSync": "修复历史报告原题跳转按钮消失与图表下钻无响应",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "page-graph",
+      "name": "知识图谱（学习先后路径 + 语义关联气泡网）",
+      "routeView": "graph",
+      "primaryFile": "src/components/study/ConceptGraph.tsx",
+      "entries": [
+        {
+          "id": "graph.view-switcher",
+          "uiControl": "图谱双模式分段切换（学习先后路径 | 语义关联气泡网）",
+          "primitive": "SegmentedControl role=tablist",
+          "file": "src/components/study/ConceptGraph.tsx",
+          "testId": "graph-view-switcher",
+          "userAction": "在先修 DAG 与语义气泡网间无损切换，保留气泡编码状态",
+          "engineBinding": "ConceptGraph graphViewMode -> localStorage scholarkit:graph-view-mode:v1",
+          "navigationOrSync": "动态同步顶栏计数与着色图例",
+          "status": "bound"
+        },
+        {
+          "id": "graph.inline-filter",
+          "uiControl": "全页唯一页内折叠筛选栏（单搜索 + 单范围 + 单隐藏低优 + 单重置）",
+          "primitive": "InlineCollapsibleFilterBar (Carrier B)",
+          "file": "src/components/study/GraphInlineFilterPanel.tsx",
+          "testId": "graph-inline-filter-bar",
+          "userAction": "同步过滤画布高亮、节点循环定位与右侧重要度排行榜",
+          "engineBinding": "ConceptFilterContext + concept-importance.ts",
+          "navigationOrSync": "彻底消除右侧排行栏重复搜索/筛选/重置控件",
+          "status": "bound"
+        },
+        {
+          "id": "graph.bubble-ranking",
+          "uiControl": "瘦身后右侧重要度排行榜（仅排序维度 + 升降序 + 列表 + 分页）",
+          "primitive": "ListPaginationBar",
+          "file": "src/components/study/SemanticBubbleGraph.tsx",
+          "testId": "bubble-ranking-sidebar",
+          "userAction": "与画布双向高亮联动、预览知识卡、跳章节或向 AI 提问",
+          "engineBinding": "filterAndSortBubbleRankingItems + openConceptDrawer / openAiTutor",
+          "navigationOrSync": "隔离模式点击画布空白严格 NO-OP，仅点「恢复全图」或 Esc 退出",
+          "status": "bound"
+        }
+      ]
+    },
+    {
+      "id": "modals-global",
+      "name": "全局高频弹窗（检索中心 / 闪卡工坊 / 导出中心 / 批注面板）",
+      "routeView": "modal",
+      "primaryFile": "src/components/shell/CommandPalette.tsx",
+      "entries": [
+        {
+          "id": "modal.cmdk-quick-actions",
+          "uiControl": "搜索中心置顶快捷动作区 + 默认折叠页内 FilterSection 筛选",
+          "primitive": "UnifiedFilterTrigger + FilterSection + SegmentedControl",
+          "file": "src/components/shell/CommandPalette.tsx",
+          "testId": "cmdk-quick-actions-group",
+          "userAction": "空白态顶部即显快捷动作，输入关键词实时筛选动作与 4 级混合检索结果",
+          "engineBinding": "search.ts + fuzzy-search.ts + StudyContext actions",
+          "navigationOrSync": "命中习题走 openQuestionDrawer，命中概念走章节/抽屉",
+          "status": "bound"
+        },
+        {
+          "id": "modal.cloze-studio",
+          "uiControl": "交互式挖空闪卡工坊（Undo/Redo + 自适应预览 + 头部防重叠）",
+          "primitive": "ClozeStudioModal",
+          "file": "src/components/retention/flashcards/ClozeStudioModal.tsx",
+          "testId": "cloze-studio-btn-undo",
+          "userAction": "可视化挖空编辑、100 步 Undo/Redo、60fps 实时预览并保存入 FSRS",
+          "engineBinding": "inline-clozes.ts + flashcard-markdown.ts + StudyContext",
+          "navigationOrSync": "双向同步正文自定义挖空与 FSRS 卡片",
+          "status": "bound"
+        },
+        {
+          "id": "modal.annotations-panel",
+          "uiControl": "知识点批注抽屉（正文优先 + 底部折叠单胶囊切色 + 顶栏单 Palette）",
+          "primitive": "ConceptAnnotationsPanel",
+          "file": "src/components/study/ConceptAnnotationsPanel.tsx",
+          "testId": "annotations-header-color-legend-btn",
+          "userAction": "按来源/颜色/语言筛选批注、定位高亮原文、修改批注内容与波浪线色标",
+          "engineBinding": "StudyContext.upsertConceptAnnotation / deleteConceptAnnotation",
+          "navigationOrSync": "计数经 migrateLegacyConceptNote 与知识卡右轨 100% 一致",
+          "status": "bound"
+        },
+        {
+          "id": "modal.export-center",
+          "uiControl": "备份、本地挂载与 AI 导出中心（零 fieldset 套盒）",
+          "primitive": "UnderlineTabs + FilterSection",
+          "file": "src/components/shell/ExportCenterDialog.tsx",
+          "testId": "export-center-dialog",
+          "userAction": "导出 JSON 备份、本地直存挂载、或按粒度导出 AI 学习包 Markdown",
+          "engineBinding": "sync.ts + local-file-mount.ts + export-ai-pack.ts",
+          "navigationOrSync": "永久剥离全部 7 槽 AI 密钥与临时缓存载荷",
+          "status": "bound"
+        }
+      ]
+    }
+  ],
+  "whitelists": {
+    "exportedSymbols": [
+      {
+        "symbol": "src/components/ai/SelectionAskBar.tsx::PRIMARY_AI_QUICK_ACTION_LIMIT",
+        "reason": "Exported layout/behavior contract constant asserted by unit tests"
+      },
+      {
+        "symbol": "src/components/ai/SelectionAskBar.tsx::DESKTOP_MENU_WIDTH",
+        "reason": "Exported layout constant asserted by unit tests"
+      },
+      {
+        "symbol": "src/components/ai/SelectionAskBar.tsx::DESKTOP_NOTE_WIDTH",
+        "reason": "Exported layout constant asserted by unit tests"
+      },
+      {
+        "symbol": "src/components/ai/SelectionAskBar.tsx::TABLET_DOCK_MAX_WIDTH",
+        "reason": "Exported layout constant asserted by unit tests"
+      },
+      {
+        "symbol": "src/components/ai/tutor/helpers.tsx::COMPOSER_HEIGHT_STORAGE_KEY",
+        "reason": "Shared storage key constant exported for tests and future consumers"
+      },
+      {
+        "symbol": "src/components/ai/tutor/helpers.tsx::DEPTH_TOKEN_BUDGETS",
+        "reason": "Exported RAG token budget table asserted by unit tests"
+      },
+      {
+        "symbol": "src/components/charts/SvgCharts.tsx::ChartCardShell",
+        "reason": "Reusable chart card wrapper used internally across 8 charts and exported for extensions"
+      },
+      {
+        "symbol": "src/components/retention/CollectionsView.tsx::ALL_COLLECTED_VIEW_ID",
+        "reason": "Virtual collection route constant exported for tests and navigation helpers"
+      },
+      {
+        "symbol": "src/components/retention/CollectionsView.tsx::ALL_FLAGGED_VIEW_ID",
+        "reason": "Virtual collection route constant exported for tests and navigation helpers"
+      },
+      {
+        "symbol": "src/components/ui/dialog.tsx::DialogTrigger",
+        "reason": "Standard shadcn/Radix Dialog barrel re-export"
+      },
+      {
+        "symbol": "src/components/ui/dialog.tsx::DialogClose",
+        "reason": "Standard shadcn/Radix Dialog barrel re-export"
+      },
+      {
+        "symbol": "src/components/ui/dialog.tsx::DialogOverlay",
+        "reason": "Standard shadcn/Radix Dialog barrel re-export"
+      },
+      {
+        "symbol": "src/components/ui/effort-visual-slider.tsx::EFFORT_LEVELS",
+        "reason": "Default effort stop table exported for tests and custom slider presets"
+      }
+    ],
+    "skCssClasses": [
+      {
+        "className": "sk-ann-wave-rose",
+        "reason": "Legacy v4.5 backup backward-compatibility alias normalized to red"
+      },
+      {
+        "className": "sk-ann-wave-violet",
+        "reason": "Legacy v4.5 backup backward-compatibility alias normalized to purple"
+      },
+      {
+        "className": "sk-cloze-hl-red",
+        "reason": "Dynamically assembled at runtime via template string sk-cloze-hl-${color}"
+      },
+      {
+        "className": "sk-cloze-hl-yellow",
+        "reason": "Dynamically assembled at runtime via template string sk-cloze-hl-${color}"
+      },
+      {
+        "className": "sk-cloze-hl-green",
+        "reason": "Dynamically assembled at runtime via template string sk-cloze-hl-${color}"
+      },
+      {
+        "className": "sk-cloze-hl-blue",
+        "reason": "Dynamically assembled at runtime via template string sk-cloze-hl-${color}"
+      },
+      {
+        "className": "sk-cloze-hl-purple",
+        "reason": "Dynamically assembled at runtime via template string sk-cloze-hl-${color}"
+      },
+      {
+        "className": "sk-code-linenos",
+        "reason": "Emitted at build time by packages/compiler/markdown.ts Shiki transformer"
+      },
+      {
+        "className": "sk-diff-add",
+        "reason": "Emitted at build time by packages/compiler/markdown.ts Shiki diff transformer"
+      },
+      {
+        "className": "sk-diff-del",
+        "reason": "Emitted at build time by packages/compiler/markdown.ts Shiki diff transformer"
+      },
+      {
+        "className": "sk-line-highlighted",
+        "reason": "Emitted at build time by packages/compiler/markdown.ts Shiki line highlight transformer"
+      },
+      {
+        "className": "sk-math-inline-promoted",
+        "reason": "Emitted at build time by packages/compiler/markdown.ts KaTeX promotion pass"
+      },
+      {
+        "className": "sk-focus-ring",
+        "reason": "Design-system @layer components accessibility utility class"
+      },
+      {
+        "className": "sk-focus-ring-inset",
+        "reason": "Design-system @layer components inset accessibility utility class"
+      },
+      {
+        "className": "sk-diagram-canvas",
+        "reason": "Compiler/Mermaid SVG wrapper compatibility rule in tokens.css"
+      }
+    ],
+    "contextCompatApis": [
+      {
+        "name": "fontPreset / setFontPreset",
+        "reason": "Deprecated legacy typography alias superseded by appearance/updateAppearance; kept for migration safety"
+      },
+      {
+        "name": "setAppearance",
+        "reason": "Full-object replacement API used for resets/migrations alongside updateAppearance"
+      },
+      {
+        "name": "setConceptNote",
+        "reason": "Legacy single-note setter superseded by structured annotations + migrateLegacyConceptNote"
+      },
+      {
+        "name": "isConceptFlagged / toggleConceptFlag",
+        "reason": "Legacy boolean flag helpers superseded by 5-color getConceptFlag/setConceptFlag"
+      },
+      {
+        "name": "flashcardUiPrefs / saveFlashcardUiPrefs",
+        "reason": "Retained for lossless old userSettings snapshot import after unifying flashcards into horizontal immersive stage"
+      },
+      {
+        "name": "isLowConfidence / closeConceptDrawer / aiPanelOpen / closeAiSettings",
+        "reason": "Convenience aliases retained for backward-compatible external consumers"
+      }
+    ]
+  }
+}

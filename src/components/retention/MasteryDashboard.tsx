@@ -26,6 +26,7 @@ import {
 import { hasQuestionAnswer } from '@/components/exam/grading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { Progress } from '@/components/ui/progress';
 import {
   DEFAULT_CONCEPT_FILTER,
@@ -316,9 +317,38 @@ export function MasteryDashboard() {
           )}
           {activeCourse.meta.semester && <span>{activeCourse.meta.semester}</span>}
         </div>
-        <h1 className="mt-3 text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
-          {coursePrimaryTitle}
-        </h1>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
+            {coursePrimaryTitle}
+          </h1>
+          <PageInfoButton
+            data-testid="dashboard-info-btn"
+            title={locale === 'en' ? 'Course Overview' : '课程总览'}
+            summary={
+              locale === 'en'
+                ? 'Central hub showing mastery progress across all modules, pending flashcards, mistakes, collections, and mock exams.'
+                : '集中展示整门课程的掌握度进度、今日待复习闪卡、错题薄弱项、收藏分组与全真模拟卷入口。'
+            }
+            steps={
+              locale === 'en'
+                ? [
+                    'Click any module card to enter bilingual lecture reading and active recall.',
+                    'Use the quick mastery or flag pills to jump straight into weak topics.',
+                    'Launch Daily Flashcards or a Targeted Drill when due items accumulate.',
+                  ]
+                : [
+                    '点击任意章节卡片进入双语讲义精读与单卡挖空回忆。',
+                    '点击掌握度、五色标旗或收藏统计胶囊，一键直达对应筛选视图。',
+                    '通过快捷卡片启动今日闪卡复习、错题回炉或全真模拟卷。',
+                  ]
+            }
+            tips={
+              locale === 'en'
+                ? ['Press Ctrl+K / Cmd+K anywhere to search concepts, terms, questions, and quick actions.']
+                : ['随时按 Ctrl+K / Cmd+K 打开全局搜索与快捷动作面板。']
+            }
+          />
+        </div>
         {showCourseSecondaryTitle && (
           <p className="mt-1 text-base font-medium text-muted-foreground">
             {courseSecondaryTitle}

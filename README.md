@@ -324,10 +324,11 @@ pnpm run dev
 # Tip: append ?demo=1 (http://localhost:5173/?demo=1) to pre-seed realistic showcase data locally,
 # or run `pnpm run dev:demo` to open the standalone 3-persona analytics sandbox directly.
 
-# 4. Run full typecheck, 197 unit tests & dual-mode production builds
-pnpm run typecheck
-pnpm test
-pnpm run build        # -> dist/studio/ (includes index.html & demo.html) + dist/portable/portable.html
+# 4. Launch native interactive Component & Page Storybook (side-by-side 9-page alignment)
+pnpm run dev:storybook
+
+# 5. Run full release gate (check, compile, typecheck, governance audits, tests, studio/portable/demo/storybook builds)
+pnpm run verify:release
 ```
 
 ### Targeted Single-Course / Single-Module / Single-Exam Offline Exports
@@ -400,7 +401,10 @@ ScholarKit-Agent-Notes-Exams/
 │   └── llm-serving-adr/           # ADR-OPS non-course engineering KB (kbType: adr, :::adr, :::postmortem)
 ├── docs/
 │   ├── authoring-guide.md         # Schema v1.0 Markdown & Exam YAML syntax specification
-│   ├── component-gallery-and-business-dictionary.md  # UI primitives, Contracts C1–C10 & domain dictionary
+│   ├── component-gallery-and-business-dictionary.md  # UI primitives, Contracts C1–C10 & domain dictionary (v2.0)
+│   ├── feature-ui-dictionary.md   # Atomic bidirectional Feature <-> UI dictionary (synced with feature-ui-registry.json)
+│   ├── development-acceptance-handbook.md            # Stage development rules, decision tree & release checklist
+│   ├── architecture/              # ui-consistency-audit.md, feature-ui-registry.json, feature-ui-orphan-report.md
 │   └── assets/showcase/           # 22 verified full-feature PNG screenshots + 3 focused interaction GIFs
 ├── packages/
 │   ├── schema/                    # Authoritative Zod schemas & bundle dehydrate/hydrate codec

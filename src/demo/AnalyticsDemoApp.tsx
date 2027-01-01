@@ -108,6 +108,7 @@ function DemoShowcaseWorkspace({
     theme,
     toggleTheme,
     toggleUiLocale,
+    openQuestionDrawer,
     showToast,
   } = useStudy();
   const { locale, t } = useI18n();
@@ -523,13 +524,18 @@ function DemoShowcaseWorkspace({
                     : '模拟演示模式：「回看全卷」将在正式题库页打开逐题解析视图。',
                 )
               }
-              onJumpToQuestion={(qid) =>
-                showToast(
-                  isEn
-                    ? `Demo sandbox: Jumped to question ${qid} (click any concept name to preview the real Knowledge Card drawer!).`
-                    : `模拟演示模式：已定位至题目 ${qid}（点击任意知识点名称可直接弹出真实双语知识卡抽屉）。`,
-                )
-              }
+              onJumpToQuestion={(qid) => {
+                const targetQ = activeAttemptQuestions.find((q) => q.id === qid);
+                openQuestionDrawer({
+                  examId: activeAttempt.examId,
+                  questionId: qid,
+                  question: targetQ,
+                  examTitle: activeAttempt.title || activeAttempt.examId,
+                  response: activeAttempt.responses?.[qid],
+                  attemptId: activeAttempt.id,
+                  revealSolution: true,
+                });
+              }}
               onRetryWrong={(wrongQs) =>
                 showToast(
                   isEn

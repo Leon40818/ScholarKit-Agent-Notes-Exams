@@ -59,6 +59,9 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { FilterSection } from '@/components/ui/unified-filter-popover';
+import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
 import { STUDY_COLORS, formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { loadCoursePersonalCards } from '@/lib/exam-sprint';
@@ -144,6 +147,7 @@ export function CommandPalette() {
     openConceptAnnotationsDrawer,
     openAiTutor,
     openAiSettings,
+    openQuestionDrawer,
     theme,
     toggleTheme,
     setReadingMode,
@@ -178,6 +182,7 @@ export function CommandPalette() {
   const [flagColorFilter, setFlagColorFilter] = useState<FlagColor[]>([]);
   const [requireFlagged, setRequireFlagged] = useState(false);
   const [requireCollected, setRequireCollected] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // L3 Semantic Search 4-state awareness & single-flight index coordination
   const [aiConfigVersion, setAiConfigVersion] = useState(0);
@@ -573,15 +578,19 @@ export function CommandPalette() {
           : cRec.concept.titleZh
         : rec.conceptId;
       if (rec.note && rec.note.trim()) {
-        entries.push({
-          id: `note:${rec.conceptId}`,
-          kind: 'note',
-          title,
-          snippet: rec.note.slice(0, 140),
-          searchBody: rec.note,
-          conceptId: rec.conceptId,
-          moduleId: cRec?.concept.moduleId,
-        });
+        const legacyId = `legacy-note:${rec.courseId}:${rec.conceptId}`;
+        const alreadyMigrated = (rec.annotations ?? []).some((a) => a.id === legacyId);
+        if (!alreadyMigrated) {
+          entries.push({
+            id: `note:${rec.conceptId}`,
+            kind: 'note',
+            title,
+            snippet: rec.note.slice(0, 140),
+            searchBody: rec.note,
+            conceptId: rec.conceptId,
+            moduleId: cRec?.concept.moduleId,
+          });
+        }
       }
       for (const ann of rec.annotations ?? []) {
         const body = `${ann.quote ?? ''} ${ann.question ?? ''} ${ann.answerExcerpt}`.trim();
@@ -729,22 +738,29 @@ export function CommandPalette() {
     });
   };
 
-  const hasAnyFilter =
-    selectedKinds.length > 0 ||
-    selectedLevels.length > 0 ||
-    includeUnassessed ||
-    flagColorFilter.length > 0 ||
-    requireFlagged ||
-    requireCollected;
+  const activeFilterCount =
+    (selectedKinds.length > 0 ? 1 : 0) +
+    (selectedLevels.length > 0 || includeUnassessed ? 1 : 0) +
+    (flagColorFilter.length > 0 ? 1 : 0) +
+    (requireFlagged ? 1 : 0) +
+    (requireCollected ? 1 : 0);
 
-  const clearAllFilters = () => {
+  const hasAnyFilter = activeFilterCount > 0;
+
+  const clearAllFilters = useCallback(() => {
     setSelectedKinds([]);
     setSelectedLevels([]);
     setIncludeUnassessed(false);
     setFlagColorFilter([]);
     setRequireFlagged(false);
     setRequireCollected(false);
-  };
+  }, []);
+
+  // Reset stale filters cleanly when active course switches
+  useEffect(() => {
+    clearAllFilters();
+    setFiltersOpen(false);
+  }, [activeCourse.meta.id, clearAllFilters]);
 
   const questionConceptMap = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -897,6 +913,144 @@ export function CommandPalette() {
   );
   const hiddenPersonalCount = Math.max(0, personalHits.length - 10);
 
+  // Quick Actions with bilingual keyword matching (promoted to top on empty query!)
+  const quickActionItems = useMemo(() => {
+    const items = [
+      {
+        id: 'action-collections',
+        icon: <Bookmark className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />,
+        label: isEn ? `Open ${t('nav.collections')}` : '打开「我的收藏夹」',
+        keywords: ['收藏', '收藏夹', '书签', 'collections', 'bookmark', 'bookmarks', 'saved'],
+        run: () => {
+          navigate({ view: 'collections' });
+        },
+      },
+      {
+        id: 'action-cloze',
+        icon: <EyeOff className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />,
+        label: clozeEnabled
+          ? isEn
+            ? 'Disable full-page cloze mode (Alt+C)'
+            : '关闭全页卡片挖空模式 (Alt+C)'
+          : isEn
+            ? 'Enable full-page cloze mode (Alt+C)'
+            : '开启全页卡片挖空模式 (Alt+C)',
+        keywords: ['挖空', '填空', '遮挡', '主动回忆', 'cloze', 'blank', 'mask', 'alt+c'],
+        run: () => {
+          toggleClozeEnabled();
+        },
+      },
+      {
+        id: 'action-weak-only',
+        icon: <Sparkles className="h-3.5 w-3.5 shrink-0 text-sem-core" strokeWidth={1.75} />,
+        label: isEn
+          ? 'Show weak concepts only (L1–L3) in module view'
+          : '讲义页仅显示「薄弱（1–3分）」知识点',
+        keywords: ['薄弱', '不会', '生疏', '筛选', 'weak', '1-3', 'l1', 'l3', 'mastery'],
+        run: () => {
+          setFilterEnabled(true);
+          setConceptFilter((prev) => ({
+            ...prev,
+            mastery: {
+              mode: 'comparator',
+              comparator: 'lte',
+              level: 3,
+              includeUnassessed: false,
+            },
+          }));
+        },
+      },
+      {
+        id: 'action-cram',
+        icon: <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />,
+        label: isEn ? 'Switch to Cram Mode' : '切换到「考前速记模式」',
+        keywords: ['速记', '考前', '精简', '冲刺', 'cram', 'compact', 'mode'],
+        run: () => {
+          setReadingMode('cram');
+        },
+      },
+      {
+        id: 'action-export-center',
+        icon: <Download className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />,
+        label: isEn ? `Open ${t('export.title')}` : '打开「备份与 AI 导出中心」',
+        keywords: ['导出', '备份', '下载', 'json', 'markdown', 'export', 'backup', 'sync'],
+        run: () => {
+          openExportCenter('ai_pack');
+        },
+      },
+      {
+        id: 'action-theme',
+        icon:
+          theme === 'dark' ? (
+            <Sun className="h-3.5 w-3.5 shrink-0 text-sem-warn" strokeWidth={1.75} />
+          ) : (
+            <Moon className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+          ),
+        label: isEn
+          ? theme === 'dark'
+            ? `Switch to ${t('topbar.themeLight')}`
+            : `Switch to ${t('topbar.themeDark')}`
+          : theme === 'dark'
+            ? '切换到浅色护眼模式'
+            : '切换到深色模式',
+        keywords: ['深色', '浅色', '暗黑', '夜间', '主题', '外观', 'dark', 'light', 'theme', 'mode'],
+        run: () => {
+          toggleTheme();
+        },
+      },
+    ];
+    const trimmed = query.trim().toLowerCase();
+    if (!trimmed) return items;
+    return items.filter(
+      (item) =>
+        item.label.toLowerCase().includes(trimmed) ||
+        item.keywords.some((kw) => kw.includes(trimmed) || trimmed.includes(kw)),
+    );
+  }, [
+    isEn,
+    t,
+    clozeEnabled,
+    theme,
+    query,
+    navigate,
+    toggleClozeEnabled,
+    setFilterEnabled,
+    setConceptFilter,
+    setReadingMode,
+    openExportCenter,
+    toggleTheme,
+  ]);
+
+  const isBlankBrowseState = !query.trim() && !hasAnyFilter;
+  const visibleExactResults = isBlankBrowseState ? exactResults.slice(0, 10) : exactResults;
+
+  const renderQuickActionsGroup = () => {
+    if (quickActionItems.length === 0) return null;
+    return (
+      <Command.Group
+        data-testid="cmdk-quick-actions-group"
+        heading={isEn ? 'Quick Actions' : '快捷动作'}
+        className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+      >
+        {quickActionItems.map((action) => (
+          <Command.Item
+            key={action.id}
+            value={action.id}
+            onSelect={() => {
+              setQuery('');
+              setCommandOpen(false);
+              action.run();
+            }}
+            className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
+          >
+            {action.icon}
+            <span className="truncate">{action.label}</span>
+          </Command.Item>
+        ))}
+      </Command.Group>
+    );
+  };
+
   const handleSelectDoc = (doc: SearchDocument) => {
     setCommandOpen(false);
     setQuery('');
@@ -914,7 +1068,15 @@ export function CommandPalette() {
         navigate({ view: 'module', moduleId: doc.moduleId });
       }
     } else if (doc.kind === 'question' && doc.examId) {
-      navigate({ view: 'exam', examId: doc.examId, questionId: doc.targetId });
+      if (!doc.courseId || doc.courseId === activeCourse.meta.id) {
+        openQuestionDrawer({
+          examId: doc.examId,
+          questionId: doc.targetId,
+          revealSolution: false,
+        });
+      } else {
+        navigate({ view: 'exam', examId: doc.examId, questionId: doc.targetId });
+      }
     }
   };
 
@@ -1120,16 +1282,19 @@ export function CommandPalette() {
     <Dialog open={commandOpen} onOpenChange={setCommandOpen}>
       <DialogContent
         hideClose
-        className="w-[min(94vw,44rem)] overflow-hidden p-0 gap-0"
+        className="w-[min(94vw,46rem)] max-h-[82dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
         <DialogTitle className="sr-only">
           {isEn
             ? 'Offline bilingual search and mastery filters'
             : '离线中英全局检索与按掌握状态筛选'}
         </DialogTitle>
-        <Command shouldFilter={false} className="bg-surface text-foreground">
-          {/* Input Row: px-6 py-3.5 (no dead pr-12), explicit Clear | linear Close button */}
-          <div className="flex items-center gap-2.5 border-b border-border px-6 py-3.5">
+        <Command
+          shouldFilter={false}
+          className="flex min-h-0 flex-1 flex-col bg-surface text-foreground"
+        >
+          {/* Row 1: Search Input + Scope SegmentedControl + Collapsible Filter Trigger + Clear | Close */}
+          <div className="flex shrink-0 items-center gap-2 border-b border-border px-6 py-3.5">
             <Search className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.75} />
             <Command.Input
               ref={inputRef}
@@ -1139,43 +1304,38 @@ export function CommandPalette() {
               onCompositionEnd={() => setIsComposing(false)}
               placeholder={
                 isEn
-                  ? 'Search concepts, terms, questions, personal notes, highlights, or memories...'
-                  : '搜知识点、术语、题号、个人笔记、AI 批注、高亮或学习记忆（支持容错拼写）…'
+                  ? 'Search concepts, terms, questions, personal notes, or quick actions...'
+                  : '搜知识点、术语、题号、个人批注，或输入「深色 / 挖空 / 速记 / 导出」执行快捷动作…'
               }
               className="w-full min-w-0 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {courses.length > 1 && (
-              <div
+              <SegmentedControl<'course' | 'all'>
                 data-testid="cmdk-course-scope-toggle"
-                className="inline-flex shrink-0 rounded-md border border-border bg-surface-subtle p-0.5 text-[10.5px]"
-              >
-                <button
-                  type="button"
-                  onClick={() => setSearchScope('course')}
-                  className={cn(
-                    'rounded px-2 py-0.5 transition-colors cursor-pointer whitespace-nowrap',
-                    searchScope === 'course'
-                      ? 'bg-surface font-semibold text-foreground shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {isEn ? 'This KB' : '本课'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSearchScope('all')}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors cursor-pointer whitespace-nowrap',
-                    searchScope === 'all'
-                      ? 'bg-surface font-semibold text-foreground shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Globe className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  {isEn ? 'All KBs' : '全部知识库'}
-                </button>
-              </div>
+                ariaLabel={isEn ? 'Search scope' : '检索课程范围'}
+                size="xs"
+                value={searchScope}
+                onChange={setSearchScope}
+                items={[
+                  { id: 'course', label: isEn ? 'This KB' : '本课' },
+                  {
+                    id: 'all',
+                    label: isEn ? 'All' : '全部',
+                    icon: <Globe className="h-3 w-3" strokeWidth={1.75} />,
+                  },
+                ]}
+              />
             )}
+            <UnifiedFilterTrigger
+              variant="inline-expand"
+              open={filtersOpen}
+              onToggle={() => setFiltersOpen((v) => !v)}
+              activeCount={activeFilterCount}
+              collapsedLabel={isEn ? 'Filter' : '筛选'}
+              expandedLabel={isEn ? 'Hide' : '收起'}
+              size="xs"
+              data-testid="cmdk-filter-toggle"
+            />
             {query.length > 0 && (
               <>
                 <button
@@ -1201,8 +1361,8 @@ export function CommandPalette() {
             </button>
           </div>
 
-          {/* 4-State Auto-Aware Semantic Search Strip */}
-          <div className="border-b border-border/80 bg-surface-subtle/30 px-6 py-2">
+          {/* Row 2: Compact 36px Semantic Search + Active Filter Reset Strip */}
+          <div className="shrink-0 border-b border-border/80 bg-surface-subtle/30 px-6 py-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <button
@@ -1246,11 +1406,31 @@ export function CommandPalette() {
                   </span>
                 )}
               </div>
-              <span className="hidden sm:inline text-[10.5px] text-muted-foreground">
-                {isEn
-                  ? 'Local typo-tolerant search is always on'
-                  : '本地拼写容错检索默认开启 · 零网络消耗'}
-              </span>
+
+              {hasAnyFilter ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-primary tabular-nums">
+                    {isEn
+                      ? `${activeFilterCount} filter(s) active`
+                      : `已选 ${activeFilterCount} 组筛选`}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="cmdk-clear-filters-btn"
+                    onClick={clearAllFilters}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface hover:text-sem-core transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                    {isEn ? 'Clear filters' : '清空筛选'}
+                  </button>
+                </div>
+              ) : (
+                <span className="hidden sm:inline text-[10.5px] text-muted-foreground">
+                  {isEn
+                    ? 'Local typo-tolerant search is always on'
+                    : '本地拼写容错检索默认开启 · 零网络消耗'}
+                </span>
+              )}
             </div>
 
             {/* State B One-Time Public-Notes Index Confirmation */}
@@ -1286,122 +1466,93 @@ export function CommandPalette() {
             )}
           </div>
 
-          {/* 4 Orthogonal Grouped Linear Checkbox Filter Fieldsets */}
-          <div className="border-b border-border bg-surface-subtle/45 px-6 py-3 space-y-2.5">
-            {hasAnyFilter && (
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="text-muted-foreground">
-                  {isEn
-                    ? 'Multi-facet filters active (AND across groups, OR within groups)'
-                    : '已启用多维筛选（组间交集、组内并集）'}
-                </span>
-                <button
-                  type="button"
-                  onClick={clearAllFilters}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                  {isEn ? 'Clear filters' : '清空筛选'}
-                </button>
-              </div>
+          {/* Collapsible Zero-Nested-Box Filter Panel (CSS Grid 0fr -> 1fr, C1 + C10 FilterSection) */}
+          <div
+            data-testid="cmdk-filters-drawer"
+            data-state={filtersOpen ? 'open' : 'closed'}
+            className={cn(
+              'grid shrink-0 transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none',
+              filtersOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
             )}
+          >
+            <div inert={!filtersOpen || undefined} aria-hidden={!filtersOpen} className="min-h-0 overflow-hidden">
+              <div className="border-b border-border bg-surface-subtle/35 px-6 py-3 space-y-2.5">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                  <FilterSection title={isEn ? 'Content Type' : '内容类型'}>
+                    {KIND_ORDER.map((kind) => (
+                      <FilterCheckbox
+                        key={kind}
+                        size="xs"
+                        checked={selectedKinds.includes(kind)}
+                        onChange={() => toggleKind(kind)}
+                        label={isEn ? KIND_META[kind].en : KIND_META[kind].shortZh}
+                      />
+                    ))}
+                  </FilterSection>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {/* Group 1: Content Kind */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0">
-                <legend className="sr-only">
-                  {isEn ? 'Content Type' : '内容类型'}
-                </legend>
-                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  {isEn ? 'Content Type' : '内容类型'}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                  {KIND_ORDER.map((kind) => (
+                  <FilterSection title={isEn ? 'Marks' : '标记状态'}>
                     <FilterCheckbox
-                      key={kind}
                       size="xs"
-                      checked={selectedKinds.includes(kind)}
-                      onChange={() => toggleKind(kind)}
-                      label={isEn ? KIND_META[kind].en : KIND_META[kind].shortZh}
+                      checked={requireFlagged}
+                      onChange={setRequireFlagged}
+                      icon={
+                        <Flag
+                          className="h-3 w-3 shrink-0 text-sem-warn"
+                          strokeWidth={1.75}
+                        />
+                      }
+                      label={isEn ? 'Flagged' : '已标旗'}
                     />
-                  ))}
+                    <FilterCheckbox
+                      size="xs"
+                      checked={requireCollected}
+                      onChange={setRequireCollected}
+                      icon={
+                        <Bookmark
+                          className="h-3 w-3 shrink-0 text-primary"
+                          strokeWidth={1.75}
+                        />
+                      }
+                      label={isEn ? 'Bookmarked' : '已收藏'}
+                    />
+                  </FilterSection>
                 </div>
-              </fieldset>
 
-              {/* Group 4: Mark Signals (Flagged / Collected) */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0">
-                <legend className="sr-only">
-                  {isEn ? 'Marks' : '标记状态'}
-                </legend>
-                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  {isEn ? 'Marks' : '标记状态'}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <FilterCheckbox
-                    size="xs"
-                    checked={requireFlagged}
-                    onChange={setRequireFlagged}
-                    icon={
-                      <Flag
-                        className="h-3 w-3 shrink-0 text-sem-warn"
-                        strokeWidth={1.75}
-                      />
-                    }
-                    label={isEn ? 'Flagged' : '已标旗'}
-                  />
-                  <FilterCheckbox
-                    size="xs"
-                    checked={requireCollected}
-                    onChange={setRequireCollected}
-                    icon={
-                      <Bookmark
-                        className="h-3 w-3 shrink-0 text-primary"
-                        strokeWidth={1.75}
-                      />
-                    }
-                    label={isEn ? 'Bookmarked' : '已收藏'}
-                  />
-                </div>
-              </fieldset>
-
-              {/* Group 2: Mastery Levels */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">{t('study.masteryStatus')}</legend>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-muted-foreground">
-                    {t('study.masteryStatus')}
-                  </span>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => applyQuickLevels(WEAK_LEVELS)}
-                      className={cn(
-                        'cursor-pointer transition-colors hover:text-foreground',
-                        isWeakQuickActive
-                          ? 'font-semibold text-foreground underline underline-offset-2'
-                          : 'text-muted-foreground',
-                      )}
-                    >
-                      {isEn ? 'Weak 1–3' : '薄弱 1–3'}
-                    </button>
-                    <span aria-hidden="true" className="text-border-strong">
-                      ·
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => applyQuickLevels(PROFICIENT_LEVELS)}
-                      className={cn(
-                        'cursor-pointer transition-colors hover:text-foreground',
-                        isProficientQuickActive
-                          ? 'font-semibold text-foreground underline underline-offset-2'
-                          : 'text-muted-foreground',
-                      )}
-                    >
-                      {isEn ? 'Proficient 4–5' : '熟练 4–5'}
-                    </button>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <FilterSection
+                  title={t('study.masteryStatus')}
+                  className="border-t border-border/70 pt-2.5"
+                  action={
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => applyQuickLevels(WEAK_LEVELS)}
+                        className={cn(
+                          'cursor-pointer transition-colors hover:text-foreground',
+                          isWeakQuickActive
+                            ? 'font-semibold text-foreground underline underline-offset-2'
+                            : 'text-muted-foreground',
+                        )}
+                      >
+                        {isEn ? 'Weak 1–3' : '薄弱 1–3'}
+                      </button>
+                      <span aria-hidden="true" className="text-border-strong">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => applyQuickLevels(PROFICIENT_LEVELS)}
+                        className={cn(
+                          'cursor-pointer transition-colors hover:text-foreground',
+                          isProficientQuickActive
+                            ? 'font-semibold text-foreground underline underline-offset-2'
+                            : 'text-muted-foreground',
+                        )}
+                      >
+                        {isEn ? 'Proficient 4–5' : '熟练 4–5'}
+                      </button>
+                    </div>
+                  }
+                >
                   {MASTERY_LEVELS.map((lv) => (
                     <FilterCheckbox
                       key={lv.level}
@@ -1424,31 +1575,25 @@ export function CommandPalette() {
                     onChange={setIncludeUnassessed}
                     label={isEn ? 'Unassessed' : '未评估'}
                   />
-                </div>
-              </fieldset>
+                </FilterSection>
 
-              {/* Group 3: Flag Colors */}
-              <fieldset className="rounded-lg border border-border/70 bg-surface/80 px-3 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">
-                  {isEn ? 'Flag Colors' : '旗帜色标'}
-                </legend>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-muted-foreground">
-                    {isEn ? 'Flag Colors' : '旗帜色标'}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="cmdk-flag-legend-btn"
-                    onClick={() => openColorLegendEditor('flag')}
-                    title={t('selection.colorLegendBtn')}
-                    aria-label={t('selection.colorLegendBtn')}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
-                  >
-                    <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                    <span>{t('selection.colorLegendBtn')}</span>
-                  </button>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <FilterSection
+                  title={isEn ? 'Flag Colors' : '旗帜色标'}
+                  className="border-t border-border/70 pt-2.5"
+                  action={
+                    <button
+                      type="button"
+                      data-testid="cmdk-flag-legend-btn"
+                      onClick={() => openColorLegendEditor('flag')}
+                      title={t('selection.colorLegendBtn')}
+                      aria-label={t('selection.colorLegendBtn')}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+                    >
+                      <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                      <span>{t('selection.colorLegendBtn')}</span>
+                    </button>
+                  }
+                >
                   {STUDY_COLORS.map((color) => {
                     const meta = FLAG_META[color];
                     const flagLabel = getFlagLabel(color);
@@ -1470,25 +1615,39 @@ export function CommandPalette() {
                       />
                     );
                   })}
-                </div>
-              </fieldset>
+                </FilterSection>
+              </div>
             </div>
           </div>
 
-          <Command.List className="max-h-[46vh] overflow-y-auto px-3 py-2.5 sk-scroll-pane">
-            {tieredResults.length === 0 && personalHits.length === 0 && (
-              <div
-                data-testid="cmdk-empty-state"
-                className="py-10 text-center text-sm text-muted-foreground"
-              >
-                {isEn
-                  ? 'No matching entries for the current query or filters. Try relaxing mastery/flag filters or clearing keywords.'
-                  : '当前搜索/状态筛选下没有匹配条目，可放宽熟练度、旗色或清空关键词。'}
-              </div>
+          <Command.List className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5 sk-scroll-pane">
+            {/* Promote Quick Actions to TOP on empty browse OR when query matches quick actions */}
+            {(isBlankBrowseState || (query.trim().length > 0 && quickActionItems.length > 0)) && (
+              <>
+                {renderQuickActionsGroup()}
+                {(visibleExactResults.length > 0 ||
+                  extendedResults.length > 0 ||
+                  personalHits.length > 0) && (
+                  <Command.Separator className="my-2 h-px bg-border/80" />
+                )}
+              </>
             )}
 
-            {/* Tier 1: Exact / Prefix Results */}
-            {exactResults.length > 0 && (
+            {tieredResults.length === 0 &&
+              personalHits.length === 0 &&
+              quickActionItems.length === 0 && (
+                <div
+                  data-testid="cmdk-empty-state"
+                  className="py-10 text-center text-sm text-muted-foreground"
+                >
+                  {isEn
+                    ? 'No matching entries for the current query or filters. Try relaxing mastery/flag filters or clearing keywords.'
+                    : '当前搜索/状态筛选下没有匹配条目，可放宽熟练度、旗色或清空关键词。'}
+                </div>
+              )}
+
+            {/* Tier 1: Exact / Prefix Results (capped to 10 on blank browse so Quick Actions stay prominent) */}
+            {visibleExactResults.length > 0 && (
               <Command.Group
                 data-testid="cmdk-exact-results-group"
                 heading={
@@ -1497,12 +1656,12 @@ export function CommandPalette() {
                       ? `Results (${exactResults.length})`
                       : `匹配结果（${exactResults.length}）`
                     : isEn
-                      ? 'Quick Jump'
-                      : '快速直达'
+                      ? 'Quick Jump · Core Topics'
+                      : '快速直达 · 核心知识点'
                 }
                 className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
-                {exactResults.map(renderDocItem)}
+                {visibleExactResults.map(renderDocItem)}
               </Command.Group>
             )}
 
@@ -1643,104 +1802,13 @@ export function CommandPalette() {
               </Command.Group>
             )}
 
-            <Command.Separator className="my-2 h-px bg-border" />
-
-            <Command.Group
-              heading={isEn ? 'Quick Actions' : '快捷动作'}
-              className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
-            >
-              <Command.Item
-                value="action-collections"
-                onSelect={() => {
-                  navigate({ view: 'collections' });
-                  setCommandOpen(false);
-                }}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
-              >
-                <Bookmark className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {isEn ? `Open ${t('nav.collections')}` : '打开「我的收藏夹」'}
-              </Command.Item>
-              <Command.Item
-                value="action-cloze"
-                onSelect={() => {
-                  toggleClozeEnabled();
-                  setCommandOpen(false);
-                }}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
-              >
-                <EyeOff className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {clozeEnabled
-                  ? isEn
-                    ? 'Disable full-page cloze mode (Alt+C)'
-                    : '关闭全页卡片挖空模式 (Alt+C)'
-                  : isEn
-                    ? 'Enable full-page cloze mode (Alt+C)'
-                    : '开启全页卡片挖空模式 (Alt+C)'}
-              </Command.Item>
-              <Command.Item
-                value="action-weak-only"
-                onSelect={() => {
-                  setFilterEnabled(true);
-                  setConceptFilter((prev) => ({
-                    ...prev,
-                    mastery: {
-                      mode: 'comparator',
-                      comparator: 'lte',
-                      level: 3,
-                      includeUnassessed: false,
-                    },
-                  }));
-                  setCommandOpen(false);
-                }}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
-                {isEn
-                  ? 'Show weak concepts only (L1–L3) in module view'
-                  : '讲义页仅显示「薄弱（1–3分）」知识点'}
-              </Command.Item>
-              <Command.Item
-                value="action-cram"
-                onSelect={() => {
-                  setReadingMode('cram');
-                  setCommandOpen(false);
-                }}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {isEn ? 'Switch to Cram Mode' : '切换到「考前速记模式」'}
-              </Command.Item>
-              <Command.Item
-                value="action-export-center"
-                onSelect={() => {
-                  setCommandOpen(false);
-                  openExportCenter('ai_pack');
-                }}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
-              >
-                <Download className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                {isEn ? `Open ${t('export.title')}` : '打开「备份与 AI 导出中心」'}
-              </Command.Item>
-              <Command.Item
-                value="action-theme"
-                onSelect={() => {
-                  toggleTheme();
-                  setCommandOpen(false);
-                }}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-xs aria-selected:bg-primary-soft/65"
-              >
-                {theme === 'dark' ? (
-                  <Sun className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
-                ) : (
-                  <Moon className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                )}
-                {isEn
-                  ? theme === 'dark'
-                    ? `Switch to ${t('topbar.themeLight')}`
-                    : `Switch to ${t('topbar.themeDark')}`
-                  : '切换浅色 / 深色主题模式'}
-              </Command.Item>
-            </Command.Group>
+            {/* In filter-only mode (no query), keep Quick Actions cleanly at bottom so filtered hits lead */}
+            {!isBlankBrowseState && !query.trim() && quickActionItems.length > 0 && (
+              <>
+                <Command.Separator className="my-2 h-px bg-border" />
+                {renderQuickActionsGroup()}
+              </>
+            )}
           </Command.List>
         </Command>
       </DialogContent>

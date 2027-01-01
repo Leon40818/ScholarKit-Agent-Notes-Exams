@@ -21,6 +21,7 @@ import { useI18n, type UiLocale } from '@/lib/i18n';
 import { getAssessmentTypeLabel, getDifficultyBadgeLabel } from '@/lib/exam-taxonomy';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { DiagramViewport } from '@/components/study/DiagramViewport';
 import { ImageViewport } from '@/components/study/ImageViewport';
 import { RichHtml } from '@/components/study/RichHtml';
@@ -238,6 +239,7 @@ export function QuestionCard({
   onCheckPractice,
   onTelemetryZoneChange,
   onTelemetryModality,
+  inDrawer = false,
 }: {
   examId?: string;
   question: CompiledQuestion;
@@ -250,6 +252,7 @@ export function QuestionCard({
   onCheckPractice: () => void;
   onTelemetryZoneChange?: (zone: string | null, pointerType?: string) => void;
   onTelemetryModality?: (modality: 'mouse' | 'touch' | 'keyboard') => void;
+  inDrawer?: boolean;
 }) {
   const {
     activeCourse,
@@ -1363,7 +1366,7 @@ export function QuestionCard({
                   key={cid}
                   size="xs"
                   variant="soft"
-                  onClick={() => openConceptDrawer(cid)}
+                  onClick={() => openConceptDrawer(cid, inDrawer ? { fromDrawer: true } : undefined)}
                 >
                   <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
                   {chipLabel}
@@ -1440,27 +1443,16 @@ export function QuestionCard({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Confidence Picker */}
-          <div
-            role="group"
-            aria-label={locale === 'en' ? 'Answer confidence' : '答题置信度'}
-            className="inline-flex items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-          >
-            {CONFIDENCE_VALUES.map((val) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => onUpdateResponse({ confidence: val })}
-                className={cn(
-                  'rounded px-2 py-0.5 transition-colors cursor-pointer',
-                  response.confidence === val
-                    ? 'bg-surface font-medium text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {getConfidenceLabel(val, locale)}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl<ConfidenceLevel>
+            size="xs"
+            ariaLabel={locale === 'en' ? 'Answer confidence' : '答题置信度'}
+            value={(response.confidence ?? '') as ConfidenceLevel}
+            onChange={(val) => onUpdateResponse({ confidence: val })}
+            items={CONFIDENCE_VALUES.map((val) => ({
+              id: val,
+              label: getConfidenceLabel(val, locale),
+            }))}
+          />
 
           <Button
             size="xs"

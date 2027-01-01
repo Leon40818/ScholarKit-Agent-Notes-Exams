@@ -173,6 +173,7 @@ export function ConceptAnnotationsPanel({
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [openColorPickerAnnId, setOpenColorPickerAnnId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [newNoteDraft, setNewNoteDraft] = useState('');
@@ -185,6 +186,7 @@ export function ConceptAnnotationsPanel({
   useEffect(() => {
     setEditingId(null);
     setEditDraft('');
+    setOpenColorPickerAnnId(null);
     setFilterPopoverOpen(false);
     clearAnnotationPulse();
   }, [conceptId]);
@@ -1018,81 +1020,6 @@ export function ConceptAnnotationsPanel({
                       </button>
                     )}
 
-                    {/* Explicit 18px Unified 5-Color Wavy Underline Swatch Selector (v4.8 §2 & §3.2) */}
-                    <div
-                      data-testid={`annotation-color-picker-${ann.id}`}
-                      className="flex flex-wrap items-center gap-1.5 pt-0.5"
-                    >
-                      <span
-                        className={cn(
-                          'text-[10.5px] font-medium text-muted-foreground underline decoration-wavy decoration-[1.5px] underline-offset-2 select-none',
-                          activeColorOpt.waveDecorationClass,
-                        )}
-                      >
-                        {t('annotations.underlineColor')}
-                      </span>
-                      <div
-                        role="group"
-                        aria-label={isEn ? 'Switch wavy underline color' : '切换波浪线颜色'}
-                        className="inline-flex items-center gap-1.5"
-                      >
-                        {UNDERLINE_COLOR_OPTIONS.map((opt) => {
-                          const active = activeUnderlineColor === opt.color;
-                          const swatchTooltip = formatStudyColorTooltip(
-                            'underline',
-                            opt.color,
-                            colorLegends,
-                            locale,
-                          );
-                          return (
-                            <button
-                              key={opt.color}
-                              type="button"
-                              data-testid={`annotation-color-swatch-${ann.id}-${opt.color}`}
-                              aria-pressed={active}
-                              aria-label={swatchTooltip}
-                              title={swatchTooltip}
-                              onClick={() =>
-                                void updateConceptAnnotation(conceptId, ann.id, {
-                                  underlineColor: opt.color,
-                                })
-                              }
-                              className={cn(
-                                'inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full cursor-pointer transition-all',
-                                'focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
-                                opt.swatchClass,
-                                active
-                                  ? 'ring-2 ring-offset-1 ring-offset-surface ring-foreground/75 scale-105'
-                                  : 'opacity-55 hover:opacity-100 hover:scale-105',
-                              )}
-                            >
-                              {active ? (
-                                <Check
-                                  className="h-2.5 w-2.5 text-white drop-shadow-[0_0.5px_1px_rgba(0,0,0,0.45)]"
-                                  strokeWidth={2.75}
-                                  aria-hidden="true"
-                                />
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <span className="min-w-0 truncate text-[10px] text-muted-foreground">
-                        {getColorLegendNote('underline', activeUnderlineColor) ??
-                          getStudyColorImmutablePrefix('underline', activeUnderlineColor, locale)}
-                      </span>
-                      <button
-                        type="button"
-                        data-testid={`annotation-color-legend-btn-${ann.id}`}
-                        onClick={() => openColorLegendEditor('underline')}
-                        title={t('selection.colorLegendBtn')}
-                        aria-label={t('selection.colorLegendBtn')}
-                        className="ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
-                      >
-                        <Palette className="h-3 w-3" strokeWidth={1.75} />
-                      </button>
-                    </div>
-
                     {isHiddenLangOnly && (
                       <button
                         type="button"
@@ -1117,7 +1044,7 @@ export function ConceptAnnotationsPanel({
                   </div>
                 )}
 
-                {/* Body: Edit Form OR Markdown/Text Content with 4-line clamp */}
+                {/* Body (Primary visual focus): Edit Form OR Markdown/Text Content with 4-line clamp */}
                 {isEditing ? (
                   <div className="space-y-1.5">
                     <textarea
@@ -1155,7 +1082,7 @@ export function ConceptAnnotationsPanel({
                   <div>
                     <div
                       className={cn(
-                        'text-xs leading-relaxed text-foreground/95 break-words',
+                        'text-[13px] leading-relaxed text-foreground break-words',
                         isLongBody && !isExpanded && 'line-clamp-4',
                       )}
                     >
@@ -1189,10 +1116,111 @@ export function ConceptAnnotationsPanel({
                   </div>
                 )}
 
-                <div className="text-[10px] text-muted-foreground tabular-nums">
-                  {new Date(ann.updatedAt ?? ann.createdAt).toLocaleString(
-                    isEn ? 'en-US' : 'zh-CN',
-                    { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+                {/* Quiet Footer: Timestamp + Collapsed Single-Pill Color Switcher (zero duplicate Palette button) */}
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+                    <span className="tabular-nums">
+                      {new Date(ann.updatedAt ?? ann.createdAt).toLocaleString(
+                        isEn ? 'en-US' : 'zh-CN',
+                        { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+                      )}
+                    </span>
+
+                    {scope === 'excerpt' && (
+                      <button
+                        type="button"
+                        data-testid={`annotation-color-toggle-${ann.id}`}
+                        aria-expanded={openColorPickerAnnId === ann.id}
+                        onClick={() =>
+                          setOpenColorPickerAnnId((prev) => (prev === ann.id ? null : ann.id))
+                        }
+                        title={
+                          isEn
+                            ? 'Switch wavy underline color'
+                            : '点击切换波浪线配色'
+                        }
+                        className="inline-flex max-w-[11rem] items-center gap-1.5 rounded-full border border-border/75 bg-surface-subtle/45 px-2 py-0.5 text-[10px] text-muted-foreground hover:border-border-strong hover:text-foreground transition-colors cursor-pointer"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn('h-2 w-2 shrink-0 rounded-full', activeColorOpt.swatchClass)}
+                        />
+                        <span className="min-w-0 truncate">
+                          {getColorLegendNote('underline', activeUnderlineColor) ??
+                            getStudyColorImmutablePrefix('underline', activeUnderlineColor, locale)}
+                        </span>
+                        <ChevronDown
+                          className={cn(
+                            'h-2.5 w-2.5 shrink-0 transition-transform',
+                            openColorPickerAnnId === ann.id && 'rotate-180',
+                          )}
+                          strokeWidth={2}
+                        />
+                      </button>
+                    )}
+                  </div>
+
+                  {scope === 'excerpt' && openColorPickerAnnId === ann.id && (
+                    <div
+                      data-testid={`annotation-color-picker-${ann.id}`}
+                      className="flex flex-wrap items-center justify-end gap-1.5 rounded-lg border border-border/70 bg-surface-subtle/50 px-2 py-1.5"
+                    >
+                      <span
+                        className={cn(
+                          'mr-auto text-[10px] font-medium text-muted-foreground underline decoration-wavy decoration-[1.25px] underline-offset-2 select-none',
+                          activeColorOpt.waveDecorationClass,
+                        )}
+                      >
+                        {t('annotations.underlineColor')}
+                      </span>
+                      <div
+                        role="group"
+                        aria-label={isEn ? 'Switch wavy underline color' : '切换波浪线颜色'}
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        {UNDERLINE_COLOR_OPTIONS.map((opt) => {
+                          const active = activeUnderlineColor === opt.color;
+                          const swatchTooltip = formatStudyColorTooltip(
+                            'underline',
+                            opt.color,
+                            colorLegends,
+                            locale,
+                          );
+                          return (
+                            <button
+                              key={opt.color}
+                              type="button"
+                              data-testid={`annotation-color-swatch-${ann.id}-${opt.color}`}
+                              aria-pressed={active}
+                              aria-label={swatchTooltip}
+                              title={swatchTooltip}
+                              onClick={() => {
+                                void updateConceptAnnotation(conceptId, ann.id, {
+                                  underlineColor: opt.color,
+                                });
+                                setOpenColorPickerAnnId(null);
+                              }}
+                              className={cn(
+                                'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full cursor-pointer transition-all',
+                                'focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+                                opt.swatchClass,
+                                active
+                                  ? 'ring-2 ring-offset-1 ring-offset-surface ring-foreground/75 scale-105'
+                                  : 'opacity-65 hover:opacity-100 hover:scale-105',
+                              )}
+                            >
+                              {active ? (
+                                <Check
+                                  className="h-2.5 w-2.5 text-white drop-shadow-[0_0.5px_1px_rgba(0,0,0,0.45)]"
+                                  strokeWidth={2.75}
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>

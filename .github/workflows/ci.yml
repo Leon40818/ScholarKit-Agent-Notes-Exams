@@ -43,11 +43,23 @@ jobs:
       - name: Typecheck TypeScript
         run: pnpm run typecheck
 
+      - name: Audit UI consistency & design contracts
+        run: pnpm run audit:ui
+
+      - name: Audit bidirectional feature-to-UI map & orphan zero-check
+        run: pnpm run audit:feature-map
+
       - name: Run TypeScript unit tests
         run: pnpm test
 
       - name: Build Studio & Portable bundles
         run: pnpm run build
+
+      - name: Build CSP-safe Edge & Offline Demo bundles
+        run: pnpm run build:demo
+
+      - name: Build Native Interactive Storybook
+        run: pnpm run build:storybook
 
       - name: Run lecture-notes-making unit tests
         run: python3 -B -X utf8 -m unittest discover -s skills/lecture-notes-making/tests -v

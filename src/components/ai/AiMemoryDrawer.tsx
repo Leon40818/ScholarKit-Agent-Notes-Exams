@@ -30,6 +30,7 @@ import {
 } from '@/engine/db';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   Dialog,
   DialogDescription,
@@ -886,58 +887,37 @@ export function AiMemoryDrawer({
 
                 <div className="space-y-1">
                   <FormFieldHeader label={isEn ? 'Scope' : '生效范围'} />
-                  <div
-                    role="radiogroup"
-                    aria-label={isEn ? 'Memory scope' : '记忆生效范围'}
-                    className="inline-flex h-9 w-full rounded-md border border-border bg-surface-subtle p-0.5 text-xs"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={!form.isGlobal}
-                      data-testid="ai-memory-scope-course"
-                      onClick={() => setForm((prev) => ({ ...prev, isGlobal: false }))}
-                      className={cn(
-                        'flex-1 rounded px-2 transition-colors cursor-pointer',
-                        !form.isGlobal
-                          ? 'bg-surface font-semibold text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {isEn ? 'This Course' : '仅本课'}
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={form.isGlobal}
-                      disabled={form.kind !== 'preference'}
-                      data-testid="ai-memory-scope-global"
-                      title={
-                        form.kind === 'preference'
-                          ? isEn
-                            ? 'Share this learning preference across all courses'
-                            : '跨所有课程共享该学习偏好'
-                          : isEn
-                            ? 'Only Learning Preferences can be global; course misconceptions, mnemonics, and exam focus stay course-scoped.'
-                            : '仅「学习偏好」支持跨课全局，学科易错/口诀/考点严格隔离在本课内'
-                      }
-                      onClick={() => {
-                        if (form.kind === 'preference') {
-                          setForm((prev) => ({ ...prev, isGlobal: true }));
-                        }
-                      }}
-                      className={cn(
-                        'flex-1 rounded px-2 transition-colors',
-                        form.kind !== 'preference'
-                          ? 'cursor-not-allowed opacity-45 text-muted-foreground'
-                          : form.isGlobal
-                            ? 'bg-surface font-semibold text-foreground shadow-xs cursor-pointer'
-                            : 'text-muted-foreground hover:text-foreground cursor-pointer',
-                      )}
-                    >
-                      {isEn ? 'All Courses' : '跨课全局'}
-                    </button>
-                  </div>
+                  <SegmentedControl<'course' | 'global'>
+                    ariaLabel={isEn ? 'Memory scope' : '记忆生效范围'}
+                    size="sm"
+                    className="h-9 w-full [&>button]:flex-1"
+                    value={form.isGlobal ? 'global' : 'course'}
+                    onChange={(next) => {
+                      if (next === 'global' && form.kind !== 'preference') return;
+                      setForm((prev) => ({ ...prev, isGlobal: next === 'global' }));
+                    }}
+                    items={[
+                      {
+                        id: 'course',
+                        label: isEn ? 'This Course' : '仅本课',
+                        'data-testid': 'ai-memory-scope-course',
+                      },
+                      {
+                        id: 'global',
+                        label: isEn ? 'All Courses' : '跨课全局',
+                        disabled: form.kind !== 'preference',
+                        'data-testid': 'ai-memory-scope-global',
+                        title:
+                          form.kind === 'preference'
+                            ? isEn
+                              ? 'Share this learning preference across all courses'
+                              : '跨所有课程共享该学习偏好'
+                            : isEn
+                              ? 'Only Learning Preferences can be global; course misconceptions, mnemonics, and exam focus stay course-scoped.'
+                              : '仅「学习偏好」支持跨课全局，学科易错/口诀/考点严格隔离在本课内',
+                      },
+                    ]}
+                  />
                 </div>
               </div>
 

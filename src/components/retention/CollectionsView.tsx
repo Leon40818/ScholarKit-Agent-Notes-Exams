@@ -11,7 +11,6 @@ import {
   Flag,
   FlagOff,
   FolderPlus,
-  Palette,
   Pencil,
   Plus,
   Sparkles,
@@ -29,19 +28,12 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
-import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { useListView } from '@/hooks/useListView';
-import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
+import { CollectionsInlineFilterPanel } from '@/components/retention/CollectionsInlineFilterPanel';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
-import {
-  DateFilterSortBar,
-  type DateSortOption,
-} from '@/components/retention/DateFilterSortBar';
-import {
-  DEFAULT_CONCEPT_FILTER,
-  cloneConceptFilter,
-  evaluateConceptFilter,
-} from '@/lib/concept-filter';
+import type { DateSortOption } from '@/components/retention/DateFilterSortBar';
+import { evaluateConceptFilter } from '@/lib/concept-filter';
 import {
   DEFAULT_DATE_RANGE_FILTER,
   compareOptionalTimestamps,
@@ -134,7 +126,6 @@ export function CollectionsView() {
     getConceptStatus,
     collectedConceptIds,
     flaggedConceptIds,
-    flaggedCountByColor,
     getConceptFlag,
     setConceptFlag,
     getConceptCollectionIds,
@@ -153,18 +144,11 @@ export function CollectionsView() {
   } = useStudy();
   const {
     conceptFilter,
-    setConceptFilter,
     resetConceptFilter,
     filterEnabled,
-    setFilterEnabled,
-    toggleFilterEnabled,
-    hasConfiguredFilters,
-    filterBarOpen,
-    toggleFilterBar,
-    activeFilterFacetCount,
     courseFilterEnv,
   } = useConceptFilter();
-  const { colorLegends, openColorLegendEditor } = useColorLegends();
+  const { colorLegends } = useColorLegends();
 
   const resolveSelectedGroup = (requested?: string): string => {
     if (!requested || requested === ALL_COLLECTED_VIEW_ID) return ALL_COLLECTED_VIEW_ID;
@@ -434,27 +418,6 @@ export function CollectionsView() {
     setConfirmDeleteId(null);
   };
 
-  const handleQuickColorFlagChip = (color: FlagColor) => {
-    setSelectedId(ALL_FLAGGED_VIEW_ID);
-    setEditingId(null);
-    setConfirmDeleteId(null);
-    setFilterEnabled(true);
-    setConceptFilter((prev) => {
-      const alreadySingle =
-        prev.flagMode === 'colors' &&
-        prev.flagColors.length === 1 &&
-        prev.flagColors[0] === color;
-      if (alreadySingle) {
-        return { ...prev, flagMode: 'any', flagColors: [] };
-      }
-      return {
-        ...cloneConceptFilter(DEFAULT_CONCEPT_FILTER),
-        flagMode: 'colors',
-        flagColors: [color],
-      };
-    });
-  };
-
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = createName.trim();
@@ -553,9 +516,38 @@ export function CollectionsView() {
               ? 'Custom Collections & Flagged Concepts Studio'
               : '多分组自定义收藏夹与标旗定位工作台'}
           </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
-            {locale === 'en' ? 'My Collections' : '我的收藏夹'}
-          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+              {locale === 'en' ? 'My Collections' : '我的收藏夹'}
+            </h1>
+            <PageInfoButton
+              data-testid="collections-info-btn"
+              title={locale === 'en' ? 'My Collections' : '我的收藏夹'}
+              summary={
+                locale === 'en'
+                  ? 'Organize high-yield concepts into custom folders or browse all flagged concepts, then launch scoped flashcards or mock exams.'
+                  : '集中管理「全部已收藏」「全部已标旗」与自定义主题分组，并可按本组筛选结果一键启动专项记忆卡抽背或按考点组卷刷题。'
+              }
+              steps={
+                locale === 'en'
+                  ? [
+                      'Switch collection tabs at the top or create a new color-coded folder for exam cramming.',
+                      'Use the inline filter bar to narrow by keyword, date, flag color, mastery, or importance tier.',
+                      'Launch "Study Group Flashcards" or "Practice Group Exam" targeting only the currently visible concepts.',
+                    ]
+                  : [
+                      '在顶部分组条切换收藏夹，或点击「新建收藏夹」按专题/考前清单归类。',
+                      '使用页内多维筛选栏按关键词、时间、五色旗标、掌握度与重要度组合聚焦。',
+                      '点击右上角按钮直接对当前筛选结果发起记忆卡抽背或考点组卷刷题。',
+                    ]
+              }
+              tips={
+                locale === 'en'
+                  ? ['Press \\ to expand or collapse the multi-dimensional filter panel.']
+                  : ['按快捷键 \\ 可快速展开或收起页内多维筛选栏。']
+              }
+            />
+          </div>
           <p className="mt-1 text-sm text-muted-foreground">
             {locale === 'en'
               ? 'Organize high-yield topics, easily confused concepts, and cram lists into custom groups, then launch scoped flashcards or targeted exams in one click.'
@@ -738,60 +730,6 @@ export function CollectionsView() {
             );
           })}
         </div>
-
-        {/* 5-Color Flag Summary Strip across Course */}
-        {flaggedConceptIds.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-muted-foreground">
-                {locale === 'en' ? 'Filter by flag color:' : '按旗色快速聚焦:'}
-              </span>
-              {STUDY_COLORS.filter((c) => flaggedCountByColor[c] > 0).map((color) => {
-                const meta = FLAG_META[color];
-                const isSelected =
-                  isVirtualFlagged &&
-                  conceptFilter.flagMode === 'colors' &&
-                  conceptFilter.flagColors.length === 1 &&
-                  conceptFilter.flagColors[0] === color;
-                const flagLabel = formatStudyColorTooltip(
-                  'flag',
-                  color,
-                  colorLegends,
-                  locale,
-                );
-                return (
-                  <button
-                    key={color}
-                    type="button"
-                    data-testid={`collections-flag-chip-${color}`}
-                    aria-pressed={isSelected}
-                    title={flagLabel}
-                    onClick={() => handleQuickColorFlagChip(color)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition-colors cursor-pointer tabular-nums',
-                      isSelected ? meta.activePillClass : meta.badgeClass,
-                    )}
-                  >
-                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    <span>{flagLabel}</span>
-                    <span className="font-mono">{flaggedCountByColor[color]}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              data-testid="collections-flag-legend-btn"
-              onClick={() => openColorLegendEditor('flag')}
-              title={t('selection.colorLegendBtn')}
-              aria-label={t('selection.colorLegendBtn')}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
-            >
-              <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-              <span>{t('selection.colorLegendBtn')}</span>
-            </button>
-          </div>
-        )}
       </section>
 
       {/* Selected Collection Action Bar */}
@@ -971,132 +909,90 @@ export function CollectionsView() {
           </div>
         </div>
 
-        {/* Sub-bar: Unified Filter Trigger + Color Breakdown in Group + Cloze Quick Switch */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex shrink-0 items-center gap-1">
-              <UnifiedFilterTrigger
-                open={filterBarOpen}
-                onToggle={toggleFilterBar}
-                activeCount={activeFilterFacetCount}
-                enabled={filterEnabled}
-                onToggleEnabled={toggleFilterEnabled}
-                showPauseToggle={hasConfiguredFilters}
-                label={locale === 'en' ? 'Filter' : '筛选'}
-                shortcutHint="\\"
-                title={
-                  locale === 'en'
-                    ? 'Toggle composable filter panel (shortcut \\)'
-                    : '点击展开或收起组合筛选设置面板（快捷键 \\）'
-                }
-                size="xs"
-                filterGroupId="concept-filter"
-                data-testid="collections-filter-toggle"
-                pauseTestId="collections-filter-enable-toggle"
-              />
-
-              {hasConfiguredFilters && (
-                <button
-                  type="button"
-                  data-testid="collections-filter-reset"
-                  onClick={() => {
-                    resetConceptFilter();
-                    setDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
-                  }}
-                  title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                  aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-sem-core focus:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </button>
-              )}
+        {/* Sub-bar: Group Flag Breakdown + Cloze Quick Switch */}
+        {activeIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {STUDY_COLORS.filter((c) => groupFlagCounts[c] > 0).map((color) => {
+                const meta = FLAG_META[color];
+                const flagLabel = formatStudyColorTooltip(
+                  'flag',
+                  color,
+                  colorLegends,
+                  locale,
+                );
+                return (
+                  <span
+                    key={color}
+                    title={flagLabel}
+                    aria-label={flagLabel}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums',
+                      meta.badgeClass,
+                    )}
+                  >
+                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    <span>{flagLabel}</span>
+                    <span>{groupFlagCounts[color]}</span>
+                  </span>
+                );
+              })}
             </div>
 
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {locale === 'en'
-                ? `Showing ${visibleIds.length} / ${activeIds.length}`
-                : `显示 ${visibleIds.length} / ${activeIds.length}`}
-            </span>
-
-            {STUDY_COLORS.filter((c) => groupFlagCounts[c] > 0).map((color) => {
-              const meta = FLAG_META[color];
-              const flagLabel = formatStudyColorTooltip(
-                'flag',
-                color,
-                colorLegends,
-                locale,
-              );
-              return (
-                <span
-                  key={color}
-                  title={flagLabel}
-                  aria-label={flagLabel}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums',
-                    meta.badgeClass,
-                  )}
-                >
-                  <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  <span>{flagLabel}</span>
-                  <span>{groupFlagCounts[color]}</span>
-                </span>
-              );
-            })}
-          </div>
-
-          <div className="inline-flex items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
             <button
               type="button"
+              data-testid="collections-cloze-toggle"
+              aria-pressed={clozeEnabled}
               onClick={toggleClozeEnabled}
               className={cn(
-                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors cursor-pointer',
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs whitespace-nowrap transition-colors cursor-pointer',
+                'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 clozeEnabled
-                  ? 'bg-surface text-foreground font-medium shadow-xs ring-1 ring-border-strong'
-                  : 'text-muted-foreground hover:text-foreground',
+                  ? 'border-primary/45 bg-primary-soft text-primary font-medium'
+                  : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
               )}
             >
               {clozeEnabled ? (
-                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               ) : (
-                <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               )}
-              {locale === 'en' ? 'Cloze All' : '全部挖空'}
+              <span>{locale === 'en' ? 'Cloze All' : '全部挖空'}</span>
             </button>
-            {clozeEnabled && (
-              <>
-                <button
-                  type="button"
-                  onClick={triggerRevealAllCloze}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
-                >
-                  {locale === 'en' ? 'Reveal All' : '全揭晓'}
-                </button>
-                <button
-                  type="button"
-                  onClick={triggerHideAllCloze}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
-                >
-                  {locale === 'en' ? 'Hide All' : '全重遮'}
-                </button>
-              </>
-            )}
           </div>
-        </div>
+        )}
       </section>
 
-      {/* Dual-State Lightroom Composable Filter Bar (collection scope) */}
-      <ConceptFilterBar
-        scope="collection"
-        conceptIds={activeIds}
-        onLaunchFsrs={(ids) => launchScopedFsrs(ids)}
-        onLaunchExam={(ids, qs) => launchScopedExam(ids, qs)}
-        onLaunchAiReview={(ids) => launchScopedAiReview(ids)}
-        className="mt-0"
-      />
+      {/* Active Cloze Status Banner (matches ModuleView — keeps cloze button fixed-width with zero jump) */}
+      {clozeEnabled && activeIds.length > 0 && (
+        <div
+          data-testid="collections-cloze-banner"
+          className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary-soft/35 px-4 py-2 text-xs"
+        >
+          <span className="font-medium text-primary">
+            {locale === 'en'
+              ? 'Full-page cloze mode active — click any blank to toggle answer/mask.'
+              : '全部挖空进行中 — 点击正文任意挖空可切换显示答案或重新遮挡。'}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button type="button" size="xs" variant="outline" onClick={triggerRevealAllCloze}>
+              {locale === 'en' ? 'Reveal All' : '全部揭晓'}
+            </Button>
+            <Button type="button" size="xs" variant="outline" onClick={triggerHideAllCloze}>
+              {locale === 'en' ? 'Hide All' : '全部重遮'}
+            </Button>
+            <Button type="button" size="xs" variant="ghost" onClick={toggleClozeEnabled}>
+              {locale === 'en' ? 'Exit Cloze' : '关闭挖空'}
+            </Button>
+          </div>
+        </div>
+      )}
 
-      {/* Date Range Filter & Multi-Sort Bar */}
+      {/* C10 Carrier B: In-Flow Collapsible Filter Bar (only rendered when current group has items) */}
       {activeIds.length > 0 && (
-        <DateFilterSortBar
+        <CollectionsInlineFilterPanel
+          activeIds={activeIds}
+          matchedCount={visibleIds.length}
           dateFilter={dateFilter}
           onDateFilterChange={setDateFilter}
           sortValue={sortMode}
@@ -1106,9 +1002,7 @@ export function CollectionsView() {
               : COLLECTION_SORT_OPTIONS_COLLECTED
           }
           onSortChange={setSortMode}
-          matchedCount={visibleIds.length}
-          totalCount={activeIds.length}
-          testIdPrefix="collections-date-bar"
+          onLaunchAiReview={() => launchScopedAiReview(visibleIds)}
         />
       )}
 

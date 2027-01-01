@@ -1,0 +1,835 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v48-hotfix",
+  "title": "ScholarKit v4.8.1 全站体验精修、单题抽屉、挖空与图谱重构修复计划",
+  "planVersion": "v1.0.0",
+  "createdAt": "2026-12-31T22:25:12Z",
+  "updatedAt": "2027-01-01T00:25:40Z",
+  "updatedAtEpoch": 1798763140.730242,
+  "tasks": [
+    {
+      "id": "H1",
+      "wave": "Wave 1",
+      "title": "重构知识卡三组独立关系条（每组独立成行 + 超 2 行实测折叠）",
+      "spec": "specs/01-knowledge-card-relations-bubble-and-annotations.md",
+      "owner": "ui-study",
+      "depends_on": [],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:28:01Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "三组独立成行",
+          "done": true,
+          "evidence": "src/components/study/KnowledgeCard.tsx 3 independent RelationChipRow rows; 197/197 pass, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "按组超 2 行折叠",
+          "done": true,
+          "evidence": "src/components/study/KnowledgeCard.tsx ResizeObserver >2-row collapse; 197/197 pass, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:23:21Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 1"
+        },
+        {
+          "at": "2026-12-31T23:28:01Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 1 H1 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 1 H1 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H2",
+      "wave": "Wave 1",
+      "title": "重设计划词批注纯 CSS 纸墨轮廓气泡（还原图 3、零 Emoji、剪贴板洁净）",
+      "spec": "specs/01-knowledge-card-relations-bubble-and-annotations.md",
+      "owner": "ui-study",
+      "depends_on": [],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:28:02Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "图 3 风格圆角轮廓与左下尖尾",
+          "done": true,
+          "evidence": "src/styles/tokens.css pure CSS outline bubble with ::before tail & centered data-count; 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "零 Emoji 与零 data: URI",
+          "done": true,
+          "evidence": "src/lib/text-decorations.ts removed 💬 emoji, zero data: URI; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:23:21Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 1"
+        },
+        {
+          "at": "2026-12-31T23:28:02Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 1 H2 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 1 H2 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H3",
+      "wave": "Wave 1",
+      "title": "闭环遗留 note 迁移根治批注计数 2 vs 1 并统一全站角标口径",
+      "spec": "specs/01-knowledge-card-relations-bubble-and-annotations.md",
+      "owner": "data-engine",
+      "depends_on": [],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:28:02Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "loadAllProgress/merge/reloadStorage 自动迁移",
+          "done": true,
+          "evidence": "src/engine/db.ts loadAllProgress & src/engine/study-context.tsx reloadStorage call migrateLegacyConceptNote; 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "右轨与面板计数 100% 一致",
+          "done": true,
+          "evidence": "src/components/study/KnowledgeCard.tsx unified totalAnnotationCount; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "导航错题薄弱角标与单语挖空计数修复",
+          "done": true,
+          "evidence": "src/components/shell/AppShell.tsx nav-errors includes weak concepts & visibleActiveClozeCount lang-scoped; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:23:21Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 1"
+        },
+        {
+          "at": "2026-12-31T23:28:02Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 1 H3 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 1 H3 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H4",
+      "wave": "Wave 1",
+      "title": "重构批注卡片视觉层级并清零全站 4 处同屏重复配色说明入口",
+      "spec": "specs/01-knowledge-card-relations-bubble-and-annotations.md",
+      "owner": "ui-study",
+      "depends_on": [],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:28:03Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "批注正文置前且五色默认收折为底部轻胶囊",
+          "done": true,
+          "evidence": "src/components/study/ConceptAnnotationsPanel.tsx body-first layout + collapsible bottom color pill; 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "全站 4 处重复 Palette 入口清零",
+          "done": true,
+          "evidence": "Removed 4 duplicate Palette buttons in ConceptAnnotationsPanel/ExportCenterDialog/FlagPickerPopover/ClozeStudioModal; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:23:21Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 1"
+        },
+        {
+          "at": "2026-12-31T23:28:03Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 1 H4 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 1 H4 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H5",
+      "wave": "Wave 2",
+      "title": "移除挖空悬停小 x、支持划词 1 字符菜单删挖空与正文点击切换遮挡/答案",
+      "spec": "specs/02-cloze-interaction-studio-and-manager.md",
+      "owner": "cloze-engine",
+      "depends_on": [
+        "H2",
+        "H3"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:34:53Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "彻底移除悬停小 x 与空白占位",
+          "done": true,
+          "evidence": "src/lib/text-decorations.ts & RichHtml.tsx removed .sk-cloze-dismiss-btn; 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "系统与个人挖空 1 字符重叠检测及三端删除按钮",
+          "done": true,
+          "evidence": "src/components/ai/SelectionAskBar.tsx 1-char cloze overlap & 3-mode Delete Cloze + undo; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "点击挖空自由切换显示答案与遮挡",
+          "done": true,
+          "evidence": "src/components/study/RichHtml.tsx direct click toggles data-revealed/data-local-masked in both modes; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:27:24Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 2"
+        },
+        {
+          "at": "2026-12-31T23:34:53Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 2 H5 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 2 H5 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H6",
+      "wave": "Wave 2",
+      "title": "根治遮挡提示左右截断、补齐闪卡工坊 Undo/Redo/头部防重叠并去顶部冗余勾选",
+      "spec": "specs/02-cloze-interaction-studio-and-manager.md",
+      "owner": "ui-cloze",
+      "depends_on": [
+        "H4",
+        "H5"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:34:54Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "遮挡容器按提示自适应伸展零截断",
+          "done": true,
+          "evidence": "src/styles/tokens.css in-flow ::after auto-growing masked cloze pill (zero truncation); 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "ClozeStudioModal 支持完整 Undo/Redo",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/ClozeStudioModal.tsx per-tab Undo/Redo stack + toolbar + shortcuts; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "修复工坊与全站弹窗右上角 x 重叠并移除顶部默认挖空勾选",
+          "done": true,
+          "evidence": "Fixed sm:pl-5 sm:pr-12 header overlap, ExamWorkbench/MediaInspector titles & removed top system-cloze checkbox panel; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:27:24Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 2"
+        },
+        {
+          "at": "2026-12-31T23:34:54Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 2 H6 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 2 H6 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H7",
+      "wave": "Wave 2",
+      "title": "重构单卡挖空管理（个人置顶 + 已移除默认可恢复 + 悬停降透与正文呼吸闪烁）",
+      "spec": "specs/02-cloze-interaction-studio-and-manager.md",
+      "owner": "ui-cloze",
+      "depends_on": [
+        "H5"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:34:54Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "个人挖空置顶与已删默认挖空可恢复折叠区",
+          "done": true,
+          "evidence": "src/components/study/KnowledgeCard.tsx custom clozes on top + collapsible deleted defaults recovery; 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "悬停项降透管理卡并呼吸闪烁对应正文挖空",
+          "done": true,
+          "evidence": "src/lib/text-decorations.ts pulseClozeInDom + KnowledgeCard hover opacity-25 spotlight; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "修复闪卡全部恢复与已删默认挖空不同步",
+          "done": true,
+          "evidence": "src/components/retention/FlashcardSession.tsx resumeAll skips suppressed default cloze cards; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:27:25Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 2"
+        },
+        {
+          "at": "2026-12-31T23:34:54Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 2 H7 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 2 H7 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H8",
+      "wave": "Wave 3",
+      "title": "落地 ContextDrawer 单题不离场抽屉、修复历史报告按钮消失并全站统一抽屉化",
+      "spec": "specs/03-question-drawer-and-report-parity.md",
+      "owner": "drawer-exam",
+      "depends_on": [
+        "H1"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:39:45Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "ContextDrawer 支持单题预览/复盘与概念双向回溯栈",
+          "done": true,
+          "evidence": "ContextDrawer + DrawerQuestionPreview + DrawerContextEntry unified back-stack; 197/197 pass, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "历史报告恢复查看原题与解析及图表点击",
+          "done": true,
+          "evidence": "AnalyticsDashboard passes onJumpToQuestion to ExamDiagnosticWorkspace restoring Inspect question & chart drill-down; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "知识卡/交卷报告/学习分析/演示页/错题本/Cmd+K 统一走抽屉",
+          "done": true,
+          "evidence": "KnowledgeCard/ExamWorkbench/AnalyticsDashboard/AnalyticsDemoApp/ErrorNotebook/CommandPalette all open question drawer; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:34:55Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "开始实施 Wave 3 单题抽屉与历史报告修复"
+        },
+        {
+          "at": "2026-12-31T23:39:45Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 3 H8 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 3 H8 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H9",
+      "wave": "Wave 4",
+      "title": "将收藏夹与错题本迁移为页内折叠筛选栏并修复 TopCenterFilterPopover 左栏偏移",
+      "spec": "specs/04-flashcards-collections-and-filter-unification.md",
+      "owner": "ui-filters",
+      "depends_on": [
+        "H4"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:55:42Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "闪卡使用指引移至标题区",
+          "done": true,
+          "evidence": "FlashcardSession Guide moved beside h1 via PageInfoButton; 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "收藏夹迁移 C10 载体 B 并修 0/0 与角标泄漏",
+          "done": true,
+          "evidence": "CollectionsInlineFilterPanel C10 Carrier B hides on empty group & excludes collectionIds; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "修复 TopCenterFilterPopover 左栏偏移与错题本双筛选条",
+          "done": true,
+          "evidence": "TopCenterFilterPopover uses --sk-left-sidebar-offset & ErrorNotebook unified into InlineCollapsibleFilterBar; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:39:46Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2026-12-31T23:55:42Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 4 H9 verified: tsc 0 errors, 197/197 pass"
+        }
+      ],
+      "evidence": "Wave 4 H9 verified: tsc 0 errors, 197/197 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H10",
+      "wave": "Wave 6",
+      "title": "重构知识图谱（禁近邻空白误退 + 去重布局 + C10 页内筛选）、可调宽侧栏、可折叠目录与全量治理验收",
+      "spec": "specs/05-graph-redesign-and-resizable-sidebars.md",
+      "owner": "graph-shell",
+      "depends_on": [
+        "H8",
+        "H9",
+        "H12",
+        "H13"
+      ],
+      "verify_cmd": "pnpm run check && pnpm run typecheck && pnpm test && pnpm run build:studio && pnpm run build:portable && pnpm run build:demo",
+      "status": "done",
+      "updated_at": "2027-01-01T00:13:05Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "DAG 与气泡网近邻模式禁空白误退全图",
+          "done": true,
+          "evidence": "DAG & Bubble blank click strict NO-OP in isolation; 204/204 pass"
+        },
+        {
+          "id": "C2",
+          "text": "图谱单页单入口重构与全屏/缩放对等",
+          "done": true,
+          "evidence": "GraphInlineFilterPanel single-entry + stripped sidebar + unified fullscreen + centered zoomAt; 204/204 pass"
+        },
+        {
+          "id": "C3",
+          "text": "浏览知识点左右侧栏自由拖拽调宽与右侧目录按小节折叠",
+          "done": true,
+          "evidence": "sidebar-layout.ts resizable sidebars (>=520px main) & collapsible grouped TOC; 204/204 pass"
+        },
+        {
+          "id": "C4",
+          "text": "组件展廊 v1.7、治理门禁与 v28 回归单测及三模构建全绿",
+          "done": true,
+          "evidence": "Gallery v1.7, V26-GOV-9, v28 regression (204/204 pass), build:studio/portable/demo all green"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T00:02:02Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T00:13:05Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 6 H10 verified: check 0 warnings, tsc 0 errors, 204/204 tests, studio/portable/demo builds all pass"
+        }
+      ],
+      "evidence": "Wave 6 H10 verified: check 0 warnings, tsc 0 errors, 204/204 tests, studio/portable/demo builds all pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H11",
+      "wave": "Wave 4",
+      "title": "重命名并重构复习设置（UnderlineTabs/去套盒/实践指导/公式试算/快捷下一题绑定）与全站 8 处统一 PageInfoButton",
+      "spec": "specs/06-review-settings-and-global-page-info.md",
+      "owner": "ui-review",
+      "depends_on": [
+        "H4"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:55:43Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "牌组设置重命名为复习设置",
+          "done": true,
+          "evidence": "Renamed 牌组设置/Deck Options to 复习设置/Review Settings across FlashcardSession/DeckSettingsDialog/demo; 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "DeckSettingsDialog 升级 UnderlineTabs 且补全公式试算与快捷下一题绑定",
+          "done": true,
+          "evidence": "DeckSettingsDialog migrated to UnderlineTabs + quickNextRating + learningSteps + 3 formula templates & live sandbox table; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "全站 8 处挂载统一 PageInfoButton",
+          "done": true,
+          "evidence": "Created PageInfoButton and mounted across 8 core views/dialogs; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:39:46Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2026-12-31T23:55:43Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 4 H11 verified: tsc 0 errors, 197/197 pass"
+        }
+      ],
+      "evidence": "Wave 4 H11 verified: tsc 0 errors, 197/197 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H12",
+      "wave": "Wave 4",
+      "title": "闪卡统一为融合右轨的沉浸横版（开局配置→沉浸专注、右轨更多去重、双击/点击翻回、左右滑与 J/K 切题及 5 步回退）",
+      "spec": "specs/07-flashcard-unified-horizontal-immersive.md",
+      "owner": "ui-flashcard",
+      "depends_on": [
+        "H7",
+        "H11"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2026-12-31T23:55:43Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "废除横竖分裂并实现开局→沉浸两段专注视口",
+          "done": true,
+          "evidence": "FlashcardSession unified horizontal stage with setup -> studying immersive 36px topbar flow; 197/197 pass"
+        },
+        {
+          "id": "C2",
+          "text": "右轨更多同列/并列展开且删除重复标旗与右轨翻面钮",
+          "done": true,
+          "evidence": "VerticalFeedStage adjacent feed-more-column beside rail, removed duplicate Flag & rail flip button; 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "正反两面点击卡片或 Space/Enter 翻面翻回",
+          "done": true,
+          "evidence": "FlashcardCardFace bidirectional enableTapToFlip + Space/Enter flip & flip-back; 197/197 pass"
+        },
+        {
+          "id": "C4",
+          "text": "移动端左右滑与桌面 J/K/方向键支持 5 步自动清评分回退与可配置下一题",
+          "done": true,
+          "evidence": "Horizontal swipe & J/K/ArrowLeft/ArrowRight with 5-step rating-clearing backtrack & configurable quickNextRating; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:39:46Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2026-12-31T23:55:43Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 4 H12 verified: tsc 0 errors, 197/197 pass"
+        }
+      ],
+      "evidence": "Wave 4 H12 verified: tsc 0 errors, 197/197 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "H13",
+      "wave": "Wave 5",
+      "title": "重设计搜索中心（折叠无套盒筛选 + 快捷动作置顶与关键词检索）及顶部菜单栏语义分组与零跳动挖空开关",
+      "spec": "specs/08-command-palette-and-topbar-redesign.md",
+      "owner": "ui-shell",
+      "depends_on": [
+        "H4",
+        "H8",
+        "H9"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2027-01-01T00:02:02Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "CommandPalette 折叠 FilterSection 筛选区且快捷动作置顶可搜",
+          "done": true,
+          "evidence": "CommandPalette collapsed FilterSection & top quick actions verified; tsc 0 errors, 197/197 tests pass"
+        },
+        {
+          "id": "C2",
+          "text": "AppShell 顶栏视图滑块组与零跳动挖空开关及筛选分组重排",
+          "done": true,
+          "evidence": "AppShell semantic topbar center/right order & fixed-width zero-shift cloze toggle; tsc 0 errors, 197/197 pass"
+        },
+        {
+          "id": "C3",
+          "text": "CollectionsView 挖空开关与 ExportCenterDialog 嵌套圆角盒同步整治",
+          "done": true,
+          "evidence": "CollectionsView fixed-width cloze toggle + banner, ExportCenterDialog FilterSection, ExamWorkbench SegmentedControl; 197/197 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-12-31T23:55:44Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T00:02:02Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 5 H13 verified: tsc 0 errors, 197/197 tests passed"
+        }
+      ],
+      "evidence": "Wave 5 H13 verified: tsc 0 errors, 197/197 tests passed",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "G1",
+      "wave": "Wave 7",
+      "title": "全站 9 页面+14 弹窗组件原子拆解、Tailwind 反向聚类审计与残余跨页分叉统一收敛",
+      "spec": "specs/09-component-anatomy-consistency-and-storybook.md",
+      "owner": "design-sys",
+      "depends_on": [
+        "H10"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm test",
+      "status": "done",
+      "updated_at": "2027-01-01T00:18:39Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "产出全站组件与样式分叉审计矩阵 ui-consistency-audit.md",
+          "done": true,
+          "evidence": "docs/architecture/ui-consistency-audit.md completed across 9 pages & 15 modals"
+        },
+        {
+          "id": "C2",
+          "text": "清零残余 15+ 处野生手写滑块与弹窗嵌套圆角套盒并统一跨页按钮/位置规范",
+          "done": true,
+          "evidence": "Converged 11 wild sliders to SegmentedControl, extracted MasteryRatingStrip, removed AppearanceDialog nested boxes; 204/204 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T00:13:05Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T00:18:39Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 7 G1 verified: tsc 0 errors, 204/204 tests pass"
+        }
+      ],
+      "evidence": "Wave 7 G1 verified: tsc 0 errors, 204/204 tests pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "G2",
+      "wave": "Wave 7",
+      "title": "构建原生交互式 Component & Page Storybook 工作室（原子/原语/页面骨架三层 + 浅深色/三端视口实时核验）",
+      "spec": "specs/09-component-anatomy-consistency-and-storybook.md",
+      "owner": "design-sys",
+      "depends_on": [
+        "G1"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm run build:storybook",
+      "status": "done",
+      "updated_at": "2027-01-01T00:18:40Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "storybook.html 与三层交互式展厅可运行可构建",
+          "done": true,
+          "evidence": "storybook.html + vite.storybook.config.ts + StorybookApp.tsx built cleanly in 493ms"
+        },
+        {
+          "id": "C2",
+          "text": "支持亮暗/13 主题/中英双语/三端视口并排确认跨页 UX 一致性",
+          "done": true,
+          "evidence": "Storybook supports Light/Dark, 13 presets, ZH/EN, 1440/1024/390 viewports & side-by-side 9-page comparator"
+        }
+      ],
+      "evidence": "Wave 7 G2 verified: tsc 0 errors, build:storybook pass, 204/204 tests pass",
+      "verify_mode": "evidence",
+      "history": [
+        {
+          "at": "2027-01-01T00:18:40Z",
+          "from": "pending",
+          "to": "done",
+          "note": "Wave 7 G2 verified: tsc 0 errors, build:storybook pass, 204/204 tests pass"
+        }
+      ]
+    },
+    {
+      "id": "G3",
+      "wave": "Wave 8",
+      "title": "按页面原子级重构双向功能字典并完成正向（功能→UI）与反向（UI→功能）全量孤儿审计清零",
+      "spec": "specs/10-bidirectional-feature-ui-dictionary.md",
+      "owner": "arch-dict",
+      "depends_on": [
+        "G2"
+      ],
+      "verify_cmd": "pnpm run typecheck && pnpm run audit:feature-map",
+      "status": "done",
+      "updated_at": "2027-01-01T00:24:46Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "产出机读 feature-ui-registry.json、人读 feature-ui-dictionary.md 与组件展廊 v2.0",
+          "done": true,
+          "evidence": "feature-ui-registry.json, feature-ui-dictionary.md & Component Gallery v2.0 authored and verified"
+        },
+        {
+          "id": "C2",
+          "text": "正反向全量孤儿审计清零（含 learningStepsMinutes、onOpenDeckSettings 等）",
+          "done": true,
+          "evidence": "audit-feature-ui-map.ts passed with 0 violations across 10 page groups, 52 shortcuts, 10 FSRS settings, 71 CSS classes"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T00:18:40Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T00:24:46Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 8 G3 verified: audit-feature-ui-map.ts rc=0 (10 pages, 39/39 entries, 52/52 shortcuts, 10/10 FSRS settings, 71 sk-* classes, 0 violatio"
+        }
+      ],
+      "evidence": "Wave 8 G3 verified: audit-feature-ui-map.ts rc=0 (10 pages, 39/39 entries, 52/52 shortcuts, 10/10 FSRS settings, 71 sk-* classes, 0 violations)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "G4",
+      "wave": "Wave 9",
+      "title": "编制阶段开发验收手册与 Checklist、落地自动化治理审计脚本及全量回归单测并嵌入 CI 门禁流水线",
+      "spec": "specs/11-acceptance-handbook-and-ci-gates.md",
+      "owner": "release-qa",
+      "depends_on": [
+        "G3"
+      ],
+      "verify_cmd": "pnpm run verify:release",
+      "status": "done",
+      "updated_at": "2027-01-01T00:25:40Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "编制 development-acceptance-handbook.md 与强制发布验收 Checklist",
+          "done": true,
+          "evidence": "docs/development-acceptance-handbook.md authored & routed in README.md"
+        },
+        {
+          "id": "C2",
+          "text": "落地 audit:ui、audit:feature-map、强化版 v26 治理测试与 v28 全量回归单测",
+          "done": true,
+          "evidence": "scripts/audit-ui-consistency.ts (0 violations / 126 files), audit-feature-ui-map.ts (0 violations), v26 9/9 & v28 15 tests (205/205 total)"
+        },
+        {
+          "id": "C3",
+          "text": "嵌入 .github/workflows/ci.yml 并通过 verify:release 全绿验收",
+          "done": true,
+          "evidence": ".github/workflows/ci.yml YAML valid & pnpm run verify:release rc=0 (check, compile, typecheck, governance, 205/205 tests, studio/portable/demo/storybook)"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T00:21:39Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T00:25:40Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 9 G4 verified: pnpm run verify:release rc=0, 205/205 tests passed, 0 violations"
+        }
+      ],
+      "evidence": "Wave 9 G4 verified: pnpm run verify:release rc=0, 205/205 tests passed, 0 violations",
+      "verify_mode": "evidence"
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2026-12-31T23:23:21Z"
+  }
+}

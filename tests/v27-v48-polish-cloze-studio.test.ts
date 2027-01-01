@@ -1581,13 +1581,14 @@ test('V27-G5: EffortVisualSlider 30px/25px + 44px hit-area, VerticalFeedStage 56
   assert.ok(sliderSrc.includes('py-2 -my-2') && sliderSrc.includes('min-h-[44px]'));
   assert.equal(sliderSrc.includes('resolveInfinityToggleTarget'), false);
 
-  // VerticalFeedStage 56px single-axis rail, <=780px compact density & 4-rating anti-mis-tap back tray
+  // Unified horizontal stage 56px single-axis rail, <=780px compact density, adjacent More column & 4-rating back tray
   const feedSrc = readRepoFile('src/components/retention/flashcards/VerticalFeedStage.tsx');
   assert.ok(feedSrc.includes('data-testid="feed-single-axis-rail"'));
   assert.ok(feedSrc.includes('w-14'), 'Single-axis rail must occupy 56px (w-14)');
   assert.ok(feedSrc.includes('max-height: 780px'), 'Must adapt rail density on <= 780px viewports');
   assert.ok(feedSrc.includes('data-testid="feed-back-split-bar"'));
-  assert.ok(feedSrc.includes('feed-flow-up-btn') && feedSrc.includes('feed-flow-down-btn'));
+  assert.ok(feedSrc.includes('feed-flow-up-btn') && feedSrc.includes('data-testid="feed-more-column"'));
+  assert.equal(feedSrc.includes('feed-flow-down-btn'), false, 'Right rail must not include a flip button');
 
   // Component Gallery v1.6 upgrade preserving v1.5 & v1.4 history
   const gallery = readRepoFile('docs/component-gallery-and-business-dictionary.md');

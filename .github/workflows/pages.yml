@@ -50,6 +50,15 @@ jobs:
           pnpm exec tsx packages/compiler/index.ts portable --target ml-transformer-demo
           pnpm exec vite build --config vite.portable.config.ts
           cp dist/portable/portable.html dist/studio/portable.html
+
+      - name: Build Component & Page Storybook
+        env:
+          VITE_BASE_PATH: /ScholarKit-Agent-Notes-Exams/storybook/
+        run: |
+          pnpm run build:storybook
+          mkdir -p dist/studio/storybook
+          cp -r dist/storybook/* dist/studio/storybook/
+          cp dist/storybook/storybook.html dist/studio/storybook/index.html
           touch dist/studio/.nojekyll
 
       - name: Setup Pages

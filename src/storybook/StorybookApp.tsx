@@ -1,0 +1,991 @@
+import React, { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Columns2,
+  Eye,
+  Flag,
+  Globe,
+  Layers,
+  LayoutTemplate,
+  Monitor,
+  Moon,
+  Palette,
+  Search,
+  Smartphone,
+  Sparkles,
+  Sun,
+  Tablet,
+} from 'lucide-react';
+import type { MasteryStatus } from '@schema/index';
+import type { AiReasoningEffort, SecretSlotIntent } from '@/engine/ai-config';
+import type { ListPageSizeOption } from '@/hooks/useListView';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
+import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
+import { FilterCheckbox, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-filter-bar';
+import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
+import { PageInfoButton } from '@/components/ui/page-info-button';
+import { Progress } from '@/components/ui/progress';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import { FilterSection } from '@/components/ui/unified-filter-popover';
+import { WorkflowStepper } from '@/components/ui/workflow-stepper';
+import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
+import { GraphLockedNodeBar } from '@/components/study/GraphViewportShell';
+import { STUDY_COLORS, type StudyColor } from '@/lib/annotation-colors';
+import {
+  DEFAULT_APPEARANCE_CONFIG,
+  THEME_PRESETS,
+  applyAppearanceToDocument,
+  type DarkThemePresetId,
+  type LightThemePresetId,
+  type ThemePresetId,
+} from '@/lib/appearance';
+import { FLAG_META } from '@/lib/flags';
+import { saveUiLocale, useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
+
+type StorybookTab = 'atoms' | 'organisms' | 'blueprints';
+type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
+
+interface PageBlueprintSpec {
+  id: string;
+  routeView: string;
+  nameZh: string;
+  nameEn: string;
+  sourceFile: string;
+  headerPattern: string;
+  filterCarrier: 'Carrier A (Popover)' | 'Carrier B (InlineCollapsibleFilterBar)' | 'None / Local Tabs';
+  modeSwitcher: string;
+  itemInspector: string;
+  paginationPrimitive: string;
+  keyTestIds: readonly string[];
+  notesZh: string;
+}
+
+const PAGE_BLUEPRINTS: readonly PageBlueprintSpec[] = [
+  {
+    id: 'dashboard',
+    routeView: 'dashboard',
+    nameZh: '课程总览',
+    nameEn: 'Course Dashboard',
+    sourceFile: 'src/components/retention/MasteryDashboard.tsx',
+    headerPattern: 'h1 + <PageInfoButton> + 主行动按钮',
+    filterCarrier: 'None / Local Tabs',
+    modeSwitcher: '—',
+    itemInspector: '直达章节 / 抽屉预览',
+    paginationPrimitive: '—',
+    keyTestIds: ['dashboard-info-btn'],
+    notesZh: '顶部单主 CTA，数据 KPI 使用 tabular-nums，无圆角套盒。',
+  },
+  {
+    id: 'module',
+    routeView: 'module',
+    nameZh: '讲义学习',
+    nameEn: 'Module Reading',
+    sourceFile: 'src/components/study/ModuleView.tsx',
+    headerPattern: 'AppShell 黄金顶栏 + h1 + <PageInfoButton> + 可调宽左右侧栏 + 折叠目录',
+    filterCarrier: 'Carrier A (Popover)',
+    modeSwitcher: '顶栏 <SegmentedControl> (精读|速记, 纯英|英+中|双栏|中文) + 定宽挖空开关',
+    itemInspector: '关联习题 & 关联概念均进 ContextDrawer 双向回溯栈',
+    paginationPrimitive: '流式讲义卡片（零静默截断）',
+    keyTestIds: [
+      'topbar-reading-mode-control',
+      'topbar-language-mode-control',
+      'topbar-cloze-toggle',
+      'topbar-filter-toggle',
+      'left-sidebar-resize-handle',
+      'right-toc-resize-handle',
+      'toc-grouped-list',
+    ],
+    notesZh: '知识卡 3 组独立关系行、纯 CSS 纸墨批注气泡、划词删挖空与点击直接切换遮挡/答案。',
+  },
+  {
+    id: 'flashcards',
+    routeView: 'flashcards',
+    nameZh: '智能记忆复习',
+    nameEn: 'Smart Flashcards',
+    sourceFile: 'src/components/retention/FlashcardSession.tsx',
+    headerPattern: '开局台 (h1 + <PageInfoButton> + 复习设置) → 学习态 36px 沉浸微条',
+    filterCarrier: 'Carrier B (InlineCollapsibleFilterBar)',
+    modeSwitcher: '统一沉浸横版（废除横/竖分裂）；复习设置采用 <UnderlineTabs> + <SegmentedControl>',
+    itemInspector: '56px 单轴右轨 + 邻列更多（零重复标旗）+ 原卡进 ContextDrawer',
+    paginationPrimitive: '暂停卡列表 <ListPaginationBar>',
+    keyTestIds: [
+      'flashcard-immersive-topbar',
+      'feed-more-column',
+      'deck-settings-dialog',
+      'flashcard-guide-btn',
+    ],
+    notesZh: '正反面单击卡片或 Space/Enter 翻面翻回；水平左右滑 & J/K/方向键支持 5 步自动清空评分回退。',
+  },
+  {
+    id: 'exam',
+    routeView: 'exam',
+    nameZh: '练习与模考',
+    nameEn: 'Exam Workbench',
+    sourceFile: 'src/components/exam/ExamWorkbench.tsx',
+    headerPattern: '全屏考试顶栏 + <SegmentedControl> (练习|模考) + <PageInfoButton>',
+    filterCarrier: 'None / Local Tabs',
+    modeSwitcher: '答题卡 <SegmentedControl> (全部|未答|标旗) + 题卡置信度 <SegmentedControl>',
+    itemInspector: '交卷报告点击原题 → ContextDrawer 单题抽屉（不丢失报告页）',
+    paginationPrimitive: '单题导航网格',
+    keyTestIds: ['exam-mode-switcher', 'question-ask-ai', 'exam-info-btn'],
+    notesZh: '保留 1–5/A–E 五选项快捷键，标题与按钮均防重叠。',
+  },
+  {
+    id: 'diagnostics',
+    routeView: 'exam (report) / analytics',
+    nameZh: '考后多维诊断',
+    nameEn: 'Exam Diagnostics',
+    sourceFile: 'src/components/exam/ExamDiagnosticWorkspace.tsx',
+    headerPattern: '诊断头 + 分享/AI 动作 + 活跃切片条',
+    filterCarrier: 'None / Local Tabs',
+    modeSwitcher: '5 组图表视图切换全部收敛为 <SegmentedControl size="xs">',
+    itemInspector: '逐题表 & 图表下钻 → ContextDrawer 单题抽屉（历史报告已修复）',
+    paginationPrimitive: '<DataLedgerTable>',
+    keyTestIds: ['diagnostic-ledger-table'],
+    notesZh: '与学习分析页共享 ExamDiagnosticWorkspace 单一真相源，保证原题抽屉体验一致。',
+  },
+  {
+    id: 'collections',
+    routeView: 'collections',
+    nameZh: '我的收藏夹',
+    nameEn: 'Collections',
+    sourceFile: 'src/components/retention/CollectionsView.tsx',
+    headerPattern: 'h1 + <PageInfoButton> + 定宽零位移挖空开关 + 导出/新建',
+    filterCarrier: 'Carrier B (InlineCollapsibleFilterBar)',
+    modeSwitcher: '定宽挖空开关 + 展开后内联全部揭晓/重遮横幅',
+    itemInspector: '概念卡与关联习题均进 ContextDrawer',
+    paginationPrimitive: 'useListView + <ListPaginationBar>',
+    keyTestIds: ['collections-cloze-toggle', 'collections-inline-filter-panel', 'collections-info-btn'],
+    notesZh: '空收藏组隐藏筛选栏（零 0/0），hiddenActiveCount 严格排除全局 collectionIds。',
+  },
+  {
+    id: 'errors',
+    routeView: 'errors',
+    nameZh: '错题与薄弱本',
+    nameEn: 'Error & Weakness Notebook',
+    sourceFile: 'src/components/retention/ErrorNotebook.tsx',
+    headerPattern: 'h1 + <PageInfoButton> + <UnderlineTabs> (错题本|薄弱知识点)',
+    filterCarrier: 'Carrier B (InlineCollapsibleFilterBar)',
+    modeSwitcher: '<UnderlineTabs> 双 Tab + 薄弱卡复用 <MasteryRatingStrip>',
+    itemInspector: '错题原题 → ContextDrawer 单题抽屉；薄弱点 → 概念抽屉',
+    paginationPrimitive: 'useListView + <ListPaginationBar>',
+    keyTestIds: ['errors-info-btn', 'errors-inline-filter-bar'],
+    notesZh: '双 Tab 各为唯一嵌入式折叠筛选栏，统一单键重置。',
+  },
+  {
+    id: 'analytics',
+    routeView: 'analytics',
+    nameZh: '学习分析',
+    nameEn: 'Learning Analytics',
+    sourceFile: 'src/components/retention/AnalyticsDashboard.tsx',
+    headerPattern: 'h1 + <PageInfoButton> + <UnderlineTabs> (总览|历史试卷诊断)',
+    filterCarrier: 'None / Local Tabs',
+    modeSwitcher: 'SvgCharts 热力图范围/周期全部采用 <SegmentedControl size="xs">',
+    itemInspector: '历史试卷报告完整透传 onJumpToQuestion → ContextDrawer 单题抽屉',
+    paginationPrimitive: '<DataLedgerTable> + <ListPaginationBar>',
+    keyTestIds: ['analytics-info-btn', 'analytics-dashboard'],
+    notesZh: '与边缘 /demo.html 演示沙箱共享 4 稳定 data-analytics-anchor。',
+  },
+  {
+    id: 'graph',
+    routeView: 'graph',
+    nameZh: '知识图谱（DAG + 气泡网）',
+    nameEn: 'Knowledge Graph (DAG & Bubble)',
+    sourceFile: 'src/components/study/ConceptGraph.tsx',
+    headerPattern: '单行模式计数 + <SegmentedControl role="tablist"> + 动态着色图例',
+    filterCarrier: 'Carrier B (InlineCollapsibleFilterBar)',
+    modeSwitcher: '<SegmentedControl role="tablist"> (学习先后路径|语义关联气泡网)',
+    itemInspector: '双击 / <GraphLockedNodeBar> / 右侧排行行 → ContextDrawer',
+    paginationPrimitive: '排行榜 <ListPaginationBar>',
+    keyTestIds: [
+      'graph-view-switcher',
+      'graph-inline-filter-bar',
+      'graph-unified-search-input',
+      'graph-scope-select',
+      'graph-hide-low-importance-btn',
+      'bubble-ranking-sidebar',
+    ],
+    notesZh: '近邻隔离模式禁空白误退全图；右侧排行栏 0 重复筛选；双模式统一全屏与居中 zoomAt。',
+  },
+];
+
+const VIEWPORT_WIDTH_MAP: Record<ViewportPreset, string> = {
+  desktop: '100%',
+  tablet: '1024px',
+  mobile: '390px',
+};
+
+function BlueprintCard({ spec, isEn }: { spec: PageBlueprintSpec; isEn: boolean }) {
+  const [miniFilterOpen, setMiniFilterOpen] = useState(false);
+  return (
+    <div
+      data-testid={`storybook-blueprint-${spec.id}`}
+      className="rounded-xl border border-border bg-surface p-4 space-y-3"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/70 pb-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-foreground">
+              {isEn ? spec.nameEn : spec.nameZh}
+            </h3>
+            <PageInfoButton
+              title={isEn ? `${spec.nameEn} Guide` : `${spec.nameZh}布局约定`}
+              summary={spec.notesZh}
+              steps={[
+                `页头：${spec.headerPattern}`,
+                `筛选：${spec.filterCarrier}`,
+                `查验：${spec.itemInspector}`,
+              ]}
+              data-testid={`sb-bp-info-${spec.id}`}
+            />
+          </div>
+          <p className="mt-0.5 font-mono text-[11px] text-muted-foreground truncate">
+            {spec.sourceFile} · route: {spec.routeView}
+          </p>
+        </div>
+        <Badge size="compact" variant={spec.filterCarrier.startsWith('Carrier B') ? 'primary' : 'neutral'}>
+          {spec.filterCarrier}
+        </Badge>
+      </div>
+
+      {/* Live Structural Wireframe Preview */}
+      <div className="rounded-lg border border-border/80 bg-background p-3 space-y-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+          <span className="font-semibold text-foreground truncate">
+            {isEn ? spec.nameEn : spec.nameZh}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {spec.modeSwitcher.slice(0, 26)}
+            </span>
+          </div>
+        </div>
+
+        {spec.filterCarrier === 'Carrier B (InlineCollapsibleFilterBar)' && (
+          <InlineCollapsibleFilterBar
+            open={miniFilterOpen}
+            onOpenChange={setMiniFilterOpen}
+            hiddenActiveCount={1}
+            totalActiveCount={1}
+            onReset={() => setMiniFilterOpen(false)}
+            collapsedBar={
+              <span className="text-[11px] text-muted-foreground">
+                {isEn ? 'Single Search + Scope + Quick Switch' : '唯一搜索框 + 唯一范围 + 快捷开关'}
+              </span>
+            }
+            summary={isEn ? 'Showing 18 / 26' : '显示 18 / 26'}
+          >
+            <FilterSection title={isEn ? 'Expanded Facets (Zero Shadow Box)' : '展开多维筛选（零套盒发丝线）'}>
+              <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                <span>5色旗标</span> · <span>掌握度 1–5</span> · <span>重要度 S–D</span>
+              </div>
+            </FilterSection>
+          </InlineCollapsibleFilterBar>
+        )}
+
+        <dl className="grid grid-cols-1 gap-1.5 text-[11px]">
+          <div className="flex gap-2">
+            <dt className="w-20 shrink-0 font-medium text-muted-foreground">页头规范</dt>
+            <dd className="text-foreground/90">{spec.headerPattern}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 shrink-0 font-medium text-muted-foreground">模式切换</dt>
+            <dd className="text-foreground/90">{spec.modeSwitcher}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 shrink-0 font-medium text-muted-foreground">单项查验</dt>
+            <dd className="text-foreground/90">{spec.itemInspector}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 shrink-0 font-medium text-muted-foreground">分页/台账</dt>
+            <dd className="text-foreground/90">{spec.paginationPrimitive}</dd>
+          </div>
+        </dl>
+
+        <div className="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
+          {spec.keyTestIds.map((tid) => (
+            <code
+              key={tid}
+              className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-primary"
+            >
+              {tid}
+            </code>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function StorybookApp() {
+  const { locale, pickText } = useI18n();
+  const isEn = locale === 'en';
+
+  const [activeTab, setActiveTab] = useState<StorybookTab>('atoms');
+  const [dark, setDark] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
+  );
+  const [presetId, setPresetId] = useState<ThemePresetId>(DEFAULT_APPEARANCE_CONFIG.lightThemeId);
+  const [viewport, setViewport] = useState<ViewportPreset>('desktop');
+
+  // Interactive demo states
+  const [demoMastery, setDemoMastery] = useState<MasteryStatus>('level_3');
+  const [demoSeg, setDemoSeg] = useState<'detailed' | 'cram'>('detailed');
+  const [demoLangSeg, setDemoLangSeg] = useState<'en' | 'en_zh' | 'split' | 'zh'>('split');
+  const [demoClozeMasked, setDemoClozeMasked] = useState(true);
+  const [demoSwitch, setDemoSwitch] = useState(true);
+  const [demoCheckedFlags, setDemoCheckedFlags] = useState<StudyColor[]>(['red', 'blue']);
+  const [demoInlineOpen, setDemoInlineOpen] = useState(true);
+  const [demoSubTab, setDemoSubTab] = useState<'one' | 'two' | 'three'>('one');
+  const [demoStep, setDemoStep] = useState<'provider' | 'key' | 'model' | 'verify'>('key');
+  const [demoPage, setDemoPage] = useState(1);
+  const [demoPageSize, setDemoPageSize] = useState<ListPageSizeOption>(10);
+  const [demoEffort, setDemoEffort] = useState<AiReasoningEffort>('high');
+  const [demoSecretIntent, setDemoSecretIntent] = useState<SecretSlotIntent>({ action: 'keep' });
+  const [demoIsolate, setDemoIsolate] = useState(false);
+
+  // Side-by-side page blueprint comparator
+  const [leftBlueprintId, setLeftBlueprintId] = useState<string>('collections');
+  const [rightBlueprintId, setRightBlueprintId] = useState<string>('graph');
+
+  useEffect(() => {
+    const presetMeta = THEME_PRESETS.find((p) => p.id === presetId);
+    const mode = dark ? 'dark' : 'light';
+    document.documentElement.classList.toggle('dark', dark);
+    applyAppearanceToDocument(mode, {
+      ...DEFAULT_APPEARANCE_CONFIG,
+      lightThemeId:
+        presetMeta?.mode === 'light'
+          ? (presetMeta.id as LightThemePresetId)
+          : DEFAULT_APPEARANCE_CONFIG.lightThemeId,
+      darkThemeId:
+        presetMeta?.mode === 'dark'
+          ? (presetMeta.id as DarkThemePresetId)
+          : DEFAULT_APPEARANCE_CONFIG.darkThemeId,
+    });
+  }, [dark, presetId]);
+
+  const leftSpec = PAGE_BLUEPRINTS.find((p) => p.id === leftBlueprintId) ?? PAGE_BLUEPRINTS[0];
+  const rightSpec = PAGE_BLUEPRINTS.find((p) => p.id === rightBlueprintId) ?? PAGE_BLUEPRINTS[1];
+
+  return (
+    <div
+      data-testid="storybook-root"
+      className="min-h-screen bg-background text-foreground flex flex-col"
+    >
+      {/* Top Studio Controls Bar */}
+      <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+              <Layers className="h-4 w-4" strokeWidth={2} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-semibold tracking-tight">
+                  ScholarKit Storybook
+                </h1>
+                <Badge size="compact" variant="primary">
+                  v4.8.1 · Native Vite 8
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {isEn
+                  ? 'Live Atoms, C1–C10 Organisms & Side-by-Side 9-Page Blueprint Alignment'
+                  : '原子控件 · C1–C10 复合原语 · 9 大页面骨架并排对齐工作室'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Viewport Width Preview Switch */}
+            <SegmentedControl<ViewportPreset>
+              size="xs"
+              ariaLabel={isEn ? 'Preview viewport width' : '视口宽度预览'}
+              value={viewport}
+              onChange={setViewport}
+              items={[
+                { id: 'desktop', icon: <Monitor className="h-3 w-3" />, label: '1440' },
+                { id: 'tablet', icon: <Tablet className="h-3 w-3" />, label: '1024' },
+                { id: 'mobile', icon: <Smartphone className="h-3 w-3" />, label: '390' },
+              ]}
+            />
+
+            {/* 13 Theme Presets Live Selector */}
+            <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 h-7 text-xs">
+              <Palette className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+              <select
+                data-testid="storybook-theme-select"
+                aria-label={isEn ? 'Theme preset' : '切换配色主题'}
+                value={presetId}
+                onChange={(e) => {
+                  const nextId = e.target.value as ThemePresetId;
+                  setPresetId(nextId);
+                  const found = THEME_PRESETS.find((p) => p.id === nextId);
+                  if (found) setDark(found.mode === 'dark');
+                }}
+                className="bg-transparent text-xs text-foreground focus:outline-none cursor-pointer"
+              >
+                {THEME_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {pickText(preset.name)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Dark / Light Toggle */}
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="storybook-dark-toggle"
+              onClick={() => setDark((v) => !v)}
+              className="h-7"
+            >
+              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span>{dark ? (isEn ? 'Light' : '浅色') : isEn ? 'Dark' : '深色'}</span>
+            </Button>
+
+            {/* ZH / EN Locale Toggle */}
+            <Button
+              size="xs"
+              variant="ghost"
+              data-testid="storybook-locale-toggle"
+              onClick={() => saveUiLocale(isEn ? 'zh-CN' : 'en')}
+              className="h-7"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>{isEn ? 'EN' : '中'}</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Layer Navigation Tabs */}
+        <div className="mx-auto max-w-[1600px] px-4 sm:px-6">
+          <UnderlineTabs<StorybookTab>
+            value={activeTab}
+            onChange={setActiveTab}
+            ariaLabel={isEn ? 'Storybook layers' : 'Storybook 展厅层级'}
+            items={[
+              {
+                id: 'atoms',
+                label: isEn ? '1. Atoms & Text Decorations' : '1. 原子控件与文本装饰',
+                icon: <Sparkles className="h-3.5 w-3.5" />,
+                'data-testid': 'sb-tab-atoms',
+              },
+              {
+                id: 'organisms',
+                label: isEn ? '2. Organisms & C1–C10 Contracts' : '2. 复合原语与 C1–C10 契约',
+                icon: <LayoutTemplate className="h-3.5 w-3.5" />,
+                'data-testid': 'sb-tab-organisms',
+              },
+              {
+                id: 'blueprints',
+                label: isEn ? '3. Side-by-Side 9-Page Blueprints' : '3. 9 大页面骨架并排对齐',
+                icon: <Columns2 className="h-3.5 w-3.5" />,
+                'data-testid': 'sb-tab-blueprints',
+              },
+            ]}
+          />
+        </div>
+      </header>
+
+      {/* Main Preview Canvas (Responsive Viewport Frame) */}
+      <main className="flex-1 p-4 sm:p-6">
+        <div
+          data-testid="storybook-viewport-frame"
+          style={{ maxWidth: VIEWPORT_WIDTH_MAP[viewport] }}
+          className={cn(
+            'mx-auto transition-[max-width] duration-200 space-y-6',
+            viewport !== 'desktop' &&
+              'rounded-2xl border-2 border-dashed border-primary/35 bg-background p-4 shadow-sm',
+          )}
+        >
+          {activeTab === 'atoms' && (
+            <div className="space-y-6">
+              {/* Buttons Matrix */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold">
+                    {isEn ? 'Button Variants × Sizes (C2: Max 1 Primary per view)' : 'Button 按钮变体 × 尺寸矩阵（C2：每屏限 1 个 Primary）'}
+                  </h2>
+                  <Badge size="compact" variant="neutral">components/ui/button.tsx</Badge>
+                </div>
+                <div className="space-y-2.5">
+                  {(['default', 'soft', 'outline', 'secondary', 'ghost', 'destructive'] as const).map(
+                    (variant) => (
+                      <div key={variant} className="flex flex-wrap items-center gap-2">
+                        <span className="w-24 font-mono text-[11px] text-muted-foreground">
+                          {variant}
+                        </span>
+                        {(['2xs', 'xs', 'sm', 'default'] as const).map((size) => (
+                          <Button key={size} variant={variant} size={size}>
+                            {size}
+                          </Button>
+                        ))}
+                        <Button variant={variant} size="icon" aria-label={`${variant} icon`}>
+                          <Search className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    ),
+                  )}
+                </div>
+              </section>
+
+              {/* Badges & Form Controls & Mastery Strip */}
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                  <h2 className="text-sm font-semibold">
+                    {isEn ? 'Badges & 1–5 MasteryRatingStrip' : 'Badge 语义徽标与 1–5 分熟练度条'}
+                  </h2>
+                  <div className="flex flex-wrap gap-2">
+                    {(['default', 'primary', 'ok', 'warn', 'core', 'neutral'] as const).map((v) => (
+                      <Badge key={v} variant={v}>
+                        {v} · 92%
+                      </Badge>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(['default', 'primary', 'ok', 'warn', 'core', 'neutral'] as const).map((v) => (
+                      <Badge key={v} variant={v} size="compact">
+                        compact · {v}
+                      </Badge>
+                    ))}
+                  </div>
+                  <div className="border-t border-border/70 pt-3 flex flex-wrap items-center gap-3">
+                    <MasteryRatingStrip
+                      value={demoMastery}
+                      onSelect={(next) =>
+                        setDemoMastery((prev) => (prev === next ? 'unassessed' : next))
+                      }
+                    />
+                    <span className="font-mono text-xs text-muted-foreground">
+                      current: {demoMastery}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                  <h2 className="text-sm font-semibold">
+                    {isEn ? 'Linear Controls & Field Inputs (C9)' : '线性控件、输入框与进度条（C9）'}
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 text-xs text-foreground">
+                      <LinearSwitch
+                        checked={demoSwitch}
+                        onCheckedChange={setDemoSwitch}
+                        aria-label={isEn ? 'Active Switch' : '线性开关'}
+                      />
+                      <span>{isEn ? 'Active Switch' : '线性开关'}</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="sk-field-input w-56"
+                      placeholder=".sk-field-input (40px Tier-1)"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {STUDY_COLORS.map((c) => (
+                      <FilterCheckbox
+                        key={c}
+                        checked={demoCheckedFlags.includes(c)}
+                        onChange={(checked) =>
+                          setDemoCheckedFlags((prev) =>
+                            checked ? [...prev, c] : prev.filter((x) => x !== c),
+                          )
+                        }
+                        icon={<Flag className={cn('h-3 w-3', FLAG_META[c].textClass)} />}
+                        label={c}
+                        count={3}
+                      />
+                    ))}
+                  </div>
+                  <Progress value={72} indicatorClassName="bg-sem-ok" />
+                </div>
+              </section>
+
+              {/* Text Decorations: Highlights, Wavy Underlines, Paper-Ink Bubble & Auto-Grow Cloze */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">
+                    {isEn
+                      ? 'Text Decorations: StudyColor 5-Color Highlights, Pure CSS Paper-Ink Bubble & Auto-Growing Cloze'
+                      : '正文装饰：统一五色高亮、纯 CSS 纸墨轮廓批注气泡与自适应伸展挖空'}
+                  </h2>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setDemoClozeMasked((v) => !v)}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    {demoClozeMasked
+                      ? isEn
+                        ? 'Reveal Cloze'
+                        : '点此模拟展开答案'
+                      : isEn
+                        ? 'Mask Cloze'
+                        : '点此模拟遮挡挖空'}
+                  </Button>
+                </div>
+                <div className="sk-prose rounded-lg border border-border/70 bg-background p-4 text-sm leading-relaxed space-y-2">
+                  <p>
+                    五色高亮规范序（红→黄→绿→蓝→紫）：
+                    {STUDY_COLORS.map((c) => (
+                      <React.Fragment key={c}>
+                        <mark className={`sk-hl sk-hl-${c} px-1 rounded-xs`}>{c}</mark>{' '}
+                      </React.Fragment>
+                    ))}
+                  </p>
+                  <p>
+                    纯 CSS 纸墨轮廓批注气泡（零 Emoji，支持数字居中与左下尖尾）：
+                    <span className="sk-ann-wave sk-ann-wave-blue">
+                      Causal Masking 严格位于 Softmax 之前
+                    </span>
+                    <button
+                      type="button"
+                      className="sk-ann-badge sk-ann-badge-blue"
+                      data-count="5"
+                      aria-label="5 annotations"
+                    />
+                  </p>
+                  <p>
+                    点击挖空在答案与遮挡间直接切换（超长提示自适应伸展，零截断）：
+                    <span
+                      className="sk-cloze"
+                      data-cloze-mode={demoClozeMasked ? 'masked' : 'revealed'}
+                      data-local-masked={demoClozeMasked ? 'true' : undefined}
+                      data-hint="严格在 Softmax 之前将未来位置掩码为负无穷"
+                      onClick={() => setDemoClozeMasked((v) => !v)}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      before softmax
+                    </span>
+                  </p>
+                </div>
+              </section>
+
+              {/* C1 4-Level Surface Scale */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-3">
+                <h2 className="text-sm font-semibold">
+                  {isEn ? 'C1 4-Level ACV Surface Hierarchy' : 'C1 反 AI 味 4 级表面色阶层次'}
+                </h2>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                  <div className="rounded-lg border border-border bg-background p-3">
+                    <div className="font-semibold">L0 · canvas</div>
+                    <div className="font-mono text-[10.5px] text-muted-foreground">bg-background</div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-surface p-3">
+                    <div className="font-semibold">L1 · panel</div>
+                    <div className="font-mono text-[10.5px] text-muted-foreground">bg-surface</div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-surface-subtle p-3">
+                    <div className="font-semibold">L2 · inset</div>
+                    <div className="font-mono text-[10.5px] text-muted-foreground">bg-surface-subtle</div>
+                  </div>
+                  <div className="rounded-lg border border-border-strong bg-surface p-3 shadow-lg">
+                    <div className="font-semibold">L3 · elevated</div>
+                    <div className="font-mono text-[10.5px] text-muted-foreground">bg-surface shadow-lg</div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'organisms' && (
+            <div className="space-y-6">
+              {/* Topbar Golden Order Reference */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold">
+                    {isEn ? 'Topbar Semantic Grammar & SegmentedControl (C10)' : '顶栏黄金语序与 SegmentedControl（C10）'}
+                  </h2>
+                  <PageInfoButton
+                    title={isEn ? 'Topbar Layout Standard' : '顶栏布局红线'}
+                    summary={
+                      isEn
+                        ? 'Center: View sliders -> Cloze fixed toggle -> Filter trigger. Right: Search | Global Prefs | Viewport & AI Tutor.'
+                        : '中区：视图滑块组（精读|速记、语言）→ 独立定宽挖空开关 → 筛选触发器；右区：检索 | 全局偏好 | 视口与 AI 助教。'
+                    }
+                    steps={[
+                      '视图模式组一律使用 <SegmentedControl>，定宽挖空开关绝不点击变形',
+                      '右侧三区固定顺序：检索 | 语言/主题/外观/快捷键 | 置顶/专注/抽屉/AI 助教',
+                    ]}
+                    data-testid="sb-topbar-info"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <SegmentedControl<'detailed' | 'cram'>
+                      size="xs"
+                      ariaLabel="Reading mode"
+                      value={demoSeg}
+                      onChange={setDemoSeg}
+                      items={[
+                        { id: 'detailed', label: isEn ? 'Detailed' : '精读' },
+                        { id: 'cram', label: isEn ? 'Cram' : '速记' },
+                      ]}
+                    />
+                    <SegmentedControl<'en' | 'en_zh' | 'split' | 'zh'>
+                      size="xs"
+                      ariaLabel="Language mode"
+                      value={demoLangSeg}
+                      onChange={setDemoLangSeg}
+                      items={[
+                        { id: 'en', label: '纯英' },
+                        { id: 'en_zh', label: '英+中' },
+                        { id: 'split', label: '双栏' },
+                        { id: 'zh', label: '中文' },
+                      ]}
+                    />
+                    <span className="h-4 w-px bg-border" />
+                    <Button size="xs" variant="outline" className="h-7">
+                      <Eye className="h-3.5 w-3.5" />
+                      {isEn ? 'Cloze' : '全页挖空'}
+                    </Button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button size="xs" variant="outline" className="h-7">
+                      <Search className="h-3.5 w-3.5" />
+                      {isEn ? 'Search' : '检索'}
+                    </Button>
+                    <span className="h-4 w-px bg-border" />
+                    <Button size="xs" variant="soft" className="h-7">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {isEn ? 'AI Tutor' : 'AI 助教'}
+                    </Button>
+                  </div>
+                </div>
+              </section>
+
+              {/* UnderlineTabs & WorkflowStepper */}
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-3">
+                  <h2 className="text-sm font-semibold">
+                    &lt;UnderlineTabs&gt; (C10 Tab Standard)
+                  </h2>
+                  <UnderlineTabs<'one' | 'two' | 'three'>
+                    value={demoSubTab}
+                    onChange={setDemoSubTab}
+                    ariaLabel="Demo underline tabs"
+                    items={[
+                      { id: 'one', label: isEn ? 'Schedule & Shortcuts' : '节奏与快捷', icon: <BookOpen className="h-3.5 w-3.5" /> },
+                      { id: 'two', label: isEn ? 'Auto Tagging' : '条件自动标注', badge: 2 },
+                      { id: 'three', label: isEn ? 'Formula Engine' : '高级公式引擎' },
+                    ]}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Active panel: <code className="font-mono text-primary">{demoSubTab}</code>
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-3">
+                  <h2 className="text-sm font-semibold">
+                    &lt;WorkflowStepper&gt; (C10 Wizard Standard)
+                  </h2>
+                  <WorkflowStepper<'provider' | 'key' | 'model' | 'verify'>
+                    activeId={demoStep}
+                    onSelect={setDemoStep}
+                    ariaLabel="Demo wizard steps"
+                    steps={[
+                      { id: 'provider', stepNum: 1, label: '服务商', completed: true },
+                      { id: 'key', stepNum: 2, label: '密钥保险库' },
+                      { id: 'model', stepNum: 3, label: '模型选择' },
+                      { id: 'verify', stepNum: 4, label: '连通验证' },
+                    ]}
+                  />
+                </div>
+              </section>
+
+              {/* C10 Carrier B InlineCollapsibleFilterBar */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-3">
+                <h2 className="text-sm font-semibold">
+                  C10 Carrier B · &lt;InlineCollapsibleFilterBar&gt; (Flashcards / Collections / Errors / Graph)
+                </h2>
+                <InlineCollapsibleFilterBar
+                  open={demoInlineOpen}
+                  onOpenChange={setDemoInlineOpen}
+                  hiddenActiveCount={demoCheckedFlags.length}
+                  totalActiveCount={demoCheckedFlags.length}
+                  onReset={() => setDemoCheckedFlags([])}
+                  collapsedBar={
+                    <span className="text-xs text-muted-foreground">
+                      {isEn ? 'Always-visible top search, scope & quick switches' : '常显顶行：唯一搜索框 · 范围下拉 · 快捷微开关'}
+                    </span>
+                  }
+                  summary={isEn ? 'Showing 21 / 26' : '显示 21 / 26'}
+                >
+                  <FilterSection title={isEn ? 'Flags (Zero Nested Shadow Cards)' : '旗标筛选（发丝线分隔，零套盒）'}>
+                    <div className="flex flex-wrap gap-2">
+                      {STUDY_COLORS.map((c) => (
+                        <FilterCheckbox
+                          key={c}
+                          checked={demoCheckedFlags.includes(c)}
+                          onChange={(checked) =>
+                            setDemoCheckedFlags((prev) =>
+                              checked ? [...prev, c] : prev.filter((x) => x !== c),
+                            )
+                          }
+                          icon={<Flag className={cn('h-3 w-3', FLAG_META[c].textClass)} />}
+                          label={c}
+                        />
+                      ))}
+                    </div>
+                  </FilterSection>
+                </InlineCollapsibleFilterBar>
+              </section>
+
+              {/* Security, Reasoning Slider, Advanced Disclosure, Pagination & Graph Bar */}
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                  <h2 className="text-sm font-semibold">
+                    C7 &lt;WriteOnlySecretInput&gt; + &lt;EffortVisualSlider&gt;
+                  </h2>
+                  <WriteOnlySecretInput
+                    summary={{
+                      status: 'persisted_locked',
+                      maskedPreview: 'sk-••••••••demo',
+                      tailHint: 'demo',
+                      length: 32,
+                    }}
+                    intent={demoSecretIntent}
+                    onIntentChange={setDemoSecretIntent}
+                    placeholder="sk-demo-never-persisted..."
+                    testId="sb-secret-demo"
+                  />
+                  <EffortVisualSlider
+                    value={demoEffort}
+                    onChange={setDemoEffort}
+                    modelLabel="gemini-2.5-pro (Demo)"
+                  />
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                  <h2 className="text-sm font-semibold">
+                    C5 &lt;ListPaginationBar&gt; + C6 &lt;CollapsibleAdvancedSection&gt;
+                  </h2>
+                  <ListPaginationBar
+                    totalItems={48}
+                    page={demoPage}
+                    totalPages={demoPageSize === 'all' ? 1 : Math.ceil(48 / demoPageSize)}
+                    pageSize={demoPageSize}
+                    startIndex={demoPageSize === 'all' ? 0 : (demoPage - 1) * demoPageSize}
+                    endIndex={demoPageSize === 'all' ? 48 : Math.min(48, demoPage * demoPageSize)}
+                    onPageChange={setDemoPage}
+                    onPageSizeChange={(sz) => {
+                      setDemoPageSize(sz);
+                      setDemoPage(1);
+                    }}
+                  />
+                  <CollapsibleAdvancedSection
+                    title={isEn ? 'Advanced Parameters (C6 Progressive Disclosure)' : '进阶参数配置（C6 渐进披露）'}
+                    description={isEn ? 'Collapsed by default for students' : '标准模式下默认折叠，零干扰'}
+                  >
+                    <p className="text-xs text-muted-foreground">
+                      <CheckCircle2 className="inline h-3.5 w-3.5 text-sem-ok mr-1" />
+                      learningStepsMinutes / customHeaders / timeoutMs
+                    </p>
+                  </CollapsibleAdvancedSection>
+                </div>
+              </section>
+
+              {/* C8 GraphLockedNodeBar Preview */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-3">
+                <h2 className="text-sm font-semibold">
+                  C8 &lt;GraphLockedNodeBar&gt; (Shared DAG & Semantic Bubble Bottom Inspector)
+                </h2>
+                <div className="relative h-28 rounded-xl border border-border bg-surface-subtle/50 overflow-hidden">
+                  <GraphLockedNodeBar
+                    title="KV-Cache 机制与精确显存公式"
+                    badgeText="S · 92"
+                    badgeVariant="core"
+                    metaText="上游先修 2 · 下游延伸 4"
+                    isolateActive={demoIsolate}
+                    onToggleIsolate={() => setDemoIsolate((v) => !v)}
+                    onOpenCard={() => undefined}
+                    onJumpModule={() => undefined}
+                    onAskAi={() => undefined}
+                    onClear={() => setDemoIsolate(false)}
+                  />
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'blueprints' && (
+            <div className="space-y-6">
+              {/* Side-by-Side Page Comparator */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      {isEn
+                        ? 'Side-by-Side Cross-Page Alignment Comparator'
+                        : '跨页面核心布局并排对照器（新增页面必查）'}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {isEn
+                        ? 'Pick any two existing pages to verify header order, filter carrier, switcher style, and drawer behavior side by side.'
+                        : '任选两个现有页面并排对照页头顺序、筛选载体、模式切换、单题/单卡抽屉与分页规范，确保未来新增页面 100% 风格一致。'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <select
+                      data-testid="sb-compare-left"
+                      value={leftBlueprintId}
+                      onChange={(e) => setLeftBlueprintId(e.target.value)}
+                      className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                    >
+                      {PAGE_BLUEPRINTS.map((bp) => (
+                        <option key={bp.id} value={bp.id}>
+                          左栏：{isEn ? bp.nameEn : bp.nameZh}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-muted-foreground">vs</span>
+                    <select
+                      data-testid="sb-compare-right"
+                      value={rightBlueprintId}
+                      onChange={(e) => setRightBlueprintId(e.target.value)}
+                      className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                    >
+                      {PAGE_BLUEPRINTS.map((bp) => (
+                        <option key={bp.id} value={bp.id}>
+                          右栏：{isEn ? bp.nameEn : bp.nameZh}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <BlueprintCard spec={leftSpec} isEn={isEn} />
+                  <BlueprintCard spec={rightSpec} isEn={isEn} />
+                </div>
+              </section>
+
+              {/* Complete 9-Page Blueprint Catalog */}
+              <section className="space-y-3">
+                <h2 className="text-sm font-semibold">
+                  {isEn ? 'All 9 Page Blueprints Directory' : '全部 9 大页面骨架总览'}
+                </h2>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {PAGE_BLUEPRINTS.map((bp) => (
+                    <BlueprintCard key={bp.id} spec={bp} isEn={isEn} />
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

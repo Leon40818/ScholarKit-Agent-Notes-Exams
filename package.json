@@ -12,12 +12,18 @@
     "typecheck": "tsc --noEmit",
     "dev": "tsx packages/compiler/index.ts build && vite",
     "dev:demo": "tsx packages/compiler/index.ts build && vite --open /demo-analytics.html",
+    "dev:storybook": "tsx packages/compiler/index.ts build && vite --open /storybook.html",
     "build:studio": "tsx packages/compiler/index.ts build && vite build",
     "build:portable": "tsx packages/compiler/index.ts portable && vite build --config vite.portable.config.ts",
+    "build:storybook": "tsx packages/compiler/index.ts build && vite build --config vite.storybook.config.ts",
     "build:demo:edge": "tsx packages/compiler/index.ts build && vite build --mode demo-web",
     "build:demo:offline": "tsx scripts/build-analytics-demo.ts",
     "build:demo": "pnpm run build:demo:edge && pnpm run build:demo:offline",
     "build": "pnpm run build:studio && pnpm run build:portable",
+    "audit:ui": "tsx scripts/audit-ui-consistency.ts",
+    "audit:feature-map": "tsx scripts/audit-feature-ui-map.ts",
+    "verify:governance": "pnpm run audit:ui && pnpm run audit:feature-map && node --import tsx --test tests/v26-component-governance.test.ts",
+    "verify:release": "pnpm run check && pnpm run compile && pnpm run typecheck && pnpm run verify:governance && pnpm test && pnpm run build && pnpm run build:demo && pnpm run build:storybook",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -5,12 +5,9 @@ import {
   ArrowUpNarrowWide,
   ArrowUpRight,
   BookOpen,
-  EyeOff,
   Map as MapIcon,
   PanelRightClose,
   PanelRightOpen,
-  RotateCcw,
-  Search,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -30,7 +27,6 @@ import {
 } from '@/lib/concept-network';
 import {
   HIDE_LOW_IMPORTANCE_TIERS,
-  IMPORTANCE_TIERS,
   IMPORTANCE_TIER_META,
   computeCoursePersonalWeaknessMap,
   getCourseConceptImportanceMap,
@@ -73,7 +69,7 @@ export type BubbleSizeMetric =
   | 'hub'
   | 'gap'
   | 'downstream';
-type BubbleColorMetric = 'cluster' | 'module' | 'mastery';
+export type BubbleColorMetric = 'cluster' | 'module' | 'mastery';
 
 export type BubbleRankingSortKey =
   | 'importance'
@@ -81,6 +77,13 @@ export type BubbleRankingSortKey =
   | 'weakness'
   | 'hub'
   | 'mastery';
+
+export interface BubbleGraphSummary {
+  displayedNodes: number;
+  totalNodes: number;
+  displayedEdges: number;
+  clusters: Array<{ id: number; labelEn: string; labelZh: string; count: number }>;
+}
 
 export interface BubbleRankedNodeItem {
   node: SemanticNetworkNode;
@@ -98,14 +101,6 @@ export interface BubbleRankingFilterOptions {
   moduleId?: string | null;
   sortBy?: BubbleRankingSortKey;
   sortDir?: 'desc' | 'asc';
-}
-
-function sameTiers(a: readonly ImportanceTier[], b: readonly ImportanceTier[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
 }
 
 /**
@@ -178,15 +173,53 @@ const MASTERY_HEAT_COLORS: Record<MasteryStatus, { light: string; dark: string }
   level_5: { light: '#059669', dark: '#34D399' },
 };
 
+export interface SemanticBubbleGraphProps {
+  filteredConceptIds?: ReadonlySet<string> | null;
+  searchQuery?: string;
+  scopeFilter?: string;
+  focusTarget?: { id: string; seq: number } | null;
+  sizeMetric?: BubbleSizeMetric;
+  onSizeMetricChange?: (metric: BubbleSizeMetric) => void;
+  colorMetric?: BubbleColorMetric;
+  onColorMetricChange?: (metric: BubbleColorMetric) => void;
+  edgeThreshold?: number;
+  onEdgeThresholdChange?: (val: number) => void;
+  rankingSortBy?: BubbleRankingSortKey;
+  onRankingSortByChange?: (key: BubbleRankingSortKey) => void;
+  rankingSortDir?: 'desc' | 'asc';
+  onRankingSortDirChange?: (dir: 'desc' | 'asc') => void;
+  showRankingSidebar?: boolean;
+  onShowRankingSidebarChange?: (open: boolean) => void;
+  isFullscreen?: boolean;
+  externalFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  onExitFullscreen?: () => void;
+  onSummaryChange?: (summary: BubbleGraphSummary) => void;
+}
+
 export function SemanticBubbleGraph({
   filteredConceptIds,
   searchQuery = '',
+  scopeFilter = 'all',
   focusTarget,
-}: {
-  filteredConceptIds?: ReadonlySet<string> | null;
-  searchQuery?: string;
-  focusTarget?: { id: string; seq: number } | null;
-}) {
+  sizeMetric: controlledSizeMetric,
+  onSizeMetricChange,
+  colorMetric: controlledColorMetric,
+  onColorMetricChange,
+  edgeThreshold: controlledEdgeThreshold,
+  onEdgeThresholdChange,
+  rankingSortBy: controlledRankingSortBy,
+  onRankingSortByChange,
+  rankingSortDir: controlledRankingSortDir,
+  onRankingSortDirChange,
+  showRankingSidebar: controlledShowRankingSidebar,
+  onShowRankingSidebarChange,
+  isFullscreen: controlledIsFullscreen,
+  externalFullscreen = false,
+  onToggleFullscreen,
+  onExitFullscreen,
+  onSummaryChange,
+}: SemanticBubbleGraphProps) {
   const {
     activeCourse,
     theme,
@@ -202,27 +235,86 @@ export function SemanticBubbleGraph({
   const isEn = locale === 'en';
   const isDark = theme === 'dark';
 
-  const [sizeMetric, setSizeMetric] = useState<BubbleSizeMetric>('importance');
-  const [colorMetric, setColorMetric] = useState<BubbleColorMetric>('cluster');
-  const [edgeThreshold, setEdgeThreshold] = useState<number>(0.28);
+  const [internalSizeMetric, setInternalSizeMetric] = useState<BubbleSizeMetric>('importance');
+  const [internalColorMetric, setInternalColorMetric] = useState<BubbleColorMetric>('cluster');
+  const [internalEdgeThreshold, setInternalEdgeThreshold] = useState<number>(0.28);
+  const [internalIsFullscreen, setInternalIsFullscreen] = useState(false);
+  const [internalShowRankingSidebar, setInternalShowRankingSidebar] = useState(true);
+  const [internalRankingSortBy, setInternalRankingSortBy] = useState<BubbleRankingSortKey>('importance');
+  const [internalRankingSortDir, setInternalRankingSortDir] = useState<'desc' | 'asc'>('desc');
+
+  const sizeMetric = controlledSizeMetric ?? internalSizeMetric;
+  const setSizeMetric = useCallback(
+    (next: BubbleSizeMetric) => {
+      if (onSizeMetricChange) onSizeMetricChange(next);
+      else setInternalSizeMetric(next);
+    },
+    [onSizeMetricChange],
+  );
+
+  const colorMetric = controlledColorMetric ?? internalColorMetric;
+  const setColorMetric = useCallback(
+    (next: BubbleColorMetric) => {
+      if (onColorMetricChange) onColorMetricChange(next);
+      else setInternalColorMetric(next);
+    },
+    [onColorMetricChange],
+  );
+
+  const edgeThreshold = controlledEdgeThreshold ?? internalEdgeThreshold;
+  const setEdgeThreshold = useCallback(
+    (next: number) => {
+      if (onEdgeThresholdChange) onEdgeThresholdChange(next);
+      else setInternalEdgeThreshold(next);
+    },
+    [onEdgeThresholdChange],
+  );
+
+  const rankingSortBy = controlledRankingSortBy ?? internalRankingSortBy;
+  const setRankingSortBy = useCallback(
+    (next: BubbleRankingSortKey) => {
+      if (onRankingSortByChange) onRankingSortByChange(next);
+      else setInternalRankingSortBy(next);
+    },
+    [onRankingSortByChange],
+  );
+
+  const rankingSortDir = controlledRankingSortDir ?? internalRankingSortDir;
+  const setRankingSortDir = useCallback(
+    (next: 'desc' | 'asc') => {
+      if (onRankingSortDirChange) onRankingSortDirChange(next);
+      else setInternalRankingSortDir(next);
+    },
+    [onRankingSortDirChange],
+  );
+
+  const showRankingSidebar = controlledShowRankingSidebar ?? internalShowRankingSidebar;
+  const toggleRankingSidebar = useCallback(() => {
+    const next = !showRankingSidebar;
+    if (onShowRankingSidebarChange) onShowRankingSidebarChange(next);
+    else setInternalShowRankingSidebar(next);
+  }, [showRankingSidebar, onShowRankingSidebarChange]);
+
+  const isFullscreen = controlledIsFullscreen ?? internalIsFullscreen;
+  const handleToggleFullscreen = useCallback(() => {
+    if (onToggleFullscreen) onToggleFullscreen();
+    else setInternalIsFullscreen((v) => !v);
+  }, [onToggleFullscreen]);
+  const handleExitFullscreen = useCallback(() => {
+    if (onExitFullscreen) onExitFullscreen();
+    else setInternalIsFullscreen(false);
+  }, [onExitFullscreen]);
+
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [lockedId, setLockedId] = useState<string | null>(null);
   const [isolateNeighborhood, setIsolateNeighborhood] = useState(false);
   const [wheelMode, setWheelMode] = useState<'zoom' | 'pan'>('zoom');
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMinimap, setShowMinimap] = useState(true);
-  const [showRankingSidebar, setShowRankingSidebar] = useState(true);
   const [viewportSize, setViewportSize] = useState({ w: 960, h: 580 });
   const [cachedConceptVectors, setCachedConceptVectors] = useState<
     ReadonlyMap<string, Float32Array> | undefined
   >(undefined);
 
-  // Ranking Sidebar filters & sort state (single source of truth: sidebarTiers covers both Hide Low S–B and custom tier toggles)
-  const [sidebarSearch, setSidebarSearch] = useState('');
-  const [sidebarTiers, setSidebarTiers] = useState<ImportanceTier[]>([]);
-  const [sidebarGroupFilter, setSidebarGroupFilter] = useState<string>('all');
-  const [rankingSortBy, setRankingSortBy] = useState<BubbleRankingSortKey>('importance');
-  const [rankingSortDir, setRankingSortDir] = useState<'desc' | 'asc'>('desc');
   const hoverOriginRef = useRef<'canvas' | 'sidebar' | null>(null);
   const lockOriginRef = useRef<'canvas' | 'sidebar' | null>(null);
   const sidebarRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -237,8 +329,8 @@ export function SemanticBubbleGraph({
   const minimapDraggingRef = useRef(false);
   const suppressNextClickRef = useRef(false);
   const dragRef = useRef<
-    | { mode: 'pan'; startX: number; startY: number; origTx: number; origTy: number; moved: boolean }
-    | { mode: 'node'; nodeId: string; startX: number; startY: number; origX: number; origY: number; moved: boolean }
+    | { mode: 'pan'; pointerId: number; startX: number; startY: number; origTx: number; origTy: number; moved: boolean }
+    | { mode: 'node'; pointerId: number; nodeId: string; startX: number; startY: number; origX: number; origY: number; moved: boolean }
     | null
   >(null);
 
@@ -326,9 +418,6 @@ export function SemanticBubbleGraph({
     setHoveredId(null);
     setIsolateNeighborhood(false);
     preIsolateTransformRef.current = null;
-    setSidebarSearch('');
-    setSidebarTiers([]);
-    setSidebarGroupFilter('all');
   }, [activeCourse.meta.id]);
 
   // Esc clears locked selection / isolation before allowing fullscreen exit
@@ -422,37 +511,26 @@ export function SemanticBubbleGraph({
     [network.nodes],
   );
 
-  // Parse sidebar cluster/module dropdown value
-  const parsedSidebarGroup = useMemo(() => {
-    if (sidebarGroupFilter.startsWith('cluster:')) {
-      return { clusterId: Number(sidebarGroupFilter.slice('cluster:'.length)), moduleId: null };
+  // Parse unified scope dropdown value (topic cluster or course module)
+  const parsedScope = useMemo(() => {
+    if (scopeFilter.startsWith('cluster:')) {
+      return { clusterId: Number(scopeFilter.slice('cluster:'.length)), moduleId: null };
     }
-    if (sidebarGroupFilter.startsWith('module:')) {
-      return { clusterId: null, moduleId: sidebarGroupFilter.slice('module:'.length) };
+    if (scopeFilter.startsWith('module:')) {
+      return { clusterId: null, moduleId: scopeFilter.slice('module:'.length) };
     }
     return { clusterId: null, moduleId: null };
-  }, [sidebarGroupFilter]);
+  }, [scopeFilter]);
 
-  const isHideLowImportanceActive = sameTiers(sidebarTiers, HIDE_LOW_IMPORTANCE_TIERS);
-
-  const effectiveSidebarTierSet = useMemo<ReadonlySet<ImportanceTier> | null>(() => {
-    if (sidebarTiers.length > 0) return new Set(sidebarTiers);
-    return null;
-  }, [sidebarTiers]);
-
-  // Apply BOTH global filteredConceptIds AND synchronized sidebar filters (hide low importance / tiers / group)
+  // Apply unified global filters + single scope selector (zero duplicate sidebar filters)
   const visibleNodes = useMemo(() => {
     return network.nodes
       .filter((n) => {
         if (filteredConceptIds && !filteredConceptIds.has(n.id)) return false;
-        if (effectiveSidebarTierSet) {
-          const tier = importanceMap.get(n.id)?.tier;
-          if (!tier || !effectiveSidebarTierSet.has(tier)) return false;
-        }
-        if (parsedSidebarGroup.clusterId !== null && n.clusterId !== parsedSidebarGroup.clusterId) {
+        if (parsedScope.clusterId !== null && n.clusterId !== parsedScope.clusterId) {
           return false;
         }
-        if (parsedSidebarGroup.moduleId && n.moduleId !== parsedSidebarGroup.moduleId) {
+        if (parsedScope.moduleId && n.moduleId !== parsedScope.moduleId) {
           return false;
         }
         return true;
@@ -464,9 +542,7 @@ export function SemanticBubbleGraph({
   }, [
     network.nodes,
     filteredConceptIds,
-    effectiveSidebarTierSet,
-    importanceMap,
-    parsedSidebarGroup,
+    parsedScope,
     nodeOverrides,
   ]);
 
@@ -530,6 +606,28 @@ export function SemanticBubbleGraph({
 
   const displayedNodesRef = useRef<SemanticNetworkNode[]>(displayedNodes);
   displayedNodesRef.current = displayedNodes;
+
+  // Report live counts and topic cluster options up to unified ConceptGraph header & filter panel
+  useEffect(() => {
+    if (!onSummaryChange) return;
+    onSummaryChange({
+      displayedNodes: displayedNodes.length,
+      totalNodes: network.nodes.length,
+      displayedEdges: displayedEdges.length,
+      clusters: network.clusters.map((c) => ({
+        id: c.id,
+        labelEn: c.labelEn,
+        labelZh: c.labelZh,
+        count: c.nodeIds.length,
+      })),
+    });
+  }, [
+    onSummaryChange,
+    displayedNodes.length,
+    network.nodes.length,
+    displayedEdges.length,
+    network.clusters,
+  ]);
 
   const fitViewport = useCallback(() => {
     if (isolatedSubgraph && displayedNodesRef.current.length > 0) {
@@ -612,10 +710,10 @@ export function SemanticBubbleGraph({
     }
   }, []);
 
-  // Combine global graph searchQuery and Ranking Sidebar live search so canvas AND ranking rows stay 100% synced
-  const combinedSearchQuery = (sidebarSearch.trim() || searchQuery.trim());
+  // Unified graph search query drives BOTH canvas highlight and ranking sidebar list
+  const combinedSearchQuery = searchQuery.trim();
 
-  // Build ranked items for the right-side interactive Ranking Sidebar (synced 100% with displayedNodes + combined search)
+  // Build ranked items for the right-side interactive Ranking Sidebar (synced 100% with displayedNodes + search)
   const rankedItems = useMemo(() => {
     const baseItems: BubbleRankedNodeItem[] = displayedNodes.map((node) => {
       const masteryStatus = getConceptStatus(node.id);
@@ -652,11 +750,9 @@ export function SemanticBubbleGraph({
     rankingListView.resetPaging();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    sidebarSearch,
     searchQuery,
     filteredConceptIds,
-    sidebarTiers,
-    sidebarGroupFilter,
+    scopeFilter,
     rankingSortBy,
     rankingSortDir,
     isolatedSubgraph?.centerId,
@@ -758,11 +854,27 @@ export function SemanticBubbleGraph({
     return isDark ? pal.dark : pal.light;
   };
 
+  // Zoom smoothly anchored around viewport center (or cursor point), eliminating top-left drift on +/- buttons
+  const zoomAt = useCallback((factor: number, clientX?: number, clientY?: number) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = clientX !== undefined ? clientX - rect.left : rect.width / 2;
+    const py = clientY !== undefined ? clientY - rect.top : rect.height / 2;
+    setTransform((prev) => {
+      const nextScale = Math.min(2.4, Math.max(0.28, prev.scale * factor));
+      const ratio = nextScale / prev.scale;
+      return {
+        scale: nextScale,
+        tx: px - (px - prev.tx) * ratio,
+        ty: py - (py - prev.ty) * ratio,
+      };
+    });
+  }, []);
+
   const handleNonPassiveWheel = useCallback(
     (e: WheelEvent) => {
       e.preventDefault();
-      const el = containerRef.current;
-      if (!el) return;
       if (wheelMode === 'pan' && !e.ctrlKey && !e.metaKey) {
         setTransform((prev) => ({
           ...prev,
@@ -771,21 +883,10 @@ export function SemanticBubbleGraph({
         }));
         return;
       }
-      const rect = el.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      setTransform((prev) => {
-        const nextScale = Math.min(2.4, Math.max(0.28, prev.scale * factor));
-        const ratio = nextScale / prev.scale;
-        return {
-          scale: nextScale,
-          tx: mx - (mx - prev.tx) * ratio,
-          ty: my - (my - prev.ty) * ratio,
-        };
-      });
+      zoomAt(factor, e.clientX, e.clientY);
     },
-    [wheelMode],
+    [wheelMode, zoomAt],
   );
 
   useNonPassiveWheel(containerRef, handleNonPassiveWheel);
@@ -840,8 +941,10 @@ export function SemanticBubbleGraph({
   const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('[data-bubble-hud="true"], [data-graph-hud="true"]')) return;
+    suppressNextClickRef.current = false;
     dragRef.current = {
       mode: 'pan',
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       origTx: transform.tx,
@@ -853,8 +956,10 @@ export function SemanticBubbleGraph({
   const handlePointerDownNode = (e: React.PointerEvent, node: SemanticNetworkNode) => {
     e.stopPropagation();
     if (e.button !== 0) return;
+    suppressNextClickRef.current = false;
     dragRef.current = {
       mode: 'node',
+      pointerId: e.pointerId,
       nodeId: node.id,
       startX: e.clientX,
       startY: e.clientY,
@@ -866,10 +971,10 @@ export function SemanticBubbleGraph({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag || drag.pointerId !== e.pointerId) return;
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) > 4) {
+    if (!drag.moved && Math.hypot(dx, dy) > 5) {
       drag.moved = true;
     }
     if (!drag.moved) return;
@@ -890,12 +995,12 @@ export function SemanticBubbleGraph({
     }
   };
 
-  const handlePointerUp = () => {
-    if (dragRef.current?.moved) {
+  const handlePointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (e && drag.pointerId !== e.pointerId) return;
+    if (drag.moved) {
       suppressNextClickRef.current = true;
-      window.requestAnimationFrame(() => {
-        suppressNextClickRef.current = false;
-      });
     }
     dragRef.current = null;
   };
@@ -1069,30 +1174,6 @@ export function SemanticBubbleGraph({
     });
   };
 
-  const hasSidebarFilters =
-    Boolean(sidebarSearch.trim()) ||
-    sidebarTiers.length > 0 ||
-    sidebarGroupFilter !== 'all';
-
-  const resetSidebarFilters = () => {
-    setSidebarSearch('');
-    setSidebarTiers([]);
-    setSidebarGroupFilter('all');
-  };
-
-  const toggleSidebarTier = (tier: ImportanceTier) => {
-    setSidebarTiers((prev) => {
-      const next = prev.includes(tier) ? prev.filter((t) => t !== tier) : [...prev, tier];
-      return IMPORTANCE_TIERS.filter((t) => next.includes(t));
-    });
-  };
-
-  const toggleHideLowImportance = () => {
-    setSidebarTiers((prev) =>
-      sameTiers(prev, HIDE_LOW_IMPORTANCE_TIERS) ? [] : [...HIDE_LOW_IMPORTANCE_TIERS],
-    );
-  };
-
   const hoveredNode = hoveredId ? visibleNodeMap.get(hoveredId) ?? null : null;
   const hoveredImp = hoveredNode ? importanceMap.get(hoveredNode.id) : undefined;
   const hoveredWeak = hoveredNode ? personalWeaknessMap.get(hoveredNode.id) : undefined;
@@ -1106,7 +1187,7 @@ export function SemanticBubbleGraph({
         isFullscreen ? 'h-[280px] max-h-[38vh] lg:h-full lg:max-h-none min-h-0' : 'h-[440px] sm:h-[480px] lg:h-[580px]',
       )}
     >
-      {/* Sidebar Header */}
+      {/* Sidebar Header (single-entry design: zero duplicate filters/search/reset controls) */}
       <div className="flex items-center justify-between gap-2 border-b border-border/75 px-3 py-2.5">
         <div className="min-w-0">
           <div className="font-semibold text-foreground truncate">
@@ -1118,17 +1199,6 @@ export function SemanticBubbleGraph({
               : `当前展示 ${rankedItems.length} / 共 ${network.nodes.length} 项`}
           </div>
         </div>
-        {hasSidebarFilters && (
-          <button
-            type="button"
-            data-testid="bubble-ranking-reset-btn"
-            onClick={resetSidebarFilters}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-primary hover:bg-primary-soft/40 cursor-pointer"
-          >
-            <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-            {isEn ? 'Reset' : '重置'}
-          </button>
-        )}
       </div>
 
       {/* Isolation Sync Banner */}
@@ -1152,104 +1222,6 @@ export function SemanticBubbleGraph({
           </button>
         </div>
       )}
-
-      {/* Live Search + Hide Low Importance + Tier Chips + Group Filter */}
-      <div className="space-y-2 border-b border-border/75 px-3 py-2">
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-muted-foreground"
-            strokeWidth={1.75}
-          />
-          <input
-            type="text"
-            data-testid="bubble-ranking-search"
-            value={sidebarSearch}
-            onChange={(e) => setSidebarSearch(e.target.value)}
-            placeholder={isEn ? 'Search concept (highlights bubbles)...' : '搜索知识点（同步高亮气泡）…'}
-            className="h-7 w-full rounded-md border border-border bg-surface-subtle/40 pl-7 pr-6 text-[11.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-          />
-          {sidebarSearch && (
-            <button
-              type="button"
-              onClick={() => setSidebarSearch('')}
-              aria-label={isEn ? 'Clear search' : '清空搜索'}
-              className="absolute right-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              <X className="h-3 w-3" strokeWidth={1.75} />
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <button
-            type="button"
-            data-testid="bubble-hide-low-importance-btn"
-            aria-pressed={isHideLowImportanceActive}
-            onClick={toggleHideLowImportance}
-            className={cn(
-              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
-              isHideLowImportanceActive
-                ? 'border-primary bg-primary-soft/65 text-primary'
-                : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <EyeOff className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-            <span>{isEn ? 'Hide Low (C/D)' : '隐藏低重要度 (C/D)'}</span>
-          </button>
-
-          <select
-            data-testid="bubble-ranking-group-select"
-            aria-label={isEn ? 'Filter by cluster or chapter' : '按主题组或章节筛选'}
-            value={sidebarGroupFilter}
-            onChange={(e) => setSidebarGroupFilter(e.target.value)}
-            className="h-6 max-w-[155px] rounded-md border border-border bg-background px-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
-          >
-            <option value="all">{isEn ? 'All groups / chapters' : '全部主题 / 章节'}</option>
-            <optgroup label={isEn ? 'Topic Clusters' : '自动主题分组'}>
-              {network.clusters.map((c) => (
-                <option key={`c-${c.id}`} value={`cluster:${c.id}`}>
-                  {(isEn ? c.labelEn : c.labelZh).slice(0, 18)} ({c.nodeIds.length})
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label={isEn ? 'Course Chapters' : '所属章节'}>
-              {activeCourse.modules.map((m) => (
-                <option key={`m-${m.meta.id}`} value={`module:${m.meta.id}`}>
-                  {m.meta.week ? `W${m.meta.week} ` : `U${m.meta.order} `}
-                  {pickText(m.meta.title).slice(0, 16)}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </div>
-
-        {/* 5-Tier S/A/B/C/D Compact Chips */}
-        <div className="flex flex-wrap items-center gap-1">
-          {IMPORTANCE_TIERS.map((tier) => {
-            const meta = IMPORTANCE_TIER_META[tier];
-            const active = sidebarTiers.includes(tier);
-            return (
-              <button
-                key={tier}
-                type="button"
-                data-testid={`bubble-ranking-tier-${tier}`}
-                aria-pressed={active}
-                title={`${isEn ? meta.labelEn : meta.labelZh} (${meta.rangeLabel})`}
-                onClick={() => toggleSidebarTier(tier)}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer',
-                  active
-                    ? meta.pillClass
-                    : 'border-border bg-surface-subtle/50 text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <span className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)} />
-                <span>{tier}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
       {/* Multi-Metric Sort Bar */}
       <div className="flex items-center justify-between gap-1.5 border-b border-border/75 bg-surface-subtle/35 px-3 py-1.5">
@@ -1294,7 +1266,7 @@ export function SemanticBubbleGraph({
         <button
           type="button"
           data-testid="bubble-ranking-dir-btn"
-          onClick={() => setRankingSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+          onClick={() => setRankingSortDir(rankingSortDir === 'desc' ? 'asc' : 'desc')}
           title={rankingSortDir === 'desc' ? (isEn ? 'Descending' : '降序') : isEn ? 'Ascending' : '升序'}
           className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-foreground cursor-pointer"
         >
@@ -1311,13 +1283,8 @@ export function SemanticBubbleGraph({
         {rankingListView.pageItems.length === 0 ? (
           <div className="p-6 text-center text-muted-foreground space-y-2">
             <p className="text-xs">
-              {isEn ? 'No concepts match current sidebar filters.' : '当前筛选条件下暂无匹配知识点。'}
+              {isEn ? 'No concepts match the current graph filters.' : '当前筛选条件下暂无匹配知识点。'}
             </p>
-            {hasSidebarFilters && (
-              <Button size="xs" variant="outline" onClick={resetSidebarFilters}>
-                {isEn ? 'Reset Filters' : '重置筛选'}
-              </Button>
-            )}
           </div>
         ) : (
           rankingListView.pageItems.map((item, idx) => {
@@ -1484,12 +1451,13 @@ export function SemanticBubbleGraph({
     <GraphViewportShell
       testId="semantic-bubble-graph"
       isFullscreen={isFullscreen}
-      onToggleFullscreen={() => setIsFullscreen((v) => !v)}
-      onExitFullscreen={() => setIsFullscreen(false)}
+      externalFullscreen={externalFullscreen}
+      onToggleFullscreen={handleToggleFullscreen}
+      onExitFullscreen={handleExitFullscreen}
       canExitFullscreenOnEscape={!lockedId && !isolateNeighborhood}
       scale={transform.scale}
-      onZoomIn={() => setTransform((p) => ({ ...p, scale: Math.min(2.4, p.scale * 1.2) }))}
-      onZoomOut={() => setTransform((p) => ({ ...p, scale: Math.max(0.28, p.scale * 0.82) }))}
+      onZoomIn={() => zoomAt(1.2)}
+      onZoomOut={() => zoomAt(1 / 1.2)}
       onReset100={() => {
         const el = containerRef.current;
         const w = el?.clientWidth || viewportSize.w;
@@ -1541,7 +1509,7 @@ export function SemanticBubbleGraph({
             <section className="space-y-1.5">
               <h3 className="font-semibold text-foreground">3. Controls Across Desktop, Tablet & Mobile</h3>
               <ul className="list-disc pl-4 space-y-1">
-                <li><strong>Desktop</strong>: Click a bubble to lock it and use <strong>Neighbors only</strong> to isolate its immediate cluster; drag blank canvas to pan, drag a bubble to rearrange, scroll to zoom, or double-click / click <strong>Preview Card</strong>.</li>
+                <li><strong>Desktop</strong>: Click a bubble to lock it and use <strong>Neighbors only</strong> to isolate its immediate cluster (blank canvas clicks never exit isolation so dragging never misfires — click <strong>Show Full Graph</strong> in the bottom bar or press Esc to return). Drag blank canvas to pan, drag a bubble to rearrange, scroll to zoom, or double-click / click <strong>Preview Card</strong>.</li>
                 <li><strong>Tablet / Mobile</strong>: Pinch with two fingers to zoom, drag with one finger to pan, tap a bubble and press <strong>Preview Card</strong> in the bottom bar (no double-tap needed).</li>
               </ul>
             </section>
@@ -1570,7 +1538,7 @@ export function SemanticBubbleGraph({
             <section className="space-y-1.5">
               <h3 className="font-semibold text-foreground">3. 全端操作指南（电脑 / 平板 / 手机）</h3>
               <ul className="list-disc pl-4 space-y-1">
-                <li><strong>电脑端</strong>：单击气泡锁定并可点击底部<strong>「仅看近邻」</strong>专注看周围关联圈（再点榜单内近邻可平滑切换中心）；拖拽空白处平移、拖拽单个气泡微调位置、滚轮缩放；双击气泡或点底部<strong>「预览知识卡」</strong>展开正文。</li>
+                <li><strong>电脑端</strong>：单击气泡锁定并可点击底部<strong>「仅看近邻」</strong>专注看周围关联圈（近邻模式下点击空白处不会自动回退全图，防止拖拽误触；需点底部<strong>「恢复全图」</strong>或按 Esc 返回）。拖拽空白处平移、拖拽单个气泡微调位置、滚轮缩放；双击气泡或点底部<strong>「预览知识卡」</strong>展开正文。</li>
                 <li><strong>平板 / 手机端</strong>：双指捏合缩放、单指拖拽平移；轻点气泡后，直接点底部锁定栏的<strong>「预览知识卡」</strong>即可查看，无需双击。</li>
               </ul>
             </section>
@@ -1679,7 +1647,7 @@ export function SemanticBubbleGraph({
               size="xs"
               variant={showRankingSidebar ? 'soft' : 'outline'}
               data-testid="bubble-toggle-ranking-btn"
-              onClick={() => setShowRankingSidebar((v) => !v)}
+              onClick={toggleRankingSidebar}
               className="h-7 px-2 text-[11px]"
             >
               {showRankingSidebar ? (
@@ -1699,7 +1667,7 @@ export function SemanticBubbleGraph({
         onPointerDown={handlePointerDownCanvas}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onTouchStart={handleTouchStartCanvas}
         onTouchMove={handleTouchMoveCanvas}
         onTouchEnd={handleTouchEndCanvas}
@@ -1709,6 +1677,10 @@ export function SemanticBubbleGraph({
           }
           if (suppressNextClickRef.current) {
             suppressNextClickRef.current = false;
+            return;
+          }
+          // In neighborhood-only isolation mode, blank canvas clicks stay NO-OP to prevent drag misfires
+          if (isolateNeighborhood) {
             return;
           }
           handleClearLocked();
@@ -1834,10 +1806,9 @@ export function SemanticBubbleGraph({
                     }
                     lockOriginRef.current = 'canvas';
                     if (isolateNeighborhood) {
-                      // Clicking another neighbor inside isolation keeps preIsolateTransformRef and re-centers on the clicked neighbor
-                      if (lockedId === node.id) {
-                        handleExitIsolation();
-                      } else {
+                      // Clicking another neighbor inside isolation keeps preIsolateTransformRef and re-centers;
+                      // clicking the locked center node stays focused (explicit Show Full Graph / Esc exits isolation).
+                      if (lockedId !== node.id) {
                         setLockedId(node.id);
                       }
                       return;
@@ -1887,14 +1858,17 @@ export function SemanticBubbleGraph({
           </g>
         </svg>
 
-        {/* Interactive Overview Minimap (Click / Drag to Pan) */}
-        {showMinimap && !lockedNode && displayedNodes.length > 0 && (
+        {/* Interactive Overview Minimap (Click / Drag to Pan, sits cleanly above bottom-right HUD) */}
+        {showMinimap && displayedNodes.length > 0 && (
           <div
             data-testid="bubble-minimap"
             data-bubble-hud="true"
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
-            className="hidden sm:block absolute bottom-14 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md"
+            className={cn(
+              'absolute bottom-14 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md',
+              lockedNode ? 'hidden lg:block' : 'hidden sm:block',
+            )}
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/75 px-2 py-1 text-[10px] text-muted-foreground">
               <span className="inline-flex items-center gap-1">

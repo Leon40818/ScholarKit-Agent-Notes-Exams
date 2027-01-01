@@ -78,15 +78,12 @@ const CLUSTER_MAX_GAP = 24;
 const SMALL_BLOCK_CLUSTER_LEN = 220;
 
 const BLOCK_SELECTOR = 'p, li, td, th, blockquote';
-// Hard-skip blocks that must NEVER enter text offset calculation (hidden MathML, fenced code, UI chrome, dismiss buttons)
+// Hard-skip blocks that must NEVER enter text offset calculation (hidden MathML, fenced code, UI chrome)
 const HARD_SKIP_ANCESTOR_SELECTOR =
-  'script, style, pre, .katex-mathml, input, textarea, select, .sk-ann-badge, .sk-cloze-dismiss-btn, .no-print';
+  'script, style, pre, .katex-mathml, input, textarea, select, .sk-ann-badge, .no-print';
 // Inline atomic elements whose text participates in block offset alignment (so quotes & custom clozes spanning
 // `.sk-term`, inline `<code>`, or `.katex` math match cleanly!) while their inner TextNodes are NEVER split.
 const IMMUTABLE_INLINE_SELECTOR = 'code, .sk-term, .katex, button:not(.sk-cloze)';
-
-const DISMISS_BTN_CLASS =
-  'sk-cloze-dismiss-btn no-print ml-1 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-[10px] leading-none opacity-0 group-hover/cloze:opacity-75 hover:opacity-100 focus-visible:opacity-100 hover:bg-black/10 dark:hover:bg-white/15 align-middle select-none cursor-pointer transition-opacity';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Generic Binary Heap for O(K log K) Active-Set Sweep-Line
@@ -669,31 +666,6 @@ function collectSafeTextNodes(root: Node): IndexedTextNode[] {
   return out;
 }
 
-function createClozeDismissButton(
-  kind: 'system' | 'user',
-  id: string,
-  isEn: boolean,
-): HTMLSpanElement {
-  const btn = document.createElement('span');
-  btn.className = DISMISS_BTN_CLASS;
-  btn.setAttribute('role', 'button');
-  btn.setAttribute('tabindex', '-1');
-  btn.setAttribute('aria-hidden', 'true');
-  if (kind === 'system') {
-    btn.setAttribute('data-dismiss-cloze-id', id);
-    btn.title = isEn
-      ? 'Hide this default cloze (reversible anytime)'
-      : '隐藏该处默认挖空（随时可在单卡管理中恢复）';
-  } else {
-    btn.setAttribute('data-dismiss-user-cloze-id', id);
-    btn.title = isEn
-      ? 'Remove inline cloze mask (keeps highlight & flashcard)'
-      : '移除正文挖空遮罩（保留原高亮与闪卡进度）';
-  }
-  btn.textContent = '×';
-  return btn;
-}
-
 function createAnnotationBadgeElement(
   spec: DecorationBadgeSpec,
   legends: StudyColorLegends,
@@ -707,7 +679,7 @@ function createAnnotationBadgeElement(
   badge.setAttribute('data-sk-ann-group', spec.groupIds.join(' '));
   badge.setAttribute('data-count', String(spec.count));
   badge.setAttribute('data-color', spec.primaryColor);
-  badge.setAttribute('data-badge-label', `💬 ${spec.count}`);
+  badge.setAttribute('data-badge-label', String(spec.count));
   const tooltip = formatStudyColorTooltip(
     'underline',
     spec.primaryColor,
@@ -1046,7 +1018,7 @@ function decorateBlockElement(
       if (!firstTarget.parentNode || !lastTarget.parentNode) continue;
 
       const wrapper = document.createElement('span');
-      const wrapperClasses = ['sk-cloze', 'sk-user-cloze', 'group/cloze'];
+      const wrapperClasses = ['sk-cloze', 'sk-user-cloze'];
       if (effectiveHlColor) {
         wrapperClasses.push(`sk-cloze-hl-${effectiveHlColor}`);
         wrapper.setAttribute('data-cloze-color', effectiveHlColor);
@@ -1066,8 +1038,8 @@ function decorateBlockElement(
       if (effectiveHlColor) {
         const colorTip = formatStudyColorTooltip('highlight', effectiveHlColor, legends, locale);
         wrapper.title = isEn
-          ? `${colorTip} · Custom cloze (Alt+Click to remove mask)`
-          : `${colorTip} · 个人挖空（Alt+点击仅移除遮罩）`;
+          ? `${colorTip} · Custom cloze (click to toggle mask, select text to remove)`
+          : `${colorTip} · 个人挖空（点击切换显示/遮挡，划选文字可删除挖空）`;
       }
 
       try {
@@ -1076,7 +1048,6 @@ function decorateBlockElement(
         range.setEndAfter(lastTarget);
         const extracted = range.extractContents();
         wrapper.appendChild(extracted);
-        wrapper.appendChild(createClozeDismissButton('user', ucloze.id, isEn));
         range.insertNode(wrapper);
       } catch {
         // Fallback if nodes somehow sit in disconnected trees
@@ -1084,7 +1055,6 @@ function decorateBlockElement(
         for (const tEl of targets) {
           wrapper.appendChild(tEl);
         }
-        wrapper.appendChild(createClozeDismissButton('user', ucloze.id, isEn));
       }
     }
   }
@@ -1172,7 +1142,7 @@ export function decorateHtmlOffscreen(
   tpl.innerHTML = safeHtml;
   const root = tpl.content;
 
-  // Stage 0 & Stage 1: Flatten suppressed system clozes; attach hover dismiss `×` to unsuppressed system clozes
+  // Stage 0: Flatten suppressed system clozes (zero hover `×` injection; selection menu handles deletion)
   if (hasSystemClozeMarkup) {
     const sysClozes = Array.from(root.querySelectorAll<HTMLElement>('.sk-cloze[data-cloze-id]'));
     for (const el of sysClozes) {
@@ -1183,22 +1153,9 @@ export function decorateHtmlOffscreen(
         const flatSpan = document.createElement('span');
         flatSpan.setAttribute('data-sk-suppressed-cloze-id', clozeId);
         while (el.firstChild) {
-          const child = el.firstChild;
-          if (
-            child.nodeType === 1 &&
-            (child as Element).classList.contains('sk-cloze-dismiss-btn')
-          ) {
-            el.removeChild(child);
-          } else {
-            flatSpan.appendChild(child);
-          }
+          flatSpan.appendChild(el.firstChild);
         }
         el.parentNode?.replaceChild(flatSpan, el);
-      } else {
-        el.classList.add('group/cloze');
-        if (!el.querySelector('.sk-cloze-dismiss-btn')) {
-          el.appendChild(createClozeDismissButton('system', clozeId, isEn));
-        }
       }
     }
   }
@@ -1324,6 +1281,19 @@ interface ActiveSysClozeMeta {
   hint?: string;
 }
 
+interface ActiveCustomClozeMeta {
+  userClozeId: string;
+  hint?: string;
+}
+
+export interface DetectedCustomCloze {
+  userClozeId: string;
+  text: string;
+  hint?: string;
+  start: number;
+  end: number;
+}
+
 /**
  * Streaming single-pass text normalizer & exact offset accumulator (`O(N)`, zero post-pass `indexOf`).
  * Collapses consecutive whitespace and inserts block-boundary spaces on the fly so every accumulated
@@ -1353,6 +1323,14 @@ class LangSelectionAccumulator {
     end: number;
   } | null = null;
   readonly systemClozes: DetectedSystemCloze[] = [];
+
+  private openCustomCloze: {
+    userClozeId: string;
+    hint?: string;
+    start: number;
+    end: number;
+  } | null = null;
+  readonly customClozes: DetectedCustomCloze[] = [];
 
   constructor(maxChars: number = 600) {
     this.maxChars = maxChars;
@@ -1384,6 +1362,19 @@ class LangSelectionAccumulator {
     this.openCloze = null;
   }
 
+  private flushCustomCloze(): void {
+    if (this.openCustomCloze && this.openCustomCloze.end > this.openCustomCloze.start) {
+      this.customClozes.push({
+        userClozeId: this.openCustomCloze.userClozeId,
+        text: this.text.slice(this.openCustomCloze.start, this.openCustomCloze.end),
+        ...(this.openCustomCloze.hint ? { hint: this.openCustomCloze.hint } : {}),
+        start: this.openCustomCloze.start,
+        end: this.openCustomCloze.end,
+      });
+    }
+    this.openCustomCloze = null;
+  }
+
   appendNodeSlice(
     node: Text,
     startOff: number,
@@ -1392,6 +1383,7 @@ class LangSelectionAccumulator {
     block: Element | null,
     hlMeta: ActiveHlMeta | null,
     clozeMeta: ActiveSysClozeMeta | null,
+    customClozeMeta: ActiveCustomClozeMeta | null = null,
   ): void {
     if (!rawSlice) return;
     if (!this.first) this.first = { node, startOffset: startOff };
@@ -1407,6 +1399,9 @@ class LangSelectionAccumulator {
     }
     if (this.openCloze && this.openCloze.clozeId !== clozeMeta?.clozeId) {
       this.flushSystemCloze();
+    }
+    if (this.openCustomCloze && this.openCustomCloze.userClozeId !== customClozeMeta?.userClozeId) {
+      this.flushCustomCloze();
     }
 
     for (let i = 0; i < rawSlice.length; i++) {
@@ -1460,12 +1455,26 @@ class LangSelectionAccumulator {
           this.openCloze.end = afterPos;
         }
       }
+
+      if (customClozeMeta) {
+        if (!this.openCustomCloze) {
+          this.openCustomCloze = {
+            userClozeId: customClozeMeta.userClozeId,
+            hint: customClozeMeta.hint,
+            start: charPos,
+            end: afterPos,
+          };
+        } else {
+          this.openCustomCloze.end = afterPos;
+        }
+      }
     }
   }
 
   finalize(): void {
     this.flushHighlight();
     this.flushSystemCloze();
+    this.flushCustomCloze();
   }
 }
 
@@ -1498,6 +1507,20 @@ function dedupeDetectedSystemClozes(
   return Array.from(byId.values()).sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
+function dedupeDetectedCustomClozes(
+  items: readonly DetectedCustomCloze[],
+  maxLen: number,
+): DetectedCustomCloze[] {
+  const byId = new Map<string, DetectedCustomCloze>();
+  for (const item of items) {
+    if (item.start < 0 || item.end <= item.start || item.end > maxLen) continue;
+    if (!byId.has(item.userClozeId)) {
+      byId.set(item.userClozeId, item);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
 export interface BilingualSelectionExtraction {
   cleanText: string;
   anchors: AnnotationTextAnchor[];
@@ -1507,6 +1530,7 @@ export interface BilingualSelectionExtraction {
   suffixContext?: string;
   detectedHighlights: DetectedSelectionHighlight[];
   detectedSystemClozes: DetectedSystemCloze[];
+  detectedCustomClozes: DetectedCustomCloze[];
 }
 
 /**
@@ -1528,6 +1552,7 @@ export function extractBilingualSelectionAnchors(
       anchors: [],
       detectedHighlights: [],
       detectedSystemClozes: [],
+      detectedCustomClozes: [],
     };
   }
 
@@ -1568,6 +1593,15 @@ export function extractBilingualSelectionAnchors(
     return { clozeId, ...(hint ? { hint } : {}) };
   };
 
+  const resolveNodeCustomClozeMeta = (textNode: Text): ActiveCustomClozeMeta | null => {
+    const el = textNode.parentElement?.closest<HTMLElement>('.sk-cloze[data-user-cloze-id]');
+    if (!el) return null;
+    const userClozeId = el.getAttribute('data-user-cloze-id')?.trim();
+    if (!userClozeId) return null;
+    const hint = el.getAttribute('data-hint')?.trim() || undefined;
+    return { userClozeId, ...(hint ? { hint } : {}) };
+  };
+
   const walker = document.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
@@ -1593,13 +1627,14 @@ export function extractBilingualSelectionAnchors(
       const block = resolveBlockContainer(cur);
       const hlMeta = resolveNodeHighlightMeta(cur);
       const clozeMeta = resolveNodeSysClozeMeta(cur);
+      const customClozeMeta = resolveNodeCustomClozeMeta(cur);
 
       if (nodeLang === 'en') {
-        enAcc.appendNodeSlice(cur, startOff, endOff, slice, block, hlMeta, clozeMeta);
+        enAcc.appendNodeSlice(cur, startOff, endOff, slice, block, hlMeta, clozeMeta, customClozeMeta);
       } else if (nodeLang === 'zh') {
-        zhAcc.appendNodeSlice(cur, startOff, endOff, slice, block, hlMeta, clozeMeta);
+        zhAcc.appendNodeSlice(cur, startOff, endOff, slice, block, hlMeta, clozeMeta, customClozeMeta);
       } else {
-        neutralAcc.appendNodeSlice(cur, startOff, endOff, slice, block, hlMeta, clozeMeta);
+        neutralAcc.appendNodeSlice(cur, startOff, endOff, slice, block, hlMeta, clozeMeta, customClozeMeta);
       }
     }
     cur = walker.nextNode() as Text | null;
@@ -1634,6 +1669,7 @@ export function extractBilingualSelectionAnchors(
         suffixContext,
         detectedHighlights: dedupeDetectedHighlights(acc.highlights, acc.text.length),
         detectedSystemClozes: dedupeDetectedSystemClozes(acc.systemClozes, acc.text.length),
+        detectedCustomClozes: dedupeDetectedCustomClozes(acc.customClozes, acc.text.length),
       };
     }
   }
@@ -1695,6 +1731,17 @@ export function extractBilingualSelectionAnchors(
       ],
       combinedText.length,
     );
+    const mergedCustomClozes = dedupeDetectedCustomClozes(
+      [
+        ...enAcc.customClozes,
+        ...zhAcc.customClozes.map((c) => ({
+          ...c,
+          start: c.start + zhShift,
+          end: c.end + zhShift,
+        })),
+      ],
+      combinedText.length,
+    );
     const resolvedLang = startLang ?? 'en';
     return {
       cleanText: combinedText,
@@ -1705,6 +1752,7 @@ export function extractBilingualSelectionAnchors(
       suffixContext: resolvedLang === 'en' ? enSuffix : zhSuffix,
       detectedHighlights: mergedHighlights,
       detectedSystemClozes: mergedClozes,
+      detectedCustomClozes: mergedCustomClozes,
     };
   }
 
@@ -1720,6 +1768,7 @@ export function extractBilingualSelectionAnchors(
       suffixContext: anchors[0].suffixContext,
       detectedHighlights: dedupeDetectedHighlights(acc.highlights, acc.text.length),
       detectedSystemClozes: dedupeDetectedSystemClozes(acc.systemClozes, acc.text.length),
+      detectedCustomClozes: dedupeDetectedCustomClozes(acc.customClozes, acc.text.length),
     };
   }
 
@@ -1751,6 +1800,7 @@ export function extractBilingualSelectionAnchors(
     suffixContext: neutralSuffix,
     detectedHighlights: dedupeDetectedHighlights(neutralAcc.highlights, cleanNeutral.length),
     detectedSystemClozes: dedupeDetectedSystemClozes(neutralAcc.systemClozes, cleanNeutral.length),
+    detectedCustomClozes: dedupeDetectedCustomClozes(neutralAcc.customClozes, cleanNeutral.length),
   };
 }
 
@@ -1822,6 +1872,80 @@ export function pulseAnnotationInDom(
   if (options?.durationMs && options.durationMs > 0 && typeof window !== 'undefined') {
     activePulseTimer = window.setTimeout(() => {
       clearAnnotationPulse();
+    }, options.durationMs);
+  }
+
+  return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Zero-Rerender Direct-DOM Cloze Pulse Controller (Cloze Manager Hover Locate)
+// ─────────────────────────────────────────────────────────────────────────────
+
+let activeClozePulseTimer: number | null = null;
+let activeClozePulseElements: HTMLElement[] = [];
+
+export function clearClozePulse(): void {
+  if (activeClozePulseTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(activeClozePulseTimer);
+    activeClozePulseTimer = null;
+  }
+  for (const el of activeClozePulseElements) {
+    el.classList.remove('sk-cloze-pulse');
+  }
+  activeClozePulseElements = [];
+}
+
+/**
+ * Applies `.sk-cloze-pulse` breathing animation directly onto a system or custom cloze span in DOM.
+ */
+export function pulseClozeInDom(
+  kind: 'system' | 'custom',
+  clozeId: string | null,
+  options?: {
+    conceptId?: string;
+    durationMs?: number;
+    scrollIntoView?: boolean;
+  },
+): boolean {
+  if (typeof document === 'undefined') return false;
+  clearClozePulse();
+  if (!clozeId) return false;
+
+  const esc = (raw: string) =>
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(raw)
+      : raw.replace(/["\\]/g, '\\$&');
+
+  const scopeRoot: ParentNode =
+    options?.conceptId
+      ? document.querySelector<HTMLElement>(`[data-concept-id="${esc(options.conceptId)}"]`) ??
+        document
+      : document;
+
+  const selector =
+    kind === 'system'
+      ? `[data-cloze-id="${esc(clozeId)}"], [data-sk-suppressed-cloze-id="${esc(clozeId)}"]`
+      : `[data-user-cloze-id="${esc(clozeId)}"]`;
+
+  const matches = Array.from(scopeRoot.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+    if (el.closest('[hidden]')) return false;
+    return typeof el.getClientRects === 'function' ? el.getClientRects().length > 0 : true;
+  });
+  if (matches.length === 0) return false;
+
+  for (const el of matches) {
+    el.classList.add('sk-cloze-pulse');
+  }
+  activeClozePulseElements = matches;
+
+  if (options?.scrollIntoView) {
+    matches[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  if (options?.durationMs && options.durationMs > 0 && typeof window !== 'undefined') {
+    activeClozePulseTimer = window.setTimeout(() => {
+      clearClozePulse();
     }, options.durationMs);
   }
 

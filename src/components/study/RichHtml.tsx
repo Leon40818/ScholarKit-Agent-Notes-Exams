@@ -130,8 +130,9 @@ export function RichHtml({
   );
   const containerRef = useRef<HTMLDivElement>(null);
   const touchChipRef = useRef<HTMLDivElement>(null);
-  // Stable-ID reveal set (`data-cloze-id ?? data-user-cloze-id`) preventing index-shift spoilers
+  // Stable-ID reveal set (used when `masked === true`) and local-mask set (used when `masked === false`)
   const revealedClozeKeysRef = useRef<Set<string>>(new Set());
+  const localMaskedClozeKeysRef = useRef<Set<string>>(new Set());
   const lastPointerTypeRef = useRef<string>('mouse');
 
   const {
@@ -320,19 +321,38 @@ export function RichHtml({
     isEn,
   ]);
 
-  // Preserve individually revealed cloze tokens synchronously by STABLE ID across decoration refreshes
+  // Clear per-token local overrides when global/card `masked` mode flips so toggle stays intuitive
+  useEffect(() => {
+    localMaskedClozeKeysRef.current.clear();
+    if (!masked) {
+      revealedClozeKeysRef.current.clear();
+    }
+    const el = containerRef.current;
+    if (!el) return;
+    el.querySelectorAll<HTMLElement>('.sk-cloze').forEach((btn) => {
+      btn.removeAttribute('data-local-masked');
+      if (!masked) {
+        btn.removeAttribute('data-revealed');
+      }
+    });
+  }, [masked]);
+
+  // Preserve individually revealed / locally-masked cloze tokens synchronously by STABLE ID across decoration refreshes
   useLayoutEffect(() => {
     const el = containerRef.current;
-    if (!el || revealedClozeKeysRef.current.size === 0) return;
+    if (!el) return;
     const buttons = el.querySelectorAll<HTMLElement>('.sk-cloze');
     buttons.forEach((btn, idx) => {
       const key = getClozeStableKey(btn, idx);
-      if (revealedClozeKeysRef.current.has(key)) {
+      if (masked && revealedClozeKeysRef.current.has(key)) {
         btn.setAttribute('data-revealed', 'true');
         btn.setAttribute('aria-pressed', 'true');
+      } else if (!masked && localMaskedClozeKeysRef.current.has(key)) {
+        btn.setAttribute('data-local-masked', 'true');
+        btn.setAttribute('aria-pressed', 'false');
       }
     });
-  }, [renderedHtml]);
+  }, [renderedHtml, masked]);
 
   // Sync hint labels, cloze attributes, and inject 1-click Copy buttons on Shiki code blocks
   useEffect(() => {
@@ -341,14 +361,19 @@ export function RichHtml({
     const buttons = el.querySelectorAll<HTMLElement>('.sk-cloze');
     buttons.forEach((btn) => {
       const hint = btn.getAttribute('data-hint');
-      btn.setAttribute(
-        'data-hint-label',
-        hint ? `[${hint}]` : isEn ? '[Click to reveal]' : '[点击揭晓]',
-      );
-      btn.setAttribute(
-        'aria-pressed',
-        btn.getAttribute('data-revealed') === 'true' ? 'true' : 'false',
-      );
+      btn.setAttribute('data-hint-label', hint ? `[${hint}]` : '[...]');
+      if (!btn.getAttribute('title')) {
+        btn.setAttribute(
+          'title',
+          isEn
+            ? 'Click to toggle mask / answer · Select text to remove cloze'
+            : '点击切换显示答案 / 挖空遮挡 · 划选文字可删除挖空',
+        );
+      }
+      const isShowingAnswer = masked
+        ? btn.getAttribute('data-revealed') === 'true'
+        : btn.getAttribute('data-local-masked') !== 'true';
+      btn.setAttribute('aria-pressed', isShowingAnswer ? 'true' : 'false');
     });
     if (onClozeStatsChange) {
       const revealed = el.querySelectorAll('.sk-cloze[data-revealed="true"]').length;
@@ -461,25 +486,40 @@ export function RichHtml({
   };
 
   const toggleClozeElement = (clozeBtn: HTMLElement) => {
-    const isRev = clozeBtn.getAttribute('data-revealed') === 'true';
     const allList = containerRef.current
       ? Array.from(containerRef.current.querySelectorAll<HTMLElement>('.sk-cloze'))
       : [];
     const idx = allList.indexOf(clozeBtn);
     const key = getClozeStableKey(clozeBtn, idx >= 0 ? idx : 0);
 
-    if (isRev) {
-      clozeBtn.removeAttribute('data-revealed');
-      clozeBtn.setAttribute('aria-pressed', 'false');
-      revealedClozeKeysRef.current.delete(key);
+    if (masked) {
+      const isRev = clozeBtn.getAttribute('data-revealed') === 'true';
+      if (isRev) {
+        clozeBtn.removeAttribute('data-revealed');
+        clozeBtn.setAttribute('aria-pressed', 'false');
+        revealedClozeKeysRef.current.delete(key);
+      } else {
+        clozeBtn.setAttribute('data-revealed', 'true');
+        clozeBtn.setAttribute('aria-pressed', 'true');
+        revealedClozeKeysRef.current.add(key);
+      }
     } else {
-      clozeBtn.setAttribute('data-revealed', 'true');
-      clozeBtn.setAttribute('aria-pressed', 'true');
-      revealedClozeKeysRef.current.add(key);
+      const isLocalMasked = clozeBtn.getAttribute('data-local-masked') === 'true';
+      if (isLocalMasked) {
+        clozeBtn.removeAttribute('data-local-masked');
+        clozeBtn.setAttribute('aria-pressed', 'true');
+        localMaskedClozeKeysRef.current.delete(key);
+      } else {
+        clozeBtn.setAttribute('data-local-masked', 'true');
+        clozeBtn.setAttribute('aria-pressed', 'false');
+        localMaskedClozeKeysRef.current.add(key);
+      }
     }
     if (containerRef.current && onClozeStatsChange) {
       const all = containerRef.current.querySelectorAll('.sk-cloze');
-      const rev = containerRef.current.querySelectorAll('.sk-cloze[data-revealed="true"]');
+      const rev = masked
+        ? containerRef.current.querySelectorAll('.sk-cloze[data-revealed="true"]')
+        : containerRef.current.querySelectorAll('.sk-cloze:not([data-local-masked="true"])');
       onClozeStatsChange(rev.length, all.length);
     }
   };
@@ -588,33 +628,16 @@ export function RichHtml({
   };
 
   /**
-   * Strict `handleClick` precedence (`specs/04` §3.1 Stage 3):
-   * (1) `.sk-cloze-dismiss-btn`
-   * (2) `e.altKey && clozeBtn` (suppress system cloze with Undo toast, or remove custom mask keeping highlight)
-   * (3) `clozeBtn && masked` (toggle reveal; on touch tapping an already-revealed cloze opens action chip)
-   * (4) `Alt+Click` on pure `[data-sk-hl-id]` (or touch tap opening mini highlight chip)
+   * Clean `handleClick` precedence (zero hover `×` accidental deletion):
+   * (1) `e.altKey && clozeBtn` (power-user quick remove keeping highlight)
+   * (2) Direct click on `.sk-cloze` (with collapsed selection) toggles between answer & mask in BOTH modes
+   * (3) Pure `[data-sk-hl-id]` Alt+Click removal / touch highlight chip
    */
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-
-    // (1) Inline hover `×` dismiss button on system or custom cloze
-    const dismissBtn = target.closest<HTMLElement>('.sk-cloze-dismiss-btn');
-    if (dismissBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      const sysId = dismissBtn.getAttribute('data-dismiss-cloze-id');
-      const userId = dismissBtn.getAttribute('data-dismiss-user-cloze-id');
-      if (sysId) {
-        handleSuppressSystemClozeWithUndo(sysId);
-      } else if (userId) {
-        handleRemoveCustomInlineClozeOnly(userId);
-      }
-      return;
-    }
-
     const clozeBtn = target.closest<HTMLElement>('.sk-cloze');
 
-    // (2) Alt+Click on any `.sk-cloze` (masked or unmasked)
+    // (1) Alt+Click power-user quick removal on any `.sk-cloze`
     if (e.altKey && clozeBtn) {
       e.preventDefault();
       e.stopPropagation();
@@ -628,55 +651,16 @@ export function RichHtml({
       return;
     }
 
-    // (3) Masked `.sk-cloze` interaction
-    if (clozeBtn && masked) {
-      const isAlreadyRevealed = clozeBtn.getAttribute('data-revealed') === 'true';
-      if (isAlreadyRevealed && isTouchLikeInteraction()) {
-        const sysId = clozeBtn.getAttribute('data-cloze-id');
-        const userId = clozeBtn.getAttribute('data-user-cloze-id');
-        if (sysId || userId) {
-          e.preventDefault();
-          e.stopPropagation();
-          const rect = clozeBtn.getBoundingClientRect();
-          const pos = clampFloatingChipPosition(rect, 232, 42);
-          setTouchHlChip(null);
-          setTouchClozeChip({
-            kind: sysId ? 'system' : 'user',
-            clozeId: (sysId ?? userId)!,
-            x: pos.x,
-            y: pos.y,
-            isRevealedInMask: true,
-          });
-          return;
-        }
+    // (2) Direct click on any `.sk-cloze` toggles between revealed answer & masked blank (never fires during text selection!)
+    if (clozeBtn) {
+      const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+      if (sel && !sel.isCollapsed) {
+        return;
       }
       setTouchClozeChip(null);
       setTouchHlChip(null);
       toggleClozeElement(clozeBtn);
       return;
-    }
-
-    // Touch tap on unmasked `.sk-cloze` in reading mode -> lightweight cloze action chip
-    if (clozeBtn && !masked && isTouchLikeInteraction()) {
-      const sel = typeof window !== 'undefined' ? window.getSelection() : null;
-      if (!sel || sel.isCollapsed) {
-        const sysId = clozeBtn.getAttribute('data-cloze-id');
-        const userId = clozeBtn.getAttribute('data-user-cloze-id');
-        if (sysId || userId) {
-          e.stopPropagation();
-          const rect = clozeBtn.getBoundingClientRect();
-          const pos = clampFloatingChipPosition(rect, 210, 42);
-          setTouchHlChip(null);
-          setTouchClozeChip({
-            kind: sysId ? 'system' : 'user',
-            clozeId: (sysId ?? userId)!,
-            x: pos.x,
-            y: pos.y,
-            isRevealedInMask: false,
-          });
-          return;
-        }
-      }
     }
 
     // (4) Pure `[data-sk-hl-id]` Alt+Click removal (desktop) & touch mini floating chip
@@ -844,7 +828,7 @@ export function RichHtml({
       return;
     }
     const clozeBtn = target.closest<HTMLElement>('.sk-cloze');
-    if (clozeBtn && masked) {
+    if (clozeBtn) {
       e.preventDefault();
       toggleClozeElement(clozeBtn);
     }

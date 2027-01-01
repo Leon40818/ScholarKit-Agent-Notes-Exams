@@ -283,3 +283,75 @@ export function useScrollAnchorPin(options: UseScrollAnchorPinOptions): void {
     };
   }, []);
 }
+
+/**
+ * Keeps the user's current reading anchor vertically pinned (`<= 2px` drift) while
+ * dragging or toggling desktop left/right resizable sidebars.
+ */
+export function useSidebarWidthAnchorPin(
+  totalSidebarWidthPx: number,
+  isResizing: boolean,
+): void {
+  const prevWidthRef = useRef<number | null>(null);
+  const pinnedDragAnchorRef = useRef<ScrollAnchorSample | null>(null);
+  const preCommitAnchorRef = useRef<ScrollAnchorSample | null>(null);
+
+  if (
+    typeof document !== 'undefined' &&
+    prevWidthRef.current !== null &&
+    prevWidthRef.current !== totalSidebarWidthPx
+  ) {
+    if (isResizing && pinnedDragAnchorRef.current?.element.isConnected) {
+      preCommitAnchorRef.current = pinnedDragAnchorRef.current;
+    } else {
+      const snapped = captureReadingAnchor();
+      preCommitAnchorRef.current = snapped;
+      if (isResizing && snapped) {
+        pinnedDragAnchorRef.current = snapped;
+      }
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (typeof document === 'undefined') return;
+    const prevWidth = prevWidthRef.current;
+    const changed = prevWidth !== null && prevWidth !== totalSidebarWidthPx;
+    prevWidthRef.current = totalSidebarWidthPx;
+
+    if (!changed) {
+      if (!isResizing) {
+        pinnedDragAnchorRef.current = null;
+        preCommitAnchorRef.current = null;
+      }
+      return;
+    }
+
+    const anchor =
+      preCommitAnchorRef.current?.element.isConnected
+        ? preCommitAnchorRef.current
+        : isResizing && pinnedDragAnchorRef.current?.element.isConnected
+          ? pinnedDragAnchorRef.current
+          : null;
+    preCommitAnchorRef.current = null;
+
+    if (anchor && anchor.element.isConnected) {
+      const scroller = getActiveScrollContainer();
+      const newRect = anchor.element.getBoundingClientRect();
+      const delta = computeAnchorCompensationDelta({
+        rectTop: newRect.top,
+        rectHeight: newRect.height,
+        withinRatio: anchor.withinRatio,
+        readingLineY: anchor.readingLineY,
+      });
+      if (Math.abs(delta) >= 0.5) {
+        scroller.setScrollTopInstant(scroller.getScrollTop() + delta);
+      }
+    }
+  }, [totalSidebarWidthPx, isResizing]);
+
+  useLayoutEffect(() => {
+    if (!isResizing) {
+      pinnedDragAnchorRef.current = null;
+    }
+  }, [isResizing]);
+}

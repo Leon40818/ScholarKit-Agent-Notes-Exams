@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowLeft,
   Bookmark,
   BookOpen,
   CheckCircle2,
@@ -9,20 +10,14 @@ import {
   Edit3,
   EyeOff,
   Filter,
-  Flag,
-  Info,
-  Layers,
-  LayoutList,
   Lightbulb,
-  MessageSquare,
   PauseCircle,
+  Play,
   Plus,
   RotateCcw,
-  RotateCw,
   Scissors,
   SlidersHorizontal,
   Sparkles,
-  Star,
   Tag,
   Trash2,
   Undo2,
@@ -38,7 +33,7 @@ import {
   useStudy,
   useToast,
 } from '@/engine/study-context';
-import { deserializeCard, type ReviewGradeKey } from '@/engine/fsrs';
+import type { ReviewGradeKey } from '@/engine/fsrs';
 import { useListView } from '@/hooks/useListView';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import type { MultiSelectOption } from '@/components/ui/searchable-multi-select';
@@ -68,7 +63,6 @@ import {
   isCardSuspended,
   loadDailyNewStudiedCount,
   previewDualTrackGrades,
-  pushUndoEntry,
   updateDailyNewStudiedCount,
   type FilteredCramCriteria,
   type FsrsDeckSettings,
@@ -79,10 +73,10 @@ import { isLocalFileOnlyActive } from '@/engine/local-file-mount';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { Progress } from '@/components/ui/progress';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import { FlagPickerPopover, notifyFlagFeedback } from '@/components/study/FlagPickerPopover';
-import { FLAG_META, type FlagColor } from '@/lib/flags';
+import type { FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { formatUxTerm, useInterfaceMode } from '@/lib/ux-mode';
 import { isAcademicCourseKb, shouldShowAcademicExamChrome } from '@/lib/kb-type';
@@ -99,7 +93,6 @@ import {
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import { cn } from '@/lib/utils';
 import { DeckSettingsDialog, type SettingsDialogTab } from './flashcards/DeckSettingsDialog';
-import { FlashcardCardFace } from './flashcards/FlashcardCardFace';
 import {
   FlashcardInlineFilterPanel,
   getFlashcardTypeFilterLabel,
@@ -111,6 +104,14 @@ import { VerticalFeedStage } from './flashcards/VerticalFeedStage';
 
 const FLASHCARD_SCOPE_KEY = 'scholarkit:flashcards-scope:v1';
 const EMPTY_FSRS_CARDS: StoredFsrsCard[] = [];
+const MAX_BACKTRACK_STEPS = 5;
+
+type FlashcardStudyPhase = 'setup' | 'studying';
+
+type FlashcardBacktrackEntry =
+  | { kind: 'fsrs'; entry: FsrsUndoEntry }
+  | { kind: 'readonly'; queueIds: string[]; cardId: string }
+  | { kind: 'skip'; cardId: string; skippedIdsSnapshot: string[] };
 
 interface SavedFlashcardScope {
   selectedModuleIds: string[];
@@ -139,21 +140,6 @@ function sameImportanceTiers(
 
 const VALID_IMPORTANCE_TIER_SET = new Set<ImportanceTier>(IMPORTANCE_TIERS);
 
-function formatLocalizedRelativeDue(dueAtMs: number, nowMs: number, locale: UiLocale): string {
-  const diffSec = Math.round((dueAtMs - nowMs) / 1000);
-  if (diffSec <= 45) return locale === 'en' ? 'Now' : '立即复习';
-  const diffMin = Math.round(diffSec / 60);
-  if (diffMin < 60) {
-    return locale === 'en' ? `in ${diffMin}m` : `${diffMin} 分钟后`;
-  }
-  const diffHr = Math.round(diffMin / 60);
-  if (diffHr < 24) {
-    return locale === 'en' ? `in ${diffHr}h` : `${diffHr} 小时后`;
-  }
-  const diffDay = Math.round(diffHr / 24);
-  return locale === 'en' ? `in ${diffDay}d` : `${diffDay} 天后`;
-}
-
 function getCardBadgeLabel(card: StoredFsrsCard, locale: UiLocale): string {
   if (isPersonalFlashcard(card)) {
     if (card.sourceOrigin === 'custom_note') {
@@ -164,19 +150,6 @@ function getCardBadgeLabel(card: StoredFsrsCard, locale: UiLocale): string {
   if (card.cardType === 'question') return locale === 'en' ? 'Wrong Item' : '错题回炉';
   if (card.cardType === 'cloze') return locale === 'en' ? 'Cloze Recall' : '挖空回忆';
   return locale === 'en' ? 'Core Concept' : '核心概念';
-}
-
-function getGradeLabel(key: ReviewGradeKey, t: (key: string) => string): string {
-  switch (key) {
-    case 'again':
-      return t('flashcards.gradeAgain');
-    case 'hard':
-      return t('flashcards.gradeHard');
-    case 'good':
-      return t('flashcards.gradeGood');
-    case 'easy':
-      return t('flashcards.gradeEasy');
-  }
 }
 
 function normalizeSavedCardTypeFilter(raw: unknown): FlashcardTypeFilter {
@@ -241,8 +214,6 @@ export function FlashcardSession() {
     saveCourseSrsAutomationRules,
     courseExamDateTime,
     saveCourseExamDateTime,
-    flashcardUiPrefs,
-    saveFlashcardUiPrefs,
     route,
     navigate,
     showToast,
@@ -254,6 +225,7 @@ export function FlashcardSession() {
     openClozeStudio,
     getCardLinkedInlineClozes,
     syncCardLinkedInlineClozes,
+    suppressedClozes,
   } = useInlineClozes();
 
   const scopedConceptIds =
@@ -289,30 +261,26 @@ export function FlashcardSession() {
       : 'due',
   );
   const [pullBoosted, setPullBoosted] = useState(true);
-  const [showMatureCues, setShowMatureCues] = useState(false);
+  const [studyPhase, setStudyPhase] = useState<FlashcardStudyPhase>('setup');
+  const [immersiveFilterModalOpen, setImmersiveFilterModalOpen] = useState(false);
   const [activeRhythmPreset, setActiveRhythmPreset] = useState<
     'daily' | 'sprint' | 'mistakes' | 'light' | null
   >(null);
 
-  // Synced settings & UI prefs backed by Dexie userSettings (privacy-mode safe)
+  // Synced settings backed by Dexie userSettings (privacy-mode safe)
   const deckSettings = fsrsDeckSettings;
   const examDate = courseExamDateTime;
-  const viewMode = flashcardUiPrefs.viewMode;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsDialogTab>('schedule');
-  const [guideOpen, setGuideOpen] = useState(false);
   const [newStudiedToday, setNewStudiedToday] = useState<number>(() =>
     loadDailyNewStudiedCount(activeCourse.meta.id, undefined, {
       memoryOnly: isLocalFileOnlyActive(),
     }),
   );
   const [clockTick, setClockTick] = useState(() => Date.now());
-  const [undoStack, setUndoStack] = useState<FsrsUndoEntry[]>([]);
-  const [readonlyUndoStack, setReadonlyUndoStack] = useState<
-    Array<{ queueIds: string[]; cardId: string }>
-  >([]);
-  const [swipeUndoUsed, setSwipeUndoUsed] = useState(0);
+  const [backtrackStack, setBacktrackStack] = useState<FlashcardBacktrackEntry[]>([]);
+  const [sessionSkippedIds, setSessionSkippedIds] = useState<string[]>([]);
   const [pinnedUndoCardId, setPinnedUndoCardId] = useState<string | null>(null);
   const [expiredBannerDismissedFor, setExpiredBannerDismissedFor] = useState<string | null>(null);
   const [automationToast, setAutomationToast] = useState<{
@@ -320,12 +288,10 @@ export function FlashcardSession() {
     undoEntry: FsrsUndoEntry;
   } | null>(null);
   const [feedMoreMenuOpen, setFeedMoreMenuOpen] = useState(false);
-  const [showFrontAnnotations, setShowFrontAnnotations] = useState(false);
   const automationToastTimerRef = useRef<number | null>(null);
   const feedBodyScrollRef = useRef<HTMLDivElement | null>(null);
   const ratingInFlightRef = useRef(false);
   const flagButtonRef = useRef<HTMLButtonElement | null>(null);
-  const feedFlagButtonRef = useRef<HTMLButtonElement | null>(null);
   const feedFlagAnchorRef = useRef<HTMLDivElement | null>(null);
   const lastFlashcardFlagRef = useRef<FlagColor>(lastUsedFlagColor ?? 'red');
 
@@ -361,11 +327,13 @@ export function FlashcardSession() {
 
   useEffect(() => {
     setNewStudiedToday(loadDailyNewStudiedCount(activeCourse.meta.id));
-    setUndoStack([]);
-    setReadonlyUndoStack([]);
+    setBacktrackStack([]);
+    setSessionSkippedIds([]);
     setPinnedUndoCardId(null);
     setLocalCramQueueIds(null);
     setAutomationToast(null);
+    setStudyPhase('setup');
+    setImmersiveFilterModalOpen(false);
   }, [activeCourse.meta.id]);
 
   useEffect(() => {
@@ -759,21 +727,29 @@ export function FlashcardSession() {
     cramCriteria.dueWithinDays,
   ]);
 
-  // Deterministic undo lock: pin the just-undone card to index 0 until next rating/filter change
+  // Deterministic undo lock + session skip-to-tail ordering
   const queue = useMemo(() => {
-    if (!pinnedUndoCardId) return baseQueue;
+    let ordered = baseQueue;
+    if (sessionSkippedIds.length > 0) {
+      const skipRank = new Map<string, number>();
+      sessionSkippedIds.forEach((id, idx) => skipRank.set(id, idx));
+      const nonSkipped = ordered.filter((c) => !skipRank.has(c.id));
+      const skippedTail = ordered
+        .filter((c) => skipRank.has(c.id))
+        .sort((a, b) => (skipRank.get(a.id) ?? 0) - (skipRank.get(b.id) ?? 0));
+      ordered = [...nonSkipped, ...skippedTail];
+    }
+    if (!pinnedUndoCardId) return ordered;
     const pinnedCard = cardByIdMap.get(pinnedUndoCardId);
-    if (!pinnedCard || isCardSuspended(pinnedCard)) return baseQueue;
-    return [pinnedCard, ...baseQueue.filter((c) => c.id !== pinnedUndoCardId)];
-  }, [baseQueue, pinnedUndoCardId, cardByIdMap]);
+    if (!pinnedCard || isCardSuspended(pinnedCard)) return ordered;
+    return [pinnedCard, ...ordered.filter((c) => c.id !== pinnedUndoCardId)];
+  }, [baseQueue, sessionSkippedIds, pinnedUndoCardId, cardByIdMap]);
 
   const currentCard = queue[0] ?? null;
   const nextCard = queue[1] ?? null;
 
   useEffect(() => {
     setFlipped(false);
-    setShowMatureCues(false);
-    setShowFrontAnnotations(false);
     setFeedMoreMenuOpen(false);
   }, [currentCard?.id]);
 
@@ -784,18 +760,29 @@ export function FlashcardSession() {
     setEditingTagsCardId(null);
   }, [currentCard?.id]);
 
-  const { gradePreviews, previewNowMs } = useMemo(() => {
-    if (!currentCard) return { gradePreviews: [], previewNowMs: clockTick };
-    const now = new Date(Math.max(Date.now(), clockTick));
-    return {
-      gradePreviews: previewDualTrackGrades(
-        currentCard,
-        now,
-        deckSettings,
-        showAcademicExamChrome && examDate ? examDate : undefined,
-      ),
-      previewNowMs: now.getTime(),
+  // Close immersive filter modal on Escape
+  useEffect(() => {
+    if (!immersiveFilterModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        setImmersiveFilterModalOpen(false);
+      }
     };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [immersiveFilterModalOpen]);
+
+  const gradePreviews = useMemo(() => {
+    if (!currentCard) return [];
+    const now = new Date(Math.max(Date.now(), clockTick));
+    return previewDualTrackGrades(
+      currentCard,
+      now,
+      deckSettings,
+      showAcademicExamChrome && examDate ? examDate : undefined,
+    );
   }, [currentCard, deckSettings, examDate, clockTick, showAcademicExamChrome]);
 
   const updateDeckSettingsPatch = (patch: Partial<FsrsDeckSettings>) => {
@@ -863,107 +850,169 @@ export function FlashcardSession() {
   const isReadonlySessionMode =
     (scope === 'cram' && !cramCriteria.rescheduleLongTerm) || isLast30mReadonly;
 
-  const totalUndoCount = isReadonlySessionMode
-    ? readonlyUndoStack.length + undoStack.length
-    : undoStack.length + readonlyUndoStack.length;
+  // Unified 5-step backtrack memory across FSRS ratings, readonly drills, and quick-next skips
+  const totalUndoCount = backtrackStack.length;
+  const quickNextRating = deckSettings.quickNextRating ?? 'good';
 
-  // Vertical swipe / ∧ backtrack strictly capped at 5 steps while Ctrl+Z retains full 10-step stack
-  const swipeUndoAvailableCount = Math.max(0, Math.min(5 - swipeUndoUsed, totalUndoCount));
+  const handleRate = useCallback(
+    async (grade: ReviewGradeKey, options?: { fromQuickNext?: boolean }) => {
+      if (!currentCard || ratingInFlightRef.current) return;
+      ratingInFlightRef.current = true;
+      try {
+        const durationMs = Math.max(0, Math.min(120_000, Date.now() - cardShownAtRef.current));
+        setFlipped(false);
+        setPinnedUndoCardId(null);
+        setFeedMoreMenuOpen(false);
+        setSessionDoneCount((c) => c + 1);
+        setSessionSkippedIds((prev) => prev.filter((id) => id !== currentCard.id));
 
-  const handleRate = async (grade: ReviewGradeKey) => {
-    if (!currentCard || ratingInFlightRef.current) return;
-    ratingInFlightRef.current = true;
-    try {
-      const durationMs = Math.max(0, Math.min(120_000, Date.now() - cardShownAtRef.current));
-      setFlipped(false);
-      setPinnedUndoCardId(null);
-      setSwipeUndoUsed(0);
-      setFeedMoreMenuOpen(false);
-      setSessionDoneCount((c) => c + 1);
+        // Read-only Filtered Cram or Last-30m Pre-Exam Quick Glance NEVER mutates long-term schedule
+        if (isReadonlySessionMode) {
+          const currentIds = queue.map((c) => c.id);
+          setBacktrackStack((prev) =>
+            [
+              { kind: 'readonly' as const, queueIds: currentIds, cardId: currentCard.id },
+              ...prev,
+            ].slice(0, MAX_BACKTRACK_STEPS),
+          );
+          const nextQueue = advanceCramQueueWithoutReschedule(queue, grade);
+          setLocalCramQueueIds(nextQueue.map((c) => c.id));
+          return;
+        }
 
-      // Read-only Filtered Cram or Last-30m Pre-Exam Quick Glance NEVER mutates long-term schedule
-      if (isReadonlySessionMode) {
-        const currentIds = queue.map((c) => c.id);
-        setReadonlyUndoStack((prev) =>
-          [{ queueIds: currentIds, cardId: currentCard.id }, ...prev].slice(0, 10),
-        );
-        const nextQueue = advanceCramQueueWithoutReschedule(queue, grade);
-        setLocalCramQueueIds(nextQueue.map((c) => c.id));
-        return;
-      }
-
-      const undoEntry = await rateFsrsCard(currentCard.id, grade, durationMs, {
-        requestRetention: deckSettings.requestRetention,
-        learningStepsMinutes: deckSettings.learningStepsMinutes,
-        leechThreshold: deckSettings.leechThreshold,
-        buryRelatedClozeSiblings: deckSettings.buryRelatedClozeSiblings,
-        todayYmd,
-        schedulingMode: deckSettings.schedulingMode,
-        customFormula: deckSettings.customFormula,
-        customFormulaEnabled: deckSettings.customFormulaEnabled,
-        examDateTime: showAcademicExamChrome && examDate ? examDate : undefined,
-      });
-      if (undoEntry) {
-        setUndoStack((prev) => pushUndoEntry(prev, undoEntry));
-        if (undoEntry.wasNewCard) {
-          setNewStudiedToday(
-            updateDailyNewStudiedCount(activeCourse.meta.id, 1, todayYmd, {
-              memoryOnly: isLocalFileOnlyActive(),
-            }),
+        const undoEntry = await rateFsrsCard(currentCard.id, grade, durationMs, {
+          requestRetention: deckSettings.requestRetention,
+          learningStepsMinutes: deckSettings.learningStepsMinutes,
+          leechThreshold: deckSettings.leechThreshold,
+          buryRelatedClozeSiblings: deckSettings.buryRelatedClozeSiblings,
+          todayYmd,
+          schedulingMode: deckSettings.schedulingMode,
+          customFormula: deckSettings.customFormula,
+          customFormulaEnabled: deckSettings.customFormulaEnabled,
+          examDateTime: showAcademicExamChrome && examDate ? examDate : undefined,
+        });
+        if (undoEntry) {
+          setBacktrackStack((prev) =>
+            [{ kind: 'fsrs' as const, entry: undoEntry }, ...prev].slice(0, MAX_BACKTRACK_STEPS),
+          );
+          if (undoEntry.wasNewCard) {
+            setNewStudiedToday(
+              updateDailyNewStudiedCount(activeCourse.meta.id, 1, todayYmd, {
+                memoryOnly: isLocalFileOnlyActive(),
+              }),
+            );
+          }
+          if (undoEntry.triggeredRuleLabels && undoEntry.triggeredRuleLabels.length > 0) {
+            setAutomationToast({ labels: undoEntry.triggeredRuleLabels, undoEntry });
+            if (automationToastTimerRef.current !== null) {
+              window.clearTimeout(automationToastTimerRef.current);
+            }
+            automationToastTimerRef.current = window.setTimeout(() => {
+              setAutomationToast(null);
+            }, 3500);
+          }
+        }
+        if (scope === 'cram') {
+          setLocalCramQueueIds((prev) =>
+            (prev ?? activeCramQueue.map((c) => c.id)).filter((id) => id !== currentCard.id),
           );
         }
-        if (undoEntry.triggeredRuleLabels && undoEntry.triggeredRuleLabels.length > 0) {
-          setAutomationToast({ labels: undoEntry.triggeredRuleLabels, undoEntry });
-          if (automationToastTimerRef.current !== null) {
-            window.clearTimeout(automationToastTimerRef.current);
-          }
-          automationToastTimerRef.current = window.setTimeout(() => {
-            setAutomationToast(null);
-          }, 3500);
+        if (options?.fromQuickNext) {
+          const gradeName =
+            grade === 'easy'
+              ? isEn
+                ? 'Easy'
+                : '简单'
+              : grade === 'hard'
+                ? isEn
+                  ? 'Hard'
+                  : '困难'
+                : isEn
+                  ? 'Good'
+                  : '良好';
+          showToast(
+            isEn
+              ? `Next card (rated ${gradeName})`
+              : `已自动记为「${gradeName}」并进入下一题`,
+          );
         }
+        setClockTick(Date.now());
+      } finally {
+        ratingInFlightRef.current = false;
       }
-      if (scope === 'cram') {
-        setLocalCramQueueIds((prev) =>
-          (prev ?? activeCramQueue.map((c) => c.id)).filter((id) => id !== currentCard.id),
-        );
-      }
-      setClockTick(Date.now());
-    } finally {
-      ratingInFlightRef.current = false;
-    }
-  };
+    },
+    [
+      currentCard,
+      isReadonlySessionMode,
+      queue,
+      rateFsrsCard,
+      deckSettings,
+      todayYmd,
+      showAcademicExamChrome,
+      examDate,
+      activeCourse.meta.id,
+      scope,
+      activeCramQueue,
+      isEn,
+      showToast,
+    ],
+  );
 
-  const handleUndo = useCallback(async () => {
-    if (isReadonlySessionMode && readonlyUndoStack.length > 0) {
-      const [top, ...rest] = readonlyUndoStack;
-      setReadonlyUndoStack(rest);
+  const handleQuickNext = useCallback(() => {
+    if (!currentCard || ratingInFlightRef.current) return;
+    if (quickNextRating === 'skip') {
+      const skippedSnapshot = [...sessionSkippedIds];
+      setBacktrackStack((prev) =>
+        [
+          { kind: 'skip' as const, cardId: currentCard.id, skippedIdsSnapshot: skippedSnapshot },
+          ...prev,
+        ].slice(0, MAX_BACKTRACK_STEPS),
+      );
+      setSessionSkippedIds((prev) => [...prev.filter((id) => id !== currentCard.id), currentCard.id]);
+      setPinnedUndoCardId(null);
+      setFlipped(false);
+      setFeedMoreMenuOpen(false);
+      showToast(isEn ? 'Skipped to next card (unrated)' : '已跳过至下一题（未改写评分）');
+      return;
+    }
+    void handleRate(quickNextRating, { fromQuickNext: true });
+  }, [currentCard, quickNextRating, sessionSkippedIds, handleRate, isEn, showToast]);
+
+  const handleBacktrackPrev = useCallback(async () => {
+    if (ratingInFlightRef.current) return;
+    if (backtrackStack.length === 0) {
+      showToast(
+        isEn
+          ? `Reached earliest card in ${MAX_BACKTRACK_STEPS}-step memory`
+          : `已到达最近 ${MAX_BACKTRACK_STEPS} 步记忆起点`,
+      );
+      return;
+    }
+    const [top, ...rest] = backtrackStack;
+    if (top.kind === 'readonly') {
+      setBacktrackStack(rest);
       setLocalCramQueueIds(top.queueIds);
       setPinnedUndoCardId(top.cardId);
       setSessionDoneCount((c) => Math.max(0, c - 1));
       setFlipped(false);
-      showToast(isEn ? 'Returned to previous card' : '已回到上一张卡片');
+      showToast(isEn ? 'Returned to previous card' : '已回到上一题');
       return;
     }
-    if (undoStack.length === 0) {
-      if (readonlyUndoStack.length > 0) {
-        const [top, ...rest] = readonlyUndoStack;
-        setReadonlyUndoStack(rest);
-        setLocalCramQueueIds(top.queueIds);
-        setPinnedUndoCardId(top.cardId);
-        setSessionDoneCount((c) => Math.max(0, c - 1));
-        setFlipped(false);
-        showToast(isEn ? 'Returned to previous card' : '已回到上一张卡片');
-      }
+    if (top.kind === 'skip') {
+      setBacktrackStack(rest);
+      setSessionSkippedIds(top.skippedIdsSnapshot);
+      setPinnedUndoCardId(top.cardId);
+      setFlipped(false);
+      showToast(isEn ? 'Returned to skipped card' : '已回到上一张跳过的卡片');
       return;
     }
-    const [latest, ...rest] = undoStack;
-    const ok = await undoFsrsRating(latest);
+    const ok = await undoFsrsRating(top.entry);
     if (ok) {
-      setUndoStack(rest);
+      setBacktrackStack(rest);
       setAutomationToast(null);
-      setPinnedUndoCardId(latest.cardId);
+      setPinnedUndoCardId(top.entry.cardId);
       setSessionDoneCount((c) => Math.max(0, c - 1));
-      if (latest.wasNewCard) {
+      if (top.entry.wasNewCard) {
         setNewStudiedToday(
           updateDailyNewStudiedCount(activeCourse.meta.id, -1, todayYmd, {
             memoryOnly: isLocalFileOnlyActive(),
@@ -972,37 +1021,27 @@ export function FlashcardSession() {
       }
       setFlipped(false);
       setClockTick(Date.now());
-      showToast(isEn ? 'Undid last rating (restored review state)' : '已撤销上次评分并还原复习状态');
+      showToast(
+        isEn
+          ? 'Returned to previous card & cleared rating'
+          : '已回到上一题并自动清空熟练度标记',
+      );
     }
-  }, [
-    isReadonlySessionMode,
-    readonlyUndoStack,
-    undoStack,
-    undoFsrsRating,
-    activeCourse.meta.id,
-    todayYmd,
-    isEn,
-    showToast,
-  ]);
-
-  const handleSwipeUndo = useCallback(async () => {
-    if (swipeUndoAvailableCount <= 0) return;
-    setSwipeUndoUsed((c) => Math.min(5, c + 1));
-    await handleUndo();
-  }, [swipeUndoAvailableCount, handleUndo]);
+  }, [backtrackStack, undoFsrsRating, activeCourse.meta.id, todayYmd, isEn, showToast]);
 
   const handleUndoAutomationEntry = useCallback(
     async (targetEntry: FsrsUndoEntry) => {
       const ok = await undoFsrsRating(targetEntry);
       setAutomationToast(null);
       if (ok) {
-        setUndoStack((prev) =>
+        setBacktrackStack((prev) =>
           prev.filter(
-            (e) =>
+            (item) =>
               !(
-                e.cardId === targetEntry.cardId &&
-                e.createdAt === targetEntry.createdAt &&
-                e.reviewLogId === targetEntry.reviewLogId
+                item.kind === 'fsrs' &&
+                item.entry.cardId === targetEntry.cardId &&
+                item.entry.createdAt === targetEntry.createdAt &&
+                item.entry.reviewLogId === targetEntry.reviewLogId
               ),
           ),
         );
@@ -1077,84 +1116,50 @@ export function FlashcardSession() {
     [currentCard, updateFsrsCardMeta, locale, showToast, clearToast],
   );
 
-  // Layer-2 Flashcard active-view shortcut router (v4.7 B4 / E11):
+  // Layer-2 Flashcard active-view shortcut router (v4.8.1 H12):
   // All bindings routed through shortcuts.ts (`matchesShortcutAction` / `matchFlagShortcutAction` / `isShortcutBlockedTarget`).
-  // Strictly silent whenever any popover, modal, input, or right drawer is open.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isShortcutBlockedTarget(e)) return;
 
-      const isFeedAtTop = () => {
-        const scroller = feedBodyScrollRef.current;
-        if (!scroller) return true;
-        return scroller.scrollTop <= 2;
-      };
-      const isFeedAtBottom = () => {
-        const scroller = feedBodyScrollRef.current;
-        if (!scroller) return true;
-        return scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-      };
-
-      // Compatibility: Ctrl+Z / Cmd+Z atomic undo (works even on empty completion state)
+      // Compatibility: Ctrl+Z / Cmd+Z atomic backtrack (works even on empty completion state)
       if (matchesShortcutEvent(e, 'Mod+KeyZ')) {
         if (totalUndoCount > 0) {
           e.preventDefault();
-          void handleUndo();
+          void handleBacktrackPrev();
         }
         return;
       }
 
-      // Flashcard undo / flip-back (`KeyZ` or `ArrowUp` alias via registry)
-      if (matchesShortcutAction(e, 'flashcard-undo', shortcutBindings)) {
-        const isArrowUp = e.code === 'ArrowUp' || e.key === 'ArrowUp';
-        if (isArrowUp) {
-          if (currentCard && flipped) {
-            if (viewMode !== 'vertical_feed' || isFeedAtTop()) {
-              e.preventDefault();
-              setFlipped(false);
-            }
-          } else if (viewMode === 'vertical_feed') {
-            if (swipeUndoAvailableCount > 0) {
-              e.preventDefault();
-              void handleSwipeUndo();
-            }
-          } else if (totalUndoCount > 0) {
-            e.preventDefault();
-            void handleUndo();
-          }
-          return;
-        }
-        if (totalUndoCount > 0) {
-          e.preventDefault();
-          void handleUndo();
-        } else if (currentCard && flipped) {
-          e.preventDefault();
-          setFlipped(false);
-        }
+      if (studyPhase !== 'studying') return;
+
+      // Z undo / K or ArrowLeft previous card (available on BOTH front & back faces; clears previous rating, max 5 steps)
+      if (
+        matchesShortcutAction(e, 'flashcard-prev', shortcutBindings) ||
+        matchesShortcutAction(e, 'flashcard-undo', shortcutBindings)
+      ) {
+        e.preventDefault();
+        void handleBacktrackPrev();
         return;
       }
 
       if (!currentCard) return;
 
-      // Flip / Vertical-Feed bottom Good advance (`Space` or `ArrowDown` alias via registry)
-      if (matchesShortcutAction(e, 'flashcard-flip', shortcutBindings)) {
-        const isArrowDown = e.code === 'ArrowDown' || e.key === 'ArrowDown';
-        if (!flipped) {
-          e.preventDefault();
-          setFlipped(true);
-        } else if (viewMode === 'vertical_feed') {
-          if (isFeedAtBottom()) {
-            e.preventDefault();
-            void handleRate('good');
-          }
-        } else if (!isArrowDown) {
-          e.preventDefault();
-          setFlipped(false);
-        }
+      // J / ArrowRight next card (available on BOTH front & back faces; executes configured quickNextRating)
+      if (matchesShortcutAction(e, 'flashcard-next', shortcutBindings)) {
+        e.preventDefault();
+        handleQuickNext();
         return;
       }
 
-      // Rating 1–4 (active ONLY after flipping to back)
+      // Space / Enter strictly toggles flip front <-> back (never auto-grades!)
+      if (matchesShortcutAction(e, 'flashcard-flip', shortcutBindings)) {
+        e.preventDefault();
+        setFlipped((v) => !v);
+        return;
+      }
+
+      // Rating 1–4 (active ONLY after flipping to back; auto-advances to next card)
       if (flipped) {
         const rateActions: ReadonlyArray<readonly [ShortcutActionId, ReviewGradeKey]> = [
           ['flashcard-rate-1', 'again'],
@@ -1563,177 +1568,62 @@ export function FlashcardSession() {
       ? Math.max(1, Math.ceil((dualTrack.nextWakeupAtMs - clockTick) / 60_000))
       : null;
 
+  const quickNextRatingLabel =
+    quickNextRating === 'easy'
+      ? isEn
+        ? 'Easy'
+        : '简单'
+      : quickNextRating === 'hard'
+        ? isEn
+          ? 'Hard'
+          : '困难'
+        : quickNextRating === 'skip'
+          ? isEn
+            ? 'Skip Only'
+            : '仅跳过'
+          : isEn
+            ? 'Good'
+            : '良好';
+
+  const flashcardInfoProps = {
+    title: isEn ? 'Active Recall Flashcards' : '智能记忆复习（沉浸横版）',
+    summary: isEn
+      ? 'A distraction-free horizontal spaced-repetition deck with a right-hand action rail, bidirectional card-tap flipping, and 5-step undo navigation.'
+      : '统一融合右侧操作轨的沉浸式横版间隔复习台：开局自由设定范围后一键进入沉浸专注模式，85%+ 视窗空间专注于当前闪卡。',
+    steps: isEn
+      ? [
+          'Configure scope, unit, card type, or flags in Setup, then click "Start Immersive Review" to hide header clutter.',
+          'Click any blank space on the card or press Space / Enter to flip AND flip back — right rail has no duplicate flip button.',
+          'Press 1–4 after flipping to rate and auto-advance; or press → / J (swipe left on mobile) on either side to quick-advance using your bound default rating.',
+          'Press ← / K (swipe right on mobile) or click right-rail Undo to return to the previous card and automatically clear its rating (up to 5 steps).',
+        ]
+      : [
+          '开局先在准备台选好范围、单元、卡片类型或五色旗标，点击「开始沉浸复习」后自动收起大标题与筛选栏。',
+          '翻面与翻回正面统一通过「轻点卡片空白处」或按 Space / Enter 完成（划词选字与点击内部挖空绝不误翻）。',
+          '翻面后点选 1–4 档熟练度立即自动进入下一题；正反面随时可按 → / J（移动端左滑）按默认设置（默认「良好」）切下一题。',
+          '正反面随时可按 ← / K（移动端右滑）或点右轨「撤回」返回上一题并自动清空其熟练度标记（最多记忆 5 步）。',
+        ],
+    tips: isEn
+      ? [
+          `Shortcuts: ${flipKeyLabel}/Enter flip · →/J next (${quickNextRatingLabel}) · ←/K/${undoKeyLabel} prev/undo · 1–4 rate · 6–0/F flag · S star · ${filterBarKeyLabel} filters.`,
+          'Click "Review Settings" anytime to change quick-next binding, exam countdown, auto-tagging rules, or custom formula.',
+        ]
+      : [
+          `快捷键：${flipKeyLabel}/Enter 翻面翻回 · →/J 下一题（${quickNextRatingLabel}）· ←/K/${undoKeyLabel} 上一题撤回 · 1–4 评分 · 6–0/F 标旗 · S 收藏 · ${filterBarKeyLabel} 筛选。`,
+          '点击「复习设置」可自由修改「下一题」绑定的默认熟练度、开考时间、条件自动标注与高级公式引擎。',
+        ],
+  };
+
   return (
-    <div className="mx-auto w-full max-w-[924px] space-y-4 pb-12">
-      {/* Clean Header: Title on left; ONLY 3-Color Counters + Undo + Deck Options + New Card on right */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
-            <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-            {interfaceMode === 'standard'
-              ? isEn
-                ? `${formatUxTerm('fsrs', 'standard', locale)} · ${Math.round(deckSettings.requestRetention * 100)}% Recall Goal`
-                : `${formatUxTerm('fsrs', 'standard', locale)} · 目标记住率 ${Math.round(deckSettings.requestRetention * 100)}%`
-              : isEn
-                ? `Dual-Track Spaced-Review Engine · ${Math.round(deckSettings.requestRetention * 100)}% Target Retention`
-                : `专业双轨智能复习引擎 · 目标留存率 ${Math.round(deckSettings.requestRetention * 100)}%`}
-          </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            {isEn ? 'Active Recall Flashcards' : '主动回忆抽认卡'}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {isEn ? (
-              <>
-                Press{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  {flipKeyLabel}
-                </kbd>{' '}
-                to flip,{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  1–4
-                </kbd>{' '}
-                to rate,{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  6–0 / F
-                </kbd>{' '}
-                to flag, and{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  {undoKeyLabel}
-                </kbd>{' '}
-                to undo.
-              </>
-            ) : (
-              <>
-                按{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  {flipKeyLabel}
-                </kbd>{' '}
-                翻面，按{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  1–4
-                </kbd>{' '}
-                评级，按{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  6–0 / F
-                </kbd>{' '}
-                标旗，按{' '}
-                <kbd className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                  {undoKeyLabel}
-                </kbd>{' '}
-                一键撤销。
-              </>
-            )}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {/* Dual Mode Switcher: Standard (Horizontal Card) | Vertical Feed (TikTok-style Flow) */}
-          <SegmentedControl<'standard' | 'vertical_feed'>
-            data-testid="flashcard-mode-switcher"
-            size="xs"
-            ariaLabel={isEn ? 'Flashcard display mode' : '闪卡展示模式'}
-            value={viewMode}
-            onChange={(nextMode) =>
-              void saveFlashcardUiPrefs({ ...flashcardUiPrefs, viewMode: nextMode })
-            }
-            items={[
-              {
-                id: 'standard',
-                label: isEn ? 'Classic' : '横卡',
-                icon: <LayoutList className="h-3 w-3" strokeWidth={1.75} />,
-                'data-testid': 'flashcard-mode-toggle-standard',
-              },
-              {
-                id: 'vertical_feed',
-                label: isEn ? 'Feed' : '刷卡流',
-                icon: <Layers className="h-3 w-3" strokeWidth={1.75} />,
-                'data-testid': 'flashcard-mode-toggle-feed',
-              },
-            ]}
-          />
-
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="flashcard-guide-btn"
-            onClick={() => setGuideOpen(true)}
-            title={isEn ? 'Controls & shortcuts guide' : '查看操作与手势指引'}
-          >
-            <Info className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span className="hidden sm:inline">{isEn ? 'Guide' : '使用指引'}</span>
-          </Button>
-
-          {/* Classic 3-Color Live Queue Counters: Blue (New) · Red (Learning) · Green (Review) */}
-          <div
-            data-testid="fsrs-three-color-counters"
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-mono tabular-nums"
-            title={
-              isEn
-                ? 'Blue: New cards today · Red: Intra-day learning/relearning · Green: Long-term reviews due'
-                : '蓝：今日待学新卡 · 红：当日巩固/重学 · 绿：到期长期复习'
-            }
-          >
-            <span className="inline-flex items-center gap-1 text-primary font-semibold">
-              <span className="h-2 w-2 rounded-full bg-primary" />
-              {dualTrack.counts.newReady}
-            </span>
-            <span className="text-border">·</span>
-            <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
-              <span className="h-2 w-2 rounded-full bg-sem-core" />
-              {dualTrack.counts.learningActive}
-            </span>
-            <span className="text-border">·</span>
-            <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
-              <span className="h-2 w-2 rounded-full bg-sem-ok" />
-              {dualTrack.counts.reviewReady}
-            </span>
-          </div>
-
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="fsrs-undo-btn"
-            disabled={totalUndoCount === 0}
-            onClick={() => void handleUndo()}
-            title={isEn ? 'Undo last rating (Ctrl+Z)' : '撤销上次评分（Ctrl+Z）'}
-          >
-            <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>{isEn ? 'Undo' : '撤销'}</span>
-            {totalUndoCount > 0 && (
-              <span className="font-mono text-[10px] opacity-75">({totalUndoCount})</span>
-            )}
-          </Button>
-
-          <Button
-            type="button"
-            size="xs"
-            variant={settingsOpen ? 'soft' : 'outline'}
-            data-testid="fsrs-deck-settings-btn"
-            onClick={() => {
-              setSettingsTab('schedule');
-              setSettingsOpen((v) => !v);
-            }}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {isEn ? 'Deck Options' : '牌组设置'}
-          </Button>
-
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="fsrs-new-custom-card-btn"
-            onClick={handleOpenCreatePersonalCard}
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {isEn ? 'New Card' : '新建闪卡'}
-          </Button>
-        </div>
-      </div>
-
-      {/* Unified Deck Settings Dialog (hosts Study Rhythm Presets + Schedule/Exam + Auto Rules + Custom Formula) */}
+    <div
+      data-testid="flashcard-session-root"
+      data-study-phase={studyPhase}
+      className={cn(
+        'mx-auto w-full max-w-[940px]',
+        studyPhase === 'studying' ? 'space-y-2.5 pb-4' : 'space-y-4 pb-12',
+      )}
+    >
+      {/* Unified Review Settings Dialog (always mounted so both Setup & Immersive can invoke it seamlessly) */}
       <DeckSettingsDialog
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
@@ -1748,16 +1638,32 @@ export function FlashcardSession() {
         onSaveAutomationRules={(next) => saveCourseSrsAutomationRules(next)}
         suspendedCount={suspendedCards.length}
         onResumeAllSuspended={() => {
+          const suppressedCardIds = new Set(
+            suppressedClozes
+              .map((rec) => rec.suspendedCardId ?? `${rec.courseId}:cloze:${rec.clozeId}`)
+              .filter(Boolean),
+          );
+          let resumedCount = 0;
           for (const card of suspendedCards) {
+            if (suppressedCardIds.has(card.id)) continue;
             void updateFsrsCardMeta(card.id, { suspended: false, paused: false });
+            resumedCount += 1;
           }
           setClockTick(Date.now());
-          showToast(isEn ? 'Resumed all suspended cards' : '已恢复全部暂停闪卡');
+          showToast(
+            resumedCount > 0
+              ? isEn
+                ? `Resumed ${resumedCount} suspended card(s)`
+                : `已恢复 ${resumedCount} 张暂停闪卡`
+              : isEn
+                ? 'Skipped cards belonging to deleted default clozes'
+                : '已跳过对应已删默认挖空的卡片（可在知识卡管理中恢复）',
+          );
         }}
         rhythmPresetsNode={
           <section
             data-testid="fsrs-deck-settings-panel"
-            className="rounded-xl border border-border bg-surface-subtle/40 p-3 space-y-2.5"
+            className="border-b border-border/75 pb-3.5 space-y-2.5"
           >
             <div
               data-testid="fsrs-rhythm-presets"
@@ -1875,8 +1781,197 @@ export function FlashcardSession() {
         }
       />
 
-      {/* Pre-Exam Awareness Banners & Clickable Cram Pill (v4.5 T8.2) */}
-      {showAcademicExamChrome && (
+      {/* Immersive Studying Mode: 36px Slim Top Micro-Bar (Hides Large Header & Filter Clutter) */}
+      {studyPhase === 'studying' ? (
+        <div
+          data-testid="flashcard-immersive-topbar"
+          className="mx-auto flex w-full max-w-[920px] flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/95 px-3 py-1.5 text-xs"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              data-testid="flashcard-exit-immersive-btn"
+              onClick={() => setStudyPhase('setup')}
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>{isEn ? 'Setup' : '返回准备台'}</span>
+            </button>
+            {scopedConceptSet && (
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/35 px-2 py-0.5 text-[10.5px] font-medium text-primary truncate max-w-[180px]">
+                <Bookmark className="h-2.5 w-2.5 shrink-0 fill-current" />
+                <span className="truncate">{scopedLabel || (isEn ? 'Focused' : '专项')}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className="font-mono text-[11px] font-medium text-foreground tabular-nums whitespace-nowrap">
+              {sessionDoneCount} / {totalSession}
+            </span>
+            <div className="hidden sm:block w-24">
+              <Progress value={pct} />
+            </div>
+            <div
+              data-testid="fsrs-three-color-counters"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-subtle/50 px-2 py-0.5 text-[10.5px] font-mono tabular-nums"
+              title={
+                isEn
+                  ? 'Blue: New · Red: Learning · Green: Review'
+                  : '蓝：新卡 · 红：巩固 · 绿：复习'
+              }
+            >
+              <span className="inline-flex items-center gap-1 text-primary font-semibold">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                {dualTrack.counts.newReady}
+              </span>
+              <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
+                <span className="h-1.5 w-1.5 rounded-full bg-sem-core" />
+                {dualTrack.counts.learningActive}
+              </span>
+              <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
+                <span className="h-1.5 w-1.5 rounded-full bg-sem-ok" />
+                {dualTrack.counts.reviewReady}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="xs"
+              variant={immersiveFilterModalOpen || totalActiveCount > 0 ? 'soft' : 'ghost'}
+              data-testid="flashcard-immersive-filter-btn"
+              onClick={() => setImmersiveFilterModalOpen(true)}
+            >
+              <Filter className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>{isEn ? 'Filters' : '筛选'}</span>
+              {totalActiveCount > 0 && (
+                <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
+                  {totalActiveCount}
+                </span>
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              size="xs"
+              variant={settingsOpen ? 'soft' : 'ghost'}
+              data-testid="fsrs-deck-settings-btn"
+              onClick={() => {
+                setSettingsTab('schedule');
+                setSettingsOpen(true);
+              }}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span className="hidden sm:inline">{isEn ? 'Review Settings' : '复习设置'}</span>
+            </Button>
+
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="fsrs-new-custom-card-btn"
+              onClick={handleOpenCreatePersonalCard}
+              title={isEn ? 'New Card' : '新建闪卡'}
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Button>
+
+            <PageInfoButton
+              data-testid="flashcard-guide-btn"
+              {...flashcardInfoProps}
+            />
+          </div>
+        </div>
+      ) : (
+        /* Setup Phase Header: Guide sits cleanly beside h1 (not mixed into action cluster) */
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
+              <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+              {interfaceMode === 'standard'
+                ? isEn
+                  ? `${formatUxTerm('fsrs', 'standard', locale)} · ${Math.round(deckSettings.requestRetention * 100)}% Recall Goal`
+                  : `${formatUxTerm('fsrs', 'standard', locale)} · 目标记住率 ${Math.round(deckSettings.requestRetention * 100)}%`
+                : isEn
+                  ? `Dual-Track Spaced-Review Engine · ${Math.round(deckSettings.requestRetention * 100)}% Target Retention`
+                  : `专业双轨智能复习引擎 · 目标留存率 ${Math.round(deckSettings.requestRetention * 100)}%`}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold tracking-tight">
+                {isEn ? 'Active Recall Flashcards' : '主动回忆抽认卡'}
+              </h1>
+              <PageInfoButton
+                data-testid="flashcard-guide-btn"
+                triggerLabel={isEn ? 'Guide' : '使用指引'}
+                {...flashcardInfoProps}
+              />
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {isEn
+                ? 'Choose your study scope below, then launch Distraction-Free Immersive Mode to focus 100% on the flashcards.'
+                : '先在下方选好复习范围与筛选条件，点击开始后自动收起顶部杂项，进入全专注沉浸横版闪卡模式。'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {/* Classic 3-Color Live Queue Counters */}
+            <div
+              data-testid="fsrs-three-color-counters"
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-mono tabular-nums"
+              title={
+                isEn
+                  ? 'Blue: New cards today · Red: Intra-day learning/relearning · Green: Long-term reviews due'
+                  : '蓝：今日待学新卡 · 红：当日巩固/重学 · 绿：到期长期复习'
+              }
+            >
+              <span className="inline-flex items-center gap-1 text-primary font-semibold">
+                <span className="h-2 w-2 rounded-full bg-primary" />
+                {dualTrack.counts.newReady}
+              </span>
+              <span className="text-border">·</span>
+              <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
+                <span className="h-2 w-2 rounded-full bg-sem-core" />
+                {dualTrack.counts.learningActive}
+              </span>
+              <span className="text-border">·</span>
+              <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
+                <span className="h-2 w-2 rounded-full bg-sem-ok" />
+                {dualTrack.counts.reviewReady}
+              </span>
+            </div>
+
+            <Button
+              type="button"
+              size="xs"
+              variant={settingsOpen ? 'soft' : 'outline'}
+              data-testid="fsrs-deck-settings-btn"
+              onClick={() => {
+                setSettingsTab('schedule');
+                setSettingsOpen((v) => !v);
+              }}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {isEn ? 'Review Settings' : '复习设置'}
+            </Button>
+
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="fsrs-new-custom-card-btn"
+              onClick={handleOpenCreatePersonalCard}
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {isEn ? 'New Card' : '新建闪卡'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Pre-Exam Awareness Banners & Setup Filter Panel (hidden during studying for clean immersive viewport) */}
+      {studyPhase === 'setup' && showAcademicExamChrome && (
         <>
           {examHorizonPhase === 'expired' &&
             examDate &&
@@ -2014,8 +2109,8 @@ export function FlashcardSession() {
         </div>
       )}
 
-      {/* Scoped Collection / Remediation Banner (preserved cleanly when navigated from Collections / ConceptFilterBar) */}
-      {scopedConceptSet && (
+      {/* Scoped Collection / Remediation Banner (Setup Phase) */}
+      {studyPhase === 'setup' && scopedConceptSet && (
         <section
           data-testid="flashcard-scope-banner"
           className="rounded-xl border border-primary/35 bg-primary-soft/35 px-4 py-3"
@@ -2063,148 +2158,199 @@ export function FlashcardSession() {
         </section>
       )}
 
-      {/* In-Flow Dual-State Collapsible Filter Bar (C10 Carrier B · V48-3 — React.memo isolated from clockTick & flipped) */}
-      <FlashcardInlineFilterPanel
-        open={filterBarOpen}
-        onOpenChange={setFilterBarOpen}
-        isEn={isEn}
-        locale={locale}
-        showAcademicExamChrome={showAcademicExamChrome}
-        isScopedConceptMode={Boolean(scopedConceptSet)}
-        scope={scope}
-        onScopeChange={handleScopeChange}
-        dueCount={dualTrack.queue.length}
-        allCount={unitScopedCards.length}
-        cramCount={cramMatchedCards.length}
-        queueCount={queue.length}
-        matchedCount={unitScopedCards.length}
-        examDateTime={examDate}
-        daysUntilExam={daysUntilExam}
-        remainingExamLabel={remainingExamLabel}
-        onSaveExamDateTime={saveCourseExamDateTime}
-        onOpenExamScheduleSettings={handleOpenExamScheduleSettings}
-        rescheduleLongTerm={Boolean(cramCriteria.rescheduleLongTerm)}
-        onToggleRescheduleLongTerm={handleToggleRescheduleLongTerm}
-        hasLocalCramPass={localCramQueueIds !== null}
-        onResetLocalCramPass={handleResetLocalCramPass}
-        unitOptions={unitOptions}
-        totalUnitCount={activeCourse.modules.length}
-        weakUnitIds={weakUnitIds}
-        selectedModuleIds={selectedModuleIds}
-        onSelectedModuleIdsChange={handleSelectedModuleIdsChange}
-        cardTypeFilter={cardTypeFilter}
-        onCardTypeFilterChange={handleCardTypeFilterChange}
-        selectedImportanceTiers={selectedImportanceTiers}
-        importanceFacetCounts={importanceFacetCounts}
-        onToggleImportanceTier={toggleImportanceTier}
-        onApplyQuickImportanceTiers={applyQuickImportanceTiers}
-        cramCriteria={cramCriteria}
-        onToggleFlagColor={handleToggleFlagColor}
-        onUpdateSignalCriteria={handleUpdateSignalCriteria}
-        availableDeckTags={availableDeckTags}
-        hiddenActiveCount={hiddenActiveCount}
-        totalActiveCount={totalActiveCount}
-        activeFilterChips={activeFilterChips}
-        shortcutHint={shortcutBindings['toggle-filter-bar'] ? filterBarKeyLabel : undefined}
-        onResetAll={resetAllFilters}
-      />
+      {/* Setup Phase: In-Flow Filter Panel + Suspended Recovery + Launch Card */}
+      {studyPhase === 'setup' && (
+        <>
+          {/* In-Flow Dual-State Collapsible Filter Bar (C10 Carrier B · V48-3 — React.memo isolated from clockTick & flipped) */}
+          <FlashcardInlineFilterPanel
+            open={filterBarOpen}
+            onOpenChange={setFilterBarOpen}
+            isEn={isEn}
+            locale={locale}
+            showAcademicExamChrome={showAcademicExamChrome}
+            isScopedConceptMode={Boolean(scopedConceptSet)}
+            scope={scope}
+            onScopeChange={handleScopeChange}
+            dueCount={dualTrack.queue.length}
+            allCount={unitScopedCards.length}
+            cramCount={cramMatchedCards.length}
+            queueCount={queue.length}
+            matchedCount={unitScopedCards.length}
+            examDateTime={examDate}
+            daysUntilExam={daysUntilExam}
+            remainingExamLabel={remainingExamLabel}
+            onSaveExamDateTime={saveCourseExamDateTime}
+            onOpenExamScheduleSettings={handleOpenExamScheduleSettings}
+            rescheduleLongTerm={Boolean(cramCriteria.rescheduleLongTerm)}
+            onToggleRescheduleLongTerm={handleToggleRescheduleLongTerm}
+            hasLocalCramPass={localCramQueueIds !== null}
+            onResetLocalCramPass={handleResetLocalCramPass}
+            unitOptions={unitOptions}
+            totalUnitCount={activeCourse.modules.length}
+            weakUnitIds={weakUnitIds}
+            selectedModuleIds={selectedModuleIds}
+            onSelectedModuleIdsChange={handleSelectedModuleIdsChange}
+            cardTypeFilter={cardTypeFilter}
+            onCardTypeFilterChange={handleCardTypeFilterChange}
+            selectedImportanceTiers={selectedImportanceTiers}
+            importanceFacetCounts={importanceFacetCounts}
+            onToggleImportanceTier={toggleImportanceTier}
+            onApplyQuickImportanceTiers={applyQuickImportanceTiers}
+            cramCriteria={cramCriteria}
+            onToggleFlagColor={handleToggleFlagColor}
+            onUpdateSignalCriteria={handleUpdateSignalCriteria}
+            availableDeckTags={availableDeckTags}
+            hiddenActiveCount={hiddenActiveCount}
+            totalActiveCount={totalActiveCount}
+            activeFilterChips={activeFilterChips}
+            shortcutHint={shortcutBindings['toggle-filter-bar'] ? filterBarKeyLabel : undefined}
+            onResetAll={resetAllFilters}
+          />
 
-      {/* Suspended & Buried-Today Recovery Strip (All card types supported) */}
-      {(suspendedCards.length > 0 || buriedTodayCards.length > 0) && (
-        <div
-          data-testid="fsrs-paused-cards-strip"
-          className="rounded-xl border border-border bg-surface-subtle/50 px-3.5 py-2.5 text-xs space-y-2"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 font-medium text-foreground">
-              <PauseCircle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-              <span>
-                {isEn
-                  ? `${suspendedCards.length} suspended · ${buriedTodayCards.length} buried today`
-                  : `已暂停 ${suspendedCards.length} 张 · 今日搁置 ${buriedTodayCards.length} 张`}
-              </span>
-            </span>
-            <div className="flex items-center gap-3">
-              {buriedTodayCards.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void Promise.all(
-                      buriedTodayCards.map((c) =>
-                        updateFsrsCardMeta(c.id, { buriedUntilDate: undefined }),
-                      ),
-                    ).then(() => {
-                      setClockTick(Date.now());
-                      showToast(isEn ? 'Unburied today’s cards' : '已解除全部今日搁置卡片');
-                    });
-                  }}
-                  className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                >
-                  {isEn ? 'Unbury All' : '取消全部搁置'}
-                </button>
-              )}
+          {(suspendedCards.length > 0 || buriedTodayCards.length > 0) && (
+            <div
+              data-testid="fsrs-paused-cards-strip"
+              className="rounded-xl border border-border bg-surface-subtle/50 px-3.5 py-2.5 text-xs space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                  <PauseCircle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+                  <span>
+                    {isEn
+                      ? `${suspendedCards.length} suspended · ${buriedTodayCards.length} buried today`
+                      : `已暂停 ${suspendedCards.length} 张 · 今日搁置 ${buriedTodayCards.length} 张`}
+                  </span>
+                </span>
+                <div className="flex items-center gap-3">
+                  {buriedTodayCards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void Promise.all(
+                          buriedTodayCards.map((c) =>
+                            updateFsrsCardMeta(c.id, { buriedUntilDate: undefined }),
+                          ),
+                        ).then(() => {
+                          setClockTick(Date.now());
+                          showToast(isEn ? 'Unburied today’s cards' : '已解除全部今日搁置卡片');
+                        });
+                      }}
+                      className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                    >
+                      {isEn ? 'Unbury All' : '取消全部搁置'}
+                    </button>
+                  )}
+                  {suspendedCards.length > 0 && (
+                    <button
+                      type="button"
+                      data-testid="fsrs-resume-all-paused-btn"
+                      onClick={() => {
+                        const suppressedCardIds = new Set(
+                          suppressedClozes
+                            .map((rec) => rec.suspendedCardId ?? `${rec.courseId}:cloze:${rec.clozeId}`)
+                            .filter(Boolean),
+                        );
+                        const eligible = suspendedCards.filter((c) => !suppressedCardIds.has(c.id));
+                        void Promise.all(
+                          eligible.map((c) =>
+                            updateFsrsCardMeta(c.id, { suspended: false, paused: false }),
+                          ),
+                        ).then(() => {
+                          setClockTick(Date.now());
+                          showToast(
+                            eligible.length > 0
+                              ? isEn
+                                ? `Resumed ${eligible.length} suspended card(s)`
+                                : `已恢复 ${eligible.length} 张暂停闪卡`
+                              : isEn
+                                ? 'Skipped cards belonging to deleted default clozes'
+                                : '已跳过对应已删默认挖空的卡片（可在知识卡管理中恢复）',
+                          );
+                        });
+                      }}
+                      className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                    >
+                      {isEn ? 'Resume All Suspended' : '恢复全部暂停'}
+                    </button>
+                  )}
+                </div>
+              </div>
               {suspendedCards.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="fsrs-resume-all-paused-btn"
-                  onClick={() => {
-                    void Promise.all(
-                      suspendedCards.map((c) =>
-                        updateFsrsCardMeta(c.id, { suspended: false, paused: false }),
-                      ),
-                    ).then(() => {
-                      setClockTick(Date.now());
-                      showToast(isEn ? 'Resumed all suspended cards' : '已恢复全部暂停闪卡');
-                    });
+                <SuspendedCardsPaginatedList
+                  cards={suspendedCards}
+                  isEn={isEn}
+                  onResume={(card) => {
+                    void updateFsrsCardMeta(card.id, { suspended: false, paused: false }).then(() =>
+                      setClockTick(Date.now()),
+                    );
+                    showToast(isEn ? `Resumed "${card.title}"` : `已恢复「${card.title}」`);
                   }}
-                  className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                >
-                  {isEn ? 'Resume All Suspended' : '恢复全部暂停'}
-                </button>
+                />
               )}
             </div>
-          </div>
-          {suspendedCards.length > 0 && (
-            <SuspendedCardsPaginatedList
-              cards={suspendedCards}
-              isEn={isEn}
-              onResume={(card) => {
-                void updateFsrsCardMeta(card.id, { suspended: false, paused: false }).then(() =>
-                  setClockTick(Date.now()),
-                );
-                showToast(isEn ? `Resumed "${card.title}"` : `已恢复「${card.title}」`);
-              }}
-            />
           )}
-        </div>
+
+          {currentCard && (
+            <section
+              data-testid="flashcard-setup-launch-card"
+              className="rounded-2xl border border-primary/30 bg-surface p-6 text-center space-y-4 shadow-xs"
+            >
+              <div className="space-y-1">
+                <div className="text-xs font-medium text-primary">
+                  {isEn ? 'Ready for Distraction-Free Review' : '复习队列已就绪 · 沉浸横版专注模式'}
+                </div>
+                <h2 className="text-xl font-semibold text-foreground tabular-nums">
+                  {isEn
+                    ? `${queue.length} card(s) ready in queue`
+                    : `当前队列共 ${queue.length} 张待复习闪卡`}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {isEn
+                    ? `Click card or Space/Enter to flip · → / J auto-rates "${quickNextRatingLabel}" · ← / K undoes (max 5 steps).`
+                    : `进入后自动收起顶部标题与大筛选栏 · 点击卡片或 Space/Enter 翻面翻回 · → / J 自动「${quickNextRatingLabel}」· ← / K 撤回上一题（最多 5 步）。`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <Button
+                  type="button"
+                  size="default"
+                  variant="default"
+                  data-testid="flashcard-start-immersive-btn"
+                  onClick={() => {
+                    setFlipped(false);
+                    setStudyPhase('studying');
+                  }}
+                  className="px-6"
+                >
+                  <Play className="h-4 w-4 fill-current" strokeWidth={1.75} />
+                  {sessionDoneCount > 0
+                    ? isEn
+                      ? `Continue Immersive Review (${queue.length} left)`
+                      : `继续沉浸复习（剩余 ${queue.length} 张）`
+                    : isEn
+                      ? `Start Immersive Review (${queue.length})`
+                      : `开始沉浸复习（共 ${queue.length} 张）`}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setSettingsTab('schedule');
+                    setSettingsOpen(true);
+                  }}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {isEn ? 'Review Settings' : '调整复习设置'}
+                </Button>
+              </div>
+            </section>
+          )}
+        </>
       )}
 
-      {/* Session Progress Bar */}
-      <div className="mx-auto w-full max-w-[900px] space-y-1.5">
-        <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
-          <span>
-            {isEn
-              ? `Reviewed ${sessionDoneCount} this session`
-              : `本轮已完成 ${sessionDoneCount} 张`}
-            {scope === 'due' && dualTrack.frontIsLearnAhead && (
-              <span className="ml-2 text-sem-warn font-medium">
-                {isEn
-                  ? `· Learn Ahead (${deckSettings.learnAheadMinutes}m buffer)`
-                  : `· 提前巩固（Learn Ahead ${deckSettings.learnAheadMinutes}m 缓冲）`}
-              </span>
-            )}
-          </span>
-          <span>
-            {isEn
-              ? `${queue.length} remaining in queue`
-              : `当前队列剩余 ${queue.length} 张`}
-          </span>
-        </div>
-        <Progress value={pct} />
-      </div>
-
-      {/* Active Flashcard OR Waiting Reflow / Completion State */}
-      {!currentCard ? (
+      {/* Active Immersive Flashcard OR Empty/Waiting State */}
+      {(studyPhase === 'studying' || !currentCard) && (!currentCard ? (
         <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
           {scope === 'due' && waitingWakeupMin !== null ? (
             <>
@@ -2324,18 +2470,6 @@ export function FlashcardSession() {
           !isPersonalFlashcard(currentCard)
             ? buildConceptCardFrontHtml(linkedConcept, locale)
             : currentCard.frontHtml;
-        const parsedStability = (() => {
-          try {
-            return Number(deserializeCard(currentCard.cardJson)?.stability ?? 0);
-          } catch {
-            return 0;
-          }
-        })();
-        const isMatureConceptCard =
-          currentCard.cardType === 'concept' &&
-          (currentCard.reps >= 4 || parsedStability >= 21) &&
-          effectiveFrontHtml.includes('data-sk-recall-cues');
-        const cuesHidden = isMatureConceptCard && !showMatureCues;
         const resolvedMnemonic =
           currentCard.userMnemonic ||
           (currentCard.conceptId ? getConceptUserMnemonic(currentCard.conceptId) : undefined) ||
@@ -2544,718 +2678,302 @@ export function FlashcardSession() {
         );
 
         const isCurrentPersonalCard = isPersonalFlashcard(currentCard);
-        const currentFlagTooltip = currentCard.flagColor
-          ? formatStudyColorTooltip(
-              'flag',
-              currentCard.flagColor,
-              colorLegends,
-              locale,
-              t('flags.buttonTooltip'),
-            )
-          : t('flags.buttonTooltip');
 
-        if (viewMode === 'vertical_feed') {
-          const feedMoreMenu = feedMoreMenuOpen ? (
-            <div
-              data-sk-popover="true"
-              className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-subtle/65 px-4 py-2 text-xs"
-            >
-              {/* Shared 5-color flag picker trigger (wires user custom color legend tooltip & inline label) */}
-              <Button
-                ref={feedFlagButtonRef}
-                type="button"
-                size="xs"
-                variant="outline"
-                data-testid="fsrs-feed-flag-picker-btn"
-                title={currentFlagTooltip}
-                onClick={() => setFlagMenuOpen((v) => !v)}
-              >
-                <Flag
-                  className={cn(
-                    'h-3 w-3',
-                    currentCard.flagColor
-                      ? cn('fill-current', FLAG_META[currentCard.flagColor].textClass)
-                      : 'text-muted-foreground',
-                  )}
-                  strokeWidth={1.75}
-                />
-                <span>
-                  {currentCard.flagColor
-                    ? formatStudyColorTooltip('flag', currentCard.flagColor, colorLegends, locale)
-                    : isEn
-                      ? 'Flag'
-                      : '5 色标旗'}
-                </span>
-              </Button>
-
-              {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
-                <div className="inline-flex items-center gap-0.5 rounded-md border border-border bg-surface px-1 py-0.5">
+        // Adjacent Vertical More Column beside right rail (ZERO duplicate Flag button!)
+        const moreColumnNode = (
+          <div className="flex flex-col gap-1 text-xs">
+            {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
+              <div className="border-b border-border/70 pb-1.5 mb-0.5 space-y-1">
+                <div className="px-1 text-[10px] font-medium text-muted-foreground">
+                  {isEn ? 'Concept Mastery (1–5)' : '同步知识点熟练度'}
+                </div>
+                <div className="flex items-center justify-between gap-0.5">
                   {MASTERY_LEVELS.map((lv) => (
                     <button
                       key={lv.level}
                       type="button"
                       onClick={() => void setConceptMastery(currentCard.conceptId, lv.status)}
                       className={cn(
-                        'inline-flex h-5 w-5 items-center justify-center rounded text-[10.5px] font-mono cursor-pointer',
+                        'inline-flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-mono cursor-pointer transition-colors',
                         linkedMasteryLevel === lv.level
                           ? 'bg-primary text-primary-foreground font-semibold'
-                          : 'text-muted-foreground hover:bg-surface-subtle',
+                          : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
                       )}
                     >
                       {lv.level}
                     </button>
                   ))}
                 </div>
-              )}
-
-              {/* Folded low-frequency actions accessible inside More on <=780px short viewports */}
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                data-testid="feed-more-mnemonic-btn"
-                className="[@media(min-height:781px)]:hidden"
-                onClick={() => {
-                  setMnemonicDraft(currentCard.userMnemonic ?? '');
-                  setEditingMnemonicCardId((prev) =>
-                    prev === currentCard.id ? null : currentCard.id,
-                  );
-                  setEditingTagsCardId(null);
-                  setFeedMoreMenuOpen(false);
-                }}
-              >
-                <Lightbulb className="h-3 w-3" strokeWidth={1.75} />
-                {isEn ? 'Mnemonic' : '口诀'}
-              </Button>
-
-              {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  data-testid="feed-more-origin-btn"
-                  className="[@media(min-height:781px)]:hidden"
-                  onClick={() => {
-                    openConceptDrawer(currentCard.conceptId);
-                    setFeedMoreMenuOpen(false);
-                  }}
-                >
-                  <BookOpen className="h-3 w-3" strokeWidth={1.75} />
-                  {isEn ? 'Source Card' : '原卡'}
-                </Button>
-              )}
-
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  setTagsDraft((currentCard.deckTags ?? []).join(', '));
-                  setEditingTagsCardId((prev) => (prev === currentCard.id ? null : currentCard.id));
-                  setEditingMnemonicCardId(null);
-                }}
-              >
-                <Tag className="h-3 w-3" strokeWidth={1.75} />
-                {isEn ? 'Tags' : '标签'}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  void updateFsrsCardMeta(currentCard.id, { buriedUntilDate: todayYmd }).then(() =>
-                    setClockTick(Date.now()),
-                  );
-                  setFlipped(false);
-                  setFeedMoreMenuOpen(false);
-                  showToast(isEn ? 'Buried card until tomorrow' : '已搁置至明日再出现');
-                }}
-              >
-                <EyeOff className="h-3 w-3" strokeWidth={1.75} />
-                {isEn ? 'Skip Today' : '今天先跳过'}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  void updateFsrsCardMeta(currentCard.id, {
-                    suspended: true,
-                    paused: true,
-                  }).then(() => setClockTick(Date.now()));
-                  setFlipped(false);
-                  setFeedMoreMenuOpen(false);
-                  showToast(isEn ? 'Suspended card' : '已暂停此闪卡');
-                }}
-              >
-                <PauseCircle className="h-3 w-3" strokeWidth={1.75} />
-                {isEn ? 'Suspend' : '暂停'}
-              </Button>
-              {isCurrentPersonalCard && (
-                <>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    data-testid="feed-more-edit-personal-card"
-                    onClick={() => {
-                      handleOpenEditPersonalCard(currentCard);
-                      setFeedMoreMenuOpen(false);
-                    }}
-                  >
-                    <Edit3 className="h-3 w-3" strokeWidth={1.75} />
-                    {isEn ? 'Edit Personal Card' : '编辑此个人闪卡'}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    data-testid="feed-more-delete-personal-card"
-                    onClick={() => void handleDeletePersonalCard(currentCard)}
-                  >
-                    <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                    {isEn ? 'Delete' : '删除'}
-                  </Button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => setFeedMoreMenuOpen(false)}
-                className="ml-auto inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-            </div>
-          ) : null;
-
-          return (
-            <div className="relative">
-              <div
-                ref={feedFlagAnchorRef}
-                aria-hidden="true"
-                className="pointer-events-none absolute right-3 top-3 h-0 w-0"
-              />
-              <VerticalFeedStage
-                card={currentCard}
-                nextCardPreviewTitle={nextCardPreviewTitle}
-                linkedConcept={linkedConcept ?? null}
-                cardHeaderNode={cardBadgeAndTitleNode}
-                frontHtml={effectiveFrontHtml}
-                backHtml={currentCard.backHtml}
-                flipped={flipped}
-                isEn={isEn}
-                gradePreviews={gradePreviews}
-                resolvedMnemonic={resolvedMnemonic}
-                annotations={currentCardAnnotations}
-                undoAvailableCount={swipeUndoAvailableCount}
-                showFirstTimeBanner={!flashcardUiPrefs.feedGuideSeen}
-                onDismissFirstTimeBanner={() =>
-                  void saveFlashcardUiPrefs({ ...flashcardUiPrefs, feedGuideSeen: true })
-                }
-                onFlipToBack={() => setFlipped(true)}
-                onFlipToFront={() => setFlipped(false)}
-                onRate={(grade) => void handleRate(grade)}
-                onUndoSwipe={() => void handleSwipeUndo()}
-                onToggleFlag={() => {
-                  const nextColor: FlagColor | null = currentCard.flagColor
-                    ? null
-                    : (lastFlashcardFlagRef.current ?? lastUsedFlagColor ?? 'red');
-                  applyCurrentCardFlag(nextColor);
-                }}
-                onToggleStar={() => {
-                  const nextStarred = !currentCard.starred;
-                  void updateFsrsCardMeta(currentCard.id, { starred: nextStarred });
-                }}
-                onOpenAnnotations={() => {
-                  if (currentCard.conceptId) {
-                    openConceptAnnotationsDrawer(currentCard.conceptId);
-                  } else {
-                    showToast(
-                      isEn
-                        ? 'Personal custom card without linked concept'
-                        : '此个人闪卡暂未关联知识卡批注',
-                    );
-                  }
-                }}
-                onEditMnemonic={() => {
-                  setMnemonicDraft(currentCard.userMnemonic ?? '');
-                  setEditingMnemonicCardId((prev) =>
-                    prev === currentCard.id ? null : currentCard.id,
-                  );
-                  setEditingTagsCardId(null);
-                }}
-                onOpenOriginCard={
-                  currentCard.conceptId && activeCourse.concepts[currentCard.conceptId]
-                    ? () => openConceptDrawer(currentCard.conceptId)
-                    : undefined
-                }
-                onEditPersonalCard={
-                  isCurrentPersonalCard
-                    ? () => handleOpenEditPersonalCard(currentCard)
-                    : undefined
-                }
-                onOpenMoreActions={() => setFeedMoreMenuOpen((v) => !v)}
-                onOpenDeckSettings={() => {
-                  setSettingsTab('schedule');
-                  setSettingsOpen(true);
-                }}
-                moreMenuNode={feedMoreMenu}
-                extraOverlayNode={cardInlineEditorsNode}
-                guideOpen={guideOpen}
-                onGuideOpenChange={setGuideOpen}
-                externalBodyScrollRef={feedBodyScrollRef}
-              />
-            </div>
-          );
-        }
-
-        // Mode A: Classic Horizontal Card Stage (reusing shared FlashcardCardFace, matching 820px hero width)
-        return (
-        <div
-          data-testid="standard-flashcard-stage"
-          className="mx-auto w-full max-w-[820px] rounded-2xl border border-border bg-surface overflow-hidden"
-        >
-          {/* Leech Banner + Inline Tag/Mnemonic Editors */}
-          {cardInlineEditorsNode}
-
-          {/* Top Governance Bar (All Card Types: Flags, Star, Bidirectional Mastery 1–5, Bury, Suspend, Mnemonic) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/50 px-5 py-3">
-            {cardBadgeAndTitleNode}
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* Bidirectional 1-5 Concept Mastery Sync */}
-              {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
-                <div
-                  data-testid="fsrs-mastery-sync-bar"
-                  className="inline-flex items-center gap-0.5 rounded-md border border-border bg-surface px-1 py-0.5"
-                  title={isEn ? 'Sync linked concept mastery (1–5)' : '双向同步关联知识点掌握度 (1–5)'}
-                >
-                  {MASTERY_LEVELS.map((lv) => {
-                    const active = linkedMasteryLevel === lv.level;
-                    return (
-                      <button
-                        key={lv.level}
-                        type="button"
-                        onClick={() => void setConceptMastery(currentCard.conceptId, lv.status)}
-                        className={cn(
-                          'inline-flex h-5 w-5 items-center justify-center rounded text-[10.5px] font-mono transition-colors cursor-pointer',
-                          active
-                            ? 'bg-primary text-primary-foreground font-semibold'
-                            : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
-                        )}
-                      >
-                        {lv.level}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Star / Favorite Toggle (All cards) */}
-              <button
-                type="button"
-                data-testid="fsrs-card-star-btn"
-                title={isEn ? 'Star / Favorite card' : '收藏星标'}
-                onClick={() => {
-                  const next = !currentCard.starred;
-                  void updateFsrsCardMeta(currentCard.id, { starred: next });
-                }}
-                className={cn(
-                  'inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface transition-colors cursor-pointer',
-                  currentCard.starred
-                    ? 'text-sem-warn border-sem-warn/50 bg-sem-warn-soft/35'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Star
-                  className={cn('h-3.5 w-3.5', currentCard.starred && 'fill-current')}
-                  strokeWidth={1.75}
-                />
-              </button>
-
-              {/* Shared 5-Color Flag Picker Trigger (wires user custom color legend tooltip; Shift+F / 6–0 / F) */}
-              <button
-                ref={flagButtonRef}
-                type="button"
-                data-testid="fsrs-card-flag-btn"
-                aria-haspopup="menu"
-                aria-expanded={flagMenuOpen}
-                title={currentFlagTooltip}
-                onClick={() => setFlagMenuOpen((v) => !v)}
-                className={cn(
-                  'inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  currentCard.flagColor
-                    ? FLAG_META[currentCard.flagColor].textClass
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Flag
-                  className={cn('h-3.5 w-3.5', currentCard.flagColor && 'fill-current')}
-                  strokeWidth={1.75}
-                />
-              </button>
-
-              {/* Card-level Custom Deck Tags Toggle */}
-              <button
-                type="button"
-                data-testid="fsrs-card-tags-btn"
-                title={isEn ? 'Edit custom deck tags' : '编辑自定义分组标签'}
-                onClick={() => {
-                  setTagsDraft((currentCard.deckTags ?? []).join(', '));
-                  setEditingTagsCardId((prev) =>
-                    prev === currentCard.id ? null : currentCard.id,
-                  );
-                  setEditingMnemonicCardId(null);
-                }}
-                className={cn(
-                  'inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface transition-colors cursor-pointer',
-                  (currentCard.deckTags?.length ?? 0) > 0
-                    ? 'text-primary border-primary/40 bg-primary-soft/30'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Tag className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-
-              {/* Card-level Mnemonic Toggle */}
-              <button
-                type="button"
-                data-testid="fsrs-card-mnemonic-btn"
-                title={isEn ? 'Edit personal mnemonic cue' : '添加/编辑个人速记口诀'}
-                onClick={() => {
-                  setMnemonicDraft(currentCard.userMnemonic ?? '');
-                  setEditingMnemonicCardId((prev) =>
-                    prev === currentCard.id ? null : currentCard.id,
-                  );
-                }}
-                className={cn(
-                  'inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface transition-colors cursor-pointer',
-                  currentCard.userMnemonic
-                    ? 'text-primary border-primary/40 bg-primary-soft/30'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Lightbulb className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-
-              {/* Annotations Quick Access (with Front Spoiler Guard) */}
-              {currentCard.conceptId && (
-                <button
-                  type="button"
-                  data-testid="fsrs-card-annotations-btn"
-                  title={
-                    isEn
-                      ? `Open concept annotations (${currentCardAnnotations.length})`
-                      : `打开知识点批注与笔记（${currentCardAnnotations.length}）`
-                  }
-                  onClick={() => {
-                    if (!flipped && currentCardAnnotations.length > 0 && !showFrontAnnotations) {
-                      setShowFrontAnnotations(true);
-                      return;
-                    }
-                    openConceptAnnotationsDrawer(currentCard.conceptId);
-                  }}
-                  className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded border border-border bg-surface px-1.5 text-[10.5px] font-mono transition-colors cursor-pointer',
-                    currentCardAnnotations.length > 0
-                      ? 'text-primary border-primary/35 bg-primary-soft/25'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <MessageSquare className="h-3 w-3" strokeWidth={1.75} />
-                  {currentCardAnnotations.length > 0 && <span>{currentCardAnnotations.length}</span>}
-                </button>
-              )}
-
-              {/* Bury Today (All cards) */}
-              <button
-                type="button"
-                data-testid="fsrs-card-bury-btn"
-                title={isEn ? 'Skip until tomorrow' : '今天先跳过（明日再出现）'}
-                onClick={() => {
-                  void updateFsrsCardMeta(currentCard.id, { buriedUntilDate: todayYmd }).then(() =>
-                    setClockTick(Date.now()),
-                  );
-                  setFlipped(false);
-                  showToast(isEn ? 'Buried card until tomorrow' : '已搁置至明日再出现');
-                }}
-                className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-
-              {/* Permanent Suspend (All cards) */}
-              <button
-                type="button"
-                data-testid="fsrs-card-suspend-btn"
-                title={isEn ? 'Suspend card permanently' : '永久暂停此闪卡'}
-                onClick={() => {
-                  void updateFsrsCardMeta(currentCard.id, {
-                    suspended: true,
-                    paused: true,
-                  }).then(() => setClockTick(Date.now()));
-                  setFlipped(false);
-                  showToast(isEn ? 'Suspended card (recoverable above)' : '已暂停此闪卡（可在上方恢复）');
-                }}
-                className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-
-              {isCurrentPersonalCard && (
-                <>
-                  <button
-                    type="button"
-                    data-testid="fsrs-edit-custom-card-btn"
-                    title={isEn ? 'Edit personal flashcard' : '编辑此个人闪卡'}
-                    onClick={() => handleOpenEditPersonalCard(currentCard)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-foreground cursor-pointer"
-                  >
-                    <Edit3 className="h-3 w-3" strokeWidth={1.75} />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="fsrs-delete-custom-card-btn"
-                    title={isEn ? 'Delete personal flashcard' : '删除此个人闪卡'}
-                    onClick={() => void handleDeletePersonalCard(currentCard)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface text-muted-foreground hover:text-sem-core cursor-pointer"
-                  >
-                    <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                  </button>
-                </>
-              )}
-
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {isEn ? `${currentCard.reps}×` : `${currentCard.reps}次`}
-              </span>
-
-              {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => openConceptDrawer(currentCard.conceptId)}
-                >
-                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {isEn ? 'Concept' : '原知识卡'}
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {/* Front Anti-Spoiler Annotation Confirmation Strip */}
-          {!flipped && showFrontAnnotations && currentCard.conceptId && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sem-warn/30 bg-sem-warn-soft/25 px-5 py-2 text-xs">
-              <span className="text-muted-foreground">
-                {isEn
-                  ? 'Annotations may reveal the answer before you recall. Open anyway?'
-                  : '当前在提问面，直接查看批注可能提前剧透答案。确定打开批注抽屉吗？'}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    setShowFrontAnnotations(false);
-                    openConceptAnnotationsDrawer(currentCard.conceptId);
-                  }}
-                >
-                  {isEn ? 'Open Annotations' : '继续查看批注'}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setShowFrontAnnotations(false)}
-                >
-                  {t('common.cancel')}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Shared Front/Back Card Content Face (Mode A & Mode B share identical rendering) */}
-          <div className={cn('p-6 sm:p-8 min-h-[200px] space-y-3', cuesHidden && '[&_[data-sk-recall-cues]]:hidden')}>
-            {isMatureConceptCard && !flipped && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  data-testid="fsrs-toggle-mature-cues-btn"
-                  onClick={() => setShowMatureCues((v) => !v)}
-                  className="rounded-md border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-soft/40 transition-colors cursor-pointer"
-                >
-                  {showMatureCues
-                    ? isEn
-                      ? 'Hide recall hints'
-                      : '收起回忆提示'
-                    : isEn
-                      ? 'Show recall hints'
-                      : '显示回忆提示'}
-                </button>
               </div>
             )}
 
-            <FlashcardCardFace
+            {/* Folded low-frequency actions accessible inside More on <=780px short viewports */}
+            <button
+              type="button"
+              data-testid="feed-more-mnemonic-btn"
+              className="[@media(min-height:781px)]:hidden flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+              onClick={() => {
+                setMnemonicDraft(currentCard.userMnemonic ?? '');
+                setEditingMnemonicCardId((prev) =>
+                  prev === currentCard.id ? null : currentCard.id,
+                );
+                setEditingTagsCardId(null);
+                setFeedMoreMenuOpen(false);
+              }}
+            >
+              <Lightbulb className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span>{isEn ? 'Mnemonic' : '口诀'}</span>
+            </button>
+
+            {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
+              <button
+                type="button"
+                data-testid="feed-more-origin-btn"
+                className="[@media(min-height:781px)]:hidden flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+                onClick={() => {
+                  openConceptDrawer(currentCard.conceptId);
+                  setFeedMoreMenuOpen(false);
+                }}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <span>{isEn ? 'Source Card' : '原卡'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+              onClick={() => {
+                setTagsDraft((currentCard.deckTags ?? []).join(', '));
+                setEditingTagsCardId((prev) => (prev === currentCard.id ? null : currentCard.id));
+                setEditingMnemonicCardId(null);
+                setFeedMoreMenuOpen(false);
+              }}
+            >
+              <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span>{isEn ? 'Deck Tags' : '分组标签'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+              onClick={() => {
+                void updateFsrsCardMeta(currentCard.id, { buriedUntilDate: todayYmd }).then(() =>
+                  setClockTick(Date.now()),
+                );
+                setFlipped(false);
+                setFeedMoreMenuOpen(false);
+                showToast(isEn ? 'Buried card until tomorrow' : '已搁置至明日再出现');
+              }}
+            >
+              <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span>{isEn ? 'Skip Today' : '今天先跳过'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+              onClick={() => {
+                void updateFsrsCardMeta(currentCard.id, {
+                  suspended: true,
+                  paused: true,
+                }).then(() => setClockTick(Date.now()));
+                setFlipped(false);
+                setFeedMoreMenuOpen(false);
+                showToast(isEn ? 'Suspended card' : '已暂停此闪卡');
+              }}
+            >
+              <PauseCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span>{isEn ? 'Suspend Card' : '暂停此闪卡'}</span>
+            </button>
+
+            {isCurrentPersonalCard && (
+              <>
+                <div className="my-0.5 border-t border-border/70" />
+                <button
+                  type="button"
+                  data-testid="feed-more-edit-personal-card"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+                  onClick={() => {
+                    handleOpenEditPersonalCard(currentCard);
+                    setFeedMoreMenuOpen(false);
+                  }}
+                >
+                  <Edit3 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{isEn ? 'Edit Card' : '编辑个人闪卡'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="feed-more-delete-personal-card"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sem-core hover:bg-sem-core-soft/45 transition-colors cursor-pointer"
+                  onClick={() => void handleDeletePersonalCard(currentCard)}
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>{isEn ? 'Delete Card' : '删除此闪卡'}</span>
+                </button>
+              </>
+            )}
+          </div>
+        );
+
+        return (
+          <div className="relative">
+            <div
+              ref={feedFlagAnchorRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute right-3 top-3 h-0 w-0"
+            />
+            <VerticalFeedStage
               card={currentCard}
+              nextCardPreviewTitle={nextCardPreviewTitle}
               linkedConcept={linkedConcept ?? null}
+              cardHeaderNode={cardBadgeAndTitleNode}
               frontHtml={effectiveFrontHtml}
               backHtml={currentCard.backHtml}
               flipped={flipped}
               isEn={isEn}
+              gradePreviews={gradePreviews}
+              quickNextRating={quickNextRating}
               resolvedMnemonic={resolvedMnemonic}
               annotations={currentCardAnnotations}
-              enableTapFrontToFlip
-              onFlipToBack={() => setFlipped(true)}
-              onOpenAnnotations={
-                currentCard.conceptId
-                  ? () => openConceptAnnotationsDrawer(currentCard.conceptId)
+              undoAvailableCount={totalUndoCount}
+              onToggleFlip={() => setFlipped((v) => !v)}
+              onRate={(grade) => void handleRate(grade)}
+              onQuickNext={handleQuickNext}
+              onBacktrackPrev={() => void handleBacktrackPrev()}
+              onOpenFlagPicker={() => setFlagMenuOpen((v) => !v)}
+              flagAnchorRef={flagButtonRef}
+              onToggleStar={() => {
+                const nextStarred = !currentCard.starred;
+                void updateFsrsCardMeta(currentCard.id, { starred: nextStarred });
+              }}
+              onOpenAnnotations={() => {
+                if (currentCard.conceptId) {
+                  openConceptAnnotationsDrawer(currentCard.conceptId);
+                } else {
+                  showToast(
+                    isEn
+                      ? 'Personal custom card without linked concept'
+                      : '此个人闪卡暂未关联知识卡批注',
+                  );
+                }
+              }}
+              onEditMnemonic={() => {
+                setMnemonicDraft(currentCard.userMnemonic ?? '');
+                setEditingMnemonicCardId((prev) =>
+                  prev === currentCard.id ? null : currentCard.id,
+                );
+                setEditingTagsCardId(null);
+              }}
+              onOpenOriginCard={
+                currentCard.conceptId && activeCourse.concepts[currentCard.conceptId]
+                  ? () => openConceptDrawer(currentCard.conceptId)
                   : undefined
               }
+              moreOpen={feedMoreMenuOpen}
+              onMoreOpenChange={setFeedMoreMenuOpen}
+              moreColumnNode={moreColumnNode}
+              extraOverlayNode={cardInlineEditorsNode}
+              externalBodyScrollRef={feedBodyScrollRef}
             />
-
-            {(currentCard.deckTags?.length ?? 0) > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                {currentCard.deckTags!.map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-0.5 text-[11px] text-muted-foreground"
-                  >
-                    <Tag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    <span>{tag}</span>
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
-
-          {/* Classic Bottom Action / Rating Bar */}
-          {flipped ? (
-            <div className="border-t border-border bg-surface-subtle/35 p-5 sm:p-6">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                {gradePreviews.map((g) => {
-                  const tone =
-                    g.key === 'again'
-                      ? 'border-sem-core/40 hover:bg-sem-core-soft text-sem-core'
-                      : g.key === 'hard'
-                        ? 'border-sem-warn/40 hover:bg-sem-warn-soft text-sem-warn'
-                        : g.key === 'good'
-                          ? 'border-sem-ok/40 hover:bg-sem-ok-soft text-sem-ok'
-                          : 'border-primary/40 hover:bg-primary-soft text-primary';
-                  const cramLabel = isReadonlySessionMode
-                    ? g.key === 'again'
-                      ? isEn
-                        ? 'Re-queue soon'
-                        : '稍后重出'
-                      : g.key === 'hard'
-                        ? isEn
-                          ? 'End of pass'
-                          : '队尾巩固'
-                        : isEn
-                          ? 'Done this pass'
-                          : '本轮通过'
-                    : formatLocalizedRelativeDue(g.dueAt, previewNowMs, locale);
-                  return (
-                    <button
-                      key={g.key}
-                      type="button"
-                      data-testid={`fsrs-rate-${g.key}`}
-                      onClick={() => void handleRate(g.key)}
-                      className={cn(
-                        'flex flex-col items-center justify-center rounded-xl border bg-surface px-3 py-3 transition-colors cursor-pointer',
-                        tone,
-                      )}
-                    >
-                      <span className="text-sm font-semibold">
-                        {getGradeLabel(g.key, t)}{' '}
-                        <kbd className="ml-1 rounded border border-current/25 px-1 font-mono text-[10px]">
-                          {g.shortcut}
-                        </kbd>
-                      </span>
-                      <span className="mt-1 text-[11px] text-muted-foreground">{cramLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="border-t border-border bg-surface-subtle/40 px-6 py-4 text-center">
-              <Button onClick={() => setFlipped(true)} className="w-full sm:w-auto px-8">
-                <RotateCw className="h-4 w-4" strokeWidth={1.75} />
-                {shortcutBindings['flashcard-flip']
-                  ? isEn
-                    ? `Recall mentally, then flip to check (${flipKeyLabel})`
-                    : `先在脑中完整复述，然后翻面核对 (${flipKeyLabel})`
-                  : isEn
-                    ? 'Recall mentally, then flip to check'
-                    : '先在脑中完整复述，然后翻面核对'}
-              </Button>
-            </div>
-          )}
-        </div>
         );
-      })()}
+      })())}
 
-      {/* Classic Mode Guide Modal (Vertical Feed hosts its own guide modal; Classic mode uses this) */}
-      {viewMode === 'standard' &&
-        guideOpen &&
+      {/* Immersive Studying Mode Filter Drawer / Modal */}
+      {immersiveFilterModalOpen &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            data-testid="flashcard-immersive-filter-backdrop"
             data-sk-popover="true"
             data-sk-modal-keys="true"
-            className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-4"
+            className="no-print fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-[1.5px]"
             onClick={(e) => {
-              if (e.target === e.currentTarget) setGuideOpen(false);
+              if (e.target === e.currentTarget) setImmersiveFilterModalOpen(false);
             }}
           >
             <div
               role="dialog"
               aria-modal="true"
-              data-testid="flashcard-guide-dialog"
-              className="w-full max-w-md rounded-2xl border border-border-strong bg-surface p-5 shadow-2xl space-y-3 text-xs"
+              aria-label={isEn ? 'Adjust Flashcard Filters' : '调整复习范围与筛选'}
+              data-testid="flashcard-immersive-filter-modal"
+              className="flex w-full max-w-3xl max-h-[85dvh] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                  <Info className="h-4 w-4 text-primary" strokeWidth={1.75} />
-                  {isEn ? 'Flashcard Controls & Modes' : '闪卡复习模式与操作指引'}
-                </span>
+              <div className="sk-modal-header !pr-6 flex shrink-0 items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <Filter className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                  <span>{isEn ? 'Review Scope & Filters' : '复习范围与筛选条件'}</span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setGuideOpen(false)}
+                  onClick={() => setImmersiveFilterModalOpen(false)}
+                  aria-label={isEn ? 'Close' : '关闭'}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                 >
                   <X className="h-4 w-4" strokeWidth={1.75} />
                 </button>
               </div>
-              <ul className="space-y-2 text-muted-foreground leading-relaxed">
-                <li>
-                  <strong className="text-foreground">{isEn ? 'Flip & Grade:' : '翻面与评分：'}</strong>{' '}
+              <div className="sk-modal-body flex-1 min-h-0 overflow-y-auto sk-scroll-pane">
+                <FlashcardInlineFilterPanel
+                  open={true}
+                  onOpenChange={setFilterBarOpen}
+                  isEn={isEn}
+                  locale={locale}
+                  showAcademicExamChrome={showAcademicExamChrome}
+                  isScopedConceptMode={Boolean(scopedConceptSet)}
+                  scope={scope}
+                  onScopeChange={handleScopeChange}
+                  dueCount={dualTrack.queue.length}
+                  allCount={unitScopedCards.length}
+                  cramCount={cramMatchedCards.length}
+                  queueCount={queue.length}
+                  matchedCount={unitScopedCards.length}
+                  examDateTime={examDate}
+                  daysUntilExam={daysUntilExam}
+                  remainingExamLabel={remainingExamLabel}
+                  onSaveExamDateTime={saveCourseExamDateTime}
+                  onOpenExamScheduleSettings={handleOpenExamScheduleSettings}
+                  rescheduleLongTerm={Boolean(cramCriteria.rescheduleLongTerm)}
+                  onToggleRescheduleLongTerm={handleToggleRescheduleLongTerm}
+                  hasLocalCramPass={localCramQueueIds !== null}
+                  onResetLocalCramPass={handleResetLocalCramPass}
+                  unitOptions={unitOptions}
+                  totalUnitCount={activeCourse.modules.length}
+                  weakUnitIds={weakUnitIds}
+                  selectedModuleIds={selectedModuleIds}
+                  onSelectedModuleIdsChange={handleSelectedModuleIdsChange}
+                  cardTypeFilter={cardTypeFilter}
+                  onCardTypeFilterChange={handleCardTypeFilterChange}
+                  selectedImportanceTiers={selectedImportanceTiers}
+                  importanceFacetCounts={importanceFacetCounts}
+                  onToggleImportanceTier={toggleImportanceTier}
+                  onApplyQuickImportanceTiers={applyQuickImportanceTiers}
+                  cramCriteria={cramCriteria}
+                  onToggleFlagColor={handleToggleFlagColor}
+                  onUpdateSignalCriteria={handleUpdateSignalCriteria}
+                  availableDeckTags={availableDeckTags}
+                  hiddenActiveCount={hiddenActiveCount}
+                  totalActiveCount={totalActiveCount}
+                  activeFilterChips={activeFilterChips}
+                  shortcutHint={shortcutBindings['toggle-filter-bar'] ? filterBarKeyLabel : undefined}
+                  onResetAll={resetAllFilters}
+                />
+              </div>
+              <div className="sk-modal-footer flex shrink-0 items-center justify-between bg-surface-subtle/35 text-xs">
+                <span className="text-muted-foreground tabular-nums">
                   {isEn
-                    ? `Click card blank space or press ${flipKeyLabel} / ↓ to show answer; press 1–4 to rate; press ${undoKeyLabel} / ↑ / Ctrl+Z to undo.`
-                    : `轻点卡片空白处或按 ${flipKeyLabel} / ↓ 键看答案；按 1–4 精准评分；按 ${undoKeyLabel} / ↑ / Ctrl+Z 一键撤销回退。`}
-                </li>
-                <li>
-                  <strong className="text-foreground">{isEn ? 'Flags, Star & Filter:' : '标旗、收藏与筛选：'}</strong>{' '}
-                  {isEn
-                    ? `Press 6–0 for 5-color flags, F to quick-toggle flag, Shift+F to open the flag picker, S to star, and ${filterBarKeyLabel} to toggle filters.`
-                    : `按 6–0 切 5 色旗标，F 快速开关旗标，Shift+F 展开选色浮层，S 星标收藏，按 ${filterBarKeyLabel} 随时展开多维筛选。`}
-                </li>
-                <li>
-                  <strong className="text-foreground">{isEn ? 'Vertical Feed Mode:' : '刷卡流模式：'}</strong>{' '}
-                  {isEn
-                    ? 'Switch to "Feed" on top right for TikTok-style single-hand swipe up/down flashcards.'
-                    : '在右上角切换「刷卡流」，支持单手上下滑翻面、良好切卡与下滑回看上一张。'}
-                </li>
-                <li>
-                  <strong className="text-foreground">{isEn ? 'Exam Countdown & Rules:' : '考前加密与自动标注：'}</strong>{' '}
-                  {isEn
-                    ? 'Click "Deck Options" to set exact exam date & time, auto-flagging rules, or custom spacing formula.'
-                    : '点击右上角「牌组设置」可设定精确开考时间、连续简单/遗忘自动标注规则与自定义间隔公式。'}
-                </li>
-              </ul>
-              <div className="flex justify-end pt-1">
-                <Button type="button" size="xs" onClick={() => setGuideOpen(false)}>
-                  {isEn ? 'Got it' : '知道了'}
+                    ? `${queue.length} card(s) currently in queue`
+                    : `当前条件匹配 ${queue.length} 张待复习闪卡`}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  onClick={() => setImmersiveFilterModalOpen(false)}
+                >
+                  {isEn ? 'Back to Card' : '继续复习'}
                 </Button>
               </div>
             </div>
@@ -3268,13 +2986,7 @@ export function FlashcardSession() {
         <FlagPickerPopover
           open={flagMenuOpen}
           onOpenChange={setFlagMenuOpen}
-          anchorRef={
-            viewMode === 'vertical_feed'
-              ? feedFlagButtonRef.current
-                ? feedFlagButtonRef
-                : feedFlagAnchorRef
-              : flagButtonRef
-          }
+          anchorRef={flagButtonRef.current ? flagButtonRef : feedFlagAnchorRef}
           currentColor={currentCard.flagColor ?? null}
           onSelect={(nextColor) => {
             applyCurrentCardFlag(nextColor, { emitToast: false });

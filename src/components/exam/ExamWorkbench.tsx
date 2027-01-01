@@ -26,6 +26,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { PageInfoButton } from '@/components/ui/page-info-button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
 import { QuestionCard } from './QuestionCard';
 import { ExamDiagnosticWorkspace } from './ExamDiagnosticWorkspace';
@@ -61,6 +63,7 @@ export function ExamWorkbench({
     saveExamDraftState,
     clearExamDraftState,
     drawerOpen,
+    openQuestionDrawer,
     inspectedMedia,
     inspectorDock,
     closeMediaInspector,
@@ -1046,42 +1049,57 @@ export function ExamWorkbench({
           <span className="truncate text-sm font-semibold text-foreground">
             {displayTitle}
           </span>
+          <PageInfoButton
+            data-testid="exam-info-btn"
+            title={locale === 'en' ? 'Exam & Practice Workbench' : '模拟考试与随堂练习台'}
+            summary={
+              locale === 'en'
+                ? 'Switch between instant-feedback Practice mode and timed Mock Exam mode, then review deep diagnostic reports without leaving the workspace.'
+                : '支持「随堂练习（逐题核对）」与「全真模拟（计时交卷）」双模式，交卷后自动生成多维诊断报告并可在右侧抽屉逐题复盘。'
+            }
+            steps={
+              locale === 'en'
+                ? [
+                    'Mark confidence ("Confident / Unsure / Guess") so lucky guesses are captured into your weakness queue.',
+                    'After submitting, click any item in the diagnostic table or chart bars to inspect the original question in the side drawer.',
+                    'Use "Retry Missed Items" to generate an instant focused drill from missed or low-confidence questions.',
+                  ]
+                : [
+                    '作答时标记把握度（确定 / 犹豫 / 蒙的），系统会自动把「低把握蒙对」纳入薄弱队列防虚假熟练。',
+                    '交卷报告中点击任意题目或图表柱条，直接在右侧抽屉回看原题、作答快照与解析，不丢失报告筛选状态。',
+                    '点击「错题专项重刷」可一键抽出本次失分与存疑题目立即复练。',
+                  ]
+            }
+            tips={
+              locale === 'en'
+                ? ['Use Left/Right arrow keys to navigate questions and click the keyboard icon for all exam shortcuts.']
+                : ['使用左右方向键切换题目，点击顶栏键盘图标可查看全部做题快捷键。']
+            }
+          />
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Practice / Timed Exam Switcher (Visible on both Mobile & Desktop) */}
           {!finished && (
-            <div
+            <SegmentedControl<'practice' | 'exam'>
               data-testid="exam-mode-switcher"
-              className="inline-flex items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px] sm:text-xs shrink-0"
-            >
-              <button
-                type="button"
-                data-testid="exam-mode-practice-btn"
-                onClick={() => setMode('practice')}
-                className={cn(
-                  'rounded px-1.5 sm:px-2 py-0.5 whitespace-nowrap cursor-pointer',
-                  mode === 'practice'
-                    ? 'bg-surface font-medium text-primary shadow-xs'
-                    : 'text-muted-foreground',
-                )}
-              >
-                {locale === 'en' ? 'Practice' : '练习'}
-              </button>
-              <button
-                type="button"
-                data-testid="exam-mode-exam-btn"
-                onClick={() => setMode('exam')}
-                className={cn(
-                  'rounded px-1.5 sm:px-2 py-0.5 whitespace-nowrap cursor-pointer',
-                  mode === 'exam'
-                    ? 'bg-surface font-medium text-primary shadow-xs'
-                    : 'text-muted-foreground',
-                )}
-              >
-                {locale === 'en' ? 'Exam' : '模考'}
-              </button>
-            </div>
+              ariaLabel={locale === 'en' ? 'Exam session mode' : '答题模式切换'}
+              size="xs"
+              value={mode}
+              onChange={setMode}
+              items={[
+                {
+                  id: 'practice',
+                  label: locale === 'en' ? 'Practice' : '练习',
+                  'data-testid': 'exam-mode-practice-btn',
+                },
+                {
+                  id: 'exam',
+                  label: locale === 'en' ? 'Exam' : '模考',
+                  'data-testid': 'exam-mode-exam-btn',
+                },
+              ]}
+            />
           )}
 
           {/* Calm Timer */}
@@ -1216,9 +1234,16 @@ export function ExamWorkbench({
           passingPercent={exam.passingPercent}
           onReviewAll={() => setShowReport(false)}
           onJumpToQuestion={(qid) => {
-            const idx = questions.findIndex((q) => q.id === qid);
-            if (idx >= 0) setCurrentIndex(idx);
-            setShowReport(false);
+            const targetQ = questions.find((q) => q.id === qid);
+            openQuestionDrawer({
+              examId: exam.id,
+              questionId: qid,
+              question: targetQ,
+              examTitle: displayTitle,
+              response: responses[qid],
+              attemptId,
+              revealSolution: true,
+            });
           }}
           onRetryWrong={(wrongQs) => {
             navigate({
@@ -1382,39 +1407,33 @@ export function ExamWorkbench({
               </div>
 
               {/* Filter Tabs */}
-              <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-surface-subtle p-0.5 text-[11px]">
-                {(
-                  [
-                    ['all', locale === 'en' ? `All ${questions.length}` : `全部 ${questions.length}`],
-                    [
-                      'unanswered',
+              <SegmentedControl<'all' | 'unanswered' | 'flagged'>
+                size="xs"
+                ariaLabel={locale === 'en' ? 'Question palette filter' : '答题卡筛选'}
+                className="w-full [&>button]:flex-1"
+                value={paletteFilter}
+                onChange={setPaletteFilter}
+                items={[
+                  {
+                    id: 'all',
+                    label: locale === 'en' ? `All ${questions.length}` : `全部 ${questions.length}`,
+                  },
+                  {
+                    id: 'unanswered',
+                    label:
                       locale === 'en'
                         ? `Unanswered ${summary.unanswered}`
                         : `未答 ${summary.unanswered}`,
-                    ],
-                    [
-                      'flagged',
+                  },
+                  {
+                    id: 'flagged',
+                    label:
                       locale === 'en'
                         ? `Flagged ${summary.flagged}`
                         : `标旗 ${summary.flagged}`,
-                    ],
-                  ] as const
-                ).map(([f, label]) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setPaletteFilter(f)}
-                    className={cn(
-                      'rounded py-1 transition-colors cursor-pointer tabular-nums',
-                      paletteFilter === f
-                        ? 'bg-surface font-medium text-foreground shadow-xs'
-                        : 'text-muted-foreground',
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+                  },
+                ]}
+              />
 
               {/* Palette Grid */}
               <div className="grid grid-cols-5 gap-2">
@@ -1494,7 +1513,7 @@ export function ExamWorkbench({
       {/* Failsafe Submission Gate Dialog */}
       <Dialog open={confirmSubmitOpen} onOpenChange={setConfirmSubmitOpen}>
         <DialogContent>
-          <DialogTitle>
+          <DialogTitle className="pr-8">
             {locale === 'en' ? 'Submit exam and grade responses?' : '确认交卷并结算成绩？'}
           </DialogTitle>
           <DialogDescription className="mt-1.5">
@@ -1536,7 +1555,7 @@ export function ExamWorkbench({
       {/* Scratchpad Modal (Domain-Neutral Cross-Disciplinary Copy) */}
       <Dialog open={scratchpadOpen} onOpenChange={setScratchpadOpen}>
         <DialogContent>
-          <DialogTitle>
+          <DialogTitle className="pr-8">
             {locale === 'en' ? 'Exam Scratchpad' : '数字草稿纸 · Exam Scratchpad'}
           </DialogTitle>
           <DialogDescription className="mt-1">
@@ -1561,7 +1580,7 @@ export function ExamWorkbench({
       {/* Shortcuts Help Modal */}
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
         <DialogContent data-testid="exam-shortcuts-dialog">
-          <DialogTitle>
+          <DialogTitle className="pr-8">
             {locale === 'en' ? 'Exam Keyboard Shortcuts' : '刷题快捷键一览'}
           </DialogTitle>
           <div className="mt-3 grid grid-cols-2 gap-2 text-xs">

@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
+  ArrowUpDown,
   BookOpen,
+  Calendar,
   CheckCircle2,
   Clock,
   Download,
@@ -11,6 +13,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  X,
   Zap,
 } from 'lucide-react';
 import type { AssessmentType, CompiledQuestion, DifficultyBand, MasteryStatus } from '@schema/index';
@@ -32,14 +35,15 @@ import { useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-filter-bar';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import { FilterSection } from '@/components/ui/unified-filter-popover';
 import { useListView } from '@/hooks/useListView';
 import { RichHtml } from '@/components/study/RichHtml';
-import {
-  DateFilterSortBar,
-  type DateSortOption,
-} from '@/components/retention/DateFilterSortBar';
+import type { DateSortOption } from '@/components/retention/DateFilterSortBar';
 import {
   DEFAULT_DATE_RANGE_FILTER,
   compareOptionalTimestamps,
@@ -48,8 +52,9 @@ import {
   isDateRangeActive,
   matchesDateRange,
   type DateRangeFilterState,
+  type DateRangePreset,
 } from '@/lib/date-filter';
-import { MASTERY_LEVELS, type AssessedMasteryStatus } from '@/lib/mastery';
+import type { AssessedMasteryStatus } from '@/lib/mastery';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import {
   aggregateWeakConcepts,
@@ -103,23 +108,6 @@ function getWeakReasonLabel(reason: WeakConceptReason, locale: UiLocale): string
       return locale === 'en' ? 'Low Mastery' : '低熟练度';
     case 'unresolved_wrong':
       return locale === 'en' ? 'Wrong Item Link' : '错题关联';
-  }
-}
-
-function getMasteryLevelDesc(level: number, locale: UiLocale): string {
-  switch (level) {
-    case 1:
-      return locale === 'en' ? '1/5 · Unfamiliar (not mastered)' : '1分 · 生疏（未掌握）';
-    case 2:
-      return locale === 'en' ? '2/5 · Weak (vague, error-prone)' : '2分 · 较弱（有印象但易错）';
-    case 3:
-      return locale === 'en' ? '3/5 · Moderate (understood but fuzzy)' : '3分 · 一般（理解但尚模糊）';
-    case 4:
-      return locale === 'en' ? '4/5 · Proficient (mostly mastered)' : '4分 · 较熟（基本掌握）';
-    case 5:
-      return locale === 'en' ? '5/5 · Mastered (can apply & transfer)' : '5分 · 精通（完全掌握可迁移）';
-    default:
-      return locale === 'en' ? 'Unassessed' : '未评估';
   }
 }
 
@@ -177,12 +165,15 @@ export function ErrorNotebook() {
     openConceptDrawer,
     openAiTutor,
     openExportCenter,
+    openQuestionDrawer,
     navigate,
     showToast,
   } = useStudy();
 
   const [activeTab, setActiveTab] = useState<NotebookTab>('errors');
   const [selectedReasons, setSelectedReasons] = useState<WeakConceptReason[]>([]);
+  const [errorsFilterOpen, setErrorsFilterOpen] = useState(false);
+  const [weakFilterOpen, setWeakFilterOpen] = useState(false);
   const [errorDateFilter, setErrorDateFilter] = useState<DateRangeFilterState>(() => ({
     ...DEFAULT_DATE_RANGE_FILTER,
   }));
@@ -491,7 +482,31 @@ export function ErrorNotebook() {
               ? 'Smart Error & Weak-Concept Mastery Hub'
               : '智能错题与薄弱知识点攻克中心'}
           </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">{t('errors.title')}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">{t('errors.title')}</h1>
+            <PageInfoButton
+              data-testid="errors-info-btn"
+              title={t('errors.title')}
+              summary={
+                locale === 'en'
+                  ? 'Aggregates missed or low-confidence exam questions alongside weak concepts derived from mastery ratings, mistakes, and AI tutor insights.'
+                  : '自动聚合模拟卷中答错/蒙对的错题记录，以及由低熟练度、错题关联与 AI 助教盲区汇总而成的薄弱知识点队列。'
+              }
+              steps={
+                locale === 'en'
+                  ? [
+                      'Click "Retry" on any wrong item to practice right inside the side drawer without losing your list position.',
+                      'Filter by date, difficulty, assessment type, or weakness cause inside the unified inline filter bar.',
+                      'Mark mastered items resolved or launch a focused flashcard/exam drill for all remaining weak spots.',
+                    ]
+                  : [
+                      '点击任意错题的「去重做」在右侧抽屉直接演练与核对答案，无需跳离错题列表。',
+                      '通过页内折叠筛选栏按时间、难度档、考察类型或薄弱归因精准收窄范围。',
+                      '攻克后可标记「已攻克」归档，或一键打包全部未攻克项发起专项重刷与闪卡强化。',
+                    ]
+              }
+            />
+          </div>
           <p className="mt-1 text-sm text-muted-foreground">
             {activeTab === 'errors'
               ? locale === 'en'
@@ -616,105 +631,261 @@ export function ErrorNotebook() {
           </div>
         ) : (
           <div className="space-y-4">
-            <DateFilterSortBar
-              dateFilter={errorDateFilter}
-              onDateFilterChange={setErrorDateFilter}
-              sortValue={errorSort}
-              sortOptions={ERROR_SORT_OPTIONS}
-              onSortChange={setErrorSort}
-              matchedCount={filteredActiveItems.length}
-              totalCount={activeItems.length}
-              testIdPrefix="errors-date-bar"
-            />
-
-            {/* Difficulty Band x Assessment Type Filter Bar */}
-            {(availableAssessTypes.length > 0 ||
-              activeItems.some((item) => {
-                const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
-                return q?.difficultyScore !== undefined;
-              })) && (
-              <div
-                data-testid="errors-taxonomy-filter-bar"
-                className="rounded-xl border border-border bg-surface p-3 space-y-2 text-xs"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-medium text-muted-foreground mr-1">
-                    {locale === 'en' ? 'Difficulty:' : '难度档：'}
-                  </span>
-                  {DIFFICULTY_BAND_ORDER.map((band) => {
-                    const meta = DIFFICULTY_BAND_META[band];
-                    const active = selectedDiffBands.includes(band);
-                    return (
-                      <button
-                        key={band}
-                        type="button"
-                        data-testid={`errors-diff-${band}`}
-                        onClick={() =>
-                          setSelectedDiffBands((prev) =>
-                            prev.includes(band) ? prev.filter((b) => b !== band) : [...prev, band],
-                          )
-                        }
-                        className={cn(
-                          'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
-                          active
-                            ? 'border-primary bg-primary-soft text-primary font-medium'
-                            : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+            {(() => {
+              const hasErrorTaxonomy =
+                availableAssessTypes.length > 0 ||
+                activeItems.some((item) => {
+                  const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
+                  return q?.difficultyScore !== undefined;
+                });
+              const errorDateActive = isDateRangeActive(errorDateFilter);
+              const hiddenErrorFacets =
+                (selectedDiffBands.length > 0 ? 1 : 0) +
+                (selectedAssessTypes.length > 0 ? 1 : 0);
+              const totalErrorFacets = hiddenErrorFacets + (errorDateActive ? 1 : 0);
+              const resetAllErrorFilters = () => {
+                setSelectedDiffBands([]);
+                setSelectedAssessTypes([]);
+                setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+              };
+              const datePresets: Array<{ id: DateRangePreset; zh: string; en: string }> = [
+                { id: 'all', zh: '全部时间', en: 'All time' },
+                { id: 'today', zh: '今天', en: 'Today' },
+                { id: '7d', zh: '近 7 天', en: '7 days' },
+                { id: '30d', zh: '近 30 天', en: '30 days' },
+                { id: 'custom', zh: '自定义', en: 'Custom' },
+              ];
+              return (
+                <InlineCollapsibleFilterBar
+                  open={hasErrorTaxonomy && errorsFilterOpen}
+                  onOpenChange={(next) => {
+                    if (hasErrorTaxonomy) setErrorsFilterOpen(next);
+                  }}
+                  ariaLabel={locale === 'en' ? 'Wrong items filter bar' : '错题筛选栏'}
+                  data-testid="errors-inline-filter-bar"
+                  panelTestId="errors-taxonomy-filter-bar"
+                  triggerTestId="errors-filter-trigger"
+                  resetTestId="errors-reset-all-filters-btn"
+                  triggerLabel={locale === 'en' ? 'More filters' : '难度与题型'}
+                  expandedTriggerLabel={locale === 'en' ? 'Collapse' : '收起筛选'}
+                  hiddenActiveCount={hiddenErrorFacets}
+                  totalActiveCount={totalErrorFacets}
+                  onReset={resetAllErrorFilters}
+                  resetLabel={locale === 'en' ? 'Reset all' : '清空筛选'}
+                  summary={
+                    errorDateActive || hiddenErrorFacets > 0
+                      ? locale === 'en'
+                        ? `${filteredActiveItems.length} / ${activeItems.length}`
+                        : `命中 ${filteredActiveItems.length} / ${activeItems.length}`
+                      : locale === 'en'
+                        ? `${activeItems.length} items`
+                        : `共 ${activeItems.length} 题`
+                  }
+                  collapsedActions={
+                    hasErrorTaxonomy ? undefined : (
+                      <>
+                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
+                          {errorDateActive
+                            ? locale === 'en'
+                              ? `${filteredActiveItems.length} / ${activeItems.length}`
+                              : `命中 ${filteredActiveItems.length} / ${activeItems.length}`
+                            : locale === 'en'
+                              ? `${activeItems.length} items`
+                              : `共 ${activeItems.length} 题`}
+                        </span>
+                        {errorDateActive && (
+                          <button
+                            type="button"
+                            data-testid="errors-reset-all-filters-btn"
+                            onClick={resetAllErrorFilters}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-sem-core cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                            <span>{locale === 'en' ? 'Reset' : '清空'}</span>
+                          </button>
                         )}
-                      >
-                        {meta.rangeLabel} {locale === 'en' ? meta.labelEn : meta.labelZh}
-                      </button>
-                    );
-                  })}
-                  {(selectedDiffBands.length > 0 ||
-                    selectedAssessTypes.length > 0 ||
-                    isDateRangeActive(errorDateFilter)) && (
-                    <button
-                      type="button"
-                      data-testid="errors-reset-all-filters-btn"
-                      onClick={() => {
-                        setSelectedDiffBands([]);
-                        setSelectedAssessTypes([]);
-                        setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
-                      }}
-                      className="ml-auto text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                    >
-                      {locale === 'en' ? 'Reset all filters' : '清空全部筛选'}
-                    </button>
-                  )}
-                </div>
-
-                {availableAssessTypes.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-muted-foreground mr-1">
-                      {locale === 'en' ? 'Assessment Type:' : '考察类型：'}
-                    </span>
-                    {availableAssessTypes.map(({ type, count }) => {
-                      const active = selectedAssessTypes.includes(type);
-                      return (
-                        <button
-                          key={type}
-                          type="button"
-                          data-testid={`errors-type-${type}`}
-                          onClick={() =>
-                            setSelectedAssessTypes((prev) =>
-                              prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type],
-                            )
-                          }
+                      </>
+                    )
+                  }
+                  collapsedBar={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <select
+                          data-testid="errors-date-bar-preset"
+                          value={errorDateFilter.preset}
+                          onChange={(e) => {
+                            const preset = e.target.value as DateRangePreset;
+                            setErrorDateFilter(
+                              preset === 'all'
+                                ? { ...DEFAULT_DATE_RANGE_FILTER }
+                                : { ...errorDateFilter, preset },
+                            );
+                          }}
                           className={cn(
-                            'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer tabular-nums',
-                            active
-                              ? 'border-primary bg-primary-soft text-primary font-medium'
-                              : 'border-border bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                            'h-7 rounded-lg border px-2 text-[11px] font-medium focus:border-primary focus:outline-none cursor-pointer',
+                            errorDateActive
+                              ? 'border-primary/45 bg-primary-soft/45 text-primary'
+                              : 'border-border bg-surface-subtle/45 text-foreground hover:bg-surface-subtle',
                           )}
                         >
-                          {getAssessmentTypeShort(type, locale)} ({count})
-                        </button>
+                          {datePresets.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {locale === 'en' ? p.en : p.zh}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {errorDateFilter.preset === 'custom' && (
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="date"
+                            aria-label={locale === 'en' ? 'Start date' : '开始日期'}
+                            data-testid="errors-date-bar-from"
+                            value={errorDateFilter.fromDate}
+                            max={errorDateFilter.toDate || undefined}
+                            onChange={(e) =>
+                              setErrorDateFilter({
+                                preset: 'custom',
+                                fromDate: e.target.value,
+                                toDate: errorDateFilter.toDate,
+                              })
+                            }
+                            className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                          />
+                          <span className="text-muted-foreground">—</span>
+                          <input
+                            type="date"
+                            aria-label={locale === 'en' ? 'End date' : '结束日期'}
+                            data-testid="errors-date-bar-to"
+                            value={errorDateFilter.toDate}
+                            min={errorDateFilter.fromDate || undefined}
+                            onChange={(e) =>
+                              setErrorDateFilter({
+                                preset: 'custom',
+                                fromDate: errorDateFilter.fromDate,
+                                toDate: e.target.value,
+                              })
+                            }
+                            className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <select
+                          data-testid="errors-date-bar-sort"
+                          value={errorSort}
+                          onChange={(e) => setErrorSort(e.target.value as ErrorSortMode)}
+                          className="h-7 rounded-lg border border-border bg-surface-subtle/45 px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle focus:border-primary focus:outline-none cursor-pointer"
+                        >
+                          {ERROR_SORT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {locale === 'en' ? opt.labelEn : opt.labelZh}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  }
+                  activeChipsBar={
+                    selectedDiffBands.length > 0 || selectedAssessTypes.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {selectedDiffBands.map((band) => {
+                          const meta = DIFFICULTY_BAND_META[band];
+                          return (
+                            <span
+                              key={band}
+                              className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/35 px-2 py-0.5 text-[11px] font-medium text-primary"
+                            >
+                              <span>
+                                {meta.rangeLabel} {locale === 'en' ? meta.labelEn : meta.labelZh}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedDiffBands((prev) => prev.filter((b) => b !== band))
+                                }
+                                className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full hover:bg-primary/15 cursor-pointer"
+                              >
+                                <X className="h-2.5 w-2.5" strokeWidth={2} />
+                              </button>
+                            </span>
+                          );
+                        })}
+                        {selectedAssessTypes.map((type) => (
+                          <span
+                            key={type}
+                            className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/35 px-2 py-0.5 text-[11px] font-medium text-primary"
+                          >
+                            <span>{getAssessmentTypeShort(type, locale)}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedAssessTypes((prev) => prev.filter((t) => t !== type))
+                              }
+                              className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full hover:bg-primary/15 cursor-pointer"
+                            >
+                              <X className="h-2.5 w-2.5" strokeWidth={2} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : undefined
+                  }
+                >
+                  <FilterSection
+                    title={locale === 'en' ? 'Difficulty Band' : '难度档'}
+                  >
+                    {DIFFICULTY_BAND_ORDER.map((band) => {
+                      const meta = DIFFICULTY_BAND_META[band];
+                      return (
+                        <FilterCheckbox
+                          key={band}
+                          data-testid={`errors-diff-${band}`}
+                          checked={selectedDiffBands.includes(band)}
+                          onChange={(checked) =>
+                            setSelectedDiffBands((prev) =>
+                              checked
+                                ? Array.from(new Set([...prev, band]))
+                                : prev.filter((b) => b !== band),
+                            )
+                          }
+                          label={`${meta.rangeLabel} ${locale === 'en' ? meta.labelEn : meta.labelZh}`}
+                          size="sm"
+                        />
                       );
                     })}
-                  </div>
-                )}
-              </div>
-            )}
+                  </FilterSection>
+
+                  {availableAssessTypes.length > 0 && (
+                    <FilterSection
+                      title={locale === 'en' ? 'Assessment Type' : '考察类型'}
+                    >
+                      {availableAssessTypes.map(({ type, count }) => (
+                        <FilterCheckbox
+                          key={type}
+                          data-testid={`errors-type-${type}`}
+                          checked={selectedAssessTypes.includes(type)}
+                          onChange={(checked) =>
+                            setSelectedAssessTypes((prev) =>
+                              checked
+                                ? Array.from(new Set([...prev, type]))
+                                : prev.filter((t) => t !== type),
+                            )
+                          }
+                          label={getAssessmentTypeShort(type, locale)}
+                          count={count}
+                          size="sm"
+                        />
+                      ))}
+                    </FilterSection>
+                  )}
+                </InlineCollapsibleFilterBar>
+              );
+            })()}
 
             {filteredActiveItems.length === 0 &&
             (isDateRangeActive(errorDateFilter) ||
@@ -813,11 +984,14 @@ export function ErrorNotebook() {
                             <Button
                               size="xs"
                               variant="outline"
+                              data-testid={`error-retry-drawer-${item.id}`}
                               onClick={() =>
-                                navigate({
-                                  view: 'exam',
+                                openQuestionDrawer({
                                   examId: entry.examId,
                                   questionId: entry.question.id,
+                                  question: entry.question,
+                                  examTitle: entry.examTitle,
+                                  revealSolution: false,
                                 })
                               }
                             >
@@ -940,49 +1114,167 @@ export function ErrorNotebook() {
       {/* TAB 2: Weak Concepts Notebook */}
       {activeTab === 'weak_concepts' && (
         <div className="space-y-4">
-          {/* Orthogonal Reason Filters */}
-          <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-xs font-medium text-muted-foreground">
-                {locale === 'en' ? 'Filter by cause:' : '按归因筛选:'}
-              </span>
-              {WEAK_REASON_ORDER.map((reason) => (
-                <FilterCheckbox
-                  key={reason}
-                  data-testid={`weak-filter-${reason}`}
-                  checked={selectedReasons.includes(reason)}
-                  onChange={(checked) => toggleReasonFilter(reason, checked)}
-                  label={getWeakReasonLabel(reason, locale)}
-                  count={weakAggregation.countsByReason[reason]}
-                  size="sm"
-                  tone="neutral"
-                />
-              ))}
-            </div>
+          {weakAggregation.totalCount > 0 && (() => {
+            const weakDateActive = isDateRangeActive(weakDateFilter);
+            const totalWeakFacets = selectedReasons.length + (weakDateActive ? 1 : 0);
+            const resetAllWeakFilters = () => {
+              setSelectedReasons([]);
+              setWeakDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
+            };
+            const datePresets: Array<{ id: DateRangePreset; zh: string; en: string }> = [
+              { id: 'all', zh: '全部时间', en: 'All time' },
+              { id: 'today', zh: '今天', en: 'Today' },
+              { id: '7d', zh: '近 7 天', en: '7 days' },
+              { id: '30d', zh: '近 30 天', en: '30 days' },
+              { id: 'custom', zh: '自定义', en: 'Custom' },
+            ];
+            return (
+              <InlineCollapsibleFilterBar
+                open={weakFilterOpen}
+                onOpenChange={setWeakFilterOpen}
+                ariaLabel={locale === 'en' ? 'Weak concepts filter bar' : '薄弱知识点筛选栏'}
+                data-testid="weak-inline-filter-bar"
+                triggerTestId="weak-filter-trigger"
+                resetTestId="weak-reset-all-filters-btn"
+                triggerLabel={locale === 'en' ? 'Cause filters' : '按归因筛选'}
+                expandedTriggerLabel={locale === 'en' ? 'Collapse' : '收起筛选'}
+                hiddenActiveCount={selectedReasons.length}
+                totalActiveCount={totalWeakFacets}
+                onReset={resetAllWeakFilters}
+                resetLabel={locale === 'en' ? 'Reset all' : '清空筛选'}
+                summary={
+                  totalWeakFacets > 0
+                    ? locale === 'en'
+                      ? `${filteredWeakEntries.length} / ${weakAggregation.totalCount}`
+                      : `命中 ${filteredWeakEntries.length} / ${weakAggregation.totalCount}`
+                    : locale === 'en'
+                      ? `${weakAggregation.totalCount} items`
+                      : `共 ${weakAggregation.totalCount} 项`
+                }
+                collapsedBar={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <select
+                        data-testid="weak-date-bar-preset"
+                        value={weakDateFilter.preset}
+                        onChange={(e) => {
+                          const preset = e.target.value as DateRangePreset;
+                          setWeakDateFilter(
+                            preset === 'all'
+                              ? { ...DEFAULT_DATE_RANGE_FILTER }
+                              : { ...weakDateFilter, preset },
+                          );
+                        }}
+                        className={cn(
+                          'h-7 rounded-lg border px-2 text-[11px] font-medium focus:border-primary focus:outline-none cursor-pointer',
+                          weakDateActive
+                            ? 'border-primary/45 bg-primary-soft/45 text-primary'
+                            : 'border-border bg-surface-subtle/45 text-foreground hover:bg-surface-subtle',
+                        )}
+                      >
+                        {datePresets.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {locale === 'en' ? p.en : p.zh}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-            {selectedReasons.length > 0 && (
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => setSelectedReasons([])}
+                    {weakDateFilter.preset === 'custom' && (
+                      <div className="inline-flex items-center gap-1">
+                        <input
+                          type="date"
+                          aria-label={locale === 'en' ? 'Start date' : '开始日期'}
+                          data-testid="weak-date-bar-from"
+                          value={weakDateFilter.fromDate}
+                          max={weakDateFilter.toDate || undefined}
+                          onChange={(e) =>
+                            setWeakDateFilter({
+                              preset: 'custom',
+                              fromDate: e.target.value,
+                              toDate: weakDateFilter.toDate,
+                            })
+                          }
+                          className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                        />
+                        <span className="text-muted-foreground">—</span>
+                        <input
+                          type="date"
+                          aria-label={locale === 'en' ? 'End date' : '结束日期'}
+                          data-testid="weak-date-bar-to"
+                          value={weakDateFilter.toDate}
+                          min={weakDateFilter.fromDate || undefined}
+                          onChange={(e) =>
+                            setWeakDateFilter({
+                              preset: 'custom',
+                              fromDate: weakDateFilter.fromDate,
+                              toDate: e.target.value,
+                            })
+                          }
+                          className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                    )}
+
+                    <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <select
+                        data-testid="weak-date-bar-sort"
+                        value={weakSort}
+                        onChange={(e) => setWeakSort(e.target.value as WeakSortMode)}
+                        className="h-7 rounded-lg border border-border bg-surface-subtle/45 px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle focus:border-primary focus:outline-none cursor-pointer"
+                      >
+                        {WEAK_SORT_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {locale === 'en' ? opt.labelEn : opt.labelZh}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                }
+                activeChipsBar={
+                  selectedReasons.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedReasons.map((reason) => (
+                        <span
+                          key={reason}
+                          className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/35 px-2 py-0.5 text-[11px] font-medium text-primary"
+                        >
+                          <span>{getWeakReasonLabel(reason, locale)}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleReasonFilter(reason, false)}
+                            className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full hover:bg-primary/15 cursor-pointer"
+                          >
+                            <X className="h-2.5 w-2.5" strokeWidth={2} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : undefined
+                }
               >
-                {locale === 'en' ? 'Clear filters' : '清除筛选'}
-              </Button>
-            )}
-          </section>
-
-          {weakAggregation.totalCount > 0 && (
-            <DateFilterSortBar
-              dateFilter={weakDateFilter}
-              onDateFilterChange={setWeakDateFilter}
-              sortValue={weakSort}
-              sortOptions={WEAK_SORT_OPTIONS}
-              onSortChange={setWeakSort}
-              matchedCount={filteredWeakEntries.length}
-              totalCount={weakAggregation.totalCount}
-              testIdPrefix="weak-date-bar"
-            />
-          )}
+                <FilterSection
+                  title={locale === 'en' ? 'Weakness Cause' : '按薄弱归因筛选'}
+                >
+                  {WEAK_REASON_ORDER.map((reason) => (
+                    <FilterCheckbox
+                      key={reason}
+                      data-testid={`weak-filter-${reason}`}
+                      checked={selectedReasons.includes(reason)}
+                      onChange={(checked) => toggleReasonFilter(reason, checked)}
+                      label={getWeakReasonLabel(reason, locale)}
+                      count={weakAggregation.countsByReason[reason]}
+                      size="sm"
+                      tone="neutral"
+                    />
+                  ))}
+                </FilterSection>
+              </InlineCollapsibleFilterBar>
+            );
+          })()}
 
           {weakAggregation.totalCount === 0 ? (
             <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
@@ -1105,49 +1397,17 @@ export function ErrorNotebook() {
                             </h3>
                           </div>
 
-                          {/* Inline 1–5 Mastery Quick Rating */}
-                          <div
-                            role="group"
-                            aria-label={
+                          {/* Inline 1–5 Mastery Quick Rating (shared MasteryRatingStrip primitive) */}
+                          <MasteryRatingStrip
+                            value={entry.masteryStatus}
+                            onSelect={(next) => handleMasteryClick(next as AssessedMasteryStatus)}
+                            ariaLabel={
                               locale === 'en'
                                 ? `Adjust mastery for ${primaryTitle}`
                                 : `调整 ${primaryTitle} 熟练度`
                             }
-                            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-                          >
-                            <span className="px-1 text-[10px] font-medium text-muted-foreground">
-                              {locale === 'en' ? 'Mastery' : '熟练度'}
-                            </span>
-                            {MASTERY_LEVELS.map((item) => {
-                              const active = entry.masteryStatus === item.status;
-                              const desc = getMasteryLevelDesc(item.level, locale);
-                              return (
-                                <button
-                                  key={item.status}
-                                  type="button"
-                                  aria-pressed={active}
-                                  onClick={() => handleMasteryClick(item.status)}
-                                  title={
-                                    active
-                                      ? locale === 'en'
-                                        ? `${desc} — click again to reset to unassessed`
-                                        : `${desc}，再次点击重置为未评估`
-                                      : locale === 'en'
-                                        ? `${desc} (click to set mastery)`
-                                        : `${desc}（点击切换熟练度）`
-                                  }
-                                  className={cn(
-                                    'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
-                                    active
-                                      ? item.activeButtonClass
-                                      : 'border-transparent text-muted-foreground hover:bg-surface hover:text-foreground',
-                                  )}
-                                >
-                                  {item.level}
-                                </button>
-                              );
-                            })}
-                          </div>
+                            prefixLabel={locale === 'en' ? 'Mastery' : '熟练度'}
+                          />
                         </div>
 
                         {/* Attribution Summaries + Quantitative Badges */}

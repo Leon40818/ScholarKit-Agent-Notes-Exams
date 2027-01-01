@@ -286,19 +286,21 @@ export function FlagPickerPopover({
           >
             {t('flags.pickerShortcutHint')}
           </span>
-          <button
-            type="button"
-            data-testid="flag-picker-legend-btn"
-            onClick={() => {
-              onOpenChange(false);
-              openColorLegendEditor('flag');
-            }}
-            title={isEn ? 'Color Legend Notes' : '配色说明'}
-            aria-label={isEn ? 'Color Legend Notes' : '配色说明'}
-            className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
-          >
-            <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
+          {hasAnyLegend && (
+            <button
+              type="button"
+              data-testid="flag-picker-legend-btn"
+              onClick={() => {
+                onOpenChange(false);
+                openColorLegendEditor('flag');
+              }}
+              title={isEn ? 'Color Legend Notes' : '配色说明'}
+              aria-label={isEn ? 'Color Legend Notes' : '配色说明'}
+              className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
+            >
+              <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )}
         </div>
       </div>
 

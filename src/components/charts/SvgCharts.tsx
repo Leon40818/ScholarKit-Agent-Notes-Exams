@@ -14,6 +14,7 @@ import type {
 } from '@/lib/learning-analytics';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useListView } from '@/hooks/useListView';
 import { cn } from '@/lib/utils';
 
@@ -519,50 +520,34 @@ export function ActivityHeatmapSvg({
       controls={
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Range toggle */}
-          <div className="inline-flex rounded-md border border-border bg-surface-subtle/60 p-0.5 text-[11px]">
-            {(['16w', '365d'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => {
-                  setRangeMode(r);
-                  setActiveIdx(null);
-                }}
-                aria-pressed={rangeMode === r}
-                className={cn(
-                  'rounded px-2 py-0.5 transition-colors cursor-pointer',
-                  rangeMode === r
-                    ? 'bg-surface font-medium text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {r === '16w' ? (isEn ? '16w' : '近16周') : isEn ? '365d' : '全年365天'}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl<'16w' | '365d'>
+            size="xs"
+            ariaLabel={isEn ? 'Heatmap range' : '热力图时间范围'}
+            value={rangeMode}
+            onChange={(r) => {
+              setRangeMode(r);
+              setActiveIdx(null);
+            }}
+            items={[
+              { id: '16w', label: isEn ? '16w' : '近16周' },
+              { id: '365d', label: isEn ? '365d' : '全年365天' },
+            ]}
+          />
 
           {/* Daily vs Weekly */}
-          <div className="inline-flex rounded-md border border-border bg-surface-subtle/60 p-0.5 text-[11px]">
-            {(['daily', 'weekly'] as const).map((g) => (
-              <button
-                key={g}
-                type="button"
-                onClick={() => {
-                  setGranularity(g);
-                  setActiveIdx(null);
-                }}
-                aria-pressed={granularity === g}
-                className={cn(
-                  'rounded px-2 py-0.5 transition-colors cursor-pointer',
-                  granularity === g
-                    ? 'bg-surface font-medium text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {g === 'daily' ? (isEn ? 'Daily' : '按天') : isEn ? 'Weekly' : '按周'}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl<'daily' | 'weekly'>
+            size="xs"
+            ariaLabel={isEn ? 'Heatmap granularity' : '热力图汇总周期'}
+            value={granularity}
+            onChange={(g) => {
+              setGranularity(g);
+              setActiveIdx(null);
+            }}
+            items={[
+              { id: 'daily', label: isEn ? 'Daily' : '按天' },
+              { id: 'weekly', label: isEn ? 'Weekly' : '按周' },
+            ]}
+          />
 
           {/* Metric selector */}
           <select

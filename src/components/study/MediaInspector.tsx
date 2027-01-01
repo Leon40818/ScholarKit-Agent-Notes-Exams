@@ -681,7 +681,7 @@ export function MediaInspectorFullscreenDialog() {
       }}
     >
       <DialogContent className="flex h-[92dvh] w-[96vw] max-w-[96vw] flex-col px-4 pt-4 sm:px-5 sm:pt-5 sk-safe-bottom [--sk-pb:1.25rem]">
-        <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+        <div className="flex flex-wrap items-center justify-between gap-2 pr-10">
           <div className="flex min-w-0 items-center gap-2">
             <DialogTitle className="truncate text-sm sm:text-base">
               {inspectedMedia?.title ||

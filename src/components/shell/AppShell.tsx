@@ -56,6 +56,20 @@ import {
 import { hasQuestionAnswer } from '@/components/exam/grading';
 import { importProgressFromFile } from '@/engine/sync';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
+import { useSidebarWidthAnchorPin } from '@/hooks/useScrollAnchorPin';
+import {
+  LEFT_SIDEBAR_DEFAULT,
+  LEFT_SIDEBAR_MIN,
+  RIGHT_TOC_DEFAULT,
+  RIGHT_TOC_MIN,
+  clampSidebarWidths,
+  findParentTocSectionId,
+  groupModuleTocSections,
+  loadCollapsedTocSections,
+  loadSidebarWidths,
+  saveCollapsedTocSections,
+  saveSidebarWidths,
+} from '@/lib/sidebar-layout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ColorLegendEditorDialog } from '@/components/ui/color-legend-editor-dialog';
@@ -69,6 +83,7 @@ import {
 } from '@/components/shell/ExportCenterDialog';
 import { ShortcutHelpDialog } from '@/components/shell/ShortcutHelpDialog';
 import { FlagMicroToastHost } from '@/components/study/FlagPickerPopover';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
 import {
   formatStudyColorTooltip,
@@ -83,6 +98,7 @@ import {
   MASTERY_STATUS_META,
   computeMasterySummary,
 } from '@/lib/mastery';
+import { aggregateWeakConcepts } from '@/lib/weakness-engine';
 import {
   formatShortcutCombo,
   isShortcutBlockedTarget,
@@ -153,8 +169,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setLanguageMode,
     clozeEnabled,
     toggleClozeEnabled,
-    triggerRevealAllCloze,
-    triggerHideAllCloze,
     headerPinned,
     toggleHeaderPinned,
     focusMode,
@@ -174,6 +188,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     getConceptFlag,
     flaggedConceptIds,
     collectedConceptIds,
+    conceptProgress,
+    fsrsCards,
     dueFsrsCards,
     wrongItems,
     examDrafts,
@@ -197,7 +213,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     reloadStorage,
     showToast,
   } = useStudy();
-  const { viewportTier } = useDrawerLayout();
+  const {
+    viewportTier,
+    viewportWidth,
+    effectiveDrawerWidth,
+    shouldPushMainForDrawer,
+  } = useDrawerLayout();
   const {
     conceptFilter,
     setConceptFilter,
@@ -276,10 +297,98 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [jumpOriginStack.length, returnToJumpOrigin]);
 
   const unresolvedWrongCount = wrongItems.filter((w) => !w.resolved).length;
+  const errorsWeaknessBadgeCount = useMemo(() => {
+    const weakAgg = aggregateWeakConcepts(activeCourse, {
+      conceptProgress,
+      wrongItems,
+      fsrsCards,
+    });
+    const weakOnlyCount = weakAgg.entries.filter((e) => e.unresolvedWrongCount === 0).length;
+    return unresolvedWrongCount + weakOnlyCount;
+  }, [activeCourse, conceptProgress, wrongItems, fsrsCards, unresolvedWrongCount]);
   const activeModule =
     route.view === 'module'
       ? activeCourse.modules.find((m) => m.meta.id === route.moduleId)
       : undefined;
+
+  const tocModuleKey = activeModule ? `${activeCourse.meta.id}:${activeModule.meta.id}` : '';
+  const tocEntries = useMemo(
+    () => (activeModule ? groupModuleTocSections(activeModule.toc) : []),
+    [activeModule],
+  );
+  const collapsibleTocSectionIds = useMemo(
+    () =>
+      tocEntries
+        .filter(
+          (entry): entry is Extract<(typeof tocEntries)[number], { kind: 'section' }> =>
+            entry.kind === 'section' && entry.children.length > 0,
+        )
+        .map((entry) => entry.id),
+    [tocEntries],
+  );
+  const [collapsedTocSections, setCollapsedTocSections] = useState<string[]>(() =>
+    tocModuleKey ? loadCollapsedTocSections(tocModuleKey) : [],
+  );
+  useEffect(() => {
+    setCollapsedTocSections(tocModuleKey ? loadCollapsedTocSections(tocModuleKey) : []);
+  }, [tocModuleKey]);
+
+  const collapsedTocSectionSet = useMemo(
+    () => new Set(collapsedTocSections),
+    [collapsedTocSections],
+  );
+
+  const activeParentTocSectionId = useMemo(
+    () => findParentTocSectionId(tocEntries, activeTocId),
+    [tocEntries, activeTocId],
+  );
+
+  const toggleTocSection = useCallback(
+    (sectionId: string) => {
+      if (!tocModuleKey) return;
+      setCollapsedTocSections((prev) => {
+        const next = prev.includes(sectionId)
+          ? prev.filter((id) => id !== sectionId)
+          : [...prev, sectionId];
+        saveCollapsedTocSections(tocModuleKey, next);
+        return next;
+      });
+    },
+    [tocModuleKey],
+  );
+
+  const toggleAllTocSections = useCallback(() => {
+    if (!tocModuleKey || collapsibleTocSectionIds.length === 0) return;
+    setCollapsedTocSections((prev) => {
+      const allCollapsed = collapsibleTocSectionIds.every((id) => prev.includes(id));
+      const next = allCollapsed ? [] : [...collapsibleTocSectionIds];
+      saveCollapsedTocSections(tocModuleKey, next);
+      return next;
+    });
+  }, [tocModuleKey, collapsibleTocSectionIds]);
+
+  const expandTocSectionForItemId = useCallback(
+    (itemId: string) => {
+      if (!tocModuleKey) return;
+      const parentId = findParentTocSectionId(tocEntries, itemId);
+      if (!parentId) return;
+      setCollapsedTocSections((prev) => {
+        if (!prev.includes(parentId)) return prev;
+        const next = prev.filter((id) => id !== parentId);
+        saveCollapsedTocSections(tocModuleKey, next);
+        return next;
+      });
+    },
+    [tocModuleKey, tocEntries],
+  );
+
+  // Auto-expand the enclosing TOC section when deep-linking directly to a module anchor
+  const routeAnchor = route.view === 'module' ? route.anchor : undefined;
+  useEffect(() => {
+    if (routeAnchor) {
+      expandTocSectionForItemId(routeAnchor);
+    }
+  }, [routeAnchor, expandTocSectionForItemId]);
 
   const moduleMasterySummary = useMemo(() => {
     const ids = activeModule ? activeModule.conceptIds : Object.keys(activeCourse.concepts);
@@ -370,6 +479,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     flagJumpIdxRef.current = nextIdx;
     const targetCid = jumpList[nextIdx];
     const targetDomId = `concept-${targetCid}`;
+    expandTocSectionForItemId(targetDomId);
     setActiveTocId(targetDomId);
 
     document.getElementById(targetDomId)?.scrollIntoView({
@@ -694,14 +804,204 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const desktopRightTocVisible =
     !focusMode && !rightTocCollapsed && !isAppShellSplit && !drawerOpen && Boolean(activeModule);
 
-  // Keep --sk-topbar-h synchronized with actual topbar visibility (0px when hidden/exam, 3rem when visible)
+  // Resizable desktop left sidebar & right TOC widths (persisted, viewport-clamped >=520px main column)
+  const [sidebarWidths, setSidebarWidths] = useState(loadSidebarWidths);
+  const [resizingSidebarEdge, setResizingSidebarEdge] = useState<'left' | 'right' | null>(null);
+  const sidebarDragRef = useRef<{
+    edge: 'left' | 'right';
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
+
+  const clampedSidebars = useMemo(
+    () =>
+      clampSidebarWidths({
+        leftWidth: sidebarWidths.leftWidth,
+        rightTocWidth: sidebarWidths.rightTocWidth,
+        viewportWidth,
+        leftVisible: desktopLeftVisible && !isExamFullScreen,
+        rightTocVisible: desktopRightTocVisible && !isExamFullScreen,
+        drawerWidth: shouldPushMainForDrawer ? effectiveDrawerWidth : 0,
+        activeEdge: resizingSidebarEdge ?? undefined,
+      }),
+    [
+      sidebarWidths.leftWidth,
+      sidebarWidths.rightTocWidth,
+      viewportWidth,
+      desktopLeftVisible,
+      desktopRightTocVisible,
+      isExamFullScreen,
+      shouldPushMainForDrawer,
+      effectiveDrawerWidth,
+      resizingSidebarEdge,
+    ],
+  );
+
+  const activeDesktopSidebarSumPx =
+    viewportTier === 'desktop' && !isExamFullScreen
+      ? (desktopLeftVisible ? clampedSidebars.leftWidth : 0) +
+        (desktopRightTocVisible ? clampedSidebars.rightTocWidth : 0)
+      : 0;
+  useSidebarWidthAnchorPin(activeDesktopSidebarSumPx, resizingSidebarEdge !== null);
+
+  const updateSidebarWidth = useCallback(
+    (edge: 'left' | 'right', requestedPx: number) => {
+      setSidebarWidths((prev) => {
+        const clamped = clampSidebarWidths({
+          leftWidth: edge === 'left' ? requestedPx : prev.leftWidth,
+          rightTocWidth: edge === 'right' ? requestedPx : prev.rightTocWidth,
+          viewportWidth: typeof window !== 'undefined' ? window.innerWidth : viewportWidth,
+          leftVisible: desktopLeftVisible && !isExamFullScreen,
+          rightTocVisible: desktopRightTocVisible && !isExamFullScreen,
+          drawerWidth: shouldPushMainForDrawer ? effectiveDrawerWidth : 0,
+          activeEdge: edge,
+        });
+        const next = {
+          leftWidth: clamped.leftWidth,
+          rightTocWidth: clamped.rightTocWidth,
+        };
+        saveSidebarWidths(next);
+        return next;
+      });
+    },
+    [
+      viewportWidth,
+      desktopLeftVisible,
+      desktopRightTocVisible,
+      isExamFullScreen,
+      shouldPushMainForDrawer,
+      effectiveDrawerWidth,
+    ],
+  );
+
+  const endSidebarResize = useCallback(() => {
+    sidebarDragRef.current = null;
+    setResizingSidebarEdge(null);
+    document.documentElement.removeAttribute('data-sidebar-resizing');
+  }, []);
+
+  useEffect(() => {
+    if (!resizingSidebarEdge) return;
+    window.addEventListener('blur', endSidebarResize);
+    return () => {
+      window.removeEventListener('blur', endSidebarResize);
+      document.documentElement.removeAttribute('data-sidebar-resizing');
+    };
+  }, [resizingSidebarEdge, endSidebarResize]);
+
+  const handleSidebarResizePointerDown = useCallback(
+    (edge: 'left' | 'right', e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startWidth =
+        edge === 'left' ? clampedSidebars.leftWidth : clampedSidebars.rightTocWidth;
+      sidebarDragRef.current = {
+        edge,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth,
+      };
+      setResizingSidebarEdge(edge);
+      document.documentElement.setAttribute('data-sidebar-resizing', 'true');
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic events
+      }
+    },
+    [clampedSidebars.leftWidth, clampedSidebars.rightTocWidth],
+  );
+
+  const handleSidebarResizePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = sidebarDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const dx = e.clientX - drag.startX;
+      const targetWidth = drag.edge === 'left' ? drag.startWidth + dx : drag.startWidth - dx;
+      updateSidebarWidth(drag.edge, targetWidth);
+    },
+    [updateSidebarWidth],
+  );
+
+  const handleSidebarResizePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = sidebarDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      endSidebarResize();
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [endSidebarResize],
+  );
+
+  const handleSidebarResizeKeyDown = useCallback(
+    (edge: 'left' | 'right', e: React.KeyboardEvent<HTMLDivElement>) => {
+      const step = e.shiftKey ? 32 : 16;
+      const current = edge === 'left' ? clampedSidebars.leftWidth : clampedSidebars.rightTocWidth;
+      const minW = edge === 'left' ? LEFT_SIDEBAR_MIN : RIGHT_TOC_MIN;
+      const maxW = edge === 'left' ? clampedSidebars.maxLeft : clampedSidebars.maxRight;
+      const defW = edge === 'left' ? LEFT_SIDEBAR_DEFAULT : RIGHT_TOC_DEFAULT;
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        updateSidebarWidth(edge, edge === 'left' ? current - step : current + step);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        updateSidebarWidth(edge, edge === 'left' ? current + step : current - step);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        updateSidebarWidth(edge, minW);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        e.stopPropagation();
+        updateSidebarWidth(edge, maxW);
+      } else if (e.key === 'Enter' || e.key === '0') {
+        e.preventDefault();
+        e.stopPropagation();
+        updateSidebarWidth(edge, defW);
+      }
+    },
+    [clampedSidebars, updateSidebarWidth],
+  );
+
+  // Keep --sk-topbar-h, --sk-left-sidebar-w, --sk-right-toc-w & visibility attributes synchronized
   useEffect(() => {
     const topbarH = isExamFullScreen || isHeaderCollapsed ? '0px' : '3rem';
-    document.documentElement.style.setProperty('--sk-topbar-h', topbarH);
+    const root = document.documentElement;
+    root.style.setProperty('--sk-topbar-h', topbarH);
+    root.style.setProperty('--sk-left-sidebar-w', `${clampedSidebars.leftWidth}px`);
+    root.style.setProperty('--sk-right-toc-w', `${clampedSidebars.rightTocWidth}px`);
+    root.setAttribute(
+      'data-left-sidebar-visible',
+      desktopLeftVisible && !isExamFullScreen ? 'true' : 'false',
+    );
+    root.setAttribute(
+      'data-right-toc-visible',
+      desktopRightTocVisible && !isExamFullScreen ? 'true' : 'false',
+    );
     return () => {
-      document.documentElement.style.setProperty('--sk-topbar-h', '3rem');
+      root.style.setProperty('--sk-topbar-h', '3rem');
+      root.setAttribute('data-left-sidebar-visible', 'false');
+      root.setAttribute('data-right-toc-visible', 'false');
     };
-  }, [isExamFullScreen, isHeaderCollapsed]);
+  }, [
+    isExamFullScreen,
+    isHeaderCollapsed,
+    desktopLeftVisible,
+    desktopRightTocVisible,
+    clampedSidebars.leftWidth,
+    clampedSidebars.rightTocWidth,
+  ]);
 
   // Measure pinned desktop left-sidebar footer height once on mount / resize into local `--sk-sidebar-footer-h`
   useEffect(() => {
@@ -883,7 +1183,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               active={route.view === 'errors'}
               icon={AlertOctagon}
               label={t('nav.errorsWeakness')}
-              badge={unresolvedWrongCount > 0 ? String(unresolvedWrongCount) : undefined}
+              badge={errorsWeaknessBadgeCount > 0 ? String(errorsWeaknessBadgeCount) : undefined}
               badgeVariant="core"
               onClick={() => {
                 navigate({ view: 'errors' });
@@ -1221,18 +1521,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {/* Horizontally-bounded top hover sensor (avoids desktop left logo & right TOC rails) */}
+          {/* Horizontally-bounded top hover sensor (dynamically tracks resizable desktop left & right sidebars) */}
           <div
             data-testid="top-hover-zone"
             onMouseEnter={openHeaderOnHover}
             className={cn(
               'no-print fixed top-0 z-40 h-6',
-              desktopLeftVisible ? 'left-0 xl:left-64' : 'left-0',
-              desktopRightTocVisible
-                ? 'right-0 xl:right-60'
-                : 'sk-drawer-aware-fixed-top',
+              !desktopRightTocVisible && 'sk-drawer-aware-fixed-top',
             )}
-            style={{ pointerEvents: isHeaderCollapsed ? 'auto' : 'none' }}
+            style={{
+              left: desktopLeftVisible ? 'var(--sk-left-sidebar-offset, 0px)' : '0px',
+              ...(desktopRightTocVisible
+                ? { right: 'var(--sk-right-toc-offset, 0px)' }
+                : {}),
+              pointerEvents: isHeaderCollapsed ? 'auto' : 'none',
+            }}
           >
             {isHeaderCollapsed && (
               <div className="flex justify-center pt-[3px]">
@@ -1346,13 +1649,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
 
-              {/* Center: Module Study Controls (Anti-collision 3-col centered at @[1280px]+) */}
+              {/* Center: Module Study Controls — View Sliders Group | Zero-Shift Cloze Toggle + Filter Trigger */}
               {route.view === 'module' && (
                 <div
                   data-testid="topbar-center-group"
-                  className="flex min-w-0 shrink-0 items-center gap-0.5 @[440px]:gap-1 @[640px]:gap-1.5 @[1080px]:gap-2 @[1280px]:justify-self-center"
+                  className="flex min-w-0 shrink-0 items-center gap-1 @[640px]:gap-1.5 @[1080px]:gap-2 @[1280px]:justify-self-center"
                 >
-                  {/* View Density: 1-tap toggle on narrow header (<520px), 2-button pill on @[520px]+ */}
+                  {/* Group 1: View Presentation Mode Sliders (Reading Density + Language Lens side-by-side) */}
                   <button
                     type="button"
                     onClick={() => setReadingMode(readingMode === 'study' ? 'cram' : 'study')}
@@ -1362,7 +1665,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         : '切换精读 / 速记密度'
                     }
                     className={cn(
-                      '@[520px]:hidden inline-flex h-8 sm:h-9 shrink-0 items-center rounded-lg border border-border bg-surface-subtle px-1.5 sm:px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      '@[520px]:hidden inline-flex h-8 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       readingMode === 'cram'
                         ? 'border-primary/40 bg-primary-soft text-primary'
                         : 'text-foreground',
@@ -1377,82 +1680,82 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         : '精读'}
                   </button>
 
-                  <div
-                    role="group"
-                    aria-label={locale === 'en' ? 'Reading density' : '视图密度切换'}
-                    className="hidden @[520px]:inline-flex h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-                  >
-                    {(
-                      [
-                        ['study', locale === 'en' ? t('topbar.studyMode') : '精读'],
-                        ['cram', locale === 'en' ? t('topbar.cramMode') : '速记'],
-                      ] as Array<[ReadingMode, string]>
-                    ).map(([m, label]) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setReadingMode(m)}
-                        className={cn(
-                          'h-full rounded-md px-2 transition-colors whitespace-nowrap cursor-pointer',
-                          readingMode === m
-                            ? 'bg-surface font-medium text-primary shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl<ReadingMode>
+                    data-testid="topbar-reading-mode-control"
+                    ariaLabel={locale === 'en' ? 'Reading density' : '视图密度切换'}
+                    size="xs"
+                    value={readingMode}
+                    onChange={setReadingMode}
+                    className="hidden @[520px]:inline-flex h-8 xl:h-7 shrink-0"
+                    items={[
+                      {
+                        id: 'study',
+                        label: locale === 'en' ? t('topbar.studyMode') : '精读',
+                      },
+                      {
+                        id: 'cram',
+                        label: locale === 'en' ? t('topbar.cramMode') : '速记',
+                      },
+                    ]}
+                  />
 
-                  {/* Global All-Cards Cloze Switch + Reveal/Hide */}
-                  <div className="inline-flex h-8 sm:h-9 xl:h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={toggleClozeEnabled}
-                      title={
-                        shortcutBindings['toggle-cloze']
-                          ? `${t('topbar.clozeAll')} (${clozeKeyLabel})`
-                          : t('topbar.clozeAll')
-                      }
-                      aria-label={t('topbar.clozeAll')}
-                      className={cn(
-                        'inline-flex h-full min-w-[28px] sm:min-w-[30px] items-center justify-center gap-1 rounded-md px-1.5 @[660px]:px-2 whitespace-nowrap transition-colors cursor-pointer',
-                        clozeEnabled
-                          ? 'bg-surface text-foreground font-medium shadow-xs ring-1 ring-border-strong'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {clozeEnabled ? (
-                        <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      )}
-                      <span className="hidden @[660px]:inline @[1120px]:hidden">
-                        {locale === 'en' ? 'Cloze' : '挖空'}
-                      </span>
-                      <span className="hidden @[1120px]:inline">{t('topbar.clozeAll')}</span>
-                    </button>
-                    {clozeEnabled && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={triggerRevealAllCloze}
-                          title={t('topbar.revealAllCloze')}
-                          className="hidden @[1280px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
-                        >
-                          {locale === 'en' ? 'Reveal' : '全揭晓'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={triggerHideAllCloze}
-                          title={t('topbar.hideAllCloze')}
-                          className="hidden @[1280px]:inline-flex h-full items-center rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground whitespace-nowrap cursor-pointer"
-                        >
-                          {locale === 'en' ? 'Hide' : '全重遮'}
-                        </button>
-                      </>
+                  {/* Compact Language Switcher (<1120px) & Full 4-item SegmentedControl (>=1120px) */}
+                  <CompactLanguageSwitcher
+                    languageMode={languageMode}
+                    options={languageOptions}
+                    locale={locale}
+                    onChange={setLanguageMode}
+                    className="@[1120px]:hidden"
+                  />
+
+                  <SegmentedControl<LanguageMode>
+                    data-testid="topbar-language-mode-control"
+                    ariaLabel={locale === 'en' ? 'Note reading language' : '双语视角切换'}
+                    size="xs"
+                    value={languageMode}
+                    onChange={setLanguageMode}
+                    className="hidden @[1120px]:inline-flex h-8 xl:h-7 shrink-0"
+                    items={languageOptions.map((opt) => ({
+                      id: opt.mode,
+                      label: opt.label,
+                    }))}
+                  />
+
+                  <span
+                    aria-hidden="true"
+                    className="hidden @[520px]:inline-block h-4 w-px shrink-0 bg-border/80"
+                  />
+
+                  {/* Group 2: Active Recall Cloze Toggle (fixed-width zero-shift linear switch) + Filter Dropdown */}
+                  <button
+                    type="button"
+                    data-testid="topbar-cloze-toggle"
+                    aria-pressed={clozeEnabled}
+                    onClick={toggleClozeEnabled}
+                    title={
+                      shortcutBindings['toggle-cloze']
+                        ? `${t('topbar.clozeAll')} (${clozeKeyLabel})`
+                        : t('topbar.clozeAll')
+                    }
+                    aria-label={t('topbar.clozeAll')}
+                    className={cn(
+                      'inline-flex h-8 xl:h-7 min-w-[30px] shrink-0 items-center justify-center gap-1 rounded-lg border px-2 text-xs whitespace-nowrap transition-colors cursor-pointer',
+                      'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      clozeEnabled
+                        ? 'border-primary/45 bg-primary-soft text-primary font-medium'
+                        : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
                     )}
-                  </div>
+                  >
+                    {clozeEnabled ? (
+                      <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    )}
+                    <span className="hidden @[660px]:inline @[1120px]:hidden">
+                      {locale === 'en' ? 'Cloze' : '挖空'}
+                    </span>
+                    <span className="hidden @[1120px]:inline">{t('topbar.clozeAll')}</span>
+                  </button>
 
                   {/* Unified Single-Layer Filter Trigger (C10: zero outer double-border wrapper) */}
                   <div className="inline-flex shrink-0 items-center gap-1">
@@ -1476,7 +1779,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       ariaLabel={t('topbar.filter')}
                       size="xs"
                       filterGroupId="concept-filter"
-                      className="h-8 sm:h-9 xl:h-7 min-w-[28px] sm:min-w-[30px] px-1.5 @[560px]:px-2"
+                      className="h-8 xl:h-7 min-w-[30px] px-1.5 @[560px]:px-2"
                       data-testid="topbar-filter-toggle"
                       pauseTestId="topbar-filter-enable-toggle"
                     />
@@ -1489,48 +1792,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         onClick={resetConceptFilter}
                         title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
                         aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                        className="inline-flex h-8 w-7 sm:h-9 xl:h-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-sem-core focus:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
+                        className="inline-flex h-8 w-7 xl:h-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-sem-core focus:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                       </button>
                     )}
                   </div>
-
-                  {/* Compact ALWAYS-VISIBLE Language Switcher whenever header container < 1120px */}
-                  <CompactLanguageSwitcher
-                    languageMode={languageMode}
-                    options={languageOptions}
-                    locale={locale}
-                    onChange={setLanguageMode}
-                    className="@[1120px]:hidden"
-                  />
-
-                  {/* Full 4-button Language Lens when header container >= 1120px */}
-                  <div
-                    role="group"
-                    aria-label={locale === 'en' ? 'Note reading language' : '双语视角切换'}
-                    className="hidden @[1120px]:inline-flex h-7 shrink-0 items-center rounded-lg border border-border bg-surface-subtle p-0.5 text-xs"
-                  >
-                    {languageOptions.map((opt) => (
-                      <button
-                        key={opt.mode}
-                        type="button"
-                        onClick={() => setLanguageMode(opt.mode)}
-                        className={cn(
-                          'h-full rounded-md px-2 transition-colors whitespace-nowrap cursor-pointer',
-                          languageMode === opt.mode
-                            ? 'bg-surface font-medium text-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
               )}
 
-              {/* Right Utilities (Container-Aware) */}
+              {/* Right Utilities: [Search Ctrl+K] | [Globe] [Theme] [Palette] [Shortcuts] | [Pin] [Focus] [TOC] [AI Tutor] */}
               <div
                 data-testid="topbar-right-group"
                 className={cn(
@@ -1538,27 +1809,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   route.view === 'module' && '@[1280px]:justify-self-end',
                 )}
               >
-                <Button
-                  size="xs"
-                  variant={drawerOpen && rightPanelTab === 'ai' ? 'soft' : 'outline'}
-                  data-testid="open-ai-tutor-btn"
-                  onClick={() => openAiTutor()}
-                  title={
-                    shortcutBindings['toggle-ai-tutor']
-                      ? `${t('topbar.aiTutor')} (${aiTutorKeyLabel})`
-                      : t('topbar.aiTutor')
-                  }
-                  aria-label={t('topbar.aiTutor')}
-                  className={cn(
-                    'h-8 sm:h-9 min-w-[28px] @[440px]:min-w-[30px] sm:min-w-[34px] px-1 @[440px]:px-1.5 @[740px]:px-2 xl:h-7 gap-1',
-                    drawerOpen && rightPanelTab === 'ai'
-                      ? 'border border-primary/40 font-medium text-primary ring-1 ring-primary/25'
-                      : 'text-primary hover:border-primary/40 hover:bg-primary-soft/50',
-                  )}
-                >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="hidden @[740px]:inline">{t('topbar.aiTutor')}</span>
-                </Button>
+                {/* 1. Primary Global Addressing Entry: Command Search */}
                 <Button
                   size="xs"
                   variant="outline"
@@ -1578,7 +1829,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           .join(locale === 'en' ? ' or ' : ' 或 ')})`
                       : t('topbar.search')
                   }
-                  className="h-8 sm:h-9 min-w-[28px] @[440px]:min-w-[30px] sm:min-w-[34px] px-1 @[440px]:px-1.5 @[780px]:px-2 xl:h-7 gap-1.5 text-muted-foreground"
+                  className="h-8 xl:h-7 min-w-[30px] px-1.5 @[780px]:px-2 gap-1.5 text-muted-foreground hover:text-foreground"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                   <span className="hidden @[780px]:inline">
@@ -1590,11 +1841,68 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </kbd>
                   )}
                 </Button>
+
+                <span
+                  aria-hidden="true"
+                  className="hidden @[640px]:inline-block mx-0.5 h-4 w-px shrink-0 bg-border/80"
+                />
+
+                {/* 2. Global Preferences Cluster (constant order across every page, lightweight ghost styling) */}
+                <button
+                  type="button"
+                  data-testid="ui-locale-toggle"
+                  onClick={toggleUiLocale}
+                  title={`${t('topbar.localeToggle')} (${activeLocaleDesc.nativeLabel})`}
+                  aria-label={t('topbar.localeToggle')}
+                  className="inline-flex h-8 xl:h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="hidden @[440px]:inline text-[11px]">
+                    {activeLocaleDesc.shortLabel}
+                  </span>
+                </button>
+
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  data-testid="topbar-theme-toggle"
+                  className="h-8 w-8 xl:h-7 xl:w-7 shrink-0"
+                  onClick={toggleTheme}
+                  title={
+                    theme === 'dark'
+                      ? `${t('topbar.themeLight')} (${activePresetName})`
+                      : `${t('topbar.themeDark')} (${activePresetName})`
+                  }
+                  aria-label={theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </Button>
+
+                <Button
+                  size="icon"
+                  variant={appearanceOpen ? 'soft' : 'ghost'}
+                  data-testid="open-appearance-btn"
+                  className="h-8 w-8 xl:h-7 xl:w-7 shrink-0"
+                  onClick={() => setAppearanceOpen(true)}
+                  title={
+                    shortcutBindings['open-appearance']
+                      ? `${t('topbar.appearance')} · ${activePresetName} (${appearanceKeyLabel})`
+                      : `${t('topbar.appearance')} · ${activePresetName}`
+                  }
+                  aria-label={t('topbar.appearance')}
+                >
+                  <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Button>
+
                 <Button
                   size="icon"
                   variant={shortcutHelpOpen ? 'soft' : 'ghost'}
                   data-testid="open-shortcut-help-btn"
-                  className="hidden @[680px]:inline-flex h-9 w-9 xl:h-8 xl:w-8"
+                  className="hidden @[680px]:inline-flex h-8 w-8 xl:h-7 xl:w-7 shrink-0"
                   onClick={toggleShortcutHelp}
                   title={
                     shortcutBindings['toggle-shortcut-help']
@@ -1603,13 +1911,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   }
                   aria-label={t('topbar.shortcuts')}
                 >
-                  <Keyboard className="h-4 w-4" strokeWidth={1.75} />
+                  <Keyboard className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </Button>
+
+                <span
+                  aria-hidden="true"
+                  className="hidden @[760px]:inline-block mx-0.5 h-4 w-px shrink-0 bg-border/80"
+                />
+
+                {/* 3. Viewport & Right-Edge Spatial Anchors (Pin -> Focus -> Right TOC -> AI Tutor Drawer) */}
                 {route.view === 'module' && (
                   <Button
                     size="icon"
                     variant={headerPinned ? 'soft' : 'ghost'}
-                    className="hidden @[760px]:inline-flex h-9 w-9 xl:h-8 xl:w-8"
+                    className="hidden @[760px]:inline-flex h-8 w-8 xl:h-7 xl:w-7 shrink-0"
                     onClick={toggleHeaderPinned}
                     title={
                       headerPinned
@@ -1632,56 +1947,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </Button>
                 )}
 
-                {/* Appearance & Typography Dialog Trigger (replaces legacy 2-state T button) */}
-                <Button
-                  size="icon"
-                  variant={appearanceOpen ? 'soft' : 'ghost'}
-                  data-testid="open-appearance-btn"
-                  className="h-8 w-8 sm:h-9 sm:w-9 xl:h-8 xl:w-8 shrink-0"
-                  onClick={() => setAppearanceOpen(true)}
-                  title={
-                    shortcutBindings['open-appearance']
-                      ? `${t('topbar.appearance')} · ${activePresetName} (${appearanceKeyLabel})`
-                      : `${t('topbar.appearance')} · ${activePresetName}`
-                  }
-                  aria-label={t('topbar.appearance')}
-                >
-                  <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </Button>
-
-                {/* 1-Click UI Language Switcher Pill (Globe icon — distinct from content bilingual Languages icon) */}
-                <button
-                  type="button"
-                  data-testid="ui-locale-toggle"
-                  onClick={toggleUiLocale}
-                  title={`${t('topbar.localeToggle')} (${activeLocaleDesc.nativeLabel})`}
-                  aria-label={t('topbar.localeToggle')}
-                  className="inline-flex h-8 sm:h-9 xl:h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-subtle px-1.5 sm:px-2 text-[11px] font-semibold text-foreground hover:border-primary/45 hover:bg-surface hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Globe className="hidden @[440px]:inline h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                  <span>{activeLocaleDesc.shortLabel}</span>
-                </button>
-
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="hidden @[960px]:inline-flex h-8 w-8"
+                  className="hidden @[960px]:inline-flex h-8 w-8 xl:h-7 xl:w-7 shrink-0"
                   onClick={toggleFocusMode}
                   title={focusMode ? t('topbar.exitFocus') : t('topbar.focusMode')}
                   aria-label={focusMode ? t('topbar.exitFocus') : t('topbar.focusMode')}
                 >
                   {focusMode ? (
-                    <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
+                    <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                   ) : (
-                    <Maximize2 className="h-4 w-4" strokeWidth={1.75} />
+                    <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                   )}
                 </Button>
+
                 {route.view === 'module' && !drawerOpen && !isAppShellSplit && (
                   <Button
                     size="icon"
                     variant="ghost"
                     data-testid="toggle-right-toc-btn"
-                    className="hidden xl:inline-flex h-8 w-8"
+                    className="hidden xl:inline-flex h-7 w-7 shrink-0"
                     onClick={handleToggleRightTocClick}
                     title={
                       rightTocCollapsed || focusMode
@@ -1699,29 +1985,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     }
                   >
                     {rightTocCollapsed || focusMode ? (
-                      <PanelRightOpen className="h-4 w-4" strokeWidth={1.75} />
+                      <PanelRightOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
                     ) : (
-                      <PanelRightClose className="h-4 w-4" strokeWidth={1.75} />
+                      <PanelRightClose className="h-3.5 w-3.5" strokeWidth={1.75} />
                     )}
                   </Button>
                 )}
+
                 <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-8 w-8 sm:h-9 sm:w-9 xl:h-8 xl:w-8 shrink-0"
-                  onClick={toggleTheme}
+                  size="xs"
+                  variant={drawerOpen && rightPanelTab === 'ai' ? 'soft' : 'outline'}
+                  data-testid="open-ai-tutor-btn"
+                  onClick={() => openAiTutor()}
                   title={
-                    theme === 'dark'
-                      ? `${t('topbar.themeLight')} (${activePresetName})`
-                      : `${t('topbar.themeDark')} (${activePresetName})`
+                    shortcutBindings['toggle-ai-tutor']
+                      ? `${t('topbar.aiTutor')} (${aiTutorKeyLabel})`
+                      : t('topbar.aiTutor')
                   }
-                  aria-label={theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
-                >
-                  {theme === 'dark' ? (
-                    <Sun className="h-4 w-4" strokeWidth={1.75} />
-                  ) : (
-                    <Moon className="h-4 w-4" strokeWidth={1.75} />
+                  aria-label={t('topbar.aiTutor')}
+                  className={cn(
+                    'h-8 xl:h-7 min-w-[30px] px-1.5 @[740px]:px-2 gap-1 shrink-0',
+                    drawerOpen && rightPanelTab === 'ai'
+                      ? 'border border-primary/40 font-medium text-primary ring-1 ring-primary/25'
+                      : 'text-primary hover:border-primary/40 hover:bg-primary-soft/50',
                   )}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="hidden @[740px]:inline">{t('topbar.aiTutor')}</span>
                 </Button>
               </div>
             </div>
@@ -1739,16 +2029,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             isAppShellSplit ? 'flex-1 min-h-0 overflow-hidden' : 'min-h-screen',
           )}
         >
-          {/* Desktop Left Sidebar (>=1280px xl only; constant geometry + GPU-only glide + pinned 0px-gap footer when !isAppShellSplit) */}
+          {/* Desktop Left Sidebar (>=1280px xl only; constant geometry + GPU-only glide + pinned 0px-gap footer + drag resize handle) */}
           {desktopLeftVisible && (
             <aside
               ref={desktopLeftSidebarRef}
               data-testid="desktop-left-sidebar"
               data-kb-type={kbCopy.kbType}
+              style={{ width: `${clampedSidebars.leftWidth}px` }}
               className={cn(
-                'no-print hidden xl:block w-64 shrink-0 border-r border-border bg-surface/65',
+                'no-print hidden xl:block shrink-0 border-r border-border bg-surface/65',
                 isAppShellSplit
-                  ? 'h-full overflow-hidden'
+                  ? 'relative h-full overflow-hidden'
                   : 'relative sticky top-0 -mt-12 h-[100dvh] overflow-hidden contain-[layout_style]',
               )}
             >
@@ -1778,6 +2069,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                 </>
               )}
+
+              {/* Accessible Drag Resize Handle mounted on constant-geometry outer <aside> */}
+              <div
+                role="separator"
+                tabIndex={0}
+                aria-orientation="vertical"
+                aria-label={
+                  locale === 'en'
+                    ? 'Resize left navigation sidebar (double-click to reset)'
+                    : '拖拽调节左侧导航栏宽度（双击恢复默认）'
+                }
+                aria-valuemin={LEFT_SIDEBAR_MIN}
+                aria-valuemax={clampedSidebars.maxLeft}
+                aria-valuenow={clampedSidebars.leftWidth}
+                data-testid="left-sidebar-resize-handle"
+                data-dragging={resizingSidebarEdge === 'left' ? 'true' : 'false'}
+                title={
+                  locale === 'en'
+                    ? 'Drag to resize sidebar · Double-click to reset'
+                    : '拖拽调宽侧栏 · 双击恢复默认'
+                }
+                onPointerDown={(e) => handleSidebarResizePointerDown('left', e)}
+                onPointerMove={handleSidebarResizePointerMove}
+                onPointerUp={handleSidebarResizePointerUp}
+                onPointerCancel={handleSidebarResizePointerUp}
+                onLostPointerCapture={endSidebarResize}
+                onDoubleClick={() => updateSidebarWidth('left', LEFT_SIDEBAR_DEFAULT)}
+                onKeyDown={(e) => handleSidebarResizeKeyDown('left', e)}
+                className="sk-sidebar-resize-handle right-0"
+              >
+                <span className="sk-sidebar-resize-grip" aria-hidden="true" />
+              </div>
             </aside>
           )}
 
@@ -1915,12 +2238,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </main>
           </MediaSplitLayout>
 
-          {/* Desktop Right TOC Rail with Constant Geometry + GPU-Only Glide */}
+          {/* Desktop Right TOC Rail with Constant Geometry + GPU-Only Glide + Drag Resize Handle */}
           {desktopRightTocVisible && activeModule && (
             <aside
               data-testid="desktop-right-toc"
-              className="no-print hidden xl:block w-60 shrink-0 border-l border-border/70 sticky top-0 -mt-12 h-[100dvh] overflow-hidden contain-[layout_style]"
+              style={{ width: `${clampedSidebars.rightTocWidth}px` }}
+              className="no-print hidden xl:block shrink-0 border-l border-border/70 relative sticky top-0 -mt-12 h-[100dvh] overflow-hidden contain-[layout_style]"
             >
+              {/* Accessible Drag Resize Handle mounted on constant-geometry outer <aside> */}
+              <div
+                role="separator"
+                tabIndex={0}
+                aria-orientation="vertical"
+                aria-label={
+                  locale === 'en'
+                    ? 'Resize table of contents sidebar (double-click to reset)'
+                    : '拖拽调节右侧目录栏宽度（双击恢复默认）'
+                }
+                aria-valuemin={RIGHT_TOC_MIN}
+                aria-valuemax={clampedSidebars.maxRight}
+                aria-valuenow={clampedSidebars.rightTocWidth}
+                data-testid="right-toc-resize-handle"
+                data-dragging={resizingSidebarEdge === 'right' ? 'true' : 'false'}
+                title={
+                  locale === 'en'
+                    ? 'Drag to resize TOC · Double-click to reset'
+                    : '拖拽调宽目录 · 双击恢复默认'
+                }
+                onPointerDown={(e) => handleSidebarResizePointerDown('right', e)}
+                onPointerMove={handleSidebarResizePointerMove}
+                onPointerUp={handleSidebarResizePointerUp}
+                onPointerCancel={handleSidebarResizePointerUp}
+                onLostPointerCapture={endSidebarResize}
+                onDoubleClick={() => updateSidebarWidth('right', RIGHT_TOC_DEFAULT)}
+                onKeyDown={(e) => handleSidebarResizeKeyDown('right', e)}
+                className="sk-sidebar-resize-handle left-0"
+              >
+                <span className="sk-sidebar-resize-grip" aria-hidden="true" />
+              </div>
+
               <div
                 data-testid="desktop-right-toc-inner"
                 className={cn(
@@ -2130,24 +2486,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
-              <p className="text-[11px] font-semibold text-muted-foreground mb-2.5">
-                {t('nav.tableOfContents')}
-              </p>
-              <ul className="space-y-1 text-xs">
-                {activeModule.toc.map((item) => {
-                  const status = item.conceptId ? getConceptStatus(item.conceptId) : null;
-                  const itemFlagColor = item.conceptId ? getConceptFlag(item.conceptId) : null;
-                  const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
-                  const itemFlagTooltip = itemFlagColor
-                    ? formatStudyColorTooltip('flag', itemFlagColor, colorLegends, locale)
-                    : null;
-                  const isActive = activeTocId === item.id;
-                  const dimmed =
-                    Boolean(item.conceptId) &&
-                    isConceptFilterActive &&
-                    !matchesConceptFilter(item.conceptId!);
-                  return (
-                    <li key={item.id} className={item.level === 3 ? 'pl-2' : ''}>
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold text-muted-foreground">
+                  {t('nav.tableOfContents')}
+                </p>
+                {collapsibleTocSectionIds.length >= 2 && (
+                  <button
+                    type="button"
+                    data-testid="toc-toggle-all-sections-btn"
+                    onClick={toggleAllTocSections}
+                    className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    {collapsibleTocSectionIds.every((id) => collapsedTocSectionSet.has(id))
+                      ? locale === 'en'
+                        ? 'Expand all'
+                        : '全部展开'
+                      : locale === 'en'
+                        ? 'Collapse all'
+                        : '全部收起'}
+                  </button>
+                )}
+              </div>
+              <ul className="space-y-1 text-xs" data-testid="toc-grouped-list">
+                {tocEntries.map((entry) => {
+                  const renderTocLink = (item: (typeof activeModule.toc)[number], nested: boolean) => {
+                    const status = item.conceptId ? getConceptStatus(item.conceptId) : null;
+                    const itemFlagColor = item.conceptId ? getConceptFlag(item.conceptId) : null;
+                    const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
+                    const itemFlagTooltip = itemFlagColor
+                      ? formatStudyColorTooltip('flag', itemFlagColor, colorLegends, locale)
+                      : null;
+                    const isActive = activeTocId === item.id;
+                    const dimmed =
+                      Boolean(item.conceptId) &&
+                      isConceptFilterActive &&
+                      !matchesConceptFilter(item.conceptId!);
+                    return (
                       <a
                         href={`#${item.id}`}
                         onClick={(e) => {
@@ -2157,10 +2531,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                         }}
                         className={cn(
-                          'flex items-start gap-2 rounded-r border-l-2 py-1 pl-2 pr-1 transition-colors',
+                          'flex min-w-0 flex-1 items-start gap-2 rounded-r border-l-2 py-1 pl-2 pr-1 transition-colors',
                           isActive
                             ? 'border-primary bg-primary-soft/45 font-medium text-primary'
                             : 'border-transparent text-muted-foreground hover:text-foreground',
+                          nested && 'text-[11.5px]',
                           dimmed && 'opacity-35',
                         )}
                       >
@@ -2184,6 +2559,100 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           </span>
                         )}
                       </a>
+                    );
+                  };
+
+                  if (entry.kind === 'orphan') {
+                    return <li key={entry.item.id}>{renderTocLink(entry.item, false)}</li>;
+                  }
+
+                  const hasChildren = entry.children.length > 0;
+                  if (!hasChildren) {
+                    return <li key={entry.id}>{renderTocLink(entry.header, false)}</li>;
+                  }
+
+                  const isCollapsed = collapsedTocSectionSet.has(entry.id);
+                  const hasActiveChildWhileCollapsed =
+                    isCollapsed && activeParentTocSectionId === entry.id;
+                  const isHeaderActive = activeTocId === entry.header.id;
+
+                  return (
+                    <li
+                      key={entry.id}
+                      data-testid={`toc-section-group-${entry.id}`}
+                      data-collapsed={isCollapsed ? 'true' : 'false'}
+                      className="space-y-0.5"
+                    >
+                      <div
+                        className={cn(
+                          'flex items-start gap-0.5 rounded-r border-l-2 transition-colors',
+                          isHeaderActive || hasActiveChildWhileCollapsed
+                            ? 'border-primary bg-primary-soft/35'
+                            : 'border-transparent',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          data-testid={`toc-section-toggle-${entry.id}`}
+                          aria-expanded={!isCollapsed}
+                          aria-label={
+                            isCollapsed
+                              ? locale === 'en'
+                                ? `Expand section ${entry.header.text}`
+                                : `展开小节「${entry.header.text}」`
+                              : locale === 'en'
+                                ? `Collapse section ${entry.header.text}`
+                                : `折叠小节「${entry.header.text}」`
+                          }
+                          onClick={() => toggleTocSection(entry.id)}
+                          className="mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3 w-3" strokeWidth={2} />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" strokeWidth={2} />
+                          )}
+                        </button>
+
+                        <a
+                          href={`#${entry.header.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            document
+                              .getElementById(entry.header.id)
+                              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          className={cn(
+                            'flex min-w-0 flex-1 items-start justify-between gap-1.5 py-1 pr-1 transition-colors',
+                            isHeaderActive || hasActiveChildWhileCollapsed
+                              ? 'font-medium text-primary'
+                              : 'font-medium text-foreground/85 hover:text-foreground',
+                          )}
+                        >
+                          <span className="min-w-0 flex-1 leading-snug">{entry.header.text}</span>
+                          {isCollapsed && (
+                            <span
+                              data-testid={`toc-section-count-${entry.id}`}
+                              className={cn(
+                                'mt-0.5 shrink-0 rounded-full px-1.5 py-0.2 font-mono text-[10px] tabular-nums',
+                                hasActiveChildWhileCollapsed
+                                  ? 'bg-primary text-primary-foreground'
+                                  : 'bg-surface-subtle text-muted-foreground',
+                              )}
+                            >
+                              {entry.children.length}
+                            </span>
+                          )}
+                        </a>
+                      </div>
+
+                      {!isCollapsed && (
+                        <ul className="space-y-0.5 pl-4">
+                          {entry.children.map((child) => (
+                            <li key={child.id}>{renderTocLink(child, true)}</li>
+                          ))}
+                        </ul>
+                      )}
                     </li>
                   );
                 })}
@@ -2287,7 +2756,7 @@ function CompactLanguageSwitcher({
             : `切换双语视角（当前：${activeOpt.label}）`
         }
         className={cn(
-          'inline-flex h-8 sm:h-9 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-subtle px-1.5 sm:px-2 text-xs font-medium text-foreground hover:bg-surface transition-colors cursor-pointer whitespace-nowrap',
+          'inline-flex h-8 xl:h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-subtle px-2 text-xs font-medium text-foreground hover:bg-surface transition-colors cursor-pointer whitespace-nowrap',
           open && 'border-primary/50 bg-primary-soft/50 text-primary',
           className,
         )}

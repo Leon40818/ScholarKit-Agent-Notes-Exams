@@ -26,6 +26,7 @@ import {
   ListOrdered,
   ListTodo,
   Palette,
+  Redo2,
   RotateCcw,
   Sparkles,
   Strikethrough,
@@ -34,6 +35,7 @@ import {
   Table as TableIcon,
   Type,
   Underline,
+  Undo2,
   Wand2,
 } from 'lucide-react';
 import type { StoredFsrsCard } from '@/engine/db';
@@ -48,6 +50,7 @@ import {
 } from '@/engine/study-context';
 import { getStudyColorShortLabel } from '@/lib/annotation-colors';
 import {
+  applyDefaultClozeToggleToMarkdown,
   applyHighlightAtSelection,
   applyHighlightColorSelectionToClozeMarkdown,
   applyTextColorAtSelection,
@@ -156,7 +159,7 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     closeClozeStudio: ctxClose,
     getCardLinkedInlineClozes,
     syncCardLinkedInlineClozes,
-    suppressSystemCloze,
+    isSystemClozeSuppressed,
   } = useInlineClozes();
   const { formatColorTooltip, openColorLegendEditor } = useColorLegends();
   const { t, locale } = useI18n();
@@ -178,14 +181,29 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
   const [previewMode, setPreviewMode] = useState<PreviewModeId>('masked');
   const [mobilePreviewCollapsed, setMobilePreviewCollapsed] = useState(false);
 
-  // Highlight & system cloze linkage state
+  // Highlight & default-cloze linkage state
   const [selectedHighlightColors, setSelectedHighlightColors] = useState<StudyColor[]>([]);
+  const [includeDefaultClozes, setIncludeDefaultClozes] = useState(true);
   const [preservedEditNoticeCount, setPreservedEditNoticeCount] = useState(0);
-  const [includedSystemClozeIds, setIncludedSystemClozeIds] = useState<string[]>([]);
-  const [hideSystemClozesInNotes, setHideSystemClozesInNotes] = useState(false);
   const [isLongNoHighlightTipVisible, setIsLongNoHighlightTipVisible] = useState(false);
   const [syncToConceptBody, setSyncToConceptBody] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Per-tab Undo / Redo history stacks (preserving selection offsets across toolbar + typing edits)
+  type HistorySnapshot = { value: string; selStart: number; selEnd: number };
+  type TabHistory = { past: HistorySnapshot[]; future: HistorySnapshot[]; lastTypeAt: number };
+  const historyRef = useRef<Record<EditorTabId, TabHistory>>({
+    front: { past: [], future: [], lastTypeAt: 0 },
+    back: { past: [], future: [], lastTypeAt: 0 },
+  });
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const resetEditorHistory = useCallback(() => {
+    historyRef.current = {
+      front: { past: [], future: [], lastTypeAt: 0 },
+      back: { past: [], future: [], lastTypeAt: 0 },
+    };
+    setHistoryVersion((v) => v + 1);
+  }, []);
 
   // Toolbar micro-popover state
   const [toolbarMenu, setToolbarMenu] = useState<OpenToolbarMenu>('none');
@@ -291,9 +309,9 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
       setBackMarkdown(editingCard.backMarkdown ?? '');
       setAutoDeriveBack(editingCard.autoDeriveBackFromFront ?? true);
       setSelectedHighlightColors([]);
-      setIncludedSystemClozeIds([]);
-      setHideSystemClozesInNotes(false);
+      setIncludeDefaultClozes(false);
       setIsLongNoHighlightTipVisible(false);
+      resetEditorHistory();
 
       const linkedRows = getCardLinkedInlineClozes(editingCard.id);
       setSyncToConceptBody(
@@ -319,11 +337,11 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     setBackMarkdown('');
     setAutoDeriveBack(true);
     setSelectedHighlightColors(built.selectedHighlightColors);
-    setIncludedSystemClozeIds(built.includedSystemClozeIds);
-    setHideSystemClozesInNotes(false);
+    setIncludeDefaultClozes(built.includedSystemClozeIds.length > 0);
     setIsLongNoHighlightTipVisible(built.isLongNoHighlightSelection);
     setSyncToConceptBody(Boolean(resolvedConceptId));
-  }, [editingCard, getCardLinkedInlineClozes, isEn, linkedConcept, open, resolvedConceptId, seed]);
+    resetEditorHistory();
+  }, [editingCard, getCardLinkedInlineClozes, isEn, linkedConcept, open, resetEditorHistory, resolvedConceptId, seed]);
 
   // Restore textarea cursor/selection synchronously after programmatic toolbar edits
   useEffect(() => {
@@ -396,18 +414,88 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     [activeMarkdown],
   );
 
+  const pushEditorSnapshot = useCallback(
+    (tab: EditorTabId, prevValue: string, selStart: number, selEnd: number, coalesceTyping = false) => {
+      const bucket = historyRef.current[tab];
+      const now = Date.now();
+      if (coalesceTyping && bucket.past.length > 0 && now - bucket.lastTypeAt < 400) {
+        bucket.lastTypeAt = now;
+        bucket.future = [];
+        return;
+      }
+      bucket.past.push({ value: prevValue, selStart, selEnd });
+      if (bucket.past.length > 100) bucket.past.shift();
+      bucket.future = [];
+      bucket.lastTypeAt = coalesceTyping ? now : 0;
+      setHistoryVersion((v) => v + 1);
+    },
+    [],
+  );
+
+  const handleUndo = useCallback(() => {
+    const tab = activeEditorTab;
+    const bucket = historyRef.current[tab];
+    if (bucket.past.length === 0) return;
+    const el = tab === 'front' ? frontTextareaRef.current : backTextareaRef.current;
+    const currentVal = tab === 'front' ? frontMarkdown : backMarkdown;
+    const curStart = el?.selectionStart ?? currentVal.length;
+    const curEnd = el?.selectionEnd ?? currentVal.length;
+    const prev = bucket.past.pop()!;
+    bucket.future.push({ value: currentVal, selStart: curStart, selEnd: curEnd });
+    bucket.lastTypeAt = 0;
+    if (tab === 'front') setFrontMarkdown(prev.value);
+    else setBackMarkdown(prev.value);
+    pendingSelectionRef.current = { tab, start: prev.selStart, end: prev.selEnd };
+    setHistoryVersion((v) => v + 1);
+  }, [activeEditorTab, backMarkdown, frontMarkdown]);
+
+  const handleRedo = useCallback(() => {
+    const tab = activeEditorTab;
+    const bucket = historyRef.current[tab];
+    if (bucket.future.length === 0) return;
+    const el = tab === 'front' ? frontTextareaRef.current : backTextareaRef.current;
+    const currentVal = tab === 'front' ? frontMarkdown : backMarkdown;
+    const curStart = el?.selectionStart ?? currentVal.length;
+    const curEnd = el?.selectionEnd ?? currentVal.length;
+    const next = bucket.future.pop()!;
+    bucket.past.push({ value: currentVal, selStart: curStart, selEnd: curEnd });
+    bucket.lastTypeAt = 0;
+    if (tab === 'front') setFrontMarkdown(next.value);
+    else setBackMarkdown(next.value);
+    pendingSelectionRef.current = { tab, start: next.selStart, end: next.selEnd };
+    setHistoryVersion((v) => v + 1);
+  }, [activeEditorTab, backMarkdown, frontMarkdown]);
+
+  const canUndo = useMemo(() => {
+    void historyVersion;
+    return historyRef.current[activeEditorTab].past.length > 0;
+  }, [activeEditorTab, historyVersion]);
+
+  const canRedo = useMemo(() => {
+    void historyVersion;
+    return historyRef.current[activeEditorTab].future.length > 0;
+  }, [activeEditorTab, historyVersion]);
+
   const handleAutoFixSyntax = () => {
     if (activeEditorTab === 'front') {
       const fixed = autoFixFlashcardMarkdownSyntax(frontMarkdown);
-      setFrontMarkdown(fixed.markdown);
+      if (fixed.markdown !== frontMarkdown) {
+        const el = frontTextareaRef.current;
+        pushEditorSnapshot('front', frontMarkdown, el?.selectionStart ?? frontMarkdown.length, el?.selectionEnd ?? frontMarkdown.length);
+        setFrontMarkdown(fixed.markdown);
+      }
     } else {
       const fixed = autoFixFlashcardMarkdownSyntax(backMarkdown);
-      setBackMarkdown(fixed.markdown);
+      if (fixed.markdown !== backMarkdown) {
+        const el = backTextareaRef.current;
+        pushEditorSnapshot('back', backMarkdown, el?.selectionStart ?? backMarkdown.length, el?.selectionEnd ?? backMarkdown.length);
+        setBackMarkdown(fixed.markdown);
+      }
     }
   };
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Detected Highlight Color & System Cloze Link Bars (`specs/04` §4.1)
+  // Unified Highlight & Default Cloze Linkage Bar (`specs/04` §4.1)
   // ───────────────────────────────────────────────────────────────────────────
 
   const detectedHighlights = seed?.detectedHighlights ?? [];
@@ -428,12 +516,26 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     [highlightCountsByColor],
   );
 
+  const hasDetectedHighlights = presentHighlightColors.length > 0;
+  const hasDetectedSystemClozes = detectedSystemClozes.length > 0;
+  const showLinkageBar =
+    seed?.mode === 'create' && (hasDetectedHighlights || hasDetectedSystemClozes);
+
   const applyHighlightColorsUpdate = (nextColors: StudyColor[]) => {
     setSelectedHighlightColors(nextColors);
     const synced = applyHighlightColorSelectionToClozeMarkdown(frontMarkdown, nextColors, {
       detectedHighlights,
     });
-    setFrontMarkdown(synced.markdown);
+    if (synced.markdown !== frontMarkdown) {
+      const el = frontTextareaRef.current;
+      pushEditorSnapshot(
+        'front',
+        frontMarkdown,
+        el?.selectionStart ?? frontMarkdown.length,
+        el?.selectionEnd ?? frontMarkdown.length,
+      );
+      setFrontMarkdown(synced.markdown);
+    }
     setPreservedEditNoticeCount(synced.preservedManualEditCount);
   };
 
@@ -444,29 +546,56 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     applyHighlightColorsUpdate(next);
   };
 
-  const handleToggleAllHighlightColors = (checked: boolean) => {
-    applyHighlightColorsUpdate(checked ? [...presentHighlightColors] : []);
+  const handleToggleDefaultClozes = (checked: boolean) => {
+    setIncludeDefaultClozes(checked);
+    const synced = applyDefaultClozeToggleToMarkdown(
+      frontMarkdown,
+      checked,
+      detectedSystemClozes,
+    );
+    if (synced.markdown !== frontMarkdown) {
+      const el = frontTextareaRef.current;
+      pushEditorSnapshot(
+        'front',
+        frontMarkdown,
+        el?.selectionStart ?? frontMarkdown.length,
+        el?.selectionEnd ?? frontMarkdown.length,
+      );
+      setFrontMarkdown(synced.markdown);
+    }
+    setPreservedEditNoticeCount(synced.preservedManualEditCount);
   };
 
-  const handleToggleDetectedSystemCloze = (sysClozeId: string, checked: boolean) => {
-    const target = detectedSystemClozes.find((s) => s.clozeId === sysClozeId);
-    const nextIds = checked
-      ? Array.from(new Set([...includedSystemClozeIds, sysClozeId]))
-      : includedSystemClozeIds.filter((id) => id !== sysClozeId);
-    setIncludedSystemClozeIds(nextIds);
-
-    if (!target || !target.text) return;
-    const escapedText = target.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (checked) {
-      const token = target.hint?.trim()
-        ? `{{${target.text}::${target.hint.trim()}}}`
-        : `{{${target.text}}}`;
-      const plainRe = new RegExp(`(?<!\\{\\{)${escapedText}(?!\\}\\})`);
-      setFrontMarkdown((prev) => prev.replace(plainRe, token));
-    } else {
-      const clozeRe = new RegExp(`\\{\\{${escapedText}(?:::[^}]*)?\\}\\}`);
-      setFrontMarkdown((prev) => prev.replace(clozeRe, target.text));
+  const handleToggleAllDetected = (checked: boolean) => {
+    const nextColors = checked ? [...presentHighlightColors] : [];
+    setSelectedHighlightColors(nextColors);
+    if (hasDetectedSystemClozes) {
+      setIncludeDefaultClozes(checked);
     }
+
+    const hlSynced = hasDetectedHighlights
+      ? applyHighlightColorSelectionToClozeMarkdown(frontMarkdown, nextColors, {
+          detectedHighlights,
+        })
+      : { markdown: frontMarkdown, preservedManualEditCount: 0 };
+
+    const defSynced = hasDetectedSystemClozes
+      ? applyDefaultClozeToggleToMarkdown(hlSynced.markdown, checked, detectedSystemClozes)
+      : { markdown: hlSynced.markdown, preservedManualEditCount: 0 };
+
+    if (defSynced.markdown !== frontMarkdown) {
+      const el = frontTextareaRef.current;
+      pushEditorSnapshot(
+        'front',
+        frontMarkdown,
+        el?.selectionStart ?? frontMarkdown.length,
+        el?.selectionEnd ?? frontMarkdown.length,
+      );
+      setFrontMarkdown(defSynced.markdown);
+    }
+    setPreservedEditNoticeCount(
+      hlSynced.preservedManualEditCount + defSynced.preservedManualEditCount,
+    );
   };
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -487,6 +616,16 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
   };
 
   const commitTransform = (tab: EditorTabId, result: EditorSelectionTransformResult) => {
+    const prevValue = tab === 'front' ? frontMarkdown : backMarkdown;
+    const el = tab === 'front' ? frontTextareaRef.current : backTextareaRef.current;
+    if (result.value !== prevValue) {
+      pushEditorSnapshot(
+        tab,
+        prevValue,
+        el?.selectionStart ?? prevValue.length,
+        el?.selectionEnd ?? prevValue.length,
+      );
+    }
     if (tab === 'front') {
       setFrontMarkdown(result.value);
     } else {
@@ -599,6 +738,18 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     if (key === 'enter') {
       e.preventDefault();
       void handleSave();
+      return;
+    }
+
+    if (key === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+      return;
+    }
+    if (key === 'y' && !e.shiftKey) {
+      e.preventDefault();
+      handleRedo();
       return;
     }
 
@@ -744,6 +895,15 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
         targetCardId = created.id;
       }
 
+      const activeSystemClozeTexts = new Set(
+        (linkedConcept?.clozeItems ?? [])
+          .filter((item) => !isSystemClozeSuppressed(item.id) && item.lang === resolvedLang)
+          .map((item) => item.answer.replace(/\s+/g, ' ').trim().toLowerCase()),
+      );
+      const dedupedDesiredClozes = desiredClozes.filter(
+        (item) => !activeSystemClozeTexts.has(item.text.replace(/\s+/g, ' ').trim().toLowerCase()),
+      );
+
       if (resolvedConceptId && targetCardId) {
         await syncCardLinkedInlineClozes({
           linkedCardId: targetCardId,
@@ -751,19 +911,9 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
           moduleId: resolvedModuleId,
           conceptId: resolvedConceptId,
           lang: resolvedLang,
-          syncToBody: syncToConceptBody && desiredClozes.length > 0,
-          desiredClozes,
+          syncToBody: syncToConceptBody && dedupedDesiredClozes.length > 0,
+          desiredClozes: dedupedDesiredClozes,
         });
-      }
-
-      if (hideSystemClozesInNotes && resolvedConceptId && detectedSystemClozes.length > 0) {
-        for (const sc of detectedSystemClozes) {
-          await suppressSystemCloze({
-            conceptId: resolvedConceptId,
-            clozeId: sc.clozeId,
-            courseId: resolvedCourseId,
-          });
-        }
       }
 
       handleClose();
@@ -895,8 +1045,13 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
   );
 
   const allHighlightsChecked =
-    presentHighlightColors.length > 0 &&
+    !hasDetectedHighlights ||
     presentHighlightColors.every((c) => selectedHighlightColors.includes(c));
+  const allDetectedChecked =
+    (hasDetectedHighlights || hasDetectedSystemClozes) &&
+    allHighlightsChecked &&
+    (!hasDetectedSystemClozes || includeDefaultClozes);
+  const totalDetectedClozeItems = detectedHighlights.length + detectedSystemClozes.length;
 
   const previewFlipped = previewMode === 'revealed' || previewMode === 'both';
   const previewFrontMasked = previewMode === 'masked' || previewMode === 'both';
@@ -913,8 +1068,8 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
           data-testid="cloze-studio-modal"
           className="flex h-[min(88dvh,760px)] w-[min(96vw,1040px)] max-w-none flex-col overflow-hidden p-0"
         >
-          {/* Top Header */}
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3 pr-12 sm:px-5">
+          {/* Top Header (strictly reserves pr-12 at sm+ so right badge never collides with Dialog close ×) */}
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3 pr-12 sm:pl-5 sm:pr-12">
             <div className="min-w-0 flex items-center gap-2.5">
               <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary-soft/60 text-primary">
                 <Sparkles className="h-3.5 w-3.5" strokeWidth={1.85} />
@@ -1093,8 +1248,8 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                   />
                 </div>
 
-                {/* Detected Selection Highlights Linkage Bar (`specs/04` §4.1.1) */}
-                {seed?.mode === 'create' && presentHighlightColors.length > 0 && (
+                {/* Unified Detected Highlights + Default Clozes Linkage Bar (`specs/04` §4.1.1) */}
+                {showLinkageBar && (
                   <div
                     data-testid="cloze-studio-highlight-link-bar"
                     className="rounded-lg border border-border bg-surface-subtle/55 px-2.5 py-2 space-y-1.5"
@@ -1102,37 +1257,60 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
                         <p className="text-[11.5px] font-medium text-foreground leading-snug">
-                          {t('clozeStudio.detectedHighlightsTitle', {
-                            count: detectedHighlights.length,
-                          })}
+                          {hasDetectedHighlights && hasDetectedSystemClozes
+                            ? t('clozeStudio.detectedLinkageTitleMixed', {
+                                hlCount: detectedHighlights.length,
+                                sysCount: detectedSystemClozes.length,
+                              })
+                            : hasDetectedHighlights
+                              ? t('clozeStudio.detectedHighlightsTitle', {
+                                  count: detectedHighlights.length,
+                                })
+                              : t('clozeStudio.detectedDefaultOnlyTitle', {
+                                  count: detectedSystemClozes.length,
+                                })}
                         </p>
                         <p className="text-[11px] text-muted-foreground leading-snug">
-                          {t('clozeStudio.detectedHighlightsSub')}
+                          {hasDetectedHighlights && hasDetectedSystemClozes
+                            ? t('clozeStudio.detectedLinkageSubMixed')
+                            : hasDetectedHighlights
+                              ? t('clozeStudio.detectedHighlightsSub')
+                              : t('clozeStudio.detectedDefaultOnlySub')}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => openColorLegendEditor('highlight')}
-                        title={t('colorLegend.openEditor')}
-                        aria-label={t('colorLegend.openEditor')}
-                        data-testid="cloze-studio-open-color-legend"
-                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
-                      >
-                        <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      </button>
+                      {hasDetectedHighlights && (
+                        <button
+                          type="button"
+                          onClick={() => openColorLegendEditor('highlight')}
+                          title={t('colorLegend.openEditor')}
+                          aria-label={t('colorLegend.openEditor')}
+                          data-testid="cloze-studio-open-color-legend"
+                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
+                        >
+                          <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1">
-                      <FilterCheckbox
-                        size="xs"
-                        tone="primary"
-                        checked={allHighlightsChecked}
-                        onChange={handleToggleAllHighlightColors}
-                        label={t('clozeStudio.allHighlights', {
-                          count: detectedHighlights.length,
-                        })}
-                        data-testid="cloze-studio-hl-check-all"
-                      />
+                      {hasDetectedHighlights && (
+                        <FilterCheckbox
+                          size="xs"
+                          tone="primary"
+                          checked={allDetectedChecked}
+                          onChange={handleToggleAllDetected}
+                          label={
+                            hasDetectedSystemClozes
+                              ? t('clozeStudio.allDetectedClozes', {
+                                  count: totalDetectedClozeItems,
+                                })
+                              : t('clozeStudio.allHighlights', {
+                                  count: detectedHighlights.length,
+                                })
+                          }
+                          data-testid="cloze-studio-hl-check-all"
+                        />
+                      )}
                       {presentHighlightColors.map((color) => {
                         const count = highlightCountsByColor.get(color) ?? 0;
                         const labelWithNote = formatColorTooltip('highlight', color);
@@ -1155,6 +1333,24 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                           />
                         );
                       })}
+                      {hasDetectedSystemClozes && (
+                        <FilterCheckbox
+                          size="xs"
+                          tone="primary"
+                          checked={includeDefaultClozes}
+                          onChange={handleToggleDefaultClozes}
+                          icon={
+                            <Brackets
+                              className="h-3 w-3 shrink-0 text-primary"
+                              strokeWidth={2}
+                            />
+                          }
+                          label={t('clozeStudio.defaultClozes', {
+                            count: detectedSystemClozes.length,
+                          })}
+                          data-testid="cloze-studio-default-clozes-check"
+                        />
+                      )}
                     </div>
 
                     {preservedEditNoticeCount > 0 && (
@@ -1170,43 +1366,10 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                   </div>
                 )}
 
-                {/* Detected System Clozes Linkage Bar (`specs/04` §4.1.2) */}
-                {seed?.mode === 'create' && detectedSystemClozes.length > 0 && (
-                  <div
-                    data-testid="cloze-studio-system-cloze-bar"
-                    className="rounded-lg border border-border bg-surface-subtle/45 px-2.5 py-2 space-y-1.5"
-                  >
-                    <p className="text-[11.5px] font-medium text-foreground">
-                      {t('clozeStudio.detectedSystemClozesTitle', {
-                        count: detectedSystemClozes.length,
-                      })}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {detectedSystemClozes.map((sc) => (
-                        <FilterCheckbox
-                          key={sc.clozeId}
-                          size="xs"
-                          checked={includedSystemClozeIds.includes(sc.clozeId)}
-                          onChange={(checked) => handleToggleDetectedSystemCloze(sc.clozeId, checked)}
-                          label={sc.text.length > 22 ? `${sc.text.slice(0, 22)}…` : sc.text}
-                          data-testid={`cloze-studio-sys-cloze-${sc.clozeId}`}
-                        />
-                      ))}
-                    </div>
-                    {resolvedConceptId && (
-                      <FilterCheckbox
-                        size="xs"
-                        checked={hideSystemClozesInNotes}
-                        onChange={setHideSystemClozesInNotes}
-                        label={t('clozeStudio.hideSystemClozeInNotes')}
-                        data-testid="cloze-studio-hide-sys-cloze-checkbox"
-                      />
-                    )}
-                  </div>
-                )}
-
-                {/* Long Selection Gentle Tip when no highlights exist (`specs/04` §4.1.3) */}
-                {isLongNoHighlightTipVisible && presentHighlightColors.length === 0 && (
+                {/* Long Selection Gentle Tip when no highlights or default clozes exist (`specs/04` §4.1.3) */}
+                {isLongNoHighlightTipVisible &&
+                  !hasDetectedHighlights &&
+                  !hasDetectedSystemClozes && (
                   <div
                     data-testid="cloze-studio-long-selection-tip"
                     className="rounded-lg border border-primary/25 bg-primary-soft/35 px-2.5 py-1.5 text-[11px] text-foreground/90"
@@ -1231,9 +1394,51 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
               {/* Rich-Text / Cloze Formatting Toolbar (`specs/04` §4.2) */}
               <div
                 ref={toolbarContainerRef}
+                role="toolbar"
+                aria-label={isEn ? 'Flashcard formatting toolbar' : '闪卡文本与挖空工具栏'}
                 data-testid="cloze-studio-toolbar"
                 className="relative flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-surface-subtle/35 px-3 py-1.5"
               >
+                {/* Group 0: Undo / Redo */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (canUndo) handleUndo();
+                  }}
+                  aria-disabled={!canUndo}
+                  title={isEn ? 'Undo (Ctrl+Z)' : '撤销 (Ctrl+Z)'}
+                  aria-label={isEn ? 'Undo' : '撤销'}
+                  data-testid="cloze-studio-btn-undo"
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors',
+                    canUndo
+                      ? 'text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer'
+                      : 'text-muted-foreground/35 cursor-not-allowed',
+                  )}
+                >
+                  <Undo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (canRedo) handleRedo();
+                  }}
+                  aria-disabled={!canRedo}
+                  title={isEn ? 'Redo (Ctrl+Y / Ctrl+Shift+Z)' : '重做 (Ctrl+Y / Ctrl+Shift+Z)'}
+                  aria-label={isEn ? 'Redo' : '重做'}
+                  data-testid="cloze-studio-btn-redo"
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors',
+                    canRedo
+                      ? 'text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer'
+                      : 'text-muted-foreground/35 cursor-not-allowed',
+                  )}
+                >
+                  <Redo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                </button>
+
+                <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
+
                 {/* Group 1: Cloze Wrap (+ optional hint micro-popover) & Unwrap */}
                 <div className="inline-flex items-center rounded-md border border-primary/30 bg-primary-soft/45">
                   <button
@@ -1476,17 +1681,19 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                   >
                     <div className="flex items-center justify-between px-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
                       <span>{isEn ? '5-Color Highlight' : '5 色文本高亮'}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setToolbarMenu('none');
-                          openColorLegendEditor('highlight');
-                        }}
-                        title={t('colorLegend.openEditor')}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-surface-subtle hover:text-foreground cursor-pointer"
-                      >
-                        <Palette className="h-3 w-3" strokeWidth={1.75} />
-                      </button>
+                      {!(seed?.mode === 'create' && presentHighlightColors.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolbarMenu('none');
+                            openColorLegendEditor('highlight');
+                          }}
+                          title={t('colorLegend.openEditor')}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                        >
+                          <Palette className="h-3 w-3" strokeWidth={1.75} />
+                        </button>
+                      )}
                     </div>
                     {STUDY_COLORS.map((color) => {
                       const label = formatColorTooltip('highlight', color);
@@ -1659,7 +1866,17 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                   <textarea
                     ref={frontTextareaRef}
                     value={frontMarkdown}
-                    onChange={(e) => setFrontMarkdown(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      pushEditorSnapshot(
+                        'front',
+                        frontMarkdown,
+                        e.target.selectionStart ?? frontMarkdown.length,
+                        e.target.selectionEnd ?? frontMarkdown.length,
+                        true,
+                      );
+                      setFrontMarkdown(next);
+                    }}
                     onKeyDown={handleEditorKeyDown}
                     placeholder={
                       isEn
@@ -1673,7 +1890,17 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                   <textarea
                     ref={backTextareaRef}
                     value={backMarkdown}
-                    onChange={(e) => setBackMarkdown(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      pushEditorSnapshot(
+                        'back',
+                        backMarkdown,
+                        e.target.selectionStart ?? backMarkdown.length,
+                        e.target.selectionEnd ?? backMarkdown.length,
+                        true,
+                      );
+                      setBackMarkdown(next);
+                    }}
                     onKeyDown={handleEditorKeyDown}
                     placeholder={t('clozeStudio.backPlaceholder')}
                     data-testid="cloze-studio-back-textarea"

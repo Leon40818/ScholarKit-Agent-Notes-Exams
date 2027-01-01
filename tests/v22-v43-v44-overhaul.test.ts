@@ -2070,11 +2070,20 @@ test('V22-15: SemanticBubbleGraph Ranking Sidebar multi-metric sort, hide low-im
     path.join(rootDir, 'src', 'components', 'study', 'SemanticBubbleGraph.tsx'),
     'utf8',
   );
+  const graphPanelSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'study', 'GraphInlineFilterPanel.tsx'),
+    'utf8',
+  );
   assert.equal(bubbleSrc.includes('薄弱与考频热度'), false, 'Misleading combined metric label must be removed');
   assert.ok(bubbleSrc.includes('data-testid="bubble-ranking-sidebar"'));
   assert.ok(bubbleSrc.includes('data-testid="bubble-toggle-ranking-btn"'));
-  assert.ok(bubbleSrc.includes('data-testid="bubble-hide-low-importance-btn"'));
   assert.ok(bubbleSrc.includes('data-testid="bubble-ranking-sort"'));
+  assert.ok(
+    graphPanelSrc.includes('data-testid="graph-hide-low-importance-btn"') &&
+      !bubbleSrc.includes('data-testid="bubble-ranking-search"') &&
+      !bubbleSrc.includes('data-testid="bubble-ranking-reset-btn"'),
+    'Graph filters must live in unified single-entry GraphInlineFilterPanel with zero duplicate controls in ranking sidebar',
+  );
 });
 
 test('V22-16: Cloud contextWindow auto-probe metadata & reuse_chat embedding auto-fetch guards', async () => {

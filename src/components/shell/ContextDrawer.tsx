@@ -26,11 +26,16 @@ import { KnowledgeCard } from '@/components/study/KnowledgeCard';
 import { ComparisonMatrix } from '@/components/study/ComparisonMatrix';
 import { ConceptAnnotationsPanel } from '@/components/study/ConceptAnnotationsPanel';
 import { AiTutorPanel } from '@/components/ai/AiTutorPanel';
+import {
+  DrawerQuestionPreview,
+  resolveDrawerQuestion,
+} from '@/components/shell/DrawerQuestionPreview';
 import { cn } from '@/lib/utils';
 
 export function ContextDrawer() {
   const {
     drawerConceptId,
+    drawerQuestion,
     annotationsDrawerConceptId,
     annotationsFocusIds,
     clearAnnotationsFocus,
@@ -60,6 +65,14 @@ export function ContextDrawer() {
   const isEn = locale === 'en';
 
   const record = drawerConceptId ? activeCourse.concepts[drawerConceptId] : null;
+  const resolvedDrawerQuestion = drawerQuestion
+    ? resolveDrawerQuestion(activeCourse, drawerQuestion)
+    : null;
+  const drawerEntryKey = record
+    ? `concept:${record.concept.id}`
+    : drawerQuestion
+      ? `question:${drawerQuestion.examId}:${drawerQuestion.questionId}:${drawerQuestion.attemptId ?? ''}`
+      : null;
   const annConceptId = annotationsDrawerConceptId ?? drawerConceptId ?? activeConceptId;
   const annCount = annConceptId ? getConceptAnnotations(annConceptId).length : 0;
   const isContextTab = rightPanelTab === 'context';
@@ -70,8 +83,8 @@ export function ContextDrawer() {
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [collapsedForLocate, setCollapsedForLocate] = useState(false);
   const contextBodyRef = useRef<HTMLDivElement>(null);
-  const scrollTopByConceptRef = useRef<Map<string, number>>(new Map());
-  const prevConceptIdRef = useRef<string | null>(null);
+  const scrollTopByEntryRef = useRef<Map<string, number>>(new Map());
+  const prevEntryKeyRef = useRef<string | null>(null);
 
   const isDesktop = viewportTier === 'desktop';
   const isTablet = viewportTier === 'tablet';
@@ -95,7 +108,7 @@ export function ContextDrawer() {
     };
   }, [dragging, endResize]);
 
-  // Preserve scroll position per drawerConceptId across tab switches (only reset to 0 on brand-new concept!)
+  // Preserve scroll position per drawer entry across tab switches (reset/restore on entry switch)
   useEffect(() => {
     if (!drawerOpen) {
       endResize();
@@ -103,18 +116,18 @@ export function ContextDrawer() {
       setCollapsedForLocate(false);
       return;
     }
-    const prevId = prevConceptIdRef.current;
-    if (prevId && contextBodyRef.current) {
-      scrollTopByConceptRef.current.set(prevId, contextBodyRef.current.scrollTop);
+    const prevKey = prevEntryKeyRef.current;
+    if (prevKey && contextBodyRef.current) {
+      scrollTopByEntryRef.current.set(prevKey, contextBodyRef.current.scrollTop);
     }
-    if (drawerConceptId !== prevId) {
-      prevConceptIdRef.current = drawerConceptId;
+    if (drawerEntryKey !== prevKey) {
+      prevEntryKeyRef.current = drawerEntryKey;
       if (isContextTab && contextBodyRef.current) {
-        const saved = drawerConceptId ? scrollTopByConceptRef.current.get(drawerConceptId) ?? 0 : 0;
+        const saved = drawerEntryKey ? scrollTopByEntryRef.current.get(drawerEntryKey) ?? 0 : 0;
         contextBodyRef.current.scrollTo({ top: saved, behavior: 'instant' as ScrollBehavior });
       }
     }
-  }, [drawerOpen, drawerConceptId, isContextTab, endResize]);
+  }, [drawerOpen, drawerEntryKey, isContextTab, endResize]);
 
   // First Escape exits excerpt focus back to all annotations; second Escape closes drawer (handled globally)
   useEffect(() => {
@@ -259,6 +272,7 @@ export function ContextDrawer() {
       data-testid="context-drawer"
       data-drawer-tab={rightPanelTab}
       data-drawer-concept={record?.concept.id ?? ''}
+      data-drawer-question={drawerQuestion?.questionId ?? ''}
       data-viewport-tier={viewportTier}
       data-drawer-layout={drawerLayoutAttr}
       data-mobile-sheet-expanded={isMobile ? (mobileExpanded ? 'true' : 'false') : undefined}
@@ -465,7 +479,7 @@ export function ContextDrawer() {
                     onClick={goBackConceptDrawer}
                     data-testid="context-drawer-back"
                     className="inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-                    title={locale === 'en' ? 'Return to previous concept' : '返回上一条溯源知识点'}
+                    title={locale === 'en' ? 'Return to previous item' : '返回上一条溯源条目'}
                   >
                     <ArrowLeft className="h-3 w-3 shrink-0" />
                     {locale === 'en' ? t('common.back') : '返回上一条'}
@@ -493,6 +507,53 @@ export function ContextDrawer() {
             </div>
           )}
 
+          {!record && drawerQuestion && resolvedDrawerQuestion && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-surface-subtle/50 px-4 py-2">
+              <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                {drawerHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={goBackConceptDrawer}
+                    data-testid="context-drawer-back"
+                    className="inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+                    title={locale === 'en' ? 'Return to previous item' : '返回上一条溯源条目'}
+                  >
+                    <ArrowLeft className="h-3 w-3 shrink-0" />
+                    {locale === 'en' ? t('common.back') : '返回上一条'}
+                  </button>
+                )}
+                <span className="rounded bg-primary-soft px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary">
+                  {drawerQuestion.questionId.toUpperCase()}
+                </span>
+                <h2 className="truncate text-xs font-semibold text-foreground">
+                  {resolvedDrawerQuestion.examTitle}
+                </h2>
+              </div>
+
+              {resolvedDrawerQuestion.examExistsInCourse && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  data-testid="context-drawer-open-exam"
+                  className="h-6 shrink-0 px-2 text-[11px] whitespace-nowrap"
+                  onClick={() => {
+                    const targetExamId = resolvedDrawerQuestion.examId;
+                    const targetQuestionId = drawerQuestion.questionId;
+                    closeRightPanel();
+                    navigate({
+                      view: 'exam',
+                      examId: targetExamId,
+                      questionId: targetQuestionId,
+                    });
+                  }}
+                >
+                  {locale === 'en' ? 'Open Exam' : '前往原卷'}
+                  <ArrowUpRight className="h-3 w-3 shrink-0" />
+                </Button>
+              )}
+            </div>
+          )}
+
           <div
             ref={contextBodyRef}
             className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane p-4 space-y-4"
@@ -504,6 +565,8 @@ export function ContextDrawer() {
                   <ComparisonMatrix key={cmp.id} block={cmp} compact />
                 ))}
               </>
+            ) : drawerQuestion ? (
+              <DrawerQuestionPreview key={drawerEntryKey ?? drawerQuestion.questionId} payload={drawerQuestion} />
             ) : (
               <div className="rounded-xl border border-dashed border-border-strong bg-surface-subtle/40 p-6 text-center space-y-3">
                 <BookOpen className="mx-auto h-7 w-7 text-muted-foreground" />

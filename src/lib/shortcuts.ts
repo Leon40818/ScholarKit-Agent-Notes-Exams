@@ -40,6 +40,8 @@ export type ShortcutActionId =
   | 'card-ask-ai'
   // Flashcards
   | 'flashcard-flip'
+  | 'flashcard-next'
+  | 'flashcard-prev'
   | 'flashcard-undo'
   | 'flashcard-rate-1'
   | 'flashcard-rate-2'
@@ -443,10 +445,32 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     group: 'study_ai',
     tier: 'frequent',
     defaultCombo: 'Space',
-    secondaryCombos: ['ArrowDown'],
+    secondaryCombos: ['Enter'],
     scope: 'flashcards',
-    label: '闪卡翻面 / 确认良好',
-    description: '翻转查看背面参考答案，在刷卡流底部按空格或下键可快捷确认良好',
+    label: '闪卡翻面 / 翻回正面',
+    description: '在正面与背面解析之间自由翻转（正反面均可再次按快捷键翻回）',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-next',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'KeyJ',
+    secondaryCombos: ['ArrowRight'],
+    scope: 'flashcards',
+    label: '闪卡下一题（默认自动良好）',
+    description: '未翻面或已翻面均可切换下一题，按复习设置中绑定的默认动作记录（默认良好）',
+    customizable: true,
+  },
+  {
+    id: 'flashcard-prev',
+    group: 'study_ai',
+    tier: 'frequent',
+    defaultCombo: 'KeyK',
+    secondaryCombos: ['ArrowLeft'],
+    scope: 'flashcards',
+    label: '闪卡上一题（清空评分，最多 5 步）',
+    description: '返回上一张闪卡并自动撤销上一题的熟练度评分标记（最多连续记忆 5 步）',
     customizable: true,
   },
   {
@@ -454,10 +478,9 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     group: 'study_ai',
     tier: 'frequent',
     defaultCombo: 'KeyZ',
-    secondaryCombos: ['ArrowUp'],
     scope: 'flashcards',
-    label: '撤销上一张 / 翻回正面',
-    description: '撤销最近一次间隔复习评分或将当前闪卡翻回题面',
+    label: '撤销上次闪卡评分',
+    description: '撤销最近一次间隔复习评分并回到上一张闪卡',
     customizable: true,
   },
   {

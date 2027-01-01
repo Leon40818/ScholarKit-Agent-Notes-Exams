@@ -95,6 +95,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { FilterSection } from '@/components/ui/unified-filter-popover';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { cn } from '@/lib/utils';
 
@@ -429,7 +430,7 @@ export function ExportCenterDialog({
     isConceptFilterActive: isPageFilterActive,
     courseFilterEnv,
   } = useConceptFilter();
-  const { colorLegends, openColorLegendEditor } = useColorLegends();
+  const { colorLegends } = useColorLegends();
   const { locale, t, pickText } = useI18n();
   const isEn = locale === 'en';
 
@@ -1509,16 +1510,6 @@ export function ExportCenterDialog({
                             {isEn ? 'All colors' : '默认全色'}
                           </span>
                         )}
-                        <button
-                          type="button"
-                          data-testid="ai-pack-flag-legend-btn"
-                          onClick={() => openColorLegendEditor('flag')}
-                          title={t('selection.colorLegendBtn')}
-                          aria-label={t('selection.colorLegendBtn')}
-                          className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-primary transition-colors cursor-pointer"
-                        >
-                          <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        </button>
                       </div>
                     )}
                   </div>
@@ -2441,14 +2432,11 @@ function GranularExportFilterSection({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="space-y-3">
             {/* 1. Flag Colors */}
-            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-              <legend className="sr-only">{isEn ? 'Flag Colors' : '旗帜色标'}</legend>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-muted-foreground">
-                  {isEn ? 'Flag Colors' : '旗帜色标'}
-                </span>
+            <FilterSection
+              title={isEn ? 'Flag Colors' : '旗帜色标'}
+              action={
                 <button
                   type="button"
                   data-testid="export-granular-flag-legend-btn"
@@ -2460,69 +2448,65 @@ function GranularExportFilterSection({
                   <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                   <span>{t('selection.colorLegendBtn')}</span>
                 </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <FilterCheckbox
-                  size="xs"
-                  checked={filter.flagMode === 'any_flagged'}
-                  onChange={() => toggleFlagSpecial('any_flagged')}
-                  icon={<Flag className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />}
-                  label={isEn ? 'All Flagged' : '全部已标旗'}
-                />
-                <FilterCheckbox
-                  size="xs"
-                  checked={filter.flagMode === 'unflagged'}
-                  onChange={() => toggleFlagSpecial('unflagged')}
-                  label={isEn ? 'Unflagged' : '未标旗'}
-                />
-                <span aria-hidden="true" className="mx-0.5 hidden sm:inline-block h-3.5 w-px bg-border" />
-                {STUDY_COLORS.map((color) => {
-                  const meta = FLAG_META[color];
-                  const active =
-                    filter.flagMode === 'colors' && filter.flagColors.includes(color);
-                  const flagLabel = formatStudyColorTooltip(
-                    'flag',
-                    color,
-                    colorLegends,
-                    locale,
-                  );
-                  return (
-                    <FilterCheckbox
-                      key={color}
-                      size="xs"
-                      data-testid={`export-granular-flag-${color}`}
-                      checked={active}
-                      onChange={() => toggleFlagColor(color)}
-                      title={flagLabel}
-                      icon={
-                        <Flag
-                          className={cn('h-3 w-3 shrink-0', meta.textClass)}
-                          strokeWidth={1.75}
-                        />
-                      }
-                      label={flagLabel}
-                    />
-                  );
-                })}
-              </div>
-            </fieldset>
+              }
+            >
+              <FilterCheckbox
+                size="xs"
+                checked={filter.flagMode === 'any_flagged'}
+                onChange={() => toggleFlagSpecial('any_flagged')}
+                icon={<Flag className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />}
+                label={isEn ? 'All Flagged' : '全部已标旗'}
+              />
+              <FilterCheckbox
+                size="xs"
+                checked={filter.flagMode === 'unflagged'}
+                onChange={() => toggleFlagSpecial('unflagged')}
+                label={isEn ? 'Unflagged' : '未标旗'}
+              />
+              <span aria-hidden="true" className="mx-0.5 hidden sm:inline-block h-3.5 w-px bg-border" />
+              {STUDY_COLORS.map((color) => {
+                const meta = FLAG_META[color];
+                const active =
+                  filter.flagMode === 'colors' && filter.flagColors.includes(color);
+                const flagLabel = formatStudyColorTooltip(
+                  'flag',
+                  color,
+                  colorLegends,
+                  locale,
+                );
+                return (
+                  <FilterCheckbox
+                    key={color}
+                    size="xs"
+                    data-testid={`export-granular-flag-${color}`}
+                    checked={active}
+                    onChange={() => toggleFlagColor(color)}
+                    title={flagLabel}
+                    icon={
+                      <Flag
+                        className={cn('h-3 w-3 shrink-0', meta.textClass)}
+                        strokeWidth={1.75}
+                      />
+                    }
+                    label={flagLabel}
+                  />
+                );
+              })}
+            </FilterSection>
 
             {/* 2. Mastery */}
-            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-              <legend className="sr-only">{isEn ? 'Mastery' : '熟练度'}</legend>
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-semibold text-muted-foreground">
-                    {isEn ? 'Mastery' : '熟练度'}
-                  </span>
-                  {filter.mastery.mode === 'comparator' && (
-                    <span className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
-                      {isEn
-                        ? `Preset: ${COMPARATOR_SYMBOL[filter.mastery.comparator]}L${filter.mastery.level}`
-                        : `预设：${COMPARATOR_SYMBOL[filter.mastery.comparator]}${filter.mastery.level}分`}
-                    </span>
-                  )}
-                </div>
+            <FilterSection
+              title={
+                filter.mastery.mode === 'comparator'
+                  ? isEn
+                    ? `Mastery (Preset: ${COMPARATOR_SYMBOL[filter.mastery.comparator]}L${filter.mastery.level})`
+                    : `熟练度（预设：${COMPARATOR_SYMBOL[filter.mastery.comparator]}${filter.mastery.level}分）`
+                  : isEn
+                    ? 'Mastery'
+                    : '熟练度'
+              }
+              className="border-t border-border/70 pt-2.5"
+              action={
                 <div className="flex items-center gap-2 text-[11px]">
                   <button
                     type="button"
@@ -2552,77 +2536,72 @@ function GranularExportFilterSection({
                     {isEn ? 'Proficient 4–5' : '熟练 4–5'}
                   </button>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                {MASTERY_LEVELS.map((lv) => (
-                  <FilterCheckbox
-                    key={lv.level}
-                    size="xs"
-                    data-testid={`export-granular-level-${lv.level}`}
-                    checked={currentSelectedLevels.includes(lv.level)}
-                    onChange={() => toggleMasteryLevel(lv.level)}
-                    icon={
-                      <span
-                        aria-hidden="true"
-                        className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
-                      />
-                    }
-                    label={
-                      isEn ? `L${lv.level} ${EN_MASTERY_LABELS[lv.level]}` : `${lv.level}分 ${lv.label}`
-                    }
-                  />
-                ))}
+              }
+            >
+              {MASTERY_LEVELS.map((lv) => (
                 <FilterCheckbox
+                  key={lv.level}
                   size="xs"
-                  data-testid="export-granular-unassessed"
-                  checked={isUnassessedChecked}
-                  onChange={toggleUnassessed}
-                  label={isEn ? 'Unassessed' : '未评估'}
+                  data-testid={`export-granular-level-${lv.level}`}
+                  checked={currentSelectedLevels.includes(lv.level)}
+                  onChange={() => toggleMasteryLevel(lv.level)}
+                  icon={
+                    <span
+                      aria-hidden="true"
+                      className={cn('h-1.5 w-1.5 rounded-full', lv.dotClass)}
+                    />
+                  }
+                  label={
+                    isEn ? `L${lv.level} ${EN_MASTERY_LABELS[lv.level]}` : `${lv.level}分 ${lv.label}`
+                  }
                 />
-              </div>
-            </fieldset>
+              ))}
+              <FilterCheckbox
+                size="xs"
+                data-testid="export-granular-unassessed"
+                checked={isUnassessedChecked}
+                onChange={toggleUnassessed}
+                label={isEn ? 'Unassessed' : '未评估'}
+              />
+            </FilterSection>
 
-            {/* 3. Quantified Importance (S–D) */}
-            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0">
-              <legend className="sr-only">
-                {isEn ? 'Importance (S–D)' : '量化重要度 (S–D)'}
-              </legend>
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-muted-foreground">
-                  {isEn ? 'Importance (S–D)' : '量化重要度 (S–D)'}
-                </span>
-                <div className="flex items-center gap-1.5 text-[10.5px]">
-                  <button
-                    type="button"
-                    data-testid="export-hide-low-importance"
-                    onClick={() => applyQuickImportanceTiers(HIDE_LOW_IMPORTANCE_TIERS)}
-                    className={cn(
-                      'cursor-pointer transition-colors hover:text-foreground',
-                      isHideLowImportanceActive
-                        ? 'font-semibold text-primary underline underline-offset-2'
-                        : 'text-muted-foreground',
-                    )}
-                  >
-                    {isEn ? 'Hide Low (S–B)' : '隐藏低重要度'}
-                  </button>
-                  <span aria-hidden="true" className="text-border-strong">
-                    ·
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => applyQuickImportanceTiers(CORE_FOCUS_IMPORTANCE_TIERS)}
-                    className={cn(
-                      'cursor-pointer transition-colors hover:text-foreground',
-                      isCoreFocusImportanceActive
-                        ? 'font-semibold text-sem-core underline underline-offset-2'
-                        : 'text-muted-foreground',
-                    )}
-                  >
-                    {isEn ? 'Core (S–A)' : '仅 S/A'}
-                  </button>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {/* 3 & 4. Importance + Study Signals */}
+            <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 border-t border-border/70 pt-2.5 sm:grid-cols-2">
+              <FilterSection
+                title={isEn ? 'Importance (S–D)' : '量化重要度 (S–D)'}
+                action={
+                  <div className="flex items-center gap-1.5 text-[10.5px]">
+                    <button
+                      type="button"
+                      data-testid="export-hide-low-importance"
+                      onClick={() => applyQuickImportanceTiers(HIDE_LOW_IMPORTANCE_TIERS)}
+                      className={cn(
+                        'cursor-pointer transition-colors hover:text-foreground',
+                        isHideLowImportanceActive
+                          ? 'font-semibold text-primary underline underline-offset-2'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {isEn ? 'Hide Low (S–B)' : '隐藏低重要度'}
+                    </button>
+                    <span aria-hidden="true" className="text-border-strong">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => applyQuickImportanceTiers(CORE_FOCUS_IMPORTANCE_TIERS)}
+                      className={cn(
+                        'cursor-pointer transition-colors hover:text-foreground',
+                        isCoreFocusImportanceActive
+                          ? 'font-semibold text-sem-core underline underline-offset-2'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {isEn ? 'Core (S–A)' : '仅 S/A'}
+                    </button>
+                  </div>
+                }
+              >
                 {IMPORTANCE_TIERS.map((tier) => {
                   const meta = IMPORTANCE_TIER_META[tier];
                   return (
@@ -2643,16 +2622,9 @@ function GranularExportFilterSection({
                     />
                   );
                 })}
-              </div>
-            </fieldset>
+              </FilterSection>
 
-            {/* 4. Study Signals */}
-            <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0">
-              <legend className="sr-only">{isEn ? 'Study Signals' : '学习信号'}</legend>
-              <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                {isEn ? 'Study Signals' : '学习信号'}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <FilterSection title={isEn ? 'Study Signals' : '学习信号'}>
                 {SIGNAL_OPTIONS.map((sig) => (
                   <FilterCheckbox
                     key={sig.key}
@@ -2662,50 +2634,44 @@ function GranularExportFilterSection({
                     label={pickText(sig.label)}
                   />
                 ))}
-              </div>
-            </fieldset>
+              </FilterSection>
+            </div>
 
             {/* 5. Modules */}
             {modules.length > 0 && (
-              <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">{isEn ? 'Modules' : '指定章节'}</legend>
-                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  {isEn ? 'Modules' : '指定章节'}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  {modules.map((mod) => (
-                    <FilterCheckbox
-                      key={mod.meta.id}
-                      size="xs"
-                      checked={moduleIds.includes(mod.meta.id)}
-                      onChange={() => toggleModule(mod.meta.id)}
-                      label={`${mod.meta.week ? `W${mod.meta.week} ` : ''}${pickText(mod.meta.title)}`}
-                    />
-                  ))}
-                </div>
-              </fieldset>
+              <FilterSection
+                title={isEn ? 'Modules' : '指定章节'}
+                className="border-t border-border/70 pt-2.5"
+              >
+                {modules.map((mod) => (
+                  <FilterCheckbox
+                    key={mod.meta.id}
+                    size="xs"
+                    checked={moduleIds.includes(mod.meta.id)}
+                    onChange={() => toggleModule(mod.meta.id)}
+                    label={`${mod.meta.week ? `W${mod.meta.week} ` : ''}${pickText(mod.meta.title)}`}
+                  />
+                ))}
+              </FilterSection>
             )}
 
             {/* 6. Collections */}
             {collections.length > 0 && (
-              <fieldset className="rounded-lg border border-border/70 bg-surface/85 px-2.5 py-2 min-w-0 sm:col-span-2">
-                <legend className="sr-only">{isEn ? 'Collections' : '收藏夹'}</legend>
-                <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">
-                  {isEn ? 'Collections' : '收藏夹'}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  {collections.map((col) => (
-                    <FilterCheckbox
-                      key={col.id}
-                      size="xs"
-                      checked={filter.collectionIds.includes(col.id)}
-                      onChange={() => toggleCollection(col.id)}
-                      label={col.name}
-                      count={col.conceptIds.length}
-                    />
-                  ))}
-                </div>
-              </fieldset>
+              <FilterSection
+                title={isEn ? 'Collections' : '收藏夹'}
+                className="border-t border-border/70 pt-2.5"
+              >
+                {collections.map((col) => (
+                  <FilterCheckbox
+                    key={col.id}
+                    size="xs"
+                    checked={filter.collectionIds.includes(col.id)}
+                    onChange={() => toggleCollection(col.id)}
+                    label={col.name}
+                    count={col.conceptIds.length}
+                  />
+                ))}
+              </FilterSection>
             )}
           </div>
         </div>

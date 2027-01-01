@@ -1,0 +1,211 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export interface UiAuditFileEntry {
+  relPath: string;
+  content: string;
+}
+
+export interface UiAuditResult {
+  status: 'ok' | 'fail';
+  filesScanned: number;
+  violations: string[];
+}
+
+const WILD_SLIDER_RE = /bg-surface-subtle(?:\/\d+)?\s+p-0\.5/;
+const WILD_SLIDER_WHITELIST = new Set<string>([
+  'src/components/ui/segmented-control.tsx',
+  'src/components/ui/mastery-rating-strip.tsx',
+  'src/components/ui/local-lang-override.tsx',
+]);
+
+const FIELDSET_WHITELIST = new Set<string>([
+  'src/components/ui/unified-filter-popover.tsx',
+]);
+
+const PAGE_INFO_REQUIRED_FILES = [
+  'src/components/retention/MasteryDashboard.tsx',
+  'src/components/study/ModuleView.tsx',
+  'src/components/retention/FlashcardSession.tsx',
+  'src/components/retention/flashcards/DeckSettingsDialog.tsx',
+  'src/components/exam/ExamWorkbench.tsx',
+  'src/components/retention/CollectionsView.tsx',
+  'src/components/retention/ErrorNotebook.tsx',
+  'src/components/retention/AnalyticsDashboard.tsx',
+] as const;
+
+function stripComments(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+}
+
+function lineNumberAt(src: string, index: number): number {
+  return src.slice(0, index).split('\n').length;
+}
+
+function walkTsxFiles(rootDir: string, relDir: string, out: UiAuditFileEntry[] = []): UiAuditFileEntry[] {
+  const absDir = path.join(rootDir, relDir);
+  if (!fs.existsSync(absDir)) return out;
+  for (const ent of fs.readdirSync(absDir, { withFileTypes: true })) {
+    const childRel = `${relDir}/${ent.name}`;
+    if (ent.isDirectory()) {
+      walkTsxFiles(rootDir, childRel, out);
+    } else if (/\.tsx?$/.test(ent.name)) {
+      out.push({
+        relPath: childRel,
+        content: fs.readFileSync(path.join(rootDir, childRel), 'utf8'),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Pure UI consistency auditor over an explicit set of repository files (unit-testable with negative samples).
+ */
+export function auditUiConsistencyFromEntries(
+  entries: readonly UiAuditFileEntry[],
+  opts: { checkRequiredFiles?: boolean } = {},
+): UiAuditResult {
+  const violations: string[] = [];
+  const byPath = new Map(entries.map((e) => [e.relPath, e.content]));
+
+  for (const entry of entries) {
+    const code = stripComments(entry.content);
+
+    // Rule 1: Ban wild `bg-surface-subtle p-0.5` hand-rolled segmented sliders outside approved primitives
+    if (
+      entry.relPath.startsWith('src/components/') &&
+      !WILD_SLIDER_WHITELIST.has(entry.relPath)
+    ) {
+      const m = WILD_SLIDER_RE.exec(code);
+      if (m) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, m.index)} uses wild "bg-surface-subtle p-0.5" slider; migrate to <SegmentedControl> or <MasteryRatingStrip>`,
+        );
+      }
+    }
+
+    // Rule 2: Ban nested rounded <fieldset> boxes outside FilterSection primitive
+    if (
+      entry.relPath.startsWith('src/components/') &&
+      !FIELDSET_WHITELIST.has(entry.relPath)
+    ) {
+      const m = /<fieldset\b/.exec(code);
+      if (m) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, m.index)} uses raw <fieldset>; replace with hairline <FilterSection>`,
+        );
+      }
+    }
+
+    // Rule 3: Ban .sk-modal-header paired with sm:px-* override that collapses pr-12 close-button clearance
+    if (entry.relPath.endsWith('.tsx')) {
+      const modalOverrideRe = /className\s*=\s*(?:"[^"]*\bsk-modal-header\b[^"]*\bsm:px-\d+\b[^"]*"|'[^']*\bsk-modal-header\b[^']*\bsm:px-\d+\b[^']*')/g;
+      let m: RegExpExecArray | null;
+      while ((m = modalOverrideRe.exec(code)) !== null) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, m.index)} overrides .sk-modal-header pr-12 clearance with sm:px-* (use sm:pl-* sm:pr-12)`,
+        );
+      }
+    }
+
+    // Rule 4: Ban hover cloze dismiss x button creation & 💬 emoji annotation bubble regression
+    if (
+      entry.relPath === 'src/components/study/RichHtml.tsx' ||
+      entry.relPath === 'src/lib/text-decorations.ts'
+    ) {
+      if (
+        code.includes("className = 'sk-cloze-dismiss-btn'") ||
+        code.includes("classList.add('sk-cloze-dismiss-btn')") ||
+        (entry.relPath.endsWith('RichHtml.tsx') && code.includes('sk-cloze-dismiss-btn'))
+      ) {
+        violations.push(`${entry.relPath} reintroduces banned hover .sk-cloze-dismiss-btn`);
+      }
+      if (code.includes('💬')) {
+        violations.push(`${entry.relPath} reintroduces banned 💬 emoji annotation bubble`);
+      }
+    }
+
+    // Rule 5: Ban deprecated "牌组设置" / "Deck Options" naming in user-facing UI
+    if (
+      entry.relPath.startsWith('src/components/') ||
+      entry.relPath.startsWith('src/demo/')
+    ) {
+      if (code.includes('牌组设置') || code.includes('Deck Options')) {
+        violations.push(
+          `${entry.relPath} uses deprecated "牌组设置"/"Deck Options" label; use "复习设置"/"Review Settings"`,
+        );
+      }
+    }
+
+    // Rule 6: Single-entry <Palette> in ConceptAnnotationsPanel (<=1) & zero duplicate sidebar filters in SemanticBubbleGraph
+    if (entry.relPath === 'src/components/study/ConceptAnnotationsPanel.tsx') {
+      const paletteCount = (code.match(/<Palette\b/g) ?? []).length;
+      if (paletteCount > 1) {
+        violations.push(
+          `${entry.relPath} renders ${paletteCount} <Palette> triggers (max 1 single-entry header button allowed)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/study/SemanticBubbleGraph.tsx') {
+      for (const banned of [
+        'bubble-ranking-search',
+        'bubble-hide-low-importance-btn',
+        'bubble-ranking-group-select',
+        'bubble-ranking-reset-btn',
+      ]) {
+        if (code.includes(banned)) {
+          violations.push(
+            `${entry.relPath} reintroduces duplicate ranking sidebar filter "${banned}"`,
+          );
+        }
+      }
+    }
+  }
+
+  // Rule 7: Verify all 8 core views/dialogs mount <PageInfoButton>
+  if (opts.checkRequiredFiles !== false) {
+    for (const reqPath of PAGE_INFO_REQUIRED_FILES) {
+      const content = byPath.get(reqPath);
+      if (!content) {
+        violations.push(`Missing required <PageInfoButton> consumer file: ${reqPath}`);
+      } else if (!stripComments(content).includes('<PageInfoButton')) {
+        violations.push(`${reqPath} must mount shared <PageInfoButton> next to its title`);
+      }
+    }
+  }
+
+  return {
+    status: violations.length === 0 ? 'ok' : 'fail',
+    filesScanned: entries.length,
+    violations,
+  };
+}
+
+export function auditUiConsistency(rootDir: string = path.resolve(process.cwd())): UiAuditResult {
+  const entries = [
+    ...walkTsxFiles(rootDir, 'src/components'),
+    ...walkTsxFiles(rootDir, 'src/demo'),
+    ...walkTsxFiles(rootDir, 'src/lib'),
+  ];
+  return auditUiConsistencyFromEntries(entries, { checkRequiredFiles: true });
+}
+
+if (
+  typeof process !== 'undefined' &&
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
+  const result = auditUiConsistency();
+  if (result.status !== 'ok') {
+    console.error(`[audit:ui] FAIL (${result.violations.length} violation(s)):`);
+    for (const v of result.violations) {
+      console.error(`  - ${v}`);
+    }
+    process.exit(1);
+  }
+  console.log(JSON.stringify(result));
+}

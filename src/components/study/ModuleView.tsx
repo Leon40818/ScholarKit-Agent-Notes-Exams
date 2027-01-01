@@ -21,6 +21,8 @@ import { useConceptFilter, useStudy, useToast } from '@/engine/study-context';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { LocalLangOverrideControl } from '@/components/ui/local-lang-override';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { MASTERY_STATUS_META, computeMasterySummary } from '@/lib/mastery';
 import {
   isShortcutBlockedTarget,
@@ -92,31 +94,14 @@ function BilingualBridgeBlock({
             {locale === 'en' ? 'Section Bridge' : '小节导读与衔接 · Section Bridge'}
           </span>
         )}
-        <div className="no-print inline-flex items-center rounded-md bg-surface-subtle/85 p-0.5 text-[11px] opacity-75 transition-opacity group-hover:opacity-100">
-          {(['en', 'zh', 'split'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setLocalLang(localLang === m ? null : m)}
-              className={cn(
-                'rounded px-1.5 py-0.5 transition-colors cursor-pointer',
-                effectiveLang === m
-                  ? 'bg-surface text-foreground font-medium shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {m === 'en'
-                ? 'EN'
-                : m === 'zh'
-                  ? locale === 'en'
-                    ? 'ZH'
-                    : '中'
-                  : locale === 'en'
-                    ? 'Bilingual'
-                    : '双语'}
-            </button>
-          ))}
-        </div>
+        <LocalLangOverrideControl
+          localLang={localLang}
+          effectiveLang={effectiveLang}
+          onChange={setLocalLang}
+          splitLabelZh="双语"
+          splitLabelEn="Bilingual"
+          className="opacity-75 transition-opacity group-hover:opacity-100"
+        />
       </div>
 
       <BilingualContent
@@ -719,23 +704,48 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           )}
         </div>
 
-        {languageMode === 'zh' ? (
-          <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
+            {languageMode === 'zh' ? module.meta.title.zh : module.meta.title.en}
+          </h1>
+          <PageInfoButton
+            data-testid="module-info-btn"
+            title={locale === 'en' ? 'Lecture & Active Recall' : '讲义精读与主动回忆'}
+            summary={
+              locale === 'en'
+                ? 'Read structured bilingual knowledge cards, test recall with inline clozes, highlight/annotate excerpts, and preview linked practice questions in-place.'
+                : '按小节系统精读双语知识卡，支持全页/单卡挖空主动回忆、划词高亮批注，以及不离场抽屉刷关联习题。'
+            }
+            steps={
+              locale === 'en'
+                ? [
+                    'Select any text to highlight, add an annotation, create a custom cloze, remove an existing cloze, or ask AI.',
+                    'Click any inline cloze directly to toggle between masked and revealed states.',
+                    'Click related question chips at the bottom of a card to practice in the side drawer without leaving the lecture.',
+                  ]
+                : [
+                    '划词选中任意正文即可高亮、写批注、新增自定义挖空、删除已有挖空或直接问 AI。',
+                    '直接点击正文中的任意挖空即可在「显示答案 ↔ 遮挡」之间自由切换。',
+                    '点击知识卡底部的「关联练习题」在右侧抽屉不离场演练，点击术语/先修链接亦可抽屉溯源。',
+                  ]
+            }
+            tips={
+              locale === 'en'
+                ? [
+                    'Press Alt+C to toggle whole-page cloze mode; press \\ to toggle the multi-dimensional filter panel.',
+                    'Drag the left/right sidebar edges on desktop to customize reading column widths.',
+                  ]
+                : [
+                    '按 Alt+C 快速切换全页挖空；按 \\ 展开或收起多维组合筛选。',
+                    '桌面端支持拖拽左右侧栏边缘自由调宽，右侧大纲支持按小节折叠。',
+                  ]
+            }
+          />
+        </div>
+        {languageMode !== 'zh' && languageMode !== 'en' && (
+          <p className="mt-1 text-base font-medium text-muted-foreground">
             {module.meta.title.zh}
-          </h1>
-        ) : languageMode === 'en' ? (
-          <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
-            {module.meta.title.en}
-          </h1>
-        ) : (
-          <>
-            <h1 className="mt-3 text-2xl sm:text-[1.75rem] font-semibold tracking-tight text-foreground leading-tight">
-              {module.meta.title.en}
-            </h1>
-            <p className="mt-1 text-base font-medium text-muted-foreground">
-              {module.meta.title.zh}
-            </p>
-          </>
+          </p>
         )}
         {languageMode === 'en' ? (
           <p className="mt-3 text-sm leading-relaxed text-foreground/85">{module.meta.summary.en}</p>

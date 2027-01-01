@@ -3460,9 +3460,9 @@ export async function loadAllProgress(options?: ProgressLoadOptions): Promise<Pr
 
     const migratedRecords: ConceptProgressRecord[] = [];
     const conceptProgress = rawConceptProgress.map((rec) => {
-      const normalized = normalizeConceptProgressRecord(rec);
-      if (normalized !== rec) migratedRecords.push(normalized);
-      return normalized;
+      const migrated = migrateLegacyConceptNote(rec);
+      if (migrated !== rec) migratedRecords.push(migrated);
+      return migrated;
     });
     if (migratedRecords.length > 0) {
       await db.conceptProgress.bulkPut(migratedRecords).catch(() => {

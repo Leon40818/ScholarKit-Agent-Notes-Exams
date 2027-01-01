@@ -1766,6 +1766,265 @@ export function applyHighlightColorSelectionToClozeMarkdown(
   };
 }
 
+export interface ApplyDefaultClozeToggleResult {
+  markdown: string;
+  preservedManualEditCount: number;
+  convertedToClozeCount: number;
+  restoredToPlainCount: number;
+}
+
+const isAsciiWordChar = (ch: string | undefined): boolean =>
+  Boolean(ch && /[A-Za-z0-9_]/.test(ch));
+
+/**
+ * Non-destructive all-or-none synchronizer for detected course default clozes
+ * inside `ClozeStudioModal`'s unified highlight/default-cloze linkage bar:
+ * - `includeDefaults = false`: unwraps untouched non-colored `{{text}}` / `{{text::hint}}`
+ *   entries matching `detectedSystemClozes` back to plain text, while preserving colored
+ *   highlight clozes (`{{@color|...}}`), user-authored custom clozes, and manually edited hints.
+ * - `includeDefaults = true`: re-wraps up to the detected quota of plain-text occurrences
+ *   (outside code spans/blocks, `==color:...==`, and existing `{{...}}`) as `{{text}}` / `{{text::hint}}`.
+ */
+export function applyDefaultClozeToggleToMarkdown(
+  markdown: string,
+  includeDefaults: boolean,
+  detectedSystemClozes: readonly Pick<DetectedSystemCloze, 'text' | 'hint'>[],
+): ApplyDefaultClozeToggleResult {
+  if (typeof markdown !== 'string' || !markdown || detectedSystemClozes.length === 0) {
+    return {
+      markdown: typeof markdown === 'string' ? markdown : '',
+      preservedManualEditCount: 0,
+      convertedToClozeCount: 0,
+      restoredToPlainCount: 0,
+    };
+  }
+
+  const originalHintsByNorm = new Map<string, Set<string>>();
+  const quotaByNorm = new Map<string, number>();
+  const candidateByKey = new Map<
+    string,
+    { rawText: string; normText: string; hint: string }
+  >();
+
+  for (const item of detectedSystemClozes) {
+    const rawText = item.text.trim();
+    const normText = normalizeComparableText(rawText);
+    if (!rawText || !normText) continue;
+    const hint = (item.hint ?? '').trim();
+    const normHint = normalizeComparableText(hint);
+
+    let hintSet = originalHintsByNorm.get(normText);
+    if (!hintSet) {
+      hintSet = new Set<string>();
+      originalHintsByNorm.set(normText, hintSet);
+    }
+    hintSet.add(normHint);
+    quotaByNorm.set(normText, (quotaByNorm.get(normText) ?? 0) + 1);
+
+    if (!candidateByKey.has(rawText)) {
+      candidateByKey.set(rawText, { rawText, normText, hint });
+    } else if (hint && !candidateByKey.get(rawText)!.hint) {
+      candidateByKey.get(rawText)!.hint = hint;
+    }
+  }
+
+  if (originalHintsByNorm.size === 0) {
+    return {
+      markdown,
+      preservedManualEditCount: 0,
+      convertedToClozeCount: 0,
+      restoredToPlainCount: 0,
+    };
+  }
+
+  const n = markdown.length;
+
+  const isColoredClozeBody = (body: string): boolean => {
+    if (!body.startsWith('@')) return false;
+    const pipeIdx = body.indexOf('|');
+    const firstSep = body.indexOf('::');
+    if (pipeIdx <= 1 || (firstSep !== -1 && pipeIdx >= firstSep)) return false;
+    return isStudyColor(body.slice(1, pipeIdx).trim().toLowerCase());
+  };
+
+  // Pre-scan existing clozes when turning defaults ON so we never exceed detected quota
+  if (includeDefaults) {
+    let scan = 0;
+    while (scan < n) {
+      if (
+        markdown.charCodeAt(scan) === 96 &&
+        markdown.charCodeAt(scan + 1) === 96 &&
+        markdown.charCodeAt(scan + 2) === 96
+      ) {
+        const closeFence = markdown.indexOf('```', scan + 3);
+        if (closeFence === -1) break;
+        scan = closeFence + 3;
+        continue;
+      }
+      if (markdown.charCodeAt(scan) === 96) {
+        const closeTick = markdown.indexOf('`', scan + 1);
+        if (closeTick === -1) break;
+        scan = closeTick + 1;
+        continue;
+      }
+      if (
+        markdown.charCodeAt(scan) === 123 &&
+        markdown.charCodeAt(scan + 1) === 123
+      ) {
+        const closeCloze = markdown.indexOf('}}', scan + 2);
+        if (closeCloze !== -1 && !markdown.slice(scan + 2, closeCloze).includes('\n\n')) {
+          const body = markdown.slice(scan + 2, closeCloze);
+          if (!isColoredClozeBody(body)) {
+            const sepIdx = body.indexOf('::');
+            const answerPart = sepIdx >= 0 ? body.slice(0, sepIdx) : body;
+            const normAns = normalizeComparableText(answerPart);
+            const cur = quotaByNorm.get(normAns);
+            if (cur && cur > 0) {
+              quotaByNorm.set(normAns, cur - 1);
+            }
+          }
+          scan = closeCloze + 2;
+          continue;
+        }
+      }
+      scan += 1;
+    }
+  }
+
+  const sortedCandidates = includeDefaults
+    ? Array.from(candidateByKey.values()).sort((a, b) => b.rawText.length - a.rawText.length)
+    : [];
+
+  let out = '';
+  let preservedManualEditCount = 0;
+  let convertedToClozeCount = 0;
+  let restoredToPlainCount = 0;
+  let i = 0;
+
+  while (i < n) {
+    // Skip fenced code blocks ```...```
+    if (
+      markdown.charCodeAt(i) === 96 &&
+      markdown.charCodeAt(i + 1) === 96 &&
+      markdown.charCodeAt(i + 2) === 96
+    ) {
+      const closeFence = markdown.indexOf('```', i + 3);
+      if (closeFence === -1) {
+        out += markdown.slice(i);
+        break;
+      }
+      out += markdown.slice(i, closeFence + 3);
+      i = closeFence + 3;
+      continue;
+    }
+
+    // Skip inline code `...`
+    if (markdown.charCodeAt(i) === 96) {
+      const closeTick = markdown.indexOf('`', i + 1);
+      if (closeTick === -1) {
+        out += markdown.slice(i);
+        break;
+      }
+      out += markdown.slice(i, closeTick + 1);
+      i = closeTick + 1;
+      continue;
+    }
+
+    // Skip `==color:text==` highlights (preserve highlight linkage intact)
+    if (
+      markdown.charCodeAt(i) === 61 &&
+      markdown.charCodeAt(i + 1) === 61 &&
+      markdown.charCodeAt(i + 2) !== 61
+    ) {
+      const closeHl = markdown.indexOf('==', i + 2);
+      if (closeHl !== -1 && !markdown.slice(i + 2, closeHl).includes('\n\n')) {
+        const body = markdown.slice(i + 2, closeHl);
+        const colonIdx = body.indexOf(':');
+        if (colonIdx > 0 && colonIdx <= 8 && isStudyColor(body.slice(0, colonIdx).trim().toLowerCase())) {
+          out += markdown.slice(i, closeHl + 2);
+          i = closeHl + 2;
+          continue;
+        }
+      }
+    }
+
+    // Handle existing `{{...}}` clozes
+    if (
+      markdown.charCodeAt(i) === 123 &&
+      markdown.charCodeAt(i + 1) === 123
+    ) {
+      const closeCloze = markdown.indexOf('}}', i + 2);
+      if (closeCloze !== -1 && !markdown.slice(i + 2, closeCloze).includes('\n\n')) {
+        const body = markdown.slice(i + 2, closeCloze);
+        if (includeDefaults || isColoredClozeBody(body)) {
+          out += markdown.slice(i, closeCloze + 2);
+          i = closeCloze + 2;
+          continue;
+        }
+
+        const sepIdx = body.indexOf('::');
+        const answerPart = sepIdx >= 0 ? body.slice(0, sepIdx) : body;
+        const hintPart = sepIdx >= 0 ? body.slice(sepIdx + 2) : '';
+        const normAns = normalizeComparableText(answerPart);
+        const origHints = originalHintsByNorm.get(normAns);
+
+        if (!origHints) {
+          // User-authored custom cloze unrelated to detected default clozes -> keep untouched
+          out += markdown.slice(i, closeCloze + 2);
+        } else {
+          const normHint = normalizeComparableText(hintPart);
+          if (origHints.has(normHint)) {
+            out += answerPart;
+            restoredToPlainCount += 1;
+          } else {
+            out += markdown.slice(i, closeCloze + 2);
+            preservedManualEditCount += 1;
+          }
+        }
+        i = closeCloze + 2;
+        continue;
+      }
+    }
+
+    // When enabling defaults, wrap matching plain-text spans up to remaining quota
+    if (includeDefaults) {
+      let matched = false;
+      for (const cand of sortedCandidates) {
+        const remaining = quotaByNorm.get(cand.normText) ?? 0;
+        if (remaining <= 0) continue;
+        if (!markdown.startsWith(cand.rawText, i)) continue;
+        const startsWord = isAsciiWordChar(cand.rawText[0]);
+        const endsWord = isAsciiWordChar(cand.rawText[cand.rawText.length - 1]);
+        if (startsWord && i > 0 && isAsciiWordChar(markdown[i - 1])) continue;
+        if (
+          endsWord &&
+          i + cand.rawText.length < n &&
+          isAsciiWordChar(markdown[i + cand.rawText.length])
+        ) {
+          continue;
+        }
+        out += cand.hint ? `{{${cand.rawText}::${cand.hint}}}` : `{{${cand.rawText}}}`;
+        quotaByNorm.set(cand.normText, remaining - 1);
+        convertedToClozeCount += 1;
+        i += cand.rawText.length;
+        matched = true;
+        break;
+      }
+      if (matched) continue;
+    }
+
+    out += markdown[i];
+    i += 1;
+  }
+
+  return {
+    markdown: out,
+    preservedManualEditCount,
+    convertedToClozeCount,
+    restoredToPlainCount,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Live Syntax Health Guard & 1-Click Auto-Fixer (`specs/04` §4.2.4)
 // ─────────────────────────────────────────────────────────────────────────────

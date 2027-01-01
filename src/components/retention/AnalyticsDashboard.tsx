@@ -88,6 +88,7 @@ import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT } from '@/components/shell/ExportCenterDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn, formatTimer } from '@/lib/utils';
@@ -546,6 +547,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
     setConceptFlag,
     markConceptWeakness,
     openConceptDrawer,
+    openQuestionDrawer,
     navigate,
     saveStudyReport,
     deleteStudyReport,
@@ -1431,6 +1433,28 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
                 {t('analytics.title')}
               </h1>
+              <PageInfoButton
+                data-testid="analytics-info-btn"
+                title={t('analytics.title')}
+                summary={
+                  isEn
+                    ? 'Multi-dimensional learning analytics across memory stability, review workload forecast, exam diagnostic archives, and weakness quadrants.'
+                    : '多维度洞察课程掌握度、遗忘曲线保留率、未来复习负荷预测，并支持随时回看与对比任意历史模拟卷诊断报告。'
+                }
+                steps={
+                  isEn
+                    ? [
+                        'Inspect the Overview tab for retention health, review load forecast, and weak-topic clusters.',
+                        'Open the Exam Archive tab to re-open any historical report and click any question to inspect your original attempt in the side drawer.',
+                        'Select two historical attempts to compare score, timing, and error-pattern deltas side by side.',
+                      ]
+                    : [
+                        '在「总览」查看记忆保留率、每日负荷预测与薄弱考点象限分布。',
+                        '切到「历史测验档案」重新打开任意历史报告，点击逐题分析中的「查看原题与解析」或图表柱条可在右侧抽屉还原当时作答。',
+                        '勾选任意 2 场历史测验可展开纵向进步对比分析。',
+                      ]
+                }
+              />
               {activeCourse.meta.code && (
                 <Badge variant="primary" className="font-mono">
                   {activeCourse.meta.code}
@@ -1571,6 +1595,18 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               availableAttempts={courseAttemptsSorted}
               onSelectAttempt={(id) => setOpenedAttemptId(id)}
               onBack={() => setOpenedAttemptId(null)}
+              onJumpToQuestion={(qid) => {
+                const targetQ = openedAttemptPayload.questions.find((q) => q.id === qid);
+                openQuestionDrawer({
+                  examId: openedAttemptPayload.attempt.examId,
+                  questionId: qid,
+                  question: targetQ,
+                  examTitle: openedAttemptPayload.title,
+                  response: openedAttemptPayload.attempt.responses?.[qid],
+                  attemptId: openedAttemptPayload.attempt.id,
+                  revealSolution: true,
+                });
+              }}
               onRetryWrong={(wrongQs) => {
                 navigate({
                   view: 'exam',

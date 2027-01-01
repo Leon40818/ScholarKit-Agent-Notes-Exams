@@ -247,11 +247,14 @@ test('3. scopesOverlap & findShortcutConflicts: v2 3-tier registry & filterable 
 
   const defaults = getDefaultShortcutBindings();
 
-  // v2 registry: 50 definitions across 3 derived groups, KeyS bookmark, 6–0 flags, zero self-conflicts
-  assert.equal(SHORTCUT_DEFINITIONS.length, 50);
+  // v2 registry: 52 definitions across 3 derived groups (added flashcard-next & flashcard-prev), zero self-conflicts
+  assert.equal(SHORTCUT_DEFINITIONS.length, 52);
   assert.equal(SHORTCUT_GROUPS.length, 3);
   const derivedTotal = SHORTCUT_GROUPS.reduce((acc, g) => acc + g.items.length, 0);
   assert.equal(derivedTotal, SHORTCUT_DEFINITIONS.length);
+  assert.equal(defaults['flashcard-flip'], 'Space');
+  assert.equal(defaults['flashcard-next'], 'KeyJ');
+  assert.equal(defaults['flashcard-prev'], 'KeyK');
   assert.equal(defaults['card-bookmark'], 'KeyS');
   assert.equal(defaults['card-flag-red'], 'Digit6');
   assert.equal(defaults['card-flag-purple'], 'Digit0');
@@ -285,13 +288,16 @@ test('3. scopesOverlap & findShortcutConflicts: v2 3-tier registry & filterable 
   // Module vs exam does NOT conflict (e.g. exam-flag -> KeyS used by card-bookmark in module)
   assert.deepEqual(findShortcutConflicts('exam-flag', 'KeyS', defaults), []);
 
-  // Flashcards vs module does NOT conflict
-  assert.deepEqual(findShortcutConflicts('flashcard-flip', 'KeyJ', defaults), []);
+  // Flashcards vs module does NOT conflict (e.g. KeyN is card-note in module, unused in flashcards)
+  assert.deepEqual(findShortcutConflicts('flashcard-flip', 'KeyN', defaults), []);
+  // Within flashcards scope, rebinding flashcard-flip to KeyJ conflicts with flashcard-next
+  assert.equal(findShortcutConflicts('flashcard-flip', 'KeyJ', defaults)[0]?.id, 'flashcard-next');
 
-  // Global action binding to KeyJ conflicts with BOTH card-next (module) and exam-next (exam)
+  // Global action binding to KeyJ conflicts with card-next (module), exam-next (exam), and flashcard-next (flashcards)
   const globalVsScoped = findShortcutConflicts('quick-search', 'KeyJ', defaults).map((d) => d.id);
   assert.ok(globalVsScoped.includes('card-next'));
   assert.ok(globalVsScoped.includes('exam-next'));
+  assert.ok(globalVsScoped.includes('flashcard-next'));
 
   // Unbound '' never produces conflicts
   assert.deepEqual(findShortcutConflicts('card-next', '', defaults), []);

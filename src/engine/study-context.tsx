@@ -200,6 +200,7 @@ import {
   type ExamDraftRecord,
   type FsrsReviewLogRecord,
   type ProgressSnapshot,
+  type QuestionResponse,
   type ReadingPositionRecord,
   type StoredFsrsCard,
   type StudyReportRecord,
@@ -327,6 +328,23 @@ export type AppRoute =
   | { view: 'analytics' };
 
 export type RightPanelTab = 'context' | 'annotations' | 'ai';
+
+export interface DrawerQuestionPayload {
+  examId: string;
+  questionId: string;
+  /** Optional snapshot question for historical custom drills or demo courses */
+  question?: CompiledQuestion;
+  examTitle?: string;
+  /** Historical attempt response snapshot to restore answers & grading */
+  response?: QuestionResponse;
+  attemptId?: string;
+  /** Whether to show reference answer & explanation immediately */
+  revealSolution?: boolean;
+}
+
+export type DrawerContextEntry =
+  | { kind: 'concept'; conceptId: string }
+  | { kind: 'question'; payload: DrawerQuestionPayload };
 export type ExportCenterTab = 'json' | 'ai_pack';
 export type PromptManagerTab = 'agents' | 'macros' | 'selection';
 export type AiSettingsTabId = 'connection' | 'models' | 'thinking' | 'media_rag' | 'transport';
@@ -1022,9 +1040,14 @@ interface StudyContextValue {
   toggleWrongResolved: (wrongId: string, resolved: boolean) => Promise<void>;
 
   drawerConceptId: string | null;
+  drawerQuestion: DrawerQuestionPayload | null;
   drawerOpen: boolean;
-  drawerHistory: string[];
+  drawerHistory: DrawerContextEntry[];
   openConceptDrawer: (conceptId: string, options?: { fromDrawer?: boolean }) => void;
+  openQuestionDrawer: (
+    payload: DrawerQuestionPayload,
+    options?: { fromDrawer?: boolean },
+  ) => void;
   goBackConceptDrawer: () => void;
   closeConceptDrawer: () => void;
 
@@ -1456,8 +1479,10 @@ function StudyProviderInner({
     getLocalMountStatus(),
   );
 
-  const [drawerConceptId, setDrawerConceptId] = useState<string | null>(null);
-  const [drawerHistory, setDrawerHistory] = useState<string[]>([]);
+  const [drawerTarget, setDrawerTarget] = useState<DrawerContextEntry | null>(null);
+  const [drawerHistory, setDrawerHistory] = useState<DrawerContextEntry[]>([]);
+  const drawerConceptId = drawerTarget?.kind === 'concept' ? drawerTarget.conceptId : null;
+  const drawerQuestion = drawerTarget?.kind === 'question' ? drawerTarget.payload : null;
   const [annotationsDrawerConceptId, setAnnotationsDrawerConceptId] = useState<string | null>(null);
   const [annotationsFocusIds, setAnnotationsFocusIds] = useState<string[] | null>(null);
   const [annotationsTargetId, setAnnotationsTargetId] = useState<string | null>(null);
@@ -1497,6 +1522,7 @@ function StudyProviderInner({
   const drawerOpen = Boolean(
     aiPanelOpen ||
       (drawerConceptId && activeCourse.concepts[drawerConceptId]) ||
+      Boolean(drawerQuestion) ||
       (annotationsDrawerConceptId && activeCourse.concepts[annotationsDrawerConceptId]),
   );
 
@@ -1514,16 +1540,41 @@ function StudyProviderInner({
       if (!activeCourse.concepts[conceptId]) return;
       setRightPanelTabState('context');
       setAnnotationsReturnToContext(false);
-      setDrawerConceptId((prev) => {
-        if (options?.fromDrawer && prev && prev !== conceptId) {
+      setDrawerTarget((prev) => {
+        if (
+          options?.fromDrawer &&
+          prev &&
+          !(prev.kind === 'concept' && prev.conceptId === conceptId)
+        ) {
           setDrawerHistory((hist) => [...hist, prev]);
         } else if (!options?.fromDrawer) {
           setDrawerHistory([]);
         }
-        return conceptId;
+        return { kind: 'concept', conceptId };
       });
     },
     [activeCourse.concepts],
+  );
+
+  const openQuestionDrawer = useCallback(
+    (payload: DrawerQuestionPayload, options?: { fromDrawer?: boolean }) => {
+      setRightPanelTabState('context');
+      setAnnotationsReturnToContext(false);
+      setDrawerTarget((prev) => {
+        const isSameQuestion =
+          prev?.kind === 'question' &&
+          prev.payload.examId === payload.examId &&
+          prev.payload.questionId === payload.questionId &&
+          prev.payload.attemptId === payload.attemptId;
+        if (options?.fromDrawer && prev && !isSameQuestion) {
+          setDrawerHistory((hist) => [...hist, prev]);
+        } else if (!options?.fromDrawer) {
+          setDrawerHistory([]);
+        }
+        return { kind: 'question', payload };
+      });
+    },
+    [],
   );
 
   const openConceptAnnotationsDrawer = useCallback(
@@ -1537,7 +1588,7 @@ function StudyProviderInner({
     ) => {
       if (!activeCourse.concepts[conceptId]) return;
       setAnnotationsDrawerConceptId(conceptId);
-      setDrawerConceptId((prev) => prev ?? conceptId);
+      setDrawerTarget((prev) => prev ?? { kind: 'concept', conceptId });
       const focusGroup =
         options?.focusGroupIds && options.focusGroupIds.length > 0
           ? Array.from(new Set(options.focusGroupIds))
@@ -1556,16 +1607,17 @@ function StudyProviderInner({
   }, []);
 
   const goBackConceptDrawer = useCallback(() => {
+    setRightPanelTabState('context');
     setDrawerHistory((hist) => {
       if (hist.length === 0) return hist;
-      const prevId = hist[hist.length - 1];
-      setDrawerConceptId(prevId);
+      const prevEntry = hist[hist.length - 1];
+      setDrawerTarget(prevEntry);
       return hist.slice(0, -1);
     });
   }, []);
 
   const closeRightPanel = useCallback(() => {
-    setDrawerConceptId(null);
+    setDrawerTarget(null);
     setDrawerHistory([]);
     setAnnotationsDrawerConceptId(null);
     setAnnotationsFocusIds(null);
@@ -2337,7 +2389,7 @@ function StudyProviderInner({
     const snap = await loadAllProgress();
     const map: Record<string, ConceptProgressRecord> = {};
     for (const rec of snap.conceptProgress) {
-      map[rec.key] = normalizeConceptProgressRecord(rec);
+      map[rec.key] = migrateLegacyConceptNote(rec);
     }
     conceptProgressRef.current = map;
     setConceptProgressMap(map);
@@ -6140,9 +6192,11 @@ function StudyProviderInner({
       recordQuestionOutcome,
       toggleWrongResolved,
       drawerConceptId,
+      drawerQuestion,
       drawerOpen,
       drawerHistory,
       openConceptDrawer,
+      openQuestionDrawer,
       goBackConceptDrawer,
       closeConceptDrawer,
       annotationsDrawerConceptId,
@@ -6327,9 +6381,11 @@ function StudyProviderInner({
       recordQuestionOutcome,
       toggleWrongResolved,
       drawerConceptId,
+      drawerQuestion,
       drawerOpen,
       drawerHistory,
       openConceptDrawer,
+      openQuestionDrawer,
       goBackConceptDrawer,
       closeConceptDrawer,
       annotationsDrawerConceptId,

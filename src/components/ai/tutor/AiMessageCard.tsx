@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   Activity,
   AlertCircle,
@@ -2165,45 +2166,30 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                   {inlineAnnotationDraft.availableAnchors.length > 0 &&
                     inlineAnnotationDraft.targetConceptId ===
                       inlineAnnotationDraft.originConceptId && (
-                      <div
+                      <SegmentedControl<'excerpt' | 'concept'>
+                        size="xs"
                         data-testid="ai-reanchor-mode-toggle"
-                        className="grid grid-cols-2 gap-1 rounded-md border border-border bg-surface-subtle/45 p-0.5"
-                      >
-                        <button
-                          type="button"
-                          data-testid="ai-reanchor-mode-excerpt"
-                          onClick={() =>
-                            actionsRef.current.setInlineAnnotationDraft((prev) =>
-                              prev ? { ...prev, attachMode: 'excerpt' } : prev,
-                            )
-                          }
-                          className={cn(
-                            'rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
-                            inlineAnnotationDraft.attachMode === 'excerpt'
-                              ? 'bg-surface text-foreground shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {t('ai.reanchor.modeExcerpt')}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="ai-reanchor-mode-concept"
-                          onClick={() =>
-                            actionsRef.current.setInlineAnnotationDraft((prev) =>
-                              prev ? { ...prev, attachMode: 'concept' } : prev,
-                            )
-                          }
-                          className={cn(
-                            'rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
-                            inlineAnnotationDraft.attachMode === 'concept'
-                              ? 'bg-surface text-foreground shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {t('ai.reanchor.modeConcept')}
-                        </button>
-                      </div>
+                        ariaLabel={t('ai.reanchor.modeExcerpt')}
+                        className="w-full grid grid-cols-2 [&>button]:w-full"
+                        value={inlineAnnotationDraft.attachMode}
+                        onChange={(attachMode) =>
+                          actionsRef.current.setInlineAnnotationDraft((prev) =>
+                            prev ? { ...prev, attachMode } : prev,
+                          )
+                        }
+                        items={[
+                          {
+                            id: 'excerpt',
+                            label: t('ai.reanchor.modeExcerpt'),
+                            'data-testid': 'ai-reanchor-mode-excerpt',
+                          },
+                          {
+                            id: 'concept',
+                            label: t('ai.reanchor.modeConcept'),
+                            'data-testid': 'ai-reanchor-mode-concept',
+                          },
+                        ]}
+                      />
                     )}
 
                   {/* Read-Only Anchor Provenance Preview & Unified 5-Color Wavy Underline Picker */}

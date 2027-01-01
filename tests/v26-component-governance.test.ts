@@ -292,6 +292,7 @@ test('V26-GOV-2: Zero wild role="tablist" outside C10 primitives (SegmentedContr
     'src/components/shell/ShortcutHelpDialog.tsx',
     'src/components/retention/ErrorNotebook.tsx',
     'src/components/retention/AnalyticsDashboard.tsx',
+    'src/components/retention/flashcards/DeckSettingsDialog.tsx',
     'src/components/ai/AiPromptManagerDialog.tsx',
     'src/components/ai/AiMemoryDrawer.tsx',
     'src/components/ai/AiSettingsDialog.tsx',
@@ -327,18 +328,30 @@ test('V26-GOV-2: Zero wild role="tablist" outside C10 primitives (SegmentedContr
 test('V26-GOV-3: All 5 filter entry points adopt UnifiedFilterTrigger (zero outer pill wrapper) & C10 dual filter carriers', () => {
   const filterTriggerConsumers = [
     'src/components/shell/AppShell.tsx',
-    'src/components/retention/CollectionsView.tsx',
-    'src/components/study/ConceptGraph.tsx',
+    'src/components/retention/CollectionsInlineFilterPanel.tsx',
+    'src/components/study/GraphInlineFilterPanel.tsx',
     'src/components/retention/flashcards/FlashcardInlineFilterPanel.tsx',
     'src/components/study/ConceptAnnotationsPanel.tsx',
   ];
 
-  // FlashcardSession delegates its filter entry cleanly to React.memo <FlashcardInlineFilterPanel>
+  // FlashcardSession, CollectionsView & ConceptGraph delegate filter entries cleanly to React.memo Carrier B panels
   const flashSessionCode = stripComments(readRepoFile('src/components/retention/FlashcardSession.tsx'));
   assert.ok(
     flashSessionCode.includes('FlashcardInlineFilterPanel') &&
       flashSessionCode.includes('<FlashcardInlineFilterPanel'),
     'src/components/retention/FlashcardSession.tsx must mount <FlashcardInlineFilterPanel>',
+  );
+  const collectionsCode = stripComments(readRepoFile('src/components/retention/CollectionsView.tsx'));
+  assert.ok(
+    collectionsCode.includes('CollectionsInlineFilterPanel') &&
+      collectionsCode.includes('<CollectionsInlineFilterPanel'),
+    'src/components/retention/CollectionsView.tsx must mount <CollectionsInlineFilterPanel>',
+  );
+  const graphCode = stripComments(readRepoFile('src/components/study/ConceptGraph.tsx'));
+  assert.ok(
+    graphCode.includes('GraphInlineFilterPanel') &&
+      graphCode.includes('<GraphInlineFilterPanel'),
+    'src/components/study/ConceptGraph.tsx must mount <GraphInlineFilterPanel>',
   );
 
   for (const relPath of filterTriggerConsumers) {
@@ -383,22 +396,26 @@ test('V26-GOV-3: All 5 filter entry points adopt UnifiedFilterTrigger (zero oute
     );
   }
 
-  // Carrier B workbench host must adopt <InlineCollapsibleFilterBar> + <UnifiedFilterTrigger variant="inline-expand"> + <FilterSection>
-  const inlinePanelCode = stripComments(
-    readRepoFile('src/components/retention/flashcards/FlashcardInlineFilterPanel.tsx'),
-  );
-  assert.ok(
-    inlinePanelCode.includes('<InlineCollapsibleFilterBar'),
-    'FlashcardInlineFilterPanel.tsx must render <InlineCollapsibleFilterBar> (C10 Carrier B)',
-  );
-  assert.ok(
-    inlinePanelCode.includes('variant="inline-expand"'),
-    'FlashcardInlineFilterPanel.tsx must use <UnifiedFilterTrigger variant="inline-expand">',
-  );
-  assert.ok(
-    inlinePanelCode.includes('<FilterSection'),
-    'FlashcardInlineFilterPanel.tsx must separate filter groups using <FilterSection> hairline dividers',
-  );
+  // Carrier B workbench hosts must adopt <InlineCollapsibleFilterBar> + <UnifiedFilterTrigger variant="inline-expand"> + <FilterSection>
+  for (const carrierBPath of [
+    'src/components/retention/flashcards/FlashcardInlineFilterPanel.tsx',
+    'src/components/retention/CollectionsInlineFilterPanel.tsx',
+    'src/components/study/GraphInlineFilterPanel.tsx',
+  ]) {
+    const inlinePanelCode = stripComments(readRepoFile(carrierBPath));
+    assert.ok(
+      inlinePanelCode.includes('<InlineCollapsibleFilterBar'),
+      `${carrierBPath} must render <InlineCollapsibleFilterBar> (C10 Carrier B)`,
+    );
+    assert.ok(
+      inlinePanelCode.includes('variant="inline-expand"'),
+      `${carrierBPath} must use <UnifiedFilterTrigger variant="inline-expand">`,
+    );
+    assert.ok(
+      inlinePanelCode.includes('<FilterSection'),
+      `${carrierBPath} must separate filter groups using <FilterSection> hairline dividers`,
+    );
+  }
 
   // ConceptAnnotationsPanel specific governance: anchored popover + radio sort + zero stacked pill sliders
   const annCode = stripComments(readRepoFile('src/components/study/ConceptAnnotationsPanel.tsx'));
@@ -732,4 +749,77 @@ test('V26-GOV-8: Unified 5-color STUDY_COLORS order, narrowed AnnotationUnderlin
     [],
     `Found banned official preset color semantics in UI / i18n:\n  - ${semanticViolations.join('\n  - ')}`,
   );
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// V26-GOV-9: v4.8.1 Hotfix Governance Guards (Zero Hover Cloze X, Zero Emoji
+//            Bubble, Zero Duplicate Palette/Graph-Sidebar Controls, Review
+//            Settings Naming & Gallery v1.7)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('V26-GOV-9: v4.8.1 regression governance guards (cloze hover x, emoji bubble, duplicate controls, naming, gallery v1.7)', () => {
+  const richHtmlCode = stripComments(readRepoFile('src/components/study/RichHtml.tsx'));
+  const textDecoCode = stripComments(readRepoFile('src/lib/text-decorations.ts'));
+  assert.equal(
+    richHtmlCode.includes('sk-cloze-dismiss-btn') ||
+      textDecoCode.includes("className = 'sk-cloze-dismiss-btn'") ||
+      textDecoCode.includes('classList.add(\'sk-cloze-dismiss-btn\')'),
+    false,
+    'Hover cloze dismiss button (.sk-cloze-dismiss-btn) must never be created or mounted',
+  );
+  assert.equal(
+    textDecoCode.includes('💬'),
+    false,
+    'Annotation inline bubble must use pure CSS paper-ink outline instead of 💬 emoji',
+  );
+
+  const annCode = stripComments(readRepoFile('src/components/study/ConceptAnnotationsPanel.tsx'));
+  const annPaletteMatches = annCode.match(/<Palette\b/g) ?? [];
+  assert.ok(
+    annPaletteMatches.length <= 1,
+    `ConceptAnnotationsPanel must keep at most 1 single-entry <Palette> trigger, found ${annPaletteMatches.length}`,
+  );
+  const flagPopoverCode = stripComments(readRepoFile('src/components/study/FlagPickerPopover.tsx'));
+  assert.ok(
+    flagPopoverCode.includes('!showFirstTimeHint') ||
+      (flagPopoverCode.match(/<Palette\b/g) ?? []).length <= 2,
+    'FlagPickerPopover must keep header Palette and first-time hint mutually exclusive (at most 1 visible at once)',
+  );
+
+  const bubbleCode = stripComments(readRepoFile('src/components/study/SemanticBubbleGraph.tsx'));
+  for (const bannedTestId of [
+    'bubble-ranking-search',
+    'bubble-hide-low-importance-btn',
+    'bubble-ranking-group-select',
+    'bubble-ranking-reset-btn',
+  ]) {
+    assert.equal(
+      bubbleCode.includes(bannedTestId),
+      false,
+      `SemanticBubbleGraph must not reintroduce duplicate sidebar filter "${bannedTestId}"`,
+    );
+  }
+
+  for (const relPath of [
+    'src/components/retention/FlashcardSession.tsx',
+    'src/components/retention/flashcards/DeckSettingsDialog.tsx',
+  ]) {
+    const code = stripComments(readRepoFile(relPath));
+    assert.equal(code.includes('牌组设置'), false, `${relPath} must use 复习设置 instead of 牌组设置`);
+    assert.equal(code.includes('Deck Options'), false, `${relPath} must use Review Settings instead of Deck Options`);
+  }
+
+  const gallery = readRepoFile('docs/component-gallery-and-business-dictionary.md');
+  for (const token of [
+    'v1.7',
+    'v1.6',
+    'v1.5',
+    'v1.4',
+    '<PageInfoButton>',
+    '<DrawerQuestionPreview>',
+    'CollectionsInlineFilterPanel',
+    'GraphInlineFilterPanel',
+  ]) {
+    assert.ok(gallery.includes(token), `Component gallery v1.7 must include "${token}"`);
+  }
 });

@@ -17,10 +17,12 @@ import {
   ListChecks,
   MessageSquarePlus,
   Palette,
+  RotateCcw,
   Scale,
   Search,
   Settings,
   Sparkles,
+  Trash2,
   Wand2,
   X,
   type LucideIcon,
@@ -779,7 +781,77 @@ function collectIntersectingHighlightIds(
 type MaybeEnrichedBilingualExtraction = ReturnType<typeof extractBilingualSelectionAnchors> & {
   detectedHighlights?: DetectedSelectionHighlight[];
   detectedSystemClozes?: DetectedSystemCloze[];
+  detectedCustomClozes?: Array<{
+    userClozeId: string;
+    text: string;
+    hint?: string;
+    start: number;
+    end: number;
+  }>;
 };
+
+function collectIntersectingClozeIds(
+  range: Range,
+  extracted: MaybeEnrichedBilingualExtraction,
+  primaryLang: 'en' | 'zh' | undefined,
+): { matchedSystemClozeIds: string[]; matchedCustomClozeIds: string[] } {
+  const sysIds = new Set<string>();
+  const customIds = new Set<string>();
+
+  for (const item of extracted.detectedSystemClozes ?? []) {
+    if (item.clozeId) sysIds.add(item.clozeId);
+  }
+  for (const item of extracted.detectedCustomClozes ?? []) {
+    if (item.userClozeId) customIds.add(item.userClozeId);
+  }
+
+  const commonEl = getElementFromNode(range.commonAncestorContainer);
+  const startEl = getElementFromNode(range.startContainer);
+  const endEl = getElementFromNode(range.endContainer);
+
+  const inspectEl = (el: HTMLElement | null) => {
+    if (!el) return;
+    if (primaryLang) {
+      const elLang = resolveBilingualCellLang(el);
+      if (elLang && elLang !== primaryLang) return;
+    }
+    const sysId = el.getAttribute('data-cloze-id')?.trim();
+    if (sysId) sysIds.add(sysId);
+    const userId = el.getAttribute('data-user-cloze-id')?.trim();
+    if (userId) customIds.add(userId);
+  };
+
+  inspectEl(commonEl?.closest<HTMLElement>('.sk-cloze[data-cloze-id], .sk-cloze[data-user-cloze-id]') ?? null);
+  inspectEl(startEl?.closest<HTMLElement>('.sk-cloze[data-cloze-id], .sk-cloze[data-user-cloze-id]') ?? null);
+  inspectEl(endEl?.closest<HTMLElement>('.sk-cloze[data-cloze-id], .sk-cloze[data-user-cloze-id]') ?? null);
+
+  if (commonEl && typeof commonEl.querySelectorAll === 'function') {
+    const nodes = commonEl.querySelectorAll<HTMLElement>(
+      '.sk-cloze[data-cloze-id], .sk-cloze[data-user-cloze-id]',
+    );
+    for (const el of Array.from(nodes)) {
+      try {
+        if (!range.intersectsNode(el)) continue;
+        // Guard against zero-length boundary touch at the start/end of an element
+        const elRange = document.createRange();
+        elRange.selectNodeContents(el);
+        const endsAtOrBeforeStart =
+          range.compareBoundaryPoints(Range.END_TO_START, elRange) >= 0;
+        const startsAtOrAfterEnd =
+          range.compareBoundaryPoints(Range.START_TO_END, elRange) <= 0;
+        if (endsAtOrBeforeStart || startsAtOrAfterEnd) continue;
+      } catch {
+        continue;
+      }
+      inspectEl(el);
+    }
+  }
+
+  return {
+    matchedSystemClozeIds: Array.from(sysIds),
+    matchedCustomClozeIds: Array.from(customIds),
+  };
+}
 
 /**
  * Zero-coupling fallback decoration scanner when `extractBilingualSelectionAnchors`
@@ -923,15 +995,14 @@ function resolveSelectionDecorations(
         const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
         if (!text) continue;
         const idx = selectedText.indexOf(text);
-        if (idx < 0) continue;
         seenClozeIds.add(clozeId);
-        const hint = el.getAttribute('data-cloze-hint')?.trim() || undefined;
+        const hint = el.getAttribute('data-hint')?.trim() || undefined;
         clozes.push({
           clozeId,
           text,
           ...(hint ? { hint } : {}),
-          start: idx,
-          end: idx + text.length,
+          start: idx >= 0 ? idx : 0,
+          end: idx >= 0 ? idx + text.length : selectedText.length,
         });
       }
     }
@@ -1034,6 +1105,8 @@ interface FloatingSelectionState extends SelectionSeedSource {
   top: number;
   placement: SelectionMenuPlacement;
   matchedHighlightIds: string[];
+  matchedSystemClozeIds: string[];
+  matchedCustomClozeIds: string[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1060,8 +1133,27 @@ export function SelectionAskBar() {
     showToast,
   } = useStudy();
   const { colorLegends, openColorLegendEditor } = useColorLegends();
-  const { openClozeStudio } = useInlineClozes();
+  const {
+    openClozeStudio,
+    suppressSystemCloze,
+    restoreSystemCloze,
+    removeCustomInlineCloze,
+  } = useInlineClozes();
   const { effectiveDrawerWidth, shouldPushMainForDrawer, viewportTier } = useDrawerLayout();
+
+  const [clozeUndoBanner, setClozeUndoBanner] = useState<{
+    conceptId: string;
+    systemClozeIds: string[];
+    customCount: number;
+  } | null>(null);
+  const clozeUndoTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (clozeUndoTimerRef.current !== null) {
+        window.clearTimeout(clozeUndoTimerRef.current);
+      }
+    };
+  }, []);
 
   const [viewportSnap, setViewportSnap] = useState<ViewportPointerSnapshot>(() =>
     readViewportPointerSnapshot(),
@@ -1270,7 +1362,16 @@ export function SelectionAskBar() {
     }
 
     const rawText = sel.toString().replace(/\s+/g, ' ').trim();
-    if (rawText.length < 2) {
+    const range = sel.getRangeAt(0);
+    const anchorEl = getElementFromNode(sel.anchorNode);
+    const focusEl = getElementFromNode(sel.focusNode);
+    const commonEl = getElementFromNode(range.commonAncestorContainer);
+    const touchesExistingCloze = Boolean(
+      anchorEl?.closest('.sk-cloze[data-cloze-id], .sk-cloze[data-user-cloze-id]') ||
+        focusEl?.closest('.sk-cloze[data-cloze-id], .sk-cloze[data-user-cloze-id]') ||
+        commonEl?.closest('.sk-cloze[data-cloze-id], .sk-cloze[data-user-cloze-id]'),
+    );
+    if (rawText.length < 1 || (rawText.length < 2 && !touchesExistingCloze)) {
       selectionCommonAncestorRef.current = null;
       setSelectionState(null);
       return;
@@ -1285,11 +1386,6 @@ export function SelectionAskBar() {
       setSelectionState(null);
       return;
     }
-
-    const range = sel.getRangeAt(0);
-    const anchorEl = getElementFromNode(sel.anchorNode);
-    const focusEl = getElementFromNode(sel.focusNode);
-    const commonEl = getElementFromNode(range.commonAncestorContainer);
 
     if (
       isIgnoredSelectionTarget(anchorEl) ||
@@ -1391,6 +1487,11 @@ export function SelectionAskBar() {
       conceptId,
       extracted.primaryLang,
     );
+    const { matchedSystemClozeIds, matchedCustomClozeIds } = collectIntersectingClozeIds(
+      range,
+      extracted,
+      extracted.primaryLang,
+    );
 
     const selectionKey = `${conceptId ?? questionId ?? 'main'}:${Math.round(
       geometry.boundingRect.top,
@@ -1417,6 +1518,8 @@ export function SelectionAskBar() {
       questionId,
       sourceLabel,
       matchedHighlightIds,
+      matchedSystemClozeIds,
+      matchedCustomClozeIds,
       detectedHighlights,
       detectedSystemClozes,
     });
@@ -1819,7 +1922,49 @@ export function SelectionAskBar() {
     }, 140);
   }, []);
 
-  if (!selectionState) return null;
+  const handleUndoRemovedClozes = () => {
+    if (!clozeUndoBanner) return;
+    const { conceptId: cid, systemClozeIds } = clozeUndoBanner;
+    if (clozeUndoTimerRef.current !== null) {
+      window.clearTimeout(clozeUndoTimerRef.current);
+      clozeUndoTimerRef.current = null;
+    }
+    setClozeUndoBanner(null);
+    for (const sysId of systemClozeIds) {
+      void restoreSystemCloze(sysId, { courseId: activeCourse.meta.id, conceptId: cid });
+    }
+    showToast(isEn ? 'Restored deleted default cloze(s)' : '已撤销并恢复默认挖空');
+  };
+
+  const renderClozeUndoPortal = () =>
+    clozeUndoBanner && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="selection-cloze-delete-undo-toast"
+            className="no-print fixed bottom-5 left-1/2 z-[var(--z-toast)] inline-flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-border-strong bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-xl dark:bg-surface-subtle dark:text-foreground"
+          >
+            <span>
+              {isEn
+                ? `Deleted ${clozeUndoBanner.systemClozeIds.length + clozeUndoBanner.customCount} cloze(s)`
+                : `已删除 ${clozeUndoBanner.systemClozeIds.length + clozeUndoBanner.customCount} 处挖空`}
+            </span>
+            <button
+              type="button"
+              data-testid="selection-cloze-delete-undo-btn"
+              onClick={handleUndoRemovedClozes}
+              className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:brightness-105 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={2} />
+              {isEn ? 'Undo' : '撤销'}
+            </button>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  if (!selectionState) return renderClozeUndoPortal();
 
   const hasValidConcept = Boolean(
     selectionState.conceptId && activeCourse.concepts[selectionState.conceptId],
@@ -2005,6 +2150,53 @@ export function SelectionAskBar() {
     window.getSelection()?.removeAllRanges();
     dismiss();
     openClozeStudio(studioSeed);
+  };
+
+  const handleRemoveSelectedClozes = async () => {
+    if (!selectionState) return;
+    const sysIds = selectionState.matchedSystemClozeIds;
+    const customIds = selectionState.matchedCustomClozeIds;
+    if (sysIds.length === 0 && customIds.length === 0) return;
+    const targetCid = selectionState.conceptId;
+    setSavingOfflineAction(true);
+    try {
+      for (const userId of customIds) {
+        await removeCustomInlineCloze(userId, { alsoDeleteLinkedCard: false });
+      }
+      if (targetCid) {
+        for (const sysId of sysIds) {
+          await suppressSystemCloze({
+            conceptId: targetCid,
+            clozeId: sysId,
+            courseId: activeCourse.meta.id,
+          });
+        }
+      }
+      window.getSelection()?.removeAllRanges();
+      dismiss();
+      if (sysIds.length > 0 && targetCid) {
+        if (clozeUndoTimerRef.current !== null) {
+          window.clearTimeout(clozeUndoTimerRef.current);
+        }
+        setClozeUndoBanner({
+          conceptId: targetCid,
+          systemClozeIds: [...sysIds],
+          customCount: customIds.length,
+        });
+        clozeUndoTimerRef.current = window.setTimeout(() => {
+          clozeUndoTimerRef.current = null;
+          setClozeUndoBanner(null);
+        }, 4500);
+      } else {
+        showToast(
+          isEn
+            ? `Removed ${customIds.length} cloze(s) (highlights & flashcard progress kept)`
+            : `已删除 ${customIds.length} 处挖空（原高亮与闪卡进度已保留）`,
+        );
+      }
+    } finally {
+      setSavingOfflineAction(false);
+    }
   };
 
   const handleSearchSelectedText = () => {
@@ -2541,6 +2733,28 @@ export function SelectionAskBar() {
                     </span>
                   </button>
 
+                  {selectionState.matchedSystemClozeIds.length +
+                    selectionState.matchedCustomClozeIds.length >
+                    0 && (
+                    <button
+                      type="button"
+                      data-testid="selection-remove-cloze"
+                      disabled={savingOfflineAction}
+                      title={
+                        isEn
+                          ? 'Delete cloze(s) overlapping selection'
+                          : '删除选中词上的挖空设置'
+                      }
+                      onClick={() => void handleRemoveSelectedClozes()}
+                      className="inline-flex h-[38px] min-w-0 items-center justify-center gap-1.5 rounded-lg border border-sem-core/40 bg-sem-core-soft/55 px-2 font-medium text-sem-core hover:bg-sem-core-soft disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate">
+                        {isEn ? 'Delete Cloze' : '删除挖空'}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     data-testid="selection-search-notes"
@@ -2817,6 +3031,21 @@ export function SelectionAskBar() {
                     <span className="truncate">{isEn ? 'Cloze' : '制作挖空'}</span>
                   </button>
 
+                  {selectionState.matchedSystemClozeIds.length +
+                    selectionState.matchedCustomClozeIds.length >
+                    0 && (
+                    <button
+                      type="button"
+                      data-testid="selection-remove-cloze"
+                      disabled={savingOfflineAction}
+                      onClick={() => void handleRemoveSelectedClozes()}
+                      className="inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg border border-sem-core/40 bg-sem-core-soft/55 px-2 font-medium text-sem-core hover:bg-sem-core-soft disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate">{isEn ? 'Del Cloze' : '删除挖空'}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     data-testid="selection-search-notes"
@@ -3078,10 +3307,15 @@ export function SelectionAskBar() {
                 </>
               )}
 
-              {/* Row 3 (32px): 3 Equal-Width Offline Quick Buttons */}
+              {/* Row 3 (32px): Offline Quick Buttons (expands cleanly when selection overlaps existing cloze) */}
               <div
                 className={cn(
-                  'grid grid-cols-3 gap-1',
+                  'grid gap-1',
+                  selectionState.matchedSystemClozeIds.length +
+                    selectionState.matchedCustomClozeIds.length >
+                    0
+                    ? 'grid-cols-2'
+                    : 'grid-cols-3',
                   contextGuard.showHighlightBar && 'border-t border-border/70 pt-1.5',
                 )}
               >
@@ -3126,6 +3360,27 @@ export function SelectionAskBar() {
                   />
                   <span className="truncate">{isEn ? 'Cloze' : '制作挖空'}</span>
                 </button>
+
+                {selectionState.matchedSystemClozeIds.length +
+                  selectionState.matchedCustomClozeIds.length >
+                  0 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="selection-remove-cloze"
+                    disabled={savingOfflineAction}
+                    onClick={() => void handleRemoveSelectedClozes()}
+                    title={
+                      isEn
+                        ? 'Delete cloze(s) overlapping selection'
+                        : '删除选中词上的挖空设置'
+                    }
+                    className="inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg border border-sem-core/40 bg-sem-core-soft/55 px-1.5 text-[11.5px] font-medium text-sem-core hover:bg-sem-core-soft disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{isEn ? 'Delete Cloze' : '删除挖空'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -3260,6 +3515,7 @@ export function SelectionAskBar() {
       </div>
 
       {renderOverflowSubmenuPortal()}
+      {renderClozeUndoPortal()}
     </>
   );
 }

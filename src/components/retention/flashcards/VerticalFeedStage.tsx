@@ -1,19 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   BookOpen,
   Check,
-  ChevronDown,
-  ChevronUp,
   Flag,
-  Info,
   Lightbulb,
   MessageSquare,
   MoreHorizontal,
   RotateCcw,
-  Sparkles,
   Star,
-  X,
 } from 'lucide-react';
 import type { CompiledConceptBlock } from '@schema/index';
 import type { ConceptAnnotationRecord, StoredFsrsCard } from '@/engine/db';
@@ -21,6 +15,7 @@ import type { GradePreview, ReviewGradeKey } from '@/engine/fsrs';
 import { useColorLegends } from '@/engine/study-context';
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_META } from '@/lib/flags';
+import type { QuickNextRating } from '@/lib/fsrs-session';
 import { Button } from '@/components/ui/button';
 import { FlashcardCardFace } from './FlashcardCardFace';
 import { cn } from '@/lib/utils';
@@ -35,27 +30,28 @@ export interface VerticalFeedStageProps {
   flipped: boolean;
   isEn: boolean;
   gradePreviews: readonly GradePreview[];
+  quickNextRating: QuickNextRating;
   resolvedMnemonic?: string;
   annotations: readonly ConceptAnnotationRecord[];
-  undoAvailableCount: number; // capped visual display up to 5 for swipe-back
-  showFirstTimeBanner: boolean;
-  onDismissFirstTimeBanner: () => void;
-  onFlipToBack: () => void;
-  onFlipToFront: () => void;
+  /** Unified 5-step backtrack count (0..5). */
+  undoAvailableCount: number;
+  onToggleFlip: () => void;
   onRate: (grade: ReviewGradeKey) => void;
-  onUndoSwipe: () => void;
-  onToggleFlag: () => void;
+  /** Advance to next card using configured quickNextRating (available on both front and back). */
+  onQuickNext: () => void;
+  /** Return to previous card and clear its rating (up to 5 steps; available on both front and back). */
+  onBacktrackPrev: () => void;
+  onOpenFlagPicker: () => void;
+  flagAnchorRef?: React.RefObject<HTMLButtonElement | null>;
   onToggleStar: () => void;
   onOpenAnnotations: () => void;
   onEditMnemonic: () => void;
   onOpenOriginCard?: () => void;
-  onEditPersonalCard?: () => void;
-  onOpenMoreActions: () => void;
-  onOpenDeckSettings?: () => void;
-  moreMenuNode?: React.ReactNode;
+  moreOpen: boolean;
+  onMoreOpenChange: (open: boolean) => void;
+  /** Vertical secondary actions rendered in an adjacent column beside the right rail (never top of card). */
+  moreColumnNode?: React.ReactNode;
   extraOverlayNode?: React.ReactNode;
-  guideOpen: boolean;
-  onGuideOpenChange: (open: boolean) => void;
   externalBodyScrollRef?: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -72,7 +68,7 @@ interface FeedRailActionDescriptor {
   onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
-const SWIPE_DEADZONE_PX = 12;
+const SWIPE_DEADZONE_PX = 14;
 const SWIPE_TRIGGER_PX = 60;
 const TRANSITION_GUARD_MS = 220;
 const TRAY_TOUCH_MOVE_GUARD_PX = 8;
@@ -84,15 +80,26 @@ function isShortViewportNow(): boolean {
   return window.matchMedia('(max-height: 780px)').matches;
 }
 
+function getQuickNextLabel(rating: QuickNextRating, isEn: boolean): string {
+  switch (rating) {
+    case 'easy':
+      return isEn ? 'Easy' : '简单';
+    case 'hard':
+      return isEn ? 'Hard' : '困难';
+    case 'skip':
+      return isEn ? 'Skip' : '仅跳过';
+    default:
+      return isEn ? 'Good' : '良好';
+  }
+}
+
 /**
- * Mode B: Streaming-Aligned Single-Axis Vertical Flashcard Flow (v4.8 V48-6)
- * - Uncompressed hero card width (`max-w-[820px]` inside `max-w-[900px]` stage, reclaiming ~96px)
- * - Desktop / Landscape (`@container >= 840px`) single-axis `w-14` (`56px`) right rail with zero outer box:
- *   all circular action buttons and the bottom vertical dual-button flow pill share the exact `w-12` centerline
- * - Short-viewport compact density (`@media (max-height: 780px)`): `h-9 w-9`, `gap-1.5`, folding `口诀` & `原卡`
- *   into `更多 (···)` so only 4 top buttons remain with zero vertical collision
- * - Front face preserves clean empty bottom runway + 8px next-card peek; Back face reveals a dedicated
- *   `shrink-0` 4-rating tray (`重来 / 困难 / 良好 / 简单`) with `> 8px` vertical swipe anti-mis-tap guard
+ * Unified Horizontal Immersive Flashcard Stage (v4.8.1 H12):
+ * - Single horizontal card layout (`max-w-[820px]`) paired with a 56px (`w-14`) single-axis right rail
+ * - Bidirectional tap-to-flip on card blank surface (`Space` / `Enter` or click card; zero flip button on rail)
+ * - Horizontal touch swipe left/right (works on BOTH front & back faces; vertical scroll stays untouched)
+ * - Adjacent vertical "More" column (`feed-more-column`) expanding beside the right rail without pushing card content
+ * - Dedicated 4-rating back-face tray (`feed-back-split-bar`) that auto-advances on click
  */
 export function VerticalFeedStage({
   card,
@@ -104,37 +111,37 @@ export function VerticalFeedStage({
   flipped,
   isEn,
   gradePreviews,
+  quickNextRating,
   resolvedMnemonic,
   annotations,
   undoAvailableCount,
-  showFirstTimeBanner,
-  onDismissFirstTimeBanner,
-  onFlipToBack,
-  onFlipToFront,
+  onToggleFlip,
   onRate,
-  onUndoSwipe,
-  onToggleFlag,
+  onQuickNext,
+  onBacktrackPrev,
+  onOpenFlagPicker,
+  flagAnchorRef,
   onToggleStar,
   onOpenAnnotations,
   onEditMnemonic,
   onOpenOriginCard,
-  onEditPersonalCard,
-  onOpenMoreActions,
-  moreMenuNode,
+  moreOpen,
+  onMoreOpenChange,
+  moreColumnNode,
   extraOverlayNode,
-  guideOpen,
-  onGuideOpenChange,
   externalBodyScrollRef,
 }: VerticalFeedStageProps) {
   const { colorLegends } = useColorLegends();
   const locale = isEn ? 'en' : 'zh-CN';
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const railColumnWrapperRef = useRef<HTMLDivElement>(null);
+  const mobileToolsRef = useRef<HTMLDivElement>(null);
   const internalBodyScrollRef = useRef<HTMLDivElement>(null);
   const bodyScrollRef = externalBodyScrollRef ?? internalBodyScrollRef;
   const transitionLockUntilRef = useRef<number>(0);
 
-  // > 8px vertical touch-move anti-mis-tap guard for the back-face 4-rating tray
+  // > 8px touch-move anti-mis-tap guard for the back-face 4-rating tray
   const trayTouchGuardRef = useRef<{
     startY: number;
     startX: number;
@@ -147,7 +154,7 @@ export function VerticalFeedStage({
     suppressClickUntil: 0,
   });
 
-  const [pullOffsetY, setPullOffsetY] = useState(0);
+  const [pullOffsetX, setPullOffsetX] = useState(0);
   const [spoilerConfirmOpen, setSpoilerConfirmOpen] = useState(false);
   const [isShortViewport, setIsShortViewport] = useState<boolean>(isShortViewportNow);
 
@@ -155,10 +162,7 @@ export function VerticalFeedStage({
     active: boolean;
     startX: number;
     startY: number;
-    startedAtTop: boolean;
-    startedAtBottom: boolean;
-    isScrollable: boolean;
-    lockedVertical: boolean;
+    lockedHorizontal: boolean;
     aborted: boolean;
   } | null>(null);
 
@@ -176,24 +180,42 @@ export function VerticalFeedStage({
     };
   }, []);
 
-  // Reset spoiler confirm & pull visual when switching cards or flipping
+  // Reset transient states when switching cards or flipping
   useEffect(() => {
     setSpoilerConfirmOpen(false);
-    setPullOffsetY(0);
+    setPullOffsetX(0);
   }, [card.id, flipped]);
 
-  // Temporarily disable overscroll-behavior-y on documentElement while Vertical Feed is mounted
-  // to prevent mobile pull-to-refresh from wiping the session undo stack
+  // Dismiss adjacent More column on outside pointerdown or Escape
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const prev = document.documentElement.style.overscrollBehaviorY;
-    document.documentElement.style.overscrollBehaviorY = 'none';
-    return () => {
-      document.documentElement.style.overscrollBehaviorY = prev;
+    if (!moreOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        railColumnWrapperRef.current?.contains(target) ||
+        mobileToolsRef.current?.contains(target)
+      ) {
+        return;
+      }
+      onMoreOpenChange(false);
     };
-  }, []);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        onMoreOpenChange(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [moreOpen, onMoreOpenChange]);
 
-  // Native non-passive touch listeners for reliable Lift-and-Pull 2-stage guard
+  // Horizontal touch swipe engine: Left -> Quick Next (front & back), Right -> Backtrack Prev (front & back)
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -208,20 +230,11 @@ export function VerticalFeedStage({
         touchStateRef.current = null;
         return;
       }
-      const scroller = bodyScrollRef.current;
-      const scrollTop = scroller ? scroller.scrollTop : 0;
-      const scrollBottom = scroller
-        ? scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
-        : 0;
-      const isScrollable = Boolean(scroller && scroller.scrollHeight > scroller.clientHeight + 4);
       touchStateRef.current = {
         active: true,
         startX: e.touches[0].clientX,
         startY: e.touches[0].clientY,
-        startedAtTop: scrollTop <= 2,
-        startedAtBottom: scrollBottom <= 2,
-        isScrollable,
-        lockedVertical: false,
+        lockedHorizontal: false,
         aborted: false,
       };
     };
@@ -232,7 +245,7 @@ export function VerticalFeedStage({
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed) {
         ts.aborted = true;
-        setPullOffsetY(0);
+        setPullOffsetX(0);
         return;
       }
       const dx = e.touches[0].clientX - ts.startX;
@@ -240,60 +253,47 @@ export function VerticalFeedStage({
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
 
-      if (!ts.lockedVertical) {
-        if (absDy < SWIPE_DEADZONE_PX && absDx < SWIPE_DEADZONE_PX) return;
-        if (absDy <= absDx * 1.25) {
+      if (!ts.lockedHorizontal) {
+        if (absDx < SWIPE_DEADZONE_PX && absDy < SWIPE_DEADZONE_PX) return;
+        // Require strictly horizontal intent so vertical scrolling inside card stays 100% native
+        if (absDx <= absDy * 1.25) {
           ts.aborted = true;
           return;
         }
-        // Lift-and-Pull 2-stage guard: MUST start at scroll boundary
-        const swipingUp = dy < 0;
-        const swipingDown = dy > 0;
-        if (swipingUp && !ts.startedAtBottom) {
-          ts.aborted = true;
-          return;
-        }
-        if (swipingDown && !ts.startedAtTop) {
-          ts.aborted = true;
-          return;
-        }
-        ts.lockedVertical = true;
+        ts.lockedHorizontal = true;
       }
 
       e.preventDefault();
-      const clamped = Math.max(-96, Math.min(96, dy * 0.6));
-      setPullOffsetY(clamped);
+      const clamped = Math.max(-110, Math.min(110, dx * 0.65));
+      setPullOffsetX(clamped);
     };
 
     const onTouchEnd = (e: TouchEvent) => {
       const ts = touchStateRef.current;
       touchStateRef.current = null;
-      if (!ts || !ts.lockedVertical || ts.aborted) {
-        setPullOffsetY(0);
+      if (!ts || !ts.lockedHorizontal || ts.aborted) {
+        setPullOffsetX(0);
         return;
       }
-      const endY = e.changedTouches[0]?.clientY ?? ts.startY;
-      const dy = endY - ts.startY;
-      setPullOffsetY(0);
+      const endX = e.changedTouches[0]?.clientX ?? ts.startX;
+      const dx = endX - ts.startX;
+      setPullOffsetX(0);
 
-      if (dy <= -SWIPE_TRIGGER_PX) {
-        const now = Date.now();
-        if (now < transitionLockUntilRef.current) return;
+      const now = Date.now();
+      if (now < transitionLockUntilRef.current) return;
+
+      if (dx <= -SWIPE_TRIGGER_PX) {
         transitionLockUntilRef.current = now + TRANSITION_GUARD_MS;
-        if (!flipped) onFlipToBack();
-        else onRate('good');
-      } else if (dy >= SWIPE_TRIGGER_PX) {
-        if (flipped) {
-          onFlipToFront();
-        } else if (undoAvailableCount > 0) {
-          onUndoSwipe();
-        }
+        onQuickNext();
+      } else if (dx >= SWIPE_TRIGGER_PX) {
+        transitionLockUntilRef.current = now + TRANSITION_GUARD_MS;
+        onBacktrackPrev();
       }
     };
 
     const onTouchCancel = () => {
       touchStateRef.current = null;
-      setPullOffsetY(0);
+      setPullOffsetX(0);
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -306,7 +306,7 @@ export function VerticalFeedStage({
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchCancel);
     };
-  }, [flipped, undoAvailableCount, onFlipToBack, onFlipToFront, onRate, onUndoSwipe]);
+  }, [onQuickNext, onBacktrackPrev]);
 
   const goodPreview = gradePreviews.find((g) => g.key === 'good');
   const againPreview = gradePreviews.find((g) => g.key === 'again');
@@ -314,6 +314,7 @@ export function VerticalFeedStage({
   const easyPreview = gradePreviews.find((g) => g.key === 'easy');
   const visibleUndoSteps = Math.min(5, undoAvailableCount);
   const flagMeta = card.flagColor ? FLAG_META[card.flagColor] : null;
+  const quickNextLabel = getQuickNextLabel(quickNextRating, isEn);
 
   const flagTooltipText = useMemo(() => {
     if (card.flagColor) {
@@ -322,7 +323,7 @@ export function VerticalFeedStage({
         card.flagColor,
         colorLegends,
         locale,
-        isEn ? 'Click to clear (F / 6–0)' : '点击取消 (F / 6–0)',
+        isEn ? 'Choose flag color or clear (F / 6–0)' : '选择 5 色标旗或取消 (F / 6–0)',
       );
     }
     return isEn ? 'Flag card (F / 6–0)' : '标记旗帜 (F / 6–0)';
@@ -352,7 +353,7 @@ export function VerticalFeedStage({
       activeCircleClass: flagMeta?.badgeClass,
       onClick: (e) => {
         e.stopPropagation();
-        onToggleFlag();
+        onOpenFlagPicker();
       },
     },
     {
@@ -429,24 +430,23 @@ export function VerticalFeedStage({
       id: 'more',
       testId: 'feed-rail-more',
       label: isEn ? 'More' : '更多',
-      title: isEn ? 'More card actions' : '更多操作（标旗选色 / 标签 / 编辑等）',
+      title: isEn ? 'More card actions' : '更多操作（熟练度 / 标签 / 搁置 / 暂停等）',
       icon: <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />,
-      active: Boolean(moreMenuNode),
+      active: moreOpen,
       activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
       onClick: (e) => {
         e.stopPropagation();
-        onOpenMoreActions();
+        onMoreOpenChange(!moreOpen);
       },
     },
   ];
 
   // Under @media (max-height: 780px), fold low-frequency `口诀` & `原卡` into `更多 (···)`
-  // so strictly 4 top buttons remain (`标旗 / 收藏 / 批注 / 更多`) with generous vertical clearance.
   const desktopRailItems = isShortViewport
     ? allActionItems.filter((item) => !item.lowFrequencyFoldable)
     : allActionItems;
 
-  const pullProgress = Math.min(1, Math.abs(pullOffsetY) / (SWIPE_TRIGGER_PX * 0.6));
+  const pullProgress = Math.min(1, Math.abs(pullOffsetX) / (SWIPE_TRIGGER_PX * 0.65));
 
   const handleTrayTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const touch = e.touches[0];
@@ -459,8 +459,9 @@ export function VerticalFeedStage({
   const handleTrayTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     const touch = e.touches[0];
     if (!touch) return;
+    const dx = Math.abs(touch.clientX - trayTouchGuardRef.current.startX);
     const dy = Math.abs(touch.clientY - trayTouchGuardRef.current.startY);
-    if (dy > TRAY_TOUCH_MOVE_GUARD_PX) {
+    if (dx > TRAY_TOUCH_MOVE_GUARD_PX || dy > TRAY_TOUCH_MOVE_GUARD_PX) {
       trayTouchGuardRef.current.movedBeyondThreshold = true;
       trayTouchGuardRef.current.suppressClickUntil = Date.now() + 360;
     }
@@ -536,39 +537,16 @@ export function VerticalFeedStage({
 
   return (
     <div
-      data-testid="flashcard-vertical-feed-stage"
+      data-testid="flashcard-horizontal-stage"
       className="@container relative flex w-full flex-col gap-2"
     >
-      {/* First-Time Dismissible Onboarding Strip */}
-      {showFirstTimeBanner && (
-        <div
-          data-testid="flashcard-feed-first-banner"
-          className="mx-auto flex w-full max-w-[900px] flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary-soft/35 px-3.5 py-2 text-xs text-foreground"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-            <span>
-              {isEn
-                ? 'Vertical Flow: Tap front or swipe up (↓ / Space) to flip & rate Good; swipe down (↑) to return or undo. All 4 rating pills appear cleanly at the bottom after flipping.'
-                : '刷卡流模式：轻点正面或向上轻滑（↓ / 空格）翻面并标「良好」进入下一张；向下滑（↑）回正面或撤回上一题；翻面后卡片底栏可直接点选完整 4 档评分。'}
-            </span>
-          </span>
-          <button
-            type="button"
-            onClick={onDismissFirstTimeBanner}
-            className="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 cursor-pointer"
-          >
-            {isEn ? 'Got it' : '知道了'}
-          </button>
-        </div>
-      )}
-
-      {/* Narrow / Portrait Tablet & Mobile (@container < 840px): Non-Swapping Compact Top Auxiliary Row */}
+      {/* Narrow / Portrait Tablet & Mobile (@container < 840px): Compact Auxiliary Row */}
       <div
+        ref={mobileToolsRef}
         data-testid="feed-mobile-top-tools"
         role="toolbar"
         aria-label={isEn ? 'Flashcard tools' : '闪卡辅助工具栏'}
-        className="@[840px]:hidden flex w-full items-center justify-between gap-1 rounded-xl border border-border bg-surface px-1.5 py-1"
+        className="@[840px]:hidden relative flex w-full items-center justify-between gap-1 rounded-xl border border-border bg-surface px-1.5 py-1"
       >
         <div className="flex min-w-0 flex-1 items-center justify-around gap-0.5">
           {allActionItems.map((item) => (
@@ -599,79 +577,61 @@ export function VerticalFeedStage({
           ))}
         </div>
 
-        {/* Top-Right Compact Back/Undo Micro-Button */}
+        {/* Mobile Backtrack Previous Card Button (clears previous rating, max 5 steps) */}
         <button
           type="button"
           data-testid="feed-mobile-undo-btn"
-          disabled={!flipped && visibleUndoSteps === 0}
-          onClick={() => {
-            if (flipped) onFlipToFront();
-            else if (visibleUndoSteps > 0) onUndoSwipe();
-          }}
+          disabled={visibleUndoSteps === 0}
+          onClick={onBacktrackPrev}
           title={
-            flipped
+            visibleUndoSteps > 0
               ? isEn
-                ? 'Return to front (↑)'
-                : '回到正面（↑）'
-              : visibleUndoSteps > 0
-                ? isEn
-                  ? `Undo previous card (${visibleUndoSteps}/5)`
-                  : `撤回上一题（${visibleUndoSteps}/5）`
-                : isEn
-                  ? 'No previous card to undo'
-                  : '暂无可撤回的上一题'
+                ? `Previous card & undo rating (${visibleUndoSteps}/5)`
+                : `上一题并清空评分（${visibleUndoSteps}/5）`
+              : isEn
+                ? 'No previous card (5-step memory)'
+                : '暂无可回退的上一题（最多 5 步）'
           }
           className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border/80 bg-surface-subtle/45 px-2 text-[10.5px] font-medium text-foreground transition-colors hover:border-primary/45 hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {flipped ? (
-            <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-          ) : (
-            <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.85} />
-          )}
+          <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.85} />
           <span className="tabular-nums whitespace-nowrap">
-            {flipped
-              ? isEn
-                ? 'Front'
-                : '回正面'
-              : isEn
-                ? `Undo ${visibleUndoSteps}`
-                : `撤回 ${visibleUndoSteps}`}
+            {isEn ? `Prev ${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
           </span>
         </button>
+
+        {/* Mobile Vertical Secondary Column Anchored Below Right Edge (never inserted inside card top!) */}
+        {moreOpen && moreColumnNode && (
+          <div
+            data-testid="feed-more-column-mobile"
+            data-sk-popover="true"
+            className="absolute right-0 top-[calc(100%+6px)] z-30 w-44 rounded-xl border border-border-strong bg-surface p-1.5 shadow-xl"
+          >
+            {moreColumnNode}
+          </div>
+        )}
       </div>
 
-      {/* Main Streaming-Aligned Feed Stage: Hero Card (max-w-[820px]) + Single-Axis 56px Rail */}
-      <div className="mx-auto flex w-full max-w-[900px] items-stretch justify-center gap-3.5">
-        {/* Hero Card Container (100% width on <840px, up to 820px on desktop) */}
+      {/* Main Horizontal Immersive Stage: Hero Card (max-w-[820px]) + Single-Axis 56px Rail (+ Adjacent More Column) */}
+      <div className="mx-auto flex w-full max-w-[920px] items-stretch justify-center gap-3.5">
+        {/* Hero Horizontal Card Container */}
         <div className="relative flex min-w-0 flex-1 max-w-[820px] flex-col">
           <div
             ref={stageRef}
             data-testid="feed-hero-card"
             style={{
-              transform: pullOffsetY !== 0 ? `translate3d(0, ${pullOffsetY}px, 0)` : undefined,
+              transform: pullOffsetX !== 0 ? `translate3d(${pullOffsetX}px, 0, 0)` : undefined,
               transition:
-                pullOffsetY !== 0
+                pullOffsetX !== 0
                   ? 'none'
                   : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-            className="relative flex h-[min(68dvh,590px)] min-h-[488px] [@media(max-height:780px)]:min-h-[420px] flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
+            className="relative flex h-[min(74dvh,640px)] min-h-[440px] [@media(max-height:780px)]:min-h-[396px] flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
           >
             {/* Card Header */}
             <div className="shrink-0 border-b border-border/70 bg-surface-subtle/45 px-4 py-2.5">
               {cardHeaderNode}
             </div>
-
-            {/* Inline More Menu (includes folded 口诀/原卡 on <=780px height & 编辑此个人闪卡 for custom cards) */}
-            {moreMenuNode ? (
-              <div className="shrink-0">
-                {moreMenuNode}
-                {(isShortViewport || onEditPersonalCard) && (
-                  <div className="hidden">
-                    {/* Note: FlashcardSession passes unified actions inside moreMenuNode; fallback bar below if custom moreMenuNode omits folded items */}
-                  </div>
-                )}
-              </div>
-            ) : null}
 
             {extraOverlayNode}
 
@@ -693,7 +653,7 @@ export function VerticalFeedStage({
                     variant="default"
                     onClick={() => {
                       setSpoilerConfirmOpen(false);
-                      onFlipToBack();
+                      onToggleFlip();
                     }}
                   >
                     {isEn ? 'Flip first' : '先翻面'}
@@ -713,7 +673,7 @@ export function VerticalFeedStage({
               </div>
             )}
 
-            {/* Shared Front/Back Content Face */}
+            {/* Shared Bidirectional Front/Back Content Face (click blank space on either side to flip/flip-back) */}
             <FlashcardCardFace
               card={card}
               linkedConcept={linkedConcept}
@@ -723,13 +683,13 @@ export function VerticalFeedStage({
               isEn={isEn}
               resolvedMnemonic={resolvedMnemonic}
               annotations={annotations}
-              enableTapFrontToFlip
-              onFlipToBack={onFlipToBack}
+              enableTapToFlip
+              onToggleFlip={onToggleFlip}
               onOpenAnnotations={onOpenAnnotations}
               bodyScrollRef={bodyScrollRef}
             />
 
-            {/* Back-Face Dedicated 4-Rating Tray (`feed-back-split-bar`, hidden on front face!) */}
+            {/* Back-Face Dedicated 4-Rating Tray (`feed-back-split-bar`, click auto-advances to next card) */}
             {flipped && (
               <div
                 data-testid="feed-back-split-bar"
@@ -764,52 +724,48 @@ export function VerticalFeedStage({
               </div>
             )}
 
-            {/* Empty Bottom Runway Breathing Hint (preserved on front face; subtle swipe reminder on back) */}
+            {/* Bottom Breathing Hint (Horizontal Swipe Live Feedback & Flip/Navigation Reminder) */}
             <div
               data-testid="feed-bottom-runway-hint"
-              className="shrink-0 flex items-center justify-center gap-2 border-t border-border/50 bg-surface-subtle/20 px-4 py-2 text-[11.5px] text-muted-foreground select-none"
+              className="shrink-0 flex items-center justify-center gap-2 border-t border-border/50 bg-surface-subtle/20 px-4 py-2 text-[11px] text-muted-foreground select-none"
             >
-              {pullOffsetY !== 0 ? (
+              {pullOffsetX !== 0 ? (
                 <span className="font-medium text-primary tabular-nums">
-                  {pullOffsetY < 0
+                  {pullOffsetX < 0
                     ? pullProgress >= 1
-                      ? flipped
-                        ? isEn
-                          ? 'Release to rate Good & Next'
-                          : '松手标为「良好」进入下一张'
-                        : isEn
-                          ? 'Release to flip card'
-                          : '松手翻面查看解析'
+                      ? isEn
+                        ? `Release for Next (${quickNextLabel})`
+                        : `松手切下一题（自动：${quickNextLabel}）`
                       : isEn
-                        ? 'Keep pulling up...'
-                        : '继续向上轻拉…'
+                        ? 'Swipe left for next card...'
+                        : '继续向左滑动切下一题…'
                     : pullProgress >= 1
-                      ? flipped
+                      ? visibleUndoSteps > 0
                         ? isEn
-                          ? 'Release to return to front'
-                          : '松手返回正面'
+                          ? 'Release for Previous card (clears rating)'
+                          : '松手回上一题（自动清空评分）'
                         : isEn
-                          ? 'Release to undo previous card'
-                          : '松手撤回上一题'
+                          ? 'Already at earliest 5-step card'
+                          : '已到达最近 5 步记忆起点'
                       : isEn
-                        ? 'Pull down to go back...'
-                        : '向下拉动回退…'}
+                        ? 'Swipe right for previous card...'
+                        : '继续向右滑动回上一题…'}
                 </span>
               ) : (
-                <span className="opacity-75 text-center">
+                <span className="opacity-80 text-center">
                   {flipped
                     ? isEn
-                      ? `Tap a rating above, or swipe up / press ↓ / Space for Good (${goodPreview?.nextDueLabel ?? ''})`
-                      : `可点选上方 4 档评分，或向上轻滑 / 按 ↓ / 空格标为「良好 · ${goodPreview?.nextDueLabel ?? ''}」`
+                      ? `Tap card or Space/Enter to flip back · 1–4 rate & next · ←/K prev · →/J next (${quickNextLabel})`
+                      : `点击卡片空白处或按 Space/Enter 翻回正面 · 1–4 评分自动下一题 · ←/K 上一题 · →/J 下一题（${quickNextLabel}）`
                     : isEn
-                      ? 'Tap card or swipe up (↓ / Space) to flip'
-                      : '轻点卡片或向上轻滑（↓ / 空格）翻面'}
+                      ? `Tap card or Space/Enter to flip · ←/K prev · →/J or swipe next (${quickNextLabel})`
+                      : `点击卡片空白处或按 Space/Enter 翻面 · ←/K 或右滑上一题 · →/J 或左滑下一题（${quickNextLabel}）`}
                 </span>
               )}
             </div>
           </div>
 
-          {/* 8px Next-Card Peek Edge at Bottom of Runway */}
+          {/* 8px Next-Card Peek Edge */}
           {nextCardPreviewTitle && (
             <div
               data-testid="feed-next-card-peek"
@@ -820,247 +776,102 @@ export function VerticalFeedStage({
           )}
         </div>
 
-        {/* Desktop / Landscape Tablet (@container >= 840px): Single-Axis 56px (`w-14`) Rail */}
-        <aside
-          data-testid="feed-single-axis-rail"
-          aria-label={isEn ? 'Flashcard single-axis controls' : '闪卡单轴操作轨'}
-          className="hidden @[840px]:flex h-[min(68dvh,590px)] min-h-[488px] [@media(max-height:780px)]:min-h-[420px] w-14 shrink-0 flex-col items-center justify-between py-1"
+        {/* Desktop / Landscape Tablet (@container >= 840px): Single-Axis 56px (`w-14`) Rail + Adjacent Vertical More Column */}
+        <div
+          ref={railColumnWrapperRef}
+          className="hidden @[840px]:flex relative shrink-0 items-stretch"
         >
-          {/* Top Interaction Cluster: strictly centered on exact `w-12` axis */}
-          <div className="flex w-12 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5">
-            {desktopRailItems.map((item) => (
+          <aside
+            data-testid="feed-single-axis-rail"
+            aria-label={isEn ? 'Flashcard single-axis controls' : '闪卡单轴操作轨'}
+            className="flex h-[min(74dvh,640px)] min-h-[440px] [@media(max-height:780px)]:min-h-[396px] w-14 shrink-0 flex-col items-center justify-between py-1"
+          >
+            {/* Top Interaction Cluster: strictly centered on exact `w-12` axis */}
+            <div className="flex w-12 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5">
+              {desktopRailItems.map((item) => (
+                <button
+                  key={item.id}
+                  ref={item.id === 'flag' ? flagAnchorRef : undefined}
+                  type="button"
+                  data-testid={item.testId}
+                  title={item.title}
+                  aria-label={item.title}
+                  aria-pressed={item.active}
+                  onClick={item.onClick}
+                  className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
+                >
+                  <span
+                    className={cn(
+                      'relative inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border shadow-xs transition-colors',
+                      'group-focus-visible:ring-2 group-focus-visible:ring-ring',
+                      item.active
+                        ? (item.activeCircleClass ??
+                          'border-primary/45 bg-primary-soft/65 text-primary')
+                        : 'border-border/80 bg-surface text-foreground group-hover:border-primary/45 group-hover:bg-surface-subtle',
+                    )}
+                  >
+                    {item.icon}
+                    {item.badgeCount !== undefined && item.badgeCount > 0 ? (
+                      <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[9.5px] font-semibold leading-none text-primary-foreground shadow-xs">
+                        {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span
+                    className={cn(
+                      'w-full truncate text-center text-[10px] leading-tight transition-colors',
+                      item.active
+                        ? 'font-semibold text-foreground'
+                        : 'text-muted-foreground group-hover:text-foreground',
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Bottom Single Backtrack Button (NO flip button on rail — flip/flip-back is card-tap or Space/Enter only!) */}
+            <div
+              data-testid="feed-flow-pill"
+              className="mt-auto flex w-12 max-w-12 shrink-0 flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
+            >
               <button
-                key={item.id}
                 type="button"
-                data-testid={item.testId}
-                title={item.title}
-                aria-label={item.title}
-                aria-pressed={item.active}
-                onClick={item.onClick}
-                className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
+                data-testid="feed-flow-up-btn"
+                disabled={visibleUndoSteps === 0}
+                onClick={onBacktrackPrev}
+                title={
+                  visibleUndoSteps > 0
+                    ? isEn
+                      ? `Previous card & clear rating (${visibleUndoSteps}/5, ← / K)`
+                      : `回到上一题并清空评分（余 ${visibleUndoSteps}/5，← / K）`
+                    : isEn
+                      ? 'No previous card to restore (max 5 steps)'
+                      : '暂无可撤回的上一题（最多记忆 5 步）'
+                }
+                className="flex h-12 w-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-subtle hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
-                <span
-                  className={cn(
-                    'relative inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border shadow-xs transition-colors',
-                    'group-focus-visible:ring-2 group-focus-visible:ring-ring',
-                    item.active
-                      ? (item.activeCircleClass ??
-                        'border-primary/45 bg-primary-soft/65 text-primary')
-                      : 'border-border/80 bg-surface text-foreground group-hover:border-primary/45 group-hover:bg-surface-subtle',
-                  )}
-                >
-                  {item.icon}
-                  {item.badgeCount !== undefined && item.badgeCount > 0 ? (
-                    <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[9.5px] font-semibold leading-none text-primary-foreground shadow-xs">
-                      {item.badgeCount > 99 ? '99+' : item.badgeCount}
-                    </span>
-                  ) : null}
-                </span>
-                <span
-                  className={cn(
-                    'w-full truncate text-center text-[10px] leading-tight transition-colors',
-                    item.active
-                      ? 'font-semibold text-foreground'
-                      : 'text-muted-foreground group-hover:text-foreground',
-                  )}
-                >
-                  {item.label}
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+                <span className="w-full truncate text-center text-[9.5px] leading-none tabular-nums">
+                  {isEn ? `${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
                 </span>
               </button>
-            ))}
-          </div>
-
-          {/* Bottom Vertical Dual-Button Flow Pill: strictly aligned on exact same `w-12` centerline */}
-          <div
-            data-testid="feed-flow-pill"
-            className="mt-auto flex w-12 max-w-12 shrink-0 flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm divide-y divide-border/70"
-          >
-            {/* Upper Button ∧ (`feed-flow-up-btn`): 48px high; Back -> ChevronUp + 回正面; Front -> RotateCcw + 撤回 N/5 */}
-            <button
-              type="button"
-              data-testid="feed-flow-up-btn"
-              disabled={!flipped && visibleUndoSteps === 0}
-              onClick={() => {
-                if (flipped) onFlipToFront();
-                else if (visibleUndoSteps > 0) onUndoSwipe();
-              }}
-              title={
-                flipped
-                  ? isEn
-                    ? 'Return to front (↑)'
-                    : '回到正面（↑）'
-                  : visibleUndoSteps > 0
-                    ? isEn
-                      ? `Undo previous card (${visibleUndoSteps}/5, ↑)`
-                      : `撤回上一题（余 ${visibleUndoSteps}/5，↑）`
-                    : isEn
-                      ? 'No previous card to undo'
-                      : '暂无可撤回的上一题'
-              }
-              className="flex h-12 w-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-subtle hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              {flipped ? (
-                <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-              ) : (
-                <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-              )}
-              <span className="w-full truncate text-center text-[9.5px] leading-none tabular-nums">
-                {flipped
-                  ? isEn
-                    ? 'Front'
-                    : '回正面'
-                  : isEn
-                    ? `${visibleUndoSteps}/5`
-                    : `撤回 ${visibleUndoSteps}/5`}
-              </span>
-            </button>
-
-            {/* Lower Button ∨ (`feed-flow-down-btn`): 52px high; Front -> 翻面; Back -> soft green 良好 + interval */}
-            <button
-              type="button"
-              data-testid="feed-flow-down-btn"
-              onClick={() => {
-                if (!flipped) onFlipToBack();
-                else onRate('good');
-              }}
-              title={
-                flipped
-                  ? isEn
-                    ? `Good (${goodPreview?.nextDueLabel ?? ''}) & Next (↓ / Space)`
-                    : `良好（${goodPreview?.nextDueLabel ?? ''}）并下一题（↓ / 空格）`
-                  : isEn
-                    ? 'Flip card (↓ / Space)'
-                    : '翻面查看解析（↓ / 空格）'
-              }
-              className={cn(
-                'flex h-[52px] w-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-semibold transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                flipped
-                  ? 'bg-sem-ok-soft/60 text-sem-ok hover:bg-sem-ok-soft/85'
-                  : 'bg-primary-soft/30 text-primary hover:bg-primary-soft/55',
-              )}
-            >
-              <span className="w-full truncate text-center leading-none">
-                {flipped ? (isEn ? 'Good' : '良好') : isEn ? 'Flip' : '翻面'}
-              </span>
-              {flipped && goodPreview?.nextDueLabel ? (
-                <span className="w-full truncate text-center font-mono text-[9px] leading-none opacity-85 tabular-nums">
-                  {goodPreview.nextDueLabel}
-                </span>
-              ) : null}
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-            </button>
-          </div>
-        </aside>
-      </div>
-
-      {/* ⓘ Feed Mode Guide Dialog */}
-      {guideOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            data-testid="flashcard-feed-guide-backdrop"
-            data-sk-popover="true"
-            data-sk-modal-keys="true"
-            className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1.5px]"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) onGuideOpenChange(false);
-            }}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={isEn ? 'Flashcard Modes & Gesture Guide' : '闪卡双模式与操作指引'}
-              data-testid="flashcard-feed-guide-dialog"
-              className="w-full max-w-lg rounded-2xl border border-border-strong bg-surface shadow-2xl overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <Info className="h-4 w-4 text-primary" strokeWidth={1.75} />
-                  <span>
-                    {isEn ? 'Flashcard Modes & Gesture Guide' : '闪卡双模式与手势使用指引'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onGuideOpenChange(false)}
-                  aria-label={isEn ? 'Close guide' : '关闭指引'}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-              </div>
-              <div className="p-4 text-xs leading-relaxed text-foreground/90 space-y-3">
-                <section className="space-y-1">
-                  <h3 className="font-semibold text-foreground">
-                    {isEn ? '1. Unified Forward / Back Directions' : '1. 统一方向直觉（零反向）'}
-                  </h3>
-                  <ul className="list-disc pl-4 space-y-1">
-                    <li>
-                      <strong>
-                        {isEn
-                          ? 'Advance (Flip / Good & Next)'
-                          : '向前推进（翻面 / 良好并下一张）'}
-                      </strong>
-                      ：
-                      {isEn
-                        ? ' Swipe UP (or tap front blank area), click ∨ on the right rail, or press ↓ / Space.'
-                        : ' 手指向上轻滑（或正面轻点空白处）、点右侧 ∨、或按 ↓ / 空格。'}
-                    </li>
-                    <li>
-                      <strong>
-                        {isEn ? 'Go Back (Back to Front / Undo)' : '向回流转（回正面 / 撤回上一题）'}
-                      </strong>
-                      ：
-                      {isEn
-                        ? ' Swipe DOWN, click ∧ on the right rail, or press ↑ (Ctrl+Z undoes anytime).'
-                        : ' 手指向下轻滑、点右侧 ∧、或按 ↑（随时按 Ctrl+Z 也可撤回）。'}
-                    </li>
-                    <li>
-                      <strong>
-                        {isEn
-                          ? '4-Grade Rating Tray (Again / Hard / Good / Easy)'
-                          : '翻面后完整 4 档评分托盘'}
-                      </strong>
-                      ：
-                      {isEn
-                        ? ' After flipping, tap Again / Hard / Good / Easy in the bottom tray or press keys 1 / 2 / 3 / 4.'
-                        : ' 翻面后卡片底栏柔和浮现「重来 / 困难 / 良好 / 简单」4 枚轻胶囊，键盘按 1 / 2 / 3 / 4 同样生效。'}
-                    </li>
-                  </ul>
-                </section>
-                <section className="space-y-1">
-                  <h3 className="font-semibold text-foreground">
-                    {isEn ? '2. Why the Front Runway Is Empty' : '2. 为什么正面底部留空？'}
-                  </h3>
-                  <p className="text-muted-foreground">
-                    {isEn
-                      ? 'Keeping the front bottom clear removes button clutter and leaves an unobstructed thumb zone for upward swiping (with an 8px peek of the next card underneath).'
-                      : '正面隐藏 4 按钮墙让阅读视野更宽阔清爽，也给单手拇指上滑留出自然起步区，底边微露的 8px 下一卡边缘提示随时上滑切卡。'}
-                  </p>
-                </section>
-                <section className="space-y-1">
-                  <h3 className="font-semibold text-foreground">
-                    {isEn
-                      ? '3. Anti-Accidental Scroll & Swipe Guard'
-                      : '3. 长卡与托盘防误触保护'}
-                  </h3>
-                  <p className="text-muted-foreground">
-                    {isEn
-                      ? 'Scrolling a long card never accidentally flips or grades it — lift at the boundary and pull once more. Swiping >8px over the bottom tray also blocks accidental rating taps.'
-                      : '长卡片滚动到底/顶后松手再拉才切卡；手指在底栏纵向滑动超过 8px 时自动拦截点击，上滑切卡绝不误触评分按钮。'}
-                  </p>
-                </section>
-              </div>
-              <div className="flex justify-end border-t border-border bg-surface-subtle/35 px-4 py-2.5">
-                <Button size="xs" variant="default" onClick={() => onGuideOpenChange(false)}>
-                  {isEn ? 'Start Studying' : '开始刷卡'}
-                </Button>
-              </div>
             </div>
-          </div>,
-          document.body,
-        )}
+          </aside>
+
+          {/* Adjacent Vertical More Column (expands beside right rail without pushing card top!) */}
+          {moreOpen && moreColumnNode && (
+            <div
+              data-testid="feed-more-column"
+              data-sk-popover="true"
+              className="absolute right-[calc(100%+8px)] @[1080px]:right-auto @[1080px]:left-[calc(100%+8px)] top-1 z-30 w-40 rounded-2xl border border-border-strong bg-surface p-2 shadow-xl animate-in fade-in duration-120 motion-reduce:animate-none"
+            >
+              {moreColumnNode}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

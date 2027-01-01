@@ -17,7 +17,9 @@ export interface FlashcardCardFaceProps {
   /** Single-source mnemonic resolution: card.userMnemonic || concept.userMnemonic || linkedConcept.memoryAnchor */
   resolvedMnemonic?: string;
   annotations: readonly ConceptAnnotationRecord[];
-  /** When true, tapping blank non-interactive space on front flips the card cleanly. */
+  /** When true, tapping blank non-interactive space on EITHER front or back toggles flip cleanly. */
+  enableTapToFlip?: boolean;
+  /** Legacy front-only tap-to-flip flag (kept for ClozeStudioModal preview compatibility). */
   enableTapFrontToFlip?: boolean;
   /** Optional explicit override for front `.sk-cloze` masking (e.g. Cloze Studio Both-Sides preview). */
   frontMasked?: boolean;
@@ -25,17 +27,21 @@ export interface FlashcardCardFaceProps {
   frontRevealSignal?: number;
   /** Optional batch hide signal forwarded to the front `<RichHtml>` instance. */
   frontHideSignal?: number;
+  onToggleFlip?: () => void;
   onFlipToBack?: () => void;
   onOpenAnnotations?: () => void;
   className?: string;
   bodyScrollRef?: React.RefObject<HTMLDivElement | null>;
 }
 
+const TAP_FLIP_INTERACTIVE_SELECTOR =
+  'button, a, input, textarea, select, details, summary, .sk-cloze, .sk-term, .sk-inline-diagram, img, [data-no-tap-flip="true"]';
+
 /**
- * Shared Flashcard Front/Back Content Face reused identically by Standard Mode (Mode A)
- * and Vertical Feed Mode (Mode B).
+ * Shared Flashcard Front/Back Content Face.
  * - Deduplicates mnemonic annotations against the single-source mnemonic banner on back face
- * - Supports safe Tap-to-Flip guarded by `window.getSelection()?.isCollapsed`
+ * - Supports safe bidirectional Tap-to-Flip (front <-> back) guarded by `window.getSelection()?.isCollapsed`
+ *   and interactive inner elements
  */
 export function FlashcardCardFace({
   card,
@@ -45,10 +51,12 @@ export function FlashcardCardFace({
   isEn,
   resolvedMnemonic,
   annotations,
+  enableTapToFlip = false,
   enableTapFrontToFlip = false,
   frontMasked,
   frontRevealSignal = 0,
   frontHideSignal = 0,
+  onToggleFlip,
   onFlipToBack,
   onOpenAnnotations,
   className,
@@ -104,7 +112,7 @@ export function FlashcardCardFace({
       .slice(0, 2);
   }, [flipped, annotations, resolvedMnemonic]);
 
-  const handleFrontClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleCardSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
 
     // Interactive session-local checklist toggle without flipping card
@@ -116,32 +124,40 @@ export function FlashcardCardFace({
       return;
     }
 
-    // Keep `.sk-cloze` click-to-reveal isolated so outer VerticalFeedStage / card containers never mis-flip
+    // Keep `.sk-cloze` click-to-reveal isolated so outer containers never mis-flip
     if (target?.closest('.sk-cloze')) {
       e.stopPropagation();
       return;
     }
 
-    if (!enableTapFrontToFlip || flipped || !onFlipToBack) return;
-    if (
-      target?.closest(
-        'button, a, input, textarea, select, .sk-cloze, .sk-term, .sk-inline-diagram, img, [data-no-tap-flip="true"]',
-      )
-    ) {
+    if (target?.closest(TAP_FLIP_INTERACTIVE_SELECTOR)) {
       return;
     }
+
     const sel = typeof window !== 'undefined' ? window.getSelection() : null;
     if (sel && !sel.isCollapsed) return;
-    onFlipToBack();
+
+    if (enableTapToFlip && onToggleFlip) {
+      onToggleFlip();
+      return;
+    }
+    if (enableTapFrontToFlip && !flipped && onFlipToBack) {
+      onFlipToBack();
+    }
   };
+
+  const canTapSurface =
+    (enableTapToFlip && Boolean(onToggleFlip)) ||
+    (enableTapFrontToFlip && !flipped && Boolean(onFlipToBack));
 
   return (
     <div
       ref={bodyScrollRef}
-      onClick={handleFrontClick}
+      data-testid="flashcard-card-face-surface"
+      onClick={handleCardSurfaceClick}
       className={cn(
-        'min-h-0 flex-1 overflow-y-auto sk-scroll-pane px-5 sm:px-7 py-5 space-y-5',
-        !flipped && enableTapFrontToFlip && 'cursor-pointer',
+        'min-h-0 flex-1 overflow-y-auto overscroll-contain sk-scroll-pane px-5 sm:px-7 py-5 space-y-5',
+        canTapSurface && 'cursor-pointer',
         className,
       )}
     >
@@ -214,6 +230,7 @@ export function FlashcardCardFace({
           {backPreviewAnnotations.length > 0 && (
             <div
               data-testid="flashcard-back-annotations-preview"
+              data-no-tap-flip="true"
               className="rounded-xl border border-border bg-surface-subtle/40 p-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2 text-[11px]">

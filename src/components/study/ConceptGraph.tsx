@@ -1,12 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
-  Crosshair,
   Flag,
   Map as MapIcon,
   Network,
-  Palette,
-  Search,
   X,
 } from 'lucide-react';
 import type { MasteryStatus } from '@schema/index';
@@ -14,13 +11,25 @@ import { useColorLegends, useConceptFilter, useStudy } from '@/engine/study-cont
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
-import { ConceptFilterBar } from '@/components/study/ConceptFilterBar';
-import { SemanticBubbleGraph } from '@/components/study/SemanticBubbleGraph';
-import { GraphLockedNodeBar, GraphViewportShell } from '@/components/study/GraphViewportShell';
-import { STUDY_COLORS, formatStudyColorTooltip } from '@/lib/annotation-colors';
+import {
+  GraphInlineFilterPanel,
+  type GraphClusterOption,
+} from '@/components/study/GraphInlineFilterPanel';
+import {
+  SemanticBubbleGraph,
+  type BubbleColorMetric,
+  type BubbleGraphSummary,
+  type BubbleRankingSortKey,
+  type BubbleSizeMetric,
+} from '@/components/study/SemanticBubbleGraph';
+import {
+  GraphLockedNodeBar,
+  GraphViewportShell,
+  useNonPassiveWheel,
+} from '@/components/study/GraphViewportShell';
+import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { computeSubsetLayers } from '@/lib/concept-topology';
-import { FLAG_META, type FlagColor } from '@/lib/flags';
+import { FLAG_META } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import {
   MASTERY_LEVELS,
@@ -101,20 +110,11 @@ export function ConceptGraph() {
     navigate,
   } = useStudy();
   const {
-    conceptFilter,
-    setConceptFilter,
-    filterEnabled,
-    setFilterEnabled,
-    toggleFilterEnabled,
-    hasConfiguredFilters,
     isConceptFilterActive,
-    activeFilterFacetCount,
-    filterBarOpen,
-    toggleFilterBar,
     resetConceptFilter,
     matchesConceptFilter,
   } = useConceptFilter();
-  const { colorLegends, openColorLegendEditor } = useColorLegends();
+  const { colorLegends } = useColorLegends();
   const { locale, t, pickText } = useI18n();
 
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -122,12 +122,34 @@ export function ConceptGraph() {
 
   // Filters & interactive selection
   const [moduleFilter, setModuleFilter] = useState<string>('all');
+  const [bubbleScopeFilter, setBubbleScopeFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchCursor, setSearchCursor] = useState(0);
   const [isolateNeighborhood, setIsolateNeighborhood] = useState(false);
   const [wheelMode, setWheelMode] = useState<'zoom' | 'pan'>('zoom');
   const [showMinimap, setShowMinimap] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Lifted Semantic Bubble visual encoding state (preserved cleanly across DAG <-> Bubble mode toggles)
+  const [bubbleSizeMetric, setBubbleSizeMetric] = useState<BubbleSizeMetric>('importance');
+  const [bubbleColorMetric, setBubbleColorMetric] = useState<BubbleColorMetric>('cluster');
+  const [bubbleEdgeThreshold, setBubbleEdgeThreshold] = useState<number>(0.28);
+  const [bubbleRankingSortBy, setBubbleRankingSortBy] = useState<BubbleRankingSortKey>('importance');
+  const [bubbleRankingSortDir, setBubbleRankingSortDir] = useState<'desc' | 'asc'>('desc');
+  const [showRankingSidebar, setShowRankingSidebar] = useState<boolean>(true);
+  const [bubbleSummary, setBubbleSummary] = useState<BubbleGraphSummary>({
+    displayedNodes: Object.keys(activeCourse.concepts).length,
+    totalNodes: Object.keys(activeCourse.concepts).length,
+    displayedEdges: 0,
+    clusters: [],
+  });
+
+  useEffect(() => {
+    setModuleFilter('all');
+    setBubbleScopeFilter('all');
+    setLockedId(null);
+    setIsolateNeighborhood(false);
+  }, [activeCourse.meta.id]);
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [lockedId, setLockedId] = useState<string | null>(null);
@@ -155,12 +177,13 @@ export function ConceptGraph() {
   const [isDragging, setIsDragging] = useState(false);
   const dragStateRef = useRef<{
     active: boolean;
+    pointerId: number | null;
     moved: boolean;
     startX: number;
     startY: number;
     origTx: number;
     origTy: number;
-  }>({ active: false, moved: false, startX: 0, startY: 0, origTx: 0, origTy: 0 });
+  }>({ active: false, pointerId: null, moved: false, startX: 0, startY: 0, origTx: 0, origTy: 0 });
   const minimapDraggingRef = useRef(false);
 
   const moduleMetaMap = useMemo(() => {
@@ -412,11 +435,9 @@ export function ConceptGraph() {
     });
   }, []);
 
-  // Native non-passive wheel listener for cursor-anchored zoom or smooth 2D pan
-  useEffect(() => {
-    const el = canvasRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
+  // Unified non-passive wheel listener (shared with SemanticBubbleGraph via GraphViewportShell)
+  const handleNonPassiveWheel = useCallback(
+    (e: WheelEvent) => {
       e.preventDefault();
       const shouldZoom = wheelMode === 'zoom' ? !e.shiftKey : e.ctrlKey || e.metaKey;
       if (shouldZoom) {
@@ -431,10 +452,10 @@ export function ConceptGraph() {
           ty: prev.ty - dy,
         }));
       }
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [wheelMode, zoomAt]);
+    },
+    [wheelMode, zoomAt],
+  );
+  useNonPassiveWheel(canvasRef, handleNonPassiveWheel);
 
   // Esc clears locked selection first (consuming the event so fullscreen stays active), then exits fullscreen
   useEffect(() => {
@@ -552,47 +573,14 @@ export function ConceptGraph() {
     return { upstreamSet: up, downstreamSet: down };
   }, [activeFocusId, nodes, edges]);
 
-  const graphConceptIds = useMemo(() => nodes.map((n) => n.id), [nodes]);
+  const allCourseConceptIds = useMemo(
+    () => Object.keys(activeCourse.concepts),
+    [activeCourse.concepts],
+  );
 
-  const graphFlagCounts = useMemo(() => {
-    const counts: Record<FlagColor, number> = {
-      red: 0,
-      yellow: 0,
-      green: 0,
-      blue: 0,
-      purple: 0,
-    };
-    let total = 0;
-    for (const n of nodes) {
-      const c = getConceptFlag(n.id);
-      if (c) {
-        counts[c]++;
-        total++;
-      }
-    }
-    return { counts, total };
-  }, [nodes, getConceptFlag]);
-
-  const handleQuickGraphFlagColor = useCallback(
-    (color: FlagColor) => {
-      if (!filterEnabled) {
-        setFilterEnabled(true);
-      }
-      setConceptFilter((prev) => {
-        const currentColors = prev.flagMode === 'colors' ? prev.flagColors : [];
-        const exists = currentColors.includes(color);
-        const rawNext = exists
-          ? currentColors.filter((c) => c !== color)
-          : [...currentColors, color];
-        const nextColors = STUDY_COLORS.filter((c) => rawNext.includes(c));
-        return {
-          ...prev,
-          flagMode: nextColors.length > 0 ? 'colors' : 'any',
-          flagColors: nextColors,
-        };
-      });
-    },
-    [filterEnabled, setFilterEnabled, setConceptFilter],
+  const graphConceptIds = useMemo(
+    () => (graphViewMode === 'dag' ? nodes.map((n) => n.id) : allCourseConceptIds),
+    [graphViewMode, nodes, allCourseConceptIds],
   );
 
   const matchedGraphCount = useMemo(
@@ -603,12 +591,52 @@ export function ConceptGraph() {
     [isConceptFilterActive, nodes, matchesConceptFilter],
   );
 
-  // Pointer drag handlers for canvas panning
+  const bubbleFilteredConceptIds = useMemo(() => {
+    if (!isConceptFilterActive) return null;
+    return new Set(allCourseConceptIds.filter((cid) => matchesConceptFilter(cid)));
+  }, [isConceptFilterActive, allCourseConceptIds, matchesConceptFilter]);
+
+  const bubbleSearchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [] as string[];
+    return allCourseConceptIds.filter((cid) => {
+      if (bubbleFilteredConceptIds && !bubbleFilteredConceptIds.has(cid)) return false;
+      const rec = activeCourse.concepts[cid];
+      if (!rec) return false;
+      return (
+        rec.concept.titleEn.toLowerCase().includes(q) ||
+        rec.concept.titleZh.toLowerCase().includes(q) ||
+        cid.toLowerCase().includes(q)
+      );
+    });
+  }, [searchQuery, allCourseConceptIds, bubbleFilteredConceptIds, activeCourse.concepts]);
+
+  const handleLocateSearchMatch = useCallback(() => {
+    if (graphViewMode === 'cluster') {
+      if (bubbleSearchMatches.length === 0) return;
+      const targetId = bubbleSearchMatches[searchCursor % bubbleSearchMatches.length];
+      setBubbleFocusTarget({ id: targetId, seq: Date.now() });
+      setSearchCursor((c) => c + 1);
+      return;
+    }
+    handleJumpSearchMatch();
+  }, [graphViewMode, bubbleSearchMatches, searchCursor, handleJumpSearchMatch]);
+
+  const handleResetAllGraphFilters = useCallback(() => {
+    resetConceptFilter();
+    setSearchQuery('');
+    setSearchCursor(0);
+    setModuleFilter('all');
+    setBubbleScopeFilter('all');
+  }, [resetConceptFilter]);
+
+  // Pointer drag handlers for canvas panning (pointerId-tracked, >5px threshold, zero leave-rAF races)
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('[data-graph-hud="true"]')) return;
     dragStateRef.current = {
       active: true,
+      pointerId: e.pointerId,
       moved: false,
       startX: e.clientX,
       startY: e.clientY,
@@ -619,10 +647,10 @@ export function ConceptGraph() {
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const ds = dragStateRef.current;
-    if (!ds.active) return;
+    if (!ds.active || ds.pointerId !== e.pointerId) return;
     const dx = e.clientX - ds.startX;
     const dy = e.clientY - ds.startY;
-    if (!ds.moved && Math.hypot(dx, dy) > 4) {
+    if (!ds.moved && Math.hypot(dx, dy) > 5) {
       ds.moved = true;
       setIsDragging(true);
     }
@@ -635,8 +663,11 @@ export function ConceptGraph() {
     }
   };
 
-  const handleCanvasPointerUp = () => {
-    dragStateRef.current.active = false;
+  const handleCanvasPointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
+    const ds = dragStateRef.current;
+    if (e && ds.pointerId !== null && ds.pointerId !== e.pointerId) return;
+    ds.active = false;
+    ds.pointerId = null;
     if (isDragging) {
       setIsDragging(false);
     }
@@ -695,31 +726,38 @@ export function ConceptGraph() {
 
   const colStep = NODE_W + COL_GAP;
 
+  const showMasteryLegend = graphViewMode === 'dag' || bubbleColorMetric === 'mastery';
+  const bubbleClusters: readonly GraphClusterOption[] = bubbleSummary.clusters;
+
   return (
     <div
+      data-testid="knowledge-graph-host"
       className={cn(
-        'space-y-4',
+        'space-y-3',
         isFullscreen &&
-          'fixed top-0 bottom-0 left-0 sk-drawer-aware-fixed-top z-30 flex flex-col bg-background p-4 sm:p-5 space-y-3',
+          'fixed inset-y-0 left-0 right-0 z-40 flex flex-col bg-background p-4 sm:p-5 sk-drawer-aware-fixed-top',
       )}
     >
-      {/* Header & Legend */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 text-primary text-xs font-medium">
-            <Network className="h-4 w-4" strokeWidth={1.75} />
-            {locale === 'en'
-              ? `${t('nav.graph')} · Learning Path & Concept Network (${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'} · ${edges.length} ${edges.length === 1 ? 'edge' : 'edges'})`
-              : `知识脉络与关联图谱（${nodes.length} 知识点 · ${edges.length} 关联）`}
+      {/* Compact Single-Row Header: Accurate Mode Counts + Dual-View Switcher + Context-Matched Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-primary text-xs font-medium tabular-nums">
+            <Network className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>
+              {graphViewMode === 'dag'
+                ? locale === 'en'
+                  ? `${t('nav.graph')} · ${nodes.length} concepts · ${edges.length} prerequisite chains`
+                  : `学习先后路径 · ${nodes.length} 知识点 · ${edges.length} 条先修链`
+                : locale === 'en'
+                  ? `${t('nav.graph')} · ${bubbleSummary.displayedNodes} bubbles · ${bubbleSummary.displayedEdges} links · ${bubbleSummary.clusters.length} topic groups`
+                  : `语义关联气泡网 · ${bubbleSummary.displayedNodes} 气泡 · ${bubbleSummary.displayedEdges} 关联 · ${bubbleSummary.clusters.length} 主题组`}
+            </span>
           </div>
-          <h1 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight">
-            {pickText(activeCourse.meta.title)}
-          </h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {locale === 'en'
-              ? 'Drag empty canvas to pan, scroll to zoom; click a node to lock its connections and ask AI, double-click to preview the concept card.'
-              : '拖拽空白处平移，滚轮缩放；单击节点锁定关联链并可向 AI 关联提问，双击打开知识卡。'}
-          </p>
+          {!isFullscreen && (
+            <h1 className="mt-0.5 text-lg sm:text-xl font-semibold tracking-tight truncate">
+              {pickText(activeCourse.meta.title)}
+            </h1>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -745,252 +783,84 @@ export function ConceptGraph() {
             ]}
           />
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {MASTERY_LEVELS.map((lv) => (
-              <Badge key={lv.status} variant={lv.badgeVariant}>
-                {locale === 'en'
-                  ? `${lv.level}/5 · ${getMasteryShortLabel(lv.status, 'en')}`
-                  : `${lv.level}分 · ${lv.label}`}
-              </Badge>
-            ))}
-            <Badge variant="neutral">{getMasteryShortLabel('unassessed', locale)}</Badge>
-          </div>
-        </div>
-      </div>
-
-      {/* Unified Faceted Toolbar shared by BOTH DAG & Bubble Graph (Single Search + Chapter + Multi-Facet Filter) */}
-      <div className="rounded-xl border border-border bg-surface px-3 py-2.5 sm:px-3.5 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Node Search & Module Scope */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <div className="relative flex min-w-0 flex-1 items-center sm:flex-none">
-            <Search
-              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
-              strokeWidth={1.75}
-            />
-            <input
-              type="text"
-              data-testid="graph-unified-search-input"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setSearchCursor(0);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  if (graphViewMode === 'cluster') {
-                    if (searchMatches.length > 0) {
-                      const target = searchMatches[searchCursor % searchMatches.length];
-                      setBubbleFocusTarget({ id: target.id, seq: Date.now() });
-                      setSearchCursor((c) => c + 1);
-                    }
-                  } else {
-                    handleJumpSearchMatch();
-                  }
-                }
-              }}
-              placeholder={
-                locale === 'en'
-                  ? 'Search graph nodes (EN / ZH)...'
-                  : '搜图谱节点（中/英）...'
-              }
-              aria-label={locale === 'en' ? 'Search graph nodes' : '搜索图谱节点'}
-              className="h-9 w-full min-w-[140px] sm:h-8 sm:w-52 rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label={locale === 'en' ? 'Clear search' : '清空搜索'}
-                className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-            )}
-          </div>
-
-          {searchQuery.trim() && (
-            <Button
-              size="xs"
-              variant={searchMatches.length > 0 ? 'soft' : 'outline'}
-              disabled={searchMatches.length === 0}
-              onClick={() => {
-                if (graphViewMode === 'cluster') {
-                  if (searchMatches.length > 0) {
-                    const target = searchMatches[searchCursor % searchMatches.length];
-                    setBubbleFocusTarget({ id: target.id, seq: Date.now() });
-                    setSearchCursor((c) => c + 1);
-                  }
-                } else {
-                  handleJumpSearchMatch();
-                }
-              }}
-              className="h-9 sm:h-8 shrink-0 tabular-nums"
+          {showMasteryLegend && (
+            <div
+              data-testid="graph-mastery-legend"
+              className="hidden md:flex flex-wrap items-center gap-1"
             >
-              <Crosshair className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {searchMatches.length > 0
-                ? locale === 'en'
-                  ? `Locate (${searchMatches.length})`
-                  : `定位 (${searchMatches.length})`
-                : locale === 'en'
-                  ? 'No matches'
-                  : '无匹配'}
-            </Button>
-          )}
-
-          {activeCourse.modules.length > 1 && (
-            <select
-              value={moduleFilter}
-              onChange={(e) => {
-                setModuleFilter(e.target.value);
-                setLockedId(null);
-                setIsolateNeighborhood(false);
-              }}
-              aria-label={locale === 'en' ? 'Filter graph by module' : '按章节筛选图谱'}
-              className="h-9 sm:h-8 max-w-full min-w-0 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
-            >
-              <option value="all">
-                {locale === 'en'
-                  ? `All modules (${Object.keys(activeCourse.concepts).length})`
-                  : `全部章节 (${Object.keys(activeCourse.concepts).length})`}
-              </option>
-              {activeCourse.modules.map((m) => (
-                <option key={m.meta.id} value={m.meta.id}>
-                  {m.meta.week ? `Week ${m.meta.week} · ` : ''}
-                  {pickText(m.meta.title)} ({m.conceptIds.length})
-                </option>
+              {MASTERY_LEVELS.map((lv) => (
+                <Badge key={lv.status} variant={lv.badgeVariant}>
+                  {locale === 'en'
+                    ? `${lv.level}/5`
+                    : `${lv.level}分·${lv.label}`}
+                </Badge>
               ))}
-            </select>
+              <Badge variant="neutral">{getMasteryShortLabel('unassessed', locale)}</Badge>
+            </div>
           )}
         </div>
-
-        {/* Right: Unified Filter Trigger */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-            {locale === 'en'
-              ? `Highlighted ${matchedGraphCount} / ${nodes.length}`
-              : `高亮节点 ${matchedGraphCount} / ${nodes.length}`}
-          </span>
-          <div className="inline-flex shrink-0 items-center gap-1">
-            <UnifiedFilterTrigger
-              open={filterBarOpen}
-              onToggle={toggleFilterBar}
-              activeCount={activeFilterFacetCount}
-              enabled={filterEnabled}
-              onToggleEnabled={toggleFilterEnabled}
-              showPauseToggle={hasConfiguredFilters}
-              label={locale === 'en' ? t('topbar.filter') : '筛选'}
-              shortcutHint="\\"
-              title={
-                locale === 'en'
-                  ? 'Toggle multi-facet filter panel (shortcut \\)'
-                  : '点击展开或收起多维组合筛选面板（快捷键 \\）'
-              }
-              size="sm"
-              filterGroupId="concept-filter"
-              data-testid="graph-filter-toggle"
-              pauseTestId="graph-filter-enable-toggle"
-            />
-
-            {hasConfiguredFilters && (
-              <button
-                type="button"
-                data-testid="graph-filter-reset"
-                onClick={() => {
-                  resetConceptFilter();
-                  setSearchQuery('');
-                  setModuleFilter('all');
-                }}
-                title={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                aria-label={locale === 'en' ? 'Clear all filters' : '清空全部筛选条件'}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-sem-core focus:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-            )}
-          </div>
-        </div>
-        </div>
-
-        {/* Inline 5-Color Flag Filter Chips & Color Legend Shortcut (touch-visible custom notes) */}
-        {graphFlagCounts.total > 0 && (
-          <div
-            data-testid="graph-flag-filter-strip"
-            className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]"
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-muted-foreground">
-                {locale === 'en' ? 'Filter by flag:' : '按旗色聚焦:'}
-              </span>
-              {STUDY_COLORS.filter((c) => graphFlagCounts.counts[c] > 0).map((color) => {
-                const meta = FLAG_META[color];
-                const isSelected =
-                  filterEnabled &&
-                  conceptFilter.flagMode === 'colors' &&
-                  conceptFilter.flagColors.includes(color);
-                const flagLabel = formatStudyColorTooltip(
-                  'flag',
-                  color,
-                  colorLegends,
-                  locale,
-                );
-                return (
-                  <button
-                    key={color}
-                    type="button"
-                    data-testid={`graph-flag-chip-${color}`}
-                    aria-pressed={isSelected}
-                    title={flagLabel}
-                    onClick={() => handleQuickGraphFlagColor(color)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition-colors cursor-pointer tabular-nums',
-                      isSelected ? meta.activePillClass : meta.badgeClass,
-                    )}
-                  >
-                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    <span>{flagLabel}</span>
-                    <span className="font-mono">{graphFlagCounts.counts[color]}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              data-testid="graph-flag-legend-btn"
-              onClick={() => openColorLegendEditor('flag')}
-              title={t('selection.colorLegendBtn')}
-              aria-label={t('selection.colorLegendBtn')}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-primary transition-colors cursor-pointer"
-            >
-              <Palette className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-              <span>{t('selection.colorLegendBtn')}</span>
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* Shared Dual-State Filter Bar */}
-      <ConceptFilterBar
-        scope="course"
+      {/* Unified C10 Carrier B In-Flow Collapsible Filter Bar (Single Search, Single Scope, Single Reset) */}
+      <GraphInlineFilterPanel
+        mode={graphViewMode}
         conceptIds={graphConceptIds}
-        className="mt-0"
+        displayedCount={
+          graphViewMode === 'dag' ? matchedGraphCount : bubbleSummary.displayedNodes
+        }
+        totalCount={
+          graphViewMode === 'dag' ? nodes.length : bubbleSummary.totalNodes
+        }
+        searchQuery={searchQuery}
+        onSearchQueryChange={(q) => {
+          setSearchQuery(q);
+          setSearchCursor(0);
+        }}
+        searchMatchCount={
+          graphViewMode === 'dag' ? searchMatches.length : bubbleSearchMatches.length
+        }
+        onLocateNext={handleLocateSearchMatch}
+        dagModuleFilter={moduleFilter}
+        onDagModuleFilterChange={(next) => {
+          setModuleFilter(next);
+          setLockedId(null);
+          setIsolateNeighborhood(false);
+        }}
+        bubbleScopeFilter={bubbleScopeFilter}
+        onBubbleScopeFilterChange={setBubbleScopeFilter}
+        bubbleClusters={bubbleClusters}
+        onResetAll={handleResetAllGraphFilters}
       />
 
       {graphViewMode === 'cluster' ? (
         <SemanticBubbleGraph
-          filteredConceptIds={
-            isConceptFilterActive || moduleFilter !== 'all'
-              ? new Set(nodes.filter((n) => !isConceptFilterActive || matchesConceptFilter(n.id)).map((n) => n.id))
-              : null
-          }
+          filteredConceptIds={bubbleFilteredConceptIds}
           searchQuery={searchQuery}
+          scopeFilter={bubbleScopeFilter}
           focusTarget={bubbleFocusTarget}
+          sizeMetric={bubbleSizeMetric}
+          onSizeMetricChange={setBubbleSizeMetric}
+          colorMetric={bubbleColorMetric}
+          onColorMetricChange={setBubbleColorMetric}
+          edgeThreshold={bubbleEdgeThreshold}
+          onEdgeThresholdChange={setBubbleEdgeThreshold}
+          rankingSortBy={bubbleRankingSortBy}
+          onRankingSortByChange={setBubbleRankingSortBy}
+          rankingSortDir={bubbleRankingSortDir}
+          onRankingSortDirChange={setBubbleRankingSortDir}
+          showRankingSidebar={showRankingSidebar}
+          onShowRankingSidebarChange={setShowRankingSidebar}
+          isFullscreen={isFullscreen}
+          externalFullscreen
+          onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+          onExitFullscreen={() => setIsFullscreen(false)}
+          onSummaryChange={setBubbleSummary}
         />
       ) : (
       <GraphViewportShell
         testId="dag-graph-viewport-shell"
         isFullscreen={isFullscreen}
+        externalFullscreen
         onToggleFullscreen={() => setIsFullscreen((v) => !v)}
         onExitFullscreen={() => setIsFullscreen(false)}
         canExitFullscreenOnEscape={!lockedId && !isolateNeighborhood}
@@ -1038,7 +908,7 @@ export function ConceptGraph() {
                 <ul className="list-disc pl-4 space-y-1">
                   <li>
                     <strong>Click a node</strong> to lock its upstream/downstream chain, then click{' '}
-                    <strong>Neighborhood only</strong> in the bottom bar to isolate just that path.
+                    <strong>Neighborhood only</strong> in the bottom bar to isolate just that path (clicking blank canvas never exits isolation so panning/dragging never misfires — use <strong>Show Full Graph</strong> in the bottom bar or press Esc).
                   </li>
                   <li>
                     <strong>Desktop</strong>: drag blank canvas to pan, scroll wheel to zoom, double-click a
@@ -1071,8 +941,8 @@ export function ConceptGraph() {
                 <h3 className="font-semibold text-foreground">3. 仅看上下游与全端操作指南</h3>
                 <ul className="list-disc pl-4 space-y-1">
                   <li>
-                    <strong>单击节点锁定</strong>：点击底部操作栏的<strong>「仅看上下游」</strong>可屏蔽无关节点，专注梳理这条学习路径；点击空白处或按{' '}
-                    <kbd className="rounded border border-border px-1 font-mono text-[10px]">Esc</kbd> 解除锁定（全屏时首次按 Esc 仅解除锁定，不会误退全屏）。
+                    <strong>单击节点锁定</strong>：点击底部操作栏的<strong>「仅看上下游」</strong>可屏蔽无关节点，专注梳理这条学习路径；仅看上下游模式下点击空白处不会自动回退全图（防止拖拽误触），需点击底部<strong>「恢复全图」</strong>或按{' '}
+                    <kbd className="rounded border border-border px-1 font-mono text-[10px]">Esc</kbd> 退出（全屏时首次按 Esc 仅解除锁定，不会误退全屏）。
                   </li>
                   <li>
                     <strong>电脑端</strong>：拖拽空白处平移，滚轮缩放，双击节点或点底部<strong>「预览知识卡」</strong>展开详情。
@@ -1093,15 +963,21 @@ export function ConceptGraph() {
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
-        onPointerLeave={handleCanvasPointerUp}
+        onPointerCancel={handleCanvasPointerUp}
         onTouchStart={handleCanvasTouchStart}
         onTouchMove={handleCanvasTouchMove}
         onTouchEnd={handleCanvasTouchEnd}
         onClick={(e) => {
-          if (dragStateRef.current.moved) return;
+          if (dragStateRef.current.moved) {
+            dragStateRef.current.moved = false;
+            return;
+          }
           const target = e.target as Element | null;
           if (target?.closest('[data-graph-hud="true"]')) return;
           if (target?.closest('[data-graph-node="true"]')) return;
+          // Spec 05 §1.1: In neighborhood-only isolation mode, blank canvas clicks stay NO-OP
+          // to prevent accidental exits while panning/dragging. Use bottom "Show Full Graph" or Esc.
+          if (isolateNeighborhood) return;
           if (
             e.target === e.currentTarget ||
             target?.tagName.toLowerCase() === 'svg' ||
@@ -1301,8 +1177,19 @@ export function ConceptGraph() {
                   onMouseLeave={() => setHoveredId(null)}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (dragStateRef.current.moved) return;
-                    setLockedId((prev) => (prev === n.id ? null : n.id));
+                    if (dragStateRef.current.moved) {
+                      dragStateRef.current.moved = false;
+                      return;
+                    }
+                    setLockedId((prev) => {
+                      if (prev === n.id) {
+                        // In neighborhood isolation, keep center locked so we never leak lockedId=null && isolateNeighborhood=true
+                        if (isolateNeighborhood) return prev;
+                        setIsolateNeighborhood(false);
+                        return null;
+                      }
+                      return n.id;
+                    });
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
@@ -1422,11 +1309,15 @@ export function ConceptGraph() {
           </div>
         )}
 
-        {/* Bottom-Left Interactive Minimap */}
+        {/* Bottom-Right Interactive Minimap (unified placement above bottom-right HUD, matches Bubble Graph) */}
         {showMinimap && nodes.length > 0 && (
           <div
+            data-testid="dag-minimap"
             data-graph-hud="true"
-            className="absolute bottom-3 left-3 z-20 hidden sm:flex flex-col rounded-lg border border-border-strong bg-surface/92 p-2 shadow-lg backdrop-blur-sm"
+            className={cn(
+              'absolute bottom-14 right-3 z-20 flex-col rounded-lg border border-border-strong bg-surface/92 p-2 shadow-lg backdrop-blur-sm',
+              lockedNode ? 'hidden lg:flex' : 'hidden sm:flex',
+            )}
           >
             <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
               <span className="inline-flex items-center gap-1 font-medium">

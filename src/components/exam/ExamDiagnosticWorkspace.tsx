@@ -38,6 +38,7 @@ import { getBehavioralCertaintyLabel, type BehavioralCertainty } from '@/lib/exa
 import { buildExamCoachPrompt } from '@/lib/exam-report-export';
 import { getDaysUntilExam, loadCourseExamDate } from '@/lib/exam-sprint';
 import { ASSESSMENT_TYPE_META, DIFFICULTY_BAND_META } from '@/lib/exam-taxonomy';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useI18n } from '@/lib/i18n';
 import { ExamShareStudioDialog } from './ExamShareStudioDialog';
 import {
@@ -1335,32 +1336,16 @@ export function ExamDiagnosticWorkspace({
                       : '难度阶梯与交叉分布'}
                 </h2>
               </div>
-              <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => dispatch({ type: 'SET_ZONE2_LEFT', tab: 'type_dual' })}
-                  className={cn(
-                    'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                    state.zone2LeftTab === 'type_dual'
-                      ? 'bg-surface font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {isEn ? 'By Type' : '考察类型'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => dispatch({ type: 'SET_ZONE2_LEFT', tab: 'difficulty_matrix' })}
-                  className={cn(
-                    'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                    state.zone2LeftTab === 'difficulty_matrix'
-                      ? 'bg-surface font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {isEn ? 'Difficulty / Matrix' : '难度与矩阵'}
-                </button>
-              </div>
+              <SegmentedControl<'type_dual' | 'difficulty_matrix'>
+                size="xs"
+                ariaLabel={isEn ? 'Left chart panel switch' : '左侧分析图表切换'}
+                value={state.zone2LeftTab}
+                onChange={(tab) => dispatch({ type: 'SET_ZONE2_LEFT', tab })}
+                items={[
+                  { id: 'type_dual', label: isEn ? 'By Type' : '考察类型' },
+                  { id: 'difficulty_matrix', label: isEn ? 'Difficulty / Matrix' : '难度与矩阵' },
+                ]}
+              />
             </div>
 
             {state.zone2LeftTab === 'type_dual' ? (
@@ -1407,32 +1392,16 @@ export function ExamDiagnosticWorkspace({
                     ? 'Self-Rating vs Exam Reality'
                     : '自以为会 vs 实考表现对照'}
               </h2>
-              <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => dispatch({ type: 'SET_ZONE2_RIGHT', tab: 'rose' })}
-                  className={cn(
-                    'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                    state.zone2RightTab === 'rose'
-                      ? 'bg-surface font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {isEn ? 'Gap Rose' : '薄弱花瓣图'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => dispatch({ type: 'SET_ZONE2_RIGHT', tab: 'dumbbell' })}
-                  className={cn(
-                    'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                    state.zone2RightTab === 'dumbbell'
-                      ? 'bg-surface font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {isEn ? 'Self vs Exam' : '自评对照'}
-                </button>
-              </div>
+              <SegmentedControl<'rose' | 'dumbbell'>
+                size="xs"
+                ariaLabel={isEn ? 'Right chart panel switch' : '右侧分析图表切换'}
+                value={state.zone2RightTab}
+                onChange={(tab) => dispatch({ type: 'SET_ZONE2_RIGHT', tab })}
+                items={[
+                  { id: 'rose', label: isEn ? 'Gap Rose' : '薄弱花瓣图' },
+                  { id: 'dumbbell', label: isEn ? 'Self vs Exam' : '自评对照' },
+                ]}
+              />
             </div>
 
             {state.zone2RightTab === 'rose' ? (
@@ -1490,32 +1459,16 @@ export function ExamDiagnosticWorkspace({
                         ? 'Full-Exam Pacing Pulse'
                         : '全卷逐题答题节奏'}
               </h2>
-              <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
-                  className={cn(
-                    'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                    state.zone3Stage.kind === 'pacing'
-                      ? 'bg-surface font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {isEn ? 'Pacing' : '答题节奏'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'habits' } })}
-                  className={cn(
-                    'rounded px-2 py-0.5 cursor-pointer transition-colors',
-                    state.zone3Stage.kind === 'habits'
-                      ? 'bg-surface font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {isEn ? 'Habits & Certainty' : '把握与习惯'}
-                </button>
-              </div>
+              <SegmentedControl<'pacing' | 'habits'>
+                size="xs"
+                ariaLabel={isEn ? 'Drill-down stage switch' : '下钻分析视图切换'}
+                value={state.zone3Stage.kind === 'habits' ? 'habits' : 'pacing'}
+                onChange={(kind) => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind } })}
+                items={[
+                  { id: 'pacing', label: isEn ? 'Pacing' : '答题节奏' },
+                  { id: 'habits', label: isEn ? 'Habits & Certainty' : '把握与习惯' },
+                ]}
+              />
             </div>
 
             {state.zone3Stage.kind === 'type_drill' && typeDrilldownData ? (

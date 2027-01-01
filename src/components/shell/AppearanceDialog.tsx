@@ -786,10 +786,10 @@ export function AppearanceDialog({
                 </div>
               </section>
 
-              {/* 2 Independent Font Size Controls */}
-              <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {/* 2 Independent Font Size Controls (hairline split, zero nested rounded boxes) */}
+              <section className="grid grid-cols-1 gap-4 border-t border-border/70 pt-4 sm:grid-cols-2">
                 {/* Prose Font Size */}
-                <div className="rounded-xl border border-border bg-surface-subtle/30 p-3 space-y-2">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-foreground">
                       {t('appearance.proseSizeLabel')}
@@ -798,35 +798,28 @@ export function AppearanceDialog({
                       {activeProseSizeMeta.cssValue}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-surface-subtle p-0.5">
-                    {PROSE_SIZE_PRESETS.map((size) => {
-                      const active = appearance.proseSize === size.id;
-                      return (
-                        <button
-                          key={size.id}
-                          type="button"
-                          data-testid={`size-prose-${size.id}`}
-                          aria-pressed={active}
-                          onClick={() => updateAppearance({ proseSize: size.id })}
-                          className={cn(
-                            'flex flex-col items-center justify-center rounded-md py-1.5 text-center transition-colors cursor-pointer',
-                            active
-                              ? 'bg-surface font-semibold text-primary shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          <span className="text-[11px] leading-tight">{pickText(size.label)}</span>
+                  <SegmentedControl
+                    ariaLabel={t('appearance.proseSizeLabel')}
+                    className="h-auto w-full grid grid-cols-4 gap-1 [&>button]:py-1.5"
+                    value={appearance.proseSize}
+                    onChange={(next) => updateAppearance({ proseSize: next })}
+                    items={PROSE_SIZE_PRESETS.map((size) => ({
+                      id: size.id,
+                      'data-testid': `size-prose-${size.id}`,
+                      label: (
+                        <span className="flex flex-col items-center leading-tight">
+                          <span className="text-[11px]">{pickText(size.label)}</span>
                           <span className="font-mono text-[10px] opacity-80 tabular-nums">
                             {size.px}
                           </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        </span>
+                      ),
+                    }))}
+                  />
                 </div>
 
                 {/* AI Panel Font Size */}
-                <div className="rounded-xl border border-border bg-surface-subtle/30 p-3 space-y-2">
+                <div className="border-t border-border/70 pt-3 space-y-2 sm:border-t-0 sm:border-l sm:pl-4 sm:pt-0">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-foreground">
                       {t('appearance.aiSizeLabel')}
@@ -835,31 +828,24 @@ export function AppearanceDialog({
                       {activeAiSizeMeta.cssValue}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-surface-subtle p-0.5">
-                    {AI_SIZE_PRESETS.map((size) => {
-                      const active = appearance.aiSize === size.id;
-                      return (
-                        <button
-                          key={size.id}
-                          type="button"
-                          data-testid={`size-ai-${size.id}`}
-                          aria-pressed={active}
-                          onClick={() => updateAppearance({ aiSize: size.id })}
-                          className={cn(
-                            'flex flex-col items-center justify-center rounded-md py-1.5 text-center transition-colors cursor-pointer',
-                            active
-                              ? 'bg-surface font-semibold text-primary shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          <span className="text-[11px] leading-tight">{pickText(size.label)}</span>
+                  <SegmentedControl
+                    ariaLabel={t('appearance.aiSizeLabel')}
+                    className="h-auto w-full grid grid-cols-4 gap-1 [&>button]:py-1.5"
+                    value={appearance.aiSize}
+                    onChange={(next) => updateAppearance({ aiSize: next })}
+                    items={AI_SIZE_PRESETS.map((size) => ({
+                      id: size.id,
+                      'data-testid': `size-ai-${size.id}`,
+                      label: (
+                        <span className="flex flex-col items-center leading-tight">
+                          <span className="text-[11px]">{pickText(size.label)}</span>
                           <span className="font-mono text-[10px] opacity-80 tabular-nums">
                             {size.px}
                           </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        </span>
+                      ),
+                    }))}
+                  />
                 </div>
               </section>
 

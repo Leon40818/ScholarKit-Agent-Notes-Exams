@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -19,9 +19,11 @@ import {
   MessageSquarePlus,
   MessageSquareText,
   Plus,
+  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { CompiledConceptBlock, LanguageMode, MasteryStatus } from '@schema/index';
@@ -42,12 +44,14 @@ import {
 } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { LocalLangOverrideControl } from '@/components/ui/local-lang-override';
+import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
 import { VerticalActionRail, type VerticalActionRailItem } from '@/components/ui/vertical-action-rail';
 import { stripMarkdownForPreview } from '@/lib/ai-thread-nav';
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_META } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
-import { MASTERY_LEVELS, MASTERY_STATUS_META, type AssessedMasteryStatus } from '@/lib/mastery';
+import { MASTERY_STATUS_META, type AssessedMasteryStatus } from '@/lib/mastery';
 import {
   IMPORTANCE_TIER_META,
   formatImportanceEvidenceTooltip,
@@ -62,6 +66,7 @@ import {
   useShortcutBindings,
 } from '@/lib/shortcuts';
 import { HIGHLIGHT_COLOR_STYLES } from '@/lib/text-highlights';
+import { clearClozePulse, pulseClozeInDom } from '@/lib/text-decorations';
 import { useAnchoredPopover } from '@/hooks/useAnchoredPopover';
 import { FlagPickerPopover, notifyFlagFeedback } from './FlagPickerPopover';
 import { BilingualContent } from './BilingualContent';
@@ -83,6 +88,145 @@ const PRIORITY_META = {
   background: { borderClass: 'border-l-sem-neutral', badgeVariant: 'neutral' as const },
 };
 
+interface RelationChipRowProps {
+  groupKey: 'prereq' | 'unlock' | 'peer';
+  label: string;
+  ids: readonly string[];
+  locale: UiLocale;
+  renderChip: (cid: string, keyPrefix?: string) => React.ReactNode;
+}
+
+/**
+ * Independent single-category relation row that only renders a collapse toggle
+ * when its chips actually wrap onto > 2 visual lines in the current container width.
+ */
+function RelationChipRow({
+  groupKey,
+  label,
+  ids,
+  locale,
+  renderChip,
+}: RelationChipRowProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState<number | null>(null);
+  const measureRef = useRef<HTMLDivElement | null>(null);
+
+  const measureOverflow = useCallback(() => {
+    const el = measureRef.current;
+    if (!el || el.offsetWidth === 0 || ids.length <= 1) {
+      setVisibleLimit(null);
+      return;
+    }
+    const children = Array.from(el.children) as HTMLElement[];
+    if (children.length === 0) {
+      setVisibleLimit(null);
+      return;
+    }
+    const rowTops: number[] = [];
+    const childRows: number[] = [];
+    for (const child of children) {
+      const top = child.offsetTop;
+      let rowIdx = rowTops.findIndex((t) => Math.abs(t - top) <= 4);
+      if (rowIdx === -1) {
+        rowIdx = rowTops.length;
+        rowTops.push(top);
+      }
+      childRows.push(rowIdx);
+    }
+    if (rowTops.length <= 2) {
+      setVisibleLimit(null);
+      return;
+    }
+    // Find last chip on visual row 2 (index 1), then ensure room for the trailing toggle button (~116px)
+    let cutoff = 0;
+    for (let i = 0; i < childRows.length; i++) {
+      if (childRows[i] <= 1) cutoff = i + 1;
+      else break;
+    }
+    const containerWidth = el.clientWidth;
+    const toggleReservePx = 116;
+    while (cutoff > 1 && childRows[cutoff - 1] === 1) {
+      const chip = children[cutoff - 1];
+      const chipRight = chip.offsetLeft + chip.offsetWidth;
+      if (chipRight + toggleReservePx <= containerWidth) break;
+      cutoff -= 1;
+    }
+    setVisibleLimit(Math.max(1, Math.min(cutoff, ids.length - 1)));
+  }, [ids]);
+
+  useLayoutEffect(() => {
+    measureOverflow();
+    const el = measureRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => measureOverflow());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measureOverflow]);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [ids.length]);
+
+  const isOverflowing = visibleLimit !== null && visibleLimit < ids.length;
+  const shownIds = isOverflowing && !expanded ? ids.slice(0, visibleLimit) : ids;
+  const hiddenCount = isOverflowing ? ids.length - visibleLimit : 0;
+
+  return (
+    <div
+      data-testid={`concept-relation-group-${groupKey}`}
+      className="flex items-start gap-2"
+    >
+      <span className="shrink-0 leading-[22px] text-[11px] text-muted-foreground whitespace-nowrap">
+        {label}
+      </span>
+      <div className="relative min-w-0 flex-1">
+        {/* Hidden same-width mirror for accurate, flicker-free >2-row overflow detection */}
+        <div
+          ref={measureRef}
+          aria-hidden="true"
+          className="pointer-events-none invisible absolute inset-x-0 top-0 flex flex-wrap items-center gap-1.5"
+        >
+          {ids.map((cid) => (
+            <span key={`m-${cid}`} className="inline-flex">
+              {renderChip(cid, `measure-${groupKey}`)}
+            </span>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {shownIds.map((cid) => renderChip(cid, groupKey))}
+          {isOverflowing && (
+            <button
+              type="button"
+              data-testid="concept-links-toggle-btn"
+              data-relation-group={groupKey}
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle/75 px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {expanded ? (
+                <>
+                  <span>{locale === 'en' ? 'Collapse' : '收起'}</span>
+                  <ChevronUp className="h-3 w-3" strokeWidth={1.75} />
+                </>
+              ) : (
+                <>
+                  <span>
+                    {locale === 'en'
+                      ? `Show ${hiddenCount} more`
+                      : `展开其余 ${hiddenCount} 项`}
+                  </span>
+                  <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function getPriorityLabel(
   priority: CompiledConceptBlock['priority'],
   locale: UiLocale,
@@ -95,31 +239,6 @@ function getPriorityLabel(
     case 'background':
     default:
       return locale === 'en' ? 'Background' : '背景';
-  }
-}
-
-function getMasteryDesc(status: AssessedMasteryStatus, locale: UiLocale): string {
-  switch (status) {
-    case 'level_1':
-      return locale === 'en'
-        ? '1/5 · Unfamiliar (not mastered)'
-        : '1分 · 生疏（未掌握）';
-    case 'level_2':
-      return locale === 'en'
-        ? '2/5 · Weak (familiar but error-prone)'
-        : '2分 · 较弱（有印象但易错）';
-    case 'level_3':
-      return locale === 'en'
-        ? '3/5 · Moderate (understood but still fuzzy)'
-        : '3分 · 一般（理解但尚模糊）';
-    case 'level_4':
-      return locale === 'en'
-        ? '4/5 · Proficient (mostly mastered)'
-        : '4分 · 较熟（基本掌握）';
-    case 'level_5':
-      return locale === 'en'
-        ? '5/5 · Mastered (fully mastered & transferable)'
-        : '5分 · 精通（完全掌握可迁移）';
   }
 }
 
@@ -160,6 +279,7 @@ export function KnowledgeCard({
     createCollection,
     openAiTutor,
     openConceptDrawer,
+    openQuestionDrawer,
     openConceptAnnotationsDrawer,
     activeCourse,
     route,
@@ -187,9 +307,10 @@ export function KnowledgeCard({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
   const [clozeManagerOpen, setClozeManagerOpen] = useState(false);
+  const [hoveredClozeKey, setHoveredClozeKey] = useState<string | null>(null);
+  const [removedDefaultsExpanded, setRemovedDefaultsExpanded] = useState(false);
   const [alsoDeleteLinkedCard, setAlsoDeleteLinkedCard] = useState(false);
   const [importanceDetailOpen, setImportanceDetailOpen] = useState(false);
-  const [linksExpanded, setLinksExpanded] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
@@ -232,7 +353,6 @@ export function KnowledgeCard({
     setClozeManagerOpen(false);
     setAlsoDeleteLinkedCard(false);
     setImportanceDetailOpen(false);
-    setLinksExpanded(false);
   }, [activeCourse.meta.id, concept.id]);
 
   // Close importance breakdown popover on outside click (scoped to THIS card's ref so other cards close cleanly) or Escape
@@ -357,13 +477,50 @@ export function KnowledgeCard({
 
   const effectiveLang = localLang ?? languageMode;
   const conceptCustomClozes = customClozesByConcept.get(concept.id) ?? EMPTY_CONCEPT_CUSTOM_CLOZES;
-  const unsuppressedSystemClozeCount = concept.clozeItems.filter(
+  const unsuppressedSystemClozes = concept.clozeItems.filter(
     (item) => !isSystemClozeSuppressed(item.id),
-  ).length;
+  );
+  const unsuppressedSystemClozeCount = unsuppressedSystemClozes.length;
   const activeClozeTotal = unsuppressedSystemClozeCount + conceptCustomClozes.length;
+  const visibleActiveClozeCount =
+    effectiveLang === 'en' || effectiveLang === 'zh'
+      ? unsuppressedSystemClozes.filter((item) => item.lang === effectiveLang).length +
+        conceptCustomClozes.filter((item) => item.lang === effectiveLang).length
+      : activeClozeTotal;
   const totalManageableClozes = concept.clozeItems.length + conceptCustomClozes.length;
   const hasLinkedFlashcardCloze = conceptCustomClozes.some((item) => Boolean(item.linkedCardId));
   const isMasked = activeClozeTotal > 0 ? (localClozeOverride ?? clozeEnabled) : false;
+
+  useEffect(() => {
+    if (!clozeManagerOpen) {
+      setHoveredClozeKey(null);
+      clearClozePulse();
+    }
+    return () => {
+      clearClozePulse();
+    };
+  }, [clozeManagerOpen]);
+
+  const handleClozeManagerRowHover = useCallback(
+    (kind: 'system' | 'custom', clozeId: string, lang: 'en' | 'zh' | 'neutral') => {
+      const key = `${kind}:${clozeId}`;
+      setHoveredClozeKey(key);
+      if (!pulseClozeInDom(kind, clozeId, { conceptId: concept.id, scrollIntoView: true })) {
+        if (lang === 'en' || lang === 'zh') {
+          ensureCardShowsLang(concept.id, lang);
+          window.requestAnimationFrame(() => {
+            pulseClozeInDom(kind, clozeId, { conceptId: concept.id, scrollIntoView: true });
+          });
+        }
+      }
+    },
+    [concept.id],
+  );
+
+  const handleClozeManagerRowLeave = useCallback(() => {
+    setHoveredClozeKey(null);
+    clearClozePulse();
+  }, []);
 
   const progress = conceptProgress[concept.id];
   const aiAskCount = progress?.aiAskCount ?? 0;
@@ -373,11 +530,13 @@ export function KnowledgeCard({
   const hasActiveWeakness = activeWeaknessSignals.length > 0;
   const status = getConceptStatus(concept.id);
   const note = getConceptNote(concept.id);
-  const hasNote = Boolean(note.trim());
   const annotations = getConceptAnnotations(concept.id);
   const annotationCount = annotations.length;
-  const totalAnnotationCount = (hasNote ? 1 : 0) + annotationCount;
-  const hasAnyPersonalNote = hasNote || annotationCount > 0;
+  const hasUnmigratedLegacyNote =
+    Boolean(note.trim()) &&
+    !annotations.some((a) => a.id === `legacy-note:${activeCourse.meta.id}:${concept.id}`);
+  const totalAnnotationCount = annotationCount + (hasUnmigratedLegacyNote ? 1 : 0);
+  const hasAnyPersonalNote = totalAnnotationCount > 0;
   const isActiveConcept = !inDrawer && activeConceptId === concept.id;
   const flagColor = getConceptFlag(concept.id);
   const flagMeta = flagColor ? FLAG_META[flagColor] : null;
@@ -883,9 +1042,13 @@ export function KnowledgeCard({
                       }
                     }}
                     title={
-                      locale === 'en'
-                        ? 'Toggle active-recall cloze for this card'
-                        : '切换本卡主动回忆挖空'
+                      visibleActiveClozeCount !== activeClozeTotal
+                        ? locale === 'en'
+                          ? `Toggle active-recall cloze (${visibleActiveClozeCount} visible in current language · ${activeClozeTotal} total)`
+                          : `切换本卡主动回忆挖空（当前语种可见 ${visibleActiveClozeCount} 处 · 双语共 ${activeClozeTotal} 处）`
+                        : locale === 'en'
+                          ? 'Toggle active-recall cloze for this card'
+                          : '切换本卡主动回忆挖空'
                     }
                     className={cn(
                       'inline-flex h-6 items-center gap-1 px-2 font-medium whitespace-nowrap transition-colors cursor-pointer',
@@ -903,11 +1066,11 @@ export function KnowledgeCard({
                     <span>
                       {isMasked
                         ? locale === 'en'
-                          ? `Unmask ${activeClozeTotal}`
-                          : `取消挖空 ${activeClozeTotal}`
+                          ? `Unmask ${visibleActiveClozeCount}`
+                          : `取消挖空 ${visibleActiveClozeCount}`
                         : locale === 'en'
-                          ? `Cloze ${activeClozeTotal}`
-                          : `单卡挖空 ${activeClozeTotal}`}
+                          ? `Cloze ${visibleActiveClozeCount}`
+                          : `单卡挖空 ${visibleActiveClozeCount}`}
                     </span>
                   </button>
                 )}
@@ -949,93 +1112,22 @@ export function KnowledgeCard({
               </div>
             )}
 
-            {/* Local Language Quick Toggle */}
-            <div
-              role="group"
-              aria-label={
-                locale === 'en' ? 'Card content language' : '单卡正文语言切换'
-              }
-              className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-            >
-              {(['en', 'zh', 'split'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setLocalLang(localLang === m ? null : m)}
-                  title={
-                    m === 'en'
-                      ? t('topbar.langEn')
-                      : m === 'zh'
-                        ? t('topbar.langZh')
-                        : t('topbar.langSplit')
-                  }
-                  className={cn(
-                    'rounded px-1.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
-                    effectiveLang === m
-                      ? 'bg-surface text-foreground font-medium shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {m === 'en'
-                    ? 'EN'
-                    : m === 'zh'
-                      ? locale === 'en'
-                        ? 'ZH'
-                        : '中'
-                      : locale === 'en'
-                        ? 'Split'
-                        : '对照'}
-                </button>
-              ))}
-            </div>
+            {/* Local Language Quick Toggle (shared LocalLangOverrideControl) */}
+            <LocalLangOverrideControl
+              localLang={localLang}
+              effectiveLang={effectiveLang}
+              onChange={setLocalLang}
+            />
 
-            {/* 1–5 Numeric Mastery Scale (higher = better mastery; click active level again to reset) */}
-            <div
-              role="group"
-              aria-label={
-                locale === 'en'
-                  ? 'Mastery rating (1 to 5, higher means stronger mastery)'
-                  : '熟练度评分（1至5分，越高掌握越好）'
-              }
+            {/* 1–5 Numeric Mastery Scale (shared MasteryRatingStrip primitive) */}
+            <MasteryRatingStrip
+              value={status}
+              onSelect={(next) => handleToggleMastery(next as AssessedMasteryStatus)}
+              showPrefixLabel={!inDrawer}
+              prefixLabel={locale === 'en' ? t('study.masteryStatus') : '熟练度'}
+              prefixResponsiveClass="hidden @[36rem]:inline"
               data-testid="mastery-scale"
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5 text-[11px]"
-            >
-              {!inDrawer && (
-                <span className="hidden @[36rem]:inline px-1 text-[10px] font-medium text-muted-foreground whitespace-nowrap">
-                  {locale === 'en' ? t('study.masteryStatus') : '熟练度'}
-                </span>
-              )}
-              {MASTERY_LEVELS.map((item) => {
-                const active = status === item.status;
-                const itemDesc = getMasteryDesc(item.status, locale);
-                return (
-                  <button
-                    key={item.status}
-                    type="button"
-                    data-mastery-level={String(item.level)}
-                    aria-pressed={active}
-                    onClick={() => handleToggleMastery(item.status)}
-                    title={
-                      active
-                        ? locale === 'en'
-                          ? `${itemDesc} — click again to clear rating`
-                          : `${itemDesc}，再次点击重置为未评估`
-                        : locale === 'en'
-                          ? `${itemDesc} (click to rate, click again to clear)`
-                          : `${itemDesc}（点击标记，再次点击重置）`
-                    }
-                    className={cn(
-                      'inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
-                      active
-                        ? item.activeButtonClass
-                        : 'border-transparent text-muted-foreground hover:bg-surface hover:text-foreground',
-                    )}
-                  >
-                    {item.level}
-                  </button>
-                );
-              })}
-            </div>
+            />
 
             {/* Anchors for FlagPickerPopover & Collection Folder Popover detached from flex gap flow */}
             <div
@@ -1069,7 +1161,10 @@ export function KnowledgeCard({
                     bottom: clozeManagerPopover.position.bottom,
                     width: clozeManagerPopover.position.width,
                   }}
-                  className="no-print fixed z-[var(--z-nested-popover)] flex max-h-[min(76dvh,420px)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-left text-foreground shadow-xl focus:outline-none dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8"
+                  className={cn(
+                    'no-print fixed z-[var(--z-nested-popover)] flex max-h-[min(76dvh,440px)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-left text-foreground shadow-xl focus:outline-none transition-opacity duration-150 dark:shadow-[0_12px_28px_rgba(18,22,30,0.45)] dark:ring-1 dark:ring-[#ECEFF4]/8',
+                    hoveredClozeKey && 'opacity-25',
+                  )}
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-subtle/50 px-3 py-2">
                     <div>
@@ -1078,8 +1173,8 @@ export function KnowledgeCard({
                       </div>
                       <div className="text-[10.5px] text-muted-foreground">
                         {locale === 'en'
-                          ? `${activeClozeTotal} active on this card`
-                          : `当前生效 ${activeClozeTotal} 处挖空`}
+                          ? `${activeClozeTotal} active · Hover item to spotlight in notes`
+                          : `当前生效 ${activeClozeTotal} 处 · 悬停条目可透视定位`}
                       </div>
                     </div>
                     <button
@@ -1092,296 +1187,389 @@ export function KnowledgeCard({
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto sk-scroll-pane divide-y divide-border/75 p-2.5 space-y-2.5">
-                    {/* Section A: Course Default Clozes (Reversible Switch toggles — NEVER trash icons!) */}
-                    {concept.clozeItems.length > 0 && (
-                      <div data-testid="cloze-manager-system-section" className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-1.5 px-0.5">
-                          <span className="text-[11px] font-semibold text-foreground">
-                            {locale === 'en' ? 'Course Default Clozes' : '课件默认挖空'}
-                          </span>
-                          <span className="text-[10px] text-muted-foreground">
-                            {locale === 'en' ? 'Toggle anytime' : '可隐藏，随时重新开启'}
-                          </span>
-                        </div>
-
-                        <div className="space-y-1">
-                          {concept.clozeItems.map((item) => {
-                            const suppressed = isSystemClozeSuppressed(item.id);
-                            const enabled = !suppressed;
-                            return (
-                              <div
-                                key={item.id}
-                                data-testid={`system-cloze-row-${item.id}`}
-                                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/35 px-2.5 py-1.5 text-xs"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] font-medium text-muted-foreground">
-                                      {item.lang === 'zh' ? '中' : 'EN'}
-                                    </span>
-                                    <span
-                                      className={cn(
-                                        'truncate font-medium',
-                                        suppressed
-                                          ? 'text-muted-foreground line-through'
-                                          : 'text-foreground',
-                                      )}
-                                    >
-                                      {item.answer}
-                                    </span>
-                                  </div>
-                                  {item.hint && (
-                                    <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
-                                      {locale === 'en' ? `Hint: ${item.hint}` : `提示：${item.hint}`}
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Standard Reversible Switch Control (Never a trash icon!) */}
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={enabled}
-                                  data-testid={`system-cloze-switch-${item.id}`}
-                                  aria-label={
-                                    locale === 'en'
-                                      ? `${enabled ? 'Hide' : 'Restore'} default cloze ${item.answer}`
-                                      : `${enabled ? '隐藏' : '重新开启'}默认挖空：${item.answer}`
-                                  }
-                                  onClick={() =>
-                                    void toggleSystemClozeSuppressed({
-                                      conceptId: concept.id,
-                                      clozeId: item.id,
-                                      suppressed: enabled,
-                                    })
-                                  }
-                                  className={cn(
-                                    'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                                    enabled ? 'bg-primary' : 'bg-muted',
-                                  )}
-                                >
-                                  <span
-                                    aria-hidden="true"
-                                    className={cn(
-                                      'inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform',
-                                      enabled ? 'translate-x-4' : 'translate-x-0.5',
-                                    )}
-                                  />
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Section B: User Custom Inline Clozes (Locate / Edit / Remove) */}
-                    <div
-                      data-testid="cloze-manager-custom-section"
-                      className={cn('space-y-1.5', concept.clozeItems.length > 0 && 'pt-2.5')}
-                    >
-                      <div className="flex items-center justify-between gap-1.5 px-0.5">
-                        <span className="text-[11px] font-semibold text-foreground">
-                          {locale === 'en'
-                            ? `My Custom Clozes (${conceptCustomClozes.length})`
-                            : `我新建的挖空 (${conceptCustomClozes.length})`}
-                        </span>
-                        <button
-                          type="button"
-                          data-testid="cloze-manager-create-btn"
-                          onClick={() => {
-                            setClozeManagerOpen(false);
-                            openClozeStudio({
-                              mode: 'create',
-                              courseId: activeCourse.meta.id,
-                              moduleId: concept.moduleId,
-                              conceptId: concept.id,
-                              lang: effectiveLang === 'zh' ? 'zh' : 'en',
-                              sourceLabel: conceptDisplayTitle,
-                            });
-                          }}
-                          className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary-soft/65 cursor-pointer"
-                        >
-                          <Plus className="h-3 w-3" strokeWidth={1.75} />
-                          {locale === 'en' ? 'New' : '新建'}
-                        </button>
-                      </div>
-
-                      {conceptCustomClozes.length === 0 ? (
-                        <p className="rounded-lg border border-dashed border-border bg-surface-subtle/35 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
-                          {locale === 'en'
-                            ? 'Select any phrase in the notes and choose "Make Cloze Flashcard" to create inline clozes.'
-                            : '在正文中划选短语并点击「制作挖空闪卡」，即可在此同步生成并管理个人挖空。'}
-                        </p>
-                      ) : (
-                        <>
-                          {hasLinkedFlashcardCloze && (
-                            <label
-                              data-testid="cloze-manager-delete-card-option"
-                              className="flex items-start gap-2 rounded-lg bg-surface-subtle/60 px-2 py-1.5 text-[10.5px] leading-snug text-muted-foreground cursor-pointer select-none"
+                  {(() => {
+                    const activeSystemClozes = concept.clozeItems.filter(
+                      (item) => !isSystemClozeSuppressed(item.id),
+                    );
+                    const removedSystemClozes = concept.clozeItems.filter((item) =>
+                      isSystemClozeSuppressed(item.id),
+                    );
+                    return (
+                      <div className="flex-1 overflow-y-auto sk-scroll-pane divide-y divide-border/75 p-2.5 space-y-2.5">
+                        {/* Section 1 (Top Priority): User Custom Inline Clozes */}
+                        <div data-testid="cloze-manager-custom-section" className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5 px-0.5">
+                            <span className="text-[11px] font-semibold text-foreground">
+                              {locale === 'en'
+                                ? `My Custom Clozes (${conceptCustomClozes.length})`
+                                : `我新建的挖空 (${conceptCustomClozes.length})`}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="cloze-manager-create-btn"
+                              onClick={() => {
+                                setClozeManagerOpen(false);
+                                openClozeStudio({
+                                  mode: 'create',
+                                  courseId: activeCourse.meta.id,
+                                  moduleId: concept.moduleId,
+                                  conceptId: concept.id,
+                                  lang: effectiveLang === 'zh' ? 'zh' : 'en',
+                                  sourceLabel: conceptDisplayTitle,
+                                });
+                              }}
+                              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary-soft/65 cursor-pointer"
                             >
-                              <input
-                                type="checkbox"
-                                checked={alsoDeleteLinkedCard}
-                                onChange={(e) => setAlsoDeleteLinkedCard(e.target.checked)}
-                                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary cursor-pointer"
-                              />
-                              <span>
-                                {locale === 'en'
-                                  ? 'Also delete linked flashcard when removing (unchecked keeps card & review progress)'
-                                  : '移除时同时删除关联闪卡（默认不勾选：仅移除正文遮罩，保留闪卡与学习进度）'}
-                              </span>
-                            </label>
-                          )}
+                              <Plus className="h-3 w-3" strokeWidth={1.75} />
+                              {locale === 'en' ? 'New' : '新建'}
+                            </button>
+                          </div>
 
-                          <div className="space-y-1">
-                            {conceptCustomClozes.map((rec) => {
-                              const linkedCard = rec.linkedCardId
-                                ? fsrsCards.find((c) => c.id === rec.linkedCardId)
-                                : undefined;
-                              return (
-                                <div
-                                  key={rec.id}
-                                  data-testid={`custom-cloze-row-${rec.id}`}
-                                  className="flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-surface-subtle/35 px-2 py-1.5 text-xs"
+                          {conceptCustomClozes.length === 0 ? (
+                            <p className="rounded-lg border border-dashed border-border bg-surface-subtle/35 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                              {locale === 'en'
+                                ? 'Select any phrase in the notes and choose "Make Cloze" to create personal clozes.'
+                                : '在正文中划选短语并点击「制作挖空」，即可在此同步生成并管理个人挖空。'}
+                            </p>
+                          ) : (
+                            <>
+                              {hasLinkedFlashcardCloze && (
+                                <label
+                                  data-testid="cloze-manager-delete-card-option"
+                                  className="flex items-start gap-2 rounded-lg bg-surface-subtle/60 px-2 py-1.5 text-[10.5px] leading-snug text-muted-foreground cursor-pointer select-none"
                                 >
-                                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                    {rec.preservedHighlightColor && (
-                                      <span
-                                        aria-hidden="true"
-                                        title={formatStudyColorTooltip(
-                                          'highlight',
-                                          rec.preservedHighlightColor,
-                                          colorLegends,
-                                          locale,
-                                        )}
-                                        className={cn(
-                                          'h-2.5 w-2.5 shrink-0 rounded-full',
-                                          HIGHLIGHT_COLOR_STYLES[rec.preservedHighlightColor].dotClass,
-                                        )}
-                                      />
-                                    )}
-                                    <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] font-medium text-muted-foreground">
-                                      {rec.lang === 'zh' ? '中' : 'EN'}
-                                    </span>
-                                    <span className="truncate font-medium text-foreground">
-                                      {rec.text}
-                                    </span>
-                                  </div>
+                                  <input
+                                    type="checkbox"
+                                    checked={alsoDeleteLinkedCard}
+                                    onChange={(e) => setAlsoDeleteLinkedCard(e.target.checked)}
+                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary cursor-pointer"
+                                  />
+                                  <span>
+                                    {locale === 'en'
+                                      ? 'Also delete linked flashcard when removing (unchecked keeps card & progress)'
+                                      : '移除时同时删除关联闪卡（默认不勾选：仅移除正文遮罩，保留闪卡进度）'}
+                                  </span>
+                                </label>
+                              )}
 
-                                  <div className="flex shrink-0 items-center gap-0.5">
-                                    <button
-                                      type="button"
-                                      data-testid={`custom-cloze-locate-${rec.id}`}
-                                      title={locale === 'en' ? 'Locate in card' : '定位到正文位置'}
-                                      onClick={() => {
-                                        setClozeManagerOpen(false);
-                                        const locateInDom = (): boolean => {
-                                          const targetEl = cardRef.current?.querySelector<HTMLElement>(
-                                            `[data-user-cloze-id="${CSS.escape(rec.id)}"]`,
-                                          );
-                                          if (targetEl && !targetEl.closest('[hidden]')) {
-                                            targetEl.scrollIntoView({
-                                              behavior: 'smooth',
-                                              block: 'center',
-                                            });
-                                            targetEl.focus({ preventScroll: true });
-                                            return true;
+                              <div className="space-y-1">
+                                {conceptCustomClozes.map((rec) => {
+                                  const linkedCard = rec.linkedCardId
+                                    ? fsrsCards.find((c) => c.id === rec.linkedCardId)
+                                    : undefined;
+                                  return (
+                                    <div
+                                      key={rec.id}
+                                      data-testid={`custom-cloze-row-${rec.id}`}
+                                      onMouseEnter={() =>
+                                        handleClozeManagerRowHover('custom', rec.id, rec.lang)
+                                      }
+                                      onMouseLeave={handleClozeManagerRowLeave}
+                                      className="flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-surface-subtle/35 px-2 py-1.5 text-xs hover:border-primary/45 transition-colors"
+                                    >
+                                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                        {rec.preservedHighlightColor && (
+                                          <span
+                                            aria-hidden="true"
+                                            title={formatStudyColorTooltip(
+                                              'highlight',
+                                              rec.preservedHighlightColor,
+                                              colorLegends,
+                                              locale,
+                                            )}
+                                            className={cn(
+                                              'h-2.5 w-2.5 shrink-0 rounded-full',
+                                              HIGHLIGHT_COLOR_STYLES[rec.preservedHighlightColor].dotClass,
+                                            )}
+                                          />
+                                        )}
+                                        <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] font-medium text-muted-foreground">
+                                          {rec.lang === 'zh' ? '中' : 'EN'}
+                                        </span>
+                                        <span className="truncate font-medium text-foreground">
+                                          {rec.text}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex shrink-0 items-center gap-0.5">
+                                        <button
+                                          type="button"
+                                          data-testid={`custom-cloze-locate-${rec.id}`}
+                                          title={locale === 'en' ? 'Locate in card' : '定位到正文位置'}
+                                          onClick={() => {
+                                            setClozeManagerOpen(false);
+                                            const locateInDom = (): boolean => {
+                                              const targetEl = cardRef.current?.querySelector<HTMLElement>(
+                                                `[data-user-cloze-id="${CSS.escape(rec.id)}"]`,
+                                              );
+                                              if (targetEl && !targetEl.closest('[hidden]')) {
+                                                targetEl.scrollIntoView({
+                                                  behavior: 'smooth',
+                                                  block: 'center',
+                                                });
+                                                targetEl.focus({ preventScroll: true });
+                                                pulseClozeInDom('custom', rec.id, {
+                                                  conceptId: concept.id,
+                                                  durationMs: 2200,
+                                                });
+                                                return true;
+                                              }
+                                              return false;
+                                            };
+                                            if (!locateInDom()) {
+                                              ensureCardShowsLang(concept.id, rec.lang);
+                                              window.requestAnimationFrame(() => {
+                                                window.requestAnimationFrame(() => {
+                                                  locateInDom();
+                                                });
+                                              });
+                                            }
+                                          }}
+                                          className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
+                                        >
+                                          <Crosshair className="h-3 w-3" strokeWidth={1.75} />
+                                          <span>{locale === 'en' ? 'Locate' : '定位'}</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          data-testid={`custom-cloze-edit-${rec.id}`}
+                                          title={locale === 'en' ? 'Edit in Cloze Studio' : '在挖空工坊中编辑'}
+                                          onClick={() => {
+                                            setClozeManagerOpen(false);
+                                            if (linkedCard) {
+                                              openClozeStudio({
+                                                mode: 'edit',
+                                                courseId: activeCourse.meta.id,
+                                                moduleId: rec.moduleId ?? concept.moduleId,
+                                                conceptId: concept.id,
+                                                lang: rec.lang,
+                                                sourceLabel: conceptDisplayTitle,
+                                                editingCardId: linkedCard.id,
+                                              });
+                                            } else {
+                                              openClozeStudio({
+                                                mode: 'create',
+                                                courseId: activeCourse.meta.id,
+                                                moduleId: rec.moduleId ?? concept.moduleId,
+                                                conceptId: concept.id,
+                                                lang: rec.lang,
+                                                sourceLabel: conceptDisplayTitle,
+                                                selectedText: rec.text,
+                                                prefixContext: rec.prefixContext,
+                                                suffixContext: rec.suffixContext,
+                                              });
+                                            }
+                                          }}
+                                          className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-primary hover:bg-primary-soft/60 cursor-pointer"
+                                        >
+                                          <Edit3 className="h-3 w-3" strokeWidth={1.75} />
+                                          <span>{locale === 'en' ? 'Edit' : '编辑'}</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          data-testid={`custom-cloze-remove-${rec.id}`}
+                                          title={
+                                            alsoDeleteLinkedCard && linkedCard
+                                              ? locale === 'en'
+                                                ? 'Remove inline mask & delete linked flashcard'
+                                                : '删除正文挖空并删除关联闪卡'
+                                              : locale === 'en'
+                                                ? 'Delete inline cloze (keeps flashcard progress)'
+                                                : '删除正文挖空（保留闪卡进度）'
                                           }
-                                          return false;
-                                        };
-                                        if (!locateInDom()) {
-                                          ensureCardShowsLang(concept.id, rec.lang);
-                                          window.requestAnimationFrame(() => {
-                                            window.requestAnimationFrame(() => {
-                                              locateInDom();
+                                          onClick={() => {
+                                            handleClozeManagerRowLeave();
+                                            const cascade = alsoDeleteLinkedCard && Boolean(linkedCard);
+                                            void removeCustomInlineCloze(rec.id, {
+                                              alsoDeleteLinkedCard: cascade,
                                             });
-                                          });
-                                        }
-                                      }}
-                                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer"
-                                    >
-                                      <Crosshair className="h-3 w-3" strokeWidth={1.75} />
-                                      <span>{locale === 'en' ? 'Locate' : '定位'}</span>
-                                    </button>
+                                            showToast(
+                                              cascade
+                                                ? locale === 'en'
+                                                  ? 'Deleted custom cloze and its linked flashcard'
+                                                  : '已删除个人挖空及关联闪卡'
+                                                : locale === 'en'
+                                                  ? 'Deleted inline cloze (flashcard progress kept)'
+                                                  : '已删除正文挖空（闪卡学习进度已保留）',
+                                            );
+                                          }}
+                                          className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-sem-core hover:bg-sem-core-soft cursor-pointer"
+                                        >
+                                          <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                                          <span>{locale === 'en' ? 'Delete' : '删除'}</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Section 2: Active Course Default Clozes (Deletable uniformly via overlay + hover spotlight) */}
+                        {concept.clozeItems.length > 0 && (
+                          <div data-testid="cloze-manager-system-section" className="pt-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-1.5 px-0.5">
+                              <span className="text-[11px] font-semibold text-foreground">
+                                {locale === 'en'
+                                  ? `Course Default Clozes (${activeSystemClozes.length})`
+                                  : `课件默认挖空 (${activeSystemClozes.length})`}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground">
+                                {locale === 'en' ? 'Deletable · Recoverable' : '可删除，随时可恢复'}
+                              </span>
+                            </div>
+
+                            {activeSystemClozes.length > 0 && (
+                              <div className="space-y-1">
+                                {activeSystemClozes.map((item) => (
+                                  <div
+                                    key={item.id}
+                                    data-testid={`system-cloze-row-${item.id}`}
+                                    onMouseEnter={() =>
+                                      handleClozeManagerRowHover('system', item.id, item.lang)
+                                    }
+                                    onMouseLeave={handleClozeManagerRowLeave}
+                                    className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/35 px-2.5 py-1.5 text-xs hover:border-primary/45 transition-colors"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="shrink-0 rounded border border-border bg-surface px-1 py-0.2 font-mono text-[9.5px] font-medium text-muted-foreground">
+                                          {item.lang === 'zh' ? '中' : 'EN'}
+                                        </span>
+                                        <span className="truncate font-medium text-foreground">
+                                          {item.answer}
+                                        </span>
+                                      </div>
+                                      {item.hint && (
+                                        <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                                          {locale === 'en' ? `Hint: ${item.hint}` : `提示：${item.hint}`}
+                                        </div>
+                                      )}
+                                    </div>
 
                                     <button
                                       type="button"
-                                      data-testid={`custom-cloze-edit-${rec.id}`}
-                                      title={locale === 'en' ? 'Edit in Cloze Studio' : '在挖空工坊中编辑'}
-                                      onClick={() => {
-                                        setClozeManagerOpen(false);
-                                        if (linkedCard) {
-                                          openClozeStudio({
-                                            mode: 'edit',
-                                            courseId: activeCourse.meta.id,
-                                            moduleId: rec.moduleId ?? concept.moduleId,
-                                            conceptId: concept.id,
-                                            lang: rec.lang,
-                                            sourceLabel: conceptDisplayTitle,
-                                            editingCardId: linkedCard.id,
-                                          });
-                                        } else {
-                                          openClozeStudio({
-                                            mode: 'create',
-                                            courseId: activeCourse.meta.id,
-                                            moduleId: rec.moduleId ?? concept.moduleId,
-                                            conceptId: concept.id,
-                                            lang: rec.lang,
-                                            sourceLabel: conceptDisplayTitle,
-                                            selectedText: rec.text,
-                                            prefixContext: rec.prefixContext,
-                                            suffixContext: rec.suffixContext,
-                                          });
-                                        }
-                                      }}
-                                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-primary hover:bg-primary-soft/60 cursor-pointer"
-                                    >
-                                      <Edit3 className="h-3 w-3" strokeWidth={1.75} />
-                                      <span>{locale === 'en' ? 'Edit' : '编辑'}</span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      data-testid={`custom-cloze-remove-${rec.id}`}
-                                      title={
-                                        alsoDeleteLinkedCard && linkedCard
-                                          ? locale === 'en'
-                                            ? 'Remove inline mask & delete linked flashcard'
-                                            : '移除正文遮罩并删除关联闪卡'
-                                          : locale === 'en'
-                                            ? 'Remove inline mask only (keeps flashcard progress)'
-                                            : '仅移除正文挖空遮罩（保留闪卡进度）'
+                                      data-testid={`system-cloze-delete-${item.id}`}
+                                      aria-label={
+                                        locale === 'en'
+                                          ? `Delete default cloze ${item.answer}`
+                                          : `删除默认挖空：${item.answer}`
                                       }
                                       onClick={() => {
-                                        const cascade = alsoDeleteLinkedCard && Boolean(linkedCard);
-                                        void removeCustomInlineCloze(rec.id, {
-                                          alsoDeleteLinkedCard: cascade,
+                                        handleClozeManagerRowLeave();
+                                        void toggleSystemClozeSuppressed({
+                                          conceptId: concept.id,
+                                          clozeId: item.id,
+                                          suppressed: true,
                                         });
                                         showToast(
-                                          cascade
-                                            ? locale === 'en'
-                                              ? 'Removed custom cloze and its linked flashcard'
-                                              : '已移除个人挖空及关联闪卡'
-                                            : locale === 'en'
-                                              ? 'Removed inline cloze mask (flashcard progress kept)'
-                                              : '已移除正文挖空遮罩（闪卡学习进度已保留）',
+                                          locale === 'en'
+                                            ? 'Deleted default cloze (recoverable below)'
+                                            : '已删除该处默认挖空（可在下方随时恢复）',
                                         );
                                       }}
-                                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[11px] text-sem-core hover:bg-sem-core-soft cursor-pointer"
+                                      className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] text-sem-core hover:bg-sem-core-soft cursor-pointer"
                                     >
-                                      <span>{locale === 'en' ? 'Remove' : '移除'}</span>
+                                      <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                                      <span>{locale === 'en' ? 'Delete' : '删除'}</span>
                                     </button>
                                   </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Collapsible Recovery Tray for Deleted Default Clozes */}
+                            {removedSystemClozes.length > 0 && (
+                              <div className="pt-1 space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    data-testid="cloze-manager-removed-defaults-toggle"
+                                    aria-expanded={removedDefaultsExpanded}
+                                    onClick={() => setRemovedDefaultsExpanded((v) => !v)}
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                                  >
+                                    {removedDefaultsExpanded ? (
+                                      <ChevronUp className="h-3 w-3" strokeWidth={1.75} />
+                                    ) : (
+                                      <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+                                    )}
+                                    <span>
+                                      {locale === 'en'
+                                        ? `Deleted defaults (${removedSystemClozes.length})`
+                                        : `已删除的默认挖空 (${removedSystemClozes.length})`}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="cloze-manager-restore-all-defaults"
+                                    onClick={() => {
+                                      for (const item of removedSystemClozes) {
+                                        void toggleSystemClozeSuppressed({
+                                          conceptId: concept.id,
+                                          clozeId: item.id,
+                                          suppressed: false,
+                                        });
+                                      }
+                                      showToast(
+                                        locale === 'en'
+                                          ? 'Restored all default clozes on this card'
+                                          : '已恢复本卡全部课件默认挖空',
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-primary hover:underline cursor-pointer"
+                                  >
+                                    <RotateCcw className="h-2.5 w-2.5" strokeWidth={1.75} />
+                                    {locale === 'en' ? 'Restore all' : '全部恢复'}
+                                  </button>
                                 </div>
-                              );
-                            })}
+
+                                {removedDefaultsExpanded && (
+                                  <div className="space-y-1">
+                                    {removedSystemClozes.map((item) => (
+                                      <div
+                                        key={item.id}
+                                        data-testid={`system-cloze-removed-row-${item.id}`}
+                                        onMouseEnter={() =>
+                                          handleClozeManagerRowHover('system', item.id, item.lang)
+                                        }
+                                        onMouseLeave={handleClozeManagerRowLeave}
+                                        className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/70 bg-surface-subtle/25 px-2.5 py-1.5 text-xs"
+                                      >
+                                        <span className="min-w-0 flex-1 truncate text-muted-foreground line-through">
+                                          {item.answer}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          data-testid={`system-cloze-restore-${item.id}`}
+                                          onClick={() => {
+                                            handleClozeManagerRowLeave();
+                                            void toggleSystemClozeSuppressed({
+                                              conceptId: concept.id,
+                                              clozeId: item.id,
+                                              suppressed: false,
+                                            });
+                                          }}
+                                          className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] font-medium text-primary hover:bg-primary-soft/60 cursor-pointer"
+                                        >
+                                          <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                                          <span>{locale === 'en' ? 'Restore' : '恢复'}</span>
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>,
                 document.body,
               )}
@@ -1547,14 +1735,15 @@ export function KnowledgeCard({
           )}
         </div>
 
-        {/* Layer 3 · Full-Width Bidirectional Links Strip (Zero DOM when empty; collapses >6 chips) */}
+        {/* Layer 3 · Independent 3-Group Bidirectional Links Strip (each group on its own row; collapses only when >2 rows) */}
         {(() => {
           const topo = getConceptTopologyNeighborhood(activeCourse, concept.id, {
             maxAncestorHops: 1,
             maxDescendantHops: 1,
-            maxSharedParentSiblings: 3,
-            maxSameLayerPeers: 2,
+            maxSharedParentSiblings: 4,
+            maxSameLayerPeers: 3,
           });
+          const prereqs = Array.from(new Set(concept.prereqs));
           const unlocks = topo?.directChildren ?? [];
           const confusablePeers = compact
             ? []
@@ -1563,28 +1752,16 @@ export function KnowledgeCard({
                   ...(topo?.sharedParentSiblings ?? []),
                   ...(topo?.sameLayerPeers ?? []),
                 ]),
-              ).slice(0, 3);
-          const totalLinks =
-            concept.prereqs.length + unlocks.length + confusablePeers.length;
-          if (totalLinks === 0) {
+              ).slice(0, 5);
+          if (prereqs.length + unlocks.length + confusablePeers.length === 0) {
             return null;
           }
 
-          const DEFAULT_VISIBLE_LINKS = 6;
-          let remainingBudget = linksExpanded ? Infinity : DEFAULT_VISIBLE_LINKS;
-          const takeSlice = (ids: readonly string[]) => {
-            if (remainingBudget <= 0) return [];
-            const shown = ids.slice(0, remainingBudget);
-            remainingBudget -= shown.length;
-            return shown;
-          };
-
-          const visiblePrereqs = takeSlice(concept.prereqs);
-          const visibleUnlocks = takeSlice(unlocks);
-          const visiblePeers = takeSlice(confusablePeers);
-          const hiddenCount = Math.max(0, totalLinks - DEFAULT_VISIBLE_LINKS);
-
-          const renderConceptChip = (cid: string, tone: 'prereq' | 'unlock' | 'peer') => {
+          const renderConceptChip = (
+            cid: string,
+            tone: 'prereq' | 'unlock' | 'peer',
+            keyPrefix?: string,
+          ) => {
             const cRec = activeCourse.concepts[cid];
             const st = getConceptStatus(cid);
             const meta = MASTERY_STATUS_META[st];
@@ -1596,9 +1773,10 @@ export function KnowledgeCard({
               : cid;
             return (
               <button
-                key={`${tone}-${cid}`}
+                key={`${keyPrefix ?? tone}-${cid}`}
                 type="button"
-                data-testid={`concept-${tone}-chip-${cid}`}
+                data-testid={keyPrefix?.startsWith('measure-') ? undefined : `concept-${tone}-chip-${cid}`}
+                tabIndex={keyPrefix?.startsWith('measure-') ? -1 : undefined}
                 onClick={() => openConceptDrawer(cid, { fromDrawer: inDrawer })}
                 title={`${label} · ${meta.compactBadgeLabel}`}
                 className={cn(
@@ -1624,58 +1802,46 @@ export function KnowledgeCard({
           return (
             <div
               data-testid="concept-bidirectional-links"
-              className="w-full border-t border-border/55 pt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5"
+              className="w-full border-t border-border/55 pt-2 flex flex-col gap-1.5"
             >
-              {visiblePrereqs.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                    {t('study.prerequisites')}:
-                  </span>
-                  {visiblePrereqs.map((pid) => renderConceptChip(pid, 'prereq'))}
-                </div>
+              {prereqs.length > 0 && (
+                <RelationChipRow
+                  groupKey="prereq"
+                  label={
+                    locale === 'en'
+                      ? `${t('study.prerequisites')} (${prereqs.length}):`
+                      : `${t('study.prerequisites')} (${prereqs.length})：`
+                  }
+                  ids={prereqs}
+                  locale={locale}
+                  renderChip={(cid, kp) => renderConceptChip(cid, 'prereq', kp)}
+                />
               )}
-              {visibleUnlocks.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                    {locale === 'en'
+              {unlocks.length > 0 && (
+                <RelationChipRow
+                  groupKey="unlock"
+                  label={
+                    locale === 'en'
                       ? `Unlocks (${unlocks.length}):`
-                      : `解锁后续 (${unlocks.length})：`}
-                  </span>
-                  {visibleUnlocks.map((uid) => renderConceptChip(uid, 'unlock'))}
-                </div>
+                      : `解锁后续 (${unlocks.length})：`
+                  }
+                  ids={unlocks}
+                  locale={locale}
+                  renderChip={(cid, kp) => renderConceptChip(cid, 'unlock', kp)}
+                />
               )}
-              {visiblePeers.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                    {locale === 'en' ? 'Confusable peers:' : '易混近邻：'}
-                  </span>
-                  {visiblePeers.map((sid) => renderConceptChip(sid, 'peer'))}
-                </div>
-              )}
-              {hiddenCount > 0 && (
-                <button
-                  type="button"
-                  data-testid="concept-links-toggle-btn"
-                  aria-expanded={linksExpanded}
-                  onClick={() => setLinksExpanded((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle/75 px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  {linksExpanded ? (
-                    <>
-                      <span>{locale === 'en' ? 'Collapse links' : '收起关联'}</span>
-                      <ChevronUp className="h-3 w-3" strokeWidth={1.75} />
-                    </>
-                  ) : (
-                    <>
-                      <span>
-                        {locale === 'en'
-                          ? `Show ${hiddenCount} more`
-                          : `展开其余 ${hiddenCount} 项`}
-                      </span>
-                      <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
-                    </>
-                  )}
-                </button>
+              {confusablePeers.length > 0 && (
+                <RelationChipRow
+                  groupKey="peer"
+                  label={
+                    locale === 'en'
+                      ? `Confusable peers (${confusablePeers.length}):`
+                      : `易混近邻 (${confusablePeers.length})：`
+                  }
+                  ids={confusablePeers}
+                  locale={locale}
+                  renderChip={(cid, kp) => renderConceptChip(cid, 'peer', kp)}
+                />
               )}
             </div>
           );
@@ -1703,24 +1869,32 @@ export function KnowledgeCard({
             />
             <span className="min-w-0 flex-1 space-y-0.5">
               <span className="block text-[11px] font-medium text-muted-foreground">
-                {hasNote && annotationCount > 0
-                  ? locale === 'en'
-                    ? `Annotations · Note + ${annotationCount} AI Q&A`
-                    : `个人批注 · 手写 + ${annotationCount} 条 AI 问答`
-                  : annotationCount > 0
-                    ? locale === 'en'
-                      ? `Annotations · ${annotationCount} AI Q&A`
-                      : `个人批注 · ${annotationCount} 条 AI 问答`
-                    : locale === 'en'
-                      ? 'Annotations · Personal note'
-                      : '个人批注 · 手写批注'}
+                {(() => {
+                  const aiCount = annotations.filter(
+                    (a) => a.origin === 'ai' || a.origin === 'ai_edited',
+                  ).length;
+                  const userCount = totalAnnotationCount - aiCount;
+                  if (aiCount > 0 && userCount > 0) {
+                    return locale === 'en'
+                      ? `Annotations · ${totalAnnotationCount} (${userCount} personal · ${aiCount} AI)`
+                      : `批注 · 共 ${totalAnnotationCount} 条（${userCount} 条个人 · ${aiCount} 条 AI）`;
+                  }
+                  if (aiCount > 0) {
+                    return locale === 'en'
+                      ? `Annotations · ${aiCount} AI Q&A`
+                      : `批注 · ${aiCount} 条 AI 问答`;
+                  }
+                  return locale === 'en'
+                    ? `Annotations · ${totalAnnotationCount} personal`
+                    : `个人批注 · 共 ${totalAnnotationCount} 条`;
+                })()}
               </span>
               <span className="line-clamp-2 break-words text-xs leading-relaxed text-foreground/90">
-                {hasNote
+                {hasUnmigratedLegacyNote && annotations.length === 0
                   ? note.trim()
                   : (() => {
                       const latest = annotations[annotations.length - 1];
-                      if (!latest) return '';
+                      if (!latest) return note.trim();
                       const cleanExcerpt = stripMarkdownForPreview(latest.answerExcerpt, 160);
                       return latest.question
                         ? `Q: ${latest.question} — ${cleanExcerpt}`
@@ -1787,8 +1961,8 @@ export function KnowledgeCard({
         />
       </div>
 
-      {/* Footer Quick Links */}
-      {contextRec && contextRec.relatedQuestionIds.length > 0 && !inDrawer && (
+      {/* Footer Quick Links (In-drawer single-question inspection; supports drill-down inside drawer too) */}
+      {contextRec && contextRec.relatedQuestionIds.length > 0 && (
         <div className="mt-3.5 border-t border-border/70 pt-3">
           <div className="no-print flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>
@@ -1800,7 +1974,13 @@ export function KnowledgeCard({
                 <button
                   key={ref}
                   type="button"
-                  onClick={() => navigate({ view: 'exam', examId, questionId: qId })}
+                  data-testid={`concept-related-question-${ref}`}
+                  onClick={() =>
+                    openQuestionDrawer(
+                      { examId, questionId: qId, revealSolution: false },
+                      { fromDrawer: inDrawer },
+                    )
+                  }
                   className="rounded-md border border-border bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-primary hover:bg-primary-soft cursor-pointer"
                 >
                   {qId.toUpperCase()}

@@ -161,12 +161,20 @@ const EN_SHORTCUT_COPY: Record<ShortcutActionId, { label: string; description: s
     description: 'Open AI Tutor preloaded with the active concept context and prerequisites',
   },
   'flashcard-flip': {
-    label: 'Flip Flashcard / Confirm Good',
-    description: 'Reveal the back side, or confirm Good at the bottom of vertical feed',
+    label: 'Flip Flashcard Front / Back',
+    description: 'Toggle between the recall prompt and back answer without rating',
+  },
+  'flashcard-next': {
+    label: 'Next Flashcard (Auto Quick-Next)',
+    description: 'Advance to the next card on either face using your configured quick-next action (default Good)',
+  },
+  'flashcard-prev': {
+    label: 'Previous Flashcard (Undo Rating, max 5)',
+    description: 'Return to the previous card and automatically clear its rating (up to 5 steps)',
   },
   'flashcard-undo': {
-    label: 'Undo Last Review / Flip Front',
-    description: 'Undo the previous spaced-review grade or flip back to the prompt',
+    label: 'Undo Last Flashcard Rating',
+    description: 'Undo the previous spaced-review grade and return to that card',
   },
   'flashcard-rate-1': {
     label: 'Rate Flashcard: 1 Again',

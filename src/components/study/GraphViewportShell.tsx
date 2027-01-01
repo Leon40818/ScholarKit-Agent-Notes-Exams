@@ -167,6 +167,8 @@ export function GraphLockedNodeBar({
 
 export interface GraphViewportShellProps {
   isFullscreen: boolean;
+  /** When true, an outer host (ConceptGraph) owns the `fixed inset-0 z-40` fullscreen shell while this shell fills `flex-1 min-h-0`. */
+  externalFullscreen?: boolean;
   onToggleFullscreen: () => void;
   onExitFullscreen: () => void;
   /** When false (e.g. a node is locked or isolated), Escape clears selection first instead of exiting fullscreen. */
@@ -198,6 +200,7 @@ export interface GraphViewportShellProps {
  */
 export function GraphViewportShell({
   isFullscreen,
+  externalFullscreen = false,
   onToggleFullscreen,
   onExitFullscreen,
   canExitFullscreenOnEscape = true,
@@ -261,8 +264,9 @@ export function GraphViewportShell({
       data-testid={testId}
       className={cn(
         'space-y-3',
-        isFullscreen &&
+        isFullscreen && !externalFullscreen &&
           'fixed inset-y-0 left-0 right-0 z-40 flex flex-col bg-background p-4 sm:p-5 sk-drawer-aware-fixed-top',
+        isFullscreen && externalFullscreen && 'flex flex-1 min-h-0 flex-col',
         className,
       )}
     >

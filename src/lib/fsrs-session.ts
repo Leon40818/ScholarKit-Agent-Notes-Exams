@@ -68,6 +68,8 @@ export function saveFlashcardUiPrefsLocal(prefs: FlashcardUiPrefs): FlashcardUiP
   return norm;
 }
 
+export type QuickNextRating = 'good' | 'easy' | 'hard' | 'skip';
+
 export interface FsrsDeckSettings {
   requestRetention: number; // 0.80..0.95 (default 0.90)
   dailyNewLimit: number; // default 20
@@ -77,6 +79,8 @@ export interface FsrsDeckSettings {
   leechThreshold: number; // default 4
   /** Unified v4.5 scheduling mode: 'cram' (exam adaptive) | 'long_term' (score exponential) | 'fsrs' (smart curve). */
   schedulingMode?: SchedulingMode;
+  /** Default action executed by quick-next navigation (Right/J/swipe left). Defaults to 'good'. */
+  quickNextRating?: QuickNextRating;
   customFormulaEnabled?: boolean;
   customFormula?: string;
 }
@@ -89,6 +93,7 @@ export const DEFAULT_FSRS_DECK_SETTINGS: FsrsDeckSettings = {
   buryRelatedClozeSiblings: true,
   leechThreshold: 4,
   schedulingMode: 'fsrs',
+  quickNextRating: 'good',
   customFormulaEnabled: false,
   customFormula: '',
 };
@@ -184,6 +189,13 @@ export function normalizeFsrsDeckSettings(raw: unknown): FsrsDeckSettings {
     obj.schedulingMode === 'cram' || obj.schedulingMode === 'long_term' || obj.schedulingMode === 'fsrs'
       ? obj.schedulingMode
       : 'fsrs';
+  const quickNextRating: QuickNextRating =
+    obj.quickNextRating === 'good' ||
+    obj.quickNextRating === 'easy' ||
+    obj.quickNextRating === 'hard' ||
+    obj.quickNextRating === 'skip'
+      ? obj.quickNextRating
+      : 'good';
   const rawFormula = typeof obj.customFormula === 'string' ? obj.customFormula.trim().slice(0, 256) : '';
   const formulaValid = rawFormula ? validateCustomFormulaSandbox(rawFormula).ok : false;
   const customFormulaEnabled = Boolean(obj.customFormulaEnabled && formulaValid);
@@ -201,6 +213,7 @@ export function normalizeFsrsDeckSettings(raw: unknown): FsrsDeckSettings {
         : DEFAULT_FSRS_DECK_SETTINGS.buryRelatedClozeSiblings,
     leechThreshold,
     schedulingMode,
+    quickNextRating,
     customFormulaEnabled,
     customFormula: formulaValid ? rawFormula : '',
   };

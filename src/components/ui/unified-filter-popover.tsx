@@ -250,8 +250,11 @@ function TopCenterFilterPopover({
   return createPortal(
     <div
       data-testid={testId ? `${testId}-layer` : undefined}
-      style={{ top: 'calc(var(--sk-topbar-h, 3rem) + 8px)' }}
-      className="no-print pointer-events-none fixed left-0 sk-drawer-aware-fixed-top z-[var(--z-filter-popover)] flex justify-center px-3 sm:px-4"
+      style={{
+        top: 'calc(var(--sk-topbar-h, 3rem) + 8px)',
+        left: 'var(--sk-left-sidebar-offset, 0px)',
+      }}
+      className="no-print pointer-events-none fixed sk-drawer-aware-fixed-top z-[var(--z-filter-popover)] flex justify-center px-3 sm:px-4"
     >
       {panelContent}
     </div>,
