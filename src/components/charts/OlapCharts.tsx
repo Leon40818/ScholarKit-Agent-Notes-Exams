@@ -1,10 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   BookOpen,
   CheckCircle2,
   Clock,
+  Flame,
+  Gauge,
   Info,
   Layers,
   Sparkles,
@@ -40,7 +43,8 @@ import {
   describeDonutWedgePath,
   formatCompactSec,
   polarToCartesian,
-  scorePctColor,
+  scorePctFillColor,
+  scorePctInkColor,
   truncateLabel,
 } from '@/components/charts/chart-primitives';
 import { useI18n } from '@/lib/i18n';
@@ -112,7 +116,7 @@ export function AssessmentTypeDualAxisChart({
             {isEn ? 'Avg focus time (left)' : '平均专注用时（左轴）'}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-3.5 bg-sem-ok rounded-full" />
+            <span className="h-0.5 w-3.5 rounded-full" style={{ backgroundColor: CHART_COLORS.ok }} />
             {isEn ? 'Score % (right)' : '得分率 %（右轴）'}
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -302,7 +306,7 @@ export function AssessmentTypeDualAxisChart({
               cy={y}
               r={selectedTypes.includes(item.type) ? 5 : 3.8}
               fill={CHART_COLORS.surface}
-              stroke={scorePctColor(item.accuracyPct)}
+              stroke={scorePctFillColor(item.accuracyPct)}
               strokeWidth={2}
             />
             <text
@@ -311,7 +315,7 @@ export function AssessmentTypeDualAxisChart({
               textAnchor="middle"
               fontSize={9.5}
               fontWeight={600}
-              fill={scorePctColor(item.accuracyPct)}
+              fill={scorePctInkColor(item.accuracyPct)}
               className="font-mono"
             >
               {item.accuracyPct}%
@@ -454,7 +458,7 @@ export function DifficultyLadderAndMatrixChart({
                     </span>
                     <span
                       className="font-semibold"
-                      style={{ color: scorePctColor(b.accuracyPct) }}
+                      style={{ color: scorePctInkColor(b.accuracyPct) }}
                     >
                       {b.accuracyPct}%
                     </span>
@@ -465,7 +469,7 @@ export function DifficultyLadderAndMatrixChart({
                     className="h-full rounded-full transition-all duration-200"
                     style={{
                       width: `${clampNum(b.accuracyPct, 0, 100)}%`,
-                      backgroundColor: scorePctColor(b.accuracyPct),
+                      backgroundColor: scorePctFillColor(b.accuracyPct),
                     }}
                   />
                 </div>
@@ -595,7 +599,7 @@ function CrossMatrixTable({
                             : cell.scorePct >= 60
                               ? CHART_COLORS.warnSoft
                               : CHART_COLORS.coreSoft,
-                        color: scorePctColor(cell.scorePct),
+                        color: scorePctInkColor(cell.scorePct),
                       }}
                       title={`${isEn ? row.labelEn : row.labelZh} × ${isEn ? col.labelEn : col.labelZh}: ${cell.scorePct}% (${cell.questionCount}${isEn ? 'q' : '题'}, ${cell.avgActiveSec}s)`}
                     >
@@ -820,7 +824,7 @@ export function GapFirstNightingaleRoseChart({
                 ? selectedModuleIds.includes(sl.id)
                 : selectedConceptIds.includes(sl.id);
             const isActive = activeSlice?.id === sl.id;
-            const fill = scorePctColor(sl.scorePct);
+            const fill = scorePctFillColor(sl.scorePct);
 
             return (
               <g
@@ -862,9 +866,9 @@ export function GapFirstNightingaleRoseChart({
                 <path
                   d={petalPath}
                   fill={fill}
-                  fillOpacity={isSelected || isActive ? 0.85 : 0.42}
+                  fillOpacity={isSelected || isActive ? 0.86 : 0.52}
                   stroke={isSelected ? CHART_COLORS.fg : fill}
-                  strokeWidth={isSelected ? 1.8 : 1.1}
+                  strokeWidth={isSelected ? 1.8 : 1.15}
                   style={{ transition: 'fill-opacity 140ms ease' }}
                 />
                 {slices.length <= 10 && (
@@ -893,7 +897,7 @@ export function GapFirstNightingaleRoseChart({
             textAnchor="middle"
             fontSize={13}
             fontWeight={700}
-            fill={activeSlice ? scorePctColor(activeSlice.scorePct) : CHART_COLORS.fg}
+            fill={activeSlice ? scorePctInkColor(activeSlice.scorePct) : CHART_COLORS.fg}
             className="font-mono"
           >
             {activeSlice ? `${activeSlice.scorePct}%` : '—'}
@@ -1049,7 +1053,10 @@ export function SelfVsExamDumbbellChart({
               {isEn ? 'Self-rated mastery' : '笔记自评掌握'}
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-sem-ok" />
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: CHART_COLORS.ok }}
+              />
               {isEn ? 'Actual exam score' : '本场实考得分'}
             </span>
           </div>
@@ -1119,7 +1126,7 @@ export function SelfVsExamDumbbellChart({
                     <span className="mx-1 text-muted-foreground">→</span>
                     <span
                       className="font-semibold"
-                      style={{ color: scorePctColor(m.scorePct) }}
+                      style={{ color: scorePctInkColor(m.scorePct) }}
                     >
                       {isEn ? `Exam ${m.scorePct}%` : `实考 ${m.scorePct}%`}
                     </span>
@@ -1133,7 +1140,7 @@ export function SelfVsExamDumbbellChart({
                   <span className="shrink-0 font-mono text-[11px] tabular-nums">
                     <span
                       className="font-semibold"
-                      style={{ color: scorePctColor(m.scorePct) }}
+                      style={{ color: scorePctInkColor(m.scorePct) }}
                     >
                       {m.scorePct}%
                     </span>
@@ -1164,7 +1171,7 @@ export function SelfVsExamDumbbellChart({
                     className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
                     style={{
                       left: `${clampNum(m.scorePct, 2, 98)}%`,
-                      backgroundColor: scorePctColor(m.scorePct),
+                      backgroundColor: scorePctFillColor(m.scorePct),
                     }}
                   />
                 </div>
@@ -1175,7 +1182,7 @@ export function SelfVsExamDumbbellChart({
                       className="h-full rounded-full"
                       style={{
                         width: `${clampNum(m.scorePct, 0, 100)}%`,
-                        backgroundColor: scorePctColor(m.scorePct),
+                        backgroundColor: scorePctFillColor(m.scorePct),
                       }}
                     />
                   </div>
@@ -1290,6 +1297,28 @@ export function PacingPulseChart({
     ? [Math.min(brushDrag.start, brushDrag.current), Math.max(brushDrag.start, brushDrag.current)]
     : null;
 
+  const avgDeltaPct =
+    pacing.avgEstimatedSec > 0
+      ? Math.round(((pacing.avgActualSec - pacing.avgEstimatedSec) / pacing.avgEstimatedSec) * 100)
+      : 0;
+  const overBudgetPoints = [...pts]
+    .filter((p) => p.isOverBudget)
+    .sort((a, b) => b.actualSec - b.estimatedSec - (a.actualSec - a.estimatedSec));
+  const peakQuestions = (
+    overBudgetPoints.length > 0
+      ? overBudgetPoints
+      : [...pts].sort((a, b) => b.actualSec - a.actualSec)
+  ).slice(0, 2);
+  const timeSinkPoints = pts.filter((p) => p.isTimeSink);
+  const timeSinkTotalSec = timeSinkPoints.reduce((sum, p) => sum + p.actualSec, 0);
+  const staminaDiff = pacing.lateAccuracyPct - pacing.earlyAccuracyPct;
+  const staminaState: 'drop' | 'warmup' | 'steady' =
+    pacing.endCollapseDetected || staminaDiff <= -15
+      ? 'drop'
+      : staminaDiff >= 15
+        ? 'warmup'
+        : 'steady';
+
   return (
     <div className="space-y-2.5">
       {/* Touch-Friendly Quick Range Pills + Over-Budget Toggle */}
@@ -1332,20 +1361,32 @@ export function PacingPulseChart({
           </button>
         </div>
 
-        <div className="flex items-center gap-2.5 text-[11px] text-muted-foreground tabular-nums">
-          <span>
-            {isEn ? 'Early' : '前段'} <strong className="text-foreground">{pacing.earlyAccuracyPct}%</strong>
+        <div className="flex flex-wrap items-center gap-2.5 text-[10.5px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: CHART_COLORS.ok }} />
+            {isEn ? 'Correct' : '正确'}
           </span>
-          <span>
-            {isEn ? 'Mid' : '中段'} <strong className="text-foreground">{pacing.midAccuracyPct}%</strong>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: CHART_COLORS.warn }} />
+            {isEn ? 'Missed' : '失分'}
           </span>
-          <span>
-            {isEn ? 'Late' : '后段'}{' '}
-            <strong
-              className={pacing.endCollapseDetected ? 'text-sem-core' : 'text-foreground'}
-            >
-              {pacing.lateAccuracyPct}%
-            </strong>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: CHART_COLORS.core }} />
+            {isEn ? 'Time sink' : '超时卡壳'}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className="inline-block w-3 border-t border-dashed"
+              style={{ borderColor: CHART_COLORS.warn }}
+            />
+            {isEn ? 'Budget' : '预算线'}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className="inline-block w-3 border-t-2"
+              style={{ borderColor: CHART_COLORS.primary }}
+            />
+            {isEn ? '3Q trend' : '3题均线'}
           </span>
         </div>
       </div>
@@ -1558,6 +1599,183 @@ export function PacingPulseChart({
             {isEn ? 'Late-stage drop detected' : '后段正确率明显滑坡'}
           </span>
         )}
+      </div>
+
+      {/* 4-Column Hairline Pacing Micro-KPI Strip (Fills vertical balance & enables 1-click question drawer) */}
+      <div
+        data-testid="pacing-micro-kpi-strip"
+        className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border/70 border-y border-border/70 bg-surface-subtle/20"
+      >
+        {/* KPI 1: Avg Focus vs Budget */}
+        <div className="px-2.5 py-2 space-y-1">
+          <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+            <Gauge className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">{isEn ? 'Avg vs Budget' : '均题用时 / 预算'}</span>
+          </div>
+          <div className="flex items-baseline gap-1.5 font-mono text-xs tabular-nums">
+            <strong className="text-foreground">{pacing.avgActualSec}s</strong>
+            <span className="text-[10.5px] text-muted-foreground">/ {pacing.avgEstimatedSec}s</span>
+          </div>
+          <div
+            className="text-[10.5px] font-medium tabular-nums"
+            style={{
+              color:
+                avgDeltaPct > 15
+                  ? CHART_COLORS.coreInk
+                  : avgDeltaPct > 0
+                    ? CHART_COLORS.warnInk
+                    : CHART_COLORS.okInk,
+            }}
+          >
+            {avgDeltaPct > 15
+              ? isEn
+                ? `+${avgDeltaPct}% tight`
+                : `+${avgDeltaPct}% 偏紧`
+              : avgDeltaPct < -10
+                ? isEn
+                  ? `${avgDeltaPct}% headroom`
+                  : `${avgDeltaPct}% 充裕`
+                : isEn
+                  ? `${avgDeltaPct >= 0 ? '+' : ''}${avgDeltaPct}% on pace`
+                  : `${avgDeltaPct >= 0 ? '+' : ''}${avgDeltaPct}% 贴合预算`}
+          </div>
+        </div>
+
+        {/* KPI 2: Peak Over-Budget Questions (Click opens Question Drawer) */}
+        <div className="px-2.5 py-2 space-y-1">
+          <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+            <Clock className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">
+              {overBudgetPoints.length > 0
+                ? isEn
+                  ? 'Peak Over-Budget'
+                  : '超时卡壳峰值'
+                : isEn
+                  ? 'Longest Questions'
+                  : '耗时最高题目'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+            {peakQuestions.map((pq) => (
+              <button
+                key={pq.questionId}
+                type="button"
+                data-testid={`pacing-peak-q-${pq.questionId}`}
+                onClick={() => onClickQuestion?.(pq.questionId)}
+                disabled={!onClickQuestion}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors',
+                  pq.isTimeSink
+                    ? 'border-sem-core/40 bg-sem-core-soft/50 text-sem-core hover:border-sem-core'
+                    : pq.isOverBudget
+                      ? 'border-sem-warn/40 bg-sem-warn-soft/50 text-sem-warn hover:border-sem-warn'
+                      : 'border-border bg-surface text-foreground hover:border-primary/50',
+                  onClickQuestion ? 'cursor-pointer' : 'cursor-default',
+                )}
+                title={
+                  isEn
+                    ? `Click to inspect Q${pq.index + 1} (${pq.actualSec}s vs ${pq.estimatedSec}s budget)`
+                    : `点击在右侧抽屉查看 Q${pq.index + 1}（用时 ${pq.actualSec}s / 建议 ${pq.estimatedSec}s）`
+                }
+              >
+                <span className="font-semibold">Q{pq.index + 1}</span>
+                <span>{pq.actualSec}s</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* KPI 3: Three-Stage Stamina Curve */}
+        <div className="px-2.5 py-2 space-y-1">
+          <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+            <Activity className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">{isEn ? '3-Stage Stamina' : '三段耐力曲线'}</span>
+          </div>
+          <div className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-foreground">
+            <span>{pacing.earlyAccuracyPct}%</span>
+            <span className="text-muted-foreground">→</span>
+            <span>{pacing.midAccuracyPct}%</span>
+            <span className="text-muted-foreground">→</span>
+            <strong
+              style={{
+                color:
+                  staminaState === 'drop'
+                    ? CHART_COLORS.coreInk
+                    : staminaState === 'warmup'
+                      ? CHART_COLORS.okInk
+                      : undefined,
+              }}
+            >
+              {pacing.lateAccuracyPct}%
+            </strong>
+          </div>
+          <div
+            className="text-[10.5px] font-medium"
+            style={{
+              color:
+                staminaState === 'drop'
+                  ? CHART_COLORS.coreInk
+                  : staminaState === 'warmup'
+                    ? CHART_COLORS.okInk
+                    : CHART_COLORS.muted,
+            }}
+          >
+            {staminaState === 'drop'
+              ? isEn
+                ? 'Late fatigue drop'
+                : '后程滑坡'
+              : staminaState === 'warmup'
+                ? isEn
+                  ? 'Slow warmup, strong finish'
+                  : '慢热渐佳'
+                : isEn
+                  ? 'Steady endurance'
+                  : '稳健推进'}
+          </div>
+        </div>
+
+        {/* KPI 4: Time-Sink Traps (Click filters over-budget) */}
+        <div className="px-2.5 py-2 space-y-1">
+          <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+            <Flame className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">{isEn ? 'Time-Sink Traps' : '低效耗损题'}</span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1 font-mono text-xs tabular-nums">
+            <strong
+              style={{
+                color: timeSinkPoints.length > 0 ? CHART_COLORS.coreInk : CHART_COLORS.okInk,
+              }}
+            >
+              {timeSinkPoints.length} {isEn ? 'qs' : '题'}
+            </strong>
+            <span className="text-[10.5px] text-muted-foreground">
+              {timeSinkPoints.length > 0
+                ? formatCompactSec(timeSinkTotalSec, locale)
+                : isEn
+                  ? `${overBudgetPoints.length} over`
+                  : `超时 ${overBudgetPoints.length} 题`}
+            </span>
+          </div>
+          {overBudgetPoints.length > 0 ? (
+            <button
+              type="button"
+              onClick={onToggleOverBudget}
+              className="text-[10.5px] font-medium text-primary hover:underline cursor-pointer text-left"
+            >
+              {onlyOverBudget
+                ? isEn
+                  ? 'Showing over-budget'
+                  : '已筛选超时题'
+                : isEn
+                  ? 'Filter over-budget →'
+                  : '一键筛出超时题 →'}
+            </button>
+          ) : (
+            <div className="text-[10.5px] text-muted-foreground">
+              {isEn ? 'Zero time-sink traps' : '无死磕失分题'}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -2037,7 +2255,7 @@ export function ConceptLongitudinalChart({
                   cy={y}
                   r={4}
                   fill={CHART_COLORS.surface}
-                  stroke={scorePctColor(pt.scorePct)}
+                  stroke={scorePctFillColor(pt.scorePct)}
                   strokeWidth={2}
                 />
                 <text
@@ -2046,7 +2264,7 @@ export function ConceptLongitudinalChart({
                   textAnchor="middle"
                   fontSize={9.5}
                   fontWeight={600}
-                  fill={scorePctColor(pt.scorePct)}
+                  fill={scorePctInkColor(pt.scorePct)}
                   className="font-mono"
                 >
                   {pt.scorePct}%

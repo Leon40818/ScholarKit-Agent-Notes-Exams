@@ -65,6 +65,7 @@ import {
 import type { UiLocale } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { AiMarkdown } from '../AiMarkdown';
 import {
   formatCompactTelemetry,
@@ -2098,12 +2099,12 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                     <label className="text-[10.5px] font-medium text-muted-foreground">
                       {isEn ? 'Target Concept' : '挂载目标知识点'}
                     </label>
-                    <select
-                      aria-label={isEn ? 'Select target concept' : '选择目标知识点'}
+                    <UnifiedSelect<string>
+                      ariaLabel={isEn ? 'Select target concept' : '选择目标知识点'}
                       data-testid="ai-annotation-concept-select"
+                      size="xs"
                       value={inlineAnnotationDraft.targetConceptId}
-                      onChange={(e) => {
-                        const nextCid = e.target.value;
+                      onChange={(nextCid) => {
                         actionsRef.current.setInlineAnnotationDraft((prev) => {
                           if (!prev) return prev;
                           const matchesOrigin =
@@ -2118,37 +2119,38 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                           };
                         });
                       }}
-                      className="h-7 w-full min-w-0 max-w-full rounded border border-border bg-surface-subtle/50 px-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                    >
-                      {recommendedAnnotationConceptIds.length > 0 && (
-                        <optgroup label={isEn ? 'Recommended Concepts' : '推荐关联知识点'}>
-                          {recommendedAnnotationConceptIds.map((cid) => {
+                      className="w-full"
+                      wrapOptionLabels
+                      preferredPopoverWidth={320}
+                      triggerClassName="bg-surface-subtle/50"
+                      options={[
+                        ...recommendedAnnotationConceptIds
+                          .map((cid) => {
                             const rec = activeCourse.concepts[cid];
                             if (!rec) return null;
                             const modOrd = moduleOrderMap.get(rec.concept.moduleId);
-                            return (
-                              <option key={`rec-${cid}`} value={cid}>
-                                {modOrd !== undefined ? `[M${modOrd}] ` : ''}
-                                {isEn
+                            return {
+                              value: cid,
+                              label: `${modOrd !== undefined ? `[M${modOrd}] ` : ''}${
+                                isEn
                                   ? `${rec.concept.titleEn} (${rec.concept.titleZh})`
-                                  : `${rec.concept.titleZh} (${rec.concept.titleEn})`}
-                              </option>
-                            );
-                          })}
-                        </optgroup>
-                      )}
-                      <optgroup label={isEn ? 'All Course Concepts' : '课程全部知识点'}>
-                        {orderedCourseConcepts
+                                  : `${rec.concept.titleZh} (${rec.concept.titleEn})`
+                              }`,
+                              group: isEn ? 'Recommended Concepts' : '推荐关联知识点',
+                            };
+                          })
+                          .filter((x): x is NonNullable<typeof x> => x !== null),
+                        ...orderedCourseConcepts
                           .filter((item) => !recommendedSet.has(item.id))
-                          .map((item) => (
-                            <option key={`all-${item.id}`} value={item.id}>
-                              {isEn
-                                ? `[M${item.moduleOrder}] ${item.titleEn} (${item.titleZh})`
-                                : `[M${item.moduleOrder}] ${item.titleZh} (${item.titleEn})`}
-                            </option>
-                          ))}
-                      </optgroup>
-                    </select>
+                          .map((item) => ({
+                            value: item.id,
+                            label: isEn
+                              ? `[M${item.moduleOrder}] ${item.titleEn} (${item.titleZh})`
+                              : `[M${item.moduleOrder}] ${item.titleZh} (${item.titleEn})`,
+                            group: isEn ? 'All Course Concepts' : '课程全部知识点',
+                          })),
+                      ]}
+                    />
                     {inlineAnnotationDraft.availableAnchors.length > 0 &&
                       inlineAnnotationDraft.originConceptId &&
                       inlineAnnotationDraft.targetConceptId !==
@@ -2420,11 +2422,11 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                       {isEn ? 'Save as Personal Learning Memory' : '保存为个人学习记忆'}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <select
-                        aria-label={isEn ? 'Memory type' : '记忆类型'}
+                      <UnifiedSelect<AiMemoryKind>
+                        size="2xs"
+                        ariaLabel={isEn ? 'Memory type' : '记忆类型'}
                         value={inlineMemoryDraft.kind}
-                        onChange={(e) => {
-                          const nextKind = e.target.value as AiMemoryKind;
+                        onChange={(nextKind) => {
                           actionsRef.current.setInlineMemoryDraft((prev) =>
                             prev
                               ? {
@@ -2436,16 +2438,15 @@ const AiMessageCardImpl: React.FC<AiMessageCardProps> = (props) => {
                               : prev,
                           );
                         }}
-                        className="h-6 rounded border border-border bg-surface-subtle px-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
-                      >
-                        {(
+                        minPopoverWidth={128}
+                        triggerClassName="bg-surface-subtle"
+                        options={(
                           ['preference', 'misconception', 'mnemonic', 'exam_focus'] as AiMemoryKind[]
-                        ).map((k) => (
-                          <option key={k} value={k}>
-                            {actionsRef.current.getMemoryKindLabel(k)}
-                          </option>
-                        ))}
-                      </select>
+                        ).map((k) => ({
+                          value: k,
+                          label: actionsRef.current.getMemoryKindLabel(k),
+                        }))}
+                      />
                       {inlineMemoryDraft.kind === 'preference' && (
                         <label className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground cursor-pointer">
                           <input

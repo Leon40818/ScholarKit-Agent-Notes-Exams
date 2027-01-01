@@ -4,14 +4,22 @@
  */
 
 export const CHART_COLORS = {
-  primary: 'var(--color-primary, #4f46e5)',
-  primarySoft: 'var(--color-primary-soft, rgba(79, 70, 229, 0.14))',
-  ok: 'var(--color-sem-ok, #16a34a)',
-  okSoft: 'var(--color-sem-ok-soft, rgba(22, 163, 74, 0.14))',
-  warn: 'var(--color-sem-warn, #d97706)',
-  warnSoft: 'var(--color-sem-warn-soft, rgba(217, 119, 6, 0.15))',
-  core: 'var(--color-sem-core, #dc2626)',
-  coreSoft: 'var(--color-sem-core-soft, rgba(220, 38, 38, 0.14))',
+  primary: 'var(--sk-chart-primary, var(--color-primary, #4f46e5))',
+  primarySoft: 'var(--sk-chart-primary-soft, rgba(79, 70, 229, 0.15))',
+  ok: 'var(--sk-chart-ok, #10b981)',
+  okSoft: 'var(--sk-chart-ok-soft, rgba(16, 185, 129, 0.14))',
+  okInk: 'var(--sk-chart-ok-ink, #047857)',
+  warn: 'var(--sk-chart-warn, #f59e0b)',
+  warnSoft: 'var(--sk-chart-warn-soft, rgba(245, 158, 11, 0.16))',
+  warnInk: 'var(--sk-chart-warn-ink, #b45309)',
+  core: 'var(--sk-chart-core, #f43f5e)',
+  coreSoft: 'var(--sk-chart-core-soft, rgba(244, 63, 94, 0.14))',
+  coreInk: 'var(--sk-chart-core-ink, #be123c)',
+  l2: 'var(--sk-chart-l2, #fb923c)',
+  l4: 'var(--sk-chart-l4, #14b8a6)',
+  accent: 'var(--sk-chart-accent, #0ea5e9)',
+  accentSoft: 'var(--sk-chart-accent-soft, rgba(14, 165, 233, 0.14))',
+  neutral: 'var(--sk-chart-neutral, #94a3b8)',
   fg: 'var(--color-foreground, #18181b)',
   muted: 'var(--color-muted-foreground, #71717a)',
   border: 'var(--color-border, #e4e4e7)',
@@ -24,10 +32,23 @@ export function clampNum(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
-export function scorePctColor(pct: number): string {
+/** Graphic fill color for bars, petals, progress fills, and stroke dots (clear & vibrant). */
+export function scorePctFillColor(pct: number): string {
   if (pct >= 80) return CHART_COLORS.ok;
   if (pct >= 60) return CHART_COLORS.warn;
   return CHART_COLORS.core;
+}
+
+/** Text ink color for percentage labels and heatmap numbers (WCAG AA >= 4.5:1 crisp legibility). */
+export function scorePctInkColor(pct: number): string {
+  if (pct >= 80) return CHART_COLORS.okInk;
+  if (pct >= 60) return CHART_COLORS.warnInk;
+  return CHART_COLORS.coreInk;
+}
+
+/** Backward-compatible alias mapped to high-contrast ink color for text readouts. */
+export function scorePctColor(pct: number): string {
+  return scorePctInkColor(pct);
 }
 
 export function scorePctSoftBg(pct: number): string {

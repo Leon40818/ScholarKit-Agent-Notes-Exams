@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import type { ListPageSizeOption } from '@/hooks/useListView';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -62,24 +63,23 @@ export function ListPaginationBar({
       </span>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex items-center gap-1.5 text-[11px]">
+        <div className="inline-flex items-center gap-1.5 text-[11px]">
           <span>{isEn ? 'Per page' : '每页'}</span>
-          <select
-            aria-label={isEn ? 'Items per page' : '每页条数'}
+          <UnifiedSelect<string>
+            size="xs"
+            ariaLabel={isEn ? 'Items per page' : '每页条数'}
             value={String(pageSize)}
-            onChange={(e) => {
-              const raw = e.target.value;
+            onChange={(raw) => {
               onPageSizeChange(raw === 'all' ? 'all' : (Number(raw) as ListPageSizeOption));
             }}
-            className="h-7 rounded-md border border-border bg-surface px-2 text-xs text-foreground tabular-nums"
-          >
-            {pageSizeOptions.map((opt) => (
-              <option key={String(opt)} value={String(opt)}>
-                {opt === 'all' ? (isEn ? 'All' : '全部') : String(opt)}
-              </option>
-            ))}
-          </select>
-        </label>
+            minPopoverWidth={92}
+            triggerClassName="tabular-nums"
+            options={pageSizeOptions.map((opt) => ({
+              value: String(opt),
+              label: opt === 'all' ? (isEn ? 'All' : '全部') : String(opt),
+            }))}
+          />
+        </div>
 
         {totalPages > 1 && (
           <div className="inline-flex items-center gap-1">

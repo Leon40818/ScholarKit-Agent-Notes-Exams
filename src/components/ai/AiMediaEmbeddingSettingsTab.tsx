@@ -88,6 +88,7 @@ import { useStudy } from '@/engine/study-context';
 import { Button } from '@/components/ui/button';
 import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { useI18n } from '@/lib/i18n';
@@ -1258,14 +1259,15 @@ export function AiMediaEmbeddingSettingsTab({
                         label={isEn ? 'Rerank Provider' : '重排协议厂商'}
                         htmlFor="ai-rerank-provider"
                       />
-                      <select
+                      <UnifiedSelect<AiRerankProvider>
                         id="ai-rerank-provider"
                         data-testid="ai-rerank-provider-select"
+                        size="md"
                         disabled={vaultLocked}
+                        ariaLabel={isEn ? 'Rerank Provider' : '重排协议厂商'}
                         value={rerank.provider}
-                        onChange={(e) => {
+                        onChange={(nextProv) => {
                           if (vaultLocked) return;
-                          const nextProv = e.target.value as AiRerankProvider;
                           const prevDef = CUSTOM_RERANK_DEFAULTS[rerank.provider];
                           const nextDef = CUSTOM_RERANK_DEFAULTS[nextProv];
                           setFetchedRerankModels([]);
@@ -1281,16 +1283,19 @@ export function AiMediaEmbeddingSettingsTab({
                                 : rerank.model,
                           });
                         }}
-                        className={inputCls}
-                      >
-                        <option value="openai-compatible">
-                          OpenAI Compatible / SiliconFlow / vLLM (/rerank)
-                        </option>
-                        <option value="jina">Jina Reranker (/v1/rerank)</option>
-                        <option value="cohere">Cohere Rerank (/v2/rerank)</option>
-                        <option value="dashscope">DashScope (gte-rerank)</option>
-                        <option value="voyage">Voyage AI Rerank (/v1/rerank)</option>
-                      </select>
+                        className="w-full"
+                        wrapOptionLabels
+                        options={[
+                          {
+                            value: 'openai-compatible',
+                            label: 'OpenAI Compatible / SiliconFlow / vLLM (/rerank)',
+                          },
+                          { value: 'jina', label: 'Jina Reranker (/v1/rerank)' },
+                          { value: 'cohere', label: 'Cohere Rerank (/v2/rerank)' },
+                          { value: 'dashscope', label: 'DashScope (gte-rerank)' },
+                          { value: 'voyage', label: 'Voyage AI Rerank (/v1/rerank)' },
+                        ]}
+                      />
                     </div>
 
                     <div className="space-y-1">
@@ -1930,24 +1935,29 @@ export function AiMediaEmbeddingSettingsTab({
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         <div className="space-y-1">
                           <FormFieldHeader label={isEn ? 'Protocol' : '接口协议'} htmlFor="ai-emb-proto" />
-                          <select
+                          <UnifiedSelect<'openai-compatible' | 'gemini'>
                             id="ai-emb-proto"
+                            size="md"
                             disabled={vaultLocked}
+                            ariaLabel={isEn ? 'Protocol' : '接口协议'}
                             value={emb.provider}
-                            onChange={(e) => {
+                            onChange={(nextVal) => {
                               if (vaultLocked) return;
                               setFetchedEmbModels([]);
                               updateEmb({
-                                provider: e.target.value === 'gemini' ? 'gemini' : 'openai-compatible',
+                                provider: nextVal === 'gemini' ? 'gemini' : 'openai-compatible',
                               });
                             }}
-                            className={inputCls}
-                          >
-                            <option value="openai-compatible">
-                              OpenAI / SiliconFlow / Ollama (/embeddings)
-                            </option>
-                            <option value="gemini">Google Gemini (:embedContent)</option>
-                          </select>
+                            className="w-full"
+                            wrapOptionLabels
+                            options={[
+                              {
+                                value: 'openai-compatible',
+                                label: 'OpenAI / SiliconFlow / Ollama (/embeddings)',
+                              },
+                              { value: 'gemini', label: 'Google Gemini (:embedContent)' },
+                            ]}
+                          />
                         </div>
                         <div className="space-y-1">
                           <FormFieldHeader
@@ -2253,20 +2263,24 @@ export function AiMediaEmbeddingSettingsTab({
               )}
               <div className="space-y-1">
                 <FormFieldHeader label={isEn ? 'Image Protocol' : '接口协议'} htmlFor="ai-img-proto" />
-                <select
+                <UnifiedSelect<AiImageProtocol>
                   id="ai-img-proto"
+                  size="md"
                   disabled={vaultLocked}
+                  ariaLabel={isEn ? 'Image Protocol' : '接口协议'}
                   value={img.protocol}
-                  onChange={(e) => {
+                  onChange={(next) => {
                     if (vaultLocked) return;
-                    updateImg({ protocol: e.target.value as AiImageProtocol });
+                    updateImg({ protocol: next });
                   }}
-                  className={inputCls}
-                >
-                  <option value="siliconflow-images">SiliconFlow Images (FLUX / Kolors)</option>
-                  <option value="openai-images">OpenAI Images (gpt-image-1 / dall-e-3)</option>
-                  <option value="gemini-image">Google Gemini Image</option>
-                </select>
+                  className="w-full"
+                  wrapOptionLabels
+                  options={[
+                    { value: 'siliconflow-images', label: 'SiliconFlow Images (FLUX / Kolors)' },
+                    { value: 'openai-images', label: 'OpenAI Images (gpt-image-1 / dall-e-3)' },
+                    { value: 'gemini-image', label: 'Google Gemini Image' },
+                  ]}
+                />
               </div>
               <div className="space-y-1">
                 <FormFieldHeader label={isEn ? 'Image Model ID' : '生图模型 ID'} htmlFor="ai-img-model" />
@@ -2335,19 +2349,20 @@ export function AiMediaEmbeddingSettingsTab({
 
               <div className="space-y-1 sm:col-span-2">
                 <FormFieldHeader label={isEn ? 'Default Aspect Ratio' : '默认画幅'} htmlFor="ai-img-ar" />
-                <select
+                <UnifiedSelect<AiImageAspectRatio>
                   id="ai-img-ar"
+                  size="md"
+                  ariaLabel={isEn ? 'Default Aspect Ratio' : '默认画幅'}
                   value={img.defaultAspectRatio}
-                  onChange={(e) =>
-                    updateImg({ defaultAspectRatio: e.target.value as AiImageAspectRatio })
-                  }
-                  className={inputCls}
-                >
-                  <option value="16:9">16:9 (Widescreen)</option>
-                  <option value="1:1">1:1 (Square)</option>
-                  <option value="4:3">4:3 (Slide / Diagram)</option>
-                  <option value="3:4">3:4 (Portrait)</option>
-                </select>
+                  onChange={(next) => updateImg({ defaultAspectRatio: next })}
+                  className="w-full"
+                  options={[
+                    { value: '16:9', label: '16:9 (Widescreen)' },
+                    { value: '1:1', label: '1:1 (Square)' },
+                    { value: '4:3', label: '4:3 (Slide / Diagram)' },
+                    { value: '3:4', label: '3:4 (Portrait)' },
+                  ]}
+                />
               </div>
             </div>
 
@@ -2417,50 +2432,59 @@ export function AiMediaEmbeddingSettingsTab({
                   label={isEn ? 'Search Routing Mode' : '搜索方式'}
                   htmlFor="ai-ws-routing"
                 />
-                <select
+                <UnifiedSelect<AiWebSearchRoutingMode>
                   id="ai-ws-routing"
                   data-testid="ai-setting-websearch-routing"
+                  size="md"
+                  ariaLabel={isEn ? 'Search Routing Mode' : '搜索方式'}
                   value={webSearch.routingMode}
-                  onChange={(e) =>
-                    updateWebSearch({ routingMode: e.target.value as AiWebSearchRoutingMode })
-                  }
-                  className={inputCls}
-                >
-                  <option value="auto">
-                    {isEn
-                      ? 'Auto (Independent provider -> Native search)'
-                      : '自动选择（优先独立搜索引擎 → 模型原生兜底）'}
-                  </option>
-                  <option value="provider_only">
-                    {isEn ? 'Independent Provider Only' : '仅用独立搜索引擎'}
-                  </option>
-                  <option value="native_only">
-                    {isEn ? 'Model Native Search Only' : '仅用模型官方原生联网'}
-                  </option>
-                </select>
+                  onChange={(next) => updateWebSearch({ routingMode: next })}
+                  className="w-full"
+                  wrapOptionLabels
+                  options={[
+                    {
+                      value: 'auto',
+                      label: isEn
+                        ? 'Auto (Independent provider -> Native search)'
+                        : '自动选择（优先独立搜索引擎 → 模型原生兜底）',
+                    },
+                    {
+                      value: 'provider_only',
+                      label: isEn ? 'Independent Provider Only' : '仅用独立搜索引擎',
+                    },
+                    {
+                      value: 'native_only',
+                      label: isEn ? 'Model Native Search Only' : '仅用模型官方原生联网',
+                    },
+                  ]}
+                />
               </div>
               <div className="space-y-1">
                 <FormFieldHeader
                   label={isEn ? 'Independent Search Provider' : '独立搜索引擎'}
                   htmlFor="ai-ws-provider"
                 />
-                <select
+                <UnifiedSelect<AiWebSearchProvider>
                   id="ai-ws-provider"
                   data-testid="ai-setting-websearch-provider"
+                  size="md"
                   disabled={vaultLocked}
+                  ariaLabel={isEn ? 'Independent Search Provider' : '独立搜索引擎'}
                   value={webSearch.provider}
-                  onChange={(e) => {
+                  onChange={(next) => {
                     if (vaultLocked) return;
-                    updateWebSearch({ provider: e.target.value as AiWebSearchProvider });
+                    updateWebSearch({ provider: next });
                   }}
-                  className={inputCls}
-                >
-                  <option value="tavily">Tavily (Web + Images)</option>
-                  <option value="serper">Serper Google (Web + Images + Videos)</option>
-                  <option value="brave">Brave Search (Web + Images + Videos)</option>
-                  <option value="exa">Exa Neural Search</option>
-                  <option value="searxng">SearXNG (Self-Hosted Direct Only)</option>
-                </select>
+                  className="w-full"
+                  wrapOptionLabels
+                  options={[
+                    { value: 'tavily', label: 'Tavily (Web + Images)' },
+                    { value: 'serper', label: 'Serper Google (Web + Images + Videos)' },
+                    { value: 'brave', label: 'Brave Search (Web + Images + Videos)' },
+                    { value: 'exa', label: 'Exa Neural Search' },
+                    { value: 'searxng', label: 'SearXNG (Self-Hosted Direct Only)' },
+                  ]}
+                />
               </div>
 
               {webSearch.provider === 'searxng' ? (
@@ -2538,54 +2562,60 @@ export function AiMediaEmbeddingSettingsTab({
                   label={isEn ? 'Web Image Retrieval' : '图片检索策略'}
                   htmlFor="ai-ws-img-policy"
                 />
-                <select
+                <UnifiedSelect<AiWebSearchMediaPolicy>
                   id="ai-ws-img-policy"
                   data-testid="ai-setting-websearch-images-policy"
+                  size="md"
+                  ariaLabel={isEn ? 'Web Image Retrieval' : '图片检索策略'}
                   value={webSearch.includeImages}
-                  onChange={(e) =>
-                    updateWebSearch({ includeImages: e.target.value as AiWebSearchMediaPolicy })
-                  }
-                  className={inputCls}
-                >
-                  <option value="auto">
-                    {isEn
-                      ? 'On-demand (Recommended · saves credits)'
-                      : '按需自动（仅明确要求找图时触发，推荐）'}
-                  </option>
-                  <option value="off">
-                    {isEn ? 'Always Off (Text only)' : '始终关闭（纯文字检索）'}
-                  </option>
-                  <option value="always">
-                    {isEn ? 'Always Include (+1 request/turn)' : '始终附带（每次多 1 次搜图请求）'}
-                  </option>
-                </select>
+                  onChange={(next) => updateWebSearch({ includeImages: next })}
+                  className="w-full"
+                  wrapOptionLabels
+                  options={[
+                    {
+                      value: 'auto',
+                      label: isEn
+                        ? 'On-demand (Recommended · saves credits)'
+                        : '按需自动（仅明确要求找图时触发，推荐）',
+                    },
+                    { value: 'off', label: isEn ? 'Always Off (Text only)' : '始终关闭（纯文字检索）' },
+                    {
+                      value: 'always',
+                      label: isEn ? 'Always Include (+1 request/turn)' : '始终附带（每次多 1 次搜图请求）',
+                    },
+                  ]}
+                />
               </div>
               <div className="space-y-1">
                 <FormFieldHeader
                   label={isEn ? 'Video Retrieval' : '视频检索策略'}
                   htmlFor="ai-ws-vid-policy"
                 />
-                <select
+                <UnifiedSelect<AiWebSearchMediaPolicy>
                   id="ai-ws-vid-policy"
                   data-testid="ai-setting-websearch-videos-policy"
+                  size="md"
+                  ariaLabel={isEn ? 'Video Retrieval' : '视频检索策略'}
                   value={webSearch.includeVideos}
-                  onChange={(e) =>
-                    updateWebSearch({ includeVideos: e.target.value as AiWebSearchMediaPolicy })
-                  }
-                  className={inputCls}
-                >
-                  <option value="auto">
-                    {isEn
-                      ? 'On-demand (Recommended · saves credits)'
-                      : '按需自动（仅明确要求找视频时触发，推荐）'}
-                  </option>
-                  <option value="off">{isEn ? 'Always Off (Text only)' : '始终关闭'}</option>
-                  <option value="always">
-                    {isEn
-                      ? 'Always Include (+1 request/turn)'
-                      : '始终附带（每次多 1 次搜视频请求）'}
-                  </option>
-                </select>
+                  onChange={(next) => updateWebSearch({ includeVideos: next })}
+                  className="w-full"
+                  wrapOptionLabels
+                  options={[
+                    {
+                      value: 'auto',
+                      label: isEn
+                        ? 'On-demand (Recommended · saves credits)'
+                        : '按需自动（仅明确要求找视频时触发，推荐）',
+                    },
+                    { value: 'off', label: isEn ? 'Always Off (Text only)' : '始终关闭' },
+                    {
+                      value: 'always',
+                      label: isEn
+                        ? 'Always Include (+1 request/turn)'
+                        : '始终附带（每次多 1 次搜视频请求）',
+                    },
+                  ]}
+                />
               </div>
             </div>
 

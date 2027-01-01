@@ -84,6 +84,8 @@ import {
 import { ShortcutHelpDialog } from '@/components/shell/ShortcutHelpDialog';
 import { FlagMicroToastHost } from '@/components/study/FlagPickerPopover';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { HoverMarqueeText } from '@/components/ui/hover-marquee-text';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
 import {
   formatStudyColorTooltip,
@@ -1110,19 +1112,50 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       {courses.length > 1 && (
-        <select
+        <UnifiedSelect<string>
+          data-testid="sidebar-course-switcher"
+          size="sm"
           value={activeCourse.meta.id}
-          onChange={(e) => selectCourse(e.target.value)}
-          aria-label={kbCopy.switcherAriaLabel}
-          className="mt-3 w-full rounded-md border border-border bg-surface-subtle px-2.5 py-1.5 text-xs text-foreground"
-        >
-          {courses.map((c) => (
-            <option key={c.meta.id} value={c.meta.id}>
-              {c.meta.code ? `${c.meta.code} · ` : ''}
-              {pickText(c.meta.title)}
-            </option>
-          ))}
-        </select>
+          onChange={selectCourse}
+          ariaLabel={kbCopy.switcherAriaLabel}
+          hoverMarquee
+          wrapOptionLabels
+          preferredPopoverWidth={296}
+          className="mt-3 w-full"
+          triggerClassName="bg-surface-subtle/75 hover:bg-surface-subtle"
+          options={courses.map((c) => {
+            const titleText = pickText(c.meta.title);
+            const conceptTotal = Object.keys(c.concepts).length;
+            return {
+              value: c.meta.id,
+              label: c.meta.code ? `${c.meta.code} · ${titleText}` : titleText,
+              badge: c.meta.code || undefined,
+              description:
+                locale === 'en'
+                  ? `${c.modules.length} units · ${conceptTotal} concepts`
+                  : `${c.modules.length} 单元 · ${conceptTotal} 知识点`,
+            };
+          })}
+          renderTriggerValue={(selected, isHovered) => {
+            if (!selected) return null;
+            const current = courses.find((c) => c.meta.id === selected.value);
+            const titleOnly = current ? pickText(current.meta.title) : selected.label;
+            return (
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                {current?.meta.code && (
+                  <span className="shrink-0 rounded bg-primary-soft/80 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-primary">
+                    {current.meta.code}
+                  </span>
+                )}
+                <HoverMarqueeText
+                  text={titleOnly}
+                  active={isHovered}
+                  textClassName="font-medium text-foreground"
+                />
+              </span>
+            );
+          }}
+        />
       )}
     </div>
   );

@@ -1261,7 +1261,7 @@ export function ExamWorkbench({
         <MediaSplitLayout active={!showReport}>
           <div
             className={cn(
-              'mx-auto grid max-w-[78rem] grid-cols-1 gap-6 px-4',
+              'mx-auto grid max-w-6xl grid-cols-1 gap-6',
               isSplitActive ? 'py-5' : 'py-6',
               isSplitLeft || drawerOpen ? '2xl:grid-cols-[1fr_248px]' : 'lg:grid-cols-[1fr_256px]',
             )}

@@ -39,6 +39,7 @@ import { buildExamCoachPrompt } from '@/lib/exam-report-export';
 import { getDaysUntilExam, loadCourseExamDate } from '@/lib/exam-sprint';
 import { ASSESSMENT_TYPE_META, DIFFICULTY_BAND_META } from '@/lib/exam-taxonomy';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { useI18n } from '@/lib/i18n';
 import { ExamShareStudioDialog } from './ExamShareStudioDialog';
 import {
@@ -52,6 +53,16 @@ import {
   SelfVsExamDumbbellChart,
   TypeTimingDrilldownChart,
 } from '@/components/charts/OlapCharts';
+import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
+import {
+  routeAssessmentTypeInsight,
+  routeDifficultyMatrixInsight,
+  routeHabitsCertaintyInsight,
+  routePacingPulseInsight,
+  routeSelfVsExamInsight,
+  routeWeaknessRoseInsight,
+  type ChartInsightAction,
+} from '@/lib/chart-insight-router';
 import {
   DataLedgerTable,
   type DataLedgerColumn,
@@ -249,6 +260,8 @@ export interface ExamDiagnosticWorkspaceProps {
   /** Optional list of selectable attempts for quick switching (e.g. from Analytics Archive). */
   availableAttempts?: readonly ExamAttemptRecord[];
   onSelectAttempt?: (attemptId: string) => void;
+  /** When embedded inside an outer width-constrained shell (AnalyticsDashboard / AnalyticsDemoApp), drop duplicate horizontal padding & max-width so edges align 1:1. */
+  embedded?: boolean;
   onBack?: () => void;
   onReviewAll?: () => void;
   onJumpToQuestion?: (questionId: string) => void;
@@ -265,6 +278,7 @@ export function ExamDiagnosticWorkspace({
   passingPercent,
   availableAttempts,
   onSelectAttempt,
+  embedded = false,
   onBack,
   onReviewAll,
   onJumpToQuestion,
@@ -537,6 +551,97 @@ export function ExamDiagnosticWorkspace({
     getConceptStatus,
     fsrsCards,
   ]);
+
+  // Reactive rule-routed pedagogical insights for all 6 diagnostic charts (updates live on cross-filter)
+  const diagnosticInsights = useMemo(
+    () => ({
+      assessmentType: routeAssessmentTypeInsight(
+        typeChartReport.assessmentTypes,
+        typeChartReport.scorePct,
+      ),
+      difficultyMatrix: routeDifficultyMatrixInsight(
+        difficultyChartReport.difficultyBands,
+        difficultyChartReport.difficultyCliff,
+        baseReport.crossMatrices.unitByType,
+        baseReport.crossMatrices.difficultyTierByType,
+      ),
+      weaknessRose: routeWeaknessRoseInsight(
+        moduleChartReport.moduleRollup,
+        moduleChartReport.conceptMatrix,
+        activeReport.rootCauseCandidates,
+      ),
+      selfVsExam: routeSelfVsExamInsight(
+        moduleChartReport.moduleRollup,
+        adaptiveProfile.masteryRatingTier !== 'degraded',
+      ),
+      pacingPulse: routePacingPulseInsight(pacingChartReport.pacing),
+      habitsCertainty: routeHabitsCertaintyInsight(
+        filteredFacts,
+        activeReport.confidenceCalibration,
+        activeReport.eliminationAudit,
+        activeReport.answerChangeAudit,
+        activeReport.scorePct,
+        activeReport.trueMasteryPct,
+      ),
+    }),
+    [
+      typeChartReport,
+      difficultyChartReport,
+      baseReport.crossMatrices,
+      moduleChartReport,
+      activeReport,
+      adaptiveProfile.masteryRatingTier,
+      pacingChartReport,
+      filteredFacts,
+    ],
+  );
+
+  const handleDiagnosticInsightAction = useCallback(
+    (action: ChartInsightAction) => {
+      switch (action.kind) {
+        case 'filter_type':
+          if (action.payload) {
+            dispatch({ type: 'TOGGLE_ASSESSMENT_TYPE', value: action.payload as AssessmentType });
+            pulseZone3();
+          }
+          break;
+        case 'filter_band':
+          if (action.payload) {
+            dispatch({ type: 'TOGGLE_DIFFICULTY_BAND', value: action.payload as DifficultyBand });
+          }
+          break;
+        case 'filter_module':
+          if (action.payload) {
+            dispatch({ type: 'TOGGLE_MODULE', value: action.payload });
+          }
+          break;
+        case 'filter_concept':
+          if (action.payload) {
+            dispatch({ type: 'TOGGLE_CONCEPT', value: action.payload, openProfile: true });
+            pulseZone3();
+          }
+          break;
+        case 'filter_over_budget':
+          dispatch({ type: 'TOGGLE_OVER_BUDGET' });
+          break;
+        case 'filter_eliminated':
+          dispatch({ type: 'TOGGLE_LOSS_REASON', value: 'eliminated_correct' });
+          break;
+        case 'open_concept':
+          if (action.payload) openConceptDrawer(action.payload);
+          break;
+        case 'open_question':
+          if (action.payload && onJumpToQuestion) onJumpToQuestion(action.payload);
+          break;
+        case 'jump_flashcards':
+          navigate({ view: 'flashcards' });
+          break;
+        default:
+          break;
+      }
+    },
+    [navigate, onJumpToQuestion, openConceptDrawer, pulseZone3],
+  );
 
   // Selected Step-1 remediation concepts
   const [selectedStep1Ids, setSelectedStep1Ids] = useState<string[]>(
@@ -991,7 +1096,11 @@ export function ExamDiagnosticWorkspace({
   return (
     <div
       data-testid="exam-diagnostic-workspace"
-      className="mx-auto max-w-[78rem] space-y-5 px-4 py-5 pb-16"
+      className={
+        embedded
+          ? 'w-full space-y-5 pb-12'
+          : 'mx-auto max-w-6xl space-y-5 py-5 pb-16'
+      }
     >
       {/* ZONE 1: Compact Decision Header + 4 Hairline KPIs + Loss Bar + Top-3 Verdict Strip */}
       <header className="rounded-xl border border-border bg-surface overflow-hidden">
@@ -1031,23 +1140,26 @@ export function ExamDiagnosticWorkspace({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {/* Optional Historical Attempt Switcher */}
             {availableAttempts && availableAttempts.length > 1 && onSelectAttempt && (
-              <select
+              <UnifiedSelect<string>
+                size="sm"
+                align="end"
                 value={currentAttemptId ?? ''}
-                onChange={(e) => onSelectAttempt(e.target.value)}
-                aria-label={isEn ? 'Switch historical attempt' : '切换历史测验记录'}
-                className="h-8 max-w-[200px] rounded-md border border-border bg-surface-subtle px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
-              >
-                {availableAttempts.map((att) => {
+                onChange={onSelectAttempt}
+                ariaLabel={isEn ? 'Switch historical attempt' : '切换历史测验记录'}
+                className="w-[200px]"
+                preferredPopoverWidth={260}
+                wrapOptionLabels
+                options={availableAttempts.map((att) => {
                   const pct =
                     att.totalMarks > 0 ? Math.round((att.earnedMarks / att.totalMarks) * 100) : 0;
                   const dt = (att.finishedAt ?? att.startedAt).slice(5, 10);
-                  return (
-                    <option key={att.id} value={att.id}>
-                      {dt} · {att.title || att.examId} ({pct}%)
-                    </option>
-                  );
+                  return {
+                    value: att.id,
+                    label: `${dt} · ${att.title || att.examId}`,
+                    badge: `${pct}%`,
+                  };
                 })}
-              </select>
+              />
             )}
 
             {/* Secondary actions tucked cleanly beside single primary CTA */}
@@ -1349,34 +1461,48 @@ export function ExamDiagnosticWorkspace({
             </div>
 
             {state.zone2LeftTab === 'type_dual' ? (
-              <AssessmentTypeDualAxisChart
-                types={typeChartReport.assessmentTypes}
-                selectedTypes={state.filter.assessmentTypes ?? []}
-                onSelectType={(type) => {
-                  dispatch({ type: 'TOGGLE_ASSESSMENT_TYPE', value: type });
-                  pulseZone3();
-                }}
-                onDrillType={(type) => {
-                  dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
-                  pulseZone3();
-                }}
-              />
+              <>
+                <AssessmentTypeDualAxisChart
+                  types={typeChartReport.assessmentTypes}
+                  selectedTypes={state.filter.assessmentTypes ?? []}
+                  onSelectType={(type) => {
+                    dispatch({ type: 'TOGGLE_ASSESSMENT_TYPE', value: type });
+                    pulseZone3();
+                  }}
+                  onDrillType={(type) => {
+                    dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
+                    pulseZone3();
+                  }}
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.assessmentType}
+                  onAction={handleDiagnosticInsightAction}
+                  compact
+                />
+              </>
             ) : (
-              <DifficultyLadderAndMatrixChart
-                bands={difficultyChartReport.difficultyBands}
-                cliff={difficultyChartReport.difficultyCliff}
-                selectedBands={state.filter.difficultyBands ?? []}
-                onSelectBand={(band) => dispatch({ type: 'TOGGLE_DIFFICULTY_BAND', value: band })}
-                unitByType={baseReport.crossMatrices.unitByType}
-                difficultyTierByType={baseReport.crossMatrices.difficultyTierByType}
-                selectedModules={state.filter.moduleIds ?? []}
-                selectedTypes={state.filter.assessmentTypes ?? []}
-                selectedTiers={state.filter.difficultyTiers ?? []}
-                onSelectMatrixCell={({ moduleId, tier, type }) => {
-                  dispatch({ type: 'SET_MATRIX_CELL', moduleId, tier, assessmentType: type });
-                  pulseZone3();
-                }}
-              />
+              <>
+                <DifficultyLadderAndMatrixChart
+                  bands={difficultyChartReport.difficultyBands}
+                  cliff={difficultyChartReport.difficultyCliff}
+                  selectedBands={state.filter.difficultyBands ?? []}
+                  onSelectBand={(band) => dispatch({ type: 'TOGGLE_DIFFICULTY_BAND', value: band })}
+                  unitByType={baseReport.crossMatrices.unitByType}
+                  difficultyTierByType={baseReport.crossMatrices.difficultyTierByType}
+                  selectedModules={state.filter.moduleIds ?? []}
+                  selectedTypes={state.filter.assessmentTypes ?? []}
+                  selectedTiers={state.filter.difficultyTiers ?? []}
+                  onSelectMatrixCell={({ moduleId, tier, type }) => {
+                    dispatch({ type: 'SET_MATRIX_CELL', moduleId, tier, assessmentType: type });
+                    pulseZone3();
+                  }}
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.difficultyMatrix}
+                  onAction={handleDiagnosticInsightAction}
+                  compact
+                />
+              </>
             )}
           </div>
 
@@ -1405,26 +1531,40 @@ export function ExamDiagnosticWorkspace({
             </div>
 
             {state.zone2RightTab === 'rose' ? (
-              <GapFirstNightingaleRoseChart
-                modules={moduleChartReport.moduleRollup}
-                concepts={moduleChartReport.conceptMatrix}
-                selectedModuleIds={state.filter.moduleIds ?? []}
-                selectedConceptIds={state.filter.conceptIds ?? []}
-                onSelectModule={(mid) => {
-                  dispatch({ type: 'TOGGLE_MODULE', value: mid });
-                }}
-                onSelectConcept={(cid) => {
-                  dispatch({ type: 'TOGGLE_CONCEPT', value: cid, openProfile: true });
-                  pulseZone3();
-                }}
-              />
+              <>
+                <GapFirstNightingaleRoseChart
+                  modules={moduleChartReport.moduleRollup}
+                  concepts={moduleChartReport.conceptMatrix}
+                  selectedModuleIds={state.filter.moduleIds ?? []}
+                  selectedConceptIds={state.filter.conceptIds ?? []}
+                  onSelectModule={(mid) => {
+                    dispatch({ type: 'TOGGLE_MODULE', value: mid });
+                  }}
+                  onSelectConcept={(cid) => {
+                    dispatch({ type: 'TOGGLE_CONCEPT', value: cid, openProfile: true });
+                    pulseZone3();
+                  }}
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.weaknessRose}
+                  onAction={handleDiagnosticInsightAction}
+                  compact
+                />
+              </>
             ) : (
-              <SelfVsExamDumbbellChart
-                modules={moduleChartReport.moduleRollup}
-                adaptiveProfile={adaptiveProfile}
-                selectedModuleIds={state.filter.moduleIds ?? []}
-                onSelectModule={(mid) => dispatch({ type: 'TOGGLE_MODULE', value: mid })}
-              />
+              <>
+                <SelfVsExamDumbbellChart
+                  modules={moduleChartReport.moduleRollup}
+                  adaptiveProfile={adaptiveProfile}
+                  selectedModuleIds={state.filter.moduleIds ?? []}
+                  onSelectModule={(mid) => dispatch({ type: 'TOGGLE_MODULE', value: mid })}
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.selfVsExam}
+                  onAction={handleDiagnosticInsightAction}
+                  compact
+                />
+              </>
             )}
           </div>
         </div>
@@ -1472,41 +1612,65 @@ export function ExamDiagnosticWorkspace({
             </div>
 
             {state.zone3Stage.kind === 'type_drill' && typeDrilldownData ? (
-              <TypeTimingDrilldownChart
-                drilldown={typeDrilldownData}
-                onClickQuestion={onJumpToQuestion}
-                onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
-              />
+              <>
+                <TypeTimingDrilldownChart
+                  drilldown={typeDrilldownData}
+                  onClickQuestion={onJumpToQuestion}
+                  onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.assessmentType}
+                  onAction={handleDiagnosticInsightAction}
+                />
+              </>
             ) : state.zone3Stage.kind === 'concept_profile' && conceptProfileData ? (
-              <ConceptLongitudinalChart
-                conceptRow={conceptProfileData.row}
-                history={conceptProfileData.history}
-                onOpenNote={(cid) => openConceptDrawer(cid)}
-                onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
-              />
+              <>
+                <ConceptLongitudinalChart
+                  conceptRow={conceptProfileData.row}
+                  history={conceptProfileData.history}
+                  onOpenNote={(cid) => openConceptDrawer(cid)}
+                  onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.weaknessRose}
+                  onAction={handleDiagnosticInsightAction}
+                />
+              </>
             ) : state.zone3Stage.kind === 'habits' ? (
-              <ConfidenceAndHabitsPanel
-                facts={filteredFacts}
-                adaptiveProfile={adaptiveProfile}
-                confidenceCalibration={activeReport.confidenceCalibration}
-                eliminationAudit={activeReport.eliminationAudit}
-                answerChangeAudit={activeReport.answerChangeAudit}
-                selectedCertainties={state.filter.behavioralCertainties ?? []}
-                onSelectCertainty={(c) => dispatch({ type: 'TOGGLE_CERTAINTY', value: c })}
-                onFilterEliminatedCorrect={() =>
-                  dispatch({ type: 'TOGGLE_LOSS_REASON', value: 'eliminated_correct' })
-                }
-              />
+              <>
+                <ConfidenceAndHabitsPanel
+                  facts={filteredFacts}
+                  adaptiveProfile={adaptiveProfile}
+                  confidenceCalibration={activeReport.confidenceCalibration}
+                  eliminationAudit={activeReport.eliminationAudit}
+                  answerChangeAudit={activeReport.answerChangeAudit}
+                  selectedCertainties={state.filter.behavioralCertainties ?? []}
+                  onSelectCertainty={(c) => dispatch({ type: 'TOGGLE_CERTAINTY', value: c })}
+                  onFilterEliminatedCorrect={() =>
+                    dispatch({ type: 'TOGGLE_LOSS_REASON', value: 'eliminated_correct' })
+                  }
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.habitsCertainty}
+                  onAction={handleDiagnosticInsightAction}
+                />
+              </>
             ) : (
-              <PacingPulseChart
-                pacing={pacingChartReport.pacing}
-                totalQuestionCount={baseFacts.length}
-                activeRange={state.filter.questionIndexRange}
-                onlyOverBudget={state.filter.onlyOverBudget}
-                onSelectRange={(range) => dispatch({ type: 'SET_INDEX_RANGE', range })}
-                onToggleOverBudget={() => dispatch({ type: 'TOGGLE_OVER_BUDGET' })}
-                onClickQuestion={onJumpToQuestion}
-              />
+              <>
+                <PacingPulseChart
+                  pacing={pacingChartReport.pacing}
+                  totalQuestionCount={baseFacts.length}
+                  activeRange={state.filter.questionIndexRange}
+                  onlyOverBudget={state.filter.onlyOverBudget}
+                  onSelectRange={(range) => dispatch({ type: 'SET_INDEX_RANGE', range })}
+                  onToggleOverBudget={() => dispatch({ type: 'TOGGLE_OVER_BUDGET' })}
+                  onClickQuestion={onJumpToQuestion}
+                />
+                <ChartInsightBanner
+                  insight={diagnosticInsights.pacingPulse}
+                  onAction={handleDiagnosticInsightAction}
+                />
+              </>
             )}
           </div>
 
@@ -1750,22 +1914,16 @@ export function ExamDiagnosticWorkspace({
           activeFilterChips={activeFilterChips}
           onClearAllFilters={() => dispatch({ type: 'CLEAR_ALL' })}
           leftControls={
-            <div className="inline-flex rounded-md border border-border bg-surface p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => dispatch({ type: 'SET_LEDGER_MODE', mode: 'questions' })}
-                className="rounded bg-primary-soft px-2 py-0.5 font-medium text-primary cursor-pointer"
-              >
-                {isEn ? 'By Question' : '按题目明细'}
-              </button>
-              <button
-                type="button"
-                onClick={() => dispatch({ type: 'SET_LEDGER_MODE', mode: 'concepts' })}
-                className="rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                {isEn ? 'By Concept' : '按知识点汇总'}
-              </button>
-            </div>
+            <SegmentedControl<'questions' | 'concepts'>
+              size="xs"
+              ariaLabel={isEn ? 'Ledger view mode' : '明细汇总维度切换'}
+              value={state.ledgerMode}
+              onChange={(mode) => dispatch({ type: 'SET_LEDGER_MODE', mode })}
+              items={[
+                { id: 'questions', label: isEn ? 'By Question' : '按题目明细' },
+                { id: 'concepts', label: isEn ? 'By Concept' : '按知识点汇总' },
+              ]}
+            />
           }
           rightControls={
             <button
@@ -1818,22 +1976,16 @@ export function ExamDiagnosticWorkspace({
           activeFilterChips={activeFilterChips}
           onClearAllFilters={() => dispatch({ type: 'CLEAR_ALL' })}
           leftControls={
-            <div className="inline-flex rounded-md border border-border bg-surface p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => dispatch({ type: 'SET_LEDGER_MODE', mode: 'questions' })}
-                className="rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                {isEn ? 'By Question' : '按题目明细'}
-              </button>
-              <button
-                type="button"
-                onClick={() => dispatch({ type: 'SET_LEDGER_MODE', mode: 'concepts' })}
-                className="rounded bg-primary-soft px-2 py-0.5 font-medium text-primary cursor-pointer"
-              >
-                {isEn ? 'By Concept' : '按知识点汇总'}
-              </button>
-            </div>
+            <SegmentedControl<'questions' | 'concepts'>
+              size="xs"
+              ariaLabel={isEn ? 'Ledger view mode' : '明细汇总维度切换'}
+              value={state.ledgerMode}
+              onChange={(mode) => dispatch({ type: 'SET_LEDGER_MODE', mode })}
+              items={[
+                { id: 'questions', label: isEn ? 'By Question' : '按题目明细' },
+                { id: 'concepts', label: isEn ? 'By Concept' : '按知识点汇总' },
+              ]}
+            />
           }
           onRowClick={(c) => {
             dispatch({

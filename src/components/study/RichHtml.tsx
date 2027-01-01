@@ -134,6 +134,7 @@ export function RichHtml({
   const revealedClozeKeysRef = useRef<Set<string>>(new Set());
   const localMaskedClozeKeysRef = useRef<Set<string>>(new Set());
   const lastPointerTypeRef = useRef<string>('mouse');
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const {
     activeCourse,
@@ -366,8 +367,8 @@ export function RichHtml({
         btn.setAttribute(
           'title',
           isEn
-            ? 'Click to toggle mask / answer · Select text to remove cloze'
-            : '点击切换显示答案 / 挖空遮挡 · 划选文字可删除挖空',
+            ? 'Single-click to toggle mask / answer · Drag or double-click to select text'
+            : '单击切换遮挡 / 显示答案 · 拖选或双击可选中文字删除挖空',
         );
       }
       const isShowingAnswer = masked
@@ -625,12 +626,13 @@ export function RichHtml({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     lastPointerTypeRef.current = e.pointerType || 'mouse';
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
   };
 
   /**
    * Clean `handleClick` precedence (zero hover `×` accidental deletion):
    * (1) `e.altKey && clozeBtn` (power-user quick remove keeping highlight)
-   * (2) Direct click on `.sk-cloze` (with collapsed selection) toggles between answer & mask in BOTH modes
+   * (2) Direct single-click on `.sk-cloze` (<=4px drag, collapsed selection, e.detail === 1) toggles mask/answer
    * (3) Pure `[data-sk-hl-id]` Alt+Click removal / touch highlight chip
    */
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -651,10 +653,18 @@ export function RichHtml({
       return;
     }
 
-    // (2) Direct click on any `.sk-cloze` toggles between revealed answer & masked blank (never fires during text selection!)
+    // (2) Direct single-click on any `.sk-cloze` toggles between revealed answer & masked blank
+    //     Never fires during text selection, drag (>4px), or double/triple-click word selection!
     if (clozeBtn) {
       const sel = typeof window !== 'undefined' ? window.getSelection() : null;
       if (sel && !sel.isCollapsed) {
+        return;
+      }
+      if (e.detail >= 2) {
+        return;
+      }
+      const down = pointerDownPosRef.current;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) {
         return;
       }
       setTouchClozeChip(null);

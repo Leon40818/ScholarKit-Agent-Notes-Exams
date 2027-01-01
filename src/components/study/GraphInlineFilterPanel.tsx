@@ -29,6 +29,7 @@ import {
   IMPORTANCE_TIER_META,
 } from '@/lib/concept-importance';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { MASTERY_LEVELS } from '@/lib/mastery';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
@@ -591,55 +592,64 @@ function GraphInlineFilterPanelInner({
           {/* Single Scope Selector (DAG: Modules; Bubble: Topic Clusters + Modules) */}
           {mode === 'dag' ? (
             activeCourse.modules.length > 1 && (
-              <select
+              <UnifiedSelect<string>
                 data-testid="graph-scope-select"
+                size="sm"
                 value={dagModuleFilter}
-                onChange={(e) => onDagModuleFilterChange(e.target.value)}
-                aria-label={isEn ? 'Filter graph by chapter' : '按章节筛选图谱'}
-                className="h-8 max-w-[220px] min-w-0 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
-              >
-                <option value="all">
-                  {isEn ? `All modules (${scopeCountTotal})` : `全部章节 (${scopeCountTotal})`}
-                </option>
-                {activeCourse.modules.map((m) => (
-                  <option key={m.meta.id} value={m.meta.id}>
-                    {m.meta.week ? `Week ${m.meta.week} · ` : ''}
-                    {pickText(m.meta.title)} ({m.conceptIds.length})
-                  </option>
-                ))}
-              </select>
+                onChange={onDagModuleFilterChange}
+                ariaLabel={isEn ? 'Filter graph by chapter' : '按章节筛选图谱'}
+                hoverMarquee
+                wrapOptionLabels
+                className="max-w-[220px] min-w-0"
+                preferredPopoverWidth={270}
+                triggerClassName="bg-background"
+                options={[
+                  {
+                    value: 'all',
+                    label: isEn ? 'All modules' : '全部章节',
+                    badge: String(scopeCountTotal),
+                  },
+                  ...activeCourse.modules.map((m) => ({
+                    value: m.meta.id,
+                    label: `${m.meta.week ? `Week ${m.meta.week} · ` : ''}${pickText(m.meta.title)}`,
+                    badge: String(m.conceptIds.length),
+                  })),
+                ]}
+              />
             )
           ) : (
-            <select
+            <UnifiedSelect<string>
               data-testid="graph-scope-select"
+              size="sm"
               value={bubbleScopeFilter}
-              onChange={(e) => onBubbleScopeFilterChange(e.target.value)}
-              aria-label={isEn ? 'Filter by cluster or chapter' : '按主题组或章节筛选'}
-              className="h-8 max-w-[220px] min-w-0 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
-            >
-              <option value="all">
-                {isEn ? 'All topics / chapters' : '全部主题 / 章节'}
-              </option>
-              {bubbleClusters.length > 0 && (
-                <optgroup label={isEn ? 'Topic Clusters' : '自动主题分组'}>
-                  {bubbleClusters.map((c) => (
-                    <option key={`c-${c.id}`} value={`cluster:${c.id}`}>
-                      {(isEn ? c.labelEn : c.labelZh).slice(0, 22)} ({c.count})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {activeCourse.modules.length > 1 && (
-                <optgroup label={isEn ? 'Course Chapters' : '所属章节'}>
-                  {activeCourse.modules.map((m) => (
-                    <option key={`m-${m.meta.id}`} value={`module:${m.meta.id}`}>
-                      {m.meta.week ? `W${m.meta.week} ` : `U${m.meta.order} `}
-                      {pickText(m.meta.title).slice(0, 20)} ({m.conceptIds.length})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+              onChange={onBubbleScopeFilterChange}
+              ariaLabel={isEn ? 'Filter by cluster or chapter' : '按主题组或章节筛选'}
+              hoverMarquee
+              wrapOptionLabels
+              className="max-w-[220px] min-w-0"
+              preferredPopoverWidth={270}
+              triggerClassName="bg-background"
+              options={[
+                {
+                  value: 'all',
+                  label: isEn ? 'All topics / chapters' : '全部主题 / 章节',
+                },
+                ...bubbleClusters.map((c) => ({
+                  value: `cluster:${c.id}`,
+                  label: isEn ? c.labelEn : c.labelZh,
+                  badge: String(c.count),
+                  group: isEn ? 'Topic Clusters' : '自动主题分组',
+                })),
+                ...(activeCourse.modules.length > 1
+                  ? activeCourse.modules.map((m) => ({
+                      value: `module:${m.meta.id}`,
+                      label: `${m.meta.week ? `W${m.meta.week} · ` : `U${m.meta.order} · `}${pickText(m.meta.title)}`,
+                      badge: String(m.conceptIds.length),
+                      group: isEn ? 'Course Chapters' : '所属章节',
+                    }))
+                  : []),
+              ]}
+            />
           )}
 
           {/* Quick Single-Truth Hide Low Priority (C/D) Switch */}

@@ -32,6 +32,7 @@ import {
   isLocalFileOnlyActive,
 } from '@/engine/local-file-mount';
 import { useStudy } from '@/engine/study-context';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
@@ -709,33 +710,33 @@ export function ErrorNotebook() {
                   }
                   collapsedBar={
                     <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                         <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                        <select
+                        <UnifiedSelect<DateRangePreset>
                           data-testid="errors-date-bar-preset"
+                          size="xs"
+                          ariaLabel={locale === 'en' ? 'Date range' : '日期范围'}
                           value={errorDateFilter.preset}
-                          onChange={(e) => {
-                            const preset = e.target.value as DateRangePreset;
+                          onChange={(preset) => {
                             setErrorDateFilter(
                               preset === 'all'
                                 ? { ...DEFAULT_DATE_RANGE_FILTER }
                                 : { ...errorDateFilter, preset },
                             );
                           }}
-                          className={cn(
-                            'h-7 rounded-lg border px-2 text-[11px] font-medium focus:border-primary focus:outline-none cursor-pointer',
+                          minPopoverWidth={136}
+                          triggerClassName={cn(
+                            'font-medium',
                             errorDateActive
                               ? 'border-primary/45 bg-primary-soft/45 text-primary'
-                              : 'border-border bg-surface-subtle/45 text-foreground hover:bg-surface-subtle',
+                              : 'bg-surface-subtle/45 hover:bg-surface-subtle',
                           )}
-                        >
-                          {datePresets.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {locale === 'en' ? p.en : p.zh}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          options={datePresets.map((p) => ({
+                            value: p.id,
+                            label: locale === 'en' ? p.en : p.zh,
+                          }))}
+                        />
+                      </div>
 
                       {errorDateFilter.preset === 'custom' && (
                         <div className="inline-flex items-center gap-1">
@@ -773,21 +774,22 @@ export function ErrorNotebook() {
                         </div>
                       )}
 
-                      <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                         <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                        <select
+                        <UnifiedSelect<ErrorSortMode>
                           data-testid="errors-date-bar-sort"
+                          size="xs"
+                          ariaLabel={locale === 'en' ? 'Sort errors' : '错题排序'}
                           value={errorSort}
-                          onChange={(e) => setErrorSort(e.target.value as ErrorSortMode)}
-                          className="h-7 rounded-lg border border-border bg-surface-subtle/45 px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle focus:border-primary focus:outline-none cursor-pointer"
-                        >
-                          {ERROR_SORT_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {locale === 'en' ? opt.labelEn : opt.labelZh}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          onChange={setErrorSort}
+                          minPopoverWidth={148}
+                          triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
+                          options={ERROR_SORT_OPTIONS.map((opt) => ({
+                            value: opt.value,
+                            label: locale === 'en' ? opt.labelEn : opt.labelZh,
+                          }))}
+                        />
+                      </div>
                     </div>
                   }
                   activeChipsBar={
@@ -1153,33 +1155,33 @@ export function ErrorNotebook() {
                 }
                 collapsedBar={
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                       <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      <select
+                      <UnifiedSelect<DateRangePreset>
                         data-testid="weak-date-bar-preset"
+                        size="xs"
+                        ariaLabel={locale === 'en' ? 'Date range' : '日期范围'}
                         value={weakDateFilter.preset}
-                        onChange={(e) => {
-                          const preset = e.target.value as DateRangePreset;
+                        onChange={(preset) => {
                           setWeakDateFilter(
                             preset === 'all'
                               ? { ...DEFAULT_DATE_RANGE_FILTER }
                               : { ...weakDateFilter, preset },
                           );
                         }}
-                        className={cn(
-                          'h-7 rounded-lg border px-2 text-[11px] font-medium focus:border-primary focus:outline-none cursor-pointer',
+                        minPopoverWidth={136}
+                        triggerClassName={cn(
+                          'font-medium',
                           weakDateActive
                             ? 'border-primary/45 bg-primary-soft/45 text-primary'
-                            : 'border-border bg-surface-subtle/45 text-foreground hover:bg-surface-subtle',
+                            : 'bg-surface-subtle/45 hover:bg-surface-subtle',
                         )}
-                      >
-                        {datePresets.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {locale === 'en' ? p.en : p.zh}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        options={datePresets.map((p) => ({
+                          value: p.id,
+                          label: locale === 'en' ? p.en : p.zh,
+                        }))}
+                      />
+                    </div>
 
                     {weakDateFilter.preset === 'custom' && (
                       <div className="inline-flex items-center gap-1">
@@ -1217,21 +1219,22 @@ export function ErrorNotebook() {
                       </div>
                     )}
 
-                    <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                       <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      <select
+                      <UnifiedSelect<WeakSortMode>
                         data-testid="weak-date-bar-sort"
+                        size="xs"
+                        ariaLabel={locale === 'en' ? 'Sort weak concepts' : '薄弱点排序'}
                         value={weakSort}
-                        onChange={(e) => setWeakSort(e.target.value as WeakSortMode)}
-                        className="h-7 rounded-lg border border-border bg-surface-subtle/45 px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle focus:border-primary focus:outline-none cursor-pointer"
-                      >
-                        {WEAK_SORT_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {locale === 'en' ? opt.labelEn : opt.labelZh}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        onChange={setWeakSort}
+                        minPopoverWidth={148}
+                        triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
+                        options={WEAK_SORT_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label: locale === 'en' ? opt.labelEn : opt.labelZh,
+                        }))}
+                      />
+                    </div>
                   </div>
                 }
                 activeChipsBar={

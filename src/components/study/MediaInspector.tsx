@@ -21,6 +21,7 @@ import {
 } from '@/engine/study-context';
 import { releaseActiveInlineVideo } from '@/components/ai/AiMediaGallery';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   Dialog,
   DialogContent,
@@ -206,64 +207,38 @@ function MediaInspectorHeader({
 
       <div className="flex items-center gap-1.5 shrink-0">
         {/* 1-click Top / Left / Fullscreen switcher */}
-        <div
-          role="group"
-          aria-label={isEn ? 'Split view layout' : '对照视图布局切换'}
-          className="inline-flex items-center rounded-md border border-border bg-surface p-0.5 text-[11px]"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeDock('top')}
-            aria-pressed={dock === 'top'}
-            title={
-              isEn
+        <SegmentedControl<'top' | 'left' | 'fullscreen'>
+          size="xs"
+          ariaLabel={isEn ? 'Split view layout' : '对照视图布局切换'}
+          value={dock}
+          onChange={(next) => onChangeDock(next)}
+          items={[
+            {
+              id: 'top',
+              label: isEn ? 'Top Split' : '上下对照',
+              icon: <PanelTop className="h-3 w-3 shrink-0" strokeWidth={1.75} />,
+              title: isEn
                 ? 'Top split: pinned zoomable canvas above scrollable notes/questions'
-                : '上下对照：上方固定缩放画布，下方自由滚动读题/笔记'
-            }
-            className={cn(
-              'inline-flex items-center gap-1 rounded px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
-              dock === 'top'
-                ? 'bg-primary-soft font-medium text-primary'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <PanelTop className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-            <span>{isEn ? 'Top Split' : '上下对照'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeDock('left')}
-            aria-pressed={dock === 'left'}
-            title={
-              isEn
+                : '上下对照：上方固定缩放画布，下方自由滚动读题/笔记',
+            },
+            {
+              id: 'left',
+              label: isEn ? 'Left Split' : '左右对照',
+              icon: <PanelLeft className="h-3 w-3 shrink-0" strokeWidth={1.75} />,
+              title: isEn
                 ? 'Left split: pinned zoomable canvas left of scrollable notes/questions'
-                : '左右对照：左侧固定缩放画布，右侧自由滚动读题/笔记'
-            }
-            className={cn(
-              'inline-flex items-center gap-1 rounded px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer',
-              dock === 'left'
-                ? 'bg-primary-soft font-medium text-primary'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <PanelLeft className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-            <span>{isEn ? 'Left Split' : '左右对照'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeDock('fullscreen')}
-            aria-pressed={false}
-            title={
-              isEn
+                : '左右对照：左侧固定缩放画布，右侧自由滚动读题/笔记',
+            },
+            {
+              id: 'fullscreen',
+              label: isEn ? 'Fullscreen' : '全屏',
+              icon: <Maximize2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />,
+              title: isEn
                 ? 'Open fullscreen view (return to split mode anytime)'
-                : '切换全屏沉浸看图（随时可一键返回对照模式）'
-            }
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 whitespace-nowrap text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-          >
-            <Maximize2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-            <span>{isEn ? 'Fullscreen' : '全屏'}</span>
-          </button>
-        </div>
+                : '切换全屏沉浸看图（随时可一键返回对照模式）',
+            },
+          ]}
+        />
 
         <Button
           size="xs"

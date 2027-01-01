@@ -56,7 +56,7 @@ export function WorkflowStepper<T extends string = string>({
       aria-orientation="horizontal"
       data-testid={testId}
       className={cn(
-        'flex w-full items-center overflow-x-auto border-b border-border bg-transparent',
+        'flex w-full items-center overflow-x-auto overflow-y-hidden sk-no-scrollbar border-b border-border bg-transparent',
         className,
       )}
     >
@@ -131,7 +131,7 @@ export function WorkflowStepper<T extends string = string>({
               <span
                 aria-hidden="true"
                 className={cn(
-                  'pointer-events-none absolute inset-x-1 -bottom-px h-[2px] rounded-full transition-opacity duration-150',
+                  'pointer-events-none absolute inset-x-1 bottom-0 h-[2px] rounded-full transition-opacity duration-150',
                   selected ? 'bg-primary opacity-100' : 'opacity-0',
                 )}
               />

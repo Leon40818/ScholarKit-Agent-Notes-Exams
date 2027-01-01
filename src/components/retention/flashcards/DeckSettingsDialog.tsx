@@ -15,12 +15,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import type { StoredFsrsCard } from '@/engine/db';
+import { applyFsrsGrade, createInitialFsrsCard, serializeCard } from '@/engine/fsrs';
 import { useColorLegends } from '@/engine/study-context';
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import {
   buildExamDateTimePreset,
   formatRemainingExamTime,
+  getRemainingHoursUntilExam,
   isLegacyDateOnlyExam,
   toLocalDateTimeInputValue,
 } from '@/lib/exam-sprint';
@@ -34,6 +37,7 @@ import {
 import {
   FORMULA_FUNCTIONS_META,
   FORMULA_VARS_META,
+  computeAdaptiveSchedule,
   evaluateSafeSrsFormulaHours,
   validateCustomFormulaSandbox,
   type SchedulingMode,
@@ -43,9 +47,14 @@ import { LinearSwitch } from '@/components/ui/filter-checkbox';
 import { PageInfoButton } from '@/components/ui/page-info-button';
 import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
 import { UnderlineTabs, type UnderlineTabItem } from '@/components/ui/underline-tabs';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
 
+/** Backward-compatible tab type (`'formula'` redirects seamlessly into `'schedule'` engine view). */
 export type SettingsDialogTab = 'schedule' | 'automation' | 'formula';
+
+type EffectiveDialogTab = 'schedule' | 'automation';
+type UnifiedEngineChoice = SchedulingMode | 'custom';
 
 export interface DeckSettingsDialogProps {
   open: boolean;
@@ -81,6 +90,12 @@ interface FormulaTemplateSpec {
   expr: string;
 }
 
+const BUILTIN_EQUIVALENT_FORMULAS: Readonly<Record<SchedulingMode, string>> = {
+  fsrs: 'max(0.5, 1.2 * pow(1.065, score))',
+  cram: 'min(remainingHours * 0.32, 0.25 * pow(1.055, score))',
+  long_term: 'max(0.5, 1.5 * pow(1.072, score))',
+};
+
 const FORMULA_TEMPLATES: readonly FormulaTemplateSpec[] = [
   {
     id: 'exam-half-life',
@@ -108,30 +123,42 @@ const FORMULA_TEMPLATES: readonly FormulaTemplateSpec[] = [
   },
 ];
 
-const FORMULA_PREVIEW_SCENARIOS = [
+const ENGINE_PREVIEW_SCENARIOS = [
   {
     id: 'new_low',
     labelZh: '新学 / 刚记错',
     labelEn: 'New / Just missed',
-    vars: { score: 20, reps: 1, lapses: 0, remainingHours: 72 },
+    score: 20,
+    reps: 1,
+    lapses: 0,
+    fsrsSteps: ['good'] as const,
   },
   {
     id: 'mid_steady',
     labelZh: '巩固中',
     labelEn: 'Consolidating',
-    vars: { score: 55, reps: 4, lapses: 0, remainingHours: 72 },
+    score: 55,
+    reps: 4,
+    lapses: 0,
+    fsrsSteps: ['good', 'good', 'good'] as const,
   },
   {
     id: 'high_familiar',
     labelZh: '高分熟悉',
     labelEn: 'High fluency',
-    vars: { score: 85, reps: 8, lapses: 0, remainingHours: 72 },
+    score: 85,
+    reps: 8,
+    lapses: 0,
+    fsrsSteps: ['good', 'good', 'easy', 'good', 'easy'] as const,
   },
   {
     id: 'leech_card',
     labelZh: '多次遗忘硬骨头',
     labelEn: 'Repeated lapses',
-    vars: { score: 35, reps: 6, lapses: 3, remainingHours: 72 },
+    score: 35,
+    reps: 6,
+    lapses: 3,
+    fsrsSteps: ['good', 'again', 'good', 'again', 'good'] as const,
   },
 ] as const;
 
@@ -145,6 +172,50 @@ function formatPreviewHours(hours: number, isEn: boolean): string {
   }
   const days = hours / 24;
   return isEn ? `${days.toFixed(1)} d` : `${days.toFixed(1)} 天`;
+}
+
+function buildSimulatedFsrsIntervalHours(
+  steps: readonly ('again' | 'hard' | 'good' | 'easy')[],
+  requestRetention: number,
+): number {
+  let nowMs = Date.UTC(2027, 0, 1, 9, 0, 0);
+  let card = createInitialFsrsCard(new Date(nowMs));
+  let lastIntervalHours = 0.5;
+  for (let i = 0; i < steps.length; i += 1) {
+    const nextCard = applyFsrsGrade(card, steps[i], new Date(nowMs), requestRetention);
+    let dueMs = nextCard.due.getTime();
+    if (i === 0 && steps[i] === 'easy') {
+      dueMs = Math.min(dueMs, nowMs + 4 * 86_400_000);
+    }
+    lastIntervalHours = Math.max(3 / 60, (dueMs - nowMs) / 3_600_000);
+    card = nextCard;
+    nowMs = Math.max(nowMs + 60_000, dueMs);
+  }
+  return lastIntervalHours;
+}
+
+function buildSimulatedCardForSchedule(
+  score: number,
+  reps: number,
+  lapses: number,
+): StoredFsrsCard {
+  const initCard = createInitialFsrsCard(new Date(Date.UTC(2027, 0, 1, 9, 0, 0)));
+  return {
+    id: 'preview:sim',
+    courseId: 'preview',
+    cardType: 'concept',
+    refId: 'sim',
+    conceptId: 'sim',
+    title: 'Preview',
+    frontHtml: '',
+    backHtml: '',
+    dueAt: Date.UTC(2027, 0, 1, 9, 0, 0),
+    reps,
+    lapses,
+    memoryScore: Math.max(0, score - 22),
+    cardJson: serializeCard(initCard),
+    updatedAt: '',
+  };
 }
 
 export function DeckSettingsDialog({
@@ -165,10 +236,11 @@ export function DeckSettingsDialog({
 }: DeckSettingsDialogProps) {
   const { colorLegends } = useColorLegends();
   const locale = isEn ? 'en' : 'zh-CN';
-  const [tab, setTab] = useState<SettingsDialogTab>(initialTab);
-  const [formulaDraft, setFormulaDraft] = useState(deckSettings.customFormula ?? '');
-  const [formulaEnabledDraft, setFormulaEnabledDraft] = useState(
-    Boolean(deckSettings.customFormulaEnabled),
+  const [tab, setTab] = useState<EffectiveDialogTab>(
+    initialTab === 'automation' ? 'automation' : 'schedule',
+  );
+  const [formulaDraft, setFormulaDraft] = useState(
+    deckSettings.customFormula?.trim() || BUILTIN_EQUIVALENT_FORMULAS.cram,
   );
   const [formulaNotice, setFormulaNotice] = useState<string | null>(null);
   const [stepsDraft, setStepsDraft] = useState(
@@ -181,17 +253,22 @@ export function DeckSettingsDialog({
   const [newRuleFlagColor, setNewRuleFlagColor] = useState<FlagColor>('purple');
   const [newRuleStar, setNewRuleStar] = useState(false);
 
+  const currentMode: SchedulingMode = deckSettings.schedulingMode ?? 'fsrs';
+  const activeEngine: UnifiedEngineChoice = deckSettings.customFormulaEnabled
+    ? 'custom'
+    : currentMode;
+
   useEffect(() => {
     if (open) {
-      setTab(initialTab);
+      setTab(initialTab === 'automation' ? 'automation' : 'schedule');
       setFormulaNotice(null);
     }
-    setFormulaDraft(deckSettings.customFormula ?? '');
-    setFormulaEnabledDraft(Boolean(deckSettings.customFormulaEnabled));
+    const existingFormula = deckSettings.customFormula?.trim();
+    setFormulaDraft(existingFormula || BUILTIN_EQUIVALENT_FORMULAS[deckSettings.schedulingMode ?? 'cram']);
     setStepsDraft((deckSettings.learningStepsMinutes ?? [1, 10]).join(', '));
   }, [
     deckSettings.customFormula,
-    deckSettings.customFormulaEnabled,
+    deckSettings.schedulingMode,
     deckSettings.learningStepsMinutes,
     open,
     initialTab,
@@ -212,49 +289,100 @@ export function DeckSettingsDialog({
 
   const trimmedFormula = formulaDraft.trim();
   const formulaValidation = useMemo(() => {
-    if (!trimmedFormula) return { ok: true as const };
+    if (!trimmedFormula) {
+      return { ok: false as const, error: isEn ? 'Formula cannot be empty.' : '公式不能为空，请点选下方模板或恢复默认表达式。' };
+    }
     return validateCustomFormulaSandbox(trimmedFormula);
-  }, [trimmedFormula]);
+  }, [trimmedFormula, isEn]);
 
   const formulaIsDirty =
-    trimmedFormula !== (deckSettings.customFormula ?? '').trim() ||
-    formulaEnabledDraft !== Boolean(deckSettings.customFormulaEnabled);
+    activeEngine === 'custom' &&
+    trimmedFormula !== (deckSettings.customFormula ?? '').trim();
 
-  const formulaSandboxRows = useMemo(() => {
-    if (!trimmedFormula || !formulaValidation.ok) return null;
-    return FORMULA_PREVIEW_SCENARIOS.map((sc) => {
-      const res = evaluateSafeSrsFormulaHours(trimmedFormula, sc.vars);
-      return {
-        ...sc,
-        result: res,
-      };
+  // Real remaining hours (falls back to 72h for dry-run illustration when no exam date set)
+  const previewRemainingHours = useMemo(() => {
+    if (examDateTime) {
+      const rem = getRemainingHoursUntilExam(examDateTime, Date.now());
+      if (rem !== null && rem > 0.5) return Math.round(rem * 10) / 10;
+    }
+    return 72;
+  }, [examDateTime]);
+
+  const hasLiveExamRemaining = Boolean(
+    examDateTime && (getRemainingHoursUntilExam(examDateTime, Date.now()) ?? 0) > 0.5,
+  );
+
+  // Live dry-run preview rows for ALL 4 engine choices (never blank!)
+  const enginePreviewRows = useMemo(() => {
+    const nowMs = Date.now();
+    const previewExamIso =
+      hasLiveExamRemaining && examDateTime
+        ? examDateTime
+        : new Date(nowMs + previewRemainingHours * 3_600_000).toISOString();
+
+    return ENGINE_PREVIEW_SCENARIOS.map((sc) => {
+      if (activeEngine === 'fsrs') {
+        const hours = buildSimulatedFsrsIntervalHours(sc.fsrsSteps, deckSettings.requestRetention);
+        return { ...sc, hours, ok: true };
+      }
+      if (activeEngine === 'custom') {
+        if (!trimmedFormula || !formulaValidation.ok) {
+          return { ...sc, hours: null, ok: false };
+        }
+        const res = evaluateSafeSrsFormulaHours(trimmedFormula, {
+          score: sc.score,
+          reps: sc.reps,
+          lapses: sc.lapses,
+          remainingHours: previewRemainingHours,
+        });
+        return {
+          ...sc,
+          hours: res.ok && typeof res.hours === 'number' ? res.hours : null,
+          ok: res.ok,
+        };
+      }
+      // Built-in cram / long_term real scheduler dry-run
+      const simCard = buildSimulatedCardForSchedule(sc.score, sc.reps, sc.lapses);
+      const out = computeAdaptiveSchedule({
+        card: simCard,
+        grade: 'good',
+        mode: activeEngine,
+        nowMs,
+        requestRetention: deckSettings.requestRetention,
+        examDateTime: activeEngine === 'cram' ? previewExamIso : undefined,
+        customFormulaEnabled: false,
+      });
+      return { ...sc, hours: out.intervalHours, ok: true };
     });
-  }, [trimmedFormula, formulaValidation.ok]);
+  }, [
+    activeEngine,
+    deckSettings.requestRetention,
+    examDateTime,
+    formulaValidation.ok,
+    hasLiveExamRemaining,
+    previewRemainingHours,
+    trimmedFormula,
+  ]);
 
   const customRuleCount = useMemo(
     () => automationRules.filter((r) => !r.builtIn).length,
     [automationRules],
   );
 
-  const tabItems = useMemo<readonly UnderlineTabItem<SettingsDialogTab>[]>(
+  // Clean 2-Tab Orthogonal Structure: Strategy & Spacing Engine | Auto Tagging
+  const tabItems = useMemo<readonly UnderlineTabItem<EffectiveDialogTab>[]>(
     () => [
       {
         id: 'schedule',
         'data-testid': 'deck-settings-tab-schedule',
         icon: <Calendar className="h-3.5 w-3.5" strokeWidth={1.75} />,
-        label: isEn ? 'Rhythm & Controls' : '复习节奏与操作',
+        label: isEn ? 'Strategy & Spacing Engine' : '复习策略与间隔引擎',
       },
       {
         id: 'automation',
         'data-testid': 'deck-settings-tab-automation',
         icon: <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />,
         label: isEn ? 'Auto Tagging' : '条件自动标注',
-      },
-      {
-        id: 'formula',
-        'data-testid': 'deck-settings-tab-formula',
-        icon: <Code2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
-        label: isEn ? 'Formula Engine' : '高级公式引擎',
       },
     ],
     [isEn],
@@ -288,7 +416,6 @@ export function DeckSettingsDialog({
 
   if (!open || typeof document === 'undefined') return null;
 
-  const currentMode: SchedulingMode = deckSettings.schedulingMode ?? 'fsrs';
   const currentQuickNext: QuickNextRating = deckSettings.quickNextRating ?? 'good';
   const examInputValue = toLocalDateTimeInputValue(examDateTime);
   const isLegacyDate = isLegacyDateOnlyExam(examDateTime);
@@ -300,42 +427,51 @@ export function DeckSettingsDialog({
     void onSaveDeckSettings({ ...deckSettings, ...patch });
   };
 
-  const handleToggleFormulaEnabled = (nextEnabled: boolean) => {
+  const handleSelectEngine = (choice: UnifiedEngineChoice) => {
     setFormulaNotice(null);
-    if (!nextEnabled) {
-      setFormulaEnabledDraft(false);
-      updateDeck({ customFormulaEnabled: false });
+    if (choice !== 'custom') {
+      updateDeck({ schedulingMode: choice, customFormulaEnabled: false });
       return;
     }
-    if (!trimmedFormula) {
-      setFormulaEnabledDraft(false);
-      setFormulaNotice(
-        isEn
-          ? 'Choose a starter template or enter a valid formula below before enabling.'
-          : '请先点选下方任一实战模板或输入合法公式，再开启自定义公式引擎。',
-      );
-      return;
+    // Switching to Custom Formula: never start blank — seed from existing or active built-in equivalent
+    const seedExpr =
+      deckSettings.customFormula?.trim() ||
+      trimmedFormula ||
+      BUILTIN_EQUIVALENT_FORMULAS[currentMode];
+    setFormulaDraft(seedExpr);
+    const check = validateCustomFormulaSandbox(seedExpr);
+    if (check.ok) {
+      updateDeck({ customFormula: seedExpr, customFormulaEnabled: true });
+    } else {
+      const safeFallback = BUILTIN_EQUIVALENT_FORMULAS.cram;
+      setFormulaDraft(safeFallback);
+      updateDeck({ customFormula: safeFallback, customFormulaEnabled: true });
     }
-    const check = validateCustomFormulaSandbox(trimmedFormula);
-    if (!check.ok) {
-      setFormulaEnabledDraft(false);
-      setFormulaNotice(check.error ?? (isEn ? 'Formula validation failed.' : '公式校验未通过，请先修正。'));
-      return;
-    }
-    setFormulaEnabledDraft(true);
-    updateDeck({ customFormula: trimmedFormula, customFormulaEnabled: true });
+  };
+
+  const handleForkBuiltinFormula = (mode: SchedulingMode) => {
+    const expr = BUILTIN_EQUIVALENT_FORMULAS[mode];
+    setFormulaDraft(expr);
+    setFormulaNotice(null);
+    updateDeck({ customFormula: expr, customFormulaEnabled: true });
   };
 
   const handleSaveFormula = () => {
     setFormulaNotice(null);
     if (!trimmedFormula) {
-      updateDeck({ customFormula: '', customFormulaEnabled: false });
-      setFormulaEnabledDraft(false);
+      setFormulaNotice(
+        isEn
+          ? 'Choose a starter template or enter a valid formula before saving.'
+          : '请先选择模板或输入有效公式再保存。',
+      );
       return;
     }
     const check = validateCustomFormulaSandbox(trimmedFormula);
-    if (!check.ok) return;
-    updateDeck({ customFormula: trimmedFormula, customFormulaEnabled: formulaEnabledDraft });
+    if (!check.ok) {
+      setFormulaNotice(check.error ?? (isEn ? 'Invalid formula.' : '公式语法校验未通过。'));
+      return;
+    }
+    updateDeck({ customFormula: trimmedFormula, customFormulaEnabled: true });
   };
 
   const handleCommitLearningSteps = () => {
@@ -441,7 +577,7 @@ export function DeckSettingsDialog({
         aria-modal="true"
         aria-label={isEn ? 'Review Settings & Automation' : '复习设置、策略与自动标注'}
         data-testid="deck-settings-dialog"
-        className="flex w-full max-w-2xl max-h-[86dvh] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
+        className="flex w-full max-w-2xl max-h-[88dvh] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header (C9 .sk-modal-header) */}
@@ -453,36 +589,36 @@ export function DeckSettingsDialog({
             </span>
             <PageInfoButton
               data-testid="deck-settings-info-btn"
-              title={isEn ? 'Review Settings Guide' : '复习策略与公式引擎说明'}
+              title={isEn ? 'Review Settings Guide' : '复习策略与间隔引擎说明'}
               summary={
                 isEn
-                  ? 'Controls how often flashcards return, what quick-next swipe/arrow actions do, automatic flagging rules, and an optional custom spacing formula.'
-                  : '用于配置闪卡复习节奏、快捷切下一题的默认评分动作、条件自动标旗规则，以及面向进阶用户的安全沙箱间隔公式。'
+                  ? 'Unified flow from 1-click study presets to the active interval engine (always transparent with live dry-run previews), exam countdown, quick-next gestures, and auto-tagging.'
+                  : '从顶部的「一键场景预设」到底层的「4 选 1 间隔计算引擎」一脉相承：无论使用内置记忆曲线还是自定义公式，下方均透明展示当前实际生效的规则与 4 档实时试算间隔。'
               }
               steps={
                 isEn
                   ? [
-                      'Start with a 1-click preset ("Daily Consolidation" or "Exam Sprint") — switching presets never damages long-term memory history.',
-                      'Choose what pressing Right/J or swiping left does: default "Good" advances smoothly; switch to "Skip Only" if you only want to browse.',
-                      'Keep advanced parameters at default unless your daily load feels too heavy or too light (recommended retention: 88%–92%).',
-                      'In Formula Engine, click any starter template first and inspect the live dry-run preview table before turning it on.',
+                      'Pick a quick preset at the top — it updates the interval engine and recommended parameters together without ever harming memory history.',
+                      'Inspect the 4-in-1 Spacing Engine below: Smart Curve, Exam Cram, Long-Term Score, or Custom Formula — every engine shows its live formula/rule and real dry-run preview table.',
+                      'Click "Fork as Custom Formula" on Exam Cram or Long-Term Score to start tweaking from a working baseline instead of a blank box.',
+                      'Switch to the Auto Tagging tab to enable automatic flags after consecutive misses or effortless streaks.',
                     ]
                   : [
-                      '新手建议直接点选顶部「复习节奏预设」（日常巩固 / 考前冲刺 / 错题攻坚），随时切换不伤长期记忆曲线。',
-                      '「快捷下一题动作」决定按 → / J 或左滑时自动记为哪种熟练度（默认「良好」），回退上一题时会自动撤回该标记。',
-                      '进阶参数（每日新卡量、保留率 88%–92%、当日学习步长）保持默认即可，仅在每日待复习量明显过载或偏少时微调。',
-                      '高级公式引擎支持零代码模板和实时试算预览表：点选模板即可立即看到不同记忆状态下算出的间隔，无盲写风险。',
+                      '第一步直接点选顶部「复习节奏预设」即可一键切换引擎与推荐参数，随时切换绝不损伤已有长期记忆曲线。',
+                      '第二步可在「间隔计算引擎」中 4 选 1 自由微调，下方始终透明展示当前实际生效的规则/公式与 4 档实时试算结果。',
+                      '想要微调算法时，可点击内置引擎上的「基于此公式派生自定义」，直接带着真实可用公式微调，告别空白盲写。',
+                      '「条件自动标注」页签独立控制连错标红旗、连对清旗等自动化动作，与间隔算法互不干扰。',
                     ]
               }
               tips={
                 isEn
                   ? [
-                      'Auto-tagging rules R1–R4 start disabled by default so your personal flags are never overwritten unexpectedly.',
-                      'Every rating and automated tag supports 5-step undo via Left/K or the right-rail Undo button.',
+                      'Auto-tagging rules R1–R4 default to OFF so your manual flags are never overwritten unexpectedly.',
+                      'All custom formulas run in an offline sandbox clamped safely between 3 minutes and 365 days.',
                     ]
                   : [
-                      '涉及个人旗帜/星标的自动标注模板（R1–R4）默认关闭，需你按需开启且支持随评分一键撤销。',
-                      '如果开启了自定义公式，系统仍会把间隔安全限制在 3 分钟～365 天之间。',
+                      '涉及个人旗帜/熟练度的 R1–R4 自动标注默认关闭，且撤回评分时会自动原子回滚。',
+                      '任何公式算出的复习间隔都会被安全夹紧在 3 分钟～365 天之间。',
                     ]
               }
             />
@@ -498,9 +634,9 @@ export function DeckSettingsDialog({
           </button>
         </div>
 
-        {/* C10 Standard UnderlineTabs */}
+        {/* C10 Standard 2-Tab UnderlineTabs */}
         <div className="shrink-0 border-b border-border bg-surface px-5 pt-1">
-          <UnderlineTabs<SettingsDialogTab>
+          <UnderlineTabs<EffectiveDialogTab>
             items={tabItems}
             value={tab}
             onChange={setTab}
@@ -514,53 +650,65 @@ export function DeckSettingsDialog({
         <div className="sk-modal-body flex-1 min-h-0 overflow-y-auto sk-scroll-pane space-y-5 text-xs">
           {tab === 'schedule' && (
             <>
+              {/* Step 0: Quick Study Presets (Transparently drives Engine + Params below) */}
               {rhythmPresetsNode}
 
-              {/* 1. Unified 3 Scheduling Modes */}
-              <section className="space-y-2">
+              {/* Step 1: Unified 4-in-1 Spacing Engine + Always-Visible Transparent Formula & Dry-Run Table */}
+              <section className="space-y-3">
                 <div>
                   <div className="font-semibold text-foreground">
-                    {isEn ? '1. Review Scheduling Mode' : '1. 复习节奏模式'}
+                    {isEn
+                      ? '1. Spacing & Interval Engine (4-in-1)'
+                      : '1. 间隔计算引擎（当前生效算法 · 4 选 1）'}
                   </div>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
                     {isEn
-                      ? 'Pick Smart Curve for routine study, or Exam Cram when you have a fixed exam date.'
-                      : '日常复习推荐「智能记忆曲线」，临近考试时切到「考前突击」并填好开考时间即可自动加密。'}
+                      ? 'Top presets select an engine automatically; switch freely below or inspect the live interval preview table.'
+                      : '上方预设会自动为你选中推荐引擎；你也可以随时切换任意引擎，并在下方实时核验当前生效规则与试算间隔。'}
                   </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+
+                {/* Symmetric 2x2 Engine Matrix (C1 Balance) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {(
                     [
                       {
-                        mode: 'cram' as const,
-                        zhTitle: '考前突击',
-                        enTitle: 'Exam Cram',
-                        zhDesc: '按距开考剩余小时自动加密间隔，绝不扎堆考前最后一刻',
-                        enDesc: 'Adapts review spacing dynamically to exact hours until exam',
+                        id: 'fsrs' as const,
+                        zhTitle: '智能记忆曲线（推荐）',
+                        enTitle: 'Smart Memory Curve (Recommended)',
+                        zhDesc: '自适应拟合每张卡遗忘速度，首日「简单」≤4 天封顶防遗漏',
+                        enDesc: 'Adaptive per-card forgetting curve with Day-1 Easy capped at 4d',
                       },
                       {
-                        mode: 'long_term' as const,
-                        zhTitle: '长效积累',
-                        enTitle: 'Long-Term Score',
-                        zhDesc: '按连续记忆分指数递增间隔，适合日常稳步积累',
-                        enDesc: 'Smooth score-based exponential intervals for steady retention',
+                        id: 'cram' as const,
+                        zhTitle: '考前倒计时突击',
+                        enTitle: 'Exam Countdown Cram',
+                        zhDesc: '按距开考剩余小时自动加密间隔，附考前 30 分钟防扎堆保护',
+                        enDesc: 'Compresses intervals dynamically by hours until exam (anti-pileup)',
                       },
                       {
-                        mode: 'fsrs' as const,
-                        zhTitle: '智能记忆曲线',
-                        enTitle: 'Smart Memory Curve',
-                        zhDesc: '自适应遗忘曲线 + 首日「简单」≤4 天封顶防遗漏',
-                        enDesc: 'Adaptive spaced curve with Day-1 Easy capped at 4 days',
+                        id: 'long_term' as const,
+                        zhTitle: '稳健长效指数',
+                        enTitle: 'Steady Long-Term Score',
+                        zhDesc: '按连续记忆分固定指数阶梯拉长间隔，节奏稳定可预测',
+                        enDesc: 'Predictable score-based exponential interval growth',
+                      },
+                      {
+                        id: 'custom' as const,
+                        zhTitle: '自定义公式沙箱',
+                        enTitle: 'Custom Formula Sandbox',
+                        zhDesc: '用安全数学表达式完全掌控间隔算法，实时试算所见即所得',
+                        enDesc: 'Full control via safe math expression with live dry-run table',
                       },
                     ] as const
                   ).map((item) => {
-                    const active = currentMode === item.mode;
+                    const active = activeEngine === item.id;
                     return (
                       <button
-                        key={item.mode}
+                        key={item.id}
                         type="button"
-                        data-testid={`deck-mode-${item.mode}`}
-                        onClick={() => updateDeck({ schedulingMode: item.mode })}
+                        data-testid={`deck-mode-${item.id}`}
+                        onClick={() => handleSelectEngine(item.id)}
                         className={cn(
                           'rounded-xl border p-3 text-left transition-colors cursor-pointer space-y-1',
                           active
@@ -568,11 +716,14 @@ export function DeckSettingsDialog({
                             : 'border-border bg-surface hover:border-border-strong',
                         )}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-foreground">
-                            {isEn ? item.enTitle : item.zhTitle}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                            {item.id === 'custom' && (
+                              <Code2 className="h-3.5 w-3.5 text-primary shrink-0" strokeWidth={1.75} />
+                            )}
+                            <span>{isEn ? item.enTitle : item.zhTitle}</span>
                           </span>
-                          {active && <Check className="h-3.5 w-3.5 text-primary" strokeWidth={2} />}
+                          {active && <Check className="h-3.5 w-3.5 text-primary shrink-0" strokeWidth={2} />}
                         </div>
                         <p className="text-[11px] leading-relaxed text-muted-foreground">
                           {isEn ? item.enDesc : item.zhDesc}
@@ -581,41 +732,221 @@ export function DeckSettingsDialog({
                     );
                   })}
                 </div>
-              </section>
 
-              {/* 2. Quick-Next Action Binding (User Feedback #14) */}
-              <section className="border-t border-border/75 pt-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-foreground">
-                      {isEn
-                        ? '2. Quick-Next Card Action (→ / J / Swipe Left)'
-                        : '2. 快捷切下一题默认动作（→ / J / 左滑）'}
+                {/* Always-Visible Active Engine Rule / Formula Transparency & Live Dry-Run Panel */}
+                <div
+                  data-testid="deck-active-engine-preview"
+                  className="border-l-2 border-primary/45 bg-surface-subtle/40 pl-3.5 pr-3 py-3 space-y-3"
+                >
+                  {activeEngine !== 'custom' ? (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-foreground">
+                          <FlaskConical className="h-3.5 w-3.5 text-primary shrink-0" strokeWidth={1.75} />
+                          <span>
+                            {activeEngine === 'fsrs'
+                              ? isEn
+                                ? `Active Rule: Adaptive Memory Curve (Target Retention ${Math.round(deckSettings.requestRetention * 100)}%)`
+                                : `当前生效规则：智能记忆曲线（目标记住率 ${Math.round(deckSettings.requestRetention * 100)}%）`
+                              : activeEngine === 'cram'
+                                ? isEn
+                                  ? 'Active Built-In Formula: Exam Countdown Cram'
+                                  : '当前生效内置公式：考前倒计时突击'
+                                : isEn
+                                  ? 'Active Built-In Formula: Steady Long-Term Score'
+                                  : '当前生效内置公式：稳健长效指数'}
+                          </span>
+                        </span>
+                        <Button
+                          type="button"
+                          size="2xs"
+                          variant="outline"
+                          data-testid="deck-fork-builtin-formula-btn"
+                          onClick={() => handleForkBuiltinFormula(activeEngine)}
+                        >
+                          <Code2 className="h-3 w-3" strokeWidth={1.75} />
+                          {isEn ? 'Customize from this rule' : '基于此公式派生自定义'}
+                        </Button>
+                      </div>
+
+                      <div className="rounded-md border border-border/80 bg-surface px-2.5 py-1.5 font-mono text-[11px] text-foreground/90 overflow-x-auto sk-no-scrollbar">
+                        {activeEngine === 'fsrs'
+                          ? `R(t) = (1 + t / (9·S))⁻¹  |  target = ${Math.round(deckSettings.requestRetention * 100)}%  |  day1_easy <= 4d`
+                          : BUILTIN_EQUIVALENT_FORMULAS[activeEngine]}
+                      </div>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {isEn
-                        ? 'Applied automatically when moving to the next card directly. Going back (← / K / swipe right) clears this rating (up to 5 steps).'
-                        : '直接切到下一题时自动按此选项记录熟练度（默认「良好」）；切回上一题时自动撤销该标记（最多回溯 5 步）。'}
-                    </p>
+                  ) : (
+                    /* Custom Formula Sandbox Editor (Pre-filled, never blank placeholder!) */
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-foreground">
+                          <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" strokeWidth={1.75} />
+                          <span>
+                            {isEn ? 'Custom Interval Expression (Hours)' : '当前生效自定义公式（输出单位：小时）'}
+                          </span>
+                        </span>
+                        {formulaIsDirty && (
+                          <span
+                            data-testid="deck-custom-formula-dirty"
+                            className="text-[10.5px] font-medium text-sem-warn"
+                          >
+                            {isEn ? 'Unsaved changes' : '有未保存修改'}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* 1-Click Starter Templates */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10.5px] text-muted-foreground">
+                          {isEn ? 'Quick templates:' : '套用实战模板：'}
+                        </span>
+                        {FORMULA_TEMPLATES.map((tpl) => {
+                          const selected = trimmedFormula === tpl.expr;
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              data-testid={`formula-template-${tpl.id}`}
+                              title={isEn ? tpl.descEn : tpl.descZh}
+                              onClick={() => {
+                                setFormulaDraft(tpl.expr);
+                                setFormulaNotice(null);
+                              }}
+                              className={cn(
+                                'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                                selected
+                                  ? 'border-primary bg-primary-soft/65 text-primary'
+                                  : 'border-border bg-surface text-foreground hover:border-primary/45',
+                              )}
+                            >
+                              {isEn ? tpl.titleEn : tpl.titleZh}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <textarea
+                        data-testid="deck-custom-formula-input"
+                        value={formulaDraft}
+                        onChange={(e) => {
+                          setFormulaDraft(e.target.value);
+                          setFormulaNotice(null);
+                        }}
+                        rows={2}
+                        maxLength={256}
+                        className="w-full rounded-lg border border-border-strong bg-surface p-2 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+                      />
+
+                      {(formulaNotice || !formulaValidation.ok) && (
+                        <div
+                          data-testid="deck-custom-formula-error"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-sem-core/40 bg-sem-core-soft/50 px-2.5 py-1 text-[11px] text-sem-core"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                          <span>{formulaNotice || (!formulaValidation.ok ? formulaValidation.error : '')}</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {FORMULA_VARS_META.map((v) => (
+                            <button
+                              key={v.name}
+                              type="button"
+                              title={isEn ? v.labelEn : v.labelZh}
+                              onClick={() =>
+                                setFormulaDraft((prev) => (prev ? `${prev} ${v.name}` : v.name))
+                              }
+                              className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-foreground hover:border-primary/45 hover:text-primary cursor-pointer"
+                            >
+                              {v.name}
+                            </button>
+                          ))}
+                          {FORMULA_FUNCTIONS_META.slice(0, 4).map((fn) => (
+                            <button
+                              key={fn.name}
+                              type="button"
+                              title={isEn ? fn.labelEn : fn.labelZh}
+                              onClick={() =>
+                                setFormulaDraft((prev) => (prev ? `${prev} ${fn.syntax}` : fn.syntax))
+                              }
+                              className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground hover:border-primary/45 hover:text-primary cursor-pointer"
+                            >
+                              {fn.syntax}
+                            </button>
+                          ))}
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="default"
+                          data-testid="deck-custom-formula-save-btn"
+                          disabled={!formulaValidation.ok}
+                          onClick={handleSaveFormula}
+                        >
+                          <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          {isEn ? 'Apply Formula' : '校验并生效'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Always-Available Live 4-Scenario Dry-Run Preview Table */}
+                  <div
+                    data-testid="deck-formula-sandbox-preview"
+                    className="border-t border-border/70 pt-2.5 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+                      <span className="font-medium text-foreground/90">
+                        {isEn
+                          ? 'Live Next-Interval Preview (when rated "Good")'
+                          : '实时间隔试算预览（以当前引擎评「良好」为例）'}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {hasLiveExamRemaining
+                          ? isEn
+                            ? `Using live exam countdown (${previewRemainingHours}h left)`
+                            : `按当前开考倒计时（余 ${previewRemainingHours} 小时）`
+                          : isEn
+                            ? `Assuming ${previewRemainingHours}h until exam`
+                            : `假设距考 ${previewRemainingHours} 小时`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {enginePreviewRows.map((row) => (
+                        <div
+                          key={row.id}
+                          className="rounded-lg border border-border/75 bg-surface px-2.5 py-1.5 space-y-0.5"
+                        >
+                          <div className="truncate text-[10.5px] text-muted-foreground">
+                            {isEn ? row.labelEn : row.labelZh}
+                          </div>
+                          <div className="font-mono text-xs font-semibold text-primary tabular-nums">
+                            {row.ok && typeof row.hours === 'number'
+                              ? formatPreviewHours(row.hours, isEn)
+                              : '—'}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
-                <SegmentedControl<QuickNextRating>
-                  items={quickNextOptions}
-                  value={currentQuickNext}
-                  onChange={(next) => updateDeck({ quickNextRating: next })}
-                  ariaLabel={isEn ? 'Quick next action binding' : '快捷下一题绑定动作'}
-                  size="sm"
-                  data-testid="deck-quick-next-rating-control"
-                />
               </section>
 
-              {/* 3. Exact Exam Date & Time Picker */}
+              {/* Step 2: Exact Exam Date & Time Picker */}
               {showExamControls && (
                 <section className="border-t border-border/75 pt-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-foreground">
-                      {isEn ? '3. Exact Exam Date & Time' : '3. 精确开考时间（小时级自适应）'}
-                    </span>
+                    <div>
+                      <span className="font-semibold text-foreground">
+                        {isEn ? '2. Exact Exam Date & Time' : '2. 精确开考时间（小时级自适应）'}
+                      </span>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {isEn
+                          ? 'Feeds Exam Countdown Cram and the formula variable remainingHours.'
+                          : '直接驱动「考前倒计时突击」加密节奏与公式中的 remainingHours。'}
+                      </p>
+                    </div>
                     {remainingLabel && (
                       <span className="rounded-full border border-primary/30 bg-primary-soft/45 px-2 py-0.5 font-mono text-[10.5px] font-medium text-primary">
                         {remainingLabel}
@@ -677,7 +1008,31 @@ export function DeckSettingsDialog({
                 </section>
               )}
 
-              {/* 4. Progressive Disclosure Advanced Scheduling Parameters */}
+              {/* Step 3: Quick-Next Action Binding */}
+              <section className="border-t border-border/75 pt-4 space-y-2.5">
+                <div>
+                  <div className="font-semibold text-foreground">
+                    {isEn
+                      ? `${showExamControls ? '3' : '2'}. Quick-Next Card Action (→ / J / Swipe Left)`
+                      : `${showExamControls ? '3' : '2'}. 快捷切下一题默认动作（→ / J / 左滑）`}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {isEn
+                      ? 'Applied automatically when moving to the next card directly. Going back (← / K / swipe right) clears this rating (up to 5 steps).'
+                      : '直接切到下一题时自动按此选项记录熟练度（默认「良好」）；切回上一题时自动撤销该标记（最多回溯 5 步）。'}
+                  </p>
+                </div>
+                <SegmentedControl<QuickNextRating>
+                  items={quickNextOptions}
+                  value={currentQuickNext}
+                  onChange={(next) => updateDeck({ quickNextRating: next })}
+                  ariaLabel={isEn ? 'Quick next action binding' : '快捷下一题绑定动作'}
+                  size="sm"
+                  data-testid="deck-quick-next-rating-control"
+                />
+              </section>
+
+              {/* Step 4: Progressive Disclosure Advanced Scheduling Parameters */}
               <details
                 data-testid="deck-advanced-params"
                 className="group border-t border-border/75 pt-3.5"
@@ -1037,17 +1392,17 @@ export function DeckSettingsDialog({
                       maxLength={48}
                       className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground"
                     />
-                    <select
+                    <UnifiedSelect<SrsRuleTriggerKind>
+                      size="sm"
+                      ariaLabel={isEn ? 'Automation rule trigger' : '自动标注触发条件'}
                       value={newRuleTrigger}
-                      onChange={(e) => setNewRuleTrigger(e.target.value as SrsRuleTriggerKind)}
-                      className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-foreground"
-                    >
-                      {(Object.keys(TRIGGER_LABELS) as SrsRuleTriggerKind[]).map((k) => (
-                        <option key={k} value={k}>
-                          {isEn ? TRIGGER_LABELS[k].en : TRIGGER_LABELS[k].zh}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setNewRuleTrigger}
+                      preferredPopoverWidth={240}
+                      options={(Object.keys(TRIGGER_LABELS) as SrsRuleTriggerKind[]).map((k) => ({
+                        value: k,
+                        label: isEn ? TRIGGER_LABELS[k].en : TRIGGER_LABELS[k].zh,
+                      }))}
+                    />
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
@@ -1112,234 +1467,6 @@ export function DeckSettingsDialog({
                   </div>
                 </form>
               )}
-            </div>
-          )}
-
-          {tab === 'formula' && (
-            <div className="space-y-4">
-              {/* Toggle Row */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-foreground">
-                    {isEn
-                      ? 'Enable Custom Interval Formula (Safe Sandbox)'
-                      : '启用高级自定义间隔公式（安全沙箱）'}
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {isEn
-                      ? 'Returns interval in HOURS (auto-clamped between 3 min and 365 days). Toggling ON saves immediately when the formula is valid.'
-                      : '公式返回值为「小时」，系统自动夹紧在 3 分钟～365 天之间；开启开关时若公式已通过校验将立即保存生效。'}
-                  </p>
-                </div>
-                <LinearSwitch
-                  checked={formulaEnabledDraft}
-                  onCheckedChange={handleToggleFormulaEnabled}
-                  data-testid="deck-custom-formula-switch"
-                  size="xs"
-                />
-              </div>
-
-              {formulaNotice && (
-                <div
-                  data-testid="deck-custom-formula-notice"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sem-warn/40 bg-sem-warn-soft/50 px-2.5 py-1.5 text-[11px] text-sem-warn"
-                >
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  <span>{formulaNotice}</span>
-                </div>
-              )}
-
-              {/* Starter Templates (Zero blank-page friction) */}
-              <section className="border-t border-border/75 pt-3.5 space-y-2">
-                <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                  <span>{isEn ? 'Starter Templates (1-click apply)' : '实战公式模板（一键填入）'}</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {FORMULA_TEMPLATES.map((tpl) => {
-                    const selected = trimmedFormula === tpl.expr;
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        data-testid={`formula-template-${tpl.id}`}
-                        onClick={() => {
-                          setFormulaDraft(tpl.expr);
-                          setFormulaNotice(null);
-                        }}
-                        className={cn(
-                          'rounded-lg border p-2.5 text-left transition-colors cursor-pointer space-y-1',
-                          selected
-                            ? 'border-primary bg-primary-soft/35'
-                            : 'border-border bg-surface hover:border-border-strong',
-                        )}
-                      >
-                        <div className="font-semibold text-foreground">
-                          {isEn ? tpl.titleEn : tpl.titleZh}
-                        </div>
-                        <p className="text-[10.5px] leading-snug text-muted-foreground">
-                          {isEn ? tpl.descEn : tpl.descZh}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Expression Editor */}
-              <section className="border-t border-border/75 pt-3.5 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="font-semibold text-foreground">
-                    {isEn ? 'Interval expression (hours)' : '复习间隔表达式（输出单位：小时）'}
-                  </label>
-                  {formulaIsDirty && (
-                    <span
-                      data-testid="deck-custom-formula-dirty"
-                      className="text-[10.5px] font-medium text-sem-warn"
-                    >
-                      {isEn ? 'Unsaved changes' : '有未保存修改'}
-                    </span>
-                  )}
-                </div>
-                <textarea
-                  data-testid="deck-custom-formula-input"
-                  value={formulaDraft}
-                  onChange={(e) => {
-                    setFormulaDraft(e.target.value);
-                    setFormulaNotice(null);
-                  }}
-                  rows={2}
-                  maxLength={256}
-                  placeholder="min(remainingHours * 0.5, 0.5 * pow(1.06, score))"
-                  className="w-full rounded-lg border border-border-strong bg-background p-2.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
-                />
-                {!formulaValidation.ok && (
-                  <div
-                    data-testid="deck-custom-formula-error"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sem-core/40 bg-sem-core-soft/50 px-2.5 py-1 text-[11px] text-sem-core"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    <span>{formulaValidation.error}</span>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                  <p className="text-[10.5px] text-muted-foreground">
-                    {isEn
-                      ? 'score (0–100): Again -28, Hard +8, Good +22, Easy +36 · remainingHours defaults to 168h if no exam date is set.'
-                      : '变量说明：score (0–100) 随评分升降（重来 -28 / 困难 +8 / 良好 +22 / 简单 +36）；未设考期时 remainingHours 默认 168 小时。'}
-                  </p>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="default"
-                    data-testid="deck-custom-formula-save-btn"
-                    disabled={!formulaValidation.ok}
-                    onClick={handleSaveFormula}
-                  >
-                    <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    {isEn ? 'Validate & Save Formula' : '校验并保存公式'}
-                  </Button>
-                </div>
-              </section>
-
-              {/* Live Dry-Run Sandbox Preview Table */}
-              {formulaSandboxRows && (
-                <section
-                  data-testid="deck-formula-sandbox-preview"
-                  className="border-t border-border/75 pt-3.5 space-y-2"
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                    <FlaskConical className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                    <span>
-                      {isEn
-                        ? 'Live Sandbox Preview (assuming 72h to exam)'
-                        : '实时沙盒试算预览（假设距考 72 小时）'}
-                    </span>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-[11px]">
-                      <thead>
-                        <tr className="border-b border-border text-left text-muted-foreground">
-                          <th className="py-1.5 pr-2 font-medium">{isEn ? 'Scenario' : '卡片状态'}</th>
-                          <th className="py-1.5 px-2 font-mono font-medium">score</th>
-                          <th className="py-1.5 px-2 font-mono font-medium">reps / lapses</th>
-                          <th className="py-1.5 pl-2 text-right font-medium">
-                            {isEn ? 'Next Interval' : '试算间隔'}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/50">
-                        {formulaSandboxRows.map((row) => (
-                          <tr key={row.id}>
-                            <td className="py-1.5 pr-2 font-medium text-foreground">
-                              {isEn ? row.labelEn : row.labelZh}
-                            </td>
-                            <td className="py-1.5 px-2 font-mono text-muted-foreground tabular-nums">
-                              {row.vars.score}
-                            </td>
-                            <td className="py-1.5 px-2 font-mono text-muted-foreground tabular-nums">
-                              {row.vars.reps} / {row.vars.lapses}
-                            </td>
-                            <td className="py-1.5 pl-2 text-right font-mono font-semibold text-primary tabular-nums">
-                              {row.result.ok && typeof row.result.hours === 'number'
-                                ? formatPreviewHours(row.result.hours, isEn)
-                                : '—'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              )}
-
-              {/* Clickable Variables & Functions Reference */}
-              <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border/75 pt-3.5">
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-muted-foreground">
-                    {isEn ? 'Available Variables (click to insert)' : '可用变量（点击插入）'}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {FORMULA_VARS_META.map((v) => (
-                      <button
-                        key={v.name}
-                        type="button"
-                        onClick={() => setFormulaDraft((prev) => (prev ? `${prev} ${v.name}` : v.name))}
-                        className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] hover:border-primary/45 hover:text-primary cursor-pointer"
-                      >
-                        <span className="font-mono font-semibold">{v.name}</span>
-                        <span className="ml-1 text-muted-foreground">
-                          {isEn ? v.labelEn : v.labelZh}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-muted-foreground">
-                    {isEn ? 'Supported Functions (click to insert)' : '可用数学函数（点击插入）'}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {FORMULA_FUNCTIONS_META.map((fn) => (
-                      <button
-                        key={fn.name}
-                        type="button"
-                        onClick={() =>
-                          setFormulaDraft((prev) => (prev ? `${prev} ${fn.syntax}` : fn.syntax))
-                        }
-                        className="rounded-md border border-border bg-surface px-1.5 py-0.5 text-[10.5px] hover:border-primary/45 hover:text-primary cursor-pointer"
-                      >
-                        <span className="font-mono font-semibold">{fn.name}</span>
-                        <span className="ml-1 text-muted-foreground">
-                          {isEn ? fn.labelEn : fn.labelZh}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </section>
             </div>
           )}
         </div>

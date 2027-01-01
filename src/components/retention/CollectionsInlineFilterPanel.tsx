@@ -33,6 +33,7 @@ import {
   type DateRangePreset,
 } from '@/lib/date-filter';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { MASTERY_LEVELS } from '@/lib/mastery';
 import type { DateSortOption } from '@/components/retention/DateFilterSortBar';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
@@ -472,34 +473,33 @@ function CollectionsInlineFilterPanelInner<TSort extends string>({
 
       {/* Inline Date Range Selector */}
       <div className="inline-flex flex-wrap items-center gap-1.5">
-        <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+        <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
           <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="sr-only">{isEn ? 'Date range' : '日期范围'}</span>
-          <select
+          <UnifiedSelect<DateRangePreset>
             data-testid="collections-date-preset-select"
+            size="xs"
+            ariaLabel={isEn ? 'Date range' : '日期范围'}
             value={dateFilter.preset}
-            onChange={(e) => {
-              const preset = e.target.value as DateRangePreset;
+            onChange={(preset) => {
               if (preset === 'all') {
                 onDateFilterChange({ ...DEFAULT_DATE_RANGE_FILTER });
               } else {
                 onDateFilterChange({ ...dateFilter, preset });
               }
             }}
-            className={cn(
-              'h-7 rounded-lg border px-2 text-[11px] font-medium transition-colors focus:border-primary focus:outline-none cursor-pointer',
+            minPopoverWidth={136}
+            triggerClassName={cn(
+              'font-medium',
               hasDateActive
                 ? 'border-primary/45 bg-primary-soft/45 text-primary'
-                : 'border-border bg-surface-subtle/45 text-foreground hover:bg-surface-subtle',
+                : 'bg-surface-subtle/45 hover:bg-surface-subtle',
             )}
-          >
-            {DATE_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {isEn ? p.en : p.zh}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={DATE_PRESETS.map((p) => ({
+              value: p.id,
+              label: isEn ? p.en : p.zh,
+            }))}
+          />
+        </div>
 
         {dateFilter.preset === 'custom' && (
           <div className="inline-flex items-center gap-1">
@@ -539,22 +539,22 @@ function CollectionsInlineFilterPanelInner<TSort extends string>({
       </div>
 
       {/* Inline Sort Selector */}
-      <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
         <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="sr-only">{isEn ? 'Sort order' : '排序方式'}</span>
-        <select
+        <UnifiedSelect<TSort>
           data-testid="collections-sort-select"
+          size="xs"
+          ariaLabel={isEn ? 'Sort order' : '排序方式'}
           value={sortValue}
-          onChange={(e) => onSortChange(e.target.value as TSort)}
-          className="h-7 rounded-lg border border-border bg-surface-subtle/45 px-2 text-[11px] font-medium text-foreground hover:bg-surface-subtle focus:border-primary focus:outline-none cursor-pointer"
-        >
-          {sortOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {isEn ? opt.labelEn : opt.labelZh}
-            </option>
-          ))}
-        </select>
-      </label>
+          onChange={onSortChange}
+          minPopoverWidth={148}
+          triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
+          options={sortOptions.map((opt) => ({
+            value: opt.value,
+            label: isEn ? opt.labelEn : opt.labelZh,
+          }))}
+        />
+      </div>
     </div>
   );
 
@@ -696,25 +696,25 @@ function CollectionsInlineFilterPanelInner<TSort extends string>({
           </button>
 
           {filterPresets.length > 0 && (
-            <select
-              aria-label={isEn ? 'Apply filter preset' : '套用筛选预设'}
+            <UnifiedSelect<string>
+              ariaLabel={isEn ? 'Apply filter preset' : '套用筛选预设'}
               data-testid="collections-filter-preset-select"
+              size="2xs"
               value=""
-              onChange={(e) => {
-                if (e.target.value) {
+              placeholder={isEn ? 'Apply preset...' : '套用筛选预设…'}
+              onChange={(val) => {
+                if (val) {
                   setFilterEnabled(true);
-                  applyFilterPreset(e.target.value);
+                  applyFilterPreset(val);
                 }
               }}
-              className="h-6 rounded-md border border-border bg-surface-subtle/50 px-2 text-[11px] text-foreground hover:bg-surface-subtle focus:border-primary focus:outline-none cursor-pointer"
-            >
-              <option value="">{isEn ? 'Apply preset...' : '套用筛选预设…'}</option>
-              {filterPresets.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
-            </select>
+              minPopoverWidth={156}
+              triggerClassName="bg-surface-subtle/50 hover:bg-surface-subtle"
+              options={filterPresets.map((preset) => ({
+                value: preset.id,
+                label: preset.name,
+              }))}
+            />
           )}
         </div>
       </div>

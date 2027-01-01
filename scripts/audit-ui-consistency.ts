@@ -13,11 +13,15 @@ export interface UiAuditResult {
   violations: string[];
 }
 
-const WILD_SLIDER_RE = /bg-surface-subtle(?:\/\d+)?\s+p-0\.5/;
+const WILD_SLIDER_RE = /bg-surface(?:-subtle)?(?:\/\d+)?\s+p-0\.5/;
 const WILD_SLIDER_WHITELIST = new Set<string>([
   'src/components/ui/segmented-control.tsx',
   'src/components/ui/mastery-rating-strip.tsx',
   'src/components/ui/local-lang-override.tsx',
+  'src/components/ui/unified-filter-trigger.tsx',
+  // Zoom +/- stepper clusters (not segmented radio tabs)
+  'src/components/study/DiagramViewport.tsx',
+  'src/components/study/ImageViewport.tsx',
 ]);
 
 const FIELDSET_WHITELIST = new Set<string>([
@@ -162,6 +166,52 @@ export function auditUiConsistencyFromEntries(
             `${entry.relPath} reintroduces duplicate ranking sidebar filter "${banned}"`,
           );
         }
+      }
+    }
+    // Rule 8 (v4.8.2): Ban vertical-scrollbar trigger (-bottom-px inside overflow-x-auto tabs/stepper)
+    if (
+      entry.relPath === 'src/components/ui/underline-tabs.tsx' ||
+      entry.relPath === 'src/components/ui/workflow-stepper.tsx'
+    ) {
+      if (code.includes('-bottom-px')) {
+        violations.push(
+          `${entry.relPath} uses -bottom-px indicator inside overflow-x-auto strip, triggering Windows vertical scrollbars; use bottom-0`,
+        );
+      }
+      if (!code.includes('overflow-y-hidden')) {
+        violations.push(
+          `${entry.relPath} must set overflow-y-hidden alongside overflow-x-auto to prevent spurious vertical scrollbars`,
+        );
+      }
+    }
+
+    // Rule 9 (v4.8.2): Enforce 100% linear SVG/Lucide icons — ban color pictographic emoji in UI TSX
+    if (
+      (entry.relPath.startsWith('src/components/') || entry.relPath.startsWith('src/demo/')) &&
+      entry.relPath.endsWith('.tsx')
+    ) {
+      const emojiRe = /\p{Extended_Pictographic}/gu;
+      const emojiAllowed = new Set(['↔', '→', '←', '↑', '↓', '↗', '↘', '↙', '↖', '⇄', '↩', '↪', '▸', '▾', '▴', '◀', '▶', '✓', '✕', '×', '·', '•', '—', '–', '…', '★', '☆', '©', '®', '™']);
+      let em: RegExpExecArray | null;
+      while ((em = emojiRe.exec(code)) !== null) {
+        if (!emojiAllowed.has(em[0])) {
+          violations.push(
+            `${entry.relPath}:${lineNumberAt(code, em.index)} contains pictographic emoji "${em[0]}"; use 1.75px linear Lucide/SVG icons only`,
+          );
+          break;
+        }
+      }
+    }
+    // Rule 10 (v4.8.2): Ban raw OS-styled <select> dropdowns in UI components — enforce shared <UnifiedSelect>
+    if (
+      (entry.relPath.startsWith('src/components/') || entry.relPath.startsWith('src/demo/')) &&
+      entry.relPath.endsWith('.tsx')
+    ) {
+      const selectMatch = /<select\b/.exec(code);
+      if (selectMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, selectMatch.index)} uses raw native <select>; migrate to shared <UnifiedSelect>`,
+        );
       }
     }
   }

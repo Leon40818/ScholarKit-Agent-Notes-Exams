@@ -15,6 +15,7 @@ import type {
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { useListView } from '@/hooks/useListView';
 import { cn } from '@/lib/utils';
 
@@ -35,6 +36,7 @@ export interface ChartCardShellProps {
   tableCaption?: string;
   tableHeaders: string[];
   tableRows: Array<Array<React.ReactNode>>;
+  insight?: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
   children: React.ReactNode;
@@ -51,6 +53,7 @@ export function ChartCardShell({
   tableCaption,
   tableHeaders,
   tableRows,
+  insight,
   footer,
   className,
   children,
@@ -170,6 +173,8 @@ export function ChartCardShell({
       ) : (
         <div className="relative min-w-0">{children}</div>
       )}
+
+      {insight && <div className="min-w-0">{insight}</div>}
 
       {footer && <div className="border-t border-border/70 pt-2.5">{footer}</div>}
     </section>
@@ -304,9 +309,9 @@ const HEATMAP_METRIC_LABELS: Record<HeatmapMetric, { zh: string; en: string }> =
 };
 
 const HEATMAP_PALETTES: Record<HeatmapPalette, { labelZh: string; labelEn: string; token: string }> = {
-  forest: { labelZh: '林绿', labelEn: 'Forest', token: 'var(--sem-ok)' },
-  ocean: { labelZh: '海蓝', labelEn: 'Ocean', token: 'var(--primary)' },
-  amber: { labelZh: '琥珀', labelEn: 'Amber', token: 'var(--sem-warn)' },
+  forest: { labelZh: '林绿', labelEn: 'Forest', token: 'var(--sk-chart-ok, var(--sem-ok))' },
+  ocean: { labelZh: '海蓝', labelEn: 'Ocean', token: 'var(--sk-chart-primary, var(--primary))' },
+  amber: { labelZh: '琥珀', labelEn: 'Amber', token: 'var(--sk-chart-warn, var(--sem-warn))' },
   violet: { labelZh: '紫罗兰', labelEn: 'Violet', token: 'var(--flag-purple)' },
   slate: { labelZh: '岩灰', labelEn: 'Slate', token: 'var(--foreground)' },
 };
@@ -332,10 +337,12 @@ export function ActivityHeatmapSvg({
   days,
   currentStreakDays = 0,
   longestStreakDays = 0,
+  insight,
 }: {
   days: HeatmapDayItem[];
   currentStreakDays?: number;
   longestStreakDays?: number;
+  insight?: React.ReactNode;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -517,6 +524,7 @@ export function ActivityHeatmapSvg({
           : ['日期', '综合活跃', '闪卡复习', '习题数', 'AI 问答', '专注时长']
       }
       tableRows={tableRows}
+      insight={insight}
       controls={
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Range toggle */}
@@ -550,18 +558,18 @@ export function ActivityHeatmapSvg({
           />
 
           {/* Metric selector */}
-          <select
-            aria-label={isEn ? 'Select heatmap metric' : '选择热力图统计指标'}
+          <UnifiedSelect<HeatmapMetric>
+            size="xs"
+            align="end"
+            ariaLabel={isEn ? 'Select heatmap metric' : '选择热力图统计指标'}
             value={metric}
-            onChange={(e) => setMetric(e.target.value as HeatmapMetric)}
-            className="h-7 rounded-md border border-border bg-surface px-2 text-[11px] text-foreground focus:border-primary focus:outline-none cursor-pointer"
-          >
-            {(Object.keys(HEATMAP_METRIC_LABELS) as HeatmapMetric[]).map((k) => (
-              <option key={k} value={k}>
-                {isEn ? HEATMAP_METRIC_LABELS[k].en : HEATMAP_METRIC_LABELS[k].zh}
-              </option>
-            ))}
-          </select>
+            onChange={setMetric}
+            minPopoverWidth={144}
+            options={(Object.keys(HEATMAP_METRIC_LABELS) as HeatmapMetric[]).map((k) => ({
+              value: k,
+              label: isEn ? HEATMAP_METRIC_LABELS[k].en : HEATMAP_METRIC_LABELS[k].zh,
+            }))}
+          />
 
           {/* 5 palette dots */}
           <div
@@ -847,9 +855,11 @@ export function ActivityHeatmapSvg({
 export function StackedForecastBarSvg({
   forecast30d,
   peakDay,
+  insight,
 }: {
   forecast30d: ForecastDayItem[];
   peakDay: ForecastDayItem;
+  insight?: React.ReactNode;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -907,6 +917,7 @@ export function StackedForecastBarSvg({
           ? ['Date', 'Total Due', 'Regular', 'Learning/Relearn', 'Priority Boost']
           : ['日期', '总到期', '常规复习', '学习/重学', '优先强化']
       }
+      insight={insight}
       tableRows={forecast30d.map((d) => [
         d.dayOffset === 0
           ? isEn
@@ -919,34 +930,35 @@ export function StackedForecastBarSvg({
         d.boostedDue,
       ])}
       controls={
-        <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+        <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span>{isEn ? 'Daily cap' : '日容量线'}</span>
-          <select
-            aria-label={isEn ? 'Set daily target capacity reference line' : '设置每日建议容量参考线'}
-            value={capacity}
-            onChange={(e) => setCapacity(Number(e.target.value))}
-            className="h-7 rounded-md border border-border bg-surface px-1.5 text-[11px] text-foreground tabular-nums cursor-pointer"
-          >
-            {[15, 20, 35, 50].map((v) => (
-              <option key={v} value={v}>
-                {isEn ? `${v} cards` : `${v} 张`}
-              </option>
-            ))}
-          </select>
-        </label>
+          <UnifiedSelect<string>
+            size="xs"
+            align="end"
+            ariaLabel={isEn ? 'Set daily target capacity reference line' : '设置每日建议容量参考线'}
+            value={String(capacity)}
+            onChange={(val) => setCapacity(Number(val))}
+            minPopoverWidth={104}
+            triggerClassName="tabular-nums"
+            options={[15, 20, 35, 50].map((v) => ({
+              value: String(v),
+              label: isEn ? `${v} cards` : `${v} 张`,
+            }))}
+          />
+        </div>
       }
       footer={
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--primary)' }} />
+            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sk-chart-primary, var(--primary))' }} />
             {isEn ? 'Regular review' : '常规复习'}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sem-warn)' }} />
+            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))' }} />
             {isEn ? 'Learning / relearning' : '学习/重学'}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sem-core)' }} />
+            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sk-chart-core, var(--sem-core))' }} />
             {isEn ? 'Priority boost' : '优先强化'}
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -1070,7 +1082,7 @@ export function StackedForecastBarSvg({
                   y={yReg}
                   width={barW}
                   height={hReg}
-                  fill="var(--primary)"
+                  fill="var(--sk-chart-primary, var(--primary))"
                   opacity={isActive ? 1 : 0.88}
                   className="pointer-events-none"
                 />
@@ -1081,7 +1093,7 @@ export function StackedForecastBarSvg({
                   y={yLearn}
                   width={barW}
                   height={hLearn}
-                  fill="var(--sem-warn)"
+                  fill="var(--sk-chart-warn, var(--sem-warn))"
                   opacity={isActive ? 1 : 0.9}
                   className="pointer-events-none"
                 />
@@ -1093,21 +1105,21 @@ export function StackedForecastBarSvg({
                   width={barW}
                   height={hBoost}
                   rx={1.5}
-                  fill="var(--sem-core)"
+                  fill="var(--sk-chart-core, var(--sem-core))"
                   opacity={isActive ? 1 : 0.94}
                   className="pointer-events-none"
                 />
               )}
               {isPeak && (
                 <g className="pointer-events-none">
-                  <circle cx={x + barW / 2} cy={Math.max(padT - 5, yBoost - 5)} r={2.8} fill="var(--sem-core)" />
+                  <circle cx={x + barW / 2} cy={Math.max(padT - 5, yBoost - 5)} r={2.8} fill="var(--sk-chart-core, var(--sem-core))" />
                   <text
                     x={clamp(x + barW / 2, padL + 42, W - padR - 42)}
                     y={Math.max(11, yBoost - 10)}
                     fontSize={9.5}
                     fontWeight={600}
                     textAnchor="middle"
-                    fill="var(--sem-core)"
+                    fill="var(--sk-chart-core-ink, var(--sem-core))"
                     className="tabular-nums"
                   >
                     {isEn
@@ -1158,11 +1170,13 @@ export function RetentionLineSvg({
   retrievabilityHistogram,
   retentionSource,
   retentionDisplayPct,
+  insight,
 }: {
   retentionWeekly: RetentionWeekItem[];
   retrievabilityHistogram: HistogramBucket[];
   retentionSource: 'actual' | 'estimated' | 'none';
   retentionDisplayPct: number | null;
+  insight?: React.ReactNode;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -1264,6 +1278,7 @@ export function RetentionLineSvg({
             : ['可提取度区间', '卡片数', '说明', '占比']
       }
       tableRows={tableRows}
+      insight={insight}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <div className="flex items-center gap-3">
@@ -1353,7 +1368,7 @@ export function RetentionLineSvg({
             y={toY(95)}
             width={plotW}
             height={toY(85) - toY(95)}
-            fill="color-mix(in oklch, var(--sem-ok) 12%, transparent)"
+            fill="var(--sk-chart-ok-soft, rgba(16, 185, 129, 0.14))"
           />
 
           {/* Y axis ticks */}
@@ -1367,7 +1382,7 @@ export function RetentionLineSvg({
                   y1={y}
                   x2={W - padR}
                   y2={y}
-                  stroke={isTarget ? 'var(--sem-ok)' : 'var(--border)'}
+                  stroke={isTarget ? 'var(--sk-chart-ok, var(--sem-ok))' : 'var(--border)'}
                   strokeWidth={isTarget ? 1.25 : 0.8}
                   strokeDasharray={isTarget ? '4 3' : v === 50 ? undefined : '2 3'}
                 />
@@ -1376,7 +1391,7 @@ export function RetentionLineSvg({
                   y={y + 3}
                   fontSize={9}
                   textAnchor="end"
-                  fill={isTarget ? 'var(--sem-ok)' : 'var(--muted-foreground)'}
+                  fill={isTarget ? 'var(--sk-chart-ok-ink, var(--sem-ok))' : 'var(--muted-foreground)'}
                   fontWeight={isTarget ? 600 : 400}
                   className="tabular-nums"
                 >
@@ -1481,14 +1496,14 @@ export function RetentionLineSvg({
               const pctH = maxBucket > 0 ? Math.max(8, Math.round((b.count / maxBucket) * 44)) : 4;
               const barColor =
                 idx === 0
-                  ? 'var(--sem-core)'
+                  ? 'var(--sk-chart-core, var(--sem-core))'
                   : idx === 1
-                    ? 'var(--sem-l2)'
+                    ? 'var(--sk-chart-l2, var(--sem-l2))'
                     : idx === 2
-                      ? 'var(--sem-warn)'
+                      ? 'var(--sk-chart-warn, var(--sem-warn))'
                       : idx === 3
-                        ? 'var(--sem-l4)'
-                        : 'var(--sem-ok)';
+                        ? 'var(--sk-chart-l4, var(--sem-l4))'
+                        : 'var(--sk-chart-ok, var(--sem-ok))';
               return (
                 <div
                   key={b.label}
@@ -1533,12 +1548,12 @@ export function RetentionLineSvg({
 // ---------------------------------------------------------------------------
 
 const STABILITY_COLORS = [
-  'var(--sem-neutral)',
-  'var(--sem-core)',
-  'var(--sem-l2)',
-  'var(--sem-warn)',
-  'var(--sem-l4)',
-  'var(--sem-ok)',
+  'var(--sk-chart-neutral, var(--sem-neutral))',
+  'var(--sk-chart-core, var(--sem-core))',
+  'var(--sk-chart-l2, var(--sem-l2))',
+  'var(--sk-chart-warn, var(--sem-warn))',
+  'var(--sk-chart-l4, var(--sem-l4))',
+  'var(--sk-chart-ok, var(--sem-ok))',
 ];
 
 export function StabilityHistogramSvg({
@@ -1546,11 +1561,13 @@ export function StabilityHistogramSvg({
   highLapseCards,
   onSelectConcept,
   conceptTitles,
+  insight,
 }: {
   stabilityHistogram: HistogramBucket[];
   highLapseCards: HighLapseCardItem[];
   onSelectConcept: (conceptId: string) => void;
   conceptTitles?: BilingualTitleMap;
+  insight?: React.ReactNode;
 }) {
   const { locale, pickText } = useI18n();
   const isEn = locale === 'en';
@@ -1593,6 +1610,7 @@ export function StabilityHistogramSvg({
     <ChartCardShell
       id="stability-histogram"
       title={isEn ? 'Memory Strength Distribution & Stubborn Cards' : '记忆牢固度分布与常忘卡片'}
+      insight={insight}
       subtitle={
         isEn
           ? `${totalCards} total cards · Frequent forgets (≥ 2): ${highLapseCards.length}`
@@ -1791,11 +1809,11 @@ const MASTERY_SEGMENTS: Array<{
   labelEn: string;
   color: string;
 }> = [
-  { key: 'lv5', labelZh: '5分 精通', labelEn: 'Lv5 Mastered', color: 'var(--sem-ok)' },
-  { key: 'lv4', labelZh: '4分 熟练', labelEn: 'Lv4 Proficient', color: 'var(--sem-l4)' },
-  { key: 'lv3', labelZh: '3分 模糊', labelEn: 'Lv3 Shaky', color: 'var(--sem-warn)' },
-  { key: 'lv2', labelZh: '2分 较弱', labelEn: 'Lv2 Weak', color: 'var(--sem-l2)' },
-  { key: 'lv1', labelZh: '1分 陌生', labelEn: 'Lv1 Unfamiliar', color: 'var(--sem-core)' },
+  { key: 'lv5', labelZh: '5分 精通', labelEn: 'Lv5 Mastered', color: 'var(--sk-chart-ok, var(--sem-ok))' },
+  { key: 'lv4', labelZh: '4分 熟练', labelEn: 'Lv4 Proficient', color: 'var(--sk-chart-l4, var(--sem-l4))' },
+  { key: 'lv3', labelZh: '3分 模糊', labelEn: 'Lv3 Shaky', color: 'var(--sk-chart-warn, var(--sem-warn))' },
+  { key: 'lv2', labelZh: '2分 较弱', labelEn: 'Lv2 Weak', color: 'var(--sk-chart-l2, var(--sem-l2))' },
+  { key: 'lv1', labelZh: '1分 陌生', labelEn: 'Lv1 Unfamiliar', color: 'var(--sk-chart-core, var(--sem-core))' },
   { key: 'unassessed', labelZh: '未评估', labelEn: 'Unrated', color: 'var(--muted)' },
 ];
 
@@ -1803,10 +1821,12 @@ export function ModuleMasteryBarSvg({
   moduleMastery,
   onSelectModule,
   moduleTitles,
+  insight,
 }: {
   moduleMastery: ModuleMasteryItem[];
   onSelectModule: (moduleId: string) => void;
   moduleTitles?: BilingualTitleMap;
+  insight?: React.ReactNode;
 }) {
   const { locale, pickText } = useI18n();
   const isEn = locale === 'en';
@@ -1820,6 +1840,7 @@ export function ModuleMasteryBarSvg({
     <ChartCardShell
       id="module-mastery"
       title={isEn ? 'Mastery Distribution by Module' : '各章节掌握度分布'}
+      insight={insight}
       subtitle={
         isEn
           ? '100% stacked breakdown (click any module row to open notes)'
@@ -1971,9 +1992,11 @@ export function ModuleMasteryBarSvg({
 export function ExamTrendAndBloomSvg({
   examTrend,
   bloomStats,
+  insight,
 }: {
   examTrend: ExamTrendItem[];
   bloomStats: BloomStatItem[];
+  insight?: React.ReactNode;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -2035,6 +2058,7 @@ export function ExamTrendAndBloomSvg({
     <ChartCardShell
       id="exam-bloom"
       title={isEn ? 'Exam Score Trend × Thinking Depth' : '模考得分趋势 × 考察深度分层'}
+      insight={insight}
       subtitle={
         isEn
           ? 'Track exam scores, low-confidence guess rates, and 4-tier thinking depth accuracy'
@@ -2149,7 +2173,7 @@ export function ExamTrendAndBloomSvg({
                   y1={y}
                   x2={W - padR}
                   y2={y}
-                  stroke={v === 80 ? 'var(--sem-ok)' : 'var(--border)'}
+                  stroke={v === 80 ? 'var(--sk-chart-ok, var(--sem-ok))' : 'var(--border)'}
                   strokeDasharray={v === 0 ? undefined : '3 3'}
                   strokeOpacity={v === 80 ? 0.65 : 1}
                 />
@@ -2192,8 +2216,8 @@ export function ExamTrendAndBloomSvg({
                     width={9}
                     height={9}
                     transform={`rotate(45 ${cx} ${cy})`}
-                    fill="var(--sem-warn-soft)"
-                    stroke="var(--sem-warn)"
+                    fill="var(--sk-chart-warn-soft, var(--sem-warn-soft))"
+                    stroke="var(--sk-chart-warn, var(--sem-warn))"
                     strokeWidth={1.35}
                     className="pointer-events-none"
                   />
@@ -2251,10 +2275,10 @@ export function ExamTrendAndBloomSvg({
               pct === null
                 ? 'var(--border)'
                 : pct >= 80
-                  ? 'var(--sem-ok)'
+                  ? 'var(--sk-chart-ok, var(--sem-ok))'
                   : pct >= 60
-                    ? 'var(--sem-warn)'
-                    : 'var(--sem-core)';
+                    ? 'var(--sk-chart-warn, var(--sem-warn))'
+                    : 'var(--sk-chart-core, var(--sem-core))';
             return (
               <div
                 key={b.level}
@@ -2322,28 +2346,28 @@ const QUADRANT_META: Record<
     labelEn: 'Stuck Zone',
     shortLabelZh: '重点卡点',
     shortLabelEn: 'Stuck',
-    color: 'var(--sem-core)',
+    color: 'var(--sk-chart-core, var(--sem-core))',
   },
   mastered_hot: {
     labelZh: '高频巩固区',
     labelEn: 'Reinforce Zone',
     shortLabelZh: '高频巩固',
     shortLabelEn: 'Reinforce',
-    color: 'var(--sem-warn)',
+    color: 'var(--sk-chart-warn, var(--sem-warn))',
   },
   unstarted: {
     labelZh: '未启动区',
     labelEn: 'Unstarted',
     shortLabelZh: '未启动',
     shortLabelEn: 'Unstarted',
-    color: 'var(--sem-neutral)',
+    color: 'var(--sk-chart-neutral, var(--sem-neutral))',
   },
   solid: {
     labelZh: '稳固区',
     labelEn: 'Solid Zone',
     shortLabelZh: '稳固',
     shortLabelEn: 'Solid',
-    color: 'var(--sem-ok)',
+    color: 'var(--sk-chart-ok, var(--sem-ok))',
   },
 };
 
@@ -2351,10 +2375,12 @@ export function WeaknessQuadrantSvg({
   points,
   onSelectConcept,
   conceptTitles,
+  insight,
 }: {
   points: ConceptQuadrantPoint[];
   onSelectConcept: (conceptId: string) => void;
   conceptTitles?: BilingualTitleMap;
+  insight?: React.ReactNode;
 }) {
   const { locale, pickText } = useI18n();
   const isEn = locale === 'en';
@@ -2440,6 +2466,7 @@ export function WeaknessQuadrantSvg({
     <ChartCardShell
       id="weakness-quadrant"
       title={isEn ? 'Weakness & Friction Quadrant' : '薄弱与困扰四象限诊断图'}
+      insight={insight}
       subtitle={
         isEn
           ? 'X: Mastery (0–5) · Y: Friction (AI asks + mistakes + lapses) · Click a bubble to open concept'
@@ -2549,7 +2576,7 @@ export function WeaknessQuadrantSvg({
           y={padT}
           width={toX(xDivider) - padL}
           height={toY(yDivider) - padT}
-          fill="color-mix(in oklch, var(--sem-core) 6%, transparent)"
+          fill="color-mix(in srgb, var(--sk-chart-core, var(--sem-core)) 6%, transparent)"
         />
         {/* Subtle solid quadrant wash */}
         <rect
@@ -2557,7 +2584,7 @@ export function WeaknessQuadrantSvg({
           y={toY(yDivider)}
           width={W - padR - toX(xDivider)}
           height={padT + plotH - toY(yDivider)}
-          fill="color-mix(in oklch, var(--sem-ok) 5%, transparent)"
+          fill="color-mix(in srgb, var(--sk-chart-ok, var(--sem-ok)) 6%, transparent)"
         />
 
         {/* Plot border */}
@@ -2589,7 +2616,7 @@ export function WeaknessQuadrantSvg({
         />
 
         {/* Quadrant corner labels */}
-        <text x={padL + 6} y={padT + 13} fontSize={9.5} fontWeight={600} fill="var(--sem-core)">
+        <text x={padL + 6} y={padT + 13} fontSize={9.5} fontWeight={600} fill="var(--sk-chart-core-ink, var(--sem-core))">
           {getQuadLabel('stuck')}
         </text>
         <text
@@ -2598,7 +2625,7 @@ export function WeaknessQuadrantSvg({
           fontSize={9.5}
           fontWeight={600}
           textAnchor="end"
-          fill="var(--sem-warn)"
+          fill="var(--sk-chart-warn-ink, var(--sem-warn))"
         >
           {getQuadLabel('mastered_hot')}
         </text>
@@ -2611,7 +2638,7 @@ export function WeaknessQuadrantSvg({
           fontSize={9.5}
           fontWeight={600}
           textAnchor="end"
-          fill="var(--sem-ok)"
+          fill="var(--sk-chart-ok-ink, var(--sem-ok))"
         >
           {getQuadLabel('solid')}
         </text>

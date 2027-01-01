@@ -1,0 +1,732 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v482-ux-analytics",
+  "title": "ScholarKit v4.8.2 UX Polish, Flashcard Catalog, Chart Aesthetics & Rule-Routed Pedagogical Insights",
+  "planVersion": "v1.1.0",
+  "createdAt": "2027-01-01T01:12:22Z",
+  "updatedAt": "2027-01-01T01:58:15Z",
+  "updatedAtEpoch": 1798768695.2256432,
+  "tasks": [
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1 · 几何对齐与交互基础修复",
+      "title": "根治 UnderlineTabs 与 WorkflowStepper 竖向滚动条溢出",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "ui-shell-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:36:34Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "UnderlineTabs 与 WorkflowStepper 改用 overflow-x-auto overflow-y-hidden sk-no-scrollbar + bottom-0",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C2",
+          "text": "ClozeStudioModal 横向预览切换栏补齐 overflow-y-hidden",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C3",
+          "text": "audit-ui-consistency.ts 新增防 overflow-x-auto + -bottom-px 守卫",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:30:13Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 1 Batch 1A implementation"
+        },
+        {
+          "at": "2027-01-01T01:36:34Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1 · 几何对齐与交互基础修复",
+      "title": "修复批注卡片右边界短一截与全站 sk-scroll-pane 头体对齐",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "ui-shell-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:36:33Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "tokens.css .sk-scroll-pane 移除导致 17px 错位的无差别 scrollbar-gutter: stable 并换 6px 极细自适配滚动条",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C2",
+          "text": "ConceptAnnotationsPanel 头部筛选区与下方批注卡片左右边距同轴对齐",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C3",
+          "text": "核查并校齐 ContextDrawer、AiMemoryDrawer、CommandPalette 头体对齐",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:30:13Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 1 Batch 1A implementation"
+        },
+        {
+          "at": "2027-01-01T01:36:33Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T3",
+      "wave": "Wave 1 · 几何对齐与交互基础修复",
+      "title": "拉齐全站报告与页面容器宽度并清零 7 处漏网 bg-surface p-0.5 滑块",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "ui-shell-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:36:32Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "ExamDiagnosticWorkspace 支持 embedded 零双重 px-*，拉齐 AnalyticsDemoApp / AnalyticsDashboard / ExamWorkbench 边界",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C2",
+          "text": "FlashcardSession 沉浸顶栏与主体同宽 max-w-[940px]",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C3",
+          "text": "7 处 bg-surface p-0.5 野生滑块全部收敛至 SegmentedControl 并扩展 audit:ui 守卫",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:31:31Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 1 Batch 1B implementation"
+        },
+        {
+          "at": "2027-01-01T01:36:32Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T4",
+      "wave": "Wave 1 · 几何对齐与交互基础修复",
+      "title": "优化挖空明文态划词光标与防误触拖拽/双击选词门禁",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "reading-ux-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:36:35Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "tokens.css 分态光标：明文/揭晓态 cursor: text + user-select: text，遮挡态 cursor: pointer",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C2",
+          "text": "RichHtml.tsx 新增 pointerdown->click >4px 位移、非空选区与 e.detail>=2 双击防误触门禁",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C3",
+          "text": "补充单测与键盘无障碍回退验证",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:30:13Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 1 Batch 1A implementation"
+        },
+        {
+          "at": "2027-01-01T01:36:35Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T5",
+      "wave": "Wave 1 · 几何对齐与交互基础修复",
+      "title": "澄清 CommandPalette 本课/全部文案并移除顶行右侧多余关闭 ×",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "ui-shell-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:36:33Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "搜索范围文案升级为动态课程码（仅 AI301 / 当前课程）与 全部课程 (N) 并附完整 tooltip",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C2",
+          "text": "移除顶行右侧 cmdk-close-btn ×，保留遮罩点击/Esc 退出与输入清空按钮",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:30:13Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 1 Batch 1A implementation"
+        },
+        {
+          "at": "2027-01-01T01:36:33Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2 · 闪卡电商商品网格与详情编辑模态",
+      "title": "实现正面无剧透摘录提取与闪卡商品卡片网格组件 FlashcardCatalogGrid",
+      "spec": "specs/02-flashcard-catalog-grid-and-editor.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:40:04Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新建 src/lib/flashcard-preview.ts 纯函数提取正面题目摘录（挖空用 [提示词]/[___] 占位绝不剧透）",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated"
+        },
+        {
+          "id": "C2",
+          "text": "新建 FlashcardCatalogGrid.tsx（3 列商品网格、顶部 2.5px 旗色信号条、重要度/类型/队列/旗标/星标/硬骨头/熟练度徽章、3 行截断省略号、排序与 ListPaginationBar）",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:36:19Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 2 FlashcardCatalogGrid & FlashcardDetailEditModal"
+        },
+        {
+          "at": "2027-01-01T01:40:04Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrate"
+        }
+      ],
+      "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2 · 闪卡电商商品网格与详情编辑模态",
+      "title": "实现闪卡双面预览与详情编辑模态 FlashcardDetailEditModal 并接入准备台",
+      "spec": "specs/02-flashcard-catalog-grid-and-editor.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:40:04Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新建 FlashcardDetailEditModal.tsx（复用 FlashcardCardFace 正/背/双面预览 + 标题/口诀/旗色/星标/熟练度/标签/暂停实时编辑）",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated"
+        },
+        {
+          "id": "C2",
+          "text": "个人卡直通 ClozeStudioModal 编辑正文，系统卡支持一键派生可编辑个人变体与抽屉查原知识点",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated"
+        },
+        {
+          "id": "C3",
+          "text": "FlashcardSession 准备台改用紧凑开刷条 + 实时过滤商品网格，支持单卡点击定位开刷",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:36:19Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 2 FlashcardCatalogGrid & FlashcardDetailEditModal"
+        },
+        {
+          "at": "2027-01-01T01:40:04Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrate"
+        }
+      ],
+      "evidence": "Wave 2 verified: tsc rc=0, audit:ui 131 files 0 violations; FlashcardCatalogGrid + FlashcardDetailEditModal + flashcard-preview.ts integrated",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3 · 复习设置心智模型重构",
+      "title": "修复「距开考 距开考」文案重复并将预设/节奏模式/公式引擎合并为统一 4 选 1 引擎",
+      "spec": "specs/03-review-settings-mental-model-redesign.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:42:11Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "彻底修复 FlashcardSession.tsx 与全仓 remainingExamLabel 双重「距开考」前缀",
+          "done": true,
+          "evidence": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-blank preview"
+        },
+        {
+          "id": "C2",
+          "text": "DeckSettingsDialog 精简为 2 正交 Tab（复习策略与间隔引擎 | 条件自动标注），合并 3 模式与公式引擎为 2×2 四选一引擎卡",
+          "done": true,
+          "evidence": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-blank preview"
+        },
+        {
+          "id": "C3",
+          "text": "所有引擎均展示当前真实生效公式/规则 + 4 档实时试算预览表 + 一键派生自定义，消除空白占位符错觉",
+          "done": true,
+          "evidence": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-blank preview"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:40:04Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 3 DeckSettingsDialog mental model redesign"
+        },
+        {
+          "at": "2027-01-01T01:42:11Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-bla"
+        }
+      ],
+      "evidence": "Wave 3 verified: tsc rc=0, audit:ui 131 files 0 violations; DeckSettingsDialog unified into 2 orthogonal tabs + 4-in-1 engine + live non-blank preview",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4 · 图表视觉配色重构与答题节奏留白填充",
+      "title": "建立 --sk-chart-* 双层可视化色板并全仓替换泥棕色图表配色",
+      "spec": "specs/04-chart-visual-palette-and-pacing-layout.md",
+      "owner": "analytics-ui-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:46:23Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "tokens.css 新增明暗双模 --sk-chart-*（ok=#10B981, warn=#F59E0B, core=#F43F5E, primary 联动 13 套主题）及独立 ink 文本色",
+          "done": true,
+          "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added"
+        },
+        {
+          "id": "C2",
+          "text": "chart-primitives.ts 拆分 scorePctFillColor 与 scorePctInkColor，全面迁移 OlapCharts 与 SvgCharts",
+          "done": true,
+          "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added"
+        },
+        {
+          "id": "C3",
+          "text": "13 套主题 WCAG AA >= 4.5:1 单元测试全部通过",
+          "done": true,
+          "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:42:11Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 4 chart palette & pacing layout polish"
+        },
+        {
+          "at": "2027-01-01T01:46:23Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across toke"
+        }
+      ],
+      "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T2",
+      "wave": "Wave 4 · 图表视觉配色重构与答题节奏留白填充",
+      "title": "为全卷逐题答题节奏补齐 4 格节奏微指标带与超时题号抽屉直达消除留白",
+      "spec": "specs/04-chart-visual-palette-and-pacing-layout.md",
+      "owner": "analytics-ui-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:46:24Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "PacingPulseChart 下方新增 4 格发丝线节奏指标带（均时vs预算 / 超时峰值可点题号 / 三段耐力 / 低效黑洞题）",
+          "done": true,
+          "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added"
+        },
+        {
+          "id": "C2",
+          "text": "点击超时峰值题号直接打开右侧单题复盘抽屉，Zone 3 左右两列视觉高度自然平衡",
+          "done": true,
+          "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:42:11Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 4 chart palette & pacing layout polish"
+        },
+        {
+          "at": "2027-01-01T01:46:24Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across toke"
+        }
+      ],
+      "evidence": "Wave 4 verified: tsc rc=0, audit:ui 131 files 0 violations, appearance WCAG AA 7/7 pass; --sk-chart-* dual-layer palette applied across tokens/chart-primitives/OlapCharts/SvgCharts + 4-KPI pacing strip added",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T1",
+      "wave": "Wave 5 · 零模型依赖规则路由专项解读体系",
+      "title": "实现教育心理学规则路由解读引擎 chart-insight-router.ts 与共享原语 ChartInsightBanner",
+      "spec": "specs/05-rule-routed-pedagogical-insights.md",
+      "owner": "pedagogy-engine-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:58:13Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "实现 13 大图表确定性多档位规则路由与小样本/冷启动护栏（zh-CN / en 双语全白话零黑话）",
+          "done": true,
+          "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation"
+        },
+        {
+          "id": "C2",
+          "text": "实现轻量 C1 风格 ChartInsightBanner.tsx（定性徽章 + 结论 + 实证点名归因 + 下一步微建议 + 可选直达动作）",
+          "done": true,
+          "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:46:33Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T01:58:13Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnostic"
+        }
+      ],
+      "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T2",
+      "wave": "Wave 5 · 零模型依赖规则路由专项解读体系",
+      "title": "将专项规则解读全面接入考后诊断报告 6 大模块与全局学习分析 7 大图表",
+      "spec": "specs/05-rule-routed-pedagogical-insights.md",
+      "owner": "pedagogy-engine-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:58:14Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "ExamDiagnosticWorkspace 6 大模块挂载切片实时重算的专项解读（含答题节奏下方解读卡）",
+          "done": true,
+          "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation"
+        },
+        {
+          "id": "C2",
+          "text": "AnalyticsDashboard 7 大核心图表挂载专项解读",
+          "done": true,
+          "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation"
+        },
+        {
+          "id": "C3",
+          "text": "AnalyticsDemoApp 切换 3 套学生画像时 13 处解读动态分化准确",
+          "done": true,
+          "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:46:33Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T01:58:14Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnostic"
+        }
+      ],
+      "evidence": "Wave 5 verified: 13-chart deterministic rule-routed insights engine (chart-insight-router.ts + ChartInsightBanner) wired into ExamDiagnosticWorkspace (6 charts) & AnalyticsDashboard (7 charts); V29-1..3 verify all 13 routes, C6 zero-jargon & 3-persona differentiation",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W6-T1",
+      "wave": "Wave 6 · 展廊/字典/Storybook 同步、回归测试与线上重部署",
+      "title": "同步组件展廊、功能字典、Storybook 与新增 v29 回归单测套件",
+      "spec": "specs/05-rule-routed-pedagogical-insights.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T01:58:14Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新增 tests/v29-v482-ux-analytics.test.ts 覆盖 13 大图表规则路由、无剧透摘录、分态挖空、滚动条与宽度对齐回归",
+          "done": true,
+          "evidence": "Wave 6 T1 verified: v29-v482-ux-analytics.test.ts 6/6 pass + full verify:release exit 0 (audit:ui 0 violations, audit:feature-map 0 violations, Storybook & gallery/dictionary synced)"
+        },
+        {
+          "id": "C2",
+          "text": "同步更新 feature-ui-registry.json、feature-ui-dictionary.md、component-gallery-and-business-dictionary.md 与 StorybookApp.tsx",
+          "done": true,
+          "evidence": "Wave 6 T1 verified: v29-v482-ux-analytics.test.ts 6/6 pass + full verify:release exit 0 (audit:ui 0 violations, audit:feature-map 0 violations, Storybook & gallery/dictionary synced)"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:58:14Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T01:58:14Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Wave 6 T1 verified: v29-v482-ux-analytics.test.ts 6/6 pass + full verify:release exit 0 (audit:ui 0 violations, audit:feature-map 0 violatio"
+        }
+      ],
+      "evidence": "Wave 6 T1 verified: v29-v482-ux-analytics.test.ts 6/6 pass + full verify:release exit 0 (audit:ui 0 violations, audit:feature-map 0 violations, Storybook & gallery/dictionary synced)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W6-T2",
+      "wave": "Wave 6 · 展廊/字典/Storybook 同步、回归测试与线上重部署",
+      "title": "执行全量 verify:release 门禁并在用户确认后重部署 GitHub Pages 演示站",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T01:58:15Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "pnpm run verify:release 100% 绿灯（check/compile/typecheck/audit:ui/audit:feature-map/test/4 builds）",
+          "done": true,
+          "evidence": "pnpm run verify:release passed exit 0 (check/compile/typecheck/audit:ui/audit:feature-map/full tests/studio+portable+demo+storybook builds)"
+        },
+        {
+          "id": "C2",
+          "text": "仅在隔离分支 fix/v4.8-bugfix 提交推送并触发 pages.yml 重部署，确认主工作区与 origin/main 零改动",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:58:15Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W1-T6",
+      "wave": "Wave 1 · 几何对齐与交互基础修复",
+      "title": "构建共享原语 UnifiedSelect 与 HoverMarqueeText，重构课程切换器并清零全仓 36 处原生 select",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "ui-shell-lead",
+      "depends_on": [],
+      "verify_cmd": "pnpm run typecheck && pnpm run audit:ui",
+      "status": "done",
+      "updated_at": "2027-01-01T01:36:35Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新建 UnifiedSelect（Portal+防裁切+LIFO Esc+键盘导航）与 HoverMarqueeText（溢出悬停恒速滚动）",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C2",
+          "text": "重构 AppShell 左侧栏课程切换器（支持悬停滚播与完整多行菜单展示）",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C3",
+          "text": "全仓 17 个文件 36 处原生 select 全部收敛至 UnifiedSelect 并加入 audit:ui 守卫",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:31:32Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 1 Batch 1B implementation"
+        },
+        {
+          "at": "2027-01-01T01:36:35Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T7",
+      "wave": "Wave 1 · 几何对齐与交互基础修复",
+      "title": "落地全站 100% 线性图标铁律，清零残留 Emoji 并补齐 CI 守卫",
+      "spec": "specs/01-layout-alignment-tabs-scroll-and-cloze.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "pnpm run audit:ui && pnpm test",
+      "status": "done",
+      "updated_at": "2027-01-01T01:36:34Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "清理 ConceptAnnotationsPanel:486 残留 Emoji 图标并核验闪卡网格 100% 使用 strokeWidth=1.75 线性图标/定制线性 SVG",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        },
+        {
+          "id": "C2",
+          "text": "audit-ui-consistency.ts 新增禁止 UI JSX 出现 Extended_Pictographic Emoji 的静态守卫",
+          "done": true,
+          "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T01:30:13Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": "Starting Wave 1 Batch 1A implementation"
+        },
+        {
+          "at": "2027-01-01T01:36:34Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass"
+        }
+      ],
+      "evidence": "Verified via tsc rc=0, audit:ui 128 files 0 violations, audit:feature-map 0 violations, pnpm test 206/206 pass",
+      "verify_mode": "evidence"
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-01T01:30:12Z"
+  }
+}

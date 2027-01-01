@@ -14,6 +14,7 @@ import {
   type AiStyleSliders,
 } from '@/engine/ai-prompts';
 import type { AiTutorController } from './useAiTutorController';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
 const STYLE_SLIDER_SPECS: ReadonlyArray<{
@@ -250,24 +251,17 @@ export function AgentSkillPicker({ ctrl }: { ctrl: AiTutorController }) {
                     <span className="shrink-0 text-muted-foreground">
                       {isEn ? spec.labelEn : spec.labelZh}
                     </span>
-                    <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
-                      {([1, 2, 3] as const).map((lvl, idx) => (
-                        <button
-                          key={lvl}
-                          type="button"
-                          data-testid={`ai-style-${spec.key}-${lvl}`}
-                          onClick={() => updateStyleSlider(spec.key, lvl)}
-                          className={cn(
-                            'rounded px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer',
-                            val === lvl
-                              ? 'bg-primary text-primary-foreground'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {stops[idx]}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedControl<'1' | '2' | '3'>
+                      size="xs"
+                      ariaLabel={isEn ? spec.labelEn : spec.labelZh}
+                      value={String(val) as '1' | '2' | '3'}
+                      onChange={(next) => updateStyleSlider(spec.key, Number(next) as 1 | 2 | 3)}
+                      items={[
+                        { id: '1', label: stops[0], 'data-testid': `ai-style-${spec.key}-1` },
+                        { id: '2', label: stops[1], 'data-testid': `ai-style-${spec.key}-2` },
+                        { id: '3', label: stops[2], 'data-testid': `ai-style-${spec.key}-3` },
+                      ]}
+                    />
                   </div>
                 );
               })}

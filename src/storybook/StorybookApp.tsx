@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
 import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
 import { FilterCheckbox, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { HoverMarqueeText } from '@/components/ui/hover-marquee-text';
 import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-filter-bar';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
@@ -33,8 +34,10 @@ import { Progress } from '@/components/ui/progress';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { FilterSection } from '@/components/ui/unified-filter-popover';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { WorkflowStepper } from '@/components/ui/workflow-stepper';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
+import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
 import { GraphLockedNodeBar } from '@/components/study/GraphViewportShell';
 import { STUDY_COLORS, type StudyColor } from '@/lib/annotation-colors';
 import {
@@ -350,6 +353,7 @@ export function StorybookApp() {
   const [demoEffort, setDemoEffort] = useState<AiReasoningEffort>('high');
   const [demoSecretIntent, setDemoSecretIntent] = useState<SecretSlotIntent>({ action: 'keep' });
   const [demoIsolate, setDemoIsolate] = useState(false);
+  const [demoCourseSelect, setDemoCourseSelect] = useState<string>('ai301');
 
   // Side-by-side page blueprint comparator
   const [leftBlueprintId, setLeftBlueprintId] = useState<string>('collections');
@@ -393,7 +397,7 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.1 · Native Vite 8
+                  v4.8.2 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
@@ -419,27 +423,31 @@ export function StorybookApp() {
             />
 
             {/* 13 Theme Presets Live Selector */}
-            <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 h-7 text-xs">
-              <Palette className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-              <select
-                data-testid="storybook-theme-select"
-                aria-label={isEn ? 'Theme preset' : '切换配色主题'}
-                value={presetId}
-                onChange={(e) => {
-                  const nextId = e.target.value as ThemePresetId;
-                  setPresetId(nextId);
-                  const found = THEME_PRESETS.find((p) => p.id === nextId);
-                  if (found) setDark(found.mode === 'dark');
-                }}
-                className="bg-transparent text-xs text-foreground focus:outline-none cursor-pointer"
-              >
-                {THEME_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {pickText(preset.name)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <UnifiedSelect<ThemePresetId>
+              data-testid="storybook-theme-select"
+              ariaLabel={isEn ? 'Theme preset' : '切换配色主题'}
+              size="xs"
+              value={presetId}
+              onChange={(nextId) => {
+                setPresetId(nextId);
+                const found = THEME_PRESETS.find((p) => p.id === nextId);
+                if (found) setDark(found.mode === 'dark');
+              }}
+              minPopoverWidth={180}
+              renderTriggerValue={(sel) => (
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <Palette
+                    className="h-3.5 w-3.5 text-muted-foreground shrink-0"
+                    strokeWidth={1.75}
+                  />
+                  <span className="truncate">{sel?.label ?? ''}</span>
+                </span>
+              )}
+              options={THEME_PRESETS.map((preset) => ({
+                value: preset.id,
+                label: pickText(preset.name),
+              }))}
+            />
 
             {/* Dark / Light Toggle */}
             <Button
@@ -776,9 +784,9 @@ export function StorybookApp() {
                     onChange={setDemoSubTab}
                     ariaLabel="Demo underline tabs"
                     items={[
-                      { id: 'one', label: isEn ? 'Schedule & Shortcuts' : '节奏与快捷', icon: <BookOpen className="h-3.5 w-3.5" /> },
+                      { id: 'one', label: isEn ? 'Strategy & Spacing Engine' : '复习策略与间隔引擎', icon: <BookOpen className="h-3.5 w-3.5" /> },
                       { id: 'two', label: isEn ? 'Auto Tagging' : '条件自动标注', badge: 2 },
-                      { id: 'three', label: isEn ? 'Formula Engine' : '高级公式引擎' },
+                      { id: 'three', label: isEn ? 'Analytics Archive' : '学习分析档案' },
                     ]}
                   />
                   <p className="text-xs text-muted-foreground">
@@ -896,6 +904,105 @@ export function StorybookApp() {
                 </div>
               </section>
 
+              {/* v4.8.2 UnifiedSelect + HoverMarqueeText + Dual-Layer Chart Palette & ChartInsightBanner */}
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                  <h2 className="text-sm font-semibold">
+                    C10 &lt;UnifiedSelect&gt; + &lt;HoverMarqueeText&gt; (v4.8.2 Zero Native &lt;select&gt;)
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {isEn
+                      ? 'Replaces OS native <select> across all 17 files; hover overflowing course names for smooth 36px/s horizontal marquee.'
+                      : '全面替换全仓 17 个文件 36 处原生下拉；超长课程名称悬停自动 36px/s 平滑横滚，展开展示完整多行名称。'}
+                  </p>
+                  <div className="max-w-[260px]">
+                    <UnifiedSelect<string>
+                      data-testid="sb-unified-select-demo"
+                      ariaLabel="Demo unified course select"
+                      value={demoCourseSelect}
+                      onChange={setDemoCourseSelect}
+                      hoverMarquee
+                      wrapOptionLabels
+                      minPopoverWidth={280}
+                      options={[
+                        {
+                          value: 'ai301',
+                          label: 'AI301 · Transformer 架构与大模型高效推理系统全解',
+                          description: '4 单元 · 26 知识点',
+                        },
+                        {
+                          value: 'comp3021',
+                          label: 'COMP3021 · 数据库系统：事务处理与并发控制原理',
+                          description: '3 单元 · 19 知识点',
+                        },
+                        {
+                          value: 'adr',
+                          label: 'ADR-OPS · 大模型推理架构决策（ADR）与线上复盘库',
+                          description: '2 单元 · 12 知识点',
+                        },
+                      ]}
+                    />
+                  </div>
+                  <div className="rounded-lg border border-border bg-surface-subtle/35 px-3 py-2 max-w-[240px]">
+                    <div className="text-[10.5px] text-muted-foreground mb-1">
+                      {isEn ? 'Hover to scroll overflowing text:' : '悬停下方窄容器查看恒速滚播：'}
+                    </div>
+                    <HoverMarqueeText
+                      text="AI301 · Transformer 架构、注意力掩码与 KV-Cache 显存优化全景讲义"
+                      className="text-xs font-medium text-foreground"
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-3.5">
+                  <h2 className="text-sm font-semibold">
+                    --sk-chart-* Clear Dual-Layer Palette + &lt;ChartInsightBanner&gt; (v4.8.2)
+                  </h2>
+                  <div className="grid grid-cols-4 gap-2 text-[11px] font-mono">
+                    {[
+                      { label: 'OK', fill: 'var(--sk-chart-ok)', ink: 'var(--sk-chart-ok-ink)', soft: 'var(--sk-chart-ok-soft)' },
+                      { label: 'WARN', fill: 'var(--sk-chart-warn)', ink: 'var(--sk-chart-warn-ink)', soft: 'var(--sk-chart-warn-soft)' },
+                      { label: 'CORE', fill: 'var(--sk-chart-core)', ink: 'var(--sk-chart-core-ink)', soft: 'var(--sk-chart-core-soft)' },
+                      { label: 'PRIMARY', fill: 'var(--sk-chart-primary)', ink: 'var(--sk-chart-primary)', soft: 'var(--sk-chart-primary-soft)' },
+                    ].map((sw) => (
+                      <div
+                        key={sw.label}
+                        className="rounded-lg border border-border p-2 space-y-1.5"
+                        style={{ backgroundColor: sw.soft }}
+                      >
+                        <div className="h-3 w-full rounded" style={{ backgroundColor: sw.fill }} />
+                        <div className="font-semibold" style={{ color: sw.ink }}>
+                          {sw.label} 82%
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <ChartInsightBanner
+                    compact
+                    insight={{
+                      chartId: 'pacing_pulse',
+                      tierId: 'time_sink_traps',
+                      severity: 'warning',
+                      tagZh: '死磕失分',
+                      tagEn: 'Time-Sink Traps',
+                      headlineZh: '2 道题耗时超标却仍失分，白耗 318s',
+                      headlineEn: '2 over-budget questions still missed (318s drained)',
+                      diagnosisZh: '重点卡壳发生在 Q5（162s）、Q7（156s），挤占了后段检查时间。',
+                      diagnosisEn: 'Stalled longest on Q5 (162s) and Q7 (156s), squeezing late review time.',
+                      actionTipZh: '单题超过 1.5 倍建议时间仍无思路先标旗跳过，保住后段易拿分。',
+                      actionTipEn: 'Flag and skip past 1.5× budget to protect solvable late-stage points.',
+                      cta: {
+                        labelZh: '查看 Q5 原题',
+                        labelEn: 'Inspect Q5',
+                        kind: 'open_question',
+                        payload: 'q5',
+                      },
+                    }}
+                    onAction={() => undefined}
+                  />
+                </div>
+              </section>
+
               {/* C8 GraphLockedNodeBar Preview */}
               <section className="rounded-xl border border-border bg-surface p-5 space-y-3">
                 <h2 className="text-sm font-semibold">
@@ -937,31 +1044,31 @@ export function StorybookApp() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <select
+                    <UnifiedSelect<string>
                       data-testid="sb-compare-left"
+                      ariaLabel={isEn ? 'Left comparison page' : '左栏对照页面'}
+                      size="xs"
                       value={leftBlueprintId}
-                      onChange={(e) => setLeftBlueprintId(e.target.value)}
-                      className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
-                    >
-                      {PAGE_BLUEPRINTS.map((bp) => (
-                        <option key={bp.id} value={bp.id}>
-                          左栏：{isEn ? bp.nameEn : bp.nameZh}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setLeftBlueprintId}
+                      minPopoverWidth={190}
+                      options={PAGE_BLUEPRINTS.map((bp) => ({
+                        value: bp.id,
+                        label: `左栏：${isEn ? bp.nameEn : bp.nameZh}`,
+                      }))}
+                    />
                     <span className="text-muted-foreground">vs</span>
-                    <select
+                    <UnifiedSelect<string>
                       data-testid="sb-compare-right"
+                      ariaLabel={isEn ? 'Right comparison page' : '右栏对照页面'}
+                      size="xs"
                       value={rightBlueprintId}
-                      onChange={(e) => setRightBlueprintId(e.target.value)}
-                      className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
-                    >
-                      {PAGE_BLUEPRINTS.map((bp) => (
-                        <option key={bp.id} value={bp.id}>
-                          右栏：{isEn ? bp.nameEn : bp.nameZh}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setRightBlueprintId}
+                      minPopoverWidth={190}
+                      options={PAGE_BLUEPRINTS.map((bp) => ({
+                        value: bp.id,
+                        label: `右栏：${isEn ? bp.nameEn : bp.nameZh}`,
+                      }))}
+                    />
                   </div>
                 </div>
 

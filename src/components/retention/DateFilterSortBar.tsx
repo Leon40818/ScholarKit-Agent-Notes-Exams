@@ -6,6 +6,7 @@ import {
   type DateRangePreset,
 } from '@/lib/date-filter';
 import { useI18n } from '@/lib/i18n';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
 
 export interface DateSortOption<T extends string = string> {
@@ -161,22 +162,23 @@ export function DateFilterSortBar<TSort extends string>({
                 : `共 ${totalCount} 项`}
           </span>
         )}
-        <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span className="sr-only">{isEn ? 'Sort by' : '排序方式'}</span>
-          <select
+          <UnifiedSelect<TSort>
             data-testid={`${testIdPrefix}-sort`}
+            size="2xs"
+            align="end"
+            ariaLabel={isEn ? 'Sort by' : '排序方式'}
             value={sortValue}
-            onChange={(e) => onSortChange(e.target.value as TSort)}
-            className="h-6 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
-          >
-            {sortOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {isEn ? opt.labelEn : opt.labelZh}
-              </option>
-            ))}
-          </select>
-        </label>
+            onChange={onSortChange}
+            minPopoverWidth={148}
+            triggerClassName="font-medium"
+            options={sortOptions.map((opt) => ({
+              value: opt.value,
+              label: isEn ? opt.labelEn : opt.labelZh,
+            }))}
+          />
+        </div>
       </div>
     </div>
   );

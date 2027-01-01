@@ -137,6 +137,24 @@
   --sk-fg-green: #047857;
   --sk-fg-blue: #1D4ED8;
   --sk-fg-purple: #6D28D9;
+
+  /* Dual-Layer Data Visualization Palette (v4.8.2 — Clear Graphic Fill vs WCAG AA Text Ink) */
+  --sk-chart-primary: var(--primary);
+  --sk-chart-primary-soft: color-mix(in srgb, var(--primary) 15%, transparent);
+  --sk-chart-ok: #10B981;
+  --sk-chart-ok-soft: rgba(16, 185, 129, 0.14);
+  --sk-chart-ok-ink: #047857;
+  --sk-chart-warn: #F59E0B;
+  --sk-chart-warn-soft: rgba(245, 158, 11, 0.16);
+  --sk-chart-warn-ink: #B45309;
+  --sk-chart-core: #F43F5E;
+  --sk-chart-core-soft: rgba(244, 63, 94, 0.14);
+  --sk-chart-core-ink: #BE123C;
+  --sk-chart-l2: #FB923C;
+  --sk-chart-l4: #14B8A6;
+  --sk-chart-accent: #0EA5E9;
+  --sk-chart-accent-soft: rgba(14, 165, 233, 0.14);
+  --sk-chart-neutral: #94A3B8;
 }
 
 /* Dark Mode — Nord Polar Night & Frost */
@@ -203,6 +221,24 @@
   --sk-fg-green: #6EE7B7;
   --sk-fg-blue: #93C5FD;
   --sk-fg-purple: #C4B5FD;
+
+  /* Dual-Layer Data Visualization Palette (v4.8.2 · Dark Low-Glare) */
+  --sk-chart-primary: var(--primary);
+  --sk-chart-primary-soft: color-mix(in srgb, var(--primary) 24%, transparent);
+  --sk-chart-ok: #34D399;
+  --sk-chart-ok-soft: rgba(52, 211, 153, 0.18);
+  --sk-chart-ok-ink: #6EE7B7;
+  --sk-chart-warn: #FBBF24;
+  --sk-chart-warn-soft: rgba(251, 191, 36, 0.20);
+  --sk-chart-warn-ink: #FDE68A;
+  --sk-chart-core: #FB7185;
+  --sk-chart-core-soft: rgba(251, 113, 133, 0.18);
+  --sk-chart-core-ink: #FDA4AF;
+  --sk-chart-l2: #FDBA74;
+  --sk-chart-l4: #2DD4BF;
+  --sk-chart-accent: #38BDF8;
+  --sk-chart-accent-soft: rgba(56, 189, 248, 0.20);
+  --sk-chart-neutral: #94A3B8;
 }
 
 html[data-font="serif"] {
@@ -343,10 +379,63 @@ select:not([multiple]) {
   box-shadow: 0 1px 4px rgba(18, 22, 30, 0.35);
 }
 
-/* Independent Scrollable Panes & Non-Blocking Split Inspector */
+/* Independent Scrollable Panes & Non-Blocking Split Inspector
+ * Uses sleek thin scrollbars without permanent 17px `scrollbar-gutter: stable` offset so
+ * fixed panel headers (e.g. ConceptAnnotationsPanel search/filter bar) stay flush with cards. */
 .sk-scroll-pane {
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 32%, transparent) transparent;
+}
+.sk-scroll-pane::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.sk-scroll-pane::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sk-scroll-pane::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in oklch, var(--muted-foreground) 28%, transparent);
+}
+.sk-scroll-pane::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklch, var(--muted-foreground) 48%, transparent);
+}
+
+/* Horizontal-only strips (UnderlineTabs, WorkflowStepper, compact toolbars) */
+.sk-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.sk-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hover Marquee for truncated single-line labels (course switcher, flashcard titles) */
+.sk-marquee-fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), transparent 100%);
+}
+@keyframes sk-hover-marquee {
+  0%, 10% {
+    transform: translate3d(0, 0, 0);
+  }
+  45%, 60% {
+    transform: translate3d(var(--sk-marquee-shift, 0px), 0, 0);
+  }
+  92%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+.sk-hover-marquee-animate {
+  will-change: transform;
+  animation: sk-hover-marquee var(--sk-marquee-duration, 6s) ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-hover-marquee-animate {
+    animation: none;
+    transform: none;
+  }
 }
 
 /* Non-Blocking Side-by-Side ContextDrawer Push Layout & Desktop Resizable Sidebar Offsets */
@@ -837,7 +926,9 @@ html[data-sidebar-resizing="true"] * {
   margin-block: 0.55em;
 }
 
-/* Interactive Cloze Tokens (Active Recall) */
+/* Interactive Cloze Tokens (Active Recall)
+ * Plaintext/revealed state uses `cursor: text` + `user-select: text` for effortless text
+ * selection; masked state switches to `cursor: pointer` + `user-select: none` on the mask pill. */
 .sk-cloze {
   display: inline;
   font: inherit;
@@ -851,7 +942,9 @@ html[data-sidebar-resizing="true"] * {
   padding: 0.04em 0.34em;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-  cursor: pointer;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
@@ -864,7 +957,9 @@ html[data-sidebar-resizing="true"] * {
   background: transparent !important;
   border: 0 !important;
   padding: 0 !important;
+  cursor: pointer;
   user-select: none;
+  -webkit-user-select: none;
   vertical-align: baseline;
 }
 
@@ -903,6 +998,7 @@ html[data-sidebar-resizing="true"] * {
   overflow-wrap: anywhere;
   text-align: center;
   vertical-align: baseline;
+  cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 

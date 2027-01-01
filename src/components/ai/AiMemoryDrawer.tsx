@@ -40,6 +40,7 @@ import {
 import { FilterCheckbox, FormFieldHeader } from '@/components/ui/filter-checkbox';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { useListView } from '@/hooks/useListView';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -658,11 +659,11 @@ export function AiMemoryDrawer({
                         </label>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <select
-                            aria-label={isEn ? 'Candidate memory type' : '候选记忆类型'}
+                          <UnifiedSelect<AiMemoryKind>
+                            size="2xs"
+                            ariaLabel={isEn ? 'Candidate memory type' : '候选记忆类型'}
                             value={draft.kind}
-                            onChange={(e) => {
-                              const nextKind = e.target.value as AiMemoryKind;
+                            onChange={(nextKind) => {
                               updateDraftItem(draft.draftKey, (prev) => ({
                                 ...prev,
                                 kind: nextKind,
@@ -670,14 +671,13 @@ export function AiMemoryDrawer({
                                   nextKind === 'preference' ? prev.courseId : courseId,
                               }));
                             }}
-                            className="h-6 rounded border border-border bg-surface-subtle px-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
-                          >
-                            {MEMORY_KINDS.map((k) => (
-                              <option key={k} value={k}>
-                                {getKindLabel(k)}
-                              </option>
-                            ))}
-                          </select>
+                            minPopoverWidth={132}
+                            triggerClassName="bg-surface-subtle"
+                            options={MEMORY_KINDS.map((k) => ({
+                              value: k,
+                              label: getKindLabel(k),
+                            }))}
+                          />
 
                           {draft.kind === 'preference' && (
                             <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground cursor-pointer">
@@ -870,19 +870,19 @@ export function AiMemoryDrawer({
                     label={isEn ? 'Memory Type' : '记忆类型'}
                     htmlFor="ai-mem-kind"
                   />
-                  <select
+                  <UnifiedSelect<AiMemoryKind>
                     id="ai-mem-kind"
                     data-testid="ai-memory-form-kind"
+                    size="md"
+                    ariaLabel={isEn ? 'Memory Type' : '记忆类型'}
                     value={form.kind}
-                    onChange={(e) => handleFormKindChange(e.target.value as AiMemoryKind)}
-                    className="h-9 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                  >
-                    {MEMORY_KINDS.map((k) => (
-                      <option key={k} value={k}>
-                        {getKindLabel(k)}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={handleFormKindChange}
+                    className="w-full"
+                    options={MEMORY_KINDS.map((k) => ({
+                      value: k,
+                      label: getKindLabel(k),
+                    }))}
+                  />
                 </div>
 
                 <div className="space-y-1">

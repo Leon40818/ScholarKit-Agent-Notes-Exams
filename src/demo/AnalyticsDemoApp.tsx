@@ -507,6 +507,7 @@ function DemoShowcaseWorkspace({
           activeAttempt && activeAttemptQuestions.length > 0 ? (
             <ExamDiagnosticWorkspace
               key={`${scenarioId}:${activeAttempt.id}`}
+              embedded
               examId={activeAttempt.examId}
               currentAttemptId={activeAttempt.id}
               title={activeAttempt.title || activeAttempt.examId}

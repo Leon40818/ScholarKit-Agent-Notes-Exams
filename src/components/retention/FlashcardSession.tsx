@@ -12,7 +12,6 @@ import {
   Filter,
   Lightbulb,
   PauseCircle,
-  Play,
   Plus,
   RotateCcw,
   Scissors,
@@ -93,6 +92,8 @@ import {
 import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import { cn } from '@/lib/utils';
 import { DeckSettingsDialog, type SettingsDialogTab } from './flashcards/DeckSettingsDialog';
+import { FlashcardCatalogGrid } from './flashcards/FlashcardCatalogGrid';
+import { FlashcardDetailEditModal } from './flashcards/FlashcardDetailEditModal';
 import {
   FlashcardInlineFilterPanel,
   getFlashcardTypeFilterLabel,
@@ -263,6 +264,7 @@ export function FlashcardSession() {
   const [pullBoosted, setPullBoosted] = useState(true);
   const [studyPhase, setStudyPhase] = useState<FlashcardStudyPhase>('setup');
   const [immersiveFilterModalOpen, setImmersiveFilterModalOpen] = useState(false);
+  const [inspectedCardId, setInspectedCardId] = useState<string | null>(null);
   const [activeRhythmPreset, setActiveRhythmPreset] = useState<
     'daily' | 'sprint' | 'mistakes' | 'light' | null
   >(null);
@@ -810,6 +812,27 @@ export function FlashcardSession() {
     },
     [activeCourse.meta.id, getCardModuleIds, openClozeStudio],
   );
+
+  const handleForkCardToPersonal = useCallback(
+    (card: StoredFsrsCard) => {
+      const plainFront = stripHtmlPlain(card.frontHtml);
+      openClozeStudio({
+        mode: 'create',
+        courseId: card.courseId || activeCourse.meta.id,
+        moduleId: card.moduleId || getCardModuleIds(card)[0],
+        conceptId: card.conceptId || undefined,
+        sourceLabel: card.title,
+        selectedText: plainFront,
+      });
+    },
+    [activeCourse.meta.id, getCardModuleIds, openClozeStudio],
+  );
+
+  const handleStartFromCatalogCard = useCallback((card: StoredFsrsCard) => {
+    setPinnedUndoCardId(card.id);
+    setFlipped(false);
+    setStudyPhase('studying');
+  }, []);
 
   const handleDeletePersonalCard = useCallback(
     async (card: StoredFsrsCard) => {
@@ -1614,15 +1637,64 @@ export function FlashcardSession() {
         ],
   };
 
+  const inspectedCard = useMemo(
+    () => (inspectedCardId ? cardByIdMap.get(inspectedCardId) ?? null : null),
+    [cardByIdMap, inspectedCardId],
+  );
+  const inspectedConcept = inspectedCard?.conceptId
+    ? activeCourse.concepts[inspectedCard.conceptId]?.concept ?? null
+    : null;
+  const inspectedAnnotations = useMemo(
+    () => (inspectedCard?.conceptId ? getConceptAnnotations(inspectedCard.conceptId) : []),
+    [getConceptAnnotations, inspectedCard?.conceptId],
+  );
+  const inspectedMnemonic = useMemo(() => {
+    if (!inspectedCard) return undefined;
+    if (inspectedCard.userMnemonic?.trim()) return inspectedCard.userMnemonic.trim();
+    if (inspectedCard.conceptId) {
+      const userM = getConceptUserMnemonic(inspectedCard.conceptId);
+      if (userM?.trim()) return userM.trim();
+    }
+    return inspectedConcept?.memoryAnchor;
+  }, [getConceptUserMnemonic, inspectedCard, inspectedConcept?.memoryAnchor]);
+
   return (
     <div
       data-testid="flashcard-session-root"
       data-study-phase={studyPhase}
       className={cn(
-        'mx-auto w-full max-w-[940px]',
-        studyPhase === 'studying' ? 'space-y-2.5 pb-4' : 'space-y-4 pb-12',
+        'mx-auto w-full',
+        studyPhase === 'studying' ? 'max-w-[940px] space-y-2.5 pb-4' : 'max-w-5xl space-y-4 pb-12',
       )}
     >
+      {/* Dual-Side Flashcard Detail & Metadata Editor Modal (launched from Catalog Grid) */}
+      <FlashcardDetailEditModal
+        open={Boolean(inspectedCard)}
+        card={inspectedCard}
+        linkedConcept={inspectedConcept}
+        conceptMasteryStatus={
+          inspectedCard?.conceptId ? getConceptStatus(inspectedCard.conceptId) : null
+        }
+        annotations={inspectedAnnotations}
+        resolvedMnemonic={inspectedMnemonic}
+        isEn={isEn}
+        locale={locale}
+        onClose={() => setInspectedCardId(null)}
+        onSaveMeta={async (cardId, patch) => {
+          await updateFsrsCardMeta(cardId, patch);
+          showToast(isEn ? 'Flashcard updated' : '已保存闪卡修改');
+        }}
+        onChangeConceptMastery={(cid, nextStatus) => {
+          setConceptMastery(cid, nextStatus);
+        }}
+        onOpenClozeStudioEdit={handleOpenEditPersonalCard}
+        onForkToPersonalCard={handleForkCardToPersonal}
+        onDeletePersonalCard={(card) => {
+          void handleDeletePersonalCard(card);
+        }}
+        onOpenConceptDrawer={(cid) => openConceptDrawer(cid)}
+        onStartFromCard={handleStartFromCatalogCard}
+      />
       {/* Unified Review Settings Dialog (always mounted so both Setup & Immersive can invoke it seamlessly) */}
       <DeckSettingsDialog
         open={settingsOpen}
@@ -1773,7 +1845,7 @@ export function FlashcardSession() {
               </span>
               {showAcademicExamChrome && daysUntilExam !== null && daysUntilExam >= 0 && (
                 <span className="font-mono text-primary">
-                  {isEn ? `${remainingExamLabel || `${daysUntilExam}d`} left` : `距开考 ${remainingExamLabel || `${daysUntilExam} 天`}`}
+                  {remainingExamLabel || (isEn ? `${daysUntilExam}d left` : `距开考 ${daysUntilExam} 天`)}
                 </span>
               )}
             </div>
@@ -1785,7 +1857,7 @@ export function FlashcardSession() {
       {studyPhase === 'studying' ? (
         <div
           data-testid="flashcard-immersive-topbar"
-          className="mx-auto flex w-full max-w-[920px] flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/95 px-3 py-1.5 text-xs"
+          className="mx-auto flex w-full max-w-[940px] flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/95 px-3 py-1.5 text-xs"
         >
           <div className="flex min-w-0 items-center gap-2">
             <button
@@ -2291,60 +2363,29 @@ export function FlashcardSession() {
           )}
 
           {currentCard && (
-            <section
-              data-testid="flashcard-setup-launch-card"
-              className="rounded-2xl border border-primary/30 bg-surface p-6 text-center space-y-4 shadow-xs"
-            >
-              <div className="space-y-1">
-                <div className="text-xs font-medium text-primary">
-                  {isEn ? 'Ready for Distraction-Free Review' : '复习队列已就绪 · 沉浸横版专注模式'}
-                </div>
-                <h2 className="text-xl font-semibold text-foreground tabular-nums">
-                  {isEn
-                    ? `${queue.length} card(s) ready in queue`
-                    : `当前队列共 ${queue.length} 张待复习闪卡`}
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {isEn
-                    ? `Click card or Space/Enter to flip · → / J auto-rates "${quickNextRatingLabel}" · ← / K undoes (max 5 steps).`
-                    : `进入后自动收起顶部标题与大筛选栏 · 点击卡片或 Space/Enter 翻面翻回 · → / J 自动「${quickNextRatingLabel}」· ← / K 撤回上一题（最多 5 步）。`}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                <Button
-                  type="button"
-                  size="default"
-                  variant="default"
-                  data-testid="flashcard-start-immersive-btn"
-                  onClick={() => {
-                    setFlipped(false);
-                    setStudyPhase('studying');
-                  }}
-                  className="px-6"
-                >
-                  <Play className="h-4 w-4 fill-current" strokeWidth={1.75} />
-                  {sessionDoneCount > 0
-                    ? isEn
-                      ? `Continue Immersive Review (${queue.length} left)`
-                      : `继续沉浸复习（剩余 ${queue.length} 张）`
-                    : isEn
-                      ? `Start Immersive Review (${queue.length})`
-                      : `开始沉浸复习（共 ${queue.length} 张）`}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setSettingsTab('schedule');
-                    setSettingsOpen(true);
-                  }}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {isEn ? 'Review Settings' : '调整复习设置'}
-                </Button>
-              </div>
-            </section>
+            <FlashcardCatalogGrid
+              cards={queue}
+              course={activeCourse}
+              importanceMap={courseImportanceMap}
+              getConceptStatus={getConceptStatus}
+              leechThreshold={deckSettings.leechThreshold}
+              nowMs={clockTick}
+              isEn={isEn}
+              locale={locale}
+              pickText={pickText}
+              queueCounts={dualTrack.counts}
+              sessionDoneCount={sessionDoneCount}
+              onStartImmersive={() => {
+                setFlipped(false);
+                setStudyPhase('studying');
+              }}
+              onStartFromCard={handleStartFromCatalogCard}
+              onInspectCard={(card) => setInspectedCardId(card.id)}
+              onOpenSettings={() => {
+                setSettingsTab('schedule');
+                setSettingsOpen(true);
+              }}
+            />
           )}
         </>
       )}

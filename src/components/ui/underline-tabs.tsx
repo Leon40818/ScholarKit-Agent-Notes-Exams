@@ -66,7 +66,7 @@ export function UnderlineTabs<T extends string = string>({
       aria-orientation="horizontal"
       data-testid={testId}
       className={cn(
-        'flex items-center bg-transparent',
+        'flex items-center bg-transparent overflow-y-hidden sk-no-scrollbar',
         !hideBottomBorder && 'border-b border-border',
         fullWidth ? 'w-full' : 'gap-1 overflow-x-auto',
         className,
@@ -120,8 +120,7 @@ export function UnderlineTabs<T extends string = string>({
             <span
               aria-hidden="true"
               className={cn(
-                'pointer-events-none absolute inset-x-0 h-[2px] rounded-full transition-opacity duration-150',
-                hideBottomBorder ? 'bottom-0' : '-bottom-px',
+                'pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full transition-opacity duration-150',
                 selected ? 'bg-primary opacity-100' : 'opacity-0',
               )}
             />

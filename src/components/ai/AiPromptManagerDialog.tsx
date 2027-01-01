@@ -52,6 +52,7 @@ import {
 import { useStudy, type PromptManagerTab } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import {
   Dialog,
   DialogContent,
@@ -672,21 +673,20 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
                         placeholder={isEn ? 'Role name' : '角色名称（如：论文精读助教）'}
                         className={inputCls}
                       />
-                      <select
+                      <UnifiedSelect<AiPromptRagBias>
+                        size="md"
+                        ariaLabel={isEn ? 'Knowledge retrieval bias' : '知识检索倾向'}
                         value={editingPreset.ragBias}
-                        onChange={(e) =>
-                          setEditingPreset((p) =>
-                            p ? { ...p, ragBias: e.target.value as AiPromptRagBias } : p,
-                          )
+                        onChange={(next) =>
+                          setEditingPreset((p) => (p ? { ...p, ragBias: next } : p))
                         }
-                        className={inputCls}
-                      >
-                        {RAG_BIAS_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {isEn ? opt.labelEn : opt.labelZh}
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                        wrapOptionLabels
+                        options={RAG_BIAS_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label: isEn ? opt.labelEn : opt.labelZh,
+                        }))}
+                      />
                     </div>
                     <textarea
                       rows={3}
@@ -1010,41 +1010,41 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
                       />
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <select
+                      <UnifiedSelect<string>
+                        size="md"
+                        ariaLabel={isEn ? 'Linked expert role' : '关联专家角色'}
                         value={editingMacro.linkedModeId}
-                        onChange={(e) =>
-                          setEditingMacro((m) => (m ? { ...m, linkedModeId: e.target.value } : m))
+                        onChange={(next) =>
+                          setEditingMacro((m) => (m ? { ...m, linkedModeId: next } : m))
                         }
-                        className={inputCls}
-                      >
-                        <option value="">{isEn ? 'Keep active role' : '保持当前专家角色'}</option>
-                        {allRoleOptions.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
-                      <select
+                        className="w-full"
+                        options={[
+                          { value: '', label: isEn ? 'Keep active role' : '保持当前专家角色' },
+                          ...allRoleOptions.map((r) => ({ value: r.id, label: r.label })),
+                        ]}
+                      />
+                      <UnifiedSelect<'prefill' | 'auto_send'>
+                        size="md"
+                        ariaLabel={isEn ? 'Execution mode' : '执行方式'}
                         value={editingMacro.executionMode}
-                        onChange={(e) =>
-                          setEditingMacro((m) =>
-                            m
-                              ? {
-                                  ...m,
-                                  executionMode: e.target.value as 'prefill' | 'auto_send',
-                                }
-                              : m,
-                          )
+                        onChange={(next) =>
+                          setEditingMacro((m) => (m ? { ...m, executionMode: next } : m))
                         }
-                        className={inputCls}
-                      >
-                        <option value="prefill">
-                          {isEn ? 'Prefill composer (confirm before send)' : '预填输入框（确认后发送）'}
-                        </option>
-                        <option value="auto_send">
-                          {isEn ? 'Auto-send immediately' : '直接发送（{{input}} 为空时自动降级预填）'}
-                        </option>
-                      </select>
+                        className="w-full"
+                        wrapOptionLabels
+                        options={[
+                          {
+                            value: 'prefill',
+                            label: isEn ? 'Prefill composer (confirm before send)' : '预填输入框（确认后发送）',
+                          },
+                          {
+                            value: 'auto_send',
+                            label: isEn
+                              ? 'Auto-send immediately'
+                              : '直接发送（{{input}} 为空时自动降级预填）',
+                          },
+                        ]}
+                      />
                     </div>
                     <div className="flex flex-wrap items-center gap-4 text-xs">
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -1334,38 +1334,39 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
                     className={textareaCls}
                   />
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <select
+                    <UnifiedSelect<string>
+                      size="md"
+                      ariaLabel={isEn ? 'Linked expert role' : '关联专家角色'}
                       value={editingSel.linkedModeId}
-                      onChange={(e) =>
-                        setEditingSel((s) => (s ? { ...s, linkedModeId: e.target.value } : s))
+                      onChange={(next) =>
+                        setEditingSel((s) => (s ? { ...s, linkedModeId: next } : s))
                       }
-                      className={inputCls}
-                    >
-                      <option value="">{isEn ? 'Keep active role' : '保持当前角色'}</option>
-                      {allRoleOptions.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </select>
-                    <select
+                      className="w-full"
+                      options={[
+                        { value: '', label: isEn ? 'Keep active role' : '保持当前角色' },
+                        ...allRoleOptions.map((r) => ({ value: r.id, label: r.label })),
+                      ]}
+                    />
+                    <UnifiedSelect<'prefill' | 'auto_send'>
+                      size="md"
+                      ariaLabel={isEn ? 'Selection action behavior' : '划词触发行为'}
                       value={editingSel.behavior}
-                      onChange={(e) =>
-                        setEditingSel((s) =>
-                          s
-                            ? { ...s, behavior: e.target.value as 'prefill' | 'auto_send' }
-                            : s,
-                        )
+                      onChange={(next) =>
+                        setEditingSel((s) => (s ? { ...s, behavior: next } : s))
                       }
-                      className={inputCls}
-                    >
-                      <option value="prefill">
-                        {isEn ? 'Pre-fill composer (recommended)' : '预填到输入框（推荐）'}
-                      </option>
-                      <option value="auto_send">
-                        {isEn ? 'Auto-send immediately on click' : '点击后立即自动发送'}
-                      </option>
-                    </select>
+                      className="w-full"
+                      wrapOptionLabels
+                      options={[
+                        {
+                          value: 'prefill',
+                          label: isEn ? 'Pre-fill composer (recommended)' : '预填到输入框（推荐）',
+                        },
+                        {
+                          value: 'auto_send',
+                          label: isEn ? 'Auto-send immediately on click' : '点击后立即自动发送',
+                        },
+                      ]}
+                    />
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-xs">
                     <label className="inline-flex items-center gap-1.5 cursor-pointer">

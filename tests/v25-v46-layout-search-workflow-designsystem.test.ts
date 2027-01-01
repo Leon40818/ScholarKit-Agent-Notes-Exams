@@ -227,8 +227,8 @@ test('V25-1: Batch 1 layout symmetry, zero-reflow sidebars, 3-layer KnowledgeCar
     'CommandPalette input row uses px-6 py-3.5 without dead pr-12',
   );
   assert.ok(
-    cmdk.includes('data-testid="cmdk-clear-query-btn"') && cmdk.includes('data-testid="cmdk-close-btn"'),
-    'CommandPalette must expose distinct Clear and Close buttons',
+    cmdk.includes('data-testid="cmdk-clear-query-btn"') && !cmdk.includes('data-testid="cmdk-close-btn"'),
+    'CommandPalette exposes Clear button and omits redundant top-right close x (dismisses via backdrop/Esc)',
   );
   assert.ok(
     cmdk.includes('data-testid="cmdk-personal-expand-btn"'),

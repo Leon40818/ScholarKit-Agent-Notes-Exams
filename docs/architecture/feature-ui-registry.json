@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "2.0.0",
-  "generatedFor": "ScholarKit v4.8.1 (fix/v4.8-bugfix)",
+  "schemaVersion": "2.1.0",
+  "generatedFor": "ScholarKit v4.8.2 (fix/v4.8-bugfix)",
   "pages": [
     {
       "id": "shell-global",
@@ -116,6 +116,17 @@
           "userAction": "按 H2 小节折叠/展开子知识点，定位锚点或标旗跳转自动展开目标小节",
           "engineBinding": "sidebar-layout.ts groupModuleTocSections + saveCollapsedTocSections -> scholarkit:toc-collapsed:v1",
           "navigationOrSync": "ScrollSpy 高亮折叠小节头，与标旗上下跳无缝联动",
+          "status": "bound"
+        },
+        {
+          "id": "shell.course-switcher",
+          "uiControl": "左侧栏多课程统一下拉切换器（长名悬停平滑滚播 + 圆角 Portal 完整菜单）",
+          "primitive": "UnifiedSelect + HoverMarqueeText",
+          "file": "src/components/shell/AppShell.tsx",
+          "testId": "sidebar-course-switcher",
+          "userAction": "在多课程工作台内无缝切换不同课程笔记，悬停自动横向滚动查看完整课程名",
+          "engineBinding": "StudyContext.switchCourse -> courseId isolation",
+          "navigationOrSync": "清零全仓 17 文件 36 处裸原生 select，全部收敛至 UnifiedSelect",
           "status": "bound"
         },
         {
@@ -263,12 +274,34 @@
           "status": "bound"
         },
         {
+          "id": "flashcards.catalog-grid",
+          "uiControl": "闪卡准备台电商商品卡片网格（无剧透正面摘录 + 100% 线性图标徽章 + 排序与分页）",
+          "primitive": "FlashcardCatalogGrid + ListPaginationBar",
+          "file": "src/components/retention/flashcards/FlashcardCatalogGrid.tsx",
+          "testId": "flashcard-catalog-grid",
+          "userAction": "实时查看筛选过滤结果、按重要度/薄弱/遗忘排序、一键定位单卡开刷或点开双面详情编辑",
+          "engineBinding": "flashcard-preview.ts extractFlashcardFrontExcerpt + sortCatalogFlashcards",
+          "navigationOrSync": "与 FlashcardInlineFilterPanel 实时联动并支持单卡点击直入 FlashcardDetailEditModal",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.detail-edit-modal",
+          "uiControl": "闪卡双面预览与详情编辑模态（复用 FlashcardCardFace + 标旗/星标/熟练度/口诀/派生变体）",
+          "primitive": "FlashcardDetailEditModal",
+          "file": "src/components/retention/flashcards/FlashcardDetailEditModal.tsx",
+          "testId": "flashcard-detail-edit-modal",
+          "userAction": "预览正面/背面/双面、编辑标题与口诀/标旗/星标/熟练度/标签，或直通 ClozeStudioModal 精修个人卡",
+          "engineBinding": "StudyContext updateFsrsCardMetadata + forkCardToPersonal + openConceptDrawer",
+          "navigationOrSync": "支持从当前详情卡一键以此卡为起点开启沉浸复习",
+          "status": "bound"
+        },
+        {
           "id": "flashcards.review-settings",
-          "uiControl": "复习设置弹窗（节奏与快捷 | 自动标注 | 高级公式引擎）",
-          "primitive": "UnderlineTabs + SegmentedControl + PageInfoButton",
+          "uiControl": "复习设置弹窗（2 正交 Tab：复习策略与间隔引擎 | 条件自动标注 + 统一 4 选 1 引擎与永不空白实时试算）",
+          "primitive": "UnderlineTabs + UnifiedSelect + SegmentedControl + PageInfoButton",
           "file": "src/components/retention/flashcards/DeckSettingsDialog.tsx",
           "testId": "deck-settings-dialog",
-          "userAction": "配置考前模式、学习步长 learningStepsMinutes、快捷下一题绑定 quickNextRating 与公式实时沙盒试算",
+          "userAction": "一键套用预设、4 选 1 切换间隔引擎、实时查看当前生效规则与 4 档试算天数、一键派生自定义公式",
           "engineBinding": "fsrs-session.ts FsrsDeckSettings + srs-formula.ts evaluateSafeSrsFormulaHours",
           "navigationOrSync": "同步 Dexie userSettings 与本地挂载快照",
           "status": "bound"
@@ -312,6 +345,28 @@
           "userAction": "点击单题直接以右侧抽屉打开原题与作答快照，完整保留交卷报告页状态",
           "engineBinding": "StudyContext.openQuestionDrawer",
           "navigationOrSync": "打开 ContextDrawer DrawerQuestionPreview",
+          "status": "bound"
+        },
+        {
+          "id": "exam.pacing-micro-kpi",
+          "uiControl": "全卷逐题答题节奏 4 格发丝线微指标带与超时峰值题号直达",
+          "primitive": "PacingPulseChart",
+          "file": "src/components/charts/OlapCharts.tsx",
+          "testId": "pacing-micro-kpi-strip",
+          "userAction": "查看均时对比预算、三段耐力曲线与低效耗损题，点击超时峰值题号直开单题抽屉",
+          "engineBinding": "exam-diagnostics.ts PacingAndStaminaDiagnostic + onClickQuestion",
+          "navigationOrSync": "平衡考后报告 Zone 3 左右列高度并直通 ContextDrawer",
+          "status": "bound"
+        },
+        {
+          "id": "exam.chart-insights",
+          "uiControl": "考后 6 大诊断图表零模型依赖规则路由专项解读横幅",
+          "primitive": "ChartInsightBanner",
+          "file": "src/components/charts/ChartInsightBanner.tsx",
+          "testId": "chart-insight-",
+          "userAction": "3 秒读懂定性徽章、具体知识点/题型/题号归因与下一步微建议，并一键执行联动筛选或抽屉直达",
+          "engineBinding": "chart-insight-router.ts (6 Exam Diagnostic routes)",
+          "navigationOrSync": "随 ExamDiagnosticWorkspace 交叉筛选实时重算，严守 C6 零黑话",
           "status": "bound"
         }
       ]
@@ -413,6 +468,17 @@
           "userAction": "重看历史考后报告时点击任意题直接打开右侧单题复盘抽屉",
           "engineBinding": "StudyContext.openQuestionDrawer(attemptSnapshot)",
           "navigationOrSync": "修复历史报告原题跳转按钮消失与图表下钻无响应",
+          "status": "bound"
+        },
+        {
+          "id": "analytics.chart-insights",
+          "uiControl": "全局学习分析 7 大核心图表零模型规则路由专项解读",
+          "primitive": "ChartInsightBanner + ChartCardShell",
+          "file": "src/components/retention/AnalyticsDashboard.tsx",
+          "testId": "analytics-card-maturity",
+          "userAction": "按活跃热力、30 天负荷、留存曲线、记忆牢固度、章节掌握、模考深度与四象限自动给出针对性白话学习诊断与跳转动作",
+          "engineBinding": "chart-insight-router.ts (7 Global Analytics routes) + --sk-chart-* palette",
+          "navigationOrSync": "在 AnalyticsDemoApp 切换 3 套学生画像时实时分化",
           "status": "bound"
         }
       ]

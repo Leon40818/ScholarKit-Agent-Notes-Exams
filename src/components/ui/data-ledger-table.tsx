@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '@/lib/i18n';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
 
 export interface DataLedgerColumn<T> {
@@ -537,23 +538,26 @@ export function DataLedgerTable<T>({
                     ? `Showing ${visibleRows.length} of ${totalCount}`
                     : `显示 ${visibleRows.length} / 共 ${totalCount} 条`}
                 </span>
-                <label className="inline-flex items-center gap-1">
+                <div className="inline-flex items-center gap-1">
                   <span>{isEn ? 'Rows:' : '每页：'}</span>
-                  <select
+                  <UnifiedSelect<string>
+                    size="2xs"
+                    ariaLabel={isEn ? 'Rows per page' : '每页条数'}
                     value={String(pageSize)}
-                    onChange={(e) => {
-                      const val = e.target.value;
+                    onChange={(val) => {
                       setPageSize(val === 'all' ? 'all' : (Number(val) as 10 | 25 | 50));
                       setPage(1);
                     }}
-                    className="h-6 rounded border border-border bg-background px-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
-                  >
-                    <option value="10">10</option>
-                    <option value="25">25</option>
-                    <option value="50">50</option>
-                    <option value="all">{isEn ? 'All' : '全部'}</option>
-                  </select>
-                </label>
+                    minPopoverWidth={88}
+                    triggerClassName="bg-background tabular-nums"
+                    options={[
+                      { value: '10', label: '10' },
+                      { value: '25', label: '25' },
+                      { value: '50', label: '50' },
+                      { value: 'all', label: isEn ? 'All' : '全部' },
+                    ]}
+                  />
+                </div>
               </div>
 
               {pageSize !== 'all' && totalPages > 1 && (

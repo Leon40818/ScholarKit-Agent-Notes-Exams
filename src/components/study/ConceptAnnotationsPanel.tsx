@@ -483,7 +483,7 @@ export function ConceptAnnotationsPanel({
         <p className="text-xs text-muted-foreground max-w-xs leading-relaxed">
           {isEn
             ? 'Click the annotation button on any concept card, or click any wavy underlined excerpt in your notes.'
-            : '点击知识卡右侧动作轨的「批注」按钮，或点击正文中的波浪线与句尾 💬 气泡，即可在此统一浏览与回复。'}
+            : '点击知识卡右侧动作轨的「批注」按钮，或点击正文中的波浪线与句尾批注气泡，即可在此统一浏览与回复。'}
         </p>
       </div>
     );
@@ -782,8 +782,8 @@ export function ConceptAnnotationsPanel({
         )}
       </div>
 
-      {/* Scrollable Annotations Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane p-3.5 space-y-2.5">
+      {/* Scrollable Annotations Feed (px-3.5 aligns flush with fixed search/filter header above) */}
+      <div className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-3.5 py-3 space-y-2.5">
         {visibleAnnotations.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border-strong bg-surface-subtle/35 p-5 text-center space-y-1.5">
             <p className="text-xs font-medium text-foreground">

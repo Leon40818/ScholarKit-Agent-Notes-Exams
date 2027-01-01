@@ -82,6 +82,17 @@ import {
   StackedForecastBarSvg,
   WeaknessQuadrantSvg,
 } from '@/components/charts/SvgCharts';
+import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
+import {
+  routeActivityHeatmapInsight,
+  routeExamTrendBloomInsight,
+  routeForecast30dInsight,
+  routeModuleMasteryInsight,
+  routeRetentionLineInsight,
+  routeStabilityHistogramInsight,
+  routeWeaknessQuadrantInsight,
+  type ChartInsightAction,
+} from '@/lib/chart-insight-router';
 import { ExamDiagnosticWorkspace } from '@/components/exam/ExamDiagnosticWorkspace';
 import { DataLedgerTable, type DataLedgerColumn } from '@/components/ui/data-ledger-table';
 import { AiMarkdown } from '@/components/ai/AiMarkdown';
@@ -754,6 +765,44 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
   const diagnosticsPack = useMemo(
     () => buildLearningDiagnosticsPack(activeCourse, analytics, aiMemories, wrongItems),
     [activeCourse, analytics, aiMemories, wrongItems],
+  );
+
+  const chartInsights = useMemo(
+    () => ({
+      heatmap: routeActivityHeatmapInsight(
+        analytics.heatmapDays,
+        analytics.kpis.currentStreakDays,
+        analytics.kpis.longestStreakDays,
+      ),
+      forecast: routeForecast30dInsight(analytics.forecast30d, analytics.peakDay),
+      retention: routeRetentionLineInsight(
+        analytics.retentionWeekly,
+        analytics.retrievabilityHistogram,
+        analytics.kpis.retentionSource,
+        analytics.kpis.retentionDisplayPct,
+      ),
+      stability: routeStabilityHistogramInsight(
+        analytics.stabilityHistogram,
+        analytics.highLapseCards,
+      ),
+      moduleMastery: routeModuleMasteryInsight(analytics.moduleMastery),
+      examTrendBloom: routeExamTrendBloomInsight(analytics.examTrend, analytics.bloomStats),
+      quadrant: routeWeaknessQuadrantInsight(analytics.quadrantPoints),
+    }),
+    [analytics],
+  );
+
+  const handleChartInsightAction = useCallback(
+    (action: ChartInsightAction) => {
+      if (action.kind === 'open_concept' && action.payload) {
+        openConceptDrawer(action.payload);
+      } else if (action.kind === 'open_module' && action.payload) {
+        navigate({ view: 'module', moduleId: action.payload });
+      } else if (action.kind === 'jump_flashcards') {
+        navigate({ view: 'flashcards' });
+      }
+    },
+    [navigate, openConceptDrawer],
   );
 
   const moduleTitles = useMemo(() => {
@@ -1585,6 +1634,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         <div data-testid="analytics-exams-archive-tab" className="space-y-5">
           {openedAttemptPayload ? (
             <ExamDiagnosticWorkspace
+              embedded
               examId={openedAttemptPayload.attempt.examId}
               currentAttemptId={openedAttemptPayload.attempt.id}
               title={openedAttemptPayload.title}
@@ -2330,7 +2380,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               fuzzyMatchesText(q, `${r.titleZh} ${r.titleEn} ${r.moduleLabel} ${r.conceptId}`)
             }
             leftControls={
-              <div className="inline-flex flex-wrap rounded-md border border-border bg-surface p-0.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1 text-[11px]">
                 {(
                   [
                     ['all', isEn ? 'All' : '全部'],
@@ -2346,10 +2396,10 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                     type="button"
                     onClick={() => setWeakTopicFilter(key)}
                     className={cn(
-                      'rounded px-2 py-0.5 cursor-pointer transition-colors',
+                      'rounded-md border px-2 py-0.5 cursor-pointer transition-colors',
                       weakTopicFilter === key
-                        ? 'bg-primary-soft font-medium text-primary'
-                        : 'text-muted-foreground hover:text-foreground',
+                        ? 'border-primary/45 bg-primary-soft font-medium text-primary'
+                        : 'border-border bg-surface text-muted-foreground hover:text-foreground',
                     )}
                   >
                     {label}
@@ -2499,6 +2549,12 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
           days={analytics.heatmapDays}
           currentStreakDays={analytics.kpis.currentStreakDays}
           longestStreakDays={analytics.kpis.longestStreakDays}
+          insight={
+            <ChartInsightBanner
+              insight={chartInsights.heatmap}
+              onAction={handleChartInsightAction}
+            />
+          }
         />
 
         {/* Card Maturity Distribution Strip (New / Learning / Young <21d / Mature >=21d / Suspended / Leech) */}
@@ -2517,61 +2573,89 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 </div>
                 <span className="font-mono text-xs text-muted-foreground tabular-nums">
                   {isEn
-                    ? `${mat.total} total · ${mat.leechCount} leech · ${mat.suspendedCount} suspended`
-                    : `共 ${mat.total} 张 · 水蛭卡 ${mat.leechCount} · 暂停 ${mat.suspendedCount}`}
+                    ? `${mat.total} total · ${mat.leechCount} stubborn · ${mat.suspendedCount} paused`
+                    : `共 ${mat.total} 张 · 顽固卡 ${mat.leechCount} · 暂停 ${mat.suspendedCount}`}
                 </span>
               </div>
               <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-subtle">
                 {mat.newCount > 0 && (
                   <div
-                    className="h-full bg-primary/80"
-                    style={{ width: `${(mat.newCount / mat.total) * 100}%` }}
+                    className="h-full"
+                    style={{
+                      width: `${(mat.newCount / mat.total) * 100}%`,
+                      backgroundColor: 'var(--sk-chart-primary, var(--primary))',
+                      opacity: 0.85,
+                    }}
                     title={isEn ? `New: ${mat.newCount}` : `新卡: ${mat.newCount}`}
                   />
                 )}
                 {mat.learningCount > 0 && (
                   <div
-                    className="h-full bg-sem-core/80"
-                    style={{ width: `${(mat.learningCount / mat.total) * 100}%` }}
+                    className="h-full"
+                    style={{
+                      width: `${(mat.learningCount / mat.total) * 100}%`,
+                      backgroundColor: 'var(--sk-chart-core, var(--sem-core))',
+                      opacity: 0.88,
+                    }}
                     title={isEn ? `Learning: ${mat.learningCount}` : `学习中: ${mat.learningCount}`}
                   />
                 )}
                 {mat.youngCount > 0 && (
                   <div
-                    className="h-full bg-sem-warn/80"
-                    style={{ width: `${(mat.youngCount / mat.total) * 100}%` }}
+                    className="h-full"
+                    style={{
+                      width: `${(mat.youngCount / mat.total) * 100}%`,
+                      backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))',
+                      opacity: 0.88,
+                    }}
                     title={isEn ? `Young (<21d): ${mat.youngCount}` : `青年期 (<21天): ${mat.youngCount}`}
                   />
                 )}
                 {mat.matureCount > 0 && (
                   <div
-                    className="h-full bg-sem-ok/85"
-                    style={{ width: `${(mat.matureCount / mat.total) * 100}%` }}
+                    className="h-full"
+                    style={{
+                      width: `${(mat.matureCount / mat.total) * 100}%`,
+                      backgroundColor: 'var(--sk-chart-ok, var(--sem-ok))',
+                      opacity: 0.9,
+                    }}
                     title={isEn ? `Mature (≥21d): ${mat.matureCount}` : `成熟期 (≥21天): ${mat.matureCount}`}
                   />
                 )}
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 tabular-nums">
                 <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span className="h-2.5 w-2.5 rounded-full bg-primary/80" />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: 'var(--sk-chart-primary, var(--primary))' }}
+                  />
                   <span>{isEn ? 'New' : '新卡'}</span>
                   <strong className="text-foreground">{mat.newCount}</strong>
                   <span>({pct(mat.newCount)}%)</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span className="h-2.5 w-2.5 rounded-full bg-sem-core/80" />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: 'var(--sk-chart-core, var(--sem-core))' }}
+                  />
                   <span>{isEn ? 'Learning' : '当日巩固'}</span>
                   <strong className="text-foreground">{mat.learningCount}</strong>
                   <span>({pct(mat.learningCount)}%)</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span className="h-2.5 w-2.5 rounded-full bg-sem-warn/80" />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))' }}
+                  />
                   <span>{isEn ? 'Young (<21d)' : '青年期 (<21天)'}</span>
                   <strong className="text-foreground">{mat.youngCount}</strong>
                   <span>({pct(mat.youngCount)}%)</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span className="h-2.5 w-2.5 rounded-full bg-sem-ok/85" />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: 'var(--sk-chart-ok, var(--sem-ok))' }}
+                  />
                   <span>{isEn ? 'Mature (≥21d)' : '成熟期 (≥21天)'}</span>
                   <strong className="text-foreground">{mat.matureCount}</strong>
                   <span>({pct(mat.matureCount)}%)</span>
@@ -2586,32 +2670,74 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
           <StackedForecastBarSvg
             forecast30d={analytics.forecast30d}
             peakDay={analytics.peakDay}
+            insight={
+              <ChartInsightBanner
+                insight={chartInsights.forecast}
+                onAction={handleChartInsightAction}
+                compact
+              />
+            }
           />
           <RetentionLineSvg
             retentionWeekly={analytics.retentionWeekly}
             retrievabilityHistogram={analytics.retrievabilityHistogram}
             retentionSource={analytics.kpis.retentionSource}
             retentionDisplayPct={analytics.kpis.retentionDisplayPct}
+            insight={
+              <ChartInsightBanner
+                insight={chartInsights.retention}
+                onAction={handleChartInsightAction}
+                compact
+              />
+            }
           />
           <StabilityHistogramSvg
             stabilityHistogram={analytics.stabilityHistogram}
             highLapseCards={analytics.highLapseCards}
             onSelectConcept={(cid) => openConceptDrawer(cid)}
             conceptTitles={conceptTitles}
+            insight={
+              <ChartInsightBanner
+                insight={chartInsights.stability}
+                onAction={handleChartInsightAction}
+                compact
+              />
+            }
           />
           <ModuleMasteryBarSvg
             moduleMastery={analytics.moduleMastery}
             onSelectModule={(moduleId) => navigate({ view: 'module', moduleId })}
             moduleTitles={moduleTitles}
+            insight={
+              <ChartInsightBanner
+                insight={chartInsights.moduleMastery}
+                onAction={handleChartInsightAction}
+                compact
+              />
+            }
           />
           <ExamTrendAndBloomSvg
             examTrend={analytics.examTrend}
             bloomStats={analytics.bloomStats}
+            insight={
+              <ChartInsightBanner
+                insight={chartInsights.examTrendBloom}
+                onAction={handleChartInsightAction}
+                compact
+              />
+            }
           />
           <WeaknessQuadrantSvg
             points={analytics.quadrantPoints}
             onSelectConcept={(cid) => openConceptDrawer(cid)}
             conceptTitles={conceptTitles}
+            insight={
+              <ChartInsightBanner
+                insight={chartInsights.quadrant}
+                onAction={handleChartInsightAction}
+                compact
+              />
+            }
           />
         </div>
       </section>

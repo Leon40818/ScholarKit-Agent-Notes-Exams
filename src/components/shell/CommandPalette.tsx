@@ -1312,15 +1312,30 @@ export function CommandPalette() {
             {courses.length > 1 && (
               <SegmentedControl<'course' | 'all'>
                 data-testid="cmdk-course-scope-toggle"
-                ariaLabel={isEn ? 'Search scope' : '检索课程范围'}
+                ariaLabel={isEn ? 'Search course scope' : '检索课程范围'}
                 size="xs"
                 value={searchScope}
                 onChange={setSearchScope}
                 items={[
-                  { id: 'course', label: isEn ? 'This KB' : '本课' },
+                  {
+                    id: 'course',
+                    label: activeCourse.meta.code
+                      ? isEn
+                        ? activeCourse.meta.code
+                        : `仅 ${activeCourse.meta.code}`
+                      : isEn
+                        ? 'This Course'
+                        : '当前课程',
+                    title: isEn
+                      ? `Search only inside current course "${activeCourse.meta.title.en}"`
+                      : `仅检索当前课程「${activeCourse.meta.title.zh || activeCourse.meta.title.en}」的全部章节、习题与批注`,
+                  },
                   {
                     id: 'all',
-                    label: isEn ? 'All' : '全部',
+                    label: isEn ? `All (${courses.length})` : `全部课程 (${courses.length})`,
+                    title: isEn
+                      ? `Search across all ${courses.length} loaded courses`
+                      : `跨全部 ${courses.length} 门已加载课程联合检索`,
                     icon: <Globe className="h-3 w-3" strokeWidth={1.75} />,
                   },
                 ]}
@@ -1337,28 +1352,15 @@ export function CommandPalette() {
               data-testid="cmdk-filter-toggle"
             />
             {query.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  data-testid="cmdk-clear-query-btn"
-                  onClick={() => setQuery('')}
-                  className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  {isEn ? 'Clear' : '清空'}
-                </button>
-                <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
-              </>
+              <button
+                type="button"
+                data-testid="cmdk-clear-query-btn"
+                onClick={() => setQuery('')}
+                className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {isEn ? 'Clear' : '清空'}
+              </button>
             )}
-            <button
-              type="button"
-              data-testid="cmdk-close-btn"
-              onClick={() => setCommandOpen(false)}
-              aria-label={isEn ? 'Close search' : '关闭搜索'}
-              title={isEn ? 'Close (Esc)' : '关闭 (Esc)'}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-            >
-              <X className="h-4 w-4" strokeWidth={1.75} />
-            </button>
           </div>
 
           {/* Row 2: Compact 36px Semantic Search + Active Filter Reset Strip */}

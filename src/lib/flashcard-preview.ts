@@ -1,0 +1,209 @@
+import type { ImportanceTier, MasteryStatus } from '@schema/index';
+import type { StoredFsrsCard } from '@/engine/db';
+import { getCardQueueState } from '@/engine/fsrs';
+import { isCardSuspended } from '@/lib/fsrs-session';
+import { masteryToScore } from '@/lib/mastery';
+
+export function isPersonalFlashcard(card: StoredFsrsCard): boolean {
+  return (
+    card.sourceOrigin === 'custom_cloze' ||
+    card.sourceOrigin === 'custom_note' ||
+    card.id.includes(':custom:') ||
+    Boolean(card.frontMarkdown)
+  );
+}
+
+export type FlashcardCatalogSortMode =
+  | 'recommended'
+  | 'importance_desc'
+  | 'weakest_first'
+  | 'lapses_desc'
+  | 'personal_first';
+
+const TIER_WEIGHT: Record<ImportanceTier, number> = {
+  S: 5,
+  A: 4,
+  B: 3,
+  C: 2,
+  D: 1,
+};
+
+function decodeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&#x27;/gi, "'");
+}
+
+/**
+ * Extracts a spoiler-free plain-text excerpt of a flashcard's FRONT face for catalog cards.
+ * - Replaces all cloze blanks (`{{answer::hint}}`, `{{@color|answer}}`, `.sk-cloze`) with
+ *   `[hint]` or `[ ___ ]` so answers are NEVER leaked in the browsing grid.
+ * - Strips KaTeX duplicate visual spans (keeping readable annotation text where available)
+ *   and collapses whitespace so CSS `line-clamp-3` cleanly appends an ellipsis on long prompts.
+ */
+export function extractFlashcardFrontExcerpt(
+  card: Pick<StoredFsrsCard, 'frontMarkdown' | 'frontHtml' | 'title'>,
+  maxChars = 220,
+): string {
+  let text = '';
+
+  if (card.frontMarkdown && card.frontMarkdown.trim()) {
+    text = card.frontMarkdown
+      // Replace cloze syntax `{{@color|ans::hint}}` or `{{ans::hint}}` or `{{ans}}` without leaking answers
+      .replace(/\{\{(?:@[a-z]+\|)?([^}]+?)\}\}/gi, (_m, inner: string) => {
+        const sep = inner.indexOf('::');
+        if (sep >= 0) {
+          const hint = inner.slice(sep + 2).trim();
+          if (hint) return `[${hint}]`;
+        }
+        return '[ ___ ]';
+      })
+      // Unwrap highlight `==color:text==` and text color `[color:text]`
+      .replace(/==[a-z]+:([\s\S]*?)==/gi, '$1')
+      .replace(/\[(?:red|yellow|green|blue|purple):([\s\S]*?)\]/gi, '$1')
+      // Strip fenced code markers and markdown decorators while keeping content
+      .replace(/```[a-z0-9_-]*\n?/gi, ' ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/(\*\*|\*|~~|\+\+)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  } else if (card.frontHtml && card.frontHtml.trim()) {
+    let html = card.frontHtml;
+    // Remove style/script/svg blocks first
+    html = html
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+    // Replace KaTeX rendered blocks with their LaTeX annotation (avoids doubled MathML + HTML gibberish)
+    html = html.replace(
+      /<span[^>]*class="[^"]*\bkatex\b[^"]*"[^>]*>[\s\S]*?<annotation[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/span>(?:\s*<\/span>)*/gi,
+      (_m, tex: string) => ` ${tex.trim()} `,
+    );
+    // Replace any `.sk-cloze` span/button with spoiler-free placeholder (`[hint]` or `[ ___ ]`)
+    html = html.replace(
+      /<(span|button)\b([^>]*class="[^"]*\bsk-cloze\b[^"]*"[^>]*)>[\s\S]*?<\/\1>/gi,
+      (_m, _tag: string, attrs: string) => {
+        const hintMatch = /\bdata-hint="([^"]+)"/i.exec(attrs);
+        const hint = hintMatch?.[1] ? decodeBasicHtmlEntities(hintMatch[1]).trim() : '';
+        return hint ? ` [${hint}] ` : ' [ ___ ] ';
+      },
+    );
+    text = decodeBasicHtmlEntities(html.replace(/<[^>]+>/g, ' '))
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  if (!text) {
+    text = card.title.trim();
+  }
+
+  if (text.length > maxChars) {
+    return `${text.slice(0, Math.max(20, maxChars - 1)).trimEnd()}…`;
+  }
+  return text;
+}
+
+export function formatCardDueSummary(
+  card: StoredFsrsCard,
+  nowMs: number,
+  isEn: boolean,
+): { label: string; tone: 'new' | 'learning' | 'due' | 'scheduled' | 'paused' } {
+  if (isCardSuspended(card)) {
+    return { label: isEn ? 'Paused' : '已暂停', tone: 'paused' };
+  }
+  const state = getCardQueueState(card.cardJson);
+  if (state === 'new' && card.reps === 0) {
+    return { label: isEn ? 'New card' : '未学新卡', tone: 'new' };
+  }
+  if (state === 'learning' || state === 'relearning') {
+    return {
+      label: isEn ? `Learning · ${card.reps} rev` : `巩固中 · ${card.reps}次`,
+      tone: 'learning',
+    };
+  }
+  const diffMs = card.dueAt - nowMs;
+  if (diffMs <= 0) {
+    return {
+      label: isEn ? `Due now · ${card.reps} rev` : `待复习 · 已复${card.reps}次`,
+      tone: 'due',
+    };
+  }
+  const hours = diffMs / 3_600_000;
+  if (hours < 24) {
+    const h = Math.max(1, Math.round(hours));
+    return {
+      label: isEn ? `In ${h}h · ${card.reps} rev` : `${h}小时后 · 已复${card.reps}次`,
+      tone: 'scheduled',
+    };
+  }
+  const days = Math.max(1, Math.round(hours / 24));
+  return {
+    label: isEn ? `In ${days}d · ${card.reps} rev` : `${days}天后 · 已复${card.reps}次`,
+    tone: 'scheduled',
+  };
+}
+
+export function sortCatalogFlashcards(
+  cards: readonly StoredFsrsCard[],
+  sortMode: FlashcardCatalogSortMode,
+  deps: {
+    getImportanceScore: (conceptId?: string) => number;
+    getImportanceTier: (conceptId?: string) => ImportanceTier | undefined;
+    getConceptStatus: (conceptId: string) => MasteryStatus | null;
+  },
+): StoredFsrsCard[] {
+  if (sortMode === 'recommended') {
+    return [...cards];
+  }
+  const indexed = cards.map((card, idx) => ({ card, idx }));
+  indexed.sort((a, b) => {
+    if (sortMode === 'importance_desc') {
+      const ta = a.card.conceptId ? deps.getImportanceTier(a.card.conceptId) : undefined;
+      const tb = b.card.conceptId ? deps.getImportanceTier(b.card.conceptId) : undefined;
+      const wa = ta ? TIER_WEIGHT[ta] : 0;
+      const wb = tb ? TIER_WEIGHT[tb] : 0;
+      if (wb !== wa) return wb - wa;
+      const sa = deps.getImportanceScore(a.card.conceptId);
+      const sb = deps.getImportanceScore(b.card.conceptId);
+      if (sb !== sa) return sb - sa;
+      return a.idx - b.idx;
+    }
+    if (sortMode === 'weakest_first') {
+      const ma = a.card.conceptId
+        ? (() => {
+            const st = deps.getConceptStatus(a.card.conceptId);
+            return st ? masteryToScore(st) : 0;
+          })()
+        : 3;
+      const mb = b.card.conceptId
+        ? (() => {
+            const st = deps.getConceptStatus(b.card.conceptId);
+            return st ? masteryToScore(st) : 0;
+          })()
+        : 3;
+      // Unassessed (0) after weak rated (1-2), before strong (4-5)
+      const rank = (m: number) => (m === 0 ? 3.2 : m);
+      if (rank(ma) !== rank(mb)) return rank(ma) - rank(mb);
+      if (b.card.lapses !== a.card.lapses) return b.card.lapses - a.card.lapses;
+      return a.idx - b.idx;
+    }
+    if (sortMode === 'lapses_desc') {
+      if (b.card.lapses !== a.card.lapses) return b.card.lapses - a.card.lapses;
+      return b.card.reps - a.card.reps || a.idx - b.idx;
+    }
+    if (sortMode === 'personal_first') {
+      const pa = isPersonalFlashcard(a.card) ? 1 : 0;
+      const pb = isPersonalFlashcard(b.card) ? 1 : 0;
+      if (pb !== pa) return pb - pa;
+      return (b.card.updatedAt || '').localeCompare(a.card.updatedAt || '') || a.idx - b.idx;
+    }
+    return a.idx - b.idx;
+  });
+  return indexed.map((item) => item.card);
+}

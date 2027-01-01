@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ImportanceTier, MasteryStatus } from '@schema/index';
 import { useStudy } from '@/engine/study-context';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { loadAiConfig } from '@/engine/ai-config';
 import {
   dequantizeVectorInt8,
@@ -1225,43 +1226,52 @@ export function SemanticBubbleGraph({
 
       {/* Multi-Metric Sort Bar */}
       <div className="flex items-center justify-between gap-1.5 border-b border-border/75 bg-surface-subtle/35 px-3 py-1.5">
-        <label className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="inline-flex min-w-0 flex-1 items-center gap-1.5">
           <span className="shrink-0 text-[10.5px] font-medium text-muted-foreground">
             {isEn ? 'Sort' : '排序'}
           </span>
-          <select
+          <UnifiedSelect<BubbleRankingSortKey>
             data-testid="bubble-ranking-sort"
+            size="2xs"
+            ariaLabel={isEn ? 'Ranking sort dimension' : '排行榜排序维度'}
             value={rankingSortBy}
-            onChange={(e) => {
-              const next = e.target.value as BubbleRankingSortKey;
+            onChange={(next) => {
               setRankingSortBy(next);
               setRankingSortDir(next === 'mastery' ? 'asc' : 'desc');
             }}
-            className="h-6 min-w-0 flex-1 rounded border border-border bg-surface px-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
-          >
-            <option value="importance">
-              {isEn ? 'Importance Score (0–100)' : '量化重要度（0–100）'}
-            </option>
-            <option value="exam_freq" disabled={!hasCourseExams}>
-              {isEn
-                ? hasCourseExams
-                  ? 'Exam Frequency (Questions)'
-                  : 'Exam Frequency (No exams)'
-                : hasCourseExams
-                  ? '模拟卷考频（出题数）'
-                  : '模拟卷考频（本课无试卷）'}
-            </option>
-            <option value="weakness">
-              {isEn ? 'Personal Weakness Heat' : '个人薄弱热度'}
-            </option>
-            <option value="hub">
-              {isEn ? 'Connection Centrality / Unlocks' : '关联中心度 / 下游带动'}
-            </option>
-            <option value="mastery">
-              {isEn ? 'Mastery (Weakest First)' : '掌握度（薄弱优先）'}
-            </option>
-          </select>
-        </label>
+            className="min-w-0 flex-1"
+            preferredPopoverWidth={210}
+            options={[
+              {
+                value: 'importance',
+                label: isEn ? 'Importance Score (0–100)' : '量化重要度（0–100）',
+              },
+              {
+                value: 'exam_freq',
+                disabled: !hasCourseExams,
+                label: isEn
+                  ? hasCourseExams
+                    ? 'Exam Frequency (Questions)'
+                    : 'Exam Frequency (No exams)'
+                  : hasCourseExams
+                    ? '模拟卷考频（出题数）'
+                    : '模拟卷考频（本课无试卷）',
+              },
+              {
+                value: 'weakness',
+                label: isEn ? 'Personal Weakness Heat' : '个人薄弱热度',
+              },
+              {
+                value: 'hub',
+                label: isEn ? 'Connection Centrality / Unlocks' : '关联中心度 / 下游带动',
+              },
+              {
+                value: 'mastery',
+                label: isEn ? 'Mastery (Weakest First)' : '掌握度（薄弱优先）',
+              },
+            ]}
+          />
+        </div>
 
         <button
           type="button"
@@ -1549,54 +1559,64 @@ export function SemanticBubbleGraph({
       toolbar={
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5">
               <span className="text-[11px] font-medium text-muted-foreground">
                 {isEn ? 'Bubble Size' : '气泡大小'}
               </span>
-              <select
+              <UnifiedSelect<BubbleSizeMetric>
                 data-testid="bubble-size-select"
+                size="xs"
+                ariaLabel={isEn ? 'Bubble size metric' : '气泡大小映射指标'}
                 value={sizeMetric}
-                onChange={(e) => setSizeMetric(e.target.value as BubbleSizeMetric)}
-                className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
-              >
-                <option value="importance">
-                  {isEn ? 'Importance Score (0–100, Default)' : '量化重要度（0–100，默认）'}
-                </option>
-                <option value="exam_freq" disabled={!hasCourseExams}>
-                  {isEn
-                    ? hasCourseExams
-                      ? 'Exam Frequency (Questions)'
-                      : 'Exam Frequency (No mock exams)'
-                    : hasCourseExams
-                      ? '模拟卷考频（出题数）'
-                      : '模拟卷考频（本课无试卷）'}
-                </option>
-                <option value="weakness">
-                  {isEn ? 'Personal Weakness Heat' : '个人薄弱热度（错题/遗忘）'}
-                </option>
-                <option value="hub">{isEn ? 'Connection Centrality' : '关联中心度'}</option>
-                <option value="gap">{isEn ? 'Mastery Gap' : '掌握度缺口'}</option>
-                <option value="downstream">
-                  {isEn ? 'Downstream Unlock Impact' : '下游带动数'}
-                </option>
-              </select>
-            </label>
+                onChange={setSizeMetric}
+                preferredPopoverWidth={228}
+                triggerClassName="bg-background"
+                options={[
+                  {
+                    value: 'importance',
+                    label: isEn ? 'Importance Score (0–100)' : '量化重要度（0–100，默认）',
+                  },
+                  {
+                    value: 'exam_freq',
+                    disabled: !hasCourseExams,
+                    label: isEn
+                      ? hasCourseExams
+                        ? 'Exam Frequency (Questions)'
+                        : 'Exam Frequency (No exams)'
+                      : hasCourseExams
+                        ? '模拟卷考频（出题数）'
+                        : '模拟卷考频（本课无试卷）',
+                  },
+                  {
+                    value: 'weakness',
+                    label: isEn ? 'Personal Weakness Heat' : '个人薄弱热度（错题/遗忘）',
+                  },
+                  { value: 'hub', label: isEn ? 'Connection Centrality' : '关联中心度' },
+                  { value: 'gap', label: isEn ? 'Mastery Gap' : '掌握度缺口' },
+                  { value: 'downstream', label: isEn ? 'Downstream Unlock Impact' : '下游带动数' },
+                ]}
+              />
+            </div>
 
-            <label className="inline-flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5">
               <span className="text-[11px] font-medium text-muted-foreground">
                 {isEn ? 'Bubble Color' : '气泡颜色'}
               </span>
-              <select
+              <UnifiedSelect<BubbleColorMetric>
                 data-testid="bubble-color-select"
+                size="xs"
+                ariaLabel={isEn ? 'Bubble color metric' : '气泡颜色映射维度'}
                 value={colorMetric}
-                onChange={(e) => setColorMetric(e.target.value as BubbleColorMetric)}
-                className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:border-primary focus:outline-none"
-              >
-                <option value="cluster">{isEn ? 'Auto Topic Clusters' : '自动主题分组'}</option>
-                <option value="module">{isEn ? 'Course Chapter' : '所属章节'}</option>
-                <option value="mastery">{isEn ? '1–5 Mastery Scale' : '1–5 掌握度热力'}</option>
-              </select>
-            </label>
+                onChange={setColorMetric}
+                preferredPopoverWidth={172}
+                triggerClassName="bg-background"
+                options={[
+                  { value: 'cluster', label: isEn ? 'Auto Topic Clusters' : '自动主题分组' },
+                  { value: 'module', label: isEn ? 'Course Chapter' : '所属章节' },
+                  { value: 'mastery', label: isEn ? '1–5 Mastery Scale' : '1–5 掌握度热力' },
+                ]}
+              />
+            </div>
 
             <label className="inline-flex items-center gap-2">
               <span className="text-[11px] font-medium text-muted-foreground">

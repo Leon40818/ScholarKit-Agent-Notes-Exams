@@ -106,6 +106,7 @@ import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import { UnifiedSelect } from '@/components/ui/unified-select';
 import { WorkflowStepper, type WorkflowStepItem } from '@/components/ui/workflow-stepper';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { AiMediaEmbeddingSettingsTab } from './AiMediaEmbeddingSettingsTab';
@@ -2096,29 +2097,26 @@ export function AiSettingsDialog({
                             label={isEn ? 'API Protocol' : '接口协议'}
                             htmlFor="ai-profile-provider"
                           />
-                          <select
+                          <UnifiedSelect<AiProvider>
                             id="ai-profile-provider"
                             data-testid="ai-setting-provider"
+                            size="md"
                             disabled={vaultLocked}
+                            ariaLabel={isEn ? 'API Protocol' : '接口协议'}
                             value={activeProfile.provider}
-                            onChange={(e) => {
+                            onChange={(next) => {
                               if (vaultLocked) return;
-                              updateActiveProfile({ provider: e.target.value as AiProvider });
+                              updateActiveProfile({ provider: next });
                             }}
-                            className={cn(
-                              getInputClassName(),
-                              vaultLocked && 'opacity-60 cursor-not-allowed',
-                            )}
-                          >
-                            <option value="openai-compatible">
-                              OpenAI Chat (/chat/completions)
-                            </option>
-                            <option value="openai-responses">
-                              OpenAI Responses (/responses)
-                            </option>
-                            <option value="anthropic">Anthropic Claude (/v1/messages)</option>
-                            <option value="gemini">Google Gemini (streamGenerateContent)</option>
-                          </select>
+                            className="w-full"
+                            wrapOptionLabels
+                            options={[
+                              { value: 'openai-compatible', label: 'OpenAI Chat (/chat/completions)' },
+                              { value: 'openai-responses', label: 'OpenAI Responses (/responses)' },
+                              { value: 'anthropic', label: 'Anthropic Claude (/v1/messages)' },
+                              { value: 'gemini', label: 'Google Gemini (streamGenerateContent)' },
+                            ]}
+                          />
                         </div>
                       </div>
 
@@ -3757,22 +3755,28 @@ export function AiSettingsDialog({
                             }
                             htmlFor="ai-profile-retry"
                           />
-                          <select
+                          <UnifiedSelect<string>
                             id="ai-profile-retry"
                             data-testid="ai-setting-retry"
-                            value={String(activeProfile.retryCount)}
-                            onChange={(e) =>
-                              updateActiveProfile({ retryCount: Number(e.target.value) })
+                            size="md"
+                            ariaLabel={
+                              isEn ? 'Pre-First-Token Auto Retries' : '首字前自动重试次数'
                             }
-                            className={getInputClassName()}
-                          >
-                            <option value="0">{isEn ? '0 (no retry)' : '0 次（不重试）'}</option>
-                            <option value="1">{isEn ? '1 retry' : '1 次'}</option>
-                            <option value="2">
-                              {isEn ? '2 retries (recommended)' : '2 次（推荐）'}
-                            </option>
-                            <option value="3">{isEn ? '3 retries' : '3 次'}</option>
-                          </select>
+                            value={String(activeProfile.retryCount)}
+                            onChange={(val) =>
+                              updateActiveProfile({ retryCount: Number(val) })
+                            }
+                            className="w-full"
+                            options={[
+                              { value: '0', label: isEn ? '0 (no retry)' : '0 次（不重试）' },
+                              { value: '1', label: isEn ? '1 retry' : '1 次' },
+                              {
+                                value: '2',
+                                label: isEn ? '2 retries (recommended)' : '2 次（推荐）',
+                              },
+                              { value: '3', label: isEn ? '3 retries' : '3 次' },
+                            ]}
+                          />
                         </div>
 
                         <div className="space-y-1.5">
@@ -3819,26 +3823,32 @@ export function AiSettingsDialog({
                               </Button>
                             </div>
                           ) : (
-                            <select
+                            <UnifiedSelect<string>
                               id="ai-profile-fallback-profile"
                               data-testid="ai-setting-fallback-profile"
+                              size="md"
+                              ariaLabel={isEn ? 'Fallback Profile' : '故障降级备用渠道'}
                               value={activeProfile.fallbackProfileId ?? ''}
-                              onChange={(e) =>
+                              onChange={(val) =>
                                 updateActiveProfile({
-                                  fallbackProfileId: e.target.value || null,
+                                  fallbackProfileId: val || null,
                                 })
                               }
-                              className={getInputClassName()}
-                            >
-                              <option value="">
-                                {isEn ? 'Disabled (no cross-profile failover)' : '不启用跨渠道降级'}
-                              </option>
-                              {otherProfiles.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {isEn ? `${p.name} (${p.model})` : `${p.name}（${p.model}）`}
-                                </option>
-                              ))}
-                            </select>
+                              className="w-full"
+                              wrapOptionLabels
+                              options={[
+                                {
+                                  value: '',
+                                  label: isEn
+                                    ? 'Disabled (no cross-profile failover)'
+                                    : '不启用跨渠道降级',
+                                },
+                                ...otherProfiles.map((p) => ({
+                                  value: p.id,
+                                  label: isEn ? `${p.name} (${p.model})` : `${p.name}（${p.model}）`,
+                                })),
+                              ]}
+                            />
                           )}
                         </div>
 
@@ -4029,43 +4039,26 @@ export function AiSettingsDialog({
                             <span className="text-[11px] font-medium text-foreground">
                               {isEn ? 'Auto-Distill Save Policy' : '自动提炼落库方式'}
                             </span>
-                            <div
-                              role="radiogroup"
-                              aria-label={isEn ? 'Auto-distill save policy' : '自动提炼落库方式'}
-                              className="inline-flex rounded-md border border-border bg-surface p-0.5 text-[11px]"
-                            >
-                              {(
-                                [
-                                  [
-                                    'staging',
-                                    isEn ? 'Staging Inbox (1-Click Confirm)' : '候选收件箱确认（默认）',
-                                  ],
-                                  [
-                                    'auto_safe',
-                                    isEn ? 'Auto-Safe Save (Unpinned)' : '免审批安全自动入库',
-                                  ],
-                                ] as const
-                              ).map(([mode, label]) => (
-                                <button
-                                  key={mode}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={(draft.autoDistillMemoryMode ?? 'staging') === mode}
-                                  data-testid={`ai-distill-mode-${mode}`}
-                                  onClick={() =>
-                                    setDraft((prev) => ({ ...prev, autoDistillMemoryMode: mode }))
-                                  }
-                                  className={cn(
-                                    'rounded px-2 py-0.5 transition-colors cursor-pointer whitespace-nowrap',
-                                    (draft.autoDistillMemoryMode ?? 'staging') === mode
-                                      ? 'bg-primary font-semibold text-primary-foreground'
-                                      : 'text-muted-foreground hover:text-foreground',
-                                  )}
-                                >
-                                  {label}
-                                </button>
-                              ))}
-                            </div>
+                            <SegmentedControl<'staging' | 'auto_safe'>
+                              size="xs"
+                              ariaLabel={isEn ? 'Auto-distill save policy' : '自动提炼落库方式'}
+                              value={draft.autoDistillMemoryMode ?? 'staging'}
+                              onChange={(mode) =>
+                                setDraft((prev) => ({ ...prev, autoDistillMemoryMode: mode }))
+                              }
+                              items={[
+                                {
+                                  id: 'staging',
+                                  label: isEn ? 'Staging Inbox (1-Click Confirm)' : '候选收件箱确认（默认）',
+                                  'data-testid': 'ai-distill-mode-staging',
+                                },
+                                {
+                                  id: 'auto_safe',
+                                  label: isEn ? 'Auto-Safe Save (Unpinned)' : '免审批安全自动入库',
+                                  'data-testid': 'ai-distill-mode-auto_safe',
+                                },
+                              ]}
+                            />
                           </div>
                         )}
                       </div>
