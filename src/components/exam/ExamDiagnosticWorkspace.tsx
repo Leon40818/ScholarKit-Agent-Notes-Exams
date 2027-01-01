@@ -17,7 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AssessmentType, CompiledQuestion, DifficultyBand } from '@schema/index';
-import type { ExamAttemptRecord, QuestionResponse } from '@/engine/db';
+import type { ConfidenceLevel, ExamAttemptRecord, QuestionResponse } from '@/engine/db';
 import { getActiveAiProfile, isProfileReady, loadAiConfig } from '@/engine/ai-config';
 import { useStudy } from '@/engine/study-context';
 import {
@@ -33,6 +33,7 @@ import {
   type DifficultyTier3,
   type LossReasonKey,
   type QuestionDiagnosticFact,
+  type SpeedAccuracyQuadrant,
 } from '@/lib/exam-diagnostics';
 import { getBehavioralCertaintyLabel, type BehavioralCertainty } from '@/lib/exam-telemetry';
 import { buildExamCoachPrompt } from '@/lib/exam-report-export';
@@ -81,6 +82,9 @@ import { cn, formatTimer } from '@/lib/utils';
 
 interface WorkspaceFilterState {
   filter: DiagnosticSliceFilter;
+  speedQuadrants?: SpeedAccuracyQuadrant[];
+  confidenceLevels?: ConfidenceLevel[];
+  onlyAnswerChanged?: boolean;
   zone2LeftTab: 'type_dual' | 'difficulty_matrix';
   zone2RightTab: 'rose' | 'dumbbell';
   zone3Stage:
@@ -100,6 +104,9 @@ type WorkspaceAction =
   | { type: 'TOGGLE_CONCEPT'; value: string; openProfile?: boolean }
   | { type: 'TOGGLE_LOSS_REASON'; value: LossReasonKey }
   | { type: 'TOGGLE_CERTAINTY'; value: BehavioralCertainty }
+  | { type: 'TOGGLE_SPEED_QUADRANT'; value: SpeedAccuracyQuadrant }
+  | { type: 'TOGGLE_CONFIDENCE_LEVEL'; value: ConfidenceLevel }
+  | { type: 'TOGGLE_ANSWER_CHANGED' }
   | { type: 'SET_MATRIX_CELL'; moduleId?: string; tier?: DifficultyTier3; assessmentType: AssessmentType }
   | { type: 'SET_INDEX_RANGE'; range: [number, number] | undefined }
   | { type: 'TOGGLE_OVER_BUDGET' }
@@ -197,6 +204,21 @@ function workspaceReducer(
           behavioralCertainties: toggleArrayItem(state.filter.behavioralCertainties, action.value),
         },
       };
+    case 'TOGGLE_SPEED_QUADRANT':
+      return {
+        ...state,
+        speedQuadrants: toggleArrayItem(state.speedQuadrants, action.value),
+      };
+    case 'TOGGLE_CONFIDENCE_LEVEL':
+      return {
+        ...state,
+        confidenceLevels: toggleArrayItem(state.confidenceLevels, action.value),
+      };
+    case 'TOGGLE_ANSWER_CHANGED':
+      return {
+        ...state,
+        onlyAnswerChanged: !state.onlyAnswerChanged,
+      };
     case 'SET_MATRIX_CELL':
       return {
         ...state,
@@ -239,11 +261,17 @@ function workspaceReducer(
       return {
         ...state,
         filter: { ...action.filter },
+        speedQuadrants: undefined,
+        confidenceLevels: undefined,
+        onlyAnswerChanged: false,
       };
     case 'CLEAR_ALL':
       return {
         ...state,
         filter: {},
+        speedQuadrants: undefined,
+        confidenceLevels: undefined,
+        onlyAnswerChanged: false,
         zone3Stage: { kind: 'pacing' },
       };
     case 'SET_ZONE2_LEFT':
@@ -312,6 +340,7 @@ export function ExamDiagnosticWorkspace({
   const isEn = locale === 'en';
 
   const [state, dispatch] = useReducer(workspaceReducer, INITIAL_WORKSPACE_STATE);
+  const [hoveredSpeedQuadrant, setHoveredSpeedQuadrant] = useState<SpeedAccuracyQuadrant | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [dropMasteryOnApply, setDropMasteryOnApply] = useState(false);
   const [step1Applied, setStep1Applied] = useState(false);
@@ -378,12 +407,35 @@ export function ExamDiagnosticWorkspace({
     ],
   );
 
-  // 3. Strictly additive sliced report (recomputed from atomic facts on any cross-filter)
-  const isFiltered = hasActiveSliceFilter(state.filter);
-  const filteredFacts = useMemo(
-    () => (isFiltered ? filterQuestionFacts(baseFacts, state.filter) : baseFacts),
-    [baseFacts, state.filter, isFiltered],
+  const applyExtraWorkspaceFilters = useCallback(
+    (
+      facts: readonly QuestionDiagnosticFact[],
+      opts?: { skipQuadrants?: boolean; skipConfidences?: boolean; skipAnswerChanged?: boolean },
+    ) => {
+      const quads = opts?.skipQuadrants ? undefined : state.speedQuadrants;
+      const confs = opts?.skipConfidences ? undefined : state.confidenceLevels;
+      const onlyChanged = opts?.skipAnswerChanged ? false : Boolean(state.onlyAnswerChanged);
+      if (!quads?.length && !confs?.length && !onlyChanged) return [...facts];
+      return facts.filter((f) => {
+        if (quads && quads.length > 0 && !quads.includes(f.quadrant)) return false;
+        if (confs && confs.length > 0 && (!f.confidence || !confs.includes(f.confidence))) return false;
+        if (onlyChanged && f.answerChangeCount <= 0) return false;
+        return true;
+      });
+    },
+    [state.speedQuadrants, state.confidenceLevels, state.onlyAnswerChanged],
   );
+
+  // 3. Strictly additive sliced report (recomputed from atomic facts on any cross-filter)
+  const hasExtraFilter = Boolean(
+    state.speedQuadrants?.length || state.confidenceLevels?.length || state.onlyAnswerChanged,
+  );
+  const isFiltered = hasActiveSliceFilter(state.filter) || hasExtraFilter;
+  const filteredFacts = useMemo(() => {
+    if (!isFiltered) return baseFacts;
+    const core = filterQuestionFacts(baseFacts, state.filter);
+    return applyExtraWorkspaceFilters(core);
+  }, [baseFacts, state.filter, isFiltered, applyExtraWorkspaceFilters]);
   const activeReport = useMemo(() => {
     if (!isFiltered) return baseReport;
     return aggregateDiagnostics({
@@ -420,45 +472,8 @@ export function ExamDiagnosticWorkspace({
   // Source-chart self-exclusion reports (so clicking a bar keeps sibling bars visible for comparison)
   const typeChartReport = useMemo(() => {
     if (!isFiltered || !state.filter.assessmentTypes?.length) return activeReport;
-    const exclFacts = filterQuestionFacts(baseFacts, state.filter, 'assessmentTypes');
-    return aggregateDiagnostics({
-      examId,
-      currentAttemptId,
-      title,
-      course: activeCourse,
-      facts: exclFacts,
-      adaptiveProfile,
-      elapsedSec,
-      passingPercent,
-      previousAttempts: examAttempts,
-      getConceptStatus,
-      fsrsCards,
-      baseQuestionCount: baseFacts.length,
-    });
-  }, [
-    isFiltered,
-    state.filter,
-    activeReport,
-    baseFacts,
-    examId,
-    currentAttemptId,
-    title,
-    activeCourse,
-    adaptiveProfile,
-    elapsedSec,
-    passingPercent,
-    examAttempts,
-    getConceptStatus,
-    fsrsCards,
-  ]);
-
-  const moduleChartReport = useMemo(() => {
-    if (!isFiltered || (!state.filter.moduleIds?.length && !state.filter.conceptIds?.length)) {
-      return activeReport;
-    }
-    const exclFacts = filterQuestionFacts(
-      baseFacts,
-      { ...state.filter, moduleIds: undefined, conceptIds: undefined },
+    const exclFacts = applyExtraWorkspaceFilters(
+      filterQuestionFacts(baseFacts, state.filter, 'assessmentTypes'),
     );
     return aggregateDiagnostics({
       examId,
@@ -479,6 +494,7 @@ export function ExamDiagnosticWorkspace({
     state.filter,
     activeReport,
     baseFacts,
+    applyExtraWorkspaceFilters,
     examId,
     currentAttemptId,
     title,
@@ -491,9 +507,16 @@ export function ExamDiagnosticWorkspace({
     fsrsCards,
   ]);
 
-  const difficultyChartReport = useMemo(() => {
-    if (!isFiltered || !state.filter.difficultyBands?.length) return activeReport;
-    const exclFacts = filterQuestionFacts(baseFacts, state.filter, 'difficultyBands');
+  const moduleChartReport = useMemo(() => {
+    if (!isFiltered || (!state.filter.moduleIds?.length && !state.filter.conceptIds?.length)) {
+      return activeReport;
+    }
+    const exclFacts = applyExtraWorkspaceFilters(
+      filterQuestionFacts(
+        baseFacts,
+        { ...state.filter, moduleIds: undefined, conceptIds: undefined },
+      ),
+    );
     return aggregateDiagnostics({
       examId,
       currentAttemptId,
@@ -513,6 +536,7 @@ export function ExamDiagnosticWorkspace({
     state.filter,
     activeReport,
     baseFacts,
+    applyExtraWorkspaceFilters,
     examId,
     currentAttemptId,
     title,
@@ -525,15 +549,11 @@ export function ExamDiagnosticWorkspace({
     fsrsCards,
   ]);
 
-  const pacingChartReport = useMemo(() => {
-    if (!isFiltered || (!state.filter.questionIndexRange && !state.filter.onlyOverBudget)) {
-      return activeReport;
-    }
-    const exclFacts = filterQuestionFacts(baseFacts, {
-      ...state.filter,
-      questionIndexRange: undefined,
-      onlyOverBudget: undefined,
-    });
+  const difficultyChartReport = useMemo(() => {
+    if (!isFiltered || !state.filter.difficultyBands?.length) return activeReport;
+    const exclFacts = applyExtraWorkspaceFilters(
+      filterQuestionFacts(baseFacts, state.filter, 'difficultyBands'),
+    );
     return aggregateDiagnostics({
       examId,
       currentAttemptId,
@@ -551,6 +571,100 @@ export function ExamDiagnosticWorkspace({
   }, [
     isFiltered,
     state.filter,
+    activeReport,
+    baseFacts,
+    applyExtraWorkspaceFilters,
+    examId,
+    currentAttemptId,
+    title,
+    activeCourse,
+    adaptiveProfile,
+    elapsedSec,
+    passingPercent,
+    examAttempts,
+    getConceptStatus,
+    fsrsCards,
+  ]);
+
+  const pacingChartReport = useMemo(() => {
+    if (
+      !isFiltered ||
+      (!state.filter.questionIndexRange &&
+        !state.filter.onlyOverBudget &&
+        !state.speedQuadrants?.length)
+    ) {
+      return activeReport;
+    }
+    const core = filterQuestionFacts(baseFacts, {
+      ...state.filter,
+      questionIndexRange: undefined,
+      onlyOverBudget: undefined,
+    });
+    const exclFacts = applyExtraWorkspaceFilters(core, { skipQuadrants: true });
+    return aggregateDiagnostics({
+      examId,
+      currentAttemptId,
+      title,
+      course: activeCourse,
+      facts: exclFacts,
+      adaptiveProfile,
+      elapsedSec,
+      passingPercent,
+      previousAttempts: examAttempts,
+      getConceptStatus,
+      fsrsCards,
+      baseQuestionCount: baseFacts.length,
+    });
+  }, [
+    isFiltered,
+    state.filter,
+    state.speedQuadrants,
+    activeReport,
+    baseFacts,
+    applyExtraWorkspaceFilters,
+    examId,
+    currentAttemptId,
+    title,
+    activeCourse,
+    adaptiveProfile,
+    elapsedSec,
+    passingPercent,
+    examAttempts,
+    getConceptStatus,
+    fsrsCards,
+  ]);
+
+  const habitsChartReport = useMemo(() => {
+    if (
+      !isFiltered ||
+      (!state.speedQuadrants?.length &&
+        !state.confidenceLevels?.length &&
+        !state.onlyAnswerChanged &&
+        !state.filter.behavioralCertainties?.length)
+    ) {
+      return activeReport;
+    }
+    const core = filterQuestionFacts(baseFacts, state.filter, 'behavioralCertainties');
+    return aggregateDiagnostics({
+      examId,
+      currentAttemptId,
+      title,
+      course: activeCourse,
+      facts: core,
+      adaptiveProfile,
+      elapsedSec,
+      passingPercent,
+      previousAttempts: examAttempts,
+      getConceptStatus,
+      fsrsCards,
+      baseQuestionCount: baseFacts.length,
+    });
+  }, [
+    isFiltered,
+    state.filter,
+    state.speedQuadrants,
+    state.confidenceLevels,
+    state.onlyAnswerChanged,
     activeReport,
     baseFacts,
     examId,
@@ -759,6 +873,38 @@ export function ExamDiagnosticWorkspace({
         onRemove: () => dispatch({ type: 'TOGGLE_CERTAINTY', value: bc }),
       });
     }
+    const quadLabels: Record<SpeedAccuracyQuadrant, { zh: string; en: string }> = {
+      fast_right: { zh: '快而准', en: 'Fast & Right' },
+      slow_right: { zh: '稳而慢', en: 'Slow & Right' },
+      fast_wrong: { zh: '冲动快错', en: 'Rushed Miss' },
+      slow_wrong: { zh: '死磕慢错', en: 'Slow Miss' },
+    };
+    for (const q of state.speedQuadrants ?? []) {
+      chips.push({
+        id: `quad:${q}`,
+        label: `${isEn ? 'Pace' : '象限'}: ${isEn ? quadLabels[q].en : quadLabels[q].zh}`,
+        onRemove: () => dispatch({ type: 'TOGGLE_SPEED_QUADRANT', value: q }),
+      });
+    }
+    const confLabels: Record<ConfidenceLevel, { zh: string; en: string }> = {
+      sure: { zh: '确定', en: 'Confident' },
+      unsure: { zh: '犹豫', en: 'Unsure' },
+      guess: { zh: '蒙的', en: 'Guess' },
+    };
+    for (const c of state.confidenceLevels ?? []) {
+      chips.push({
+        id: `conf:${c}`,
+        label: `${isEn ? 'Confidence' : '把握度'}: ${isEn ? confLabels[c].en : confLabels[c].zh}`,
+        onRemove: () => dispatch({ type: 'TOGGLE_CONFIDENCE_LEVEL', value: c }),
+      });
+    }
+    if (state.onlyAnswerChanged) {
+      chips.push({
+        id: 'answer-changed',
+        label: isEn ? 'Revised answer' : '改过答案',
+        onRemove: () => dispatch({ type: 'TOGGLE_ANSWER_CHANGED' }),
+      });
+    }
     if (state.filter.questionIndexRange) {
       const [lo, hi] = state.filter.questionIndexRange;
       chips.push({
@@ -789,7 +935,15 @@ export function ExamDiagnosticWorkspace({
       });
     }
     return chips;
-  }, [state.filter, activeCourse, isEn, locale]);
+  }, [
+    state.filter,
+    state.speedQuadrants,
+    state.confidenceLevels,
+    state.onlyAnswerChanged,
+    activeCourse,
+    isEn,
+    locale,
+  ]);
 
   // Actions
   const handleBoostConceptsToFlashcards = async (conceptIds: string[], toastLabel?: string) => {
@@ -1693,6 +1847,9 @@ export function ExamDiagnosticWorkspace({
                 totalQuestionCount={baseFacts.length}
                 activeRange={state.filter.questionIndexRange}
                 onlyOverBudget={state.filter.onlyOverBudget}
+                highlightedQuadrants={state.speedQuadrants}
+                hoveredQuadrant={hoveredSpeedQuadrant}
+                onHoverQuadrant={setHoveredSpeedQuadrant}
                 onSelectRange={(range) => dispatch({ type: 'SET_INDEX_RANGE', range })}
                 onToggleOverBudget={() => dispatch({ type: 'TOGGLE_OVER_BUDGET' })}
                 onClickQuestion={onJumpToQuestion}
@@ -1713,7 +1870,7 @@ export function ExamDiagnosticWorkspace({
                 {isEn ? 'Speed Quadrants, Certainty & Habits' : '速度象限、把握度与做题习惯'}
               </h2>
               <span className="text-[11px] text-muted-foreground">
-                {isEn ? 'Click traps to isolate items' : '点击快错/慢错可即时筛题'}
+                {isEn ? 'Multi-select quadrants · Hover links pacing chart' : '四象限可多选筛题 · 悬停联动左侧节奏图'}
               </span>
             </div>
 
@@ -1721,15 +1878,26 @@ export function ExamDiagnosticWorkspace({
               <ConfidenceAndHabitsPanel
                 facts={filteredFacts}
                 adaptiveProfile={adaptiveProfile}
-                confidenceCalibration={activeReport.confidenceCalibration}
-                eliminationAudit={activeReport.eliminationAudit}
-                answerChangeAudit={activeReport.answerChangeAudit}
-                quadrants={activeReport.quadrants}
+                confidenceCalibration={habitsChartReport.confidenceCalibration}
+                eliminationAudit={habitsChartReport.eliminationAudit}
+                answerChangeAudit={habitsChartReport.answerChangeAudit}
+                quadrants={habitsChartReport.quadrants}
+                selectedQuadrants={state.speedQuadrants ?? []}
+                onToggleQuadrant={(q) => dispatch({ type: 'TOGGLE_SPEED_QUADRANT', value: q })}
+                hoveredQuadrant={hoveredSpeedQuadrant}
+                onHoverQuadrant={setHoveredSpeedQuadrant}
                 selectedCertainties={state.filter.behavioralCertainties ?? []}
                 onSelectCertainty={(c) => dispatch({ type: 'TOGGLE_CERTAINTY', value: c })}
+                selectedConfidences={state.confidenceLevels ?? []}
+                onToggleConfidence={(c) => dispatch({ type: 'TOGGLE_CONFIDENCE_LEVEL', value: c })}
                 onFilterEliminatedCorrect={() =>
                   dispatch({ type: 'TOGGLE_LOSS_REASON', value: 'eliminated_correct' })
                 }
+                eliminatedCorrectActive={Boolean(
+                  state.filter.lossReasons?.includes('eliminated_correct'),
+                )}
+                onFilterAnswerChanges={() => dispatch({ type: 'TOGGLE_ANSWER_CHANGED' })}
+                answerChangesActive={Boolean(state.onlyAnswerChanged)}
                 onFilterLossReason={(reason) =>
                   dispatch({ type: 'TOGGLE_LOSS_REASON', value: reason })
                 }

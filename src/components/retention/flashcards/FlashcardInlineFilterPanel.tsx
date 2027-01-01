@@ -62,6 +62,8 @@ export interface FlashcardDeckTagCount {
 export interface FlashcardInlineFilterPanelProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Visual shell mode: `'flat'` (default, canvas hairline C12) or `'card'`. */
+  surface?: 'card' | 'flat';
   isEn: boolean;
   locale: UiLocale;
   showAcademicExamChrome: boolean;
@@ -155,6 +157,7 @@ export function getDeckScopeModeLabel(mode: DeckScopeMode, isEn: boolean): strin
 function FlashcardInlineFilterPanelInner({
   open,
   onOpenChange,
+  surface = 'flat',
   isEn,
   locale,
   showAcademicExamChrome,
@@ -586,6 +589,7 @@ function FlashcardInlineFilterPanelInner({
       <InlineCollapsibleFilterBar
         open={open}
         onOpenChange={onOpenChange}
+        surface={surface}
         ariaLabel={isEn ? 'Flashcard inline filters' : '闪卡页内筛选栏'}
         data-testid="flashcard-inline-filter"
         collapsedRowTestId="flashcard-unified-filter-row"
@@ -920,7 +924,7 @@ function FlashcardInlineFilterPanelInner({
                     void onSaveExamDateTime(buildExamDateTimePreset(preset.id));
                     setExamPopoverOpen(false);
                   }}
-                  className="rounded-md border border-border bg-surface-subtle/60 px-2 py-0.5 text-[11px] text-foreground hover:border-primary/45 hover:text-primary cursor-pointer"
+                  className="inline-flex h-7 items-center rounded-md border border-border bg-surface-subtle/60 px-2 text-[11px] text-foreground hover:border-primary/45 hover:text-primary transition-colors cursor-pointer"
                 >
                   {isEn ? preset.en : preset.zh}
                 </button>

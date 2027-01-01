@@ -3,6 +3,8 @@ import {
   BookOpen,
   Check,
   Flag,
+  PanelRightClose,
+  PanelRightOpen,
   PauseCircle,
   PenLine,
   Play,
@@ -35,9 +37,43 @@ import { FlashcardCardFace } from './FlashcardCardFace';
 
 type PreviewSideMode = 'front' | 'back' | 'both';
 
+export type FlashcardDetailEntrySource = 'browse' | 'immersive_edit';
+
+const FC_DETAIL_BROWSE_EDITOR_STORAGE_KEY =
+  'scholarkit:fc-detail-browse-editor-open:v1';
+
+function readBrowseDetailEditorOpenPref(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(FC_DETAIL_BROWSE_EDITOR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeBrowseDetailEditorOpenPref(nextOpen: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      FC_DETAIL_BROWSE_EDITOR_STORAGE_KEY,
+      nextOpen ? '1' : '0',
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export interface FlashcardDetailEditModalProps {
   open: boolean;
   card: StoredFsrsCard | null;
+  /**
+   * Entry source governs right-editor initial state & persistence isolation:
+   * - `'browse'` (default, Catalog Grid / Masonry Skim): persists editor open state under
+   *   `FC_DETAIL_BROWSE_EDITOR_STORAGE_KEY` (defaults to collapsed `false` for 100%-width preview).
+   * - `'immersive_edit'` (Immersive Focus Rail Edit): always opens expanded (`true`), ephemeral only —
+   *   NEVER reads or writes the `'browse'` storage key.
+   */
+  entrySource?: FlashcardDetailEntrySource;
   linkedConcept: CompiledConceptBlock | null;
   conceptMasteryStatus: MasteryStatus | null;
   annotations: readonly ConceptAnnotationRecord[];
@@ -74,6 +110,7 @@ export interface FlashcardDetailEditModalProps {
 export function FlashcardDetailEditModal({
   open,
   card,
+  entrySource = 'browse',
   linkedConcept,
   conceptMasteryStatus,
   annotations,
@@ -91,6 +128,9 @@ export function FlashcardDetailEditModal({
 }: FlashcardDetailEditModalProps) {
   const { colorLegends } = useColorLegends();
   const [previewSide, setPreviewSide] = useState<PreviewSideMode>('both');
+  const [editorOpen, setEditorOpen] = useState<boolean>(() =>
+    entrySource === 'immersive_edit' ? true : readBrowseDetailEditorOpenPref(),
+  );
   const [titleDraft, setTitleDraft] = useState('');
   const [mnemonicDraft, setMnemonicDraft] = useState('');
   const [tagsDraft, setTagsDraft] = useState('');
@@ -112,6 +152,26 @@ export function FlashcardDetailEditModal({
     setBoostedDraft((card.priorityBoost ?? 0) > 0);
     setSavedFeedback(false);
   }, [open, card]);
+
+  // Dual-source isolated editor visibility sync on open / card switch
+  useEffect(() => {
+    if (!open || !card) return;
+    if (entrySource === 'immersive_edit') {
+      setEditorOpen(true);
+    } else {
+      setEditorOpen(readBrowseDetailEditorOpenPref());
+    }
+  }, [open, card?.id, entrySource]);
+
+  const handleToggleEditorOpen = () => {
+    setEditorOpen((prev) => {
+      const next = !prev;
+      if (entrySource === 'browse') {
+        writeBrowseDetailEditorOpenPref(next);
+      }
+      return next;
+    });
+  };
 
   const previewItems = useMemo<readonly SegmentedControlItem<PreviewSideMode>[]>(
     () => [
@@ -167,6 +227,9 @@ export function FlashcardDetailEditModal({
     >
       <DialogContent
         data-testid="flashcard-detail-edit-modal"
+        data-entry-source={entrySource}
+        data-editor-open={editorOpen ? 'true' : 'false'}
+        data-sk-modal-keys="true"
         className="flex h-[min(88dvh,740px)] w-[min(96vw,960px)] max-w-none flex-col overflow-hidden p-0 gap-0"
       >
         {/* Header (C9 .sk-modal-header with pr-12 clearance for Dialog close x) */}
@@ -187,10 +250,21 @@ export function FlashcardDetailEditModal({
           </div>
         </div>
 
-        {/* Body: Desktop 55% Left Dual-Side Preview | 45% Right Properties Editor */}
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row divide-y lg:divide-y-0 lg:divide-x divide-border">
+        {/* Body: Full-Width Dual-Side Preview (when collapsed) OR 56%/44% Split Preview + Editor */}
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 flex-col',
+            editorOpen && 'lg:flex-row divide-y lg:divide-y-0 lg:divide-x divide-border',
+          )}
+        >
           {/* Left Pane: Real FlashcardCardFace Preview */}
-          <section className="flex min-h-0 flex-1 flex-col bg-surface-subtle/25 lg:w-[56%]">
+          <section
+            data-testid="fc-detail-preview-pane"
+            className={cn(
+              'flex min-h-0 flex-1 flex-col bg-surface-subtle/25',
+              editorOpen ? 'lg:w-[56%]' : 'w-full',
+            )}
+          >
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-surface/85 px-4 py-2">
               <SegmentedControl<PreviewSideMode>
                 size="xs"
@@ -200,11 +274,41 @@ export function FlashcardDetailEditModal({
                 onChange={setPreviewSide}
                 data-testid="fc-detail-preview-switcher"
               />
-              <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                {isEn
-                  ? `${card.reps} rev · ${card.lapses} lapses`
-                  : `已复 ${card.reps} 次 · 遗忘 ${card.lapses} 次`}
-              </span>
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  {isEn
+                    ? `${card.reps} rev · ${card.lapses} lapses`
+                    : `已复 ${card.reps} 次 · 遗忘 ${card.lapses} 次`}
+                </span>
+                <button
+                  type="button"
+                  data-testid="fc-detail-toggle-editor-btn"
+                  aria-expanded={editorOpen}
+                  aria-controls="fc-detail-editor-pane"
+                  onClick={handleToggleEditorOpen}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    editorOpen
+                      ? 'border-primary/45 bg-primary-soft/55 text-primary hover:bg-primary-soft/80'
+                      : 'border-border bg-surface text-foreground hover:border-primary/45 hover:text-primary',
+                  )}
+                >
+                  {editorOpen ? (
+                    <PanelRightClose className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <PanelRightOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  )}
+                  <span>
+                    {editorOpen
+                      ? isEn
+                        ? 'Hide Editor'
+                        : '收起编辑'
+                      : isEn
+                        ? 'Edit Panel'
+                        : '展开编辑'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto sk-scroll-pane p-4">
@@ -226,8 +330,13 @@ export function FlashcardDetailEditModal({
             </div>
           </section>
 
-          {/* Right Pane: Inline Property & Content Editor */}
-          <section className="flex min-h-0 flex-col bg-surface lg:w-[44%]">
+          {/* Right Pane: Collapsible Inline Property & Content Editor */}
+          {editorOpen && (
+          <section
+            id="fc-detail-editor-pane"
+            data-testid="fc-detail-editor-pane"
+            className="flex min-h-0 flex-col bg-surface lg:w-[44%]"
+          >
             <div className="min-h-0 flex-1 overflow-y-auto sk-scroll-pane px-5 py-4 space-y-4 text-xs">
               {/* Card Title */}
               <div className="space-y-1.5">
@@ -460,6 +569,7 @@ export function FlashcardDetailEditModal({
               </div>
             </div>
           </section>
+          )}
         </div>
 
         {/* Sticky Footer (C9 .sk-modal-footer, strictly 1 Primary CTA) */}
@@ -468,23 +578,25 @@ export function FlashcardDetailEditModal({
             {isEn ? 'Close' : '关闭'}
           </Button>
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="fc-detail-save-btn"
-              disabled={!isDirty && !savedFeedback}
-              onClick={() => void handleSave()}
-            >
-              {savedFeedback ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-sem-ok" strokeWidth={2} />
-                  {isEn ? 'Saved' : '已保存'}
-                </>
-              ) : (
-                isEn ? 'Save Changes' : '保存修改'
-              )}
-            </Button>
+            {(editorOpen || isDirty || savedFeedback) && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="fc-detail-save-btn"
+                disabled={!isDirty && !savedFeedback}
+                onClick={() => void handleSave()}
+              >
+                {savedFeedback ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-sem-ok" strokeWidth={2} />
+                    {isEn ? 'Saved' : '已保存'}
+                  </>
+                ) : (
+                  isEn ? 'Save Changes' : '保存修改'
+                )}
+              </Button>
+            )}
             <Button
               type="button"
               size="xs"
@@ -493,11 +605,19 @@ export function FlashcardDetailEditModal({
               onClick={() => {
                 if (isDirty) void handleSave();
                 onClose();
-                onStartFromCard(card);
+                if (entrySource !== 'immersive_edit') {
+                  onStartFromCard(card);
+                }
               }}
             >
               <Play className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isEn ? 'Study From This Card' : '从此卡开始沉浸复习'}
+              {entrySource === 'immersive_edit'
+                ? isEn
+                  ? 'Back to Review'
+                  : '返回继续复习'
+                : isEn
+                  ? 'Study From This Card'
+                  : '从此卡开始沉浸复习'}
             </Button>
           </div>
         </div>

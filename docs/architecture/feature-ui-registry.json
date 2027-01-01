@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "2.4.0",
-  "generatedFor": "ScholarKit v4.8.5 (fix/v4.8-bugfix)",
+  "schemaVersion": "2.5.0",
+  "generatedFor": "ScholarKit v4.8.6 (fix/v4.8-bugfix)",
   "pages": [
     {
       "id": "shell-global",
@@ -160,6 +160,28 @@
           "engineBinding": "PageInfoButton modal state",
           "navigationOrSync": "统一全站标题区信息入口规范",
           "status": "bound"
+        },
+        {
+          "id": "dashboard.exam-urgency-hero",
+          "uiControl": "首屏右翼高紧迫考前倒计时指挥带（超大等宽数字 + 双轨进度差 + 等高 h-8 快捷预设与冲刺按钮）",
+          "primitive": "ExamUrgencyHeroPanel",
+          "file": "src/components/retention/ExamUrgencyHeroPanel.tsx",
+          "testId": "dashboard-exam-countdown",
+          "userAction": "设置精确开考时刻或一键应用 5 档时间预设，对照时间余量与 S/A 核心就绪度并直达考前冲刺队列",
+          "engineBinding": "StudyContext.saveCourseExamDateTime + study-planner.ts buildDeterministicStudyPlan",
+          "navigationOrSync": "实时联动 StudyPlanPanel 阶段路由与 FlashcardSession 考前冲刺队列",
+          "status": "bound"
+        },
+        {
+          "id": "dashboard.study-plan",
+          "uiControl": "总览双模今日与近 7 天学习计划（物理滑块切换规则路由计划 | 固定 AI 定制计划）",
+          "primitive": "StudyPlanPanel + SegmentedControl",
+          "file": "src/components/retention/StudyPlanPanel.tsx",
+          "testId": "study-plan-panel",
+          "userAction": "勾选今日打卡项、直达站内章节/闪卡/错题/模拟卷，或就地流式生成并按 courseId 持久化 AI 定制计划（支持 [[action:...]] 按钮与无 Key 复制提示词）",
+          "engineBinding": "study-planner.ts + streamAiChat + Dexie userSettings (study_plan / study_plan_checkoff)",
+          "navigationOrSync": "按 courseId 严格隔离，支持点击任意计划项直接路由至站内对应页面",
+          "status": "bound"
         }
       ]
     },
@@ -233,6 +255,17 @@
           "userAction": "不离场在右侧抽屉预览/试做关联单题",
           "engineBinding": "StudyContext.openQuestionDrawer",
           "navigationOrSync": "打开 ContextDrawer DrawerQuestionPreview",
+          "status": "bound"
+        },
+        {
+          "id": "module.focus-timer",
+          "uiControl": "讲义精读抗挂机实时专注计时微标（150s 阅读思考宽限 + 休眠/后台自动停表）",
+          "primitive": "StudyFocusTimerBadge",
+          "file": "src/components/study/ModuleView.tsx",
+          "testId": "module-focus-timer-badge",
+          "userAction": "实时查看本次与今日专注时长，悬停展示防挂机保护详情，点击记录活跃",
+          "engineBinding": "StudyFocusClock (useSyncExternalStore) -> dailyStudyStats.durationByMode.reading",
+          "navigationOrSync": "局部订阅零 StudyContext 重渲染，每 15s 精准落盘并同步总览与学习分析",
           "status": "bound"
         }
       ]
@@ -312,13 +345,24 @@
         },
         {
           "id": "flashcards.detail-edit-modal",
-          "uiControl": "闪卡双面预览与详情编辑模态（默认双面对照 + 标旗/星标/熟练度/口诀/派生变体）",
+          "uiControl": "闪卡双面预览与可折叠双源独立详情编辑模态（浏览默认折叠 100% 宽预览 / 精读编辑默认展开且互不污染）",
           "primitive": "FlashcardDetailEditModal",
           "file": "src/components/retention/flashcards/FlashcardDetailEditModal.tsx",
-          "testId": "flashcard-detail-edit-modal",
-          "userAction": "打开任意卡片默认展示双面对照，支持切换单面、编辑标题与口诀/标旗/星标/熟练度/标签，或直通 ClozeStudioModal 精修个人卡",
-          "engineBinding": "StudyContext updateFsrsCardMetadata + forkCardToPersonal + openConceptDrawer",
-          "navigationOrSync": "承接商品网格与考前瀑布流速览双入口，并支持一键以此卡为起点开启沉浸精刷",
+          "testId": "fc-detail-toggle-editor-btn",
+          "userAction": "浏览入口默认折叠编辑区享 100% 双面宽幅预览并持久化个人偏好；精读编辑入口强制展开且临时切换不污染浏览记忆",
+          "engineBinding": "StudyContext updateFsrsCardMeta + scholarkit:fc-detail-browse-editor-open:v1",
+          "navigationOrSync": "承接商品网格、考前瀑布流与沉浸右轨编辑三入口",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.focus-timer",
+          "uiControl": "闪卡沉浸顶栏抗挂机专注计时微标（90s 回忆宽限）与温暖退出门禁",
+          "primitive": "StudyFocusTimerBadge + SupportiveExitDialog",
+          "file": "src/components/retention/FlashcardSession.tsx",
+          "testId": "flashcard-focus-timer-badge",
+          "userAction": "实时叠显本次精刷专注计时；点击返回准备台在达标进度时弹出温暖鼓励确认框，误入 <20s 且 0 进度静默放行",
+          "engineBinding": "StudyFocusClock -> dailyStudyStats.durationByMode.flashcards + shouldPromptSupportiveExit",
+          "navigationOrSync": "进入沉浸态自动重置本次计时与复习计数，切出自动回扣未确认挂机尾段",
           "status": "bound"
         },
         {
@@ -412,13 +456,24 @@
         },
         {
           "id": "exam.pacing-micro-kpi",
-          "uiControl": "全卷逐题答题节奏 4 格发丝线微指标带与超时峰值题号直达",
-          "primitive": "PacingPulseChart",
+          "uiControl": "全卷逐题答题节奏自定义框选胶囊、5 项交互式多选图例与 4 格微指标带",
+          "primitive": "PacingPulseChart + InteractiveChartLegendItem",
           "file": "src/components/charts/OlapCharts.tsx",
-          "testId": "pacing-micro-kpi-strip",
-          "userAction": "查看均时对比预算、三段耐力曲线与低效耗损题，点击超时峰值题号直开单题抽屉",
-          "engineBinding": "exam-diagnostics.ts PacingAndStaminaDiagnostic + onClickQuestion",
-          "navigationOrSync": "平衡考后报告 Zone 3 左右列高度并直通 ContextDrawer",
+          "testId": "pacing-range-custom-pill",
+          "userAction": "拖拽框选激活「自定义 Qx–Qy ×」一键复位、空态点击弹引导提示，多选筛选正确/失分/超时卡壳并独立开关预算线与 3 题均线",
+          "engineBinding": "exam-diagnostics.ts PacingAndStaminaDiagnostic + toggleMultiSelectKey",
+          "navigationOrSync": "与右侧 4 速度象限卡双向悬停微放缩联动，单题超时峰值直通 ContextDrawer",
+          "status": "bound"
+        },
+        {
+          "id": "exam.focus-timer",
+          "uiControl": "模考工作台抗挂机专注计时微标（180s 大题推导宽限）与温暖退出门禁",
+          "primitive": "StudyFocusTimerBadge + SupportiveExitDialog",
+          "file": "src/components/exam/ExamWorkbench.tsx",
+          "testId": "exam-focus-timer-badge",
+          "userAction": "记录真实专注作答时长；进行中退出时有进度即展示微成就与本地保存定心丸确认弹窗",
+          "engineBinding": "StudyFocusClock -> dailyStudyStats.durationByMode.exam + shouldPromptSupportiveExit",
+          "navigationOrSync": "交卷进入报告后直接放行退出，零额外弹窗打扰",
           "status": "bound"
         },
         {
@@ -454,26 +509,14 @@
         },
         {
           "id": "collections.inline-filter",
-          "uiControl": "收藏夹页内嵌入式双态折叠筛选栏（空组自动隐藏）",
+          "uiControl": "收藏夹画布原生平铺双态折叠筛选栏（surface=flat + 内嵌 Calendar 图标 + 空组自动隐藏）",
           "primitive": "InlineCollapsibleFilterBar (Carrier B)",
           "actionGroup": "inline-filter",
           "file": "src/components/retention/CollectionsInlineFilterPanel.tsx",
           "testId": "collections-inline-filter-panel",
-          "userAction": "在当前收藏组内执行关键词、日期、排序、旗标、掌握度、重要度筛选与单键重置",
+          "userAction": "在当前收藏组内执行关键词、日期、排序、旗标、掌握度、重要度筛选与单键重置；挖空开关统一收口至顶栏单入口并保留 collections-cloze-banner",
           "engineBinding": "ConceptFilterContext + date-filter.ts",
-          "navigationOrSync": "严格排除 collectionIds 防幽灵角标",
-          "status": "bound"
-        },
-        {
-          "id": "collections.cloze-toggle",
-          "uiControl": "收藏夹定宽零位移挖空开关与内联批量揭晓横幅",
-          "primitive": "Button (Toggle)",
-          "actionGroup": "cloze-toggle",
-          "file": "src/components/retention/CollectionsView.tsx",
-          "testId": "collections-cloze-toggle",
-          "userAction": "一键开启或关闭收藏夹卡片挖空遮挡",
-          "engineBinding": "StudyContext.toggleClozeEnabled",
-          "navigationOrSync": "同步全站挖空状态",
+          "navigationOrSync": "严格排除 collectionIds 防幽灵角标，彻底消除冗余重复本地挖空钮与五色旗条",
           "status": "bound"
         }
       ]
@@ -498,7 +541,7 @@
         },
         {
           "id": "errors.unified-inline-filter",
-          "uiControl": "双 Tab 唯一页内嵌入式折叠筛选栏",
+          "uiControl": "双 Tab 唯一画布原生平铺折叠筛选栏（surface=flat + 双内嵌 Calendar 图标）",
           "primitive": "InlineCollapsibleFilterBar (Carrier B)",
           "actionGroup": "inline-filter",
           "file": "src/components/retention/ErrorNotebook.tsx",
@@ -506,6 +549,17 @@
           "userAction": "按状态、日期、关键词、薄弱源筛选并单键重置",
           "engineBinding": "ErrorNotebook filter state + weakness-engine.ts",
           "navigationOrSync": "薄弱卡集成 MasteryRatingStrip 实时更新掌握度",
+          "status": "bound"
+        },
+        {
+          "id": "errors.focus-timer",
+          "uiControl": "错题重练抗挂机专注计时微标（120s 宽限）与温暖返回总览门禁",
+          "primitive": "StudyFocusTimerBadge + SupportiveExitDialog",
+          "file": "src/components/retention/ErrorNotebook.tsx",
+          "testId": "errors-focus-timer-badge",
+          "userAction": "实时统计错题/薄弱点复盘专注时长；有攻克进展或专注 >=20s 返回总览时展示温情鼓励弹窗",
+          "engineBinding": "StudyFocusClock -> dailyStudyStats.durationByMode.review + shouldPromptSupportiveExit",
+          "navigationOrSync": "切课时自动重置当次计时与攻克计数",
           "status": "bound"
         }
       ]
@@ -571,6 +625,17 @@
           "userAction": "按活跃热力、30 天负荷、留存曲线、记忆牢固度、章节掌握、模考深度与四象限自动给出针对性白话学习诊断与跳转动作",
           "engineBinding": "chart-insight-router.ts (7 Global Analytics routes) + --sk-chart-* palette",
           "navigationOrSync": "在 AnalyticsDemoApp 切换 3 套学生画像时实时分化",
+          "status": "bound"
+        },
+        {
+          "id": "analytics.longitudinal-panels",
+          "uiControl": "测验诊断档案纵深工作台（同卷多刷时序演进与迁移漏斗 + 跨卷题型/难度演变 + 四层概念穿透矩阵）",
+          "primitive": "ExamArchiveLongitudinalPanels + InteractiveChartLegendItem",
+          "file": "src/components/retention/ExamArchiveLongitudinalPanels.tsx",
+          "testId": "exam-archive-longitudinal-panels",
+          "userAction": "追踪同卷得分/掌握/耗时曲线与逐题攻克漏斗、按题型与 5 档难度演变定位顽固失分、按四层穿透诊断一键加练高优闪卡或直达原题/知识卡抽屉",
+          "engineBinding": "exam-longitudinal.ts (buildSamePaperLongitudinalSeries / buildCrossExamTypeDrift / buildConceptPenetrationMatrix)",
+          "navigationOrSync": "严格遵循 Kimball 可加性与未批改主观题守卫，联动 openQuestionDrawer / openConceptDrawer / markConceptWeakness",
           "status": "bound"
         }
       ]
@@ -666,6 +731,17 @@
           "userAction": "导出 JSON 备份、本地直存挂载、或按粒度导出 AI 学习包 Markdown",
           "engineBinding": "sync.ts + local-file-mount.ts + export-ai-pack.ts",
           "navigationOrSync": "永久剥离全部 7 槽 AI 密钥与临时缓存载荷",
+          "status": "bound"
+        },
+        {
+          "id": "modal.supportive-exit-dialog",
+          "uiControl": "跨场景温暖鼓励式退出确认弹窗（微成就 + 本地保存定心丸 + <20s 零进度免打扰门禁）",
+          "primitive": "SupportiveExitDialog",
+          "file": "src/components/ui/supportive-exit-dialog.tsx",
+          "testId": "supportive-exit-dialog",
+          "userAction": "退出进行中的闪卡精刷/速览、模拟测验或错题复盘时展示专注时长与完成收获，主按钮鼓励继续、次按钮安全保存退出",
+          "engineBinding": "shouldPromptSupportiveExit + buildSupportiveExitCopy + StudyFocusClock",
+          "navigationOrSync": "统一复用至 FlashcardSession、ExamWorkbench 与 ErrorNotebook",
           "status": "bound"
         }
       ]

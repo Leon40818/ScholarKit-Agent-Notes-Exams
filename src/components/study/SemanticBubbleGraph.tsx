@@ -1184,7 +1184,7 @@ export function SemanticBubbleGraph({
       data-testid="bubble-ranking-sidebar"
       aria-label={isEn ? 'Concept importance ranking sidebar' : '知识点重要度交互排行榜'}
       className={cn(
-        'flex w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-xs lg:w-[340px] lg:shrink-0',
+        'flex w-full flex-col overflow-hidden bg-surface text-xs lg:w-[340px] lg:shrink-0',
         isFullscreen ? 'h-[280px] max-h-[38vh] lg:h-full lg:max-h-none min-h-0' : 'h-[440px] sm:h-[480px] lg:h-[580px]',
       )}
     >
@@ -1557,7 +1557,7 @@ export function SemanticBubbleGraph({
       }
       sidebar={rankingSidebarNode}
       toolbar={
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex items-center gap-1.5">
               <span className="text-[11px] font-medium text-muted-foreground">
@@ -1706,7 +1706,7 @@ export function SemanticBubbleGraph({
           handleClearLocked();
         }}
         className={cn(
-          'relative w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle/40 select-none touch-none',
+          'relative w-full overflow-hidden bg-surface-subtle/35 select-none touch-none',
           isFullscreen ? 'flex-1 min-h-0' : 'h-[440px] sm:h-[580px]',
         )}
       >

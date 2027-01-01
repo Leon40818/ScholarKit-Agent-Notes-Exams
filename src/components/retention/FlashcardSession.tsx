@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bookmark,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Filter,
   Lightbulb,
@@ -71,6 +72,11 @@ import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { PageInfoButton } from '@/components/ui/page-info-button';
 import { Progress } from '@/components/ui/progress';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
+import {
+  SupportiveExitDialog,
+  shouldPromptSupportiveExit,
+} from '@/components/ui/supportive-exit-dialog';
 import { FlagPickerPopover, notifyFlagFeedback } from '@/components/study/FlagPickerPopover';
 import type { FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
@@ -90,7 +96,10 @@ import { sortFsrsQueueByUrgency } from '@/lib/weakness-engine';
 import { cn } from '@/lib/utils';
 import { DeckSettingsDialog, type SettingsDialogTab } from './flashcards/DeckSettingsDialog';
 import { FlashcardCatalogGrid } from './flashcards/FlashcardCatalogGrid';
-import { FlashcardDetailEditModal } from './flashcards/FlashcardDetailEditModal';
+import {
+  FlashcardDetailEditModal,
+  type FlashcardDetailEntrySource,
+} from './flashcards/FlashcardDetailEditModal';
 import { FlashcardMasonrySkimView } from './flashcards/FlashcardMasonrySkimView';
 import {
   FlashcardInlineFilterPanel,
@@ -218,6 +227,8 @@ export function FlashcardSession() {
     saveCourseSrsAutomationRules,
     courseExamDateTime,
     saveCourseExamDateTime,
+    getActiveSessionMetrics,
+    resetFocusSession,
     route,
     navigate,
     showToast,
@@ -269,6 +280,9 @@ export function FlashcardSession() {
   const [immersiveMode, setImmersiveMode] = useState<FlashcardImmersiveMode>('focus');
   const [immersiveFilterModalOpen, setImmersiveFilterModalOpen] = useState(false);
   const [inspectedCardId, setInspectedCardId] = useState<string | null>(null);
+  const [inspectedEntrySource, setInspectedEntrySource] =
+    useState<FlashcardDetailEntrySource>('browse');
+  const [recoveryStripOpen, setRecoveryStripOpen] = useState(false);
   const [activeRhythmPreset, setActiveRhythmPreset] = useState<
     'daily' | 'sprint' | 'mistakes' | 'light' | null
   >(null);
@@ -452,6 +466,21 @@ export function FlashcardSession() {
   );
   const [flipped, setFlipped] = useState(false);
   const [sessionDoneCount, setSessionDoneCount] = useState(0);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [exitSnapshot, setExitSnapshot] = useState<{ activeSec: number; completedCount: number }>({
+    activeSec: 0,
+    completedCount: 0,
+  });
+
+  // Reset active focus timer session & per-round completion counter cleanly whenever entering immersive studying
+  const prevStudyPhaseRef = useRef(studyPhase);
+  useEffect(() => {
+    if (prevStudyPhaseRef.current !== 'studying' && studyPhase === 'studying') {
+      resetFocusSession();
+      setSessionDoneCount(0);
+    }
+    prevStudyPhaseRef.current = studyPhase;
+  }, [studyPhase, resetFocusSession]);
   const cardShownAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
@@ -836,6 +865,14 @@ export function FlashcardSession() {
     [activeCourse.meta.id, getCardModuleIds, openClozeStudio],
   );
 
+  const openCardDetailModal = useCallback(
+    (card: StoredFsrsCard, source: FlashcardDetailEntrySource) => {
+      setInspectedEntrySource(source);
+      setInspectedCardId(card.id);
+    },
+    [],
+  );
+
   const handleStartFromCatalogCard = useCallback((card: StoredFsrsCard) => {
     setPinnedUndoCardId(card.id);
     setImmersiveMode('focus');
@@ -1172,6 +1209,7 @@ export function FlashcardSession() {
   // All bindings routed through shortcuts.ts (`matchesShortcutAction` / `matchFlagShortcutAction` / `isShortcutBlockedTarget`).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (inspectedCardId || immersiveFilterModalOpen || settingsOpen || exitDialogOpen) return;
       if (isShortcutBlockedTarget(e)) return;
 
       // Compatibility: Ctrl+Z / Cmd+Z atomic backtrack (works even on empty completion state)
@@ -1697,10 +1735,21 @@ export function FlashcardSession() {
           : 'max-w-5xl space-y-4 pb-12',
       )}
     >
-      {/* Dual-Side Flashcard Detail & Metadata Editor Modal (launched from Catalog Grid) */}
+      {/* Dual-Side Flashcard Detail & Metadata Editor Modal (Catalog Grid / Masonry Skim / Immersive Edit) */}
+      <SupportiveExitDialog
+        open={exitDialogOpen}
+        onOpenChange={setExitDialogOpen}
+        context={immersiveMode === 'skim' ? 'cram' : 'flashcards'}
+        activeSec={exitSnapshot.activeSec}
+        completedCount={exitSnapshot.completedCount}
+        remainingCount={queue.length}
+        onContinue={() => setExitDialogOpen(false)}
+        onConfirmExit={() => setStudyPhase('setup')}
+      />
       <FlashcardDetailEditModal
         open={Boolean(inspectedCard)}
         card={inspectedCard}
+        entrySource={inspectedEntrySource}
         linkedConcept={inspectedConcept}
         conceptMasteryStatus={
           inspectedCard?.conceptId ? getConceptStatus(inspectedCard.conceptId) : null
@@ -1885,12 +1934,12 @@ export function FlashcardSession() {
         }
       />
 
-      {/* Immersive Studying Mode: 36px Slim Top Micro-Bar (Hides Large Header & Filter Clutter) */}
+      {/* Immersive Studying Mode: 36px Slim Top Micro-Bar (De-Carded Canvas Hairline Bar) */}
       {studyPhase === 'studying' ? (
         <div
           data-testid="flashcard-immersive-topbar"
           className={cn(
-            'mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/95 px-3 py-1.5 text-xs',
+            'mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-transparent px-0.5 py-1.5 text-xs',
             immersiveMode === 'skim' ? 'max-w-7xl' : 'max-w-[960px]',
           )}
         >
@@ -1898,7 +1947,24 @@ export function FlashcardSession() {
             <button
               type="button"
               data-testid="flashcard-exit-immersive-btn"
-              onClick={() => setStudyPhase('setup')}
+              onClick={() => {
+                const metrics = getActiveSessionMetrics();
+                if (
+                  queue.length === 0 ||
+                  !shouldPromptSupportiveExit({
+                    activeSec: metrics.activeSec,
+                    completedCount: sessionDoneCount,
+                  })
+                ) {
+                  setStudyPhase('setup');
+                  return;
+                }
+                setExitSnapshot({
+                  activeSec: metrics.activeSec,
+                  completedCount: sessionDoneCount,
+                });
+                setExitDialogOpen(true);
+              }}
               className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
             >
               <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
@@ -1974,6 +2040,11 @@ export function FlashcardSession() {
                 </div>
               </>
             )}
+            <StudyFocusTimerBadge
+              scene="flashcards"
+              compact
+              data-testid="flashcard-focus-timer-badge"
+            />
           </div>
 
           <div className="flex items-center gap-1">
@@ -2118,7 +2189,7 @@ export function FlashcardSession() {
             expiredBannerDismissedFor !== examDate && (
               <div
                 data-testid="flashcard-exam-expired-banner"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-warn/40 bg-sem-warn-soft/35 px-3.5 py-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-warn border-b border-border/65 bg-sem-warn-soft/20 px-3.5 py-2 text-xs"
               >
                 <div className="flex items-center gap-2 text-foreground">
                   <Clock className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
@@ -2166,7 +2237,7 @@ export function FlashcardSession() {
           {isLast30mReadonly && (
             <div
               data-testid="flashcard-last30m-readonly-banner"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-core/40 bg-sem-core-soft/30 px-3.5 py-2.5 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-core border-b border-border/65 bg-sem-core-soft/20 px-3.5 py-2 text-xs"
             >
               <div className="flex items-center gap-2 text-sem-core font-medium">
                 <Zap className="h-4 w-4 shrink-0" strokeWidth={1.75} />
@@ -2249,11 +2320,11 @@ export function FlashcardSession() {
         </div>
       )}
 
-      {/* Scoped Collection / Remediation Banner (Setup Phase) */}
+      {/* Scoped Collection / Remediation Banner (Setup Phase — De-Carded Hairline Accent Strip) */}
       {studyPhase === 'setup' && scopedConceptSet && (
         <section
           data-testid="flashcard-scope-banner"
-          className="rounded-xl border border-primary/35 bg-primary-soft/35 px-4 py-3"
+          className="border-l-2 border-primary border-b border-border/65 bg-primary-soft/20 px-3.5 py-2.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 text-xs font-medium text-primary">
@@ -2301,10 +2372,11 @@ export function FlashcardSession() {
       {/* Setup Phase: In-Flow Filter Panel + Suspended Recovery + Launch Card */}
       {studyPhase === 'setup' && (
         <>
-          {/* In-Flow Dual-State Collapsible Filter Bar (C10 Carrier B · V48-3 — React.memo isolated from clockTick & flipped) */}
+          {/* In-Flow Dual-State Collapsible Filter Bar (C10 Carrier B · C12 flat canvas surface) */}
           <FlashcardInlineFilterPanel
             open={filterBarOpen}
             onOpenChange={setFilterBarOpen}
+            surface="flat"
             isEn={isEn}
             locale={locale}
             showAcademicExamChrome={showAcademicExamChrome}
@@ -2350,19 +2422,32 @@ export function FlashcardSession() {
           {(suspendedCards.length > 0 ||
             buriedTodayCards.length > 0 ||
             deletedSystemFsrsCards.length > 0) && (
-            <div
+            <section
               data-testid="fsrs-paused-cards-strip"
-              className="rounded-xl border border-border bg-surface-subtle/50 px-3.5 py-2.5 text-xs space-y-2"
+              className="border-b border-border/75 bg-transparent py-2 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 font-medium text-foreground">
-                  <PauseCircle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-                  <span>
+                <button
+                  type="button"
+                  data-testid="fsrs-paused-cards-toggle"
+                  aria-expanded={recoveryStripOpen}
+                  onClick={() => setRecoveryStripOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                >
+                  <ChevronDown
+                    className={cn(
+                      'h-3.5 w-3.5 shrink-0 transition-transform duration-150',
+                      recoveryStripOpen ? 'rotate-0' : '-rotate-90',
+                    )}
+                    strokeWidth={1.75}
+                  />
+                  <PauseCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="text-foreground">
                     {isEn
                       ? `${suspendedCards.length} suspended · ${buriedTodayCards.length} buried today${deletedSystemFsrsCards.length > 0 ? ` · ${deletedSystemFsrsCards.length} deleted` : ''}`
                       : `已暂停 ${suspendedCards.length} 张 · 今日搁置 ${buriedTodayCards.length} 张${deletedSystemFsrsCards.length > 0 ? ` · 已删除系统卡 ${deletedSystemFsrsCards.length} 张` : ''}`}
                   </span>
-                </span>
+                </button>
                 <div className="flex flex-wrap items-center gap-3">
                   {buriedTodayCards.length > 0 && (
                     <button
@@ -2438,56 +2523,60 @@ export function FlashcardSession() {
                   )}
                 </div>
               </div>
-              {suspendedCards.length > 0 && (
-                <SuspendedCardsPaginatedList
-                  cards={suspendedCards}
-                  isEn={isEn}
-                  onResume={(card) => {
-                    void updateFsrsCardMeta(card.id, { suspended: false, paused: false }).then(() =>
-                      setClockTick(Date.now()),
-                    );
-                    showToast(isEn ? `Resumed "${card.title}"` : `已恢复「${card.title}」`);
-                  }}
-                />
-              )}
-              {deletedSystemFsrsCards.length > 0 && (
-                <div
-                  data-testid="fsrs-deleted-system-cards-section"
-                  className="border-t border-border/60 pt-2 space-y-1.5"
-                >
-                  <div className="text-[11px] font-medium text-muted-foreground">
-                    {isEn
-                      ? 'Deleted system flashcards (restoring preserves review progress):'
-                      : '已逻辑删除的系统闪卡（恢复后完整保留原复习进度）：'}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {deletedSystemFsrsCards.map((card) => (
-                      <span
-                        key={card.id}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground"
-                      >
-                        <span className="max-w-[180px] truncate text-foreground">{card.title}</span>
-                        <button
-                          type="button"
-                          data-testid={`fsrs-restore-deleted-card-${card.id}`}
-                          onClick={() => {
-                            void restoreDeletedSystemFsrsCard(card.id).then(() =>
-                              setClockTick(Date.now()),
-                            );
-                            showToast(
-                              isEn ? `Restored "${card.title}"` : `已恢复系统闪卡「${card.title}」`,
-                            );
-                          }}
-                          className="font-medium text-primary hover:underline cursor-pointer"
-                        >
-                          {isEn ? 'Restore' : '恢复'}
-                        </button>
-                      </span>
-                    ))}
-                  </div>
+              {recoveryStripOpen && (
+                <div className="mt-2 space-y-2 border-t border-border/55 pt-2">
+                  {suspendedCards.length > 0 && (
+                    <SuspendedCardsPaginatedList
+                      cards={suspendedCards}
+                      isEn={isEn}
+                      onResume={(card) => {
+                        void updateFsrsCardMeta(card.id, { suspended: false, paused: false }).then(() =>
+                          setClockTick(Date.now()),
+                        );
+                        showToast(isEn ? `Resumed "${card.title}"` : `已恢复「${card.title}」`);
+                      }}
+                    />
+                  )}
+                  {deletedSystemFsrsCards.length > 0 && (
+                    <div
+                      data-testid="fsrs-deleted-system-cards-section"
+                      className="border-t border-border/55 pt-2 space-y-1.5"
+                    >
+                      <div className="text-[11px] font-medium text-muted-foreground">
+                        {isEn
+                          ? 'Deleted system flashcards (restoring preserves review progress):'
+                          : '已逻辑删除的系统闪卡（恢复后完整保留原复习进度）：'}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {deletedSystemFsrsCards.map((card) => (
+                          <span
+                            key={card.id}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground"
+                          >
+                            <span className="max-w-[180px] truncate text-foreground">{card.title}</span>
+                            <button
+                              type="button"
+                              data-testid={`fsrs-restore-deleted-card-${card.id}`}
+                              onClick={() => {
+                                void restoreDeletedSystemFsrsCard(card.id).then(() =>
+                                  setClockTick(Date.now()),
+                                );
+                                showToast(
+                                  isEn ? `Restored "${card.title}"` : `已恢复系统闪卡「${card.title}」`,
+                                );
+                              }}
+                              className="font-medium text-primary hover:underline cursor-pointer"
+                            >
+                              {isEn ? 'Restore' : '恢复'}
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+            </section>
           )}
 
           {currentCard && (
@@ -2513,7 +2602,7 @@ export function FlashcardSession() {
                 setStudyPhase('studying');
               }}
               onStartFromCard={handleStartFromCatalogCard}
-              onInspectCard={(card) => setInspectedCardId(card.id)}
+              onInspectCard={(card) => openCardDetailModal(card, 'browse')}
             />
           )}
         </>
@@ -2644,7 +2733,7 @@ export function FlashcardSession() {
           isEn={isEn}
           locale={locale}
           pickText={pickText}
-          onInspectCard={(card) => setInspectedCardId(card.id)}
+          onInspectCard={(card) => openCardDetailModal(card, 'browse')}
         />
       ) : (() => {
         const effectiveFrontHtml =
@@ -2867,7 +2956,7 @@ export function FlashcardSession() {
         return (
           <div
             data-testid="flashcard-focus-optical-stage"
-            className="relative flex flex-1 flex-col justify-center pt-1 pb-6"
+            className="relative flex flex-1 flex-col justify-start pt-1.5 pb-10"
           >
             <div
               ref={feedFlagAnchorRef}
@@ -2950,7 +3039,7 @@ export function FlashcardSession() {
                 setFlipped(false);
                 showToast(isEn ? 'Suspended card' : '已暂停此闪卡');
               }}
-              onEditCard={() => handleOpenEditPersonalCard(currentCard)}
+              onEditCard={() => openCardDetailModal(currentCard, 'immersive_edit')}
               onDeleteCard={() => void handleDeletePersonalCard(currentCard)}
               moreOpen={feedMoreMenuOpen}
               onMoreOpenChange={handleSetFeedMoreMenuOpen}
@@ -2961,7 +3050,7 @@ export function FlashcardSession() {
         );
       })())}
 
-      {/* Immersive Studying Mode Filter Drawer / Modal */}
+      {/* Immersive Studying Mode Filter Drawer / Modal (optically centered over main workspace) */}
       {immersiveFilterModalOpen &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -2969,7 +3058,7 @@ export function FlashcardSession() {
             data-testid="flashcard-immersive-filter-backdrop"
             data-sk-popover="true"
             data-sk-modal-keys="true"
-            className="no-print fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-[1.5px]"
+            className="no-print fixed inset-y-0 right-0 left-[var(--sk-left-sidebar-offset,0px)] z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-[1.5px]"
             onClick={(e) => {
               if (e.target === e.currentTarget) setImmersiveFilterModalOpen(false);
             }}
@@ -3000,6 +3089,7 @@ export function FlashcardSession() {
                 <FlashcardInlineFilterPanel
                   open={true}
                   onOpenChange={setFilterBarOpen}
+                  surface="flat"
                   isEn={isEn}
                   locale={locale}
                   showAcademicExamChrome={showAcademicExamChrome}

@@ -355,6 +355,13 @@ export interface FsrsReviewLogRecord {
   reviewedAt: number; // epoch ms
 }
 
+export interface DailyStudyStatDurationByMode {
+  reading?: number;
+  flashcards?: number;
+  exam?: number;
+  review?: number;
+}
+
 export interface DailyStudyStatRecord {
   key: string; // `${courseId}:${YYYY-MM-DD}`
   courseId: string;
@@ -368,6 +375,7 @@ export interface DailyStudyStatRecord {
   annotationsAdded: number;
   conceptsAssessed: number;
   activeDurationSec: number;
+  durationByMode?: DailyStudyStatDurationByMode;
   updatedAt: string;
 }
 
@@ -1902,6 +1910,23 @@ export function normalizeDailyStudyStatRecord(raw: unknown): DailyStudyStatRecor
   const nonNegInt = (v: unknown): number =>
     typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
 
+  let durationByMode: DailyStudyStatDurationByMode | undefined;
+  if (obj.durationByMode && typeof obj.durationByMode === 'object' && !Array.isArray(obj.durationByMode)) {
+    const rawModes = obj.durationByMode as Record<string, unknown>;
+    const reading = nonNegInt(rawModes.reading);
+    const flashcards = nonNegInt(rawModes.flashcards);
+    const exam = nonNegInt(rawModes.exam);
+    const review = nonNegInt(rawModes.review);
+    const cleaned: DailyStudyStatDurationByMode = {};
+    if (reading > 0) cleaned.reading = reading;
+    if (flashcards > 0) cleaned.flashcards = flashcards;
+    if (exam > 0) cleaned.exam = exam;
+    if (review > 0) cleaned.review = review;
+    if (Object.keys(cleaned).length > 0) {
+      durationByMode = cleaned;
+    }
+  }
+
   return {
     key,
     courseId,
@@ -1915,6 +1940,7 @@ export function normalizeDailyStudyStatRecord(raw: unknown): DailyStudyStatRecor
     annotationsAdded: nonNegInt(obj.annotationsAdded),
     conceptsAssessed: nonNegInt(obj.conceptsAssessed),
     activeDurationSec: nonNegInt(obj.activeDurationSec),
+    ...(durationByMode ? { durationByMode } : {}),
     updatedAt:
       typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
         ? obj.updatedAt.trim()

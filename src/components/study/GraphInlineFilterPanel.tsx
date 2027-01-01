@@ -520,6 +520,7 @@ function GraphInlineFilterPanelInner({
 
   return (
     <InlineCollapsibleFilterBar
+      surface="flat"
       open={filterBarOpen}
       onOpenChange={setFilterBarOpen}
       filterGroupId="concept-filter"

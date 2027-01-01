@@ -28,6 +28,11 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { PageInfoButton } from '@/components/ui/page-info-button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
+import {
+  SupportiveExitDialog,
+  shouldPromptSupportiveExit,
+} from '@/components/ui/supportive-exit-dialog';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
 import { QuestionCard } from './QuestionCard';
 import { ExamDiagnosticWorkspace } from './ExamDiagnosticWorkspace';
@@ -67,6 +72,8 @@ export function ExamWorkbench({
     inspectedMedia,
     inspectorDock,
     closeMediaInspector,
+    getActiveSessionMetrics,
+    resetFocusSession,
     showToast,
   } = useStudy();
   const questions = customQuestions ?? exam.questions;
@@ -464,14 +471,26 @@ export function ExamWorkbench({
     setPaletteFilter('all');
     setAttemptId(`${exam.id}-${Date.now()}`);
     setStartedAt(new Date().toISOString());
+    resetFocusSession();
     showToast(
       locale === 'en'
         ? 'Exam progress cleared. Starting over.'
         : '已清空本卷进度，重新开始作答',
     );
-  }, [clearExamDraftState, draftExamId, exam.id, locale, showToast]);
+  }, [clearExamDraftState, draftExamId, exam.id, locale, resetFocusSession, showToast]);
 
-  const handleExitExam = useCallback(() => {
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [exitSnapshot, setExitSnapshot] = useState<{
+    activeSec: number;
+    completedCount: number;
+    remainingCount: number;
+  }>({ activeSec: 0, completedCount: 0, remainingCount: questions.length });
+
+  useEffect(() => {
+    resetFocusSession();
+  }, [exam.id, customTitle, resetFocusSession]);
+
+  const performExitExam = useCallback(() => {
     if (persistable && !finished && hasMeaningfulProgress(latestRef.current)) {
       flushDraftNow();
       showToast(
@@ -482,6 +501,34 @@ export function ExamWorkbench({
     }
     navigate({ view: 'dashboard' });
   }, [persistable, finished, hasMeaningfulProgress, flushDraftNow, locale, showToast, navigate]);
+
+  const handleExitExam = useCallback(() => {
+    if (finished || showReport) {
+      performExitExam();
+      return;
+    }
+    const metrics = getActiveSessionMetrics();
+    const latestResponses = latestRef.current.responses;
+    let answeredCount = 0;
+    for (const q of questions) {
+      if (hasQuestionAnswer(q, latestResponses[q.id])) answeredCount++;
+    }
+    if (
+      !shouldPromptSupportiveExit({
+        activeSec: metrics.activeSec,
+        completedCount: answeredCount,
+      })
+    ) {
+      performExitExam();
+      return;
+    }
+    setExitSnapshot({
+      activeSec: metrics.activeSec,
+      completedCount: answeredCount,
+      remainingCount: Math.max(0, questions.length - answeredCount),
+    });
+    setExitDialogOpen(true);
+  }, [finished, showReport, performExitExam, getActiveSessionMetrics, questions]);
 
   const currentQuestion: CompiledQuestion | undefined = questions[currentIndex] ?? questions[0];
   const currentQuestionId = currentQuestion?.id ?? '';
@@ -888,7 +935,7 @@ export function ExamWorkbench({
         return;
       }
 
-      if (shortcutsOpen || showReport) return;
+      if (shortcutsOpen || showReport || exitDialogOpen) return;
       if (isShortcutBlockedTarget(e)) return;
 
       if (matchesShortcutAction(e, 'exam-next', shortcutBindings)) {
@@ -959,6 +1006,7 @@ export function ExamWorkbench({
     confirmSubmitOpen,
     scratchpadOpen,
     shortcutsOpen,
+    exitDialogOpen,
     showReport,
     questions.length,
     currentQuestion,
@@ -1040,6 +1088,7 @@ export function ExamWorkbench({
           <Button
             size="xs"
             variant="ghost"
+            data-testid="exam-exit-btn"
             onClick={handleExitExam}
             className="shrink-0"
           >
@@ -1101,6 +1150,13 @@ export function ExamWorkbench({
               ]}
             />
           )}
+
+          {/* Anti-AFK Global Study Focus Timer */}
+          <StudyFocusTimerBadge
+            scene="exam"
+            compact
+            data-testid="exam-focus-timer-badge"
+          />
 
           {/* Calm Timer */}
           <div
@@ -1637,6 +1693,17 @@ export function ExamWorkbench({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SupportiveExitDialog
+        open={exitDialogOpen}
+        onOpenChange={setExitDialogOpen}
+        context="exam"
+        activeSec={exitSnapshot.activeSec}
+        completedCount={exitSnapshot.completedCount}
+        remainingCount={exitSnapshot.remainingCount}
+        onContinue={() => setExitDialogOpen(false)}
+        onConfirmExit={performExitExam}
+      />
     </div>
   );
 }

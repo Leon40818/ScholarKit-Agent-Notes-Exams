@@ -5,8 +5,6 @@ import {
   BookOpen,
   Check,
   Clock,
-  Eye,
-  EyeOff,
   FileCheck2,
   Flag,
   FlagOff,
@@ -43,11 +41,10 @@ import {
   type DateRangeFilterState,
 } from '@/lib/date-filter';
 import {
-  STUDY_COLORS,
   formatStudyColorTooltip,
   type StudyColorLegends,
 } from '@/lib/annotation-colors';
-import { FLAG_META, type FlagColor } from '@/lib/flags';
+import { FLAG_META } from '@/lib/flags';
 import { masteryToScore } from '@/lib/mastery';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -291,21 +288,6 @@ export function CollectionsView() {
         : conceptFilter,
     [conceptFilter],
   );
-
-  const groupFlagCounts = useMemo(() => {
-    const counts: Record<FlagColor, number> = {
-      red: 0,
-      yellow: 0,
-      green: 0,
-      blue: 0,
-      purple: 0,
-    };
-    for (const cid of activeIds) {
-      const color = getConceptFlag(cid);
-      if (color) counts[color]++;
-    }
-    return counts;
-  }, [activeIds, getConceptFlag]);
 
   // Resolve timestamp for each concept in current scope (custom collection / all collected / all flagged)
   const itemTimestampMap = useMemo(() => {
@@ -576,12 +558,12 @@ export function CollectionsView() {
         </Button>
       </header>
 
-      {/* Inline Create Collection Form */}
+      {/* Inline Create Collection Form (flat hairline accent strip, zero stacked card box) */}
       {createOpen && (
         <form
           onSubmit={(e) => void handleCreateSubmit(e)}
           data-testid="collections-create-form"
-          className="rounded-xl border border-primary/30 bg-primary-soft/25 p-4 space-y-3"
+          className="border-y border-primary/30 border-l-2 border-l-primary bg-primary-soft/20 px-4 py-3.5 space-y-3"
         >
           <div className="text-xs font-semibold text-primary">
             {locale === 'en' ? 'Create Custom Collection' : '新建自定义收藏夹'}
@@ -654,10 +636,10 @@ export function CollectionsView() {
         </form>
       )}
 
-      {/* Group Strip: Virtual Views + Custom Collections */}
+      {/* Group Navigation Strip (Canvas-First Hairline Bottom Border) */}
       <section
         data-testid="collections-group-strip"
-        className="rounded-xl border border-border bg-surface p-3.5 space-y-2.5"
+        className="border-b border-border/80 pb-3"
       >
         <div className="flex flex-wrap items-center gap-2">
           {/* Virtual: All Collected */}
@@ -668,8 +650,8 @@ export function CollectionsView() {
             className={cn(
               'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors cursor-pointer tabular-nums',
               isVirtualCollected
-                ? 'border-primary bg-primary-soft text-primary font-semibold shadow-xs'
-                : 'border-border bg-surface-subtle/70 text-foreground/85 hover:border-primary/40',
+                ? 'border-primary bg-primary-soft text-primary font-semibold'
+                : 'border-border bg-surface text-foreground/85 hover:border-primary/40',
             )}
           >
             <Bookmark className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -687,8 +669,8 @@ export function CollectionsView() {
             className={cn(
               'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors cursor-pointer tabular-nums',
               isVirtualFlagged
-                ? 'border-sem-warn/60 bg-sem-warn-soft text-sem-warn font-semibold shadow-xs'
-                : 'border-border bg-surface-subtle/70 text-foreground/85 hover:border-sem-warn/50',
+                ? 'border-sem-warn/60 bg-sem-warn-soft text-sem-warn font-semibold'
+                : 'border-border bg-surface text-foreground/85 hover:border-sem-warn/50',
             )}
           >
             <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -713,14 +695,14 @@ export function CollectionsView() {
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors cursor-pointer tabular-nums',
                   active
-                    ? 'border-primary bg-primary-soft text-primary font-semibold shadow-xs'
-                    : 'border-border bg-surface-subtle/50 text-foreground/85 hover:border-primary/40 hover:bg-surface-subtle',
+                    ? 'border-primary bg-primary-soft text-primary font-semibold'
+                    : 'border-border bg-surface text-foreground/85 hover:border-primary/40 hover:bg-surface-subtle/60',
                 )}
               >
                 <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)} />
                 <span>{getCollectionDisplayName(col, locale)}</span>
                 {col.isDefault && (
-                  <span className="rounded bg-surface px-1 text-[10px] font-normal text-muted-foreground">
+                  <span className="rounded bg-surface-subtle px-1 text-[10px] font-normal text-muted-foreground">
                     {t('common.default')}
                   </span>
                 )}
@@ -733,252 +715,192 @@ export function CollectionsView() {
         </div>
       </section>
 
-      {/* Selected Collection Action Bar */}
+      {/* Slim Inline Group Action Bar (Canvas-Native, Zero Duplicate Heading / Flag Strip / Cloze Button) */}
       <section
         data-testid="collection-action-bar"
-        className="rounded-xl border border-border bg-surface p-4 space-y-3"
+        className="flex flex-wrap items-center justify-between gap-3 py-0.5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Title + Inline Rename / Delete */}
-          <div className="min-w-0 flex-1">
-            {editingId && activeCollection && editingId === activeCollection.id ? (
-              <form
-                onSubmit={(e) => void handleRenameSubmit(e)}
-                className="flex flex-wrap items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      e.nativeEvent.stopPropagation();
-                      setEditingId(null);
+        {/* Left: Custom Collection Inline Rename/Delete OR Quiet Context Summary for Virtual Views */}
+        <div className="min-w-0 flex-1">
+          {editingId && activeCollection && editingId === activeCollection.id ? (
+            <form
+              onSubmit={(e) => void handleRenameSubmit(e)}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.nativeEvent.stopPropagation();
+                    setEditingId(null);
+                  }
+                }}
+                maxLength={36}
+                autoFocus
+                className="h-7 w-48 rounded-md border border-primary bg-background px-2.5 text-xs text-foreground focus:outline-none"
+              />
+              <div className="flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-1.5 py-1">
+                {ACCENT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    title={getAccentLabel(opt.key, locale)}
+                    aria-label={
+                      locale === 'en'
+                        ? `Select color ${getAccentLabel(opt.key, locale)}`
+                        : `选择色标 ${getAccentLabel(opt.key, locale)}`
                     }
-                  }}
-                  maxLength={36}
-                  autoFocus
-                  className="h-7 w-48 rounded-md border border-primary bg-background px-2.5 text-xs text-foreground focus:outline-none"
-                />
-                <div className="flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-1.5 py-1">
-                  {ACCENT_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      title={getAccentLabel(opt.key, locale)}
-                      aria-label={
-                        locale === 'en'
-                          ? `Select color ${getAccentLabel(opt.key, locale)}`
-                          : `选择色标 ${getAccentLabel(opt.key, locale)}`
-                      }
-                      onClick={() => setEditAccent(opt.key)}
-                      className={cn(
-                        'h-3.5 w-3.5 rounded-full cursor-pointer',
-                        opt.dotClass,
-                        editAccent === opt.key
-                          ? 'ring-2 ring-foreground/60 ring-offset-1 ring-offset-surface'
-                          : 'opacity-60 hover:opacity-100',
-                      )}
-                    />
-                  ))}
-                </div>
-                <Button type="submit" size="xs" disabled={!editName.trim()}>
-                  {t('common.save')}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setEditingId(null)}
-                >
-                  {t('common.cancel')}
-                </Button>
-              </form>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                {activeCollection && (
-                  <span
-                    aria-hidden="true"
+                    onClick={() => setEditAccent(opt.key)}
                     className={cn(
-                      'h-2.5 w-2.5 shrink-0 rounded-full',
-                      ACCENT_DOT_MAP[activeCollection.accent ?? 'primary'],
+                      'h-3.5 w-3.5 rounded-full cursor-pointer',
+                      opt.dotClass,
+                      editAccent === opt.key
+                        ? 'ring-2 ring-foreground/60 ring-offset-1 ring-offset-surface'
+                        : 'opacity-60 hover:opacity-100',
                     )}
                   />
+                ))}
+              </div>
+              <Button type="submit" size="xs" disabled={!editName.trim()}>
+                {t('common.save')}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setEditingId(null)}
+              >
+                {t('common.cancel')}
+              </Button>
+            </form>
+          ) : activeCollection ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-2.5 w-2.5 shrink-0 rounded-full',
+                  ACCENT_DOT_MAP[activeCollection.accent ?? 'primary'],
                 )}
-                {isVirtualFlagged && (
-                  <Flag className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
-                )}
-                {isVirtualCollected && (
-                  <Bookmark className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
-                )}
-                <h2 className="text-base font-semibold text-foreground">{activeGroupName}</h2>
-                <Badge variant="neutral" className="font-mono tabular-nums">
-                  {locale === 'en'
-                    ? `${activeIds.length} concepts`
-                    : `${activeIds.length} 个知识点`}
-                </Badge>
+              />
+              <span className="text-sm font-semibold text-foreground">{activeGroupName}</span>
+              <Badge variant="neutral" className="font-mono tabular-nums">
+                {locale === 'en'
+                  ? `${activeIds.length} concepts`
+                  : `${activeIds.length} 个知识点`}
+              </Badge>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={startRename}
+                  title={
+                    locale === 'en'
+                      ? 'Rename or change accent color'
+                      : '重命名或调整色标'
+                  }
+                >
+                  <Pencil className="h-3 w-3" strokeWidth={1.75} />
+                  {locale === 'en' ? 'Rename' : '重命名'}
+                </Button>
 
-                {activeCollection && (
-                  <div className="flex items-center gap-1">
+                {!activeCollection.isDefault &&
+                  (confirmDeleteId === activeCollection.id ? (
+                    <div className="inline-flex items-center gap-1.5 rounded-md border border-sem-core/40 bg-sem-core-soft/75 px-2 py-0.5 text-[11px]">
+                      <span className="font-medium text-sem-core">
+                        {locale === 'en' ? 'Delete this collection?' : '确认删除此分组？'}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="destructive"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => void handleConfirmDelete()}
+                      >
+                        {t('common.confirm')}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="h-6 px-1.5 text-[11px]"
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        {t('common.cancel')}
+                      </Button>
+                    </div>
+                  ) : (
                     <Button
                       size="xs"
                       variant="ghost"
-                      onClick={startRename}
+                      className="text-muted-foreground hover:text-sem-core"
+                      onClick={() => setConfirmDeleteId(activeCollection.id)}
                       title={
                         locale === 'en'
-                          ? 'Rename or change accent color'
-                          : '重命名或调整色标'
+                          ? 'Delete custom collection (concepts themselves are kept)'
+                          : '删除自定义收藏夹（不会删除知识点本身）'
                       }
                     >
-                      <Pencil className="h-3 w-3" strokeWidth={1.75} />
-                      {locale === 'en' ? 'Rename' : '重命名'}
+                      <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                      {t('common.delete')}
                     </Button>
-
-                    {!activeCollection.isDefault &&
-                      (confirmDeleteId === activeCollection.id ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-sem-core/40 bg-sem-core-soft/75 px-2 py-0.5 text-[11px]">
-                          <span className="font-medium text-sem-core">
-                            {locale === 'en' ? 'Delete this collection?' : '确认删除此分组？'}
-                          </span>
-                          <Button
-                            size="xs"
-                            variant="destructive"
-                            className="h-6 px-2 text-[11px]"
-                            onClick={() => void handleConfirmDelete()}
-                          >
-                            {t('common.confirm')}
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            className="h-6 px-1.5 text-[11px]"
-                            onClick={() => setConfirmDeleteId(null)}
-                          >
-                            {t('common.cancel')}
-                          </Button>
-                        </div>
-                      ) : (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-sem-core"
-                          onClick={() => setConfirmDeleteId(activeCollection.id)}
-                          title={
-                            locale === 'en'
-                              ? 'Delete custom collection (concepts themselves are kept)'
-                              : '删除自定义收藏夹（不会删除知识点本身）'
-                          }
-                        >
-                          <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                          {t('common.delete')}
-                        </Button>
-                      ))}
-                  </div>
-                )}
+                  ))}
               </div>
-            )}
-          </div>
-
-          {/* Right: Launch Scoped FSRS & Scoped Exam */}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="collection-launch-fsrs"
-              disabled={matchingFsrsCards.length === 0}
-              onClick={() => launchScopedFsrs()}
-            >
-              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {locale === 'en'
-                ? `Study Group Flashcards (${matchingFsrsCards.length})`
-                : `仅抽本组记忆卡 (${matchingFsrsCards.length} 张)`}
-            </Button>
-            <Button
-              size="sm"
-              variant="default"
-              data-testid="collection-launch-exam"
-              disabled={matchingExamQuestions.length === 0 || activeCourse.exams.length === 0}
-              onClick={() => launchScopedExam()}
-            >
-              <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {locale === 'en'
-                ? `Practice Group Exam (${matchingExamQuestions.length})`
-                : `按本组考点组卷刷题 (${matchingExamQuestions.length} 题)`}
-            </Button>
-          </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
+              {isVirtualFlagged ? (
+                <span>
+                  {locale === 'en'
+                    ? `${activeIds.length} flagged concepts ready for targeted review`
+                    : `共 ${activeIds.length} 个已标旗知识点，可直接抽背或按考点组卷`}
+                </span>
+              ) : (
+                <span>
+                  {locale === 'en'
+                    ? `${activeIds.length} bookmarked concepts across ${collections.length} ${collections.length === 1 ? 'folder' : 'folders'}`
+                    : `共 ${activeIds.length} 个已收藏知识点 · 分布在 ${collections.length} 个分组中`}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Sub-bar: Group Flag Breakdown + Cloze Quick Switch */}
-        {activeIds.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              {STUDY_COLORS.filter((c) => groupFlagCounts[c] > 0).map((color) => {
-                const meta = FLAG_META[color];
-                const flagLabel = formatStudyColorTooltip(
-                  'flag',
-                  color,
-                  colorLegends,
-                  locale,
-                );
-                return (
-                  <span
-                    key={color}
-                    title={flagLabel}
-                    aria-label={flagLabel}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums',
-                      meta.badgeClass,
-                    )}
-                  >
-                    <Flag className="h-2.5 w-2.5" strokeWidth={1.75} />
-                    <span>{flagLabel}</span>
-                    <span>{groupFlagCounts[color]}</span>
-                  </span>
-                );
-              })}
-            </div>
-
-            {clozeVisibilityMode !== 'none' && (
-              <button
-                type="button"
-                data-testid="collections-cloze-toggle"
-                aria-pressed={clozeEnabled}
-                onClick={toggleClozeEnabled}
-                className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs whitespace-nowrap transition-colors cursor-pointer',
-                  'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  clozeEnabled
-                    ? 'border-primary/45 bg-primary-soft text-primary font-medium'
-                    : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
-                )}
-              >
-                {clozeEnabled ? (
-                  <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                ) : (
-                  <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                )}
-                <span>
-                  {clozeVisibilityMode === 'custom_only'
-                    ? locale === 'en'
-                      ? 'My Clozes'
-                      : '仅我的挖空'
-                    : locale === 'en'
-                      ? 'Cloze All'
-                      : '全部挖空'}
-                </span>
-              </button>
-            )}
-          </div>
-        )}
+        {/* Right: Launch Scoped Flashcards & Scoped Exam */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="collection-launch-fsrs"
+            disabled={matchingFsrsCards.length === 0}
+            onClick={() => launchScopedFsrs()}
+          >
+            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {locale === 'en'
+              ? `Study Group Flashcards (${matchingFsrsCards.length})`
+              : `仅抽本组记忆卡 (${matchingFsrsCards.length} 张)`}
+          </Button>
+          <Button
+            size="sm"
+            variant="default"
+            data-testid="collection-launch-exam"
+            disabled={matchingExamQuestions.length === 0 || activeCourse.exams.length === 0}
+            onClick={() => launchScopedExam()}
+          >
+            <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {locale === 'en'
+              ? `Practice Group Exam (${matchingExamQuestions.length})`
+              : `按本组考点组卷刷题 (${matchingExamQuestions.length} 题)`}
+          </Button>
+        </div>
       </section>
 
-      {/* Active Cloze Status Banner (matches ModuleView — keeps cloze button fixed-width with zero jump) */}
+      {/* Active Cloze Status Strip (controlled via global Topbar cloze switch) */}
       {clozeEnabled && clozeVisibilityMode !== 'none' && activeIds.length > 0 && (
         <div
           data-testid="collections-cloze-banner"
-          className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary-soft/35 px-4 py-2 text-xs"
+          className="no-print flex flex-wrap items-center justify-between gap-2 border-l-2 border-l-primary bg-primary-soft/20 px-3.5 py-2 text-xs"
         >
           <span className="font-medium text-primary">
             {locale === 'en'
@@ -999,7 +921,7 @@ export function CollectionsView() {
         </div>
       )}
 
-      {/* C10 Carrier B: In-Flow Collapsible Filter Bar (only rendered when current group has items) */}
+      {/* C10 Carrier B + C12 Flat Surface: In-Flow Collapsible Filter Bar */}
       {activeIds.length > 0 && (
         <CollectionsInlineFilterPanel
           activeIds={activeIds}
@@ -1019,7 +941,7 @@ export function CollectionsView() {
 
       {/* Concept Cards Stream or Empty States */}
       {activeIds.length === 0 ? (
-        <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
+        <div className="border-y border-border/75 py-12 px-4 text-center space-y-3">
           {isVirtualFlagged ? (
             <Flag className="mx-auto h-9 w-9 text-sem-warn" strokeWidth={1.75} />
           ) : (
@@ -1057,7 +979,7 @@ export function CollectionsView() {
           )}
         </div>
       ) : visibleIds.length === 0 ? (
-        <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
+        <div className="border-b border-border/75 py-10 px-4 text-center space-y-3">
           <h3 className="text-base font-semibold text-foreground">
             {locale === 'en'
               ? 'No Concepts Match Current Filters'

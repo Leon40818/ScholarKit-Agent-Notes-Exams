@@ -471,35 +471,33 @@ function CollectionsInlineFilterPanelInner<TSort extends string>({
         )}
       </div>
 
-      {/* Inline Date Range Selector */}
+      {/* Inline Date Range Selector (icon embedded inside UnifiedSelect trigger per C11) */}
       <div className="inline-flex flex-wrap items-center gap-1.5">
-        <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <UnifiedSelect<DateRangePreset>
-            data-testid="collections-date-preset-select"
-            size="xs"
-            ariaLabel={isEn ? 'Date range' : '日期范围'}
-            value={dateFilter.preset}
-            onChange={(preset) => {
-              if (preset === 'all') {
-                onDateFilterChange({ ...DEFAULT_DATE_RANGE_FILTER });
-              } else {
-                onDateFilterChange({ ...dateFilter, preset });
-              }
-            }}
-            minPopoverWidth={136}
-            triggerClassName={cn(
-              'font-medium',
-              hasDateActive
-                ? 'border-primary/45 bg-primary-soft/45 text-primary'
-                : 'bg-surface-subtle/45 hover:bg-surface-subtle',
-            )}
-            options={DATE_PRESETS.map((p) => ({
-              value: p.id,
-              label: isEn ? p.en : p.zh,
-            }))}
-          />
-        </div>
+        <UnifiedSelect<DateRangePreset>
+          data-testid="collections-date-preset-select"
+          size="xs"
+          ariaLabel={isEn ? 'Date range' : '日期范围'}
+          leadingIcon={<Calendar className="h-3.5 w-3.5" strokeWidth={1.75} />}
+          value={dateFilter.preset}
+          onChange={(preset) => {
+            if (preset === 'all') {
+              onDateFilterChange({ ...DEFAULT_DATE_RANGE_FILTER });
+            } else {
+              onDateFilterChange({ ...dateFilter, preset });
+            }
+          }}
+          minPopoverWidth={136}
+          triggerClassName={cn(
+            'font-medium',
+            hasDateActive
+              ? 'border-primary/45 bg-primary-soft/45 text-primary'
+              : 'bg-surface hover:bg-surface-subtle',
+          )}
+          options={DATE_PRESETS.map((p) => ({
+            value: p.id,
+            label: isEn ? p.en : p.zh,
+          }))}
+        />
 
         {dateFilter.preset === 'custom' && (
           <div className="inline-flex items-center gap-1">
@@ -547,7 +545,7 @@ function CollectionsInlineFilterPanelInner<TSort extends string>({
         value={sortValue}
         onChange={onSortChange}
         minPopoverWidth={148}
-        triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
+        triggerClassName="bg-surface font-medium hover:bg-surface-subtle"
         options={sortOptions.map((opt) => ({
           value: opt.value,
           label: isEn ? opt.labelEn : opt.labelZh,
@@ -632,6 +630,7 @@ function CollectionsInlineFilterPanelInner<TSort extends string>({
 
   return (
     <InlineCollapsibleFilterBar
+      surface="flat"
       open={filterBarOpen}
       onOpenChange={setFilterBarOpen}
       ariaLabel={isEn ? 'Collection filters' : '收藏夹多维筛选栏'}

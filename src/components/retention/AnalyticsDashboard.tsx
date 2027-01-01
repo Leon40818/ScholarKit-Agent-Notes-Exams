@@ -84,6 +84,18 @@ import {
 } from '@/components/charts/SvgCharts';
 import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
 import {
+  InteractiveChartLegendGroup,
+  InteractiveChartLegendItem,
+  SVG_MICRO_SCALE_CLASS,
+  getSvgMicroScaleStyle,
+  toggleMultiSelectKey,
+} from '@/components/charts/InteractiveChartLegend';
+import { CHART_COLORS } from '@/components/charts/chart-primitives';
+import {
+  ExamArchiveLongitudinalPanels,
+  type ExamArchiveQuestionTarget,
+} from '@/components/retention/ExamArchiveLongitudinalPanels';
+import {
   routeActivityHeatmapInsight,
   routeExamTrendBloomInsight,
   routeForecast30dInsight,
@@ -572,7 +584,9 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
   );
   const [openedAttemptId, setOpenedAttemptId] = useState<string | null>(null);
   const [compareAttemptIds, setCompareAttemptIds] = useState<string[]>([]);
-  const [objSubFilter, setObjSubFilter] = useState<'all' | ObjSubQuadrantKey>('all');
+  const [selectedObjSubQuads, setSelectedObjSubQuads] = useState<ObjSubQuadrantKey[]>([]);
+  const [hoveredObjSubQuad, setHoveredObjSubQuad] = useState<ObjSubQuadrantKey | null>(null);
+  const [hoveredObjSubConceptId, setHoveredObjSubConceptId] = useState<string | null>(null);
   const [weakTopicFilter, setWeakTopicFilter] = useState<WeakTopicFilterKey>(
     () => resolveWeakPresetFilter(focusSection?.weakPresetFilter) ?? 'all',
   );
@@ -1077,9 +1091,74 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
   );
 
   const filteredObjSubPoints = useMemo(() => {
-    if (objSubFilter === 'all') return objSubMatrix.points;
-    return objSubMatrix.points.filter((p) => p.quadrant === objSubFilter);
-  }, [objSubMatrix.points, objSubFilter]);
+    if (selectedObjSubQuads.length === 0) return objSubMatrix.points;
+    return objSubMatrix.points.filter((p) => selectedObjSubQuads.includes(p.quadrant));
+  }, [objSubMatrix.points, selectedObjSubQuads]);
+
+  const handleOpenArchiveQuestionDrawer = useCallback(
+    (target: ExamArchiveQuestionTarget) => {
+      const matchedAttempt =
+        (target.attemptId
+          ? courseAttemptsSorted.find((a) => a.id === target.attemptId)
+          : undefined) ??
+        courseAttemptsSorted.find((a) => a.examId === target.examId);
+      const attemptQs = matchedAttempt
+        ? resolveAttemptQuestions(matchedAttempt, activeCourse)
+        : [];
+      let targetQ = attemptQs.find((q) => q.id === target.questionId);
+      if (!targetQ) {
+        const directExam = activeCourse.exams.find((e) => e.id === target.examId);
+        targetQ = directExam?.questions.find((q) => q.id === target.questionId);
+      }
+      if (!targetQ) {
+        for (const ex of activeCourse.exams) {
+          const hit = ex.questions.find((q) => q.id === target.questionId);
+          if (hit) {
+            targetQ = hit;
+            break;
+          }
+        }
+      }
+      const fallbackTitle =
+        target.examTitle ??
+        matchedAttempt?.title ??
+        activeCourse.exams.find((e) => e.id === target.examId)?.title ??
+        target.examId;
+      openQuestionDrawer({
+        examId: target.examId,
+        questionId: target.questionId,
+        question: targetQ,
+        examTitle: fallbackTitle,
+        response: matchedAttempt?.responses?.[target.questionId],
+        attemptId: matchedAttempt?.id ?? target.attemptId,
+        revealSolution: true,
+      });
+    },
+    [courseAttemptsSorted, activeCourse, openQuestionDrawer],
+  );
+
+  const handleBoostLongitudinalConcepts = useCallback(
+    async (conceptIds: string[]) => {
+      if (conceptIds.length === 0) return;
+      for (const cid of conceptIds) {
+        await markConceptWeakness(cid, {
+          source: 'wrong_item',
+          reason: isEn
+            ? 'Exam longitudinal penetration diagnosis'
+            : '测验档案四层穿透诊断强化',
+          boostFsrs: true,
+          boostLevel: 2,
+          lowerMasteryTo2: false,
+        });
+      }
+      showToast(
+        isEn
+          ? `Added ${conceptIds.length} concept(s) to today's priority flashcards`
+          : `已将 ${conceptIds.length} 个知识点加入今日优先闪卡强化`,
+      );
+    },
+    [markConceptWeakness, isEn, showToast],
+  );
 
   // Tab 3: Course-wide weak topics ledger (D6 real-weight priority + D1/D2/D4 insight signals)
   interface CourseWeakTopicRow {
@@ -1477,8 +1556,8 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
       data-testid="analytics-dashboard"
       className="mx-auto max-w-6xl space-y-6 pb-16"
     >
-      {/* Header Bar */}
-      <header className="rounded-2xl border border-border bg-surface p-5 sm:p-6 space-y-3">
+      {/* Canvas-First Page Header + UnderlineTabs (C12: Zero White Card Header Box) */}
+      <header className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -1623,7 +1702,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         {activeTab === 'overview' && fsrsReviewLogs.length === 0 && (
           <div
             data-testid="analytics-cold-start-note"
-            className="flex items-start gap-2 rounded-xl border border-border bg-surface-subtle/45 px-3.5 py-2.5 text-xs text-muted-foreground"
+            className="flex items-start gap-2 border-l-2 border-l-primary bg-primary-soft/15 px-3.5 py-2 text-xs text-muted-foreground"
           >
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
             <p className="leading-relaxed">
@@ -1726,13 +1805,13 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 }
               />
 
-              {/* 2-Attempt Longitudinal Delta Comparison */}
+              {/* 2-Attempt Longitudinal Delta Comparison (C12 Hairline Band) */}
               {attemptComparison && (
                 <section
                   data-testid="analytics-attempt-compare"
-                  className="rounded-xl border border-primary/40 bg-surface p-5 space-y-4"
+                  className="pt-5 border-t border-primary/40 space-y-4"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border/75">
                     <div className="flex items-center gap-2">
                       <Columns2 className="h-4 w-4 text-primary" strokeWidth={1.75} />
                       <h2 className="text-sm font-semibold text-foreground">
@@ -1776,17 +1855,17 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:divide-x divide-border/75 text-xs">
                     {attemptComparison.moduleDeltas.length > 0 && (
-                      <div className="rounded-lg border border-border p-3.5 space-y-2">
+                      <div className="space-y-2">
                         <h3 className="font-semibold text-foreground">
                           {isEn ? 'Unit Score Changes' : '各单元得分率变化'}
                         </h3>
-                        <div className="space-y-1.5 tabular-nums">
+                        <div className="divide-y divide-border/60 tabular-nums">
                           {attemptComparison.moduleDeltas.map((md) => (
                             <div
                               key={md.moduleId}
-                              className="flex items-center justify-between gap-2"
+                              className="flex items-center justify-between gap-2 py-1.5"
                             >
                               <span className="truncate text-foreground/90">
                                 {isEn ? md.titleEn : md.titleZh}
@@ -1817,12 +1896,12 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                       </div>
                     )}
 
-                    <div className="rounded-lg border border-border p-3.5 space-y-2">
+                    <div className="lg:pl-6 space-y-2">
                       <h3 className="font-semibold text-foreground">
                         {isEn ? 'Shared Question Outcomes' : '相同题目攻克进展'}
                       </h3>
-                      <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
-                        <div className="rounded bg-sem-ok-soft/50 p-2.5">
+                      <div className="grid grid-cols-3 divide-x divide-border/75 border-y border-border/75 py-2.5 text-center tabular-nums">
+                        <div className="px-2">
                           <div className="font-mono text-lg font-bold text-sem-ok">
                             +{attemptComparison.newlyMasteredQuestionIds.length}
                           </div>
@@ -1830,7 +1909,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                             {isEn ? 'Newly Mastered' : '新攻克'}
                           </div>
                         </div>
-                        <div className="rounded bg-sem-core-soft/50 p-2.5">
+                        <div className="px-2">
                           <div className="font-mono text-lg font-bold text-sem-core">
                             {attemptComparison.newlyMissedQuestionIds.length}
                           </div>
@@ -1838,7 +1917,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                             {isEn ? 'Newly Missed' : '新失手'}
                           </div>
                         </div>
-                        <div className="rounded bg-sem-warn-soft/50 p-2.5">
+                        <div className="px-2">
                           <div className="font-mono text-lg font-bold text-sem-warn">
                             {attemptComparison.persistentMissedQuestionIds.length}
                           </div>
@@ -1852,11 +1931,23 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 </section>
               )}
 
+              {/* W3-T3: Multi-Dimensional Longitudinal & 4-Layer Penetration Panels (C12 Hairline) */}
+              <ExamArchiveLongitudinalPanels
+                course={activeCourse}
+                attempts={courseAttemptsSorted}
+                conceptProgress={conceptProgress}
+                fsrsCards={fsrsCards}
+                getConceptStatus={getConceptStatus}
+                onOpenQuestionDrawer={handleOpenArchiveQuestionDrawer}
+                onOpenConceptDrawer={(cid) => openConceptDrawer(cid)}
+                onBoostConcepts={handleBoostLongitudinalConcepts}
+              />
+
               {/* T4 Ungraded Subjective Notice (P0 guard against 0-mark ungraded drafts) */}
               {objSubMatrix.ungradedSubjectiveCount > 0 && (
                 <div
                   data-testid="obj-sub-ungraded-notice"
-                  className="flex items-center gap-2 rounded-xl border border-sem-warn/40 bg-sem-warn-soft/30 px-4 py-2.5 text-xs text-foreground"
+                  className="flex items-center gap-2 border-l-2 border-l-sem-warn bg-sem-warn-soft/20 px-3.5 py-2 text-xs text-foreground"
                 >
                   <Info className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
                   <span>
@@ -1867,321 +1958,451 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 </div>
               )}
 
-              {/* T4 Cross-Exam Objective vs. Subjective 4-Quadrant Diagnostic Panel (unlocked when >= 2 overlap concepts) */}
+              {/* T4 Cross-Exam Objective vs. Subjective 4-Quadrant Diagnostic Panel (C12 Hairline + Multi-Select + Hover Micro-Scale) */}
               {objSubMatrix.unlocked && (
                 <div
                   data-analytics-anchor="obj-sub-matrix"
                   className={cn(
-                    'scroll-mt-24 space-y-2 rounded-xl transition-shadow duration-300',
+                    'scroll-mt-24 pt-6 border-t border-border/80 space-y-3 transition-shadow duration-300',
                     highlightedAnchor === 'obj-sub-matrix' && FOCUS_HIGHLIGHT_CLASS,
                   )}
                 >
-                  {/* 3-Second Plain-Language Reading Guide (specs/05 §2.2) */}
-                  <div
-                    data-testid="obj-sub-matrix-read-guide"
-                    className="flex items-center gap-2 rounded-lg border border-primary/25 bg-primary-soft/25 px-3.5 py-2 text-xs text-foreground"
-                  >
-                    <Info
-                      className="h-3.5 w-3.5 shrink-0 text-primary"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    <span>{t('analytics.matrix.readGuide')}</span>
-                  </div>
-
                   <section
                     data-testid="obj-sub-matrix-panel"
-                    className="rounded-xl border border-border bg-surface p-5 space-y-4"
+                    className="space-y-4"
                   >
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <Target className="h-4 w-4 text-primary" strokeWidth={1.75} />
-                        <h2 className="text-sm font-semibold text-foreground">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Target className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                          <h2 className="text-sm font-semibold text-foreground">
+                            {isEn
+                              ? 'Cross-Exam: Objective vs. Subjective Diagnosis'
+                              : '跨卷「选择题 vs 大题」四象限诊断'}
+                          </h2>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
                           {isEn
-                            ? 'Cross-Exam: Objective vs. Subjective Diagnosis'
-                            : '跨卷「选择题 vs 大题」四象限诊断'}
-                        </h2>
+                            ? `Comparing ${objSubMatrix.points.length} overlapping concepts across objective and self-graded subjective questions (deduplicated by latest valid response).`
+                            : `对比 ${objSubMatrix.points.length} 个同时考过选择题与已自评大题的知识点（按题号取最近一次有效作答去重）。`}
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {isEn
-                          ? `Comparing ${objSubMatrix.points.length} overlapping concepts across objective and self-graded subjective questions (deduplicated by latest valid response).`
-                          : `对比 ${objSubMatrix.points.length} 个同时考过选择题与已自评大题的知识点（按题号取最近一次有效作答去重）。`}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
-                      {(
-                        [
-                          ['all', isEn ? `All (${objSubMatrix.points.length})` : `全部 (${objSubMatrix.points.length})`],
-                          [
-                            'q1_recognition_illusion',
-                            `${isEn ? OBJ_SUB_QUADRANT_META.q1_recognition_illusion.labelEn : OBJ_SUB_QUADRANT_META.q1_recognition_illusion.labelZh} (${objSubMatrix.countsByQuadrant.q1_recognition_illusion})`,
-                          ],
-                          [
-                            'q2_detail_trap',
-                            `${isEn ? OBJ_SUB_QUADRANT_META.q2_detail_trap.labelEn : OBJ_SUB_QUADRANT_META.q2_detail_trap.labelZh} (${objSubMatrix.countsByQuadrant.q2_detail_trap})`,
-                          ],
-                          [
-                            'q4_concept_gap',
-                            `${isEn ? OBJ_SUB_QUADRANT_META.q4_concept_gap.labelEn : OBJ_SUB_QUADRANT_META.q4_concept_gap.labelZh} (${objSubMatrix.countsByQuadrant.q4_concept_gap})`,
-                          ],
-                          [
-                            'q3_true_mastery',
-                            `${isEn ? OBJ_SUB_QUADRANT_META.q3_true_mastery.labelEn : OBJ_SUB_QUADRANT_META.q3_true_mastery.labelZh} (${objSubMatrix.countsByQuadrant.q3_true_mastery})`,
-                          ],
-                          [
-                            'developing_mixed',
-                            `${isEn ? OBJ_SUB_QUADRANT_META.developing_mixed.labelEn : OBJ_SUB_QUADRANT_META.developing_mixed.labelZh} (${objSubMatrix.countsByQuadrant.developing_mixed})`,
-                          ],
-                        ] as Array<['all' | ObjSubQuadrantKey, string]>
-                      ).map(([key, label]) => (
+
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
-                          key={key}
                           type="button"
-                          onClick={() => setObjSubFilter(key)}
+                          data-testid="obj-sub-filter-all"
+                          aria-pressed={selectedObjSubQuads.length === 0}
+                          onClick={() => setSelectedObjSubQuads([])}
                           className={cn(
-                            'rounded-md border px-2 py-0.5 transition-colors cursor-pointer',
-                            objSubFilter === key
-                              ? 'border-primary bg-primary-soft/60 text-primary font-medium'
-                              : 'border-border bg-surface-subtle/50 text-muted-foreground hover:text-foreground',
+                            'rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium transition-[transform,colors] duration-150 hover:scale-[1.03] motion-reduce:transform-none cursor-pointer tabular-nums',
+                            selectedObjSubQuads.length === 0
+                              ? 'border-foreground/50 bg-surface text-foreground font-semibold'
+                              : 'border-border bg-surface-subtle/40 text-muted-foreground hover:text-foreground',
                           )}
                         >
-                          {label}
+                          {isEn ? `All ${objSubMatrix.points.length}` : `全部 ${objSubMatrix.points.length}`}
                         </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                    {/* Responsive 4-Quadrant Scatter SVG */}
-                    <div className="lg:col-span-5 rounded-lg border border-border bg-surface-subtle/30 p-3">
-                      <svg
-                        viewBox="0 0 260 220"
-                        className="w-full h-auto select-none"
-                        role="img"
-                        aria-label={
-                          isEn
-                            ? 'Objective vs subjective score scatter plot'
-                            : '选择题与大题得分率散点图'
-                        }
-                      >
-                        {/* Plot area x: 34..244 (w=210), y: 14..184 (h=170) */}
-                        <rect
-                          x={34}
-                          y={14}
-                          width={210}
-                          height={170}
-                          rx={4}
-                          className="fill-surface stroke-border"
-                          strokeWidth={1}
-                        />
-                        {/* Middle transition band (55%-75%) soft neutral shading */}
-                        <rect
-                          x={34 + 0.55 * 210}
-                          y={14}
-                          width={0.2 * 210}
-                          height={170}
-                          className="fill-muted/25"
-                        />
-                        <rect
-                          x={34}
-                          y={14 + (1 - 0.75) * 170}
-                          width={210}
-                          height={0.2 * 170}
-                          className="fill-muted/25"
-                        />
-                        {/* 55% & 75% dashed thresholds */}
-                        <line
-                          x1={34 + 0.55 * 210}
-                          y1={14}
-                          x2={34 + 0.55 * 210}
-                          y2={184}
-                          stroke="currentColor"
-                          strokeOpacity={0.22}
-                          strokeDasharray="3 3"
-                        />
-                        <line
-                          x1={34 + 0.75 * 210}
-                          y1={14}
-                          x2={34 + 0.75 * 210}
-                          y2={184}
-                          stroke="currentColor"
-                          strokeOpacity={0.28}
-                          strokeDasharray="3 3"
-                        />
-                        <line
-                          x1={34}
-                          y1={14 + (1 - 0.55) * 170}
-                          x2={244}
-                          y2={14 + (1 - 0.55) * 170}
-                          stroke="currentColor"
-                          strokeOpacity={0.22}
-                          strokeDasharray="3 3"
-                        />
-                        <line
-                          x1={34}
-                          y1={14 + (1 - 0.75) * 170}
-                          x2={244}
-                          y2={14 + (1 - 0.75) * 170}
-                          stroke="currentColor"
-                          strokeOpacity={0.28}
-                          strokeDasharray="3 3"
-                        />
-
-                        {/* Quadrant corner captions */}
-                        <text x={40} y={26} className="fill-primary text-[8px] font-medium">
-                          {isEn ? 'Q2 Detail Trap' : '懂原理·踩细节坑'}
-                        </text>
-                        <text x={198} y={26} className="fill-sem-ok text-[8px] font-medium">
-                          {isEn ? 'Q3 Mastered' : '真正吃透'}
-                        </text>
-                        <text x={40} y={178} className="fill-sem-core text-[8px] font-medium">
-                          {isEn ? 'Q4 Concept Gap' : '底层概念断层'}
-                        </text>
-                        <text x={176} y={178} className="fill-sem-warn text-[8px] font-medium">
-                          {isEn ? 'Q1 Can Recognize Only' : '看得懂·写不出'}
-                        </text>
-
-                        {/* Axis labels */}
-                        <text x={139} y={208} textAnchor="middle" className="fill-muted-foreground text-[9px]">
-                          {isEn ? 'Objective Score (%) →' : '选择题得分率 (%) →'}
-                        </text>
-                        <text
-                          x={11}
-                          y={99}
-                          textAnchor="middle"
-                          transform="rotate(-90 11 99)"
-                          className="fill-muted-foreground text-[9px]"
-                        >
-                          {isEn ? 'Subjective (%) →' : '大题得分率 (%) →'}
-                        </text>
-
-                        {filteredObjSubPoints.map((pt) => {
-                          const cx = 34 + (Math.max(0, Math.min(100, pt.objPct)) / 100) * 210;
-                          const cy = 184 - (Math.max(0, Math.min(100, pt.subPct)) / 100) * 170;
-                          const colorClass =
-                            pt.quadrant === 'q1_recognition_illusion'
-                              ? 'fill-sem-warn stroke-sem-warn'
-                              : pt.quadrant === 'q2_detail_trap'
-                                ? 'fill-primary stroke-primary'
-                                : pt.quadrant === 'q3_true_mastery'
-                                  ? 'fill-sem-ok stroke-sem-ok'
-                                  : pt.quadrant === 'q4_concept_gap'
-                                    ? 'fill-sem-core stroke-sem-core'
-                                    : 'fill-slate-400 stroke-slate-500';
-                          return (
-                            <g
-                              key={pt.conceptId}
-                              onClick={() => openConceptDrawer(pt.conceptId)}
-                              className="cursor-pointer"
-                            >
-                              <title>
-                                {`${isEn ? pt.titleEn : pt.titleZh}: ${isEn ? 'Obj' : '选择'} ${pt.objPct}% (${pt.objCount}) vs ${isEn ? 'Sub' : '大题'} ${pt.subPct}% (${pt.subCount})${pt.lowSample ? (isEn ? ' [Low sample]' : ' [低样本]') : ''}`}
-                              </title>
-                              <circle
-                                cx={cx}
-                                cy={cy}
-                                r={pt.lowSample ? 4.5 : 6}
-                                className={colorClass}
-                                fillOpacity={pt.lowSample ? 0.35 : 0.85}
-                                strokeWidth={1.5}
+                        <InteractiveChartLegendGroup ariaLabel={isEn ? 'Multi-select objective vs subjective quadrants' : '多选筛选选择题与大题四象限'}>
+                          {(
+                            [
+                              ['q1_recognition_illusion', CHART_COLORS.warn],
+                              ['q2_detail_trap', CHART_COLORS.primary],
+                              ['q4_concept_gap', CHART_COLORS.core],
+                              ['q3_true_mastery', CHART_COLORS.ok],
+                              ['developing_mixed', CHART_COLORS.neutral],
+                            ] as Array<[ObjSubQuadrantKey, string]>
+                          ).map(([key, color]) => {
+                            const active = selectedObjSubQuads.includes(key);
+                            const hoveredByItem =
+                              hoveredObjSubConceptId !== null &&
+                              objSubMatrix.points.find((p) => p.conceptId === hoveredObjSubConceptId)
+                                ?.quadrant === key;
+                            return (
+                              <InteractiveChartLegendItem
+                                key={key}
+                                mode="series"
+                                active={active}
+                                dimmed={selectedObjSubQuads.length > 0 && !active}
+                                hovered={hoveredObjSubQuad === key || hoveredByItem}
+                                indicator="dot"
+                                color={color}
+                                label={
+                                  isEn
+                                    ? OBJ_SUB_QUADRANT_META[key].labelEn
+                                    : OBJ_SUB_QUADRANT_META[key].labelZh
+                                }
+                                count={objSubMatrix.countsByQuadrant[key]}
+                                onToggle={() =>
+                                  setSelectedObjSubQuads((prev) => toggleMultiSelectKey(prev, key))
+                                }
+                                onHoverChange={(h) => setHoveredObjSubQuad(h ? key : null)}
+                                testId={`obj-sub-quad-legend-${key}`}
                               />
-                            </g>
-                          );
-                        })}
-                      </svg>
+                            );
+                          })}
+                        </InteractiveChartLegendGroup>
+                      </div>
                     </div>
 
-                    {/* Concept Diagnostic List */}
-                    <div className="lg:col-span-7 space-y-2 max-h-[260px] overflow-y-auto sk-scroll-pane pr-1">
-                      {filteredObjSubPoints.map((pt) => {
-                        const qMeta = OBJ_SUB_QUADRANT_META[pt.quadrant];
-                        const badgeVariant =
-                          pt.quadrant === 'q3_true_mastery'
-                            ? 'ok'
-                            : pt.quadrant === 'q1_recognition_illusion'
-                              ? 'warn'
-                              : pt.quadrant === 'q4_concept_gap'
-                                ? 'core'
-                                : pt.quadrant === 'q2_detail_trap'
-                                  ? 'primary'
-                                  : 'neutral';
-                        return (
-                          <button
-                            key={pt.conceptId}
-                            type="button"
-                            data-testid={`obj-sub-row-${pt.conceptId}`}
-                            onClick={() => openConceptDrawer(pt.conceptId)}
-                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/35 px-3 py-2 text-left text-xs hover:border-primary/45 hover:bg-surface-subtle/70 transition-colors cursor-pointer"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-foreground truncate">
-                                  {isEn ? pt.titleEn : pt.titleZh}
+                    {/* 3-Second Plain-Language Reading Guide (Hairline Left-Bar) */}
+                    <div
+                      data-testid="obj-sub-matrix-read-guide"
+                      className="flex items-center gap-2 border-l-2 border-l-primary bg-primary-soft/15 px-3.5 py-2 text-xs text-foreground"
+                    >
+                      <Info
+                        className="h-3.5 w-3.5 shrink-0 text-primary"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>{t('analytics.matrix.readGuide')}</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:divide-x divide-border/75 items-start">
+                      {/* Responsive 4-Quadrant Scatter SVG (Safe inner padding prevents 0%/100% bubble clipping) */}
+                      <div className="lg:col-span-5 py-1">
+                        {(() => {
+                          const boxX = 34;
+                          const boxY = 12;
+                          const boxW = 212;
+                          const boxH = 176;
+                          const plotXMin = 48;
+                          const plotXMax = 230;
+                          const plotYTop = 36;
+                          const plotYBottom = 166;
+                          const toObjX = (pct: number) =>
+                            plotXMin + (Math.max(0, Math.min(100, pct)) / 100) * (plotXMax - plotXMin);
+                          const toSubY = (pct: number) =>
+                            plotYBottom - (Math.max(0, Math.min(100, pct)) / 100) * (plotYBottom - plotYTop);
+
+                          // Deterministic micro-spread ONLY when multiple concepts share identical (objPct, subPct)
+                          const coordGroups = new Map<string, string[]>();
+                          for (const p of objSubMatrix.points) {
+                            const key = `${Math.round(p.objPct)}:${Math.round(p.subPct)}`;
+                            const arr = coordGroups.get(key) ?? [];
+                            arr.push(p.conceptId);
+                            coordGroups.set(key, arr);
+                          }
+
+                          const x55 = toObjX(55);
+                          const x75 = toObjX(75);
+                          const y55 = toSubY(55);
+                          const y75 = toSubY(75);
+
+                          return (
+                            <svg
+                              viewBox="0 0 260 220"
+                              className="w-full h-auto select-none overflow-visible"
+                              role="img"
+                              aria-label={
+                                isEn
+                                  ? 'Objective vs subjective score scatter plot'
+                                  : '选择题与大题得分率散点图'
+                              }
+                            >
+                              {/* Outer frame */}
+                              <rect
+                                x={boxX}
+                                y={boxY}
+                                width={boxW}
+                                height={boxH}
+                                rx={4}
+                                className="fill-surface-subtle/30 stroke-border"
+                                strokeWidth={1}
+                              />
+                              {/* Middle transition band (55%-75%) soft neutral shading */}
+                              <rect
+                                x={x55}
+                                y={boxY}
+                                width={x75 - x55}
+                                height={boxH}
+                                className="fill-muted/25"
+                              />
+                              <rect
+                                x={boxX}
+                                y={y75}
+                                width={boxW}
+                                height={y55 - y75}
+                                className="fill-muted/25"
+                              />
+                              {/* 55% & 75% dashed thresholds */}
+                              <line
+                                x1={x55}
+                                y1={boxY}
+                                x2={x55}
+                                y2={boxY + boxH}
+                                stroke="currentColor"
+                                strokeOpacity={0.22}
+                                strokeDasharray="3 3"
+                              />
+                              <line
+                                x1={x75}
+                                y1={boxY}
+                                x2={x75}
+                                y2={boxY + boxH}
+                                stroke="currentColor"
+                                strokeOpacity={0.28}
+                                strokeDasharray="3 3"
+                              />
+                              <line
+                                x1={boxX}
+                                y1={y55}
+                                x2={boxX + boxW}
+                                y2={y55}
+                                stroke="currentColor"
+                                strokeOpacity={0.22}
+                                strokeDasharray="3 3"
+                              />
+                              <line
+                                x1={boxX}
+                                y1={y75}
+                                x2={boxX + boxW}
+                                y2={y75}
+                                stroke="currentColor"
+                                strokeOpacity={0.28}
+                                strokeDasharray="3 3"
+                              />
+
+                              {/* Quadrant corner captions (anchored in dedicated top/bottom margin bands) */}
+                              <text x={boxX + 6} y={boxY + 12} className="fill-primary text-[8px] font-medium">
+                                {isEn ? 'Q2 Detail Trap' : '懂原理·踩细节坑'}
+                              </text>
+                              <text
+                                x={boxX + boxW - 6}
+                                y={boxY + 12}
+                                textAnchor="end"
+                                className="fill-sem-ok text-[8px] font-medium"
+                              >
+                                {isEn ? 'Q3 Mastered' : '真正吃透'}
+                              </text>
+                              <text
+                                x={boxX + 6}
+                                y={boxY + boxH - 5}
+                                className="fill-sem-core text-[8px] font-medium"
+                              >
+                                {isEn ? 'Q4 Concept Gap' : '底层概念断层'}
+                              </text>
+                              <text
+                                x={boxX + boxW - 6}
+                                y={boxY + boxH - 5}
+                                textAnchor="end"
+                                className="fill-sem-warn text-[8px] font-medium"
+                              >
+                                {isEn ? 'Q1 Can Recognize Only' : '看得懂·写不出'}
+                              </text>
+
+                              {/* Axis labels */}
+                              <text
+                                x={boxX + boxW / 2}
+                                y={208}
+                                textAnchor="middle"
+                                className="fill-muted-foreground text-[9px]"
+                              >
+                                {isEn ? 'Objective Score (%) →' : '选择题得分率 (%) →'}
+                              </text>
+                              <text
+                                x={11}
+                                y={boxY + boxH / 2}
+                                textAnchor="middle"
+                                transform={`rotate(-90 11 ${boxY + boxH / 2})`}
+                                className="fill-muted-foreground text-[9px]"
+                              >
+                                {isEn ? 'Subjective (%) →' : '大题得分率 (%) →'}
+                              </text>
+
+                              {objSubMatrix.points.map((pt) => {
+                                const coordKey = `${Math.round(pt.objPct)}:${Math.round(pt.subPct)}`;
+                                const siblings = coordGroups.get(coordKey) ?? [pt.conceptId];
+                                const sibIdx = siblings.indexOf(pt.conceptId);
+                                let dx = 0;
+                                let dy = 0;
+                                if (siblings.length > 1) {
+                                  const angle = (sibIdx / siblings.length) * Math.PI * 2 - Math.PI / 4;
+                                  const spread = Math.min(5.5, 3 + siblings.length * 0.6);
+                                  dx = Math.cos(angle) * spread;
+                                  dy = Math.sin(angle) * spread;
+                                }
+                                const cx = Math.max(
+                                  boxX + 10,
+                                  Math.min(boxX + boxW - 10, toObjX(pt.objPct) + dx),
+                                );
+                                const cy = Math.max(
+                                  boxY + 22,
+                                  Math.min(boxY + boxH - 18, toSubY(pt.subPct) + dy),
+                                );
+                                const matchesQuad =
+                                  selectedObjSubQuads.length === 0 ||
+                                  selectedObjSubQuads.includes(pt.quadrant);
+                                const isDirectHover = hoveredObjSubConceptId === pt.conceptId;
+                                const isQuadHover = hoveredObjSubQuad === pt.quadrant;
+                                const isSoftenedByHover =
+                                  (hoveredObjSubQuad !== null && hoveredObjSubQuad !== pt.quadrant) ||
+                                  (hoveredObjSubConceptId !== null && hoveredObjSubConceptId !== pt.conceptId);
+                                const isEmphasized = (isDirectHover || isQuadHover) && matchesQuad;
+                                const colorClass =
+                                  pt.quadrant === 'q1_recognition_illusion'
+                                    ? 'fill-sem-warn stroke-sem-warn'
+                                    : pt.quadrant === 'q2_detail_trap'
+                                      ? 'fill-primary stroke-primary'
+                                      : pt.quadrant === 'q3_true_mastery'
+                                        ? 'fill-sem-ok stroke-sem-ok'
+                                        : pt.quadrant === 'q4_concept_gap'
+                                          ? 'fill-sem-core stroke-sem-core'
+                                          : 'fill-slate-400 stroke-slate-500';
+                                const baseOpacity = pt.lowSample ? 0.45 : 0.85;
+                                return (
+                                  <g
+                                    key={pt.conceptId}
+                                    onClick={() => openConceptDrawer(pt.conceptId)}
+                                    onMouseEnter={() => setHoveredObjSubConceptId(pt.conceptId)}
+                                    onMouseLeave={() =>
+                                      setHoveredObjSubConceptId((prev) =>
+                                        prev === pt.conceptId ? null : prev,
+                                      )
+                                    }
+                                    className={matchesQuad ? 'cursor-pointer' : 'pointer-events-none'}
+                                  >
+                                    <title>
+                                      {`${isEn ? pt.titleEn : pt.titleZh}: ${isEn ? 'Obj' : '选择'} ${pt.objPct}% (${pt.objCount}) vs ${isEn ? 'Sub' : '大题'} ${pt.subPct}% (${pt.subCount})${pt.lowSample ? (isEn ? ' [Low sample]' : ' [低样本]') : ''}`}
+                                    </title>
+                                    <circle
+                                      cx={cx}
+                                      cy={cy}
+                                      r={isDirectHover ? 7 : pt.lowSample ? 4.5 : 5.8}
+                                      className={cn(colorClass, SVG_MICRO_SCALE_CLASS)}
+                                      fillOpacity={
+                                        !matchesQuad
+                                          ? 0.12
+                                          : isSoftenedByHover
+                                            ? 0.2
+                                            : isEmphasized
+                                              ? 0.96
+                                              : baseOpacity
+                                      }
+                                      strokeWidth={isDirectHover ? 2.1 : 1.5}
+                                      style={getSvgMicroScaleStyle(
+                                        isEmphasized,
+                                        'center',
+                                        isDirectHover ? 1.18 : 1.1,
+                                      )}
+                                    />
+                                  </g>
+                                );
+                              })}
+                            </svg>
+                          );
+                        })()}
+                      </div>
+
+                      {/* Concept Diagnostic List (Hairline Rows + Bidirectional Hover Micro-Scale) */}
+                      <div className="lg:col-span-7 lg:pl-6 divide-y divide-border/70 max-h-[268px] overflow-y-auto sk-scroll-pane pr-1">
+                        {filteredObjSubPoints.map((pt) => {
+                          const qMeta = OBJ_SUB_QUADRANT_META[pt.quadrant];
+                          const isHovered =
+                            hoveredObjSubConceptId === pt.conceptId ||
+                            hoveredObjSubQuad === pt.quadrant;
+                          const isDimmedByHover =
+                            hoveredObjSubQuad !== null && hoveredObjSubQuad !== pt.quadrant;
+                          const badgeVariant =
+                            pt.quadrant === 'q3_true_mastery'
+                              ? 'ok'
+                              : pt.quadrant === 'q1_recognition_illusion'
+                                ? 'warn'
+                                : pt.quadrant === 'q4_concept_gap'
+                                  ? 'core'
+                                  : pt.quadrant === 'q2_detail_trap'
+                                    ? 'primary'
+                                    : 'neutral';
+                          const fullTitle = isEn ? pt.titleEn : pt.titleZh;
+                          return (
+                            <button
+                              key={pt.conceptId}
+                              type="button"
+                              data-testid={`obj-sub-row-${pt.conceptId}`}
+                              onClick={() => openConceptDrawer(pt.conceptId)}
+                              onMouseEnter={() => setHoveredObjSubConceptId(pt.conceptId)}
+                              onMouseLeave={() =>
+                                setHoveredObjSubConceptId((prev) =>
+                                  prev === pt.conceptId ? null : prev,
+                                )
+                              }
+                              className={cn(
+                                'flex w-full items-center justify-between gap-2.5 px-2 py-2 text-left text-xs rounded-md cursor-pointer',
+                                'transition-[transform,opacity,background-color] duration-150 ease-out',
+                                'hover:scale-[1.015] hover:bg-surface-subtle/55 motion-reduce:transform-none',
+                                isHovered && 'bg-surface-subtle/55 scale-[1.015]',
+                                isDimmedByHover && 'opacity-40',
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <span
+                                  title={fullTitle}
+                                  className="min-w-0 truncate font-medium text-foreground"
+                                >
+                                  {fullTitle}
                                 </span>
-                                <Badge variant={badgeVariant} className="text-[10px]">
+                                <Badge variant={badgeVariant} className="shrink-0 whitespace-nowrap text-[10px]">
                                   {isEn ? qMeta.labelEn : qMeta.labelZh}
                                 </Badge>
                                 {pt.q1Subtype && (
-                                  <span className="rounded border border-sem-warn/40 bg-sem-warn-soft/35 px-1.5 py-0.25 text-[10px] text-sem-warn">
+                                  <span className="shrink-0 whitespace-nowrap rounded border border-sem-warn/40 bg-sem-warn-soft/35 px-1.5 py-0.25 text-[10px] text-sem-warn">
                                     {isEn
                                       ? Q1_SUBTYPE_META[pt.q1Subtype].labelEn
                                       : Q1_SUBTYPE_META[pt.q1Subtype].labelZh}
                                   </span>
                                 )}
                                 {pt.lowSample && (
-                                  <span className="rounded border border-border bg-surface px-1.5 py-0.25 text-[10px] text-muted-foreground">
-                                    {isEn ? 'Low sample (n=1)' : '低样本 (n=1)'}
+                                  <span className="shrink-0 whitespace-nowrap rounded border border-border bg-surface px-1.5 py-0.25 text-[10px] text-muted-foreground">
+                                    {isEn ? 'n=1' : '低样本 (n=1)'}
                                   </span>
                                 )}
                               </div>
-                            </div>
-                            <div className="shrink-0 font-mono text-[11px] tabular-nums text-right">
-                              <span className="text-foreground">
-                                {isEn ? 'Obj' : '选'} {pt.objPct}%
-                              </span>
-                              <span className="mx-1 text-muted-foreground">vs</span>
-                              <span
-                                className={cn(
-                                  'font-semibold',
-                                  pt.subPct >= 75
-                                    ? 'text-sem-ok'
-                                    : pt.subPct <= 55
-                                      ? 'text-sem-core'
-                                      : 'text-sem-warn',
-                                )}
-                              >
-                                {isEn ? 'Sub' : '大'} {pt.subPct}%
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                      {filteredObjSubPoints.length === 0 && (
-                        <p className="py-6 text-center text-xs text-muted-foreground">
-                          {isEn ? 'No concepts in this quadrant.' : '该象限下暂无知识点。'}
-                        </p>
-                      )}
+                              <div className="shrink-0 font-mono text-[11px] tabular-nums text-right whitespace-nowrap">
+                                <span className="text-foreground">
+                                  {isEn ? 'Obj' : '选'} {pt.objPct}%
+                                </span>
+                                <span className="mx-1 text-muted-foreground">vs</span>
+                                <span
+                                  className={cn(
+                                    'font-semibold',
+                                    pt.subPct >= 75
+                                      ? 'text-sem-ok'
+                                      : pt.subPct <= 55
+                                        ? 'text-sem-core'
+                                        : 'text-sem-warn',
+                                  )}
+                                >
+                                  {isEn ? 'Sub' : '大'} {pt.subPct}%
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                        {filteredObjSubPoints.length === 0 && (
+                          <p className="py-6 text-center text-xs text-muted-foreground">
+                            {isEn ? 'No concepts in this quadrant.' : '该象限下暂无知识点。'}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  </div>
                   </section>
                 </div>
               )}
 
-              {/* Error Recovery & Late-Stage Stamina Anchor (D5 + D3 grouped under single focus target) */}
+              {/* Error Recovery & Late-Stage Stamina Anchor (D5 + D3 C12 Hairline Band) */}
               {(crossDimInsights.d5Stamina.shouldWarn || crossDimInsights.d3Transitions.length > 0) && (
                 <div
                   data-analytics-anchor="transitions-stamina"
                   className={cn(
-                    'scroll-mt-24 space-y-4 rounded-xl transition-shadow duration-300',
+                    'scroll-mt-24 pt-6 border-t border-border/80 space-y-4 transition-shadow duration-300',
                     highlightedAnchor === 'transitions-stamina' && FOCUS_HIGHLIGHT_CLASS,
                   )}
                 >
-                  {/* D5 Cross-Exam Late-Stage Stamina Warning (reuses endCollapseDetected on full non-custom exams) */}
+                  {/* D5 Cross-Exam Late-Stage Stamina Warning */}
                   {crossDimInsights.d5Stamina.shouldWarn && (
                     <div
                       data-testid="analytics-d5-stamina-banner"
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-core/35 bg-sem-core-soft/25 px-4 py-3 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-l-sem-core bg-sem-core-soft/15 px-3.5 py-2.5 text-xs"
                     >
                       <div className="flex items-center gap-2 text-sem-core font-medium">
                         <TrendingDown className="h-4 w-4 shrink-0" strokeWidth={1.75} />
@@ -2194,11 +2415,11 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                     </div>
                   )}
 
-                  {/* D3 Longitudinal Error Conversion Ledger (Conquered / Relapsed / Persistent) */}
+                  {/* D3 Longitudinal Error Conversion Ledger */}
                   {crossDimInsights.d3Transitions.length > 0 && (
                     <section
                       data-testid="analytics-d3-transitions"
-                      className="rounded-xl border border-border bg-surface p-5 space-y-3"
+                      className="space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -2221,7 +2442,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                             type="button"
                             onClick={() => openConceptDrawer(tr.conceptId)}
                             className={cn(
-                              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors cursor-pointer',
+                              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-[transform,background-color] duration-150 hover:scale-[1.03] motion-reduce:transform-none cursor-pointer',
                               tr.state === 'conquered'
                                 ? 'border-sem-ok/40 bg-sem-ok-soft/35 text-sem-ok hover:bg-sem-ok-soft/60'
                                 : tr.state === 'relapsed'
@@ -2260,7 +2481,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
       )}
 
-      {/* TAB 3: Course-Wide Weak Topics Ledger */}
+      {/* TAB 3: Course-Wide Weak Topics Ledger (Canvas-First Hairline Layout) */}
       {activeTab === 'weak_topics' && (
         <div data-testid="analytics-weak-topics-tab" className="space-y-4">
           {/* D4 Flag Audit & False Mastery Focus Anchor */}
@@ -2270,7 +2491,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               data-testid="analytics-d4-flag-audit"
               data-analytics-anchor="blindspots-flags"
               className={cn(
-                'scroll-mt-24 rounded-xl border border-border bg-surface p-4 space-y-2.5 text-xs transition-shadow duration-300',
+                'scroll-mt-24 border-l-2 border-l-sem-core border-y border-border/70 bg-sem-core-soft/10 px-4 py-3 space-y-2.5 text-xs transition-shadow duration-300',
                 highlightedAnchor === 'blindspots-flags' && FOCUS_HIGHLIGHT_CLASS,
               )}
             >
@@ -2347,7 +2568,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               data-testid="analytics-blindspots-summary"
               data-analytics-anchor="blindspots-flags"
               className={cn(
-                'scroll-mt-24 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sem-warn/40 bg-sem-warn-soft/25 px-4 py-3 text-xs transition-shadow duration-300',
+                'scroll-mt-24 flex flex-wrap items-center justify-between gap-2 border-l-2 border-l-sem-warn border-y border-border/70 bg-sem-warn-soft/15 px-4 py-2.5 text-xs transition-shadow duration-300',
                 highlightedAnchor === 'blindspots-flags' && FOCUS_HIGHLIGHT_CLASS,
               )}
             >
@@ -2447,13 +2668,13 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
       {activeTab === 'overview' && (
         <>
 
-      {/* 4-KPI Summary Grid */}
+      {/* Unified Full-Bleed Hairline 4-KPI Strip (C12) */}
       <section
         aria-label={isEn ? 'Core learning metrics summary' : '核心学习指标摘要'}
-        className="grid grid-cols-2 gap-3.5 lg:grid-cols-4"
+        className="grid grid-cols-2 border-y border-border/80 lg:grid-cols-4 lg:divide-x divide-border/75"
       >
         {/* KPI 1: Course Mastery */}
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-1.5">
+        <div className="px-3.5 py-4 lg:first:pl-1 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{isEn ? 'Course Mastery' : '课程掌握率'}</span>
             <Layers className="h-3.5 w-3.5 text-sem-ok" strokeWidth={1.75} aria-hidden="true" />
@@ -2477,7 +2698,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
 
         {/* KPI 2: Memory Retention */}
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-1.5">
+        <div className="border-l border-border/75 lg:border-l-0 px-3.5 py-4 space-y-1.5">
           <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
             <span>{isEn ? 'Memory Retention' : '记忆保持率'}</span>
             <Badge variant={retentionBadgeMeta.variant} className="text-[10px]">
@@ -2508,7 +2729,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         <button
           type="button"
           onClick={() => navigate({ view: 'flashcards' })}
-          className="rounded-xl border border-border bg-surface p-4 text-left space-y-1.5 hover:border-primary/45 transition-colors cursor-pointer"
+          className="border-t border-border/75 lg:border-t-0 px-3.5 py-4 text-left space-y-1.5 hover:bg-surface-subtle/45 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{isEn ? 'Review Load' : '复习负荷'}</span>
@@ -2527,7 +2748,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </button>
 
         {/* KPI 4: Focus & Streak */}
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-1.5">
+        <div className="border-t border-l border-border/75 lg:border-t-0 lg:border-l-0 px-3.5 py-4 lg:last:pr-1 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{isEn ? 'Study Focus' : '学习专注力'}</span>
             <Clock className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} aria-hidden="true" />
@@ -2545,134 +2766,136 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
       </section>
 
-      {/* 7-Chart Responsive Grid */}
+      {/* Consolidated Multi-Chart Composite Surfaces (C12: Split-Container Hairline Surfaces) */}
       <section
         aria-label={isEn ? 'Multi-dimensional learning analytics charts' : '多维学习数据图表'}
         className="space-y-5"
       >
-        {/* Chart 1: Full-width Activity Heatmap */}
-        <ActivityHeatmapSvg
-          days={analytics.heatmapDays}
-          currentStreakDays={analytics.kpis.currentStreakDays}
-          longestStreakDays={analytics.kpis.longestStreakDays}
-          insight={
-            <ChartInsightBanner
-              insight={chartInsights.heatmap}
-              onAction={handleChartInsightAction}
-            />
-          }
-        />
+        {/* Composite Surface 1: Activity Heatmap + Card Maturity Distribution */}
+        <div className="overflow-hidden rounded-xl border border-border bg-surface divide-y divide-border/75 [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
+          <ActivityHeatmapSvg
+            days={analytics.heatmapDays}
+            currentStreakDays={analytics.kpis.currentStreakDays}
+            longestStreakDays={analytics.kpis.longestStreakDays}
+            insight={
+              <ChartInsightBanner
+                insight={chartInsights.heatmap}
+                onAction={handleChartInsightAction}
+              />
+            }
+          />
 
-        {/* Card Maturity Distribution Strip (New / Learning / Young <21d / Mature >=21d / Suspended / Leech) */}
-        {(() => {
-          const mat = computeCardMaturityBreakdown(fsrsCards);
-          if (mat.total === 0) return null;
-          const pct = (n: number) => Math.round((n / mat.total) * 100);
-          return (
-            <div
-              data-testid="analytics-card-maturity"
-              className="rounded-2xl border border-border bg-surface p-4 sm:p-5 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-foreground">
-                  {isEn ? 'Flashcard Maturity Distribution' : '闪卡记忆成熟度分布'}
+          {/* Card Maturity Distribution Strip (New / Learning / Young <21d / Mature >=21d / Suspended / Leech) */}
+          {(() => {
+            const mat = computeCardMaturityBreakdown(fsrsCards);
+            if (mat.total === 0) return null;
+            const pct = (n: number) => Math.round((n / mat.total) * 100);
+            return (
+              <div
+                data-testid="analytics-card-maturity"
+                className="p-4 sm:p-5 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-foreground">
+                    {isEn ? 'Flashcard Maturity Distribution' : '闪卡记忆成熟度分布'}
+                  </div>
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {isEn
+                      ? `${mat.total} total · ${mat.leechCount} stubborn · ${mat.suspendedCount} paused`
+                      : `共 ${mat.total} 张 · 顽固卡 ${mat.leechCount} · 暂停 ${mat.suspendedCount}`}
+                  </span>
                 </div>
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  {isEn
-                    ? `${mat.total} total · ${mat.leechCount} stubborn · ${mat.suspendedCount} paused`
-                    : `共 ${mat.total} 张 · 顽固卡 ${mat.leechCount} · 暂停 ${mat.suspendedCount}`}
-                </span>
+                <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-subtle">
+                  {mat.newCount > 0 && (
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${(mat.newCount / mat.total) * 100}%`,
+                        backgroundColor: 'var(--sk-chart-primary, var(--primary))',
+                        opacity: 0.85,
+                      }}
+                      title={isEn ? `New: ${mat.newCount}` : `新卡: ${mat.newCount}`}
+                    />
+                  )}
+                  {mat.learningCount > 0 && (
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${(mat.learningCount / mat.total) * 100}%`,
+                        backgroundColor: 'var(--sk-chart-core, var(--sem-core))',
+                        opacity: 0.88,
+                      }}
+                      title={isEn ? `Learning: ${mat.learningCount}` : `学习中: ${mat.learningCount}`}
+                    />
+                  )}
+                  {mat.youngCount > 0 && (
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${(mat.youngCount / mat.total) * 100}%`,
+                        backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))',
+                        opacity: 0.88,
+                      }}
+                      title={isEn ? `Young (<21d): ${mat.youngCount}` : `青年期 (<21天): ${mat.youngCount}`}
+                    />
+                  )}
+                  {mat.matureCount > 0 && (
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${(mat.matureCount / mat.total) * 100}%`,
+                        backgroundColor: 'var(--sk-chart-ok, var(--sem-ok))',
+                        opacity: 0.9,
+                      }}
+                      title={isEn ? `Mature (≥21d): ${mat.matureCount}` : `成熟期 (≥21天): ${mat.matureCount}`}
+                    />
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 tabular-nums">
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: 'var(--sk-chart-primary, var(--primary))' }}
+                    />
+                    <span>{isEn ? 'New' : '新卡'}</span>
+                    <strong className="text-foreground">{mat.newCount}</strong>
+                    <span>({pct(mat.newCount)}%)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: 'var(--sk-chart-core, var(--sem-core))' }}
+                    />
+                    <span>{isEn ? 'Learning' : '当日巩固'}</span>
+                    <strong className="text-foreground">{mat.learningCount}</strong>
+                    <span>({pct(mat.learningCount)}%)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))' }}
+                    />
+                    <span>{isEn ? 'Young (<21d)' : '青年期 (<21天)'}</span>
+                    <strong className="text-foreground">{mat.youngCount}</strong>
+                    <span>({pct(mat.youngCount)}%)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: 'var(--sk-chart-ok, var(--sem-ok))' }}
+                    />
+                    <span>{isEn ? 'Mature (≥21d)' : '成熟期 (≥21天)'}</span>
+                    <strong className="text-foreground">{mat.matureCount}</strong>
+                    <span>({pct(mat.matureCount)}%)</span>
+                  </div>
+                </div>
               </div>
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-subtle">
-                {mat.newCount > 0 && (
-                  <div
-                    className="h-full"
-                    style={{
-                      width: `${(mat.newCount / mat.total) * 100}%`,
-                      backgroundColor: 'var(--sk-chart-primary, var(--primary))',
-                      opacity: 0.85,
-                    }}
-                    title={isEn ? `New: ${mat.newCount}` : `新卡: ${mat.newCount}`}
-                  />
-                )}
-                {mat.learningCount > 0 && (
-                  <div
-                    className="h-full"
-                    style={{
-                      width: `${(mat.learningCount / mat.total) * 100}%`,
-                      backgroundColor: 'var(--sk-chart-core, var(--sem-core))',
-                      opacity: 0.88,
-                    }}
-                    title={isEn ? `Learning: ${mat.learningCount}` : `学习中: ${mat.learningCount}`}
-                  />
-                )}
-                {mat.youngCount > 0 && (
-                  <div
-                    className="h-full"
-                    style={{
-                      width: `${(mat.youngCount / mat.total) * 100}%`,
-                      backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))',
-                      opacity: 0.88,
-                    }}
-                    title={isEn ? `Young (<21d): ${mat.youngCount}` : `青年期 (<21天): ${mat.youngCount}`}
-                  />
-                )}
-                {mat.matureCount > 0 && (
-                  <div
-                    className="h-full"
-                    style={{
-                      width: `${(mat.matureCount / mat.total) * 100}%`,
-                      backgroundColor: 'var(--sk-chart-ok, var(--sem-ok))',
-                      opacity: 0.9,
-                    }}
-                    title={isEn ? `Mature (≥21d): ${mat.matureCount}` : `成熟期 (≥21天): ${mat.matureCount}`}
-                  />
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 tabular-nums">
-                <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: 'var(--sk-chart-primary, var(--primary))' }}
-                  />
-                  <span>{isEn ? 'New' : '新卡'}</span>
-                  <strong className="text-foreground">{mat.newCount}</strong>
-                  <span>({pct(mat.newCount)}%)</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: 'var(--sk-chart-core, var(--sem-core))' }}
-                  />
-                  <span>{isEn ? 'Learning' : '当日巩固'}</span>
-                  <strong className="text-foreground">{mat.learningCount}</strong>
-                  <span>({pct(mat.learningCount)}%)</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))' }}
-                  />
-                  <span>{isEn ? 'Young (<21d)' : '青年期 (<21天)'}</span>
-                  <strong className="text-foreground">{mat.youngCount}</strong>
-                  <span>({pct(mat.youngCount)}%)</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: 'var(--sk-chart-ok, var(--sem-ok))' }}
-                  />
-                  <span>{isEn ? 'Mature (≥21d)' : '成熟期 (≥21天)'}</span>
-                  <strong className="text-foreground">{mat.matureCount}</strong>
-                  <span>({pct(mat.matureCount)}%)</span>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+            );
+          })()}
+        </div>
 
-        {/* Charts 2-7: 2-Column Responsive Grid */}
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {/* Composite Surface 2: Review Load Forecast + Memory Retention */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
           <StackedForecastBarSvg
             forecast30d={analytics.forecast30d}
             peakDay={analytics.peakDay}
@@ -2699,6 +2922,10 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               />
             }
           />
+        </div>
+
+        {/* Composite Surface 3: Memory Stability Distribution + Module Mastery */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
           <StabilityHistogramSvg
             stabilityHistogram={analytics.stabilityHistogram}
             highLapseCards={analytics.highLapseCards}
@@ -2727,6 +2954,10 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               />
             }
           />
+        </div>
+
+        {/* Composite Surface 4: Exam Trend + Weakness Quadrant */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
           <ExamTrendAndBloomSvg
             examTrend={analytics.examTrend}
             bloomStats={analytics.bloomStats}
@@ -2753,10 +2984,10 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
       </section>
 
-      {/* BYOK AI Diagnostic Report Section */}
+      {/* BYOK AI Diagnostic Report Section (Canvas-First Hairline Section) */}
       <section
         data-testid="analytics-ai-report-section"
-        className="rounded-2xl border border-border bg-surface p-5 sm:p-6 space-y-5"
+        className="border-t border-border/80 pt-6 space-y-5"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
@@ -2908,7 +3139,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         {!hasReadyAiProfile && (
           <div
             data-testid="analytics-no-api-banner"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle/50 px-3.5 py-3 text-xs"
+            className="flex flex-wrap items-center justify-between gap-3 border-l-2 border-l-primary bg-surface-subtle/35 px-3.5 py-2.5 text-xs"
           >
             <div className="space-y-0.5 text-muted-foreground leading-relaxed">
               <div className="font-medium text-foreground">
@@ -3006,13 +3237,13 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
           </div>
 
           {studyReports.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border bg-surface-subtle/25 px-4 py-5 text-center text-xs text-muted-foreground">
+            <div className="border-y border-border/75 py-6 text-center text-xs text-muted-foreground">
               {isEn
                 ? 'No saved diagnostic reports yet. Generate a report and click "Save Report" to archive and compare progress over time.'
                 : '暂无已保存的诊断报告。生成报告后点击「保存报告」，即可长期留档并与后续报告进行对比。'}
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="border-y border-border/75 divide-y divide-border/70">
               {studyReports.map((rep: StudyReportRecord) => {
                 const isExpanded = expandedReportId === rep.id;
                 const isCompared = compareIds.includes(rep.id);
@@ -3021,10 +3252,10 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                   <div
                     key={rep.id}
                     className={cn(
-                      'rounded-xl border p-3 transition-colors',
+                      'py-3 px-2 transition-colors',
                       isCompared
-                        ? 'border-primary/45 bg-primary-soft/15'
-                        : 'border-border bg-surface-subtle/30',
+                        ? 'bg-primary-soft/15 border-l-2 border-l-primary'
+                        : 'hover:bg-surface-subtle/35',
                     )}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">

@@ -261,18 +261,20 @@ test('Gap B: kb-type helpers adapt labels cleanly and gate academic exam chrome 
 });
 
 test('Gap B: AppShell & MasteryDashboard wire kbType adaptation and Dashboard Exam Countdown sprint CTA', async () => {
-  const [shellSrc, dashSrc, flashSrc] = await Promise.all([
+  const [shellSrc, dashSrc, heroSrc, flashSrc] = await Promise.all([
     fs.readFile(path.join(process.cwd(), 'src/components/shell/AppShell.tsx'), 'utf8'),
     fs.readFile(path.join(process.cwd(), 'src/components/retention/MasteryDashboard.tsx'), 'utf8'),
+    fs.readFile(path.join(process.cwd(), 'src/components/retention/ExamUrgencyHeroPanel.tsx'), 'utf8'),
     fs.readFile(path.join(process.cwd(), 'src/components/retention/FlashcardSession.tsx'), 'utf8'),
   ]);
 
   assert.ok(shellSrc.includes('activeCourse.meta.kbType'));
   assert.ok(shellSrc.includes('shouldShowAcademicExamChrome'));
   assert.ok(shellSrc.includes('data-kb-type={kbCopy.kbType}'));
-  assert.ok(dashSrc.includes('data-testid="dashboard-exam-countdown"'));
-  assert.ok(dashSrc.includes('data-testid="dashboard-exam-date-input"'));
-  assert.ok(dashSrc.includes("navigate({ view: 'flashcards', initialScope: 'sprint' })"));
+  assert.ok(dashSrc.includes('<ExamUrgencyHeroPanel'), 'MasteryDashboard must mount ExamUrgencyHeroPanel');
+  assert.ok(heroSrc.includes('data-testid="dashboard-exam-countdown"'));
+  assert.ok(heroSrc.includes('data-testid="dashboard-exam-date-input"'));
+  assert.ok(heroSrc.includes("navigate({ view: 'flashcards', initialScope: 'sprint' })"));
   assert.ok(flashSrc.includes('route.initialScope'));
   assert.ok(flashSrc.includes('EXAM_DATE_CHANGE_EVENT'));
 });

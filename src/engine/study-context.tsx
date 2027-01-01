@@ -20,6 +20,11 @@ import {
   replaySystemCardPatch,
 } from '@/lib/minimal-text-patch';
 import { getCourseConceptImportanceMap } from '@/lib/concept-importance';
+import {
+  StudyFocusClock,
+  type ActiveFocusSessionMetrics,
+  type FocusRouteScene,
+} from '@/lib/study-focus-timer';
 import { fuzzyMatchesText } from '@/lib/fuzzy-search';
 import {
   BUILT_IN_FILTER_PRESETS,
@@ -201,6 +206,7 @@ import {
   type ConceptProgressRecord,
   type ConceptWeaknessSignal,
   type ConceptWeaknessSource,
+  type DailyStudyStatDurationByMode,
   type DailyStudyStatRecord,
   type ExamAttemptRecord,
   type ExamDraftRecord,
@@ -1048,6 +1054,10 @@ interface StudyContextValue {
   fsrsReviewLogs: FsrsReviewLogRecord[];
   dailyStudyStats: DailyStudyStatRecord[];
   studyReports: StudyReportRecord[];
+  /** Subscription-based anti-AFK focus clock (stable ref; ticking never re-renders StudyContext). */
+  studyFocusClock: StudyFocusClock;
+  getActiveSessionMetrics: () => ActiveFocusSessionMetrics;
+  resetFocusSession: () => void;
   recordAiConceptAsk: (conceptIds: string[]) => Promise<void>;
   markConceptWeakness: (
     conceptId: string,
@@ -1518,7 +1528,13 @@ function StudyProviderInner({
   const [allStudyReports, setAllStudyReports] = useState<StudyReportRecord[]>([]);
   const allStudyReportsRef = useRef<StudyReportRecord[]>(allStudyReports);
   allStudyReportsRef.current = allStudyReports;
-  const lastActivityAtRef = useRef<number>(Date.now());
+  const studyFocusClockRef = useRef<StudyFocusClock | null>(null);
+  if (!studyFocusClockRef.current) {
+    studyFocusClockRef.current = new StudyFocusClock({
+      initialScene: initialSession.route.view as FocusRouteScene,
+    });
+  }
+  const studyFocusClock = studyFocusClockRef.current;
   const customFilterPresetsRef = useRef<FilterPresetRecord[]>(customFilterPresets);
   customFilterPresetsRef.current = customFilterPresets;
   const selectionActionsRef = useRef<SelectionActionRecord[]>(selectionActions);
@@ -3056,14 +3072,38 @@ function StudyProviderInner({
           | 'annotationsAdded'
           | 'conceptsAssessed'
           | 'activeDurationSec'
+          | 'durationByMode'
         >
       >,
-      options?: { skipSync?: boolean },
+      options?: { skipSync?: boolean; courseIdOverride?: string },
     ) => {
-      const courseId = activeCourse.meta.id;
+      const courseId = options?.courseIdOverride ?? activeCourse.meta.id;
       const date = getLocalDateKey();
       const key = `${courseId}:${date}`;
       const existing = allDailyStudyStatsRef.current.find((s) => s.key === key);
+
+      let nextDurationByMode: DailyStudyStatDurationByMode | undefined = existing?.durationByMode
+        ? { ...existing.durationByMode }
+        : undefined;
+      if (deltas.durationByMode) {
+        const merged: DailyStudyStatDurationByMode = { ...(nextDurationByMode ?? {}) };
+        const modeKeys: readonly (keyof DailyStudyStatDurationByMode)[] = [
+          'reading',
+          'flashcards',
+          'exam',
+          'review',
+        ];
+        for (const m of modeKeys) {
+          const add = deltas.durationByMode[m];
+          if (typeof add === 'number' && Number.isFinite(add) && add > 0) {
+            merged[m] = (merged[m] ?? 0) + Math.floor(add);
+          }
+        }
+        if (Object.keys(merged).length > 0) {
+          nextDurationByMode = merged;
+        }
+      }
+
       const updated: DailyStudyStatRecord = {
         key,
         courseId,
@@ -3077,6 +3117,7 @@ function StudyProviderInner({
         annotationsAdded: (existing?.annotationsAdded ?? 0) + (deltas.annotationsAdded ?? 0),
         conceptsAssessed: (existing?.conceptsAssessed ?? 0) + (deltas.conceptsAssessed ?? 0),
         activeDurationSec: (existing?.activeDurationSec ?? 0) + (deltas.activeDurationSec ?? 0),
+        ...(nextDurationByMode ? { durationByMode: nextDurationByMode } : {}),
         updatedAt: new Date().toISOString(),
       };
       const nextList = existing
@@ -3094,32 +3135,52 @@ function StudyProviderInner({
     [activeCourse.meta.id],
   );
 
-  // Effective study-time heartbeat: increments activeDurationSec every 60s ONLY when tab is
-  // visible and user interacted within the last 90s.
+  // Subscription-based Anti-AFK study focus timer:
+  // Ticking runs inside StudyFocusClock and notifies only subscribed timer badges (ZERO StudyContext re-renders).
+  const bumpDailyStudyStatRef = useRef(bumpDailyStudyStat);
+  bumpDailyStudyStatRef.current = bumpDailyStudyStat;
+  const focusClockCourseIdRef = useRef<string>(activeCourse.meta.id);
+
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const markActive = () => {
-      lastActivityAtRef.current = Date.now();
-    };
-    window.addEventListener('pointerdown', markActive, { passive: true });
-    window.addEventListener('keydown', markActive, { passive: true });
-    window.addEventListener('scroll', markActive, { passive: true });
-    window.addEventListener('touchstart', markActive, { passive: true });
-
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      if (Date.now() - lastActivityAtRef.current > 90_000) return;
-      void bumpDailyStudyStat({ activeDurationSec: 60 }, { skipSync: true });
-    }, 60_000);
-
+    studyFocusClock.setFlushHandler((payload) => {
+      if (payload.activeDurationSec <= 0) return;
+      void bumpDailyStudyStatRef.current(
+        {
+          activeDurationSec: payload.activeDurationSec,
+          durationByMode: payload.durationByMode,
+        },
+        { skipSync: true, courseIdOverride: focusClockCourseIdRef.current },
+      );
+    });
+    const dispose = studyFocusClock.attachDomListeners();
     return () => {
-      window.removeEventListener('pointerdown', markActive);
-      window.removeEventListener('keydown', markActive);
-      window.removeEventListener('scroll', markActive);
-      window.removeEventListener('touchstart', markActive);
-      window.clearInterval(intervalId);
+      dispose();
+      studyFocusClock.setFlushHandler(undefined);
     };
-  }, [bumpDailyStudyStat]);
+  }, [studyFocusClock]);
+
+  // Flush pending confirmed focus seconds under the previous course before attributing time to a new course.
+  useEffect(() => {
+    const nextCourseId = activeCourse.meta.id;
+    if (focusClockCourseIdRef.current !== nextCourseId) {
+      studyFocusClock.flushNow();
+      focusClockCourseIdRef.current = nextCourseId;
+      studyFocusClock.resetSession();
+    }
+  }, [studyFocusClock, activeCourse.meta.id]);
+
+  useEffect(() => {
+    studyFocusClock.setScene(route.view as FocusRouteScene);
+  }, [studyFocusClock, route.view]);
+
+  const getActiveSessionMetrics = useCallback(
+    (): ActiveFocusSessionMetrics => studyFocusClock.getActiveSessionMetrics(),
+    [studyFocusClock],
+  );
+
+  const resetFocusSession = useCallback(() => {
+    studyFocusClock.resetSession();
+  }, [studyFocusClock]);
 
   const preserveConceptProgressExtras = (
     source?: ConceptProgressRecord,
@@ -3745,6 +3806,13 @@ function StudyProviderInner({
     () => allDailyStudyStats.filter((s) => s.courseId === activeCourse.meta.id),
     [allDailyStudyStats, activeCourse.meta.id],
   );
+
+  // Keep the focus clock's today baseline synced with persisted daily stats for the active course.
+  useEffect(() => {
+    const todayKey = getLocalDateKey();
+    const todayStat = courseDailyStudyStats.find((s) => s.date === todayKey);
+    studyFocusClock.syncTodayPersistedSec(todayStat?.activeDurationSec ?? 0);
+  }, [studyFocusClock, courseDailyStudyStats]);
 
   const courseStudyReports = useMemo(
     () => allStudyReports.filter((r) => r.courseId === activeCourse.meta.id),
@@ -6190,6 +6258,11 @@ function StudyProviderInner({
 
   const selectCourse = useCallback(
     (id: string) => {
+      if (focusClockCourseIdRef.current !== id) {
+        studyFocusClock.flushNow();
+        focusClockCourseIdRef.current = id;
+        studyFocusClock.resetSession();
+      }
       closeMediaInspector({ preserveScroll: false });
       closeRightPanel();
       clearAiContextSeed();
@@ -6198,7 +6271,7 @@ function StudyProviderInner({
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });
     },
-    [closeMediaInspector, closeRightPanel, clearAiContextSeed],
+    [studyFocusClock, closeMediaInspector, closeRightPanel, clearAiContextSeed],
   );
 
   const toggleTheme = useCallback(
@@ -6413,6 +6486,9 @@ function StudyProviderInner({
       fsrsReviewLogs: courseFsrsReviewLogs,
       dailyStudyStats: courseDailyStudyStats,
       studyReports: courseStudyReports,
+      studyFocusClock,
+      getActiveSessionMetrics,
+      resetFocusSession,
       recordAiConceptAsk,
       markConceptWeakness,
       resolveConceptWeakness,
@@ -6612,6 +6688,9 @@ function StudyProviderInner({
       courseFsrsReviewLogs,
       courseDailyStudyStats,
       courseStudyReports,
+      studyFocusClock,
+      getActiveSessionMetrics,
+      resetFocusSession,
       recordAiConceptAsk,
       markConceptWeakness,
       resolveConceptWeakness,

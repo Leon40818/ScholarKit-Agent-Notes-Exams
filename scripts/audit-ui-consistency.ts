@@ -264,18 +264,19 @@ export function auditUiConsistencyFromEntries(
       }
     }
 
-    // Rule 13 (v4.8.4 C11): Ban floating <ArrowUpDown> immediately outside <UnifiedSelect> (must use leadingIcon)
+    // Rule 13 (v4.8.4 -> v4.8.6 C11): Ban ANY floating Lucide icon immediately outside <UnifiedSelect> (must use leadingIcon)
     if (
       (entry.relPath.startsWith('src/components/') || entry.relPath.startsWith('src/demo/')) &&
       entry.relPath.endsWith('.tsx') &&
-      code.includes('<ArrowUpDown') &&
       code.includes('<UnifiedSelect')
     ) {
-      const floatingSortIconRe = /<ArrowUpDown\b[^>]*\/>\s*\n\s*<UnifiedSelect\b/g;
+      const floatingSelectIconRe =
+        /<(Calendar|ArrowUpDown|Filter|Tag|Layers|SlidersHorizontal|Clock|Search|SortAsc|SortDesc|ListFilter|Flag|Folder|Hash|Compass|Globe|Languages)\b[^>]*\/>\s*\n\s*<UnifiedSelect\b/g;
       let match: RegExpExecArray | null;
-      while ((match = floatingSortIconRe.exec(code)) !== null) {
+      while ((match = floatingSelectIconRe.exec(code)) !== null) {
+        const iconName = match[1];
         violations.push(
-          `${entry.relPath}:${lineNumberAt(code, match.index)} renders floating <ArrowUpDown> outside <UnifiedSelect> (C11 row-alignment violation; pass leadingIcon inside <UnifiedSelect> instead)`,
+          `${entry.relPath}:${lineNumberAt(code, match.index)} renders floating <${iconName}> outside <UnifiedSelect> (C11 row-alignment violation; pass leadingIcon inside <UnifiedSelect> instead)`,
         );
       }
     }
@@ -320,6 +321,42 @@ export function auditUiConsistencyFromEntries(
       if (!code.includes('prevOpenRef')) {
         violations.push(
           `${entry.relPath} must use edge-triggered prevOpenRef when resetting active tab so editing rail settings never jumps back to Tab 1 (v4.8.5 W4-T1 guard)`,
+        );
+      }
+    }
+
+    // Rule 17 (v4.8.6 C11/C12): Physical spring SegmentedControl, centered immersive filter modal & flow VerticalFeedStage
+    if (entry.relPath === 'src/components/ui/segmented-control.tsx') {
+      if (!code.includes('translate3d') || !code.includes('top-[3px] bottom-[3px]')) {
+        violations.push(
+          `${entry.relPath} must render a physical sliding thumb with translate3d and symmetric top-[3px] bottom-[3px] inset (v4.8.6 Rule 17 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/retention/FlashcardSession.tsx') {
+      const filterBackdropMatch =
+        /data-testid="flashcard-immersive-filter-backdrop"[\s\S]{0,240}className="([^"]+)"/.exec(code) ??
+        /className="([^"]+)"[\s\S]{0,240}data-testid="flashcard-immersive-filter-backdrop"/.exec(code);
+      if (filterBackdropMatch) {
+        const cls = filterBackdropMatch[1];
+        if (!cls.includes('--sk-left-sidebar-offset') || /\bfixed\s+inset-0\b/.test(cls)) {
+          violations.push(
+            `${entry.relPath} flashcard-immersive-filter-backdrop must deduct --sk-left-sidebar-offset instead of bare "fixed inset-0" (v4.8.6 Rule 17 optical-centering guard)`,
+          );
+        }
+      }
+    }
+    if (entry.relPath === 'src/components/retention/flashcards/VerticalFeedStage.tsx') {
+      if (code.includes('<FlashcardCardFace') && !code.includes('scrollMode="flow"')) {
+        violations.push(
+          `${entry.relPath} must render <FlashcardCardFace scrollMode="flow" /> for natural whole-page flow without inner card scrollbars (v4.8.6 Rule 17 guard)`,
+        );
+      }
+      const undoWrapMatch =
+        /data-testid="feed-flow-pill"[\s\S]{0,260}data-testid="feed-flow-up-btn"/.exec(code);
+      if (undoWrapMatch && /\brounded-2xl\b/.test(undoWrapMatch[0])) {
+        violations.push(
+          `${entry.relPath} wraps feed-flow-up-btn in a rectangular rounded-2xl pill; keep 100% circular isomorphism with right rail buttons (v4.8.6 Rule 17 guard)`,
         );
       }
     }

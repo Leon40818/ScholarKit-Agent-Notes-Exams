@@ -32,6 +32,7 @@ import {
   extractFlashcardFrontBlocks,
   isPersonalFlashcard,
 } from '@/lib/flashcard-preview';
+import { sanitizeStudyHtml } from '@/lib/html-sanitize';
 import type { UiLocale } from '@/lib/i18n';
 import { masteryToScore } from '@/lib/mastery';
 import { cn } from '@/lib/utils';
@@ -160,8 +161,11 @@ export function FlashcardMasonrySkimView({
 
   return (
     <div data-testid="flashcard-masonry-skim-view" className="w-full space-y-3">
-      {/* Slim Pre-Exam Skim Context Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface-subtle/35 px-3.5 py-2 text-xs">
+      {/* Slim Pre-Exam Skim Context Bar (De-Carded Canvas Hairline Strip, Contract C12) */}
+      <div
+        data-testid="flashcard-masonry-context-bar"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-transparent pb-2.5 text-xs"
+      >
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           <span className="font-medium text-foreground tabular-nums">
             {isEn
@@ -252,6 +256,15 @@ export function FlashcardMasonrySkimView({
                     maxChars: profile.maxBackChars,
                   })
                 : null;
+
+              const sanitizeMode = isPersonal ? 'user_flashcard' : 'default';
+              const sanitizedFrontHtml = card.frontHtml?.trim()
+                ? sanitizeStudyHtml(card.frontHtml, { mode: sanitizeMode })
+                : '';
+              const sanitizedBackHtml =
+                !hideAnswers && card.backHtml?.trim()
+                  ? sanitizeStudyHtml(card.backHtml, { mode: sanitizeMode })
+                  : '';
 
               const mnemonic =
                 card.userMnemonic?.trim() ||
@@ -397,8 +410,8 @@ export function FlashcardMasonrySkimView({
                     </div>
                   )}
 
-                  {/* Front Prompt: Full Organic Height When Front-Only (NO 3-line grid collapse!) */}
-                  {frontPreview.blocks.length > 0 && (
+                  {/* Front Prompt: Pre-rendered KaTeX HTML (with CSS cloze masking) or structured fallback */}
+                  {(sanitizedFrontHtml || frontPreview.blocks.length > 0) && (
                     <div
                       data-testid={`flashcard-skim-front-${card.id}`}
                       style={
@@ -407,27 +420,42 @@ export function FlashcardMasonrySkimView({
                           : undefined
                       }
                       className={cn(
-                        'relative mt-2 space-y-1.5 text-[12px] leading-relaxed text-foreground/85 break-words overflow-hidden',
+                        'relative mt-2 text-[12px] leading-relaxed text-foreground/85 break-words overflow-hidden',
                         !hideAnswers && 'max-h-[8.5rem]',
                       )}
                     >
-                      {frontPreview.blocks.map((blk, fIdx) =>
-                        blk.kind === 'bullet' ? (
-                          <div key={fIdx} className="flex items-start gap-1.5">
-                            <span
-                              aria-hidden="true"
-                              className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
-                            />
-                            <span>{blk.text}</span>
-                          </div>
-                        ) : (
-                          <p
-                            key={fIdx}
-                            className={cn(blk.kind === 'headline' && 'font-medium text-foreground')}
-                          >
-                            {blk.text}
-                          </p>
-                        ),
+                      {sanitizedFrontHtml ? (
+                        <div
+                          className={cn(
+                            'sk-prose sk-cloze-masked pointer-events-none text-[12px] leading-relaxed text-foreground/85',
+                            '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5',
+                            '[&_h1]:my-1 [&_h1]:text-[12.5px] [&_h1]:font-semibold [&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold',
+                            '[&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px] [&_table]:my-1 [&_table]:text-[11px]',
+                            '[&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
+                          )}
+                          dangerouslySetInnerHTML={{ __html: sanitizedFrontHtml }}
+                        />
+                      ) : (
+                        <div className="space-y-1.5">
+                          {frontPreview.blocks.map((blk, fIdx) =>
+                            blk.kind === 'bullet' ? (
+                              <div key={fIdx} className="flex items-start gap-1.5">
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
+                                />
+                                <span>{blk.text}</span>
+                              </div>
+                            ) : (
+                              <p
+                                key={fIdx}
+                                className={cn(blk.kind === 'headline' && 'font-medium text-foreground')}
+                              >
+                                {blk.text}
+                              </p>
+                            ),
+                          )}
+                        </div>
                       )}
                       {hideAnswers && frontPreview.truncated && (
                         <div
@@ -438,40 +466,55 @@ export function FlashcardMasonrySkimView({
                     </div>
                   )}
 
-                  {/* Back Answer (Organically Sized up to 33rem = 1.5x per independent column seed) */}
-                  {!hideAnswers && backPreview && backPreview.blocks.length > 0 && (
+                  {/* Back Answer (Pre-rendered KaTeX HTML organically sized up to 33rem per independent column seed) */}
+                  {!hideAnswers && (sanitizedBackHtml || (backPreview && backPreview.blocks.length > 0)) && (
                     <div
                       data-testid={`flashcard-skim-back-${card.id}`}
                       style={{ maxHeight: `${profile.maxBackHeightRem}rem` }}
                       className="relative mt-2.5 border-t border-border/65 pt-2.5 overflow-hidden"
                     >
-                      <div className="space-y-1.5 border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words">
-                        {backPreview.blocks.map((blk, bIdx) => {
-                          if (blk.kind === 'headline') {
-                            return (
-                              <div
-                                key={bIdx}
-                                className="font-semibold text-[12.5px] text-sem-ok leading-snug"
-                              >
-                                {blk.text}
-                              </div>
-                            );
-                          }
-                          if (blk.kind === 'bullet') {
-                            return (
-                              <div key={bIdx} className="flex items-start gap-1.5">
-                                <span
-                                  aria-hidden="true"
-                                  className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-primary/60"
-                                />
-                                <span>{blk.text}</span>
-                              </div>
-                            );
-                          }
-                          return <p key={bIdx}>{blk.text}</p>;
-                        })}
-                      </div>
-                      {backPreview.truncated && (
+                      {sanitizedBackHtml ? (
+                        <div
+                          className={cn(
+                            'sk-prose pointer-events-none border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words',
+                            '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5',
+                            '[&_h1]:my-1 [&_h1]:text-[12.5px] [&_h1]:font-semibold [&_h1]:text-foreground',
+                            '[&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h2]:text-foreground',
+                            '[&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold [&_h3]:text-foreground',
+                            '[&_strong]:text-foreground/95 [&_code]:text-[11px] [&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px]',
+                            '[&_table]:my-1.5 [&_table]:w-full [&_table]:text-[11px] [&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
+                          )}
+                          dangerouslySetInnerHTML={{ __html: sanitizedBackHtml }}
+                        />
+                      ) : backPreview ? (
+                        <div className="space-y-1.5 border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words">
+                          {backPreview.blocks.map((blk, bIdx) => {
+                            if (blk.kind === 'headline') {
+                              return (
+                                <div
+                                  key={bIdx}
+                                  className="font-semibold text-[12.5px] text-sem-ok leading-snug"
+                                >
+                                  {blk.text}
+                                </div>
+                              );
+                            }
+                            if (blk.kind === 'bullet') {
+                              return (
+                                <div key={bIdx} className="flex items-start gap-1.5">
+                                  <span
+                                    aria-hidden="true"
+                                    className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-primary/60"
+                                  />
+                                  <span>{blk.text}</span>
+                                </div>
+                              );
+                            }
+                            return <p key={bIdx}>{blk.text}</p>;
+                          })}
+                        </div>
+                      ) : null}
+                      {backPreview && backPreview.truncated && (
                         <div
                           aria-hidden="true"
                           className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-surface via-surface/85 to-transparent"

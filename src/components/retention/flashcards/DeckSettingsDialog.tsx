@@ -1106,8 +1106,9 @@ export function DeckSettingsDialog({
                     {examDateTime && (
                       <Button
                         type="button"
-                        size="xs"
+                        size="sm"
                         variant="ghost"
+                        className="h-8"
                         onClick={() => void onSaveExamDateTime('')}
                       >
                         {isEn ? 'Clear' : '清除时间'}
@@ -1140,7 +1141,7 @@ export function DeckSettingsDialog({
                         key={p.id}
                         type="button"
                         onClick={() => void onSaveExamDateTime(buildExamDateTimePreset(p.id))}
-                        className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-foreground/85 hover:border-primary/45 hover:text-primary cursor-pointer"
+                        className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-2.5 text-xs text-foreground/85 hover:border-primary/45 hover:text-primary transition-colors cursor-pointer"
                       >
                         {isEn ? p.en : p.zh}
                       </button>

@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
   BookOpen,
+  Calendar,
   CheckCircle2,
   Columns2,
   Eye,
@@ -37,14 +38,22 @@ import { PageInfoButton } from '@/components/ui/page-info-button';
 import { Progress } from '@/components/ui/progress';
 import { RadialMasteryRing } from '@/components/ui/radial-mastery-ring';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
+import { SupportiveExitDialog } from '@/components/ui/supportive-exit-dialog';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { FilterSection } from '@/components/ui/unified-filter-popover';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { WorkflowStepper } from '@/components/ui/workflow-stepper';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
+import {
+  InteractiveChartLegendGroup,
+  InteractiveChartLegendItem,
+  toggleMultiSelectKey,
+} from '@/components/charts/InteractiveChartLegend';
 import { GraphLockedNodeBar } from '@/components/study/GraphViewportShell';
 import { STUDY_COLORS, type StudyColor } from '@/lib/annotation-colors';
+import { StudyFocusClock } from '@/lib/study-focus-timer';
 import {
   DEFAULT_APPEARANCE_CONFIG,
   THEME_PRESETS,
@@ -82,13 +91,13 @@ const PAGE_BLUEPRINTS: readonly PageBlueprintSpec[] = [
     nameZh: '课程总览',
     nameEn: 'Course Dashboard',
     sourceFile: 'src/components/retention/MasteryDashboard.tsx',
-    headerPattern: 'h1 + <PageInfoButton> + 主行动按钮',
+    headerPattern: '画布原生左右战略指挥带（左主操作 + 右高紧迫倒计时）+ 2 行独立芯片 + 发丝线 KPI 带',
     filterCarrier: 'None / Local Tabs',
-    modeSwitcher: '—',
-    itemInspector: '直达章节 / 抽屉预览',
-    paginationPrimitive: '—',
-    keyTestIds: ['dashboard-info-btn'],
-    notesZh: '顶部单主 CTA，数据 KPI 使用 tabular-nums，无圆角套盒。',
+    modeSwitcher: '物理弹簧 <SegmentedControl>（智能规则计划 | AI 定制计划）',
+    itemInspector: '直达章节 / 闪卡冲刺 / 模拟卷 / 双模学习计划一键跳转',
+    paginationPrimitive: '发丝线章节与模拟卷目录',
+    keyTestIds: ['dashboard-info-btn', 'dashboard-exam-countdown', 'study-plan-panel', 'dashboard-mastery-row'],
+    notesZh: 'C12 去卡片堆叠：无外层白卡套盒，右翼超大等宽倒计时配双轨对撞条与 h-8 等高操作行。',
   },
   {
     id: 'module',
@@ -167,13 +176,13 @@ const PAGE_BLUEPRINTS: readonly PageBlueprintSpec[] = [
     nameZh: '我的收藏夹',
     nameEn: 'Collections',
     sourceFile: 'src/components/retention/CollectionsView.tsx',
-    headerPattern: 'h1 + <PageInfoButton> + 定宽零位移挖空开关 + 导出/新建',
+    headerPattern: '画布直落页头 + 发丝线分组导航 + 单行动作带（去重本地挖空与五色旗条）',
     filterCarrier: 'Carrier B (InlineCollapsibleFilterBar)',
-    modeSwitcher: '定宽挖空开关 + 展开后内联全部揭晓/重遮横幅',
+    modeSwitcher: '顶栏统一挖空驱动 + 页内 collections-cloze-banner + surface="flat" 筛选栏',
     itemInspector: '概念卡与关联习题均进 ContextDrawer',
     paginationPrimitive: 'useListView + <ListPaginationBar>',
-    keyTestIds: ['collections-cloze-toggle', 'collections-inline-filter-panel', 'collections-info-btn'],
-    notesZh: '空收藏组隐藏筛选栏（零 0/0），hiddenActiveCount 严格排除全局 collectionIds。',
+    keyTestIds: ['collections-cloze-banner', 'collections-inline-filter-panel', 'collections-info-btn'],
+    notesZh: 'C12 扁平化零叠卡；<Calendar> 内嵌于 UnifiedSelect；空收藏组自动隐藏筛选栏。',
   },
   {
     id: 'errors',
@@ -368,6 +377,28 @@ export function StorybookApp() {
   const [demoCourseSelect, setDemoCourseSelect] = useState<string>('ai301');
   const [demoRadialMastery, setDemoRadialMastery] = useState<MasteryStatus>('level_4');
   const [demoRowSort, setDemoRowSort] = useState<string>('recommended');
+  const [demoDateFilter, setDemoDateFilter] = useState<string>('all');
+  const [demoLegendSeries, setDemoLegendSeries] = useState<Array<'correct' | 'missed' | 'time_sink'>>([]);
+  const [demoLegendHovered, setDemoLegendHovered] = useState<'correct' | 'missed' | 'time_sink' | null>(null);
+  const [demoLegendBudget, setDemoLegendBudget] = useState<boolean>(true);
+  const [demoPlanMode, setDemoPlanMode] = useState<'rule' | 'ai'>('rule');
+  const [demoExitDialogOpen, setDemoExitDialogOpen] = useState<boolean>(false);
+  const [demoSurfaceMode, setDemoSurfaceMode] = useState<'flat' | 'card'>('flat');
+  const demoFocusClockRef = useRef<StudyFocusClock | null>(null);
+  if (!demoFocusClockRef.current) {
+    demoFocusClockRef.current = new StudyFocusClock({
+      initialScene: 'flashcards',
+      initialTodaySec: 1840,
+    });
+  }
+  const demoFocusClock = demoFocusClockRef.current;
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      demoFocusClock.tick();
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [demoFocusClock]);
 
   // Side-by-side page blueprint comparator
   const [leftBlueprintId, setLeftBlueprintId] = useState<string>('collections');
@@ -411,13 +442,13 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.5 · Native Vite 8
+                  v4.8.6 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {isEn
-                  ? 'Live Atoms, C1–C11 Organisms & Side-by-Side 9-Page Blueprint Alignment'
-                  : '原子控件 · C1–C11 复合原语 · 9 大页面骨架并排对齐工作室'}
+                  ? 'Live Atoms, C1–C12 Organisms & Side-by-Side 9-Page Blueprint Alignment'
+                  : '原子控件 · C1–C12 复合原语 · 9 大页面骨架并排对齐工作室'}
               </p>
             </div>
           </div>
@@ -504,7 +535,7 @@ export function StorybookApp() {
               },
               {
                 id: 'organisms',
-                label: isEn ? '2. Organisms & C1–C11 Contracts' : '2. 复合原语与 C1–C11 契约',
+                label: isEn ? '2. Organisms & C1–C12 Contracts' : '2. 复合原语与 C1–C12 契约',
                 icon: <LayoutTemplate className="h-3.5 w-3.5" />,
                 'data-testid': 'sb-tab-organisms',
               },
@@ -1179,6 +1210,229 @@ export function StorybookApp() {
                     onClear={() => setDemoIsolate(false)}
                   />
                 </div>
+              </section>
+
+              {/* v4.8.6 Showcase: Physical Spring SegmentedControl, C12 De-Carding, InteractiveChartLegend, StudyFocusTimerBadge & SupportiveExitDialog */}
+              <section
+                data-testid="storybook-v486-showcase"
+                className="rounded-xl border border-border bg-surface p-5 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-3">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      {isEn
+                        ? 'v4.8.6 Holistics: Physical Spring Thumb, C12 Flat Surface, Interactive Legends, Focus Timer & Warm Exit Care'
+                        : 'v4.8.6 全站升级展台：物理弹簧滑块、C12 去卡片表面、交互式多选图例、抗挂机专注计时与温暖退出弹窗'}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {isEn
+                        ? 'All new primitives enforce zero card soup, embedded leadingIcon alignment, bidirectional micro-scale, and zero-re-render timing.'
+                        : '全部新原语严格遵循 C12 画布发丝线层次、统一图标内嵌、双向悬停微放缩与局部订阅零重渲染计时。'}
+                    </p>
+                  </div>
+                  <Badge size="compact" variant="primary">v4.8.6 · C12</Badge>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* 1. Physical Spring SegmentedControl + Embedded Calendar UnifiedSelect + C12 Flat vs Card Toggle */}
+                  <div className="space-y-3 border-l-2 border-primary/50 pl-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn ? 'Physical Spring SegmentedControl & C12 Surface' : '物理弹簧 <SegmentedControl> 与 C12 去卡片表面对照'}
+                      </span>
+                      <SegmentedControl<'rule' | 'ai'>
+                        size="sm"
+                        ariaLabel={isEn ? 'Demo study plan switcher' : '示例学习计划模式切换'}
+                        value={demoPlanMode}
+                        onChange={setDemoPlanMode}
+                        items={[
+                          { id: 'rule', label: isEn ? 'Smart Rule Plan' : '智能规则计划' },
+                          { id: 'ai', label: isEn ? 'AI Custom Plan' : 'AI 定制计划' },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SegmentedControl<'flat' | 'card'>
+                        size="xs"
+                        ariaLabel={isEn ? 'Filter bar surface mode' : '筛选栏表面模式'}
+                        value={demoSurfaceMode}
+                        onChange={setDemoSurfaceMode}
+                        items={[
+                          { id: 'flat', label: 'surface="flat" (C12)' },
+                          { id: 'card', label: 'surface="card"' },
+                        ]}
+                      />
+                      <UnifiedSelect<string>
+                        size="xs"
+                        ariaLabel={isEn ? 'Demo date range' : '示例日期筛选'}
+                        leadingIcon={<Calendar className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                        value={demoDateFilter}
+                        onChange={setDemoDateFilter}
+                        options={[
+                          { value: 'all', label: isEn ? 'All time' : '全部时间' },
+                          { value: '7d', label: isEn ? 'Last 7 days' : '近 7 天' },
+                          { value: '30d', label: isEn ? 'Last 30 days' : '近 30 天' },
+                        ]}
+                      />
+                    </div>
+                    <InlineCollapsibleFilterBar
+                      open={false}
+                      onOpenChange={() => undefined}
+                      surface={demoSurfaceMode}
+                      collapsedBar={
+                        <span className="text-[11px] text-muted-foreground">
+                          {demoSurfaceMode === 'flat'
+                            ? isEn
+                              ? 'Canvas-first full-bleed hairline band (zero box stacking)'
+                              : 'C12 画布直落通栏发丝线带（零白卡套盒）'
+                            : isEn
+                              ? 'Standalone bordered card surface'
+                              : '传统独立圆角卡片容器'}
+                        </span>
+                      }
+                    >
+                      <span className="text-xs text-muted-foreground">—</span>
+                    </InlineCollapsibleFilterBar>
+                  </div>
+
+                  {/* 2. InteractiveChartLegendItem Multi-Select & Bidirectional Hover Micro-Scale */}
+                  <div className="space-y-3 border-l-2 border-sem-ok/60 pl-3.5">
+                    <div className="text-xs font-semibold text-foreground">
+                      {isEn
+                        ? '<InteractiveChartLegendItem> Multi-Select + Hover Micro-Scale'
+                        : '<InteractiveChartLegendItem> 多选过滤 + 双向悬停微放缩'}
+                    </div>
+                    <InteractiveChartLegendGroup ariaLabel="Storybook demo chart legend">
+                      {(
+                        [
+                          { key: 'correct' as const, label: isEn ? 'Correct' : '正确', count: 21, color: 'var(--sk-chart-ok, var(--sem-ok))' },
+                          { key: 'missed' as const, label: isEn ? 'Missed' : '失分', count: 7, color: 'var(--sk-chart-warn, var(--sem-warn))' },
+                          { key: 'time_sink' as const, label: isEn ? 'Time sink' : '超时卡壳', count: 4, color: 'var(--sk-chart-core, var(--sem-core))' },
+                        ] as const
+                      ).map((item) => {
+                        const active = demoLegendSeries.includes(item.key);
+                        return (
+                          <InteractiveChartLegendItem
+                            key={item.key}
+                            mode="series"
+                            active={active}
+                            dimmed={demoLegendSeries.length > 0 && !active}
+                            hovered={demoLegendHovered === item.key}
+                            indicator="square"
+                            color={item.color}
+                            label={item.label}
+                            count={item.count}
+                            onToggle={() =>
+                              setDemoLegendSeries((prev) => toggleMultiSelectKey(prev, item.key))
+                            }
+                            onHoverChange={(h) => setDemoLegendHovered(h ? item.key : null)}
+                            testId={`sb-legend-${item.key}`}
+                          />
+                        );
+                      })}
+                      <InteractiveChartLegendItem
+                        mode="reference"
+                        active={demoLegendBudget}
+                        indicator="dashed-line"
+                        color="var(--sk-chart-warn, var(--sem-warn))"
+                        label={isEn ? 'Budget line' : '预算线'}
+                        onToggle={() => setDemoLegendBudget((v) => !v)}
+                        testId="sb-legend-budget"
+                      />
+                    </InteractiveChartLegendGroup>
+                    <div className="flex items-end gap-2 h-14 border-b border-border/75 pb-1.5 px-1">
+                      {(
+                        [
+                          { key: 'correct' as const, h: 32, color: 'var(--sk-chart-ok, var(--sem-ok))' },
+                          { key: 'missed' as const, h: 42, color: 'var(--sk-chart-warn, var(--sem-warn))' },
+                          { key: 'time_sink' as const, h: 50, color: 'var(--sk-chart-core, var(--sem-core))' },
+                          { key: 'correct' as const, h: 28, color: 'var(--sk-chart-ok, var(--sem-ok))' },
+                          { key: 'missed' as const, h: 38, color: 'var(--sk-chart-warn, var(--sem-warn))' },
+                        ] as const
+                      ).map((bar, idx) => {
+                        const matched =
+                          demoLegendSeries.length === 0 || demoLegendSeries.includes(bar.key);
+                        const emph = demoLegendHovered === bar.key && matched;
+                        return (
+                          <div
+                            key={idx}
+                            onMouseEnter={() => setDemoLegendHovered(bar.key)}
+                            onMouseLeave={() => setDemoLegendHovered(null)}
+                            className="w-7 rounded-t transition-[transform,opacity] duration-150 ease-out origin-bottom cursor-pointer motion-reduce:transform-none"
+                            style={{
+                              height: `${bar.h}px`,
+                              backgroundColor: bar.color,
+                              opacity: !matched ? 0.2 : emph ? 1 : 0.78,
+                              transform: emph ? 'scale(1.05)' : 'scale(1)',
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Anti-AFK StudyFocusTimerBadge & Warm SupportiveExitDialog */}
+                <div className="grid grid-cols-1 gap-4 border-t border-border/70 pt-4 lg:grid-cols-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-foreground">
+                        {isEn ? '<StudyFocusTimerBadge> Live Clock' : '<StudyFocusTimerBadge> 抗挂机实时专注计时微标'}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {isEn
+                          ? 'Subscribed via useSyncExternalStore — 1s ticks never re-render enclosing context.'
+                          : '通过 useSyncExternalStore 局部订阅，每秒跳动零全局重渲染，悬停查看今日累计与防挂机提示。'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <StudyFocusTimerBadge
+                        clock={demoFocusClock}
+                        scene="flashcards"
+                        data-testid="storybook-focus-timer-badge"
+                      />
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => demoFocusClock.recordActivity()}
+                      >
+                        {isEn ? 'Ping Activity' : '模拟交互续表'}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-foreground">
+                        {isEn ? '<SupportiveExitDialog> Warm Exit Care' : '<SupportiveExitDialog> 温暖鼓励式退出确认弹窗'}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {isEn
+                          ? 'Bypasses silently under 20s & 0 items; celebrates micro-progress with local-save reassurance.'
+                          : '<20 秒且 0 进度静默免打扰；有实质投入时展示微成就与本地安全保存定心丸。'}
+                      </p>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      data-testid="storybook-open-exit-dialog-btn"
+                      onClick={() => setDemoExitDialogOpen(true)}
+                    >
+                      {isEn ? 'Preview Warm Exit Dialog' : '预览温暖退出确认框'}
+                    </Button>
+                  </div>
+                </div>
+
+                <SupportiveExitDialog
+                  open={demoExitDialogOpen}
+                  onOpenChange={setDemoExitDialogOpen}
+                  context="flashcards"
+                  activeSec={860}
+                  completedCount={14}
+                  remainingCount={3}
+                  onContinue={() => setDemoExitDialogOpen(false)}
+                  onConfirmExit={() => setDemoExitDialogOpen(false)}
+                />
               </section>
             </div>
           )}

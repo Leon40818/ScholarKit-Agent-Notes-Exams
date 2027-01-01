@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -13,8 +13,10 @@ import {
   Layers,
   Sparkles,
   Strikethrough,
+  X,
 } from 'lucide-react';
 import type { AssessmentType, CompiledCourse, DifficultyBand } from '@schema/index';
+import type { ConfidenceLevel } from '@/engine/db';
 import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
 import type {
   AssessmentTypeDiagnostic,
@@ -29,6 +31,7 @@ import type {
   PacingAndStaminaDiagnostic,
   QuestionDiagnosticFact,
   SpeedAccuracyDiagnostic,
+  SpeedAccuracyQuadrant,
   TypeTimingDrilldownResult,
   AnswerChangeAuditDiagnostic,
   ConfidenceCalibrationDiagnostic,
@@ -50,6 +53,13 @@ import {
   scorePctInkColor,
   truncateLabel,
 } from '@/components/charts/chart-primitives';
+import {
+  InteractiveChartLegendGroup,
+  InteractiveChartLegendItem,
+  SVG_MICRO_SCALE_CLASS,
+  getSvgMicroScaleStyle,
+  toggleMultiSelectKey,
+} from '@/components/charts/InteractiveChartLegend';
 import { useI18n } from '@/lib/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -74,6 +84,10 @@ export function AssessmentTypeDualAxisChart({
   const isEn = locale === 'en';
   const [hovered, setHovered] = useState<AssessmentType | null>(null);
   const [showAllTypes, setShowAllTypes] = useState(false);
+  const [showDurationBars, setShowDurationBars] = useState(true);
+  const [showAccuracyLine, setShowAccuracyLine] = useState(true);
+  const [showBudgetTicks, setShowBudgetTicks] = useState(true);
+  const [hoveredLegend, setHoveredLegend] = useState<'duration' | 'accuracy' | 'budget' | null>(null);
 
   if (types.length === 0) {
     return (
@@ -114,20 +128,41 @@ export function AssessmentTypeDualAxisChart({
     <div className="flex flex-1 flex-col justify-between gap-2.5">
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs bg-primary/35 border border-primary/60" />
-            {isEn ? 'Avg focus time (left)' : '平均专注用时（左轴）'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-3.5 rounded-full" style={{ backgroundColor: CHART_COLORS.ok }} />
-            {isEn ? 'Score % (right)' : '得分率 %（右轴）'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-3 border-t border-dashed border-muted-foreground" />
-            {isEn ? 'Suggested time' : '建议用时'}
-          </span>
-        </div>
+        <InteractiveChartLegendGroup ariaLabel={isEn ? 'Toggle chart layers' : '切换图表图层'}>
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showDurationBars}
+            hovered={hoveredLegend === 'duration'}
+            indicator="square"
+            color={CHART_COLORS.primary}
+            label={isEn ? 'Avg focus time (left)' : '平均专注用时（左轴）'}
+            onToggle={() => setShowDurationBars((v) => !v)}
+            onHoverChange={(h) => setHoveredLegend(h ? 'duration' : null)}
+            testId="type-dual-legend-duration"
+          />
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showAccuracyLine}
+            hovered={hoveredLegend === 'accuracy'}
+            indicator="solid-line"
+            color={CHART_COLORS.ok}
+            label={isEn ? 'Score % (right)' : '得分率 %（右轴）'}
+            onToggle={() => setShowAccuracyLine((v) => !v)}
+            onHoverChange={(h) => setHoveredLegend(h ? 'accuracy' : null)}
+            testId="type-dual-legend-accuracy"
+          />
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showBudgetTicks}
+            hovered={hoveredLegend === 'budget'}
+            indicator="dashed-line"
+            color={CHART_COLORS.muted}
+            label={isEn ? 'Suggested time' : '建议用时'}
+            onToggle={() => setShowBudgetTicks((v) => !v)}
+            onHoverChange={(h) => setHoveredLegend(h ? 'budget' : null)}
+            testId="type-dual-legend-budget"
+          />
+        </InteractiveChartLegendGroup>
         <div className="flex items-center gap-2">
           {hasHiddenTypes && (
             <button
@@ -203,8 +238,11 @@ export function AssessmentTypeDualAxisChart({
           const barY = padT + plotH - barH;
           const budgetY = padT + plotH - (clampNum(t.avgBudgetSec, 0, maxSec) / maxSec) * plotH;
           const isSelected = selectedTypes.includes(t.type);
+          const isHoveredBar = hovered === t.type;
           const isDimmed = selectedTypes.length > 0 && !isSelected;
           const isOver = t.avgBudgetSec > 0 && t.avgActiveSec > t.avgBudgetSec * 1.25;
+          const emphasizeBar = isHoveredBar || hoveredLegend === 'duration';
+          const softenBar = hoveredLegend !== null && hoveredLegend !== 'duration';
 
           return (
             <g
@@ -222,7 +260,7 @@ export function AssessmentTypeDualAxisChart({
               onMouseEnter={() => setHovered(t.type)}
               onMouseLeave={() => setHovered(null)}
               className="cursor-pointer focus:outline-none"
-              style={{ opacity: isDimmed ? 0.35 : 1, transition: 'opacity 140ms ease' }}
+              style={{ opacity: isDimmed ? 0.3 : 1, transition: 'opacity 150ms ease-out' }}
             >
               {/* Full-slot invisible hit target for easy click/touch */}
               <rect
@@ -232,38 +270,45 @@ export function AssessmentTypeDualAxisChart({
                 height={plotH + 34}
                 fill="transparent"
               />
-              <rect
-                x={cx - barW / 2}
-                y={barY}
-                width={barW}
-                height={Math.max(2, barH)}
-                rx={4}
-                fill={
-                  isSelected
-                    ? CHART_COLORS.primary
-                    : isOver
-                      ? CHART_COLORS.warnSoft
-                      : CHART_COLORS.primarySoft
-                }
-                stroke={
-                  isSelected
-                    ? CHART_COLORS.primary
-                    : isOver
-                      ? CHART_COLORS.warn
-                      : CHART_COLORS.primary
-                }
-                strokeWidth={isSelected ? 1.8 : 1.1}
-              />
+              {showDurationBars && (
+                <rect
+                  x={cx - barW / 2}
+                  y={barY}
+                  width={barW}
+                  height={Math.max(2, barH)}
+                  rx={4}
+                  fill={
+                    isSelected
+                      ? CHART_COLORS.primary
+                      : isOver
+                        ? CHART_COLORS.warnSoft
+                        : CHART_COLORS.primarySoft
+                  }
+                  stroke={
+                    isSelected
+                      ? CHART_COLORS.primary
+                      : isOver
+                        ? CHART_COLORS.warn
+                        : CHART_COLORS.primary
+                  }
+                  strokeWidth={isSelected || isHoveredBar ? 1.8 : 1.1}
+                  fillOpacity={softenBar ? 0.25 : emphasizeBar ? 0.96 : 0.85}
+                  className={SVG_MICRO_SCALE_CLASS}
+                  style={getSvgMicroScaleStyle(emphasizeBar, 'center bottom', isHoveredBar ? 1.05 : 1.03)}
+                />
+              )}
               {/* Suggested budget tick */}
-              {t.avgBudgetSec > 0 && (
+              {showBudgetTicks && t.avgBudgetSec > 0 && (
                 <line
                   x1={cx - barW / 2 - 4}
                   x2={cx + barW / 2 + 4}
                   y1={budgetY}
                   y2={budgetY}
-                  stroke={CHART_COLORS.muted}
-                  strokeWidth={1.3}
+                  stroke={hoveredLegend === 'budget' ? CHART_COLORS.fg : CHART_COLORS.muted}
+                  strokeWidth={hoveredLegend === 'budget' ? 2 : 1.3}
                   strokeDasharray="3,2"
+                  strokeOpacity={hoveredLegend !== null && hoveredLegend !== 'budget' ? 0.3 : 1}
+                  className={SVG_MICRO_SCALE_CLASS}
                 />
               )}
               <text
@@ -271,8 +316,8 @@ export function AssessmentTypeDualAxisChart({
                 y={padT + plotH + 15}
                 textAnchor="middle"
                 fontSize={10.5}
-                fontWeight={isSelected ? 600 : 500}
-                fill={isSelected ? CHART_COLORS.primary : CHART_COLORS.fg}
+                fontWeight={isSelected || isHoveredBar ? 600 : 500}
+                fill={isSelected || isHoveredBar ? CHART_COLORS.primary : CHART_COLORS.fg}
               >
                 {truncateLabel(isEn ? t.shortEn : t.shortZh, isEn ? 9 : 5)}
               </text>
@@ -292,40 +337,52 @@ export function AssessmentTypeDualAxisChart({
         })}
 
         {/* Accuracy Polyline & Points */}
-        {linePts.length > 1 && (
+        {showAccuracyLine && linePts.length > 1 && (
           <polyline
             fill="none"
             stroke={CHART_COLORS.ok}
-            strokeWidth={2}
+            strokeWidth={hoveredLegend === 'accuracy' ? 2.6 : 2}
+            strokeOpacity={hoveredLegend !== null && hoveredLegend !== 'accuracy' ? 0.25 : 1}
             strokeLinejoin="round"
             strokeLinecap="round"
             points={polylinePoints}
-            className="pointer-events-none"
+            className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
           />
         )}
-        {linePts.map(({ cx, y, item }) => (
-          <g key={`pt-${item.type}`} className="pointer-events-none">
-            <circle
-              cx={cx}
-              cy={y}
-              r={selectedTypes.includes(item.type) ? 5 : 3.8}
-              fill={CHART_COLORS.surface}
-              stroke={scorePctFillColor(item.accuracyPct)}
-              strokeWidth={2}
-            />
-            <text
-              x={cx}
-              y={Math.max(12, y - 8)}
-              textAnchor="middle"
-              fontSize={9.5}
-              fontWeight={600}
-              fill={scorePctInkColor(item.accuracyPct)}
-              className="font-mono"
+        {showAccuracyLine && linePts.map(({ cx, y, item }) => {
+          const isEmphasized = hovered === item.type || hoveredLegend === 'accuracy';
+          const isSoftened = hoveredLegend !== null && hoveredLegend !== 'accuracy';
+          return (
+            <g
+              key={`pt-${item.type}`}
+              className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
+              style={{
+                opacity: isSoftened ? 0.25 : 1,
+                ...getSvgMicroScaleStyle(isEmphasized, 'center', 1.12),
+              }}
             >
-              {item.accuracyPct}%
-            </text>
-          </g>
-        ))}
+              <circle
+                cx={cx}
+                cy={y}
+                r={selectedTypes.includes(item.type) || hovered === item.type ? 5.2 : 3.8}
+                fill={CHART_COLORS.surface}
+                stroke={scorePctFillColor(item.accuracyPct)}
+                strokeWidth={2}
+              />
+              <text
+                x={cx}
+                y={Math.max(12, y - 8)}
+                textAnchor="middle"
+                fontSize={9.5}
+                fontWeight={600}
+                fill={scorePctInkColor(item.accuracyPct)}
+                className="font-mono"
+              >
+                {item.accuracyPct}%
+              </text>
+            </g>
+          );
+        })}
       </svg>
       </div>
 
@@ -665,6 +722,12 @@ export function GapFirstNightingaleRoseChart({
   const isEn = locale === 'en';
   const [granularity, setGranularity] = useState<'module' | 'concept'>('module');
   const [activeSliceId, setActiveSliceId] = useState<string | null>(null);
+  const [hoveredSliceId, setHoveredSliceId] = useState<string | null>(null);
+  const [selectedTiers, setSelectedTiers] = useState<Array<'weak' | 'warn' | 'solid'>>([]);
+  const [hoveredTier, setHoveredTier] = useState<'weak' | 'warn' | 'solid' | null>(null);
+
+  const getSliceTier = (pct: number): 'weak' | 'warn' | 'solid' =>
+    pct >= 80 ? 'solid' : pct >= 60 ? 'warn' : 'weak';
 
   const slices: RoseSlice[] = useMemo(() => {
     if (granularity === 'module' && modules.length > 0) {
@@ -797,6 +860,19 @@ export function GapFirstNightingaleRoseChart({
   const stepDeg = 360 / slices.length;
   const gapDeg = slices.length > 1 ? 2.4 : 0;
 
+  const tierCounts = useMemo(() => {
+    const counts = { weak: 0, warn: 0, solid: 0 };
+    for (const s of slices) counts[getSliceTier(s.scorePct)]++;
+    return counts;
+  }, [slices]);
+
+  const hoveredSliceTier = hoveredSliceId
+    ? (() => {
+        const s = slices.find((sl) => sl.id === hoveredSliceId);
+        return s ? getSliceTier(s.scorePct) : null;
+      })()
+    : null;
+
   return (
     <div className="flex flex-1 flex-col justify-between gap-2.5">
       <div className="space-y-2">
@@ -818,9 +894,45 @@ export function GapFirstNightingaleRoseChart({
               ] as SegmentedControlItem<'module' | 'concept'>[]
             }
           />
-          <span className="text-[10.5px] text-muted-foreground">
-            {isEn ? 'Larger petal = bigger score gap' : '花瓣越长 = 失分缺口越大'}
-          </span>
+          <InteractiveChartLegendGroup ariaLabel={isEn ? 'Filter petals by score tier' : '按得分分层筛选花瓣'}>
+            {(
+              [
+                {
+                  key: 'weak' as const,
+                  label: isEn ? '<60% Gap' : '薄弱 <60%',
+                  color: CHART_COLORS.core,
+                },
+                {
+                  key: 'warn' as const,
+                  label: isEn ? '60–79%' : '待巩固 60–79%',
+                  color: CHART_COLORS.warn,
+                },
+                {
+                  key: 'solid' as const,
+                  label: isEn ? '≥80% Solid' : '稳健 ≥80%',
+                  color: CHART_COLORS.ok,
+                },
+              ] as const
+            ).map((tier) => {
+              const active = selectedTiers.includes(tier.key);
+              return (
+                <InteractiveChartLegendItem
+                  key={tier.key}
+                  mode="series"
+                  active={active}
+                  dimmed={selectedTiers.length > 0 && !active}
+                  hovered={hoveredTier === tier.key || hoveredSliceTier === tier.key}
+                  indicator="dot"
+                  color={tier.color}
+                  label={tier.label}
+                  count={tierCounts[tier.key]}
+                  onToggle={() => setSelectedTiers((prev) => toggleMultiSelectKey(prev, tier.key))}
+                  onHoverChange={(h) => setHoveredTier(h ? tier.key : null)}
+                  testId={`rose-legend-${tier.key}`}
+                />
+              );
+            })}
+          </InteractiveChartLegendGroup>
         </div>
 
         {/* Centered Full-Breathing Rose SVG (Zero side-card overlap & zero duplicate readout!) */}
@@ -860,6 +972,10 @@ export function GapFirstNightingaleRoseChart({
                   ? selectedModuleIds.includes(sl.id)
                   : selectedConceptIds.includes(sl.id);
               const isActive = activeSlice?.id === sl.id;
+              const sliceTier = getSliceTier(sl.scorePct);
+              const matchesTier = selectedTiers.length === 0 || selectedTiers.includes(sliceTier);
+              const isEmphasized = hoveredSliceId === sl.id || hoveredTier === sliceTier;
+              const isSoftenedByTierHover = hoveredTier !== null && hoveredTier !== sliceTier;
               const fill = scorePctFillColor(sl.scorePct);
 
               return (
@@ -869,7 +985,13 @@ export function GapFirstNightingaleRoseChart({
                   tabIndex={0}
                   aria-label={`${sl.fullLabel}: ${sl.scorePct}%`}
                   onPointerEnter={(e) => {
-                    if (e.pointerType === 'mouse') setActiveSliceId(sl.id);
+                    if (e.pointerType === 'mouse') {
+                      setActiveSliceId(sl.id);
+                      setHoveredSliceId(sl.id);
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    setHoveredSliceId((prev) => (prev === sl.id ? null : prev));
                   }}
                   onClick={(e) => {
                     const isTouch =
@@ -900,10 +1022,19 @@ export function GapFirstNightingaleRoseChart({
                   <path
                     d={petalPath}
                     fill={fill}
-                    fillOpacity={isSelected || isActive ? 0.88 : 0.54}
+                    fillOpacity={
+                      !matchesTier
+                        ? 0.16
+                        : isSoftenedByTierHover
+                          ? 0.24
+                          : isSelected || isActive || isEmphasized
+                            ? 0.9
+                            : 0.56
+                    }
                     stroke={isSelected ? CHART_COLORS.fg : fill}
-                    strokeWidth={isSelected ? 1.8 : 1.15}
-                    style={{ transition: 'fill-opacity 140ms ease' }}
+                    strokeWidth={isSelected || isEmphasized ? 1.8 : 1.15}
+                    className={SVG_MICRO_SCALE_CLASS}
+                    style={getSvgMicroScaleStyle(isEmphasized && matchesTier, 'center', 1.045)}
                   />
                   {slices.length <= 10 && (
                     <text
@@ -913,8 +1044,9 @@ export function GapFirstNightingaleRoseChart({
                         labelPos.x < cx - 10 ? 'end' : labelPos.x > cx + 10 ? 'start' : 'middle'
                       }
                       fontSize={10}
-                      fontWeight={isSelected || isActive ? 600 : 500}
-                      fill={isSelected ? CHART_COLORS.primary : CHART_COLORS.muted}
+                      fontWeight={isSelected || isActive || isEmphasized ? 600 : 500}
+                      fill={isSelected || isEmphasized ? CHART_COLORS.primary : CHART_COLORS.muted}
+                      style={{ opacity: matchesTier ? 1 : 0.35 }}
                     >
                       {sl.shortLabel}
                     </text>
@@ -1260,11 +1392,16 @@ export function SelfVsExamDumbbellChart({
 // 5. Full-Exam Pacing Pulse (Quick Range Pills + Desktop Brush Selection)
 // ---------------------------------------------------------------------------
 
+type PacingBarSeriesKey = 'correct' | 'missed' | 'time_sink';
+
 export function PacingPulseChart({
   pacing,
   totalQuestionCount,
   activeRange,
   onlyOverBudget,
+  highlightedQuadrants,
+  hoveredQuadrant,
+  onHoverQuadrant,
   onSelectRange,
   onToggleOverBudget,
   onClickQuestion,
@@ -1273,6 +1410,9 @@ export function PacingPulseChart({
   totalQuestionCount: number;
   activeRange?: [number, number];
   onlyOverBudget?: boolean;
+  highlightedQuadrants?: readonly SpeedAccuracyQuadrant[];
+  hoveredQuadrant?: SpeedAccuracyQuadrant | null;
+  onHoverQuadrant?: (quadrant: SpeedAccuracyQuadrant | null) => void;
   onSelectRange: (range: [number, number] | undefined) => void;
   onToggleOverBudget: () => void;
   onClickQuestion?: (questionId: string) => void;
@@ -1281,6 +1421,12 @@ export function PacingPulseChart({
   const isEn = locale === 'en';
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
+  const [customTooltipOpen, setCustomTooltipOpen] = useState(false);
+  const [selectedSeries, setSelectedSeries] = useState<PacingBarSeriesKey[]>([]);
+  const [hoveredSeries, setHoveredSeries] = useState<PacingBarSeriesKey | null>(null);
+  const [showBudgetLine, setShowBudgetLine] = useState(true);
+  const [showMaLine, setShowMaLine] = useState(true);
+  const [hoveredRefLine, setHoveredRefLine] = useState<'budget' | 'ma' | null>(null);
   const [brushDrag, setBrushDrag] = useState<{
     start: number;
     current: number;
@@ -1288,6 +1434,25 @@ export function PacingPulseChart({
     movedPx: number;
   } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const customPillWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!customTooltipOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (customPillWrapRef.current && !customPillWrapRef.current.contains(e.target as Node)) {
+        setCustomTooltipOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCustomTooltipOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [customTooltipOpen]);
 
   const pts = pacing.points;
   if (pts.length === 0) {
@@ -1296,6 +1461,18 @@ export function PacingPulseChart({
         {isEn ? 'No question pacing records yet.' : '当前暂无逐题节奏数据。'}
       </div>
     );
+  }
+
+  const getPointSeries = (p: (typeof pts)[number]): PacingBarSeriesKey =>
+    p.isTimeSink ? 'time_sink' : p.isCorrect ? 'correct' : 'missed';
+
+  const seriesCounts: Record<PacingBarSeriesKey, number> = {
+    correct: 0,
+    missed: 0,
+    time_sink: 0,
+  };
+  for (const p of pts) {
+    seriesCounts[getPointSeries(p)]++;
   }
 
   const svgW = 580;
@@ -1327,20 +1504,37 @@ export function PacingPulseChart({
     padT + plotH * (1 - clampNum(pacing.avgEstimatedSec, 0, maxSec) / maxSec);
 
   const third = Math.max(1, Math.ceil(totalQuestionCount / 3));
-  const quickRanges: Array<{ id: string; label: string; range?: [number, number] }> = [
-    { id: 'all', label: isEn ? 'All' : '全卷', range: undefined },
-    { id: 'early', label: isEn ? 'First 1/3' : '前 1/3', range: [0, Math.max(0, third - 1)] },
-    {
-      id: 'mid',
-      label: isEn ? 'Mid 1/3' : '中 1/3',
-      range: [third, Math.min(totalQuestionCount - 1, third * 2 - 1)],
-    },
-    {
-      id: 'late',
-      label: isEn ? 'Last 1/3' : '后 1/3',
-      range: [Math.min(totalQuestionCount - 1, third * 2), Math.max(0, totalQuestionCount - 1)],
-    },
-  ];
+  const quickRanges: Array<{ id: string; label: string; range?: [number, number] }> =
+    totalQuestionCount >= 3
+      ? [
+          { id: 'all', label: isEn ? 'All' : '全卷', range: undefined },
+          { id: 'early', label: isEn ? 'First 1/3' : '前 1/3', range: [0, Math.max(0, third - 1)] },
+          {
+            id: 'mid',
+            label: isEn ? 'Mid 1/3' : '中 1/3',
+            range: [third, Math.min(totalQuestionCount - 1, third * 2 - 1)],
+          },
+          {
+            id: 'late',
+            label: isEn ? 'Last 1/3' : '后 1/3',
+            range: [Math.min(totalQuestionCount - 1, third * 2), Math.max(0, totalQuestionCount - 1)],
+          },
+        ]
+      : [{ id: 'all', label: isEn ? 'All' : '全卷', range: undefined }];
+
+  const isFullRangeSelection = Boolean(
+    activeRange && activeRange[0] <= 0 && activeRange[1] >= Math.max(0, totalQuestionCount - 1),
+  );
+  const matchesPresetRange =
+    !activeRange ||
+    isFullRangeSelection ||
+    quickRanges.some(
+      (qr) =>
+        Boolean(qr.range) &&
+        qr.range![0] === activeRange[0] &&
+        qr.range![1] === activeRange[1],
+    );
+  const isCustomRangeActive = Boolean(activeRange && !matchesPresetRange);
 
   const clientXToSlotIdx = (clientX: number): number => {
     const svg = svgRef.current;
@@ -1352,6 +1546,7 @@ export function PacingPulseChart({
 
   const inspectedIdx = hoveredIdx ?? pinnedIdx;
   const hoveredPoint = inspectedIdx !== null ? pts[inspectedIdx] ?? null : null;
+  const hoveredBarSeries = hoveredIdx !== null && pts[hoveredIdx] ? getPointSeries(pts[hoveredIdx]) : null;
   const pinnedPoint = pinnedIdx !== null ? pts[pinnedIdx] ?? null : null;
   const brushRange: [number, number] | null =
     brushDrag && brushDrag.movedPx >= 6
@@ -1382,13 +1577,13 @@ export function PacingPulseChart({
 
   return (
     <div className="space-y-2.5">
-      {/* Touch-Friendly Quick Range Pills + Over-Budget Toggle */}
+      {/* Stage Quick-Range Pills + Dedicated Custom Brush Pill | Interactive 5-Item Multi-Select Legend */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1">
           {quickRanges.map((qr) => {
             const isActive =
               !onlyOverBudget &&
-              ((!qr.range && !activeRange) ||
+              ((!qr.range && (!activeRange || isFullRangeSelection)) ||
                 (Boolean(qr.range && activeRange) &&
                   qr.range![0] === activeRange![0] &&
                   qr.range![1] === activeRange![1]));
@@ -1396,9 +1591,12 @@ export function PacingPulseChart({
               <button
                 key={qr.id}
                 type="button"
-                onClick={() => onSelectRange(qr.range)}
+                onClick={() => {
+                  setCustomTooltipOpen(false);
+                  onSelectRange(qr.range);
+                }}
                 className={cn(
-                  'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                  'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-[transform,colors] duration-150 ease-out hover:scale-[1.03] motion-reduce:transform-none cursor-pointer',
                   isActive
                     ? 'border-primary bg-primary-soft text-primary'
                     : 'border-border bg-surface-subtle/50 text-muted-foreground hover:text-foreground',
@@ -1408,48 +1606,141 @@ export function PacingPulseChart({
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={onToggleOverBudget}
-            className={cn(
-              'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
-              onlyOverBudget
-                ? 'border-sem-warn bg-sem-warn-soft text-sem-warn'
-                : 'border-border bg-surface-subtle/50 text-muted-foreground hover:text-foreground',
+
+          {/* Dedicated Custom Brush Pill (Active w/ clear × when brushed; instructional tooltip when inactive) */}
+          <div ref={customPillWrapRef} className="relative inline-flex items-center">
+            {isCustomRangeActive && activeRange ? (
+              <div
+                data-testid="pacing-range-custom-pill"
+                data-active="true"
+                className="inline-flex items-center gap-1 rounded-full border border-primary bg-primary-soft pl-2.5 pr-1 py-0.5 text-[11px] font-medium text-primary transition-transform duration-150 ease-out hover:scale-[1.03] motion-reduce:transform-none"
+              >
+                <span className="tabular-nums whitespace-nowrap">
+                  {isEn
+                    ? `Custom Q${activeRange[0] + 1}–Q${activeRange[1] + 1}`
+                    : `自定义 Q${activeRange[0] + 1}–Q${activeRange[1] + 1}`}
+                </span>
+                <button
+                  type="button"
+                  data-testid="pacing-range-custom-clear"
+                  aria-label={isEn ? 'Clear custom range and reset to all' : '清除自定义题段并回到全卷'}
+                  onClick={() => {
+                    setCustomTooltipOpen(false);
+                    onSelectRange(undefined);
+                  }}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-primary hover:bg-primary/15 transition-colors cursor-pointer"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.75} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="pacing-range-custom-pill"
+                data-active="false"
+                aria-pressed={false}
+                aria-expanded={customTooltipOpen}
+                onClick={() => setCustomTooltipOpen((v) => !v)}
+                className={cn(
+                  'rounded-full border border-dashed px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                  customTooltipOpen
+                    ? 'border-primary/60 bg-primary-soft/35 text-primary'
+                    : 'border-border bg-surface-subtle/35 text-muted-foreground hover:text-foreground hover:border-border-strong',
+                )}
+              >
+                {isEn ? 'Custom' : '自定义'}
+              </button>
             )}
-          >
-            {isEn ? 'Over Budget Only' : '仅看超时题'}
-          </button>
+
+            {customTooltipOpen && !isCustomRangeActive && (
+              <div
+                role="tooltip"
+                data-testid="pacing-custom-brush-tooltip"
+                className="absolute left-0 top-full z-20 mt-1.5 w-64 rounded-lg border border-border-strong bg-surface px-3 py-2 text-[11px] leading-relaxed text-foreground shadow-md"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span>
+                    {isEn
+                      ? 'Press and drag horizontally across the bar chart below to select any continuous question range.'
+                      : '在下方柱状图按住鼠标左键横向拖拽，即可框选任意连续题段。'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={isEn ? 'Dismiss hint' : '关闭提示'}
+                    onClick={() => setCustomTooltipOpen(false)}
+                    className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <X className="h-3 w-3" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-[10.5px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: CHART_COLORS.ok }} />
-            {isEn ? 'Correct' : '正确'}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: CHART_COLORS.warn }} />
-            {isEn ? 'Missed' : '失分'}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: CHART_COLORS.core }} />
-            {isEn ? 'Time sink' : '超时卡壳'}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span
-              className="inline-block w-3 border-t border-dashed"
-              style={{ borderColor: CHART_COLORS.warn }}
-            />
-            {isEn ? 'Budget' : '预算线'}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span
-              className="inline-block w-3 border-t-2"
-              style={{ borderColor: CHART_COLORS.primary }}
-            />
-            {isEn ? '3Q trend' : '3题均线'}
-          </span>
-        </div>
+        <InteractiveChartLegendGroup ariaLabel={isEn ? 'Filter pacing series and reference lines' : '筛选答题节奏图例与辅助线'}>
+          <InteractiveChartLegendItem
+            mode="series"
+            active={selectedSeries.includes('correct')}
+            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('correct')}
+            hovered={hoveredSeries === 'correct' || hoveredBarSeries === 'correct'}
+            indicator="square"
+            color={CHART_COLORS.ok}
+            label={isEn ? 'Correct' : '正确'}
+            count={seriesCounts.correct}
+            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'correct'))}
+            onHoverChange={(h) => setHoveredSeries(h ? 'correct' : null)}
+            testId="pacing-legend-correct"
+          />
+          <InteractiveChartLegendItem
+            mode="series"
+            active={selectedSeries.includes('missed')}
+            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('missed')}
+            hovered={hoveredSeries === 'missed' || hoveredBarSeries === 'missed'}
+            indicator="square"
+            color={CHART_COLORS.warn}
+            label={isEn ? 'Missed' : '失分'}
+            count={seriesCounts.missed}
+            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'missed'))}
+            onHoverChange={(h) => setHoveredSeries(h ? 'missed' : null)}
+            testId="pacing-legend-missed"
+          />
+          <InteractiveChartLegendItem
+            mode="series"
+            active={selectedSeries.includes('time_sink')}
+            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('time_sink')}
+            hovered={hoveredSeries === 'time_sink' || hoveredBarSeries === 'time_sink'}
+            indicator="square"
+            color={CHART_COLORS.core}
+            label={isEn ? 'Time sink' : '超时卡壳'}
+            count={seriesCounts.time_sink}
+            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'time_sink'))}
+            onHoverChange={(h) => setHoveredSeries(h ? 'time_sink' : null)}
+            testId="pacing-legend-time-sink"
+          />
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showBudgetLine}
+            hovered={hoveredRefLine === 'budget'}
+            indicator="dashed-line"
+            color={CHART_COLORS.warn}
+            label={isEn ? 'Budget' : '预算线'}
+            onToggle={() => setShowBudgetLine((v) => !v)}
+            onHoverChange={(h) => setHoveredRefLine(h ? 'budget' : null)}
+            testId="pacing-legend-budget"
+          />
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showMaLine}
+            hovered={hoveredRefLine === 'ma'}
+            indicator="solid-line"
+            color={CHART_COLORS.primary}
+            label={isEn ? '3Q trend' : '3题均线'}
+            onToggle={() => setShowMaLine((v) => !v)}
+            onHoverChange={(h) => setHoveredRefLine(h ? 'ma' : null)}
+            testId="pacing-legend-ma"
+          />
+        </InteractiveChartLegendGroup>
       </div>
 
       {/* Interactive SVG with Desktop Drag-Brush (Decoupled from Drawer Open to prevent accidental pops) */}
@@ -1461,6 +1752,7 @@ export function PacingPulseChart({
         className="w-full h-auto overflow-visible select-none cursor-crosshair"
         onPointerDown={(e) => {
           if (e.pointerType !== 'mouse' || e.button !== 0) return;
+          setCustomTooltipOpen(false);
           e.currentTarget.setPointerCapture?.(e.pointerId);
           const idx = clientXToSlotIdx(e.clientX);
           setBrushDrag({ start: idx, current: idx, startX: e.clientX, movedPx: 0 });
@@ -1481,11 +1773,25 @@ export function PacingPulseChart({
           const wasDrag = brushDrag.movedPx >= 6;
           setBrushDrag(null);
           if (wasDrag && hi - lo >= 1) {
-            onSelectRange([pts[lo].index, pts[hi].index]);
+            const loIdx = pts[lo].index;
+            const hiIdx = pts[hi].index;
+            if (loIdx <= 0 && hiIdx >= Math.max(0, totalQuestionCount - 1)) {
+              onSelectRange(undefined);
+            } else {
+              onSelectRange([loIdx, hiIdx]);
+            }
           } else if (!wasDrag && pts[lo]) {
             // Single click pins question safely in readout bar (never abruptly opens drawer!)
             setPinnedIdx((prev) => (prev === lo ? null : lo));
           }
+        }}
+        onPointerCancel={(e) => {
+          if (brushDrag) {
+            e.currentTarget.releasePointerCapture?.(e.pointerId);
+            setBrushDrag(null);
+          }
+          setHoveredIdx(null);
+          onHoverQuadrant?.(null);
         }}
         onDoubleClick={(e) => {
           const idx = clientXToSlotIdx(e.clientX);
@@ -1494,8 +1800,10 @@ export function PacingPulseChart({
           }
         }}
         onPointerLeave={() => {
-          setHoveredIdx(null);
-          if (brushDrag) setBrushDrag(null);
+          if (!brushDrag) {
+            setHoveredIdx(null);
+            onHoverQuadrant?.(null);
+          }
         }}
       >
         {[0, 0.5, 1].map((f) => {
@@ -1525,15 +1833,20 @@ export function PacingPulseChart({
         })}
 
         {/* Average Suggested Time Reference Line */}
-        <line
-          x1={padL}
-          x2={svgW - padR}
-          y1={avgBudgetY}
-          y2={avgBudgetY}
-          stroke={CHART_COLORS.warn}
-          strokeWidth={1.2}
-          strokeDasharray="4,3"
-        />
+        {showBudgetLine && (
+          <line
+            data-testid="pacing-budget-line"
+            x1={padL}
+            x2={svgW - padR}
+            y1={avgBudgetY}
+            y2={avgBudgetY}
+            stroke={CHART_COLORS.warn}
+            strokeWidth={hoveredRefLine === 'budget' ? 2.1 : 1.2}
+            strokeOpacity={hoveredRefLine === 'ma' ? 0.25 : 1}
+            strokeDasharray="4,3"
+            className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
+          />
+        )}
 
         {/* Persistent Active Range Highlight (keeps full exam context interactive) */}
         {activeRange && !brushRange && (() => {
@@ -1579,20 +1892,49 @@ export function PacingPulseChart({
           const cx = padL + i * slotW + slotW / 2;
           const barH = (clampNum(p.actualSec, 0, maxSec) / maxSec) * plotH;
           const y = padT + plotH - barH;
-          const fill = p.isTimeSink
-            ? CHART_COLORS.core
-            : p.isCorrect
-              ? CHART_COLORS.ok
-              : CHART_COLORS.warn;
+          const seriesKey = getPointSeries(p);
+          const fill =
+            seriesKey === 'time_sink'
+              ? CHART_COLORS.core
+              : seriesKey === 'correct'
+                ? CHART_COLORS.ok
+                : CHART_COLORS.warn;
+          const matchesSeries = selectedSeries.length === 0 || selectedSeries.includes(seriesKey);
+          const matchesQuad =
+            !highlightedQuadrants ||
+            highlightedQuadrants.length === 0 ||
+            highlightedQuadrants.includes(p.quadrant);
           const inActiveSlice =
             (!activeRange || (p.index >= activeRange[0] && p.index <= activeRange[1])) &&
-            (!onlyOverBudget || p.isOverBudget);
-          const showLabel = pts.length <= 20 || i % Math.ceil(pts.length / 12) === 0 || i === pts.length - 1;
+            (!onlyOverBudget || p.isOverBudget) &&
+            matchesSeries &&
+            matchesQuad;
+          const isHoveredBar = hoveredIdx === i || pinnedIdx === i;
+          const isLegendHovered = hoveredSeries !== null && hoveredSeries === seriesKey;
+          const isQuadHovered = hoveredQuadrant != null && hoveredQuadrant === p.quadrant;
+          const isSoftenedByHover =
+            (hoveredSeries !== null && hoveredSeries !== seriesKey) ||
+            (hoveredQuadrant != null && hoveredQuadrant !== p.quadrant) ||
+            hoveredRefLine !== null;
+          const isEmphasized = (isHoveredBar || isLegendHovered || isQuadHovered) && inActiveSlice;
+          const labelStep = pts.length <= 18 ? 1 : Math.ceil(pts.length / 10);
+          const showLabel =
+            labelStep === 1 ||
+            i === 0 ||
+            i === pts.length - 1 ||
+            (i % labelStep === 0 && pts.length - 1 - i >= Math.max(2, Math.ceil(labelStep * 0.6)));
 
           return (
             <g
               key={p.questionId}
-              onMouseEnter={() => setHoveredIdx(i)}
+              onMouseEnter={() => {
+                setHoveredIdx(i);
+                onHoverQuadrant?.(p.quadrant);
+              }}
+              onMouseLeave={() => {
+                setHoveredIdx((prev) => (prev === i ? null : prev));
+                onHoverQuadrant?.(null);
+              }}
             >
               <rect
                 x={cx - barW / 2}
@@ -1601,12 +1943,29 @@ export function PacingPulseChart({
                 height={Math.max(2, barH)}
                 rx={2.5}
                 fill={fill}
-                fillOpacity={!inActiveSlice ? 0.2 : hoveredIdx === i || pinnedIdx === i ? 0.95 : 0.72}
-                stroke={pinnedIdx === i ? CHART_COLORS.fg : 'none'}
-                strokeWidth={pinnedIdx === i ? 1.4 : 0}
+                fillOpacity={
+                  !inActiveSlice
+                    ? 0.16
+                    : isSoftenedByHover
+                      ? 0.24
+                      : isEmphasized
+                        ? 0.96
+                        : 0.74
+                }
+                stroke={pinnedIdx === i ? CHART_COLORS.fg : isEmphasized ? fill : 'none'}
+                strokeWidth={pinnedIdx === i ? 1.4 : isEmphasized ? 0.9 : 0}
+                className={SVG_MICRO_SCALE_CLASS}
+                style={getSvgMicroScaleStyle(isEmphasized, 'center bottom', isHoveredBar ? 1.05 : 1.04)}
               />
-              {p.isTimeSink && (
-                <circle cx={cx} cy={Math.max(padT + 3, y - 5)} r={2.5} fill={CHART_COLORS.core} />
+              {p.isTimeSink && inActiveSlice && (
+                <circle
+                  cx={cx}
+                  cy={Math.max(padT + 3, y - 5)}
+                  r={isEmphasized ? 3 : 2.5}
+                  fill={CHART_COLORS.core}
+                  fillOpacity={isSoftenedByHover ? 0.25 : 1}
+                  className={SVG_MICRO_SCALE_CLASS}
+                />
               )}
               {showLabel && (
                 <text
@@ -1614,7 +1973,8 @@ export function PacingPulseChart({
                   y={padT + plotH + 14}
                   textAnchor="middle"
                   fontSize={9}
-                  fill={CHART_COLORS.muted}
+                  fontWeight={isEmphasized ? 600 : 400}
+                  fill={isEmphasized ? CHART_COLORS.fg : CHART_COLORS.muted}
                   className="font-mono"
                 >
                   Q{p.index + 1}
@@ -1625,14 +1985,16 @@ export function PacingPulseChart({
         })}
 
         {/* 3-Question Moving Average Trendline */}
-        {pts.length >= 3 && (
+        {showMaLine && pts.length >= 3 && (
           <polyline
+            data-testid="pacing-ma-line"
             fill="none"
             stroke={CHART_COLORS.primary}
-            strokeWidth={1.8}
+            strokeWidth={hoveredRefLine === 'ma' ? 2.6 : 1.8}
+            strokeOpacity={hoveredRefLine === 'budget' ? 0.25 : 1}
             strokeLinejoin="round"
             points={maPoints}
-            className="pointer-events-none"
+            className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
           />
         )}
       </svg>
@@ -1882,9 +2244,18 @@ export function ConfidenceAndHabitsPanel({
   eliminationAudit,
   answerChangeAudit,
   quadrants,
+  selectedQuadrants,
+  onToggleQuadrant,
+  hoveredQuadrant,
+  onHoverQuadrant,
   selectedCertainties,
   onSelectCertainty,
+  selectedConfidences,
+  onToggleConfidence,
   onFilterEliminatedCorrect,
+  eliminatedCorrectActive = false,
+  onFilterAnswerChanges,
+  answerChangesActive = false,
   onFilterLossReason,
 }: {
   facts: readonly QuestionDiagnosticFact[];
@@ -1893,14 +2264,51 @@ export function ConfidenceAndHabitsPanel({
   eliminationAudit: EliminationAuditSummary;
   answerChangeAudit: AnswerChangeAuditDiagnostic;
   quadrants?: SpeedAccuracyDiagnostic;
+  selectedQuadrants?: readonly SpeedAccuracyQuadrant[];
+  onToggleQuadrant?: (q: SpeedAccuracyQuadrant) => void;
+  hoveredQuadrant?: SpeedAccuracyQuadrant | null;
+  onHoverQuadrant?: (q: SpeedAccuracyQuadrant | null) => void;
   selectedCertainties: readonly BehavioralCertainty[];
   onSelectCertainty: (c: BehavioralCertainty) => void;
+  selectedConfidences?: readonly ConfidenceLevel[];
+  onToggleConfidence?: (c: ConfidenceLevel) => void;
   onFilterEliminatedCorrect: () => void;
+  eliminatedCorrectActive?: boolean;
+  onFilterAnswerChanges?: () => void;
+  answerChangesActive?: boolean;
   onFilterLossReason?: (reason: LossReasonKey) => void;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const useExplicit = adaptiveProfile.explicitConfidenceTier !== 'degraded';
+  const [localSelectedQuads, setLocalSelectedQuads] = useState<SpeedAccuracyQuadrant[]>([]);
+  const [localHoveredQuad, setLocalHoveredQuad] = useState<SpeedAccuracyQuadrant | null>(null);
+  const [localSelectedConf, setLocalSelectedConf] = useState<ConfidenceLevel[]>([]);
+
+  const activeQuads = selectedQuadrants ?? localSelectedQuads;
+  const effectiveHoverQuad = hoveredQuadrant !== undefined ? hoveredQuadrant : localHoveredQuad;
+  const activeConfidences = selectedConfidences ?? localSelectedConf;
+
+  const handleToggleQuad = (q: SpeedAccuracyQuadrant, fallbackLoss?: LossReasonKey) => {
+    if (onToggleQuadrant) {
+      onToggleQuadrant(q);
+    } else {
+      setLocalSelectedQuads((prev) => toggleMultiSelectKey(prev, q));
+      if (fallbackLoss && onFilterLossReason) {
+        onFilterLossReason(fallbackLoss);
+      }
+    }
+  };
+
+  const handleHoverQuad = (q: SpeedAccuracyQuadrant | null) => {
+    setLocalHoveredQuad(q);
+    onHoverQuadrant?.(q);
+  };
+
+  const handleToggleConf = (c: ConfidenceLevel) => {
+    if (onToggleConfidence) onToggleConfidence(c);
+    else setLocalSelectedConf((prev) => toggleMultiSelectKey(prev, c));
+  };
 
   const quadTotal = quadrants
     ? quadrants.counts.fast_right +
@@ -1928,9 +2336,49 @@ export function ConfidenceAndHabitsPanel({
 
   const certaintyRows: BehavioralCertainty[] = ['decisive', 'hesitant', 'stalled', 'rapid_guess'];
 
+  const quadItems: Array<{
+    key: SpeedAccuracyQuadrant;
+    labelZh: string;
+    labelEn: string;
+    color: string;
+    ink: string;
+    lossReason?: LossReasonKey;
+  }> = [
+    {
+      key: 'fast_right',
+      labelZh: '快而准',
+      labelEn: 'Fast & Right',
+      color: CHART_COLORS.ok,
+      ink: CHART_COLORS.okInk,
+    },
+    {
+      key: 'slow_right',
+      labelZh: '稳而慢',
+      labelEn: 'Slow & Right',
+      color: CHART_COLORS.primary,
+      ink: CHART_COLORS.primary,
+    },
+    {
+      key: 'fast_wrong',
+      labelZh: '冲动快错',
+      labelEn: 'Rushed Miss',
+      color: CHART_COLORS.warn,
+      ink: CHART_COLORS.warnInk,
+      lossReason: 'rushed_mistake',
+    },
+    {
+      key: 'slow_wrong',
+      labelZh: '死磕慢错',
+      labelEn: 'Slow Miss',
+      color: CHART_COLORS.core,
+      ink: CHART_COLORS.coreInk,
+      lossReason: 'time_sink',
+    },
+  ];
+
   return (
     <div className="space-y-3 text-xs">
-      {/* Speed × Accuracy 4-Quadrant Distribution Strip (Complements Pacing Pulse side-by-side) */}
+      {/* Speed × Accuracy 4-Quadrant Interactive Distribution Strip (Bidirectionally linked to Pacing Pulse) */}
       {quadrants && quadTotal > 0 && (
         <div
           data-testid="speed-accuracy-quadrant-strip"
@@ -1941,98 +2389,110 @@ export function ConfidenceAndHabitsPanel({
               {isEn ? 'Speed × Accuracy Quadrants' : '速度 × 准确率四象限分布'}
             </span>
             <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-              {quadTotal} {isEn ? 'items' : '题'}
+              {activeQuads.length > 0
+                ? isEn
+                  ? `${activeQuads.length} selected · ${quadTotal} items`
+                  : `已选 ${activeQuads.length} 项 · 共 ${quadTotal} 题`
+                : `${quadTotal} ${isEn ? 'items' : '题'}`}
             </span>
           </div>
-          <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
-            {(
-              [
-                ['fast_right', CHART_COLORS.ok],
-                ['slow_right', CHART_COLORS.primary],
-                ['fast_wrong', CHART_COLORS.warn],
-                ['slow_wrong', CHART_COLORS.core],
-              ] as const
-            ).map(([k, color]) => {
-              const cnt = quadrants.counts[k];
+
+          {/* Interactive Proportional Distribution Bar (Bidirectionally linked with 4 cards below) */}
+          <div
+            role="group"
+            aria-label={isEn ? 'Speed accuracy distribution bar' : '速度准确率四象限比例条'}
+            className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle"
+          >
+            {quadItems.map((q) => {
+              const cnt = quadrants.counts[q.key];
               if (cnt <= 0) return null;
+              const isSelected = activeQuads.includes(q.key);
+              const isHovered = effectiveHoverQuad === q.key;
+              const isDimmed =
+                (activeQuads.length > 0 && !isSelected) ||
+                (effectiveHoverQuad !== null && !isHovered);
               return (
-                <div
-                  key={k}
-                  style={{ width: `${(cnt / quadTotal) * 100}%`, backgroundColor: color }}
+                <button
+                  key={q.key}
+                  type="button"
+                  data-testid={`speed-quadrant-bar-${q.key}`}
+                  aria-label={`${isEn ? q.labelEn : q.labelZh}: ${cnt}`}
+                  aria-pressed={isSelected}
+                  onClick={() => handleToggleQuad(q.key, q.lossReason)}
+                  onMouseEnter={() => handleHoverQuad(q.key)}
+                  onMouseLeave={() => handleHoverQuad(null)}
+                  className="h-full cursor-pointer transition-[opacity,filter,transform] duration-150 ease-out motion-reduce:transform-none focus-visible:outline-none"
+                  style={{
+                    width: `${(cnt / quadTotal) * 100}%`,
+                    backgroundColor: q.color,
+                    opacity: isDimmed ? 0.24 : 1,
+                    filter: isHovered ? 'brightness(1.08)' : undefined,
+                  }}
                 />
               );
             })}
           </div>
+
+          {/* All 4 Quadrant Cards: Multi-Select Interactive + Hover Micro-Scale */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 tabular-nums">
-            {(
-              [
-                {
-                  key: 'fast_right' as const,
-                  labelZh: '快而准',
-                  labelEn: 'Fast & Right',
-                  color: CHART_COLORS.ok,
-                  ink: CHART_COLORS.okInk,
-                  lossReason: undefined,
-                },
-                {
-                  key: 'slow_right' as const,
-                  labelZh: '稳而慢',
-                  labelEn: 'Slow & Right',
-                  color: CHART_COLORS.primary,
-                  ink: CHART_COLORS.primary,
-                  lossReason: undefined,
-                },
-                {
-                  key: 'fast_wrong' as const,
-                  labelZh: '冲动快错',
-                  labelEn: 'Rushed Miss',
-                  color: CHART_COLORS.warn,
-                  ink: CHART_COLORS.warnInk,
-                  lossReason: 'rushed_mistake' as LossReasonKey,
-                },
-                {
-                  key: 'slow_wrong' as const,
-                  labelZh: '死磕慢错',
-                  labelEn: 'Slow Miss',
-                  color: CHART_COLORS.core,
-                  ink: CHART_COLORS.coreInk,
-                  lossReason: 'time_sink' as LossReasonKey,
-                },
-              ] as const
-            ).map((q) => {
+            {quadItems.map((q) => {
               const cnt = quadrants.counts[q.key];
               const pct = Math.round((cnt / quadTotal) * 100);
-              const clickable = Boolean(q.lossReason && onFilterLossReason && cnt > 0);
-              return clickable ? (
+              const isSelected = activeQuads.includes(q.key);
+              const isHovered = effectiveHoverQuad === q.key;
+              const isDimmed = activeQuads.length > 0 && !isSelected;
+
+              return (
                 <button
                   key={q.key}
                   type="button"
-                  onClick={() => onFilterLossReason?.(q.lossReason!)}
-                  className="rounded-lg border border-border/80 bg-surface-subtle/30 px-2 py-1.5 text-left hover:border-primary/45 transition-colors cursor-pointer"
+                  data-testid={`speed-quadrant-card-${q.key}`}
+                  data-active={isSelected ? 'true' : 'false'}
+                  aria-pressed={isSelected}
+                  disabled={cnt === 0 && !isSelected}
+                  onClick={() => handleToggleQuad(q.key, q.lossReason)}
+                  onMouseEnter={() => handleHoverQuad(q.key)}
+                  onMouseLeave={() => handleHoverQuad(null)}
+                  onFocus={() => handleHoverQuad(q.key)}
+                  onBlur={() => handleHoverQuad(null)}
+                  className={cn(
+                    'rounded-lg border px-2 py-1.5 text-left transition-[transform,opacity,border-color,background-color] duration-150 ease-out',
+                    'hover:scale-[1.03] active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                    cnt === 0 && !isSelected ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
+                    isHovered && 'scale-[1.03]',
+                    isSelected
+                      ? 'shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                      : isDimmed
+                        ? 'border-border/65 bg-surface-subtle/20 opacity-55 hover:opacity-100'
+                        : 'border-border/80 bg-surface-subtle/30 hover:border-border-strong',
+                  )}
+                  style={
+                    isSelected
+                      ? {
+                          borderColor: `color-mix(in srgb, ${q.color} 70%, var(--border))`,
+                          backgroundColor: `color-mix(in srgb, ${q.color} 11%, var(--surface))`,
+                        }
+                      : isHovered
+                        ? {
+                            borderColor: `color-mix(in srgb, ${q.color} 55%, var(--border))`,
+                          }
+                        : undefined
+                  }
                 >
-                  <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
-                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: q.color }} />
-                    <span className="truncate">{isEn ? q.labelEn : q.labelZh}</span>
-                  </div>
-                  <div className="mt-0.5 flex items-baseline gap-1 font-mono text-xs">
-                    <strong style={{ color: q.ink }}>{cnt}</strong>
-                    <span className="text-[10px] text-muted-foreground">{pct}%</span>
-                  </div>
-                </button>
-              ) : (
-                <div
-                  key={q.key}
-                  className="rounded-lg border border-border/75 bg-surface-subtle/20 px-2 py-1.5"
-                >
-                  <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
-                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: q.color }} />
-                    <span className="truncate">{isEn ? q.labelEn : q.labelZh}</span>
+                  <div className="flex items-center justify-between gap-1 text-[10.5px] text-muted-foreground">
+                    <span className="flex items-center gap-1 min-w-0">
+                      <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: q.color }} />
+                      <span className={cn('truncate', isSelected && 'font-medium text-foreground')}>
+                        {isEn ? q.labelEn : q.labelZh}
+                      </span>
+                    </span>
                   </div>
                   <div className="mt-0.5 flex items-baseline gap-1 font-mono text-xs">
                     <strong style={{ color: cnt > 0 ? q.ink : undefined }}>{cnt}</strong>
                     <span className="text-[10px] text-muted-foreground">{pct}%</span>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -2070,18 +2530,43 @@ export function ConfidenceAndHabitsPanel({
           <div className="grid grid-cols-3 gap-2 tabular-nums">
             {(
               [
-                ['sure', isEn ? 'Confident' : '确定', 'ok'],
-                ['unsure', isEn ? 'Unsure' : '犹豫', 'warn'],
-                ['guess', isEn ? 'Guess' : '蒙的', 'core'],
+                ['sure', isEn ? 'Confident' : '确定', CHART_COLORS.ok],
+                ['unsure', isEn ? 'Unsure' : '犹豫', CHART_COLORS.warn],
+                ['guess', isEn ? 'Guess' : '蒙的', CHART_COLORS.core],
               ] as const
-            ).map(([key, label]) => {
+            ).map(([key, label, toneColor]) => {
               const cell = confidenceCalibration.matrix[key];
               const total = cell.right + cell.wrong;
               const acc = total > 0 ? Math.round((cell.right / total) * 100) : null;
+              const isSel = activeConfidences.includes(key);
+              const isDim = activeConfidences.length > 0 && !isSel;
               return (
-                <div
+                <button
                   key={key}
-                  className="rounded-lg border border-border bg-surface-subtle/35 p-2.5 space-y-1"
+                  type="button"
+                  data-testid={`confidence-card-${key}`}
+                  aria-pressed={isSel}
+                  disabled={total === 0 && !isSel}
+                  onClick={() => handleToggleConf(key)}
+                  className={cn(
+                    'rounded-lg border p-2.5 text-left space-y-1 transition-[transform,opacity,border-color,background-color] duration-150 ease-out',
+                    'hover:scale-[1.03] active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                    total === 0 && !isSel ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
+                    isSel
+                      ? 'shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                      : isDim
+                        ? 'border-border/65 bg-surface-subtle/20 opacity-55 hover:opacity-100'
+                        : 'border-border bg-surface-subtle/35 hover:border-border-strong',
+                  )}
+                  style={
+                    isSel
+                      ? {
+                          borderColor: `color-mix(in srgb, ${toneColor} 70%, var(--border))`,
+                          backgroundColor: `color-mix(in srgb, ${toneColor} 11%, var(--surface))`,
+                        }
+                      : undefined
+                  }
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-foreground">{label}</span>
@@ -2097,7 +2582,7 @@ export function ConfidenceAndHabitsPanel({
                       {isEn ? `✕ ${cell.wrong}` : `错 ${cell.wrong}`}
                     </span>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -2107,16 +2592,23 @@ export function ConfidenceAndHabitsPanel({
               const cell = confidenceCalibration.behavioralMatrix[c];
               const total = cell.right + cell.wrong;
               const isSel = selectedCertainties.includes(c);
+              const isDim = selectedCertainties.length > 0 && !isSel;
               return (
                 <button
                   key={c}
                   type="button"
+                  data-testid={`certainty-card-${c}`}
+                  aria-pressed={isSel}
                   onClick={() => onSelectCertainty(c)}
                   className={cn(
-                    'rounded-lg border p-2.5 text-left transition-colors cursor-pointer space-y-1',
+                    'rounded-lg border p-2.5 text-left space-y-1 transition-[transform,opacity,border-color,background-color] duration-150 ease-out cursor-pointer',
+                    'hover:scale-[1.03] active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
                     isSel
                       ? 'border-primary bg-primary-soft/35'
-                      : 'border-border bg-surface-subtle/35 hover:border-primary/40',
+                      : isDim
+                        ? 'border-border/65 bg-surface-subtle/20 opacity-55 hover:opacity-100'
+                        : 'border-border bg-surface-subtle/35 hover:border-primary/40',
                   )}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -2174,10 +2666,30 @@ export function ConfidenceAndHabitsPanel({
         </div>
       )}
 
-      {/* Elimination Audit & Answer-Change Summary */}
+      {/* Elimination Audit & Answer-Change Summary (Interactive Micro-Scale Cards) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {(adaptiveProfile.eliminationBlockEnabled || eliminationAudit.eliminatedCorrectCount > 0) && (
-          <div className="rounded-lg border border-border/80 bg-surface-subtle/25 p-3 space-y-1.5">
+          <button
+            type="button"
+            data-testid="habit-elimination-card"
+            aria-pressed={eliminatedCorrectActive}
+            disabled={eliminationAudit.eliminatedCorrectCount === 0 && !eliminatedCorrectActive}
+            onClick={() => {
+              if (eliminationAudit.eliminatedCorrectCount > 0 || eliminatedCorrectActive) {
+                onFilterEliminatedCorrect();
+              }
+            }}
+            className={cn(
+              'rounded-lg border p-3 text-left space-y-1.5 transition-[transform,border-color,background-color] duration-150 ease-out',
+              'motion-reduce:transform-none motion-reduce:transition-none',
+              eliminationAudit.eliminatedCorrectCount > 0 || eliminatedCorrectActive
+                ? 'cursor-pointer hover:scale-[1.02] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+                : 'cursor-default',
+              eliminatedCorrectActive
+                ? 'border-sem-core bg-sem-core-soft/35'
+                : 'border-border/80 bg-surface-subtle/25 hover:border-border-strong',
+            )}
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                 <Strikethrough className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
@@ -2195,21 +2707,37 @@ export function ConfidenceAndHabitsPanel({
                 : `在 ${eliminationAudit.usedQuestionCount} 题使用排除法（共划除 ${eliminationAudit.totalEliminations} 项）。`}
             </p>
             {eliminationAudit.eliminatedCorrectCount > 0 && (
-              <button
-                type="button"
-                onClick={onFilterEliminatedCorrect}
-                className="inline-flex items-center gap-1 rounded bg-sem-core-soft px-2 py-1 text-[11px] font-medium text-sem-core hover:underline cursor-pointer"
-              >
+              <span className="inline-flex items-center gap-1 rounded bg-sem-core-soft px-2 py-0.5 text-[10.5px] font-medium text-sem-core whitespace-nowrap">
                 <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                {isEn
-                  ? `Struck out correct answer on ${eliminationAudit.eliminatedCorrectCount} item(s) — filter`
-                  : `有 ${eliminationAudit.eliminatedCorrectCount} 题误排了正确答案 · 点击定位`}
-              </button>
+                {eliminatedCorrectActive
+                  ? isEn
+                    ? `${eliminationAudit.eliminatedCorrectCount} filtered · Reset`
+                    : `已筛 ${eliminationAudit.eliminatedCorrectCount} 题误排正解 · 取消`
+                  : isEn
+                    ? `Struck out right key (${eliminationAudit.eliminatedCorrectCount}) · Filter`
+                    : `误排正解 ${eliminationAudit.eliminatedCorrectCount} 题 · 点击定位`}
+              </span>
             )}
-          </div>
+          </button>
         )}
 
-        <div className="rounded-lg border border-border/80 bg-surface-subtle/25 p-3 space-y-1">
+        <button
+          type="button"
+          data-testid="habit-answer-change-card"
+          aria-pressed={answerChangesActive}
+          disabled={!onFilterAnswerChanges || (answerChangeAudit.questionsChanged === 0 && !answerChangesActive)}
+          onClick={() => onFilterAnswerChanges?.()}
+          className={cn(
+            'rounded-lg border p-3 text-left space-y-1 transition-[transform,border-color,background-color] duration-150 ease-out',
+            'motion-reduce:transform-none motion-reduce:transition-none',
+            onFilterAnswerChanges && (answerChangeAudit.questionsChanged > 0 || answerChangesActive)
+              ? 'cursor-pointer hover:scale-[1.02] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+              : 'cursor-default',
+            answerChangesActive
+              ? 'border-primary bg-primary-soft/30'
+              : 'border-border/80 bg-surface-subtle/25 hover:border-border-strong',
+          )}
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-foreground">
               {isEn ? 'Answer Revision Audit' : '改答案盈亏统计'}
@@ -2225,7 +2753,18 @@ export function ConfidenceAndHabitsPanel({
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             {isEn ? answerChangeAudit.verdictEn : answerChangeAudit.verdictZh}
           </p>
-        </div>
+          {onFilterAnswerChanges && answerChangeAudit.questionsChanged > 0 && (
+            <span className="inline-block text-[10.5px] font-medium text-primary">
+              {answerChangesActive
+                ? isEn
+                  ? 'Showing revised items · Click to clear'
+                  : '已筛出改答题目 · 再点取消'
+                : isEn
+                  ? 'Click to filter revised items →'
+                  : '点击筛出改过答案的题 →'}
+            </span>
+          )}
+        </button>
       </div>
     </div>
   );

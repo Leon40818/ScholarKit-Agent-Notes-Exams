@@ -263,185 +263,198 @@ export function GraphViewportShell({
     <div
       data-testid={testId}
       className={cn(
-        'space-y-3',
         isFullscreen && !externalFullscreen &&
           'fixed inset-y-0 left-0 right-0 z-40 flex flex-col bg-background p-4 sm:p-5 sk-drawer-aware-fixed-top',
         isFullscreen && externalFullscreen && 'flex flex-1 min-h-0 flex-col',
         className,
       )}
     >
-      {toolbar}
-
+      {/* Unified Single-Surface Workspace Container (C12: Canvas + Optional Toolbar + 1px Vertical Hairline Sidebar) */}
       <div
         className={cn(
-          sidebar ? 'flex flex-col gap-3 lg:flex-row lg:items-stretch' : 'relative',
+          'flex flex-col overflow-hidden rounded-xl border border-border bg-surface',
           isFullscreen ? 'flex-1 min-h-0' : '',
-          !sidebar && isFullscreen ? 'flex flex-col' : '',
         )}
       >
+        {toolbar ? (
+          <div className="shrink-0 border-b border-border/75 bg-surface">
+            {toolbar}
+          </div>
+        ) : null}
+
         <div
           className={cn(
-            'relative',
-            sidebar ? 'flex-1 min-w-0' : '',
-            isFullscreen ? 'flex flex-1 min-h-0 flex-col' : '',
+            sidebar
+              ? 'flex flex-col divide-y divide-border/80 lg:flex-row lg:items-stretch lg:divide-y-0 lg:divide-x'
+              : 'relative',
+            isFullscreen ? 'flex-1 min-h-0' : '',
+            !sidebar && isFullscreen ? 'flex flex-col' : '',
           )}
         >
-          {children}
-
-          {/* Unified Bottom-Right Floating Zoom & View Controls HUD */}
           <div
-            data-graph-hud="true"
-            onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-surface/94 p-1 shadow-lg backdrop-blur-sm"
+            className={cn(
+              'relative',
+              sidebar ? 'flex-1 min-w-0' : '',
+              isFullscreen ? 'flex flex-1 min-h-0 flex-col' : '',
+            )}
           >
-            {infoContent && (
-              <>
+            {children}
+
+            {/* Unified Bottom-Right Floating Zoom & View Controls HUD */}
+            <div
+              data-graph-hud="true"
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-surface/94 p-1 shadow-lg backdrop-blur-sm"
+            >
+              {infoContent && (
+                <>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={infoOpen ? 'secondary' : 'ghost'}
+                    data-testid="graph-info-btn"
+                    aria-expanded={infoOpen}
+                    onClick={() => setInfoOpen((v) => !v)}
+                    title={isEn ? 'Graph legend, metrics & controls' : '图例、指标口径与操作说明'}
+                    className="h-7 px-2 text-[11px]"
+                  >
+                    <Info className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span className="hidden sm:inline">{isEn ? 'Guide' : '说明'}</span>
+                  </Button>
+                  <div className="h-4 w-px bg-border mx-0.5" />
+                </>
+              )}
+              {!showMinimap && (
                 <Button
                   type="button"
-                  size="xs"
-                  variant={infoOpen ? 'secondary' : 'ghost'}
-                  data-testid="graph-info-btn"
-                  aria-expanded={infoOpen}
-                  onClick={() => setInfoOpen((v) => !v)}
-                  title={isEn ? 'Graph legend, metrics & controls' : '图例、指标口径与操作说明'}
-                  className="h-7 px-2 text-[11px]"
-                >
-                  <Info className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span className="hidden sm:inline">{isEn ? 'Guide' : '说明'}</span>
-                </Button>
-                <div className="h-4 w-px bg-border mx-0.5" />
-              </>
-            )}
-            {!showMinimap && (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="hidden sm:inline-flex h-7 w-7"
-                onClick={onShowMinimap}
-                title={isEn ? 'Show minimap' : '展开缩略图'}
-                aria-label={isEn ? 'Show minimap' : '展开缩略图'}
-              >
-                <MapIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </Button>
-            )}
-            {wheelMode && onToggleWheelMode && (
-              <>
-                <Button
-                  type="button"
-                  size="xs"
+                  size="icon"
                   variant="ghost"
-                  className="hidden md:inline-flex h-7 px-2 text-[11px]"
-                  onClick={onToggleWheelMode}
-                  title={
-                    isEn
-                      ? 'Switch mouse wheel mode (Zoom vs Pan)'
-                      : '切换鼠标滚轮行为（滚轮缩放 vs 滚轮平移）'
-                  }
+                  className="hidden sm:inline-flex h-7 w-7"
+                  onClick={onShowMinimap}
+                  title={isEn ? 'Show minimap' : '展开缩略图'}
+                  aria-label={isEn ? 'Show minimap' : '展开缩略图'}
                 >
-                  <Move className="h-3 w-3" strokeWidth={1.75} />
-                  {wheelMode === 'zoom'
-                    ? isEn
-                      ? 'Wheel: Zoom'
-                      : '滚轮缩放'
-                    : isEn
-                      ? 'Wheel: Pan'
-                      : '滚轮平移'}
+                  <MapIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </Button>
-                <div className="h-4 w-px bg-border mx-0.5 hidden md:block" />
-              </>
-            )}
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={onZoomOut}
-              title={isEn ? 'Zoom out (-)' : '缩小 (-)'}
-              aria-label={isEn ? 'Zoom out graph' : '缩小图谱'}
-            >
-              <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </Button>
-            <button
-              type="button"
-              onClick={onReset100}
-              title={isEn ? 'Reset to 100% scale' : '重置为 100% 清晰比例'}
-              aria-label={isEn ? 'Reset zoom to 100%' : '重置缩放为 100%'}
-              className="min-w-[46px] rounded px-1.5 py-1 font-mono text-[11px] font-medium text-foreground hover:bg-surface-subtle cursor-pointer tabular-nums"
-            >
-              {Math.round(scale * 100)}%
-            </button>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={onZoomIn}
-              title={isEn ? 'Zoom in (+)' : '放大 (+)'}
-              aria-label={isEn ? 'Zoom in graph' : '放大图谱'}
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="h-7 px-2 text-[11px]"
-              onClick={onFitView}
-              title={isEn ? 'Fit entire graph to view' : '缩放至整图全览'}
-            >
-              <Eye className="h-3 w-3" strokeWidth={1.75} />
-              {isEn ? 'Fit' : '全览'}
-            </Button>
-            {onResetLayout && (
+              )}
+              {wheelMode && onToggleWheelMode && (
+                <>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="hidden md:inline-flex h-7 px-2 text-[11px]"
+                    onClick={onToggleWheelMode}
+                    title={
+                      isEn
+                        ? 'Switch mouse wheel mode (Zoom vs Pan)'
+                        : '切换鼠标滚轮行为（滚轮缩放 vs 滚轮平移）'
+                    }
+                  >
+                    <Move className="h-3 w-3" strokeWidth={1.75} />
+                    {wheelMode === 'zoom'
+                      ? isEn
+                        ? 'Wheel: Zoom'
+                        : '滚轮缩放'
+                      : isEn
+                        ? 'Wheel: Pan'
+                        : '滚轮平移'}
+                  </Button>
+                  <div className="h-4 w-px bg-border mx-0.5 hidden md:block" />
+                </>
+              )}
               <Button
                 type="button"
                 size="icon"
                 variant="ghost"
                 className="h-7 w-7"
-                onClick={onResetLayout}
-                title={isEn ? 'Reset node positions & zoom' : '重置节点布局与视角'}
-                aria-label={isEn ? 'Reset layout' : '重置布局'}
+                onClick={onZoomOut}
+                title={isEn ? 'Zoom out (-)' : '缩小 (-)'}
+                aria-label={isEn ? 'Zoom out graph' : '缩小图谱'}
               >
-                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
               </Button>
-            )}
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={onToggleFullscreen}
-              title={
-                isFullscreen
-                  ? isEn
-                    ? 'Exit fullscreen (Esc)'
-                    : '退出全屏 (Esc)'
-                  : isEn
-                    ? 'Fullscreen graph'
-                    : '全屏浏览图谱'
-              }
-              aria-label={
-                isFullscreen
-                  ? isEn
-                    ? 'Exit fullscreen graph'
-                    : '退出全屏图谱'
-                  : isEn
-                    ? 'Toggle fullscreen graph'
-                    : '切换全屏图谱'
-              }
-            >
-              {isFullscreen ? (
-                <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <button
+                type="button"
+                onClick={onReset100}
+                title={isEn ? 'Reset to 100% scale' : '重置为 100% 清晰比例'}
+                aria-label={isEn ? 'Reset zoom to 100%' : '重置缩放为 100%'}
+                className="min-w-[46px] rounded px-1.5 py-1 font-mono text-[11px] font-medium text-foreground hover:bg-surface-subtle cursor-pointer tabular-nums"
+              >
+                {Math.round(scale * 100)}%
+              </button>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={onZoomIn}
+                title={isEn ? 'Zoom in (+)' : '放大 (+)'}
+                aria-label={isEn ? 'Zoom in graph' : '放大图谱'}
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-7 px-2 text-[11px]"
+                onClick={onFitView}
+                title={isEn ? 'Fit entire graph to view' : '缩放至整图全览'}
+              >
+                <Eye className="h-3 w-3" strokeWidth={1.75} />
+                {isEn ? 'Fit' : '全览'}
+              </Button>
+              {onResetLayout && (
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7"
+                  onClick={onResetLayout}
+                  title={isEn ? 'Reset node positions & zoom' : '重置节点布局与视角'}
+                  aria-label={isEn ? 'Reset layout' : '重置布局'}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Button>
               )}
-            </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={onToggleFullscreen}
+                title={
+                  isFullscreen
+                    ? isEn
+                      ? 'Exit fullscreen (Esc)'
+                      : '退出全屏 (Esc)'
+                    : isEn
+                      ? 'Fullscreen graph'
+                      : '全屏浏览图谱'
+                }
+                aria-label={
+                  isFullscreen
+                    ? isEn
+                      ? 'Exit fullscreen graph'
+                      : '退出全屏图谱'
+                    : isEn
+                      ? 'Toggle fullscreen graph'
+                      : '切换全屏图谱'
+                }
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+              </Button>
+            </div>
           </div>
-        </div>
 
-        {sidebar}
+          {sidebar}
+        </div>
       </div>
 
       {/* Unified Graph Legend & Controls Info Dialog */}

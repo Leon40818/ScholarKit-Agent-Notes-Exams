@@ -29,14 +29,31 @@ const TIER_WEIGHT: Record<ImportanceTier, number> = {
 };
 
 function decodeBasicHtmlEntities(raw: string): string {
-  return raw
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&#x27;/gi, "'");
+  const decodeOnce = (str: string) =>
+    str
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+        const cp = parseInt(hex, 16);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : '';
+      })
+      .replace(/&#(\d+);/g, (_m, dec: string) => {
+        const cp = parseInt(dec, 10);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : '';
+      })
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
+      .replace(/&mdash;/gi, '—')
+      .replace(/&ndash;/gi, '–')
+      .replace(/&hellip;/gi, '…')
+      .replace(/&amp;/gi, '&');
+  // Second pass cleanly resolves double-escaped entities like `&amp;#x26;` -> `&`
+  return decodeOnce(decodeOnce(raw));
 }
 
 /**

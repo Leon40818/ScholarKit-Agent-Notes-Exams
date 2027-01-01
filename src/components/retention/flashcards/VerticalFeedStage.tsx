@@ -186,6 +186,21 @@ export function VerticalFeedStage({
     setPullOffsetX(0);
   }, [card.id, flipped]);
 
+  // In whole-page flow mode, gently return viewport near the top of the new card when switching cards
+  const prevCardIdRef = useRef<string>(card.id);
+  useEffect(() => {
+    if (prevCardIdRef.current === card.id) return;
+    prevCardIdRef.current = card.id;
+    if (typeof window === 'undefined' || !stageRef.current) return;
+    const rect = stageRef.current.getBoundingClientRect();
+    if (rect.top < 56) {
+      window.scrollTo({
+        top: Math.max(0, window.scrollY + rect.top - 72),
+        behavior: 'auto',
+      });
+    }
+  }, [card.id]);
+
   // Horizontal touch swipe engine: Left -> Quick Next (front & back), Right -> Backtrack Prev (front & back)
   useEffect(() => {
     const el = stageRef.current;
@@ -453,7 +468,9 @@ export function VerticalFeedStage({
         id: 'edit',
         testId: 'feed-rail-edit',
         label: isEn ? 'Edit' : '编辑',
-        title: isEn ? 'Edit front/back & clozes in studio' : '在工坊编辑正面、背面与挖空',
+        title: isEn
+          ? 'Edit card details, mnemonic, tags & content'
+          : '编辑闪卡详情、口诀、标签与正文',
         icon: <Edit3 className="h-4 w-4" strokeWidth={1.75} />,
         active: Boolean(card.contentPatch),
         activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
@@ -717,14 +734,14 @@ export function VerticalFeedStage({
   return (
     <div
       data-testid="flashcard-horizontal-stage"
-      className="@container relative flex w-full flex-col gap-2.5"
+      className="@container relative flex w-full flex-col gap-2.5 pb-6"
     >
-      {/* Main Horizontal Immersive Stage: Left Optical Symmetry Rail + Hero Card (max-w-[780px]) + Single-Axis 56px Circular Rail */}
+      {/* Main Horizontal Immersive Stage: Left Optical Symmetry Rail + Flow Hero Card (max-w-[780px]) + Sticky Single-Axis 56px Circular Rail */}
       <div className="mx-auto flex w-full max-w-[1160px] items-stretch justify-center gap-3.5">
         {/* Left Optical Balance Spacer on Wide Viewports (centers Hero Card optically in main pane) */}
         <div aria-hidden="true" className="hidden @[1040px]:block w-14 shrink-0" />
 
-        {/* Hero Horizontal Card Container */}
+        {/* Hero Horizontal Card Container (natural page flow — zero locked inner height or nested scrollbar) */}
         <div className="relative flex min-w-0 flex-1 max-w-[780px] flex-col">
           <div
             ref={stageRef}
@@ -736,10 +753,10 @@ export function VerticalFeedStage({
                   ? 'none'
                   : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-            className="relative flex h-[min(74dvh,640px)] min-h-[440px] [@media(max-height:780px)]:min-h-[396px] flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
+            className="relative flex min-h-[380px] flex-col rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
           >
             {/* Card Header */}
-            <div className="shrink-0 border-b border-border/70 bg-surface-subtle/45 px-4 py-2.5">
+            <div className="shrink-0 rounded-t-2xl border-b border-border/70 bg-surface-subtle/45 px-4 py-2.5">
               {cardHeaderNode}
             </div>
 
@@ -783,7 +800,7 @@ export function VerticalFeedStage({
               </div>
             )}
 
-            {/* Shared Bidirectional Front/Back Content Face (click blank space on either side to flip/flip-back) */}
+            {/* Shared Bidirectional Front/Back Content Face in Whole-Page Flow Mode */}
             <FlashcardCardFace
               card={card}
               linkedConcept={linkedConcept}
@@ -794,50 +811,17 @@ export function VerticalFeedStage({
               resolvedMnemonic={resolvedMnemonic}
               annotations={annotations}
               enableTapToFlip
+              scrollMode="flow"
               onToggleFlip={onToggleFlip}
               onOpenAnnotations={onOpenAnnotations}
               bodyScrollRef={bodyScrollRef}
+              className="flex-1"
             />
 
-            {/* Back-Face Dedicated 4-Rating Tray (`feed-back-split-bar`, click auto-advances to next card) */}
-            {flipped && (
-              <div
-                data-testid="feed-back-split-bar"
-                onTouchStart={handleTrayTouchStart}
-                onTouchMove={handleTrayTouchMove}
-                onTouchEnd={handleTrayTouchEnd}
-                className="shrink-0 border-t border-border/70 bg-surface-subtle/35 px-3 py-2 sm:px-4 sk-safe-bottom animate-in fade-in slide-in-from-bottom-1 duration-150 motion-reduce:animate-none"
-              >
-                <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-                  {ratingPills.map((pill) => (
-                    <button
-                      key={pill.key}
-                      type="button"
-                      data-testid={pill.testId}
-                      onClick={(e) => handleRateFromTray(e, pill.key)}
-                      className={cn(
-                        'inline-flex h-9 min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 sm:px-2.5 text-[11px] font-medium transition-colors select-none cursor-pointer',
-                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                        pill.className,
-                      )}
-                    >
-                      {pill.symbol}
-                      <span className="truncate">{pill.label}</span>
-                      {pill.dueLabel ? (
-                        <span className="hidden @[440px]:inline shrink-0 font-mono text-[10px] opacity-80 tabular-nums">
-                          · {pill.dueLabel}
-                        </span>
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Bottom Breathing Hint (Horizontal Swipe Live Feedback & Flip/Navigation Reminder) */}
+            {/* Compact Bottom Breathing Hint (Horizontal Swipe Live Feedback & Flip/Navigation Reminder) */}
             <div
               data-testid="feed-bottom-runway-hint"
-              className="shrink-0 flex items-center justify-center gap-2 border-t border-border/50 bg-surface-subtle/20 px-4 py-2 text-[11px] text-muted-foreground select-none"
+              className="shrink-0 flex items-center justify-center gap-2 rounded-b-2xl border-t border-border/50 bg-surface-subtle/20 px-4 py-1.5 text-[11px] text-muted-foreground select-none"
             >
               {pullOffsetX !== 0 ? (
                 <span className="font-medium text-primary tabular-nums">
@@ -884,13 +868,48 @@ export function VerticalFeedStage({
               title={nextCardPreviewTitle}
             />
           )}
+
+          {/* Dedicated Bottom Sticky Floating Dock for 4 Mastery Rating Buttons (always reachable on long cards) */}
+          {flipped && (
+            <div
+              data-testid="feed-back-split-bar"
+              onTouchStart={handleTrayTouchStart}
+              onTouchMove={handleTrayTouchMove}
+              onTouchEnd={handleTrayTouchEnd}
+              className="sticky bottom-3 z-20 mx-auto mt-3 w-full max-w-[780px] rounded-2xl border border-border-strong/80 bg-surface/95 px-3 py-2.5 shadow-lg backdrop-blur-md sk-safe-bottom animate-in fade-in slide-in-from-bottom-1 duration-150 motion-reduce:animate-none"
+            >
+              <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+                {ratingPills.map((pill) => (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    data-testid={pill.testId}
+                    onClick={(e) => handleRateFromTray(e, pill.key)}
+                    className={cn(
+                      'inline-flex h-9 min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 sm:px-2.5 text-[11px] font-medium transition-colors select-none cursor-pointer',
+                      'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      pill.className,
+                    )}
+                  >
+                    {pill.symbol}
+                    <span className="truncate">{pill.label}</span>
+                    {pill.dueLabel ? (
+                      <span className="hidden @[440px]:inline shrink-0 font-mono text-[10px] opacity-80 tabular-nums">
+                        · {pill.dueLabel}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Desktop / Landscape Tablet (@container >= 840px): Single-Axis 56px (`w-14`) Circular Rail with Same-Column Hairline Fold-Down More */}
+        {/* Desktop / Landscape Tablet (@container >= 840px): Sticky Single-Axis 56px (`w-14`) Circular Rail */}
         <aside
           data-testid="feed-single-axis-rail"
           aria-label={isEn ? 'Flashcard single-axis controls' : '闪卡单轴操作轨'}
-          className="hidden @[840px]:flex h-[min(74dvh,640px)] min-h-[440px] [@media(max-height:780px)]:min-h-[396px] w-14 shrink-0 flex-col items-center justify-between gap-2 py-1"
+          className="hidden @[840px]:flex sticky top-16 self-start max-h-[calc(100dvh-5.5rem)] w-14 shrink-0 flex-col items-center justify-between gap-2 py-1"
         >
           {/* Single-Axis Vertical Circular Cluster (NO popover box, NO data-sk-popover shortcut block) */}
           <div className="flex w-12 flex-1 min-h-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5 overflow-y-auto overflow-x-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -958,10 +977,10 @@ export function VerticalFeedStage({
             )}
           </div>
 
-          {/* Bottom Single Backtrack Button */}
+          {/* Bottom Circular Undo Button (100% isomorphic with the circular rail buttons above) */}
           <div
             data-testid="feed-flow-pill"
-            className="shrink-0 flex w-12 max-w-12 flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
+            className="shrink-0 flex w-12 max-w-12 flex-col items-center border-t border-border/60 pt-2"
           >
             <button
               type="button"
@@ -980,11 +999,38 @@ export function VerticalFeedStage({
                     ? 'No previous card to restore (max 5 steps)'
                     : '暂无可撤回的上一题（最多记忆 5 步）'
               }
-              className="flex h-12 w-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-subtle hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              aria-label={
+                visibleUndoSteps > 0
+                  ? isEn
+                    ? `Undo (${visibleUndoSteps}/5)`
+                    : `撤回 (${visibleUndoSteps}/5)`
+                  : isEn
+                    ? 'Undo unavailable'
+                    : '暂无可撤回步骤'
+              }
+              className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none"
             >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-              <span className="w-full truncate text-center text-[9.5px] leading-none tabular-nums">
-                {isEn ? `${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
+              <span
+                className={cn(
+                  'relative inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border shadow-xs transition-colors',
+                  'group-focus-visible:ring-2 group-focus-visible:ring-ring',
+                  visibleUndoSteps > 0
+                    ? 'border-border/80 bg-surface text-foreground group-hover:border-primary/45 group-hover:bg-surface-subtle group-hover:text-primary'
+                    : 'border-border/70 bg-surface text-muted-foreground',
+                )}
+              >
+                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
+                {visibleUndoSteps > 0 && (
+                  <span
+                    data-testid="feed-flow-undo-badge"
+                    className="pointer-events-none absolute -top-1 -right-1.5 inline-flex h-4 min-w-[20px] items-center justify-center rounded-full border border-border bg-surface-subtle px-1 font-mono text-[9px] font-semibold leading-none text-foreground tabular-nums shadow-xs"
+                  >
+                    {visibleUndoSteps}/5
+                  </span>
+                )}
+              </span>
+              <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground transition-colors group-hover:text-foreground">
+                {isEn ? 'Undo' : '撤回'}
               </span>
             </button>
           </div>

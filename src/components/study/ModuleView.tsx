@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { LocalLangOverrideControl } from '@/components/ui/local-lang-override';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
 import { MASTERY_STATUS_META, computeMasterySummary } from '@/lib/mastery';
 import {
   isShortcutBlockedTarget,
@@ -703,6 +704,12 @@ export function ModuleView({ module }: { module: CompiledModule }) {
               </span>
             </button>
           )}
+          <StudyFocusTimerBadge
+            scene="module"
+            tooltipAlign="left"
+            className="no-print ml-auto"
+            data-testid="module-focus-timer-badge"
+          />
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">

@@ -115,7 +115,15 @@ test('V28-5..7: Cloze selection delete + click toggle + auto-grow pill, Studio U
 test('V28-8..11: Carrier B filters, Review Settings + PageInfoButton, unified horizontal flashcards, CommandPalette & Topbar', () => {
   const colView = readRepoFile('src/components/retention/CollectionsView.tsx');
   assert.ok(colView.includes('CollectionsInlineFilterPanel'), 'CollectionsView must adopt Carrier B CollectionsInlineFilterPanel');
-  assert.ok(colView.includes('collections-cloze-toggle'), 'CollectionsView must use fixed-width zero-shift cloze toggle');
+  assert.equal(
+    colView.includes('collections-cloze-toggle'),
+    false,
+    'CollectionsView removes duplicate local cloze toggle in favor of single-entry TopbarClozeSplitControl (v4.8.6 W1-T3)',
+  );
+  assert.ok(
+    colView.includes('collections-cloze-banner'),
+    'CollectionsView preserves topbar-driven inline cloze reveal/mask banner',
+  );
 
   assert.equal(DEFAULT_FSRS_DECK_SETTINGS.quickNextRating, 'good', 'Default quick-next flashcard swipe/key rating must be "good"');
 

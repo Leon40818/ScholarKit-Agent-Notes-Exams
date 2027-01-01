@@ -16,6 +16,13 @@ import { useI18n, type UiLocale } from '@/lib/i18n';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnifiedSelect } from '@/components/ui/unified-select';
+import {
+  InteractiveChartLegendGroup,
+  InteractiveChartLegendItem,
+  SVG_MICRO_SCALE_CLASS,
+  getSvgMicroScaleStyle,
+  toggleMultiSelectKey,
+} from '@/components/charts/InteractiveChartLegend';
 import { useListView } from '@/hooks/useListView';
 import { cn } from '@/lib/utils';
 
@@ -878,6 +885,19 @@ export function StackedForecastBarSvg({
     onCapacityChange?.(next);
   };
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedSeries, setSelectedSeries] = useState<Array<'regular' | 'learning' | 'boosted'>>([]);
+  const [hoveredSeries, setHoveredSeries] = useState<'regular' | 'learning' | 'boosted' | null>(null);
+  const [showCapacityLine, setShowCapacityLine] = useState(true);
+  const [hoveredCapLine, setHoveredCapLine] = useState(false);
+
+  const seriesTotals = useMemo(
+    () => ({
+      regular: forecast30d.reduce((s, d) => s + safeNum(d.regularDue), 0),
+      learning: forecast30d.reduce((s, d) => s + safeNum(d.learningDue), 0),
+      boosted: forecast30d.reduce((s, d) => s + safeNum(d.boostedDue), 0),
+    }),
+    [forecast30d],
+  );
 
   const weeklyBuckets = useMemo(() => {
     const spans = [
@@ -977,24 +997,58 @@ export function StackedForecastBarSvg({
         </div>
       }
       footer={
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sk-chart-primary, var(--primary))' }} />
-            {isEn ? 'Regular review' : '常规复习'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sk-chart-warn, var(--sem-warn))' }} />
-            {isEn ? 'Learning / relearning' : '学习/重学'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: 'var(--sk-chart-core, var(--sem-core))' }} />
-            {isEn ? 'Priority boost' : '优先强化'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-4 border-t border-dashed border-foreground/60" />
-            {isEn ? `Daily capacity (${capacity})` : `每日容量线 (${capacity})`}
-          </span>
-        </div>
+        <InteractiveChartLegendGroup ariaLabel={isEn ? 'Filter 30-day review forecast series' : '筛选 30 天复习负荷图例'}>
+          <InteractiveChartLegendItem
+            mode="series"
+            active={selectedSeries.includes('regular')}
+            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('regular')}
+            hovered={hoveredSeries === 'regular'}
+            indicator="square"
+            color="var(--sk-chart-primary, var(--primary))"
+            label={isEn ? 'Regular review' : '常规复习'}
+            count={seriesTotals.regular}
+            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'regular'))}
+            onHoverChange={(h) => setHoveredSeries(h ? 'regular' : null)}
+            testId="forecast-legend-regular"
+          />
+          <InteractiveChartLegendItem
+            mode="series"
+            active={selectedSeries.includes('learning')}
+            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('learning')}
+            hovered={hoveredSeries === 'learning'}
+            indicator="square"
+            color="var(--sk-chart-warn, var(--sem-warn))"
+            label={isEn ? 'Learning / relearning' : '学习/重学'}
+            count={seriesTotals.learning}
+            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'learning'))}
+            onHoverChange={(h) => setHoveredSeries(h ? 'learning' : null)}
+            testId="forecast-legend-learning"
+          />
+          <InteractiveChartLegendItem
+            mode="series"
+            active={selectedSeries.includes('boosted')}
+            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('boosted')}
+            hovered={hoveredSeries === 'boosted'}
+            indicator="square"
+            color="var(--sk-chart-core, var(--sem-core))"
+            label={isEn ? 'Priority boost' : '优先强化'}
+            count={seriesTotals.boosted}
+            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'boosted'))}
+            onHoverChange={(h) => setHoveredSeries(h ? 'boosted' : null)}
+            testId="forecast-legend-boosted"
+          />
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showCapacityLine}
+            hovered={hoveredCapLine}
+            indicator="dashed-line"
+            color="var(--foreground)"
+            label={isEn ? `Daily capacity (${capacity})` : `每日容量线 (${capacity})`}
+            onToggle={() => setShowCapacityLine((v) => !v)}
+            onHoverChange={setHoveredCapLine}
+            testId="forecast-legend-capacity"
+          />
+        </InteractiveChartLegendGroup>
       }
     >
       <ChartTooltipBox visible={Boolean(active)} xPct={activeXPct}>
@@ -1083,6 +1137,18 @@ export function StackedForecastBarSvg({
           const isActive = hoveredIdx === idx;
           const showTick = idx === 0 || idx === 6 || idx === 13 || idx === 20 || idx === 29;
 
+          const getSegOpacity = (key: 'regular' | 'learning' | 'boosted', baseOp: number) => {
+            const matched = selectedSeries.length === 0 || selectedSeries.includes(key);
+            if (!matched) return 0.16;
+            if (hoveredSeries !== null && hoveredSeries !== key) return 0.22;
+            if (hoveredCapLine) return 0.3;
+            return isActive || hoveredSeries === key ? 1 : baseOp;
+          };
+          const isSegEmphasized = (key: 'regular' | 'learning' | 'boosted') => {
+            const matched = selectedSeries.length === 0 || selectedSeries.includes(key);
+            return matched && (isActive || hoveredSeries === key);
+          };
+
           return (
             <g key={d.date}>
               {/* Invisible full-height hit area for comfortable hover/focus */}
@@ -1112,8 +1178,9 @@ export function StackedForecastBarSvg({
                   width={barW}
                   height={hReg}
                   fill="var(--sk-chart-primary, var(--primary))"
-                  opacity={isActive ? 1 : 0.88}
-                  className="pointer-events-none"
+                  opacity={getSegOpacity('regular', 0.88)}
+                  className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
+                  style={getSvgMicroScaleStyle(isSegEmphasized('regular'), 'center bottom', 1.04)}
                 />
               )}
               {hLearn > 0 && (
@@ -1123,8 +1190,9 @@ export function StackedForecastBarSvg({
                   width={barW}
                   height={hLearn}
                   fill="var(--sk-chart-warn, var(--sem-warn))"
-                  opacity={isActive ? 1 : 0.9}
-                  className="pointer-events-none"
+                  opacity={getSegOpacity('learning', 0.9)}
+                  className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
+                  style={getSvgMicroScaleStyle(isSegEmphasized('learning'), 'center bottom', 1.04)}
                 />
               )}
               {hBoost > 0 && (
@@ -1135,8 +1203,9 @@ export function StackedForecastBarSvg({
                   height={hBoost}
                   rx={1.5}
                   fill="var(--sk-chart-core, var(--sem-core))"
-                  opacity={isActive ? 1 : 0.94}
-                  className="pointer-events-none"
+                  opacity={getSegOpacity('boosted', 0.94)}
+                  className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
+                  style={getSvgMicroScaleStyle(isSegEmphasized('boosted'), 'center bottom', 1.04)}
                 />
               )}
               {isPeak && (
@@ -1174,17 +1243,20 @@ export function StackedForecastBarSvg({
         })}
 
         {/* Capacity dashed reference line */}
-        <line
-          x1={padL}
-          y1={capY}
-          x2={W - padR}
-          y2={capY}
-          stroke="var(--foreground)"
-          strokeOpacity={0.55}
-          strokeWidth={1.15}
-          strokeDasharray="4 3"
-          className="pointer-events-none"
-        />
+        {showCapacityLine && (
+          <line
+            data-testid="forecast-capacity-line"
+            x1={padL}
+            y1={capY}
+            x2={W - padR}
+            y2={capY}
+            stroke="var(--foreground)"
+            strokeOpacity={hoveredCapLine ? 0.95 : 0.55}
+            strokeWidth={hoveredCapLine ? 2 : 1.15}
+            strokeDasharray="4 3"
+            className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
+          />
+        )}
       </svg>
 
       {/* 4-Week Review Load Breakdown Strip (Eliminates bottom whitespace & aids weekly pacing) */}
@@ -2207,6 +2279,11 @@ export function ExamTrendAndBloomSvg({
   const isEn = locale === 'en';
   const [hoveredExamIdx, setHoveredExamIdx] = useState<number | null>(null);
   const [hoveredBloomIdx, setHoveredBloomIdx] = useState<number | null>(null);
+  const [showScoreLine, setShowScoreLine] = useState(true);
+  const [showGuessMarkers, setShowGuessMarkers] = useState(true);
+  const [showTargetLine, setShowTargetLine] = useState(true);
+  const [hoveredTrendLegend, setHoveredTrendLegend] = useState<'score' | 'guess' | 'target' | null>(null);
+  const [selectedDepths, setSelectedDepths] = useState<string[]>([]);
 
   const hasBloomData = bloomStats.some((b) => b.answered > 0);
   const isEmpty = examTrend.length === 0 && !hasBloomData;
@@ -2283,16 +2360,41 @@ export function ExamTrendAndBloomSvg({
       }
       tableRows={tableRows}
       footer={
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-3.5 border-t-2 border-primary" />
-            {isEn ? 'Exam score %' : '模考得分率'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rotate-45 border border-sem-warn bg-surface inline-block" />
-            {isEn ? 'Includes guessed responses' : '含蒙对作答标记'}
-          </span>
-        </div>
+        <InteractiveChartLegendGroup ariaLabel={isEn ? 'Toggle exam score trend layers' : '切换模考趋势图例'}>
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showScoreLine}
+            hovered={hoveredTrendLegend === 'score'}
+            indicator="solid-line"
+            color="var(--sk-chart-primary, var(--primary))"
+            label={isEn ? 'Exam score %' : '模考得分率'}
+            onToggle={() => setShowScoreLine((v) => !v)}
+            onHoverChange={(h) => setHoveredTrendLegend(h ? 'score' : null)}
+            testId="exam-trend-legend-score"
+          />
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showGuessMarkers}
+            hovered={hoveredTrendLegend === 'guess'}
+            indicator="diamond"
+            color="var(--sk-chart-warn, var(--sem-warn))"
+            label={isEn ? 'Includes guessed responses' : '含蒙对作答标记'}
+            onToggle={() => setShowGuessMarkers((v) => !v)}
+            onHoverChange={(h) => setHoveredTrendLegend(h ? 'guess' : null)}
+            testId="exam-trend-legend-guess"
+          />
+          <InteractiveChartLegendItem
+            mode="reference"
+            active={showTargetLine}
+            hovered={hoveredTrendLegend === 'target'}
+            indicator="dashed-line"
+            color="var(--sk-chart-ok, var(--sem-ok))"
+            label={isEn ? '80% target line' : '80% 达标线'}
+            onToggle={() => setShowTargetLine((v) => !v)}
+            onHoverChange={(h) => setHoveredTrendLegend(h ? 'target' : null)}
+            testId="exam-trend-legend-target"
+          />
+        </InteractiveChartLegendGroup>
       }
     >
       <ChartTooltipBox
@@ -2370,7 +2472,9 @@ export function ExamTrendAndBloomSvg({
           }
         >
           {[0, 50, 80, 100].map((v) => {
+            if (v === 80 && !showTargetLine) return null;
             const y = toY(v);
+            const isTarget = v === 80;
             return (
               <g key={v}>
                 <line
@@ -2378,9 +2482,11 @@ export function ExamTrendAndBloomSvg({
                   y1={y}
                   x2={W - padR}
                   y2={y}
-                  stroke={v === 80 ? 'var(--sk-chart-ok, var(--sem-ok))' : 'var(--border)'}
+                  stroke={isTarget ? 'var(--sk-chart-ok, var(--sem-ok))' : 'var(--border)'}
                   strokeDasharray={v === 0 ? undefined : '3 3'}
-                  strokeOpacity={v === 80 ? 0.65 : 1}
+                  strokeWidth={isTarget && hoveredTrendLegend === 'target' ? 2 : 1}
+                  strokeOpacity={isTarget ? (hoveredTrendLegend === 'target' ? 1 : 0.65) : 1}
+                  className={SVG_MICRO_SCALE_CLASS}
                 />
                 <text
                   x={padL - 6}
@@ -2396,14 +2502,16 @@ export function ExamTrendAndBloomSvg({
             );
           })}
 
-          {examTrend.length >= 2 && (
+          {showScoreLine && examTrend.length >= 2 && (
             <polyline
               fill="none"
               stroke="var(--primary)"
-              strokeWidth={2}
+              strokeWidth={hoveredTrendLegend === 'score' ? 2.8 : 2}
+              strokeOpacity={hoveredTrendLegend !== null && hoveredTrendLegend !== 'score' ? 0.25 : 1}
               strokeLinejoin="round"
               strokeLinecap="round"
               points={scoreLinePts}
+              className={SVG_MICRO_SCALE_CLASS}
             />
           )}
 
@@ -2412,9 +2520,11 @@ export function ExamTrendAndBloomSvg({
             const cy = toY(item.scorePct);
             const isActive = hoveredExamIdx === idx;
             const hasGuess = item.guessRatioPct > 0;
+            const emphasizeGuess = hasGuess && (isActive || hoveredTrendLegend === 'guess');
+            const emphasizeNode = isActive || hoveredTrendLegend === 'score';
             return (
               <g key={item.attemptId}>
-                {hasGuess && (
+                {showGuessMarkers && hasGuess && (
                   <rect
                     x={cx - 4.5}
                     y={cy - 4.5}
@@ -2423,30 +2533,34 @@ export function ExamTrendAndBloomSvg({
                     transform={`rotate(45 ${cx} ${cy})`}
                     fill="var(--sk-chart-warn-soft, var(--sem-warn-soft))"
                     stroke="var(--sk-chart-warn, var(--sem-warn))"
-                    strokeWidth={1.35}
-                    className="pointer-events-none"
+                    strokeWidth={emphasizeGuess ? 2 : 1.35}
+                    opacity={hoveredTrendLegend !== null && hoveredTrendLegend !== 'guess' ? 0.25 : 1}
+                    className={cn('pointer-events-none', SVG_MICRO_SCALE_CLASS)}
                   />
                 )}
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={isActive ? 5 : 3.2}
-                  fill="var(--surface)"
-                  stroke="var(--primary)"
-                  strokeWidth={2}
-                  tabIndex={0}
-                  role="img"
-                  aria-label={
-                    isEn
-                      ? `${item.examTitle} (${item.dateLabel}): score ${item.scorePct}%, guess ratio ${item.guessRatioPct}%`
-                      : `${item.examTitle} (${item.dateLabel})：得分率 ${item.scorePct}%，蒙对率 ${item.guessRatioPct}%`
-                  }
-                  className="outline-none cursor-pointer"
-                  onMouseEnter={() => setHoveredExamIdx(idx)}
-                  onMouseLeave={() => setHoveredExamIdx(null)}
-                  onFocus={() => setHoveredExamIdx(idx)}
-                  onBlur={() => setHoveredExamIdx(null)}
-                />
+                {showScoreLine && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={emphasizeNode ? 5.2 : 3.2}
+                    fill="var(--surface)"
+                    stroke="var(--primary)"
+                    strokeWidth={2}
+                    opacity={hoveredTrendLegend !== null && hoveredTrendLegend !== 'score' && !(hoveredTrendLegend === 'guess' && hasGuess) ? 0.28 : 1}
+                    tabIndex={0}
+                    role="img"
+                    aria-label={
+                      isEn
+                        ? `${item.examTitle} (${item.dateLabel}): score ${item.scorePct}%, guess ratio ${item.guessRatioPct}%`
+                        : `${item.examTitle} (${item.dateLabel})：得分率 ${item.scorePct}%，蒙对率 ${item.guessRatioPct}%`
+                    }
+                    className={cn('outline-none cursor-pointer', SVG_MICRO_SCALE_CLASS)}
+                    onMouseEnter={() => setHoveredExamIdx(idx)}
+                    onMouseLeave={() => setHoveredExamIdx(null)}
+                    onFocus={() => setHoveredExamIdx(idx)}
+                    onBlur={() => setHoveredExamIdx(null)}
+                  />
+                )}
                 <text
                   x={cx}
                   y={H - 6}
@@ -2476,6 +2590,8 @@ export function ExamTrendAndBloomSvg({
           {bloomStats.map((b, idx) => {
             const pct = b.accuracyPct;
             const bloomLabel = getBloomLabel(b, locale);
+            const isSelected = selectedDepths.includes(b.level);
+            const isDimmed = selectedDepths.length > 0 && !isSelected;
             const barColor =
               pct === null
                 ? 'var(--border)'
@@ -2485,20 +2601,31 @@ export function ExamTrendAndBloomSvg({
                     ? 'var(--sk-chart-warn, var(--sem-warn))'
                     : 'var(--sk-chart-core, var(--sem-core))';
             return (
-              <div
+              <button
                 key={b.level}
-                tabIndex={0}
-                role="img"
+                type="button"
+                aria-pressed={isSelected}
                 aria-label={
                   isEn
                     ? `${bloomLabel}: ${pct !== null ? `${pct}% accuracy` : 'not attempted yet'}, ${b.answered} questions`
                     : `${b.labelZh}：${pct !== null ? `正确率 ${pct}%` : '暂未作答'}，共 ${b.answered} 题`
                 }
+                onClick={() => setSelectedDepths((prev) => toggleMultiSelectKey(prev, b.level))}
                 onMouseEnter={() => setHoveredBloomIdx(idx)}
                 onMouseLeave={() => setHoveredBloomIdx(null)}
                 onFocus={() => setHoveredBloomIdx(idx)}
                 onBlur={() => setHoveredBloomIdx(null)}
-                className="rounded-lg border border-border/70 bg-surface-subtle/30 px-2.5 py-2 space-y-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={cn(
+                  'rounded-lg border px-2.5 py-2 text-left space-y-1.5 cursor-pointer outline-none',
+                  'transition-[transform,opacity,border-color,background-color] duration-150 ease-out',
+                  'hover:scale-[1.03] active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none',
+                  'focus-visible:ring-2 focus-visible:ring-ring',
+                  isSelected
+                    ? 'border-primary/60 bg-primary-soft/20'
+                    : isDimmed
+                      ? 'border-border/55 bg-surface-subtle/15 opacity-50 hover:opacity-100'
+                      : 'border-border/70 bg-surface-subtle/30 hover:border-border-strong',
+                )}
               >
                 <div className="flex items-center justify-between text-[11.5px] tabular-nums">
                   <span className="font-medium text-foreground">{bloomLabel}</span>
@@ -2523,7 +2650,7 @@ export function ExamTrendAndBloomSvg({
                     }}
                   />
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -2589,7 +2716,8 @@ export function WeaknessQuadrantSvg({
 }) {
   const { locale, pickText } = useI18n();
   const isEn = locale === 'en';
-  const [filterQuad, setFilterQuad] = useState<ConceptQuadrant | 'all'>('all');
+  const [selectedQuads, setSelectedQuads] = useState<ConceptQuadrant[]>([]);
+  const [hoveredQuad, setHoveredQuad] = useState<ConceptQuadrant | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const resolveConceptTitle = (p: ConceptQuadrantPoint) =>
@@ -2612,10 +2740,7 @@ export function WeaknessQuadrantSvg({
     return counts;
   }, [points]);
 
-  const visiblePoints = useMemo(
-    () => (filterQuad === 'all' ? points : points.filter((p) => p.quadrant === filterQuad)),
-    [points, filterQuad],
-  );
+  const visiblePoints = points;
 
   const maxFriction = useMemo(
     () => points.reduce((m, p) => Math.max(m, safeNum(p.frictionScore)), 0),
@@ -2699,49 +2824,74 @@ export function WeaknessQuadrantSvg({
         p.fsrsLapses,
       ])}
       footer={
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-          {(['stuck', 'mastered_hot', 'unstarted', 'solid'] as const).map((q) => (
-            <span key={q} className="inline-flex items-center gap-1.5">
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: QUADRANT_META[q].color }}
-              />
-              {getQuadLabel(q)} ({quadCounts[q]})
-            </span>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <InteractiveChartLegendGroup ariaLabel={isEn ? 'Filter quadrants (multi-select)' : '按象限多选筛选'}>
+            {(['stuck', 'mastered_hot', 'unstarted', 'solid'] as const).map((q) => {
+              const active = selectedQuads.includes(q);
+              const hoveredByBubble = activePoint?.quadrant === q;
+              return (
+                <InteractiveChartLegendItem
+                  key={q}
+                  mode="series"
+                  active={active}
+                  dimmed={selectedQuads.length > 0 && !active}
+                  hovered={hoveredQuad === q || hoveredByBubble}
+                  indicator="dot"
+                  color={QUADRANT_META[q].color}
+                  label={getQuadLabel(q)}
+                  count={quadCounts[q]}
+                  onToggle={() => setSelectedQuads((prev) => toggleMultiSelectKey(prev, q))}
+                  onHoverChange={(h) => setHoveredQuad(h ? q : null)}
+                  testId={`weakness-quad-legend-${q}`}
+                />
+              );
+            })}
+          </InteractiveChartLegendGroup>
+          {selectedQuads.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedQuads([])}
+              className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+            >
+              {isEn ? `Show all (${points.length})` : `显示全部 (${points.length})`}
+            </button>
+          )}
         </div>
       }
     >
-      <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
         <button
           type="button"
-          onClick={() => setFilterQuad('all')}
-          aria-pressed={filterQuad === 'all'}
+          onClick={() => setSelectedQuads([])}
+          aria-pressed={selectedQuads.length === 0}
           className={cn(
-            'rounded border px-1.5 py-0.5 cursor-pointer tabular-nums transition-colors',
-            filterQuad === 'all'
+            'rounded-full border px-2 py-0.5 cursor-pointer tabular-nums transition-colors',
+            selectedQuads.length === 0
               ? 'border-foreground/50 bg-surface font-semibold text-foreground'
               : 'border-border text-muted-foreground hover:text-foreground',
           )}
         >
           {isEn ? 'All' : '全部'} {points.length}
         </button>
-        {(['stuck', 'mastered_hot', 'unstarted', 'solid'] as const).map((q) => (
-          <button
-            key={q}
-            type="button"
-            onClick={() => setFilterQuad((prev) => (prev === q ? 'all' : q))}
-            aria-pressed={filterQuad === q}
-            className={cn(
-              'rounded border px-1.5 py-0.5 cursor-pointer tabular-nums transition-colors',
-              filterQuad === q
-                ? 'border-foreground/50 bg-surface font-semibold text-foreground'
-                : 'border-border text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {getQuadShortLabel(q)} {quadCounts[q]}
-          </button>
-        ))}
+        {(['stuck', 'mastered_hot', 'unstarted', 'solid'] as const).map((q) => {
+          const active = selectedQuads.includes(q);
+          return (
+            <InteractiveChartLegendItem
+              key={q}
+              mode="series"
+              active={active}
+              dimmed={selectedQuads.length > 0 && !active}
+              hovered={hoveredQuad === q || activePoint?.quadrant === q}
+              indicator="dot"
+              color={QUADRANT_META[q].color}
+              label={getQuadShortLabel(q)}
+              count={quadCounts[q]}
+              onToggle={() => setSelectedQuads((prev) => toggleMultiSelectKey(prev, q))}
+              onHoverChange={(h) => setHoveredQuad(h ? q : null)}
+              testId={`weakness-quad-chip-${q}`}
+            />
+          );
+        })}
       </div>
 
       <ChartTooltipBox visible={Boolean(activePoint)} xPct={activeXPct}>
@@ -2881,6 +3031,10 @@ export function WeaknessQuadrantSvg({
         {/* Interactive concept bubbles */}
         {plottedPoints.map(({ p, cx, cy, r }) => {
           const isActive = hoveredId === p.conceptId;
+          const matchesQuad = selectedQuads.length === 0 || selectedQuads.includes(p.quadrant);
+          const isQuadHovered = hoveredQuad === p.quadrant;
+          const isSoftenedByHover = hoveredQuad !== null && hoveredQuad !== p.quadrant;
+          const isEmphasized = (isActive || isQuadHovered) && matchesQuad;
           const color = QUADRANT_META[p.quadrant].color;
           const title = resolveConceptTitle(p);
           const quadLabel = getQuadLabel(p.quadrant);
@@ -2892,17 +3046,30 @@ export function WeaknessQuadrantSvg({
               cy={cy}
               r={isActive ? r + 2 : r}
               fill={color}
-              fillOpacity={isActive ? 0.95 : 0.72}
+              fillOpacity={
+                !matchesQuad
+                  ? 0.14
+                  : isSoftenedByHover
+                    ? 0.18
+                    : isEmphasized
+                      ? 0.96
+                      : 0.74
+              }
               stroke={isActive ? 'var(--foreground)' : 'var(--surface)'}
               strokeWidth={isActive ? 1.8 : 1}
-              tabIndex={0}
+              tabIndex={matchesQuad ? 0 : -1}
               role="button"
               aria-label={
                 isEn
                   ? `${title}: ${quadLabel}, mastery ${masteryStr}, friction ${p.frictionScore}, press Enter to open concept card`
                   : `${title}：${quadLabel}，掌握度 ${masteryStr}，困扰指数 ${p.frictionScore}，回车打开知识卡`
               }
-              className="outline-none cursor-pointer transition-all duration-150 motion-reduce:transition-none"
+              className={cn(
+                'outline-none',
+                matchesQuad ? 'cursor-pointer' : 'pointer-events-none',
+                SVG_MICRO_SCALE_CLASS,
+              )}
+              style={getSvgMicroScaleStyle(isEmphasized, 'center', isActive ? 1.15 : 1.08)}
               onMouseEnter={() => setHoveredId(p.conceptId)}
               onMouseLeave={() => setHoveredId(null)}
               onFocus={() => setHoveredId(p.conceptId)}

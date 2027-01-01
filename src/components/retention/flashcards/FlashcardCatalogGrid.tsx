@@ -34,7 +34,6 @@ import type { UiLocale } from '@/lib/i18n';
 import { MASTERY_STATUS_META, masteryToScore } from '@/lib/mastery';
 import { useListView } from '@/hooks/useListView';
 import { Button } from '@/components/ui/button';
-import { HoverMarqueeText } from '@/components/ui/hover-marquee-text';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
@@ -124,7 +123,6 @@ export function FlashcardCatalogGrid({
 }: FlashcardCatalogGridProps) {
   const { colorLegends } = useColorLegends();
   const [sortMode, setSortMode] = useState<FlashcardCatalogSortMode>('recommended');
-  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
 
   const moduleTitleById = useMemo(() => {
     const map = new Map<string, string>();
@@ -264,7 +262,6 @@ export function FlashcardCatalogGrid({
           const flagTooltip = flagColor
             ? formatStudyColorTooltip('flag', flagColor, colorLegends, locale)
             : undefined;
-          const isHovered = hoveredCardId === card.id;
 
           const TypeIcon = isPersonal
             ? PenLine
@@ -294,8 +291,6 @@ export function FlashcardCatalogGrid({
               key={card.id}
               data-testid={`flashcard-catalog-card-${card.id}`}
               data-importance-tier={tier ?? 'none'}
-              onMouseEnter={() => setHoveredCardId(card.id)}
-              onMouseLeave={() => setHoveredCardId((cur) => (cur === card.id ? null : cur))}
               onClick={() => onInspectCard(card)}
               role="button"
               tabIndex={0}
@@ -379,13 +374,14 @@ export function FlashcardCatalogGrid({
                   </div>
                 </div>
 
-                {/* Slot 3: Title (Hover Marquee when overflowing) + Module Breadcrumb + 3-Line Spoiler-Free Excerpt */}
+                {/* Slot 3: Single-line Truncated Title (clean ellipsis + tooltip) + Module Breadcrumb + 3-Line Spoiler-Free Excerpt */}
                 <div className="min-w-0 space-y-0.5">
-                  <HoverMarqueeText
-                    text={displayTitle}
-                    active={isHovered}
-                    textClassName="text-[13.5px] font-semibold leading-snug text-foreground group-hover:text-primary transition-colors"
-                  />
+                  <h3
+                    title={displayTitle}
+                    className="truncate text-[13.5px] font-semibold leading-snug text-foreground group-hover:text-primary transition-colors"
+                  >
+                    {displayTitle}
+                  </h3>
                   {modLabel && (
                     <div className="truncate text-[10.5px] text-muted-foreground">{modLabel}</div>
                   )}

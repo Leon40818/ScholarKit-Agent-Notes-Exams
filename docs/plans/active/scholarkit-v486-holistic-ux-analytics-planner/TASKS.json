@@ -1,0 +1,571 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v486-holistic-ux-analytics-planner",
+  "title": "ScholarKit v4.8.6 画布去堆叠与物理滑块、闪卡流式沉浸、全站交互图表与纵深档案、双模学习计划与专注关怀升级计划",
+  "planVersion": "v1.0.0",
+  "createdAt": "2027-01-01T12:54:58Z",
+  "updatedAt": "2027-01-01T14:07:32Z",
+  "updatedAtEpoch": 1798812452.880963,
+  "tasks": [
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1 · 物理滑块、同行等高、图标内嵌与全站去卡片堆叠",
+      "title": "重构 SegmentedControl 消除上下边距不对称，并加入物理弹簧阻尼与吸附滑动指示块",
+      "spec": "specs/01-surface-polish-and-decarding.md",
+      "owner": "ui-primitives-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T14:07:27Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "选中白块改用绝对定位 top-[3px] bottom-[3px] 像素级上下等距对称，支持 ResizeObserver 自适应宽度",
+          "done": true,
+          "evidence": "segmented-control.tsx absolute thumb top-[3px] bottom-[3px] + ResizeObserver; Helium measured topGap=4px bottomGap=4px asym=0px"
+        },
+        {
+          "id": "C2",
+          "text": "切换具备物理阻尼弹簧缓动与吸附微感，且严格尊重 prefers-reduced-motion",
+          "done": true,
+          "evidence": "segmented-control.tsx cubic-bezier(0.22,1.15,0.36,1) spring + pointer press snap + motion-reduce:transition-none; challenger PASS"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:40Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T14:07:27Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "SegmentedControl upgraded; typecheck rc=0, Helium asym=0px, challenger PASS"
+        }
+      ],
+      "evidence": "SegmentedControl upgraded; typecheck rc=0, Helium asym=0px, challenger PASS",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1 · 物理滑块、同行等高、图标内嵌与全站去卡片堆叠",
+      "title": "总览熟练度与旗帜收藏分两行、时间按钮拉齐 h-8 等高，并全仓内嵌 3 处游离日历图标",
+      "spec": "specs/01-surface-polish-and-decarding.md",
+      "owner": "ui-consistency-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:27Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "MasteryDashboard 熟练度与旗帜收藏拆分为独立两行；倒计时日期框/5快捷钮/冲刺钮统一 h-8 等高",
+          "done": true,
+          "evidence": "MasteryDashboard.tsx dashboard-mastery-row & dashboard-flag-collection-row split; ExamUrgencyHeroPanel controls uniform h=32px measured by Helium"
+        },
+        {
+          "id": "C2",
+          "text": "CollectionsInlineFilterPanel 与 ErrorNotebook（2 处）游离 Calendar 全部迁入 UnifiedSelect leadingIcon",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:40Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W1-T3",
+      "wave": "Wave 1 · 物理滑块、同行等高、图标内嵌与全站去卡片堆叠",
+      "title": "全系统 6 大核心页与全部子页签反卡片堆叠重构（C12·74+卡片壳清盘 + InlineCollapsibleFilterBar surface=flat + 收藏夹去重）",
+      "spec": "specs/01-surface-polish-and-decarding.md",
+      "owner": "ui-architecture-lead",
+      "depends_on": [
+        "W1-T2"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:27Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "收藏夹顶部 3 张白卡合并净化为画布分组导航+动作带+唯一内联筛选栏，移除重复全部已收藏、重复五色旗与重复挖空按钮",
+          "done": true,
+          "evidence": "CollectionsView.tsx flattened 3 stacked boxes into canvas header + group strip + slim action bar + flat filter, removed duplicate heading/flags/cloze; Helium 9.8/10"
+        },
+        {
+          "id": "C2",
+          "text": "课程总览 Hero/KPI 条与学习分析页头去外框卡片化，用字号/间距/发丝线建立统一画布视觉层次",
+          "done": true,
+          "evidence": "All 6 core pages & sub-tabs (Overview, Collections, Flashcards, Errors, Analytics 3 tabs, Graph 2 views) refactored to C12 canvas hairline layout; Helium 9.4-9.8/10"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:40Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2 · 闪卡沉浸流式体验、圆形同构撤回、居中筛选与可折叠详情页",
+      "title": "闪卡沉浸精读改为整页自然流式滚动、底部固定熟练度评分栏、右侧操作轨粘性跟随与圆形撤回同构",
+      "spec": "specs/02-flashcard-flow-detail-and-centering.md",
+      "owner": "flashcards-lead",
+      "depends_on": [
+        "W1-T1"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:28Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "移除 feed-hero-card 内部限高滚动条（scrollMode=flow），翻面 4 档评分栏升级为底部粘性悬浮栏，右侧操作轨 sticky 高度跟随",
+          "done": true,
+          "evidence": "VerticalFeedStage.tsx scrollMode=flow + sticky bottom 4-rating dock + sticky right rail; Helium verified 0 inner scrollbars & 0 wasted gap"
+        },
+        {
+          "id": "C2",
+          "text": "撤回按钮改为圆形图标按钮 + 右上角步数微标 + 下方「撤回」短字，与同列 10 个圆形按钮 100% 视觉同构",
+          "done": true,
+          "evidence": "feed-flow-up-btn refactored to circular icon + feed-flow-undo-badge (1/5) + label below; Helium p2-fc-rail-closeup.png verified 100% circular isomorphism"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:40Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2 · 闪卡沉浸流式体验、圆形同构撤回、居中筛选与可折叠详情页",
+      "title": "修复闪卡沉浸筛选弹窗未扣除左侧栏偏移导致的视觉偏左并横向排查全站居中文案浮层",
+      "spec": "specs/02-flashcard-flow-detail-and-centering.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T14:07:28Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "flashcard-immersive-filter-backdrop 使用 left-[var(--sk-left-sidebar-offset,0px)] 精确对齐闪卡主区中轴线",
+          "done": true,
+          "evidence": "FlashcardSession.tsx flashcard-immersive-filter-backdrop uses left-[var(--sk-left-sidebar-offset,0px)]; Helium measured centerX diff=0px"
+        },
+        {
+          "id": "C2",
+          "text": "移动端 --sk-left-sidebar-offset 为 0px 自动全屏居中且横向核查其他主区浮层无同类偏移",
+          "done": true,
+          "evidence": "Mobile 768px offset=0px verified scrollWidth 753<=768 with zero overflow; challenger PASS"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:41Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T14:07:28Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "Immersive filter modal optical centering verified diff=0px by Helium & challenger PASS"
+        }
+      ],
+      "evidence": "Immersive filter modal optical centering verified diff=0px by Helium & challenger PASS",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T3",
+      "wave": "Wave 2 · 闪卡沉浸流式体验、圆形同构撤回、居中筛选与可折叠详情页",
+      "title": "闪卡详情页新增右侧编辑面板可折叠切换，区分浏览入口独立持久记忆与精读编辑入口默认展开",
+      "spec": "specs/02-flashcard-flow-detail-and-centering.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:29Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "浏览入口（网格/瀑布流）默认折叠右侧编辑区让预览占 100% 宽，点击展开/折叠后跨卡持久记忆",
+          "done": true,
+          "evidence": "FlashcardDetailEditModal.tsx browse entry defaults collapsed (100% preview width) & persists scholarkit:fc-detail-browse-editor-open:v1"
+        },
+        {
+          "id": "C2",
+          "text": "沉浸精读编辑按钮打开详情页默认展开编辑区，且与浏览入口折叠记忆完全隔离互不污染",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:41Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3 · 交互式多选图表图例与学习分析测验档案四维纵深重构",
+      "title": "升级答题节奏「自定义」框选闭环并全站推广可多选交互图例/现象数据卡与悬停微放缩强调",
+      "spec": "specs/03-chart-interactivity-and-longitudinal-analytics.md",
+      "owner": "analytics-viz-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:29Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "答题节奏新增「自定义」胶囊（未框选点出拖拽引导 Tooltip，框选后激活并支持一键清除）并删除冗余「仅看超时题」",
+          "done": true,
+          "evidence": "OlapCharts.tsx PacingPulseChart replaced duplicate Over Budget Only with pacing-range-custom-pill + clear x + tooltip; Helium re-w3-pacing-light.png PASS"
+        },
+        {
+          "id": "C2",
+          "text": "封装共享 InteractiveChartLegendItem，答题节奏/速度四象限/把握度/30天负荷等全站图例与现象卡支持独立多选筛选与悬停微放缩强调",
+          "done": true,
+          "evidence": "InteractiveChartLegend.tsx multi-select & hover micro-scale wired across OlapCharts & SvgCharts (incl. all 4 speed quadrants); challenger & Helium PASS"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:41Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W3-T2",
+      "wave": "Wave 3 · 交互式多选图表图例与学习分析测验档案四维纵深重构",
+      "title": "构建测验诊断多维纵深计算引擎（同卷时序演进、跨卷题型难度迁移、四层知识点穿透矩阵）",
+      "spec": "specs/03-chart-interactivity-and-longitudinal-analytics.md",
+      "owner": "analytics-engine-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T14:07:30Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "实现 buildSamePaperLongitudinalSeries（含错题转正/连错/复发迁移漏斗）与 buildCrossExamTypeDrift（跨卷题型与难度斜率）",
+          "done": true,
+          "evidence": "src/lib/exam-longitudinal.ts buildSamePaperLongitudinalSeries (ungraded subjective guarded) & buildCrossExamTypeDrift (difficulty fallback) verified 0 NaN"
+        },
+        {
+          "id": "C2",
+          "text": "实现 buildConceptPenetrationMatrix（笔记自评 × 闪卡稳固 × 模考得分四层穿透）与白话规则路由解读",
+          "done": true,
+          "evidence": "src/lib/exam-longitudinal.ts buildConceptPenetrationMatrix 4-layer cohorts & plain-language insight verified by challenger PASS"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:41Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T14:07:30Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "4D longitudinal & penetration engine verified additive & NaN-safe by challenger PASS"
+        }
+      ],
+      "evidence": "4D longitudinal & penetration engine verified additive & NaN-safe by challenger PASS",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T3",
+      "wave": "Wave 3 · 交互式多选图表图例与学习分析测验档案四维纵深重构",
+      "title": "在学习分析「测验诊断档案」Tab 集成四大纵深可视化面板并打通单题/知识点抽屉与加练闭环",
+      "spec": "specs/03-chart-interactivity-and-longitudinal-analytics.md",
+      "owner": "analytics-viz-lead",
+      "depends_on": [
+        "W3-T1",
+        "W3-T2"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:30Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "同卷时序曲线+迁移漏斗、跨卷题型迁移、升级版客观×主观四象限与四层穿透矩阵在演示站 5 场数据下全部饱满渲染",
+          "done": true,
+          "evidence": "AnalyticsDashboard.tsx Tab 2 mounted ExamArchiveLongitudinalPanels + multi-select Obj-vs-Subj scatter inside safe margins; Helium 9.7/10"
+        },
+        {
+          "id": "C2",
+          "text": "所有异常题号与薄弱知识点均支持点击拉出抽屉复盘或一键加入今日优先闪卡",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:46:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4 · 总览双模学习计划、全局抗挂机专注计时器与温暖退出关怀",
+      "title": "心理学高紧迫首屏考前倒计时指挥带（双轨落差条+日均配额）+ 总览「今日/近7天学习计划」双模引擎（规则+AI固定）",
+      "spec": "specs/04-overview-study-planner-timer-and-exit-care.md",
+      "owner": "planner-ai-lead",
+      "depends_on": [
+        "W1-T1",
+        "W1-T3"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:30Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "规则路由引擎依据考期/到期卡/错题/弱项生成今日可执行任务清单（带直达按钮与打卡）与近 7 天排期",
+          "done": true,
+          "evidence": "study-planner.ts + ExamUrgencyHeroPanel + StudyPlanPanel 4 regimes, dual-track gap bar, daily quota & clickable Today/7d planner verified PASS"
+        },
+        {
+          "id": "C2",
+          "text": "一键 AI 定制注入站内功能清单与结构化模板，回复持久化固定在总览并支持规则/AI 双模滑块切换与站内动作锚点点击",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:46:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W4-T2",
+      "wave": "Wave 4 · 总览双模学习计划、全局抗挂机专注计时器与温暖退出关怀",
+      "title": "打造全局抗挂机学习专注计时器（场景分层容忍/休眠过滤/尾段回扣）并叠显于进度条与各学习页头",
+      "spec": "specs/04-overview-study-planner-timer-and-exit-care.md",
+      "owner": "telemetry-core-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:31Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "StudyFocusClock 实现分场景容忍阈值（90–180s 防误杀思考）、切后台即停、休眠跳变剔除与静默尾段回扣",
+          "done": true,
+          "evidence": "StudyFocusClock scene thresholds (90-180s), >5s sleep discard, background tail rebate (50s->30s verified) & zero StudyContext re-render verified PASS"
+        },
+        {
+          "id": "C2",
+          "text": "StudyFocusTimerBadge 接入闪卡进度条/讲义/模拟考/错题页并实时沉淀至 dailyStudyStats 驱动总览与分析报表",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:33:41Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W4-T3",
+      "wave": "Wave 4 · 总览双模学习计划、全局抗挂机专注计时器与温暖退出关怀",
+      "title": "落地温暖鼓励式退出确认弹窗（SupportiveExitDialog）并接入闪卡沉浸/刷题/重练退出链路",
+      "spec": "specs/04-overview-study-planner-timer-and-exit-care.md",
+      "owner": "ux-care-lead",
+      "depends_on": [
+        "W4-T2"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:31Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "有实质进度时展示本次专注时长+微成就+已安全保存声明+情景鼓励语；零进度/短误入智能免打扰直放",
+          "done": true,
+          "evidence": "SupportiveExitDialog shouldPromptSupportiveExit (<20s & 0 bypass), micro-achievements, ShieldCheck save assurance & warm copy verified PASS"
+        },
+        {
+          "id": "C2",
+          "text": "统一接入闪卡返回准备台、模拟考中途退出与错题专项重练退出入口",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:46:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W5-T1",
+      "wave": "Wave 5 · CI 守卫升级、文档展廊同步、v33 全覆盖测试与线上重部署",
+      "title": "升级 audit:ui 全图标防游离与 C12 规范、同步展廊/字典/Storybook、编写 v33 测试并验证部署归档",
+      "spec": "specs/05-governance-ci-tests-and-release.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [
+        "W5-T2",
+        "W5-T3"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:32Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "升级 audit:ui Rule 13 & 新增 Rule 17，更新展廊 v2.5/字典/Storybook，新增 tests/v33 通过全量 verify:release",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "推送 origin/fix/v4.8-bugfix、重部署 Pages 并实测 4 个线上地址 HTTP 200，归档计划且零触碰主工作区与 origin/main",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T14:07:32Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W5-T2",
+      "wave": "Wave 5 · Swarm 双对抗验收、CI 守卫与线上重部署",
+      "title": "挑战者（challenger-qa）全量功能边界与性能/防泄漏对抗验收并闭环打回修复",
+      "spec": "specs/06-swarm-orchestration-and-acceptance.md",
+      "owner": "challenger-qa",
+      "depends_on": [
+        "W1-T3",
+        "W2-T1",
+        "W2-T2",
+        "W2-T3",
+        "W3-T3",
+        "W4-T1",
+        "W4-T3"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:32Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "全 13+ 项功能边界、Kimball 可加性、抗挂机回扣、双源隔离与渲染/内存零泄漏验证通过",
+          "done": true,
+          "evidence": "challenger-qa Round 1 found 10 P1s (5 W3 + 5 W4); Round 2 verified 10/10 fixed, 0 perf/render leaks, 0 jargon/emojis"
+        },
+        {
+          "id": "C2",
+          "text": "挑战者发现的所有 P0/P1 缺陷全部闭环返工并复验通过",
+          "done": true,
+          "evidence": "All 10/10 P1 fixes verified in #21, #22 & challenger sign-off #23 PASS"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:53:49Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W5-T3",
+      "wave": "Wave 5 · Swarm 双对抗验收、CI 守卫与线上重部署",
+      "title": "Helium（Gemini Helium High）实机浏览器截图逐页验收 6 大核心页与双主题视觉体验",
+      "spec": "specs/06-swarm-orchestration-and-acceptance.md",
+      "owner": "visual-helium",
+      "depends_on": [
+        "W1-T3",
+        "W2-T1",
+        "W2-T2",
+        "W2-T3",
+        "W3-T3",
+        "W4-T1",
+        "W4-T3"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T14:07:32Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "实拍 1440px/1280px/768px 浅深双主题下 6 大核心页与全子页签：零卡片堆叠、首屏倒计时紧迫感、滑块对称、同行等高与闪卡居中全部达标",
+          "done": true,
+          "evidence": "visual-helium (Gemini Helium High) audited 6 core pages, sub-views, Light/Dark & 768px (consoleErrors=0, scores 9.4-9.8/10)"
+        },
+        {
+          "id": "C2",
+          "text": "视觉验收官提出的返工项全部闭环修复并二次实拍签收",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T13:53:49Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-01T13:33:40Z"
+  }
+}

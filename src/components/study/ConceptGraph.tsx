@@ -988,7 +988,7 @@ export function ConceptGraph() {
           }
         }}
         className={cn(
-          'sk-graph-canvas relative overflow-hidden rounded-xl border border-border select-none touch-none',
+          'sk-graph-canvas relative overflow-hidden select-none touch-none',
           isFullscreen ? 'flex-1 min-h-0' : 'h-[min(70vh,660px)] min-h-[480px]',
           isDragging ? 'cursor-grabbing' : 'cursor-grab',
         )}

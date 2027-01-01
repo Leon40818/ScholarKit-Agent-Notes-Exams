@@ -73,6 +73,12 @@ export interface InlineCollapsibleFilterBarProps {
    */
   footer?: React.ReactNode;
   footerSummary?: React.ReactNode;
+  /**
+   * Visual surface treatment (Contract C12):
+   * - `'card'` (default): standalone rounded bordered card surface.
+   * - `'flat'`: canvas-first full-bleed hairline band (`border-y border-border/75 bg-transparent rounded-none`).
+   */
+  surface?: 'card' | 'flat';
   className?: string;
   collapsedRowClassName?: string;
   bodyClassName?: string;
@@ -130,6 +136,7 @@ export function InlineCollapsibleFilterBar({
   filterGroupId,
   footer,
   footerSummary,
+  surface = 'card',
   className,
   collapsedRowClassName,
   bodyClassName,
@@ -219,6 +226,8 @@ export function InlineCollapsibleFilterBar({
   const showDefaultReset = totalActiveCount > 0 && Boolean(onReset);
   const showDefaultFooter = Boolean(resolvedFooterSummary) || showDefaultReset;
 
+  const isFlat = surface === 'flat';
+
   return (
     <PopoverOwnerContext.Provider value={ownerContext}>
       <section
@@ -227,11 +236,15 @@ export function InlineCollapsibleFilterBar({
         data-testid={testId}
         data-sk-inline-filter="true"
         data-sk-filter-group={filterGroupId}
+        data-surface={surface}
         data-state={open ? 'open' : 'closed'}
         data-hidden-active-count={hiddenActiveCount}
         data-total-active-count={totalActiveCount}
         className={cn(
-          'no-print rounded-xl border border-border bg-surface text-foreground transition-colors @container',
+          'no-print text-foreground transition-colors @container',
+          isFlat
+            ? 'rounded-none border-y border-border/75 bg-transparent'
+            : 'rounded-xl border border-border bg-surface',
           className,
         )}
       >
@@ -239,7 +252,8 @@ export function InlineCollapsibleFilterBar({
         <div
           data-testid={collapsedRowTestId}
           className={cn(
-            'flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs',
+            'flex flex-wrap items-center justify-between gap-2 text-xs',
+            isFlat ? 'px-0.5 py-2' : 'px-3 py-2',
             collapsedRowClassName,
           )}
         >
@@ -302,7 +316,12 @@ export function InlineCollapsibleFilterBar({
 
         {/* Optional Active Filter Chips Strip */}
         {activeChipsBar ? (
-          <div className="border-t border-border/60 px-3 py-1.5 text-xs">
+          <div
+            className={cn(
+              'border-t border-border/60 py-1.5 text-xs',
+              isFlat ? 'px-0.5' : 'px-3',
+            )}
+          >
             {activeChipsBar}
           </div>
         ) : null}
@@ -331,7 +350,8 @@ export function InlineCollapsibleFilterBar({
           >
             <div
               className={cn(
-                'border-t border-border/70 px-3.5 py-3 space-y-2.5',
+                'border-t border-border/70 py-3 space-y-2.5',
+                isFlat ? 'px-0.5' : 'px-3.5',
                 bodyClassName,
               )}
             >
@@ -340,12 +360,22 @@ export function InlineCollapsibleFilterBar({
 
             {hasCustomFooter ? (
               footer ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2 rounded-b-xl">
+                <div
+                  className={cn(
+                    'flex flex-wrap items-center justify-between gap-2 border-t border-border/70 py-2',
+                    isFlat ? 'px-0.5' : 'px-3.5 rounded-b-xl',
+                  )}
+                >
                   {footer}
                 </div>
               ) : null
             ) : showDefaultFooter ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2 rounded-b-xl">
+              <div
+                className={cn(
+                  'flex flex-wrap items-center justify-between gap-2 border-t border-border/70 py-2',
+                  isFlat ? 'px-0.5' : 'px-3.5 rounded-b-xl',
+                )}
+              >
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
                   {resolvedFooterSummary}
                 </div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
+  ArrowLeft,
   ArrowUpDown,
   BookOpen,
   Calendar,
@@ -40,6 +41,11 @@ import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-f
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
+import {
+  SupportiveExitDialog,
+  shouldPromptSupportiveExit,
+} from '@/components/ui/supportive-exit-dialog';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { FilterSection } from '@/components/ui/unified-filter-popover';
 import { useListView } from '@/hooks/useListView';
@@ -167,9 +173,23 @@ export function ErrorNotebook() {
     openAiTutor,
     openExportCenter,
     openQuestionDrawer,
+    getActiveSessionMetrics,
+    resetFocusSession,
     navigate,
     showToast,
   } = useStudy();
+
+  const [sessionResolvedCount, setSessionResolvedCount] = useState(0);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [exitSnapshot, setExitSnapshot] = useState<{ activeSec: number; completedCount: number }>({
+    activeSec: 0,
+    completedCount: 0,
+  });
+
+  useEffect(() => {
+    resetFocusSession();
+    setSessionResolvedCount(0);
+  }, [activeCourse.meta.id, resetFocusSession]);
 
   const [activeTab, setActiveTab] = useState<NotebookTab>('errors');
   const [selectedReasons, setSelectedReasons] = useState<WeakConceptReason[]>([]);
@@ -475,13 +495,55 @@ export function ErrorNotebook() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-12">
+      <SupportiveExitDialog
+        open={exitDialogOpen}
+        onOpenChange={setExitDialogOpen}
+        context="errors"
+        activeSec={exitSnapshot.activeSec}
+        completedCount={exitSnapshot.completedCount}
+        remainingCount={activeItems.length}
+        onContinue={() => setExitDialogOpen(false)}
+        onConfirmExit={() => navigate({ view: 'dashboard' })}
+      />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="flex items-center gap-1.5 text-xs font-medium text-sem-core">
-            <AlertOctagon className="h-4 w-4" strokeWidth={1.75} />
-            {locale === 'en'
-              ? 'Smart Error & Weak-Concept Mastery Hub'
-              : '智能错题与薄弱知识点攻克中心'}
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-sem-core">
+            <span className="inline-flex items-center gap-1.5">
+              <AlertOctagon className="h-4 w-4" strokeWidth={1.75} />
+              {locale === 'en'
+                ? 'Smart Error & Weak-Concept Mastery Hub'
+                : '智能错题与薄弱知识点攻克中心'}
+            </span>
+            <StudyFocusTimerBadge
+              scene="errors"
+              tooltipAlign="left"
+              data-testid="errors-focus-timer-badge"
+            />
+            <button
+              type="button"
+              data-testid="errors-back-overview-btn"
+              onClick={() => {
+                const metrics = getActiveSessionMetrics();
+                if (
+                  !shouldPromptSupportiveExit({
+                    activeSec: metrics.activeSec,
+                    completedCount: sessionResolvedCount,
+                  })
+                ) {
+                  navigate({ view: 'dashboard' });
+                  return;
+                }
+                setExitSnapshot({
+                  activeSec: metrics.activeSec,
+                  completedCount: sessionResolvedCount,
+                });
+                setExitDialogOpen(true);
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded-full border border-border bg-surface px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              <span>{locale === 'en' ? 'Overview' : '返回总览'}</span>
+            </button>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight">{t('errors.title')}</h1>
@@ -613,7 +675,7 @@ export function ErrorNotebook() {
       {/* TAB 1: Wrong Items */}
       {activeTab === 'errors' && (
         wrongItems.length === 0 ? (
-          <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
+          <div className="border-b border-border/75 py-12 px-4 text-center space-y-3">
             <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
             <h2 className="text-base font-semibold">{t('errors.emptyAll')}</h2>
             <p className="text-sm text-muted-foreground">
@@ -658,6 +720,7 @@ export function ErrorNotebook() {
               ];
               return (
                 <InlineCollapsibleFilterBar
+                  surface="flat"
                   open={hasErrorTaxonomy && errorsFilterOpen}
                   onOpenChange={(next) => {
                     if (hasErrorTaxonomy) setErrorsFilterOpen(next);
@@ -710,33 +773,31 @@ export function ErrorNotebook() {
                   }
                   collapsedBar={
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                        <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                        <UnifiedSelect<DateRangePreset>
-                          data-testid="errors-date-bar-preset"
-                          size="xs"
-                          ariaLabel={locale === 'en' ? 'Date range' : '日期范围'}
-                          value={errorDateFilter.preset}
-                          onChange={(preset) => {
-                            setErrorDateFilter(
-                              preset === 'all'
-                                ? { ...DEFAULT_DATE_RANGE_FILTER }
-                                : { ...errorDateFilter, preset },
-                            );
-                          }}
-                          minPopoverWidth={136}
-                          triggerClassName={cn(
-                            'font-medium',
-                            errorDateActive
-                              ? 'border-primary/45 bg-primary-soft/45 text-primary'
-                              : 'bg-surface-subtle/45 hover:bg-surface-subtle',
-                          )}
-                          options={datePresets.map((p) => ({
-                            value: p.id,
-                            label: locale === 'en' ? p.en : p.zh,
-                          }))}
-                        />
-                      </div>
+                      <UnifiedSelect<DateRangePreset>
+                        data-testid="errors-date-bar-preset"
+                        size="xs"
+                        ariaLabel={locale === 'en' ? 'Date range' : '日期范围'}
+                        leadingIcon={<Calendar className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                        value={errorDateFilter.preset}
+                        onChange={(preset) => {
+                          setErrorDateFilter(
+                            preset === 'all'
+                              ? { ...DEFAULT_DATE_RANGE_FILTER }
+                              : { ...errorDateFilter, preset },
+                          );
+                        }}
+                        minPopoverWidth={136}
+                        triggerClassName={cn(
+                          'font-medium',
+                          errorDateActive
+                            ? 'border-primary/45 bg-primary-soft/45 text-primary'
+                            : 'bg-surface hover:bg-surface-subtle',
+                        )}
+                        options={datePresets.map((p) => ({
+                          value: p.id,
+                          label: locale === 'en' ? p.en : p.zh,
+                        }))}
+                      />
 
                       {errorDateFilter.preset === 'custom' && (
                         <div className="inline-flex items-center gap-1">
@@ -893,7 +954,7 @@ export function ErrorNotebook() {
               selectedAssessTypes.length > 0) ? (
               <div
                 data-testid="errors-filtered-empty-state"
-                className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle/35 p-8 text-center space-y-2.5"
+                className="border-b border-border/75 py-10 px-4 text-center space-y-2.5"
               >
                 <p className="text-sm font-medium text-foreground">
                   {locale === 'en'
@@ -941,7 +1002,7 @@ export function ErrorNotebook() {
                       )}
                       <article
                         data-testid="error-item-card"
-                        className="rounded-xl border border-border border-l-[3.5px] border-l-sem-core bg-surface p-5 space-y-3"
+                        className="border-b border-border/75 border-l-[3px] border-l-sem-core bg-transparent pl-4 pr-1 py-4 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1000,7 +1061,10 @@ export function ErrorNotebook() {
                             <Button
                               size="xs"
                               variant="outline"
-                              onClick={() => void toggleWrongResolved(item.id, true)}
+                              onClick={() => {
+                                setSessionResolvedCount((c) => c + 1);
+                                void toggleWrongResolved(item.id, true);
+                              }}
                             >
                               {t('errors.markResolved')}
                             </Button>
@@ -1009,13 +1073,13 @@ export function ErrorNotebook() {
 
                         <RichHtml html={entry.question.stemHtml} className="text-sm" />
 
-                        <details className="rounded-lg border border-border bg-surface-subtle/60 px-3.5 py-2">
+                        <details className="border-t border-border/60 pt-2.5">
                           <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
                             {locale === 'en'
                               ? 'View explanation & linked concepts'
                               : '查看参考解析与原知识点'}
                           </summary>
-                          <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+                          <div className="mt-2.5 space-y-2 pl-2 border-l border-border/70">
                             <RichHtml html={entry.question.explanationHtml} className="text-xs" />
                             <div className="flex flex-wrap gap-1.5">
                               {entry.question.conceptIds.map((cid) => {
@@ -1061,13 +1125,13 @@ export function ErrorNotebook() {
             )}
 
             {filteredResolvedItems.length > 0 && (
-              <details className="rounded-xl border border-border bg-surface-subtle/40 p-4">
-                <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">
+              <details className="border-t border-border/80 pt-4">
+                <summary className="cursor-pointer text-xs font-semibold text-muted-foreground hover:text-foreground">
                   {locale === 'en'
                     ? `Resolved Mistakes Archive (${filteredResolvedItems.length})`
                     : `已攻克的错题归档（${filteredResolvedItems.length}）`}
                 </summary>
-                <div className="mt-3 space-y-2">
+                <div className="mt-3 divide-y divide-border/70 border-y border-border/70">
                   {filteredResolvedItems.map((item) => {
                     const entry = questionLookup.get(`${item.examId}:${item.questionId}`);
                     if (!entry) return null;
@@ -1078,7 +1142,7 @@ export function ErrorNotebook() {
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 py-2.5 px-1 text-xs"
                       >
                         <span className="truncate">
                           <strong className="font-mono">{entry.question.id.toUpperCase()}</strong> ·{' '}
@@ -1130,6 +1194,7 @@ export function ErrorNotebook() {
             ];
             return (
               <InlineCollapsibleFilterBar
+                surface="flat"
                 open={weakFilterOpen}
                 onOpenChange={setWeakFilterOpen}
                 ariaLabel={locale === 'en' ? 'Weak concepts filter bar' : '薄弱知识点筛选栏'}
@@ -1153,33 +1218,31 @@ export function ErrorNotebook() {
                 }
                 collapsedBar={
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      <UnifiedSelect<DateRangePreset>
-                        data-testid="weak-date-bar-preset"
-                        size="xs"
-                        ariaLabel={locale === 'en' ? 'Date range' : '日期范围'}
-                        value={weakDateFilter.preset}
-                        onChange={(preset) => {
-                          setWeakDateFilter(
-                            preset === 'all'
-                              ? { ...DEFAULT_DATE_RANGE_FILTER }
-                              : { ...weakDateFilter, preset },
-                          );
-                        }}
-                        minPopoverWidth={136}
-                        triggerClassName={cn(
-                          'font-medium',
-                          weakDateActive
-                            ? 'border-primary/45 bg-primary-soft/45 text-primary'
-                            : 'bg-surface-subtle/45 hover:bg-surface-subtle',
-                        )}
-                        options={datePresets.map((p) => ({
-                          value: p.id,
-                          label: locale === 'en' ? p.en : p.zh,
-                        }))}
-                      />
-                    </div>
+                    <UnifiedSelect<DateRangePreset>
+                      data-testid="weak-date-bar-preset"
+                      size="xs"
+                      ariaLabel={locale === 'en' ? 'Date range' : '日期范围'}
+                      leadingIcon={<Calendar className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      value={weakDateFilter.preset}
+                      onChange={(preset) => {
+                        setWeakDateFilter(
+                          preset === 'all'
+                            ? { ...DEFAULT_DATE_RANGE_FILTER }
+                            : { ...weakDateFilter, preset },
+                        );
+                      }}
+                      minPopoverWidth={136}
+                      triggerClassName={cn(
+                        'font-medium',
+                        weakDateActive
+                          ? 'border-primary/45 bg-primary-soft/45 text-primary'
+                          : 'bg-surface hover:bg-surface-subtle',
+                      )}
+                      options={datePresets.map((p) => ({
+                        value: p.id,
+                        label: locale === 'en' ? p.en : p.zh,
+                      }))}
+                    />
 
                     {weakDateFilter.preset === 'custom' && (
                       <div className="inline-flex items-center gap-1">
@@ -1276,7 +1339,7 @@ export function ErrorNotebook() {
           })()}
 
           {weakAggregation.totalCount === 0 ? (
-            <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
+            <div className="border-b border-border/75 py-12 px-4 text-center space-y-3">
               <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
               <h2 className="text-base font-semibold">
                 {locale === 'en' ? 'No Weak Concepts Right Now' : '当前暂无薄弱知识点'}
@@ -1288,7 +1351,7 @@ export function ErrorNotebook() {
               </p>
             </div>
           ) : filteredWeakEntries.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle/35 p-8 text-center space-y-2.5">
+            <div className="border-b border-border/75 py-10 px-4 text-center space-y-2.5">
               <p className="text-sm font-medium text-foreground">
                 {locale === 'en'
                   ? 'No weak concepts match the selected filters'
@@ -1354,7 +1417,7 @@ export function ErrorNotebook() {
                       <article
                         data-testid="weak-concept-card"
                         data-concept-id={entry.conceptId}
-                        className="rounded-xl border border-border border-l-[3.5px] border-l-sem-warn bg-surface p-4 space-y-3"
+                        className="border-b border-border/75 border-l-[3px] border-l-sem-warn bg-transparent pl-4 pr-1 py-4 space-y-3"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2.5">
                           <div className="min-w-0 flex-1 space-y-1.5">
