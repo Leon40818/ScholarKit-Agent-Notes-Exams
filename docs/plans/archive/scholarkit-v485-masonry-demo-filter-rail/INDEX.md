@@ -17,7 +17,7 @@
 ## 二、任务完成情况表单（plan_ctl 自动同步）
 
 <!-- plan-tasks:start -->
-> **完成表单状态**：`7/8` 已验收（跳过 `0` · 进度 `88%` · 进行中 `1` · 待验证 `0` · 失败 `0` · 受阻 `0` · 待开始 `0`）｜**门禁判定**：未全部验收 · 禁止宣告完工  
+> **完成表单状态**：`8/8` 已验收（跳过 `0` · 进度 `100%` · 进行中 `0` · 待验证 `0` · 失败 `0` · 受阻 `0` · 待开始 `0`）｜**门禁判定**：全部验收通过 · 可归档  
 > **状态图例**：`[x]` 已验收 · `[?]` 待验证 · `[~]` 进行中 · `[!]` 失败 · `[!B]` 受阻 · `[-]` 跳过 · `[ ]` 待开始（**严禁手改勾选框**，经 `plan_ctl.py` 原子更新）
 
 | ID | 状态 | 波次 | 任务目标 | 规范 | 依赖 | 验收实证 / 备注 |
@@ -29,5 +29,5 @@
 | `W3-T1` | `[x]` 已验收 | Wave 3 · 内联过滤… | 从 InlineCollapsibleFilterBar 移除右下角重复「完成并收起」按钮并同步全站 5 处内联筛选栏 (`ui-consistenc… | [03-inline-filter-foote…](specs/03-inline-filter-footer-dedup.md) | — | All 5 Carrier B inline filters synced with zero duplicate collapse buttons; V32-3 & verify:rele… |
 | `W4-T1` | `[x]` 已验收 | Wave 4 · 复习设置… | 根治 DeckSettingsDialog 操作栏拖拽/点击导致页签跳回首 Tab 的 Bug（并横向排查其余多 Tab 弹窗） (`flashcar… | [04-settings-tab-and-di…](specs/04-settings-tab-and-divider-polish.md) | — | Tab-jump bug eliminated in DeckSettingsDialog & ColorLegendEditorDialog; V32-4 & audit:ui Rule… |
 | `W4-T2` | `[x]` 已验收 | Wave 4 · 复习设置… | 精修 >-------< 分界虚线：删冗余上下箭头改键盘方向键、宽出条目嵌圆角缝隙、去文字胶囊框并收紧边距 (`flashcards-lead`) [… | [04-settings-tab-and-di…](specs/04-settings-tab-and-divider-polish.md) | — | Refined >-------< divider aesthetics & keyboard accessibility verified; V32-4 & audit:ui Rule 1… |
-| `W4-T3` | `[~]` 进行中 | Wave 4 · 复习设置… | 补充 CI 守卫、v32 回归测试、全量 verify:release 与线上 GitHub Pages 重部署 (`qa-governance-le… | [04-settings-tab-and-di…](specs/04-settings-tab-and-divider-polish.md) | — | — |
+| `W4-T3` | `[x]` 已验收 | Wave 4 · 复习设置… | 补充 CI 守卫、v32 回归测试、全量 verify:release 与线上 GitHub Pages 重部署 (`qa-governance-le… | [04-settings-tab-and-di…](specs/04-settings-tab-and-divider-polish.md) | — | All CI guards, 229/229 tests, verify:release rc=0, Pages Run 53136289547 & 4x HTTP 200 verified |
 <!-- plan-tasks:end -->

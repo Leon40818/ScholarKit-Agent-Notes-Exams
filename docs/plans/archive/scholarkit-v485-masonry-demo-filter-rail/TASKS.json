@@ -4,8 +4,8 @@
   "title": "ScholarKit v4.8.5 瀑布流错落重塑、全能力演示数据扩容、内联筛选去重与复习设置精修计划",
   "planVersion": "v1.0.0",
   "createdAt": "2027-01-01T11:38:29Z",
-  "updatedAt": "2027-01-01T12:08:06Z",
-  "updatedAtEpoch": 1798805286.6571376,
+  "updatedAt": "2027-01-01T12:10:15Z",
+  "updatedAtEpoch": 1798805415.847083,
   "tasks": [
     {
       "id": "W1-T1",
@@ -30,20 +30,6 @@
           "text": "每列拥有独立确定性种子调控容器高度与篇幅节奏，最短列优先分配且重渲染零抖动",
           "done": true,
           "evidence": "src/lib/flashcard-preview.ts computeColumnSeededMasonryProfile & distributeMasonryColumns verified; tsc --noEmit rc=0"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T11:49:31Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:54:10Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "FlashcardMasonrySkimView.tsx + flashcard-preview.ts updated; tsc --noEmit rc=0 & audit:ui 0 violations"
         }
       ],
       "evidence": "FlashcardMasonrySkimView.tsx + flashcard-preview.ts updated; tsc --noEmit rc=0 & audit:ui 0 violations",
@@ -74,20 +60,6 @@
           "evidence": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx 0 mastery rating buttons, click invokes onInspectCard; audit:ui 0 violations"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T11:49:31Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T11:54:11Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Front-only masonry collapse fixed cleanly; tsc rc=0 & audit:ui 0 violations"
-        }
-      ],
       "evidence": "Front-only masonry collapse fixed cleanly; tsc rc=0 & audit:ui 0 violations",
       "verify_mode": "evidence"
     },
@@ -114,20 +86,6 @@
           "text": "通过 pnpm run check 零 schema 警告与零断链",
           "done": true,
           "evidence": "pnpm run check rc=0: 3 courses, 7 modules, 35 concepts, 57 questions, 0 warnings"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T11:53:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T12:08:04Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "AI301 expanded to 4w/24 concepts with all 5 S-D tiers; check & V32-2 passed"
         }
       ],
       "evidence": "AI301 expanded to 4w/24 concepts with all 5 S-D tiers; check & V32-2 passed",
@@ -158,20 +116,6 @@
           "evidence": "SHOWCASE_SEED_VERSION=v4.8.5-ai301-full-showcase-2, 5 progressive attempts ending on 32-Q mock + Myers system card patch; V32-2 passed"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T11:53:51Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T12:08:04Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Dual mock exams & showcase seed expanded; V32-2 & verify:release rc=0"
-        }
-      ],
       "evidence": "Dual mock exams & showcase seed expanded; V32-2 & verify:release rc=0",
       "verify_mode": "evidence"
     },
@@ -198,20 +142,6 @@
           "text": "展开态底栏仅在有摘要或重置项时精简呈现，同步核查全部内联与浮动筛选器无重复收起入口",
           "done": true,
           "evidence": "Footer renders conditionally on summary/reset only; audit:ui Rule 15 0 violations & V32-3 passed"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T12:08:04Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T12:08:05Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "All 5 Carrier B inline filters synced with zero duplicate collapse buttons; V32-3 & verify:release rc=0"
         }
       ],
       "evidence": "All 5 Carrier B inline filters synced with zero duplicate collapse buttons; V32-3 & verify:release rc=0",
@@ -242,20 +172,6 @@
           "evidence": "Audited all multi-tab dialogs & fixed same bug in color-legend-editor-dialog.tsx using prevOpenRef; V32-4 passed"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T12:08:05Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T12:08:05Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Tab-jump bug eliminated in DeckSettingsDialog & ColorLegendEditorDialog; V32-4 & audit:ui Rule 16 passed"
-        }
-      ],
       "evidence": "Tab-jump bug eliminated in DeckSettingsDialog & ColorLegendEditorDialog; V32-4 & audit:ui Rule 16 passed",
       "verify_mode": "evidence"
     },
@@ -284,20 +200,6 @@
           "evidence": "Divider widened (-mx-1.5) to nestle into rounded-lg corner gaps, borderless center label, compact -my-0.5 spacing; V32-4 passed"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T12:08:05Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T12:08:06Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Refined >-------< divider aesthetics & keyboard accessibility verified; V32-4 & audit:ui Rule 16 passed"
-        }
-      ],
       "evidence": "Refined >-------< divider aesthetics & keyboard accessibility verified; V32-4 & audit:ui Rule 16 passed",
       "verify_mode": "evidence"
     },
@@ -309,8 +211,8 @@
       "owner": "qa-governance-lead",
       "depends_on": [],
       "verify_cmd": "",
-      "status": "in_progress",
-      "updated_at": "2027-01-01T12:08:06Z",
+      "status": "done",
+      "updated_at": "2027-01-01T12:10:15Z",
       "fail_count": 0,
       "checks": [
         {
@@ -322,17 +224,12 @@
         {
           "id": "C2",
           "text": "推送 origin/fix/v4.8-bugfix、重部署 Pages 并实测 4 个线上地址 HTTP 200，归档计划且零触碰主工作区与 origin/main",
-          "done": false
+          "done": true,
+          "evidence": "Pushed f3a799f to origin/fix/v4.8-bugfix; GitHub Pages Run 53136289547 succeeded & all 4 live URLs returned HTTP 200"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T12:08:06Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        }
-      ]
+      "evidence": "All CI guards, 229/229 tests, verify:release rc=0, Pages Run 53136289547 & 4x HTTP 200 verified",
+      "verify_mode": "evidence"
     }
   ],
   "pauseState": {
