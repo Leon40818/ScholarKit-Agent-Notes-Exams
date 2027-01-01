@@ -980,12 +980,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [clampedSidebars, updateSidebarWidth],
   );
 
-  // Keep --sk-topbar-h, --sk-left-sidebar-w, --sk-right-toc-w & visibility attributes synchronized
+  // Keep --sk-topbar-h, --sk-left-sidebar-w, --sk-left-sidebar-offset, --sk-right-toc-w & visibility attributes synchronized
   useEffect(() => {
     const topbarH = isExamFullScreen || isHeaderCollapsed ? '0px' : '3rem';
+    const hasLiveDesktopLeftSidebar =
+      viewportTier === 'desktop' && desktopLeftVisible && !isExamFullScreen;
+    const leftSidebarOffset = hasLiveDesktopLeftSidebar
+      ? `${clampedSidebars.leftWidth}px`
+      : '0px';
     const root = document.documentElement;
     root.style.setProperty('--sk-topbar-h', topbarH);
     root.style.setProperty('--sk-left-sidebar-w', `${clampedSidebars.leftWidth}px`);
+    root.style.setProperty('--sk-left-sidebar-offset', leftSidebarOffset);
     root.style.setProperty('--sk-right-toc-w', `${clampedSidebars.rightTocWidth}px`);
     root.setAttribute(
       'data-left-sidebar-visible',
@@ -997,10 +1003,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
     return () => {
       root.style.setProperty('--sk-topbar-h', '3rem');
+      root.style.setProperty('--sk-left-sidebar-offset', '0px');
       root.setAttribute('data-left-sidebar-visible', 'false');
       root.setAttribute('data-right-toc-visible', 'false');
     };
   }, [
+    viewportTier,
     isExamFullScreen,
     isHeaderCollapsed,
     desktopLeftVisible,

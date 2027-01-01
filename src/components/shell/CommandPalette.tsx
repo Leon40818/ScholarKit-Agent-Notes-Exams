@@ -1281,8 +1281,9 @@ export function CommandPalette() {
   return (
     <Dialog open={commandOpen} onOpenChange={setCommandOpen}>
       <DialogContent
+        size="standard"
         hideClose
-        className="w-[min(94vw,46rem)] max-h-[82dvh] flex flex-col overflow-hidden p-0 gap-0"
+        className="max-h-[82dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
         <DialogTitle className="sr-only">
           {isEn

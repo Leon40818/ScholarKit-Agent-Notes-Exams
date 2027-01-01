@@ -1,7 +1,7 @@
 # ScholarKit 原子级双向功能字典（Feature ↔ UI Dictionary）
 
-> **机读真相源**：[docs/architecture/feature-ui-registry.json](architecture/feature-ui-registry.json)（v2.6.0 · 每次 CI 自动执行 `pnpm run audit:feature-map` 校验文件与 `data-testid` 100% 真实存在，零文档腐烂）  
-> **配套文档**：[组件展廊 v2.6](component-gallery-and-business-dictionary.md) · [UI 一致性审计报告](architecture/ui-consistency-audit.md) · [正反向孤儿审计闭环报告](architecture/feature-ui-orphan-report.md) · [阶段开发验收手册](development-acceptance-handbook.md)
+> **机读真相源**：[docs/architecture/feature-ui-registry.json](architecture/feature-ui-registry.json)（v2.7.0 语义同步 · 每次 CI 自动执行 `pnpm run audit:feature-map` 校验文件与 `data-testid` 100% 真实存在，零文档腐烂）  
+> **配套文档**：[组件展廊 v2.7](component-gallery-and-business-dictionary.md) · [视觉传达与认知心理学设计大纲 v1.1](visual-design-psychology-guidelines.md) · [UI 一致性审计报告](architecture/ui-consistency-audit.md) · [正反向孤儿审计闭环报告](architecture/feature-ui-orphan-report.md) · [阶段开发验收手册](development-acceptance-handbook.md)
 
 ---
 
@@ -27,7 +27,7 @@
 ## 2. 9 大业务页面原子交互字典
 
 ### 2.1 课程总览（`MasteryDashboard.tsx` + `ExamUrgencyHeroPanel.tsx` + `StudyPlanPanel.tsx` · `view: 'dashboard'`）
-- **统一白底页面承载板（`<PageSheet>`）与净色倒计时**：整页收敛进 `<PageSheet>`（遵循 C12 v2 8px 组内距 / 32px 组间距与 4 档可调页面宽度）；右翼挂载净色通透 `<ExamUrgencyHeroPanel>` (`dashboard-exam-countdown`，零大面积着色底板，保留超大等宽数字、时间/就绪双轨进度条与「上全宽 `<UnifiedDateTimePicker>`（内置 5 档快捷预设、单一线性日历图标）+ 下克制短矩形冲刺按钮」两行结构)；熟练度与标旗/收藏严格分为独立两行 (`dashboard-mastery-row` / `dashboard-flag-collection-row`)，下方接 4 枚轻量细边 KPI 子卡与章节/模拟卷目录。
+- **统一白底承载板、破形倒计时与一体化非对称 KPI 带**：整页收敛进 `<PageSheet>`（遵循 C12 v2 8px/32px 4× 呼吸律与 4 档页面宽度）；右翼 `<ExamUrgencyHeroPanel>` (`dashboard-exam-countdown`) 采用**破形 Scale Break 排版**（截止时间微锚点 `exam-urgency-deadline-anchor` + `text-6xl sm:text-[4.5rem] font-black leading-[0.82]` 巨幅主数字紧吻单基线分割线 + 从属次数字 + `<UnifiedDateTimePicker>` 与克制短矩形冲刺按钮，零彩色底板且告警态使用 `<Zap>`）；下方 4 项核心指标收口为一体化非对称 12 列 `divide-x` 指标带 (`dashboard-kpi-strip`，`lg:col-span-5` 概念掌握主锚点配 80% 基准刻度与蔡格尼克开环提示、暗舱零态克制与一键直达箭头），保留独立熟练度与标旗/收藏两行 (`dashboard-mastery-row` / `dashboard-flag-collection-row`)。
 - **双模学习计划工作带**：`<StudyPlanPanel>` (`study-plan-panel`) 通过物理弹簧 `<SegmentedControl>` 无缝切换 4 阶段确定性规则计划（今日打卡清单 + 一键站内直达 + 7 天节奏条）与按 `courseId` 持久化固定的 AI 定制计划（支持流式生成、XSS 白名单 `[[action:...]]` 跳转按钮及无 Key 复制提示词）。
 
 ### 2.2 讲义学习与知识卡（`ModuleView.tsx` + `KnowledgeCard.tsx` + `RichHtml.tsx` + `SelectionAskBar.tsx` · `view: 'module'`）
@@ -40,19 +40,19 @@
 
 ### 2.3 智能记忆复习（`FlashcardSession.tsx` + `FlashcardCatalogGrid.tsx` + `FlashcardMasonrySkimView.tsx` + `FlashcardDetailEditModal.tsx` + `VerticalFeedStage.tsx` + `DeckSettingsDialog.tsx` · `view: 'flashcards'`）
 - **4 槽语义商品网格与单一入口**：开局准备台内置精简工具条（严格移除重复「复习设置」按钮与重复三色计数）与实时响应筛选的 3 列电商商品卡片网格 (`flashcard-catalog-grid`)：左侧 `3px` S–D 重要度色脊 + 槽位 1（客观重要度/类型）+ 槽位 2（纯个人五色旗标与星标）+ 槽位 3（悬停滚播标题与 3 行无剧透摘录）+ 槽位 4（互斥学习健康胶囊 `AlertTriangle 易忘 ×N` / `已掌握` / `薄弱` / `未评` + 单一启动键 `[▶]`，无冗余悬停「详情 ↗」）；点击卡片打开**默认双面对照**的 `<FlashcardDetailEditModal>` (`flashcard-detail-edit-modal`)。
-- **双模沉浸复习（专注精刷 | 考前无界瀑布流速览）**：准备台可一键直入「沉浸精刷」或「考前速览」，进入学习态后 36px 沉浸微顶栏提供 `<SegmentedControl>` (`flashcard-immersive-mode-switcher`) 无缝互切，并叠显 `<StudyFocusTimerBadge scene="flashcards">` (`flashcard-focus-timer-badge`)；点击「返回准备台」接入 `<SupportiveExitDialog>`（`<20s` 且 0 进度静默放行，达标展示微成就与本地保存定心丸）；沉浸筛选弹窗 (`flashcard-immersive-filter-backdrop`) 严格扣除 `--sk-left-sidebar-offset` 实现主区光学居中：
-  - **沉浸精刷 (`focus`)**：主卡采用 `scrollMode="flow"` 整页自然展开（零卡内嵌套滚框与留白浪费），4 档熟练度评分栏提升为底部粘性悬浮坞 (`feed-back-split-bar`)；桌面端操作轨支持 **4 方位停靠（左/右/上/下）× 单/双轨展开**（短卡开双列或上下横轨总高减半、零大面积空洞），底端/右端撤回钮 (`feed-flow-up-btn`) 100% 圆形同构配 `1/5..5/5` 角标 (`feed-flow-undo-badge`)。
-  - **考前无界瀑布流速览 (`skim`)**：`<FlashcardMasonrySkimView>` (`flashcard-masonry-skim-grid`) 采用严格等宽 1–5 列模板（`repeat(N, minmax(0, 1fr))`）+ 列独立种子自然高度错落 + 系统概念卡正面去重（剥离重复 kicker/标题并保留用户自定义标题）+ 溢出底部柔隐渐罩（零拦腰截断）；点击卡片打开支持双源独立记忆折叠编辑区的 `<FlashcardDetailEditModal>` (`fc-detail-toggle-editor-btn`)。
-- **复习设置弹窗 (`DeckSettingsDialog`)**：3 正交 `<UnderlineTabs>`（复习策略与间隔引擎 | 条件自动标注 | 界面与操作栏），开考时间接入 `<UnifiedDateTimePicker>`（模态内 `z-70` 防遮挡）；「界面与操作栏」支持 4 方位停靠 (`rail-dock-position-control`) 与单/双轨 (`rail-expand-mode-control`) 切换、实景双态预览，以及零跳动零重影 Pointer Events 拖拽编排（实心跟随卡 + 0px 绝对落点蓝线 + 键盘 `↑/↓` 移动 `>-------<` 分界线）。
+- **双模沉浸复习（专注精刷 | 考前权重瀑布流速览）**：准备台挂载隐式边界无双线扁平筛选栏（`<InlineCollapsibleFilterBar surface="flat">` 折叠态零外层 `border-y`），可一键直入「沉浸精刷」或「考前速览」；进入学习态后 36px 沉浸微顶栏提供 `<SegmentedControl>` (`flashcard-immersive-mode-switcher`) 无缝互切并叠显 `<StudyFocusTimerBadge scene="flashcards">`；返回准备台接入 `<SupportiveExitDialog>`，沉浸筛选弹窗严格扣除 `--sk-left-sidebar-offset` 实现工作区光学居中：
+  - **沉浸精刷 (`focus`)**：主卡解禁硬编码窄宽限制，全面绑定 `--sk-flashcard-card-max-width`（`720/880/1080/min(100%,1340px)`，与 `theme-init.js` / `portable.html` 首屏零 FOUC 同步）并保持 `scrollMode="flow"` 整页自然展开；桌面端操作轨升级 **4 方位停靠 × 7 形态样式**——纵向 4 形态（`circle-single` / `circle-double` / `circle-staggered` 蜂窝半步距错位 / `compact-rect` 紧凑矩形，彻底清除冗余 `border-l`/`border-t` 发丝线），横向 3 形态（`rect-ribbon` 全宽单行矩形 / `rect-double` 双行矩形 / `icon-strip` 紧凑图标条），其中 `top` 融合进 `flashcard-unified-sticky-header` 粘滞顶带（`flashcard-top-sticky-rail-slot`）、`bottom` 融合进 `feed-bottom-sticky-dock` 与翻面后的 `feed-back-split-bar` 粘滞底坞，长卡滚动全程一键可达。
+  - **考前权重瀑布流速览 (`skim`)**：`<FlashcardMasonrySkimView>` (`flashcard-masonry-skim-grid`) 保持严格等宽 1–5 列模板（`repeat(N, minmax(0, 1fr))`），接入 `computeWeightedMasonryProfile` 按重要度/遗忘次数/掌握度/标旗星标计算 4 档视觉权重（`hero` / `elevated` / `standard` / `compact`）驱动有机高度错落与正面防塌缩最小高度（附无剧透 `flashcard-skim-front-telemetry-*` 提示、系统概念卡正面去重与底部柔隐渐罩）。
+- **复习设置弹窗 (`DeckSettingsDialog`)**：对齐契约 C13 `wide (58rem)` 统一宽度与工作区光学居中（`data-modal-size="wide"` + `left-[var(--sk-left-sidebar-offset,0px)]`，清零 `max-w-2xl`）；3 正交 `<UnderlineTabs>` 中「界面与操作栏」新增方位自适应 **7 形态样式选择器** (`rail-style-control`)、实景双态预览与 **-left-4 -right-4 超宽出翼箭头拖拽落点引导线** (`rail-drop-wing-left`/`rail-drop-wing-right` + 缩宽悬浮卡，列表总高 0px 零抖动)。
 
 ### 2.4 练习与模考及考后多维诊断（`ExamWorkbench.tsx` + `QuestionCard.tsx` + `ExamDiagnosticWorkspace.tsx` · `view: 'exam'`）
 - **顶栏模式切换与抗挂机专注保护**：`<SegmentedControl>` (`exam-mode-switcher`：练习 | 模考) + `<PageInfoButton>` (`exam-info-btn`) + `<StudyFocusTimerBadge scene="exam">` (`exam-focus-timer-badge`，180s 大题推导宽限)，进行中退出接入 `<SupportiveExitDialog>`。
 - **答题卡与置信度**：答题卡 3 态过滤（全部/未答/标旗）与题卡底部置信度（确信/犹豫/蒙的）全部统一为 `<SegmentedControl size="xs">`。
-- **4 层认知金字塔诊断报告（零跳滚 Focus+Context + Subgrid 齐平 + 交互式多选图例与自定义框选闭环）**：
-  - Layer 1 总览结论；
+- **4 层认知金字塔诊断报告（破形得分主锚点 + 峰终定律 Peak-End 闭环 + 零跳滚 Focus+Context + 交互式多选图例）**：
+  - Layer 1 总览结论升级为非对称 12 列破形得分头带（`text-4xl sm:text-5xl font-black` 语义得分主锚点 + 3px 得分基线 + 历史增量 + 蒙对虚高/节奏基线对照）并内置确定性 **本卷高光锚点 (`exam-report-peak-highlight`, Peak)**；
   - Layer 2（`exam-layer2-structure`）通过 `.sk-diag-subgrid` 保证左题型双轴图与右 `380×252` 居中不撞字花瓣图（统一底部不截断全名 `rose-detail-strip`）3 行严格齐平；全图例接入 `<InteractiveChartLegendItem>` 多选过滤与双向悬停微放缩；
   - Layer 3（`exam-layer3-process`）以 `1.25fr : 1fr` 并排展示答题节奏脉冲图（`[全卷][前 1/3][中 1/3][后 1/3][自定义]` 胶囊 + 5 项交互图例）与 4 个速度×正确率象限分布带（`speed-accuracy-quadrant-strip`），通过受控 `pacingSeries` 实现**双向视觉协同（零命中图例自动淡化为 `0/N`）与跨侧互斥点击自动防死锁**；全部 4 大交互图表标题旁均挂载共享圆形 `<ChartResetButton>` (`chart-reset-type`/`module`/`pacing`/`habits`) 一键恢复默认视图。
-  - Layer 4（`exam-layer4-action-plan`）独立横向 3 列考后提分处方；逐题明细与图表下钻统一走 `openQuestionDrawer`。
+  - Layer 4（`exam-layer4-action-plan`）独立横向 3 列考后提分处方，末尾收口于 **3 分钟闭环行动条 (`exam-report-closing-action`, End)**（一键直达薄弱闪卡/错题复盘/重练）；逐题明细与图表下钻统一走 `openQuestionDrawer`。
 
 ### 2.5 我的收藏夹（`CollectionsView.tsx` + `CollectionsInlineFilterPanel.tsx` · `view: 'collections'`）
 - **画布原生去卡片堆叠与单一入口**：废除顶部 3 层叠卡片与重复「全部已收藏」/五色旗条/本地挖空按钮（挖空统一走顶栏 `<TopbarClozeSplitControl>` 并保留页内批量揭晓横幅 `collections-cloze-banner`）；保留 `h1` + `<PageInfoButton>` (`collections-info-btn`) → 发丝线分组导航带 → 单行动作条。
@@ -63,17 +63,18 @@
 - **平铺统一筛选与快捷操作**：两页签各自挂载唯一 `<InlineCollapsibleFilterBar surface="flat">`（双 `<Calendar>` 内嵌于 `<UnifiedSelect>` + 单键全清）；错题项走 `openQuestionDrawer` 单题抽屉；薄弱点卡片复用 `<MasteryRatingStrip>` 实时调分。
 
 ### 2.7 学习分析与演示沙箱（`AnalyticsDashboard.tsx` + `ExamArchiveLongitudinalPanels.tsx` + `AnalyticsDemoApp.tsx` + `SvgCharts.tsx` · `view: 'analytics'`）
-- **画布原生页头与 Tab 1 复合表面**：`h1` + `<PageInfoButton>` (`analytics-info-btn`) + `<UnderlineTabs>`；Tab 1 4-KPI 合并为单一 `border-y lg:divide-x` 发丝线带，图表图例全面升级 `<InteractiveChartLegendItem>` 多选与悬停微放缩。
-- **Tab 2 测验诊断档案纵深工作台**：整页承载在 `<PageSheet>` 内（重开历史报告传 `embedded` 零双层嵌套），在历史测验档案表下方集成 `<ExamArchiveLongitudinalPanels>` (`exam-archive-longitudinal-panels`)——含**同卷多刷时序演进与逐题迁移漏斗**（多卷切换升级加长版 `<UnifiedSelect>` `same-paper-selector`，`preferredPopoverWidth={460}` + 多行完整卷名 + 次数徽标）、**跨卷题型与 5 档难度演变**、**跨卷选择 vs 大题四象限**与**四层概念穿透矩阵**，全部交互式图表标题旁均配圆形 `<ChartResetButton>` 一键复位。
+- **画布原生页头与 Tab 1 瑞士分离 KPI 带**：`h1` + `<PageInfoButton>` (`analytics-info-btn`) + `<UnderlineTabs>`；Tab 1 4-KPI 升级为非对称 12 列 `divide-x` 指标带 (`analytics-kpi-strip`，`lg:col-span-4` 课程掌握主锚点 + 严格瑞士纯数值-单位分离 + `记忆保持率` 旁内嵌 Tufte 目标基线 `目标 XX%` 与增量差值 + 暗舱克制 + 待复习一键跳转箭头)，图表图例全面升级 `<InteractiveChartLegendItem>` 多选与悬停微放缩。
+- **Tab 2 测验诊断档案纵深工作台**：整页承载在 `<PageSheet>` 内（重开历史报告传 `embedded` 零双层嵌套），在历史测验档案表下方集成 `<ExamArchiveLongitudinalPanels>` (`exam-archive-longitudinal-panels`)——含**同卷多刷时序演进与逐题迁移漏斗**（非对称 12 列瑞士分离指标带 `same-paper-kpi-strip` 配提分/提速徽标与 Bandura 历史错题修复统计；多卷切换升级加长版 `<UnifiedSelect>` `same-paper-selector`，`preferredPopoverWidth={460}` + 多行完整卷名 + 次数徽标）、**跨卷题型与 5 档难度演变**、**跨卷选择 vs 大题四象限**与**四层概念穿透矩阵**，全部交互式图表标题旁均配圆形 `<ChartResetButton>` 一键复位。
 
 ### 2.8 知识图谱（`ConceptGraph.tsx` + `SemanticBubbleGraph.tsx` + `GraphInlineFilterPanel.tsx` · `view: 'graph'`）
 - **画布原生顶栏与单一共享工作区容器**：页头与 `<SegmentedControl role="tablist">` (`graph-view-switcher`) 直落画布，`<GraphInlineFilterPanel>` 切换 `surface="flat"`；图谱画布与右侧排行栏 (`bubble-ranking-sidebar`) 合并至单一共享边框容器配中央 `1px` 竖发丝线分栏，近邻隔离模式禁空白误退全图，双模式统一全屏与居中 `zoomAt` 缩放。
 
 ---
 
-## 3. 高频全局弹窗（`AppearanceDialog` / `CommandPalette` / `ClozeStudioModal` / `ConceptAnnotationsPanel` / `ExportCenterDialog`）
-- **`AppearanceDialog`**：升级为 4 个一级 `<UnderlineTabs>`（**配色主题（10 亮 + 12 暗跨全色系）| 标注与色标 (`appearance-tab-annotations`) | 三域排版 + 4 档页面显示宽度（窄/正常/宽/铺满）| 界面语言**）；`openColorLegendEditor(channel)` 直达「标注与色标」一级页签（零二次弹窗），由 ACV 色彩计算引擎（`study-color-engine.ts`）动态计算并下发全站 25 个 `--flag-*`/`--hl-*`/`--sk-ann-*`/`--sk-fg-*` 令牌，内置同色域锁死微调器与暗紫/纯黑底自动避让。
-- **`CommandPalette`**：默认折叠无套盒 `<FilterSection>` 筛选 + 清晰多课程范围切换（`仅 <课程码>` vs `全部课程 (N)` 含 tooltip）+ 移除顶行多余关闭 `×`（保留遮罩点击/`Esc` 退出）+ 6 项快捷动作置顶 (`cmdk-quick-actions-group`) 且支持中英关键词实时过滤。
-- **`ClozeStudioModal`**：按卡类型精准区分弹窗标题 (`cloze-studio-modal-title`：编辑系统概念闪卡 / 编辑系统挖空闪卡 / 编辑个人挖空闪卡 / 新建个人挖空闪卡)，未修改面 100% 复用原始 HTML 实现详情/精读像素一致，搭配无损平衡 `htmlToEditableMarkdown`（保护嵌套 KaTeX 挖空色标与 `<`/`>`/`&` 实体，3 枚结构徽标不粘连）与每 Tab 100 步 Undo/Redo (`cloze-studio-btn-undo`/`redo`)。
+## 3. 高频全局弹窗与 Contract C13 4 档统一尺寸体系（`MODAL_SIZE_CLASSES`）
+- **全站 4 档尺寸与工作区光学居中（`src/components/ui/dialog.tsx` + `AppShell.tsx`）**：全屏无接缝暗幕 + 内层 `WORKSPACE_MODAL_OVERLAY_CLASS`（绑定实时同步的 `--sk-left-sidebar-offset`）消除桌面左侧栏造成的居中偏移；统一归档：`narrow (32rem)` 确认/退出窗、`standard (44rem)` 命令面板/页面说明/色标编辑/图谱说明、`wide (58rem)` **全部 6 大设置与管理弹窗统一等宽**（`DeckSettingsDialog` / `AppearanceDialog` / `AiSettingsDialog` / `AiPromptManagerDialog` / `ExportCenterDialog` / `ShortcutHelpDialog`）、`wider (74rem)` 双栏工坊（`ClozeStudioModal` / `FlashcardDetailEditModal` / `ExamShareStudioDialog`）、`fullscreen (96vw×92dvh)` 仅限 `MediaInspector`。
+- **`AppearanceDialog` (`size="wide"`)**：4 个一级 `<UnderlineTabs>`（**配色主题（10 亮 + 12 暗跨全色系）| 标注与色标 (`appearance-tab-annotations`) | 三域排版 + 4 档页面与沉浸闪卡显示宽度（窄/正常/宽/铺满，同步 `--sk-flashcard-card-max-width`）| 界面语言**）；`openColorLegendEditor(channel)` 直达「标注与色标」一级页签（零二次弹窗），由 ACV 色彩计算引擎（`study-color-engine.ts`）动态下发全站 25 个标注令牌。
+- **`CommandPalette` (`size="standard"`)**：默认折叠无套盒 `<FilterSection>` 筛选 + 清晰多课程范围切换（`仅 <课程码>` vs `全部课程 (N)` 含 tooltip）+ 移除顶行多余关闭 `×`（保留遮罩点击/`Esc` 退出）+ 6 项快捷动作置顶 (`cmdk-quick-actions-group`) 且支持中英关键词实时过滤。
+- **`ClozeStudioModal` (`size="wider"`)**：按卡类型精准区分弹窗标题 (`cloze-studio-modal-title`：编辑系统概念闪卡 / 编辑系统挖空闪卡 / 编辑个人挖空闪卡 / 新建个人挖空闪卡)，未修改面 100% 复用原始 HTML 实现详情/精读像素一致，搭配无损平衡 `htmlToEditableMarkdown`（保护嵌套 KaTeX 挖空色标与 `<`/`>`/`&` 实体，3 枚结构徽标不粘连）与每 Tab 100 步 Undo/Redo (`cloze-studio-btn-undo`/`redo`)。
 - **`ConceptAnnotationsPanel`**：正文优先卡片 + 底部折叠单胶囊切色 + 顶栏唯一 `<Palette>` (`annotations-header-color-legend-btn`)。
-- **`ExportCenterDialog`**：6 组旧 `<fieldset>` 全部升级为 `<FilterSection>`，单 `<Palette>` 入口，永久剥离 7 槽密钥。
+- **`ExportCenterDialog` (`size="wide"`)**：6 组旧 `<fieldset>` 全部升级为 `<FilterSection>`，单 `<Palette>` 入口，永久剥离 7 槽密钥。

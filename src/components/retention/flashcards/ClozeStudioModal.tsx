@@ -1255,8 +1255,9 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
         }}
       >
         <DialogContent
+          size="wider"
           data-testid="cloze-studio-modal"
-          className="flex h-[min(88dvh,760px)] w-[min(96vw,1040px)] max-w-none flex-col overflow-hidden p-0"
+          className="flex h-[min(88dvh,760px)] flex-col overflow-hidden p-0"
         >
           {/* Top Header (strictly reserves pr-12 at sm+ so right badge never collides with Dialog close ×) */}
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3 pr-12 sm:pl-5 sm:pr-12">

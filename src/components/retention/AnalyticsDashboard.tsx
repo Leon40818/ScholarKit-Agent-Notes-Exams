@@ -562,6 +562,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
     activeCourse,
     conceptProgress,
     fsrsCards,
+    fsrsDeckSettings,
     fsrsReviewLogs,
     dailyStudyStats,
     studyReports,
@@ -1553,6 +1554,9 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         ? { label: isEn ? 'Estimated' : '曲线估算', variant: 'warn' as const }
         : { label: isEn ? 'Pending' : '待积累', variant: 'neutral' as const };
 
+  const insightBadgeContrastClass =
+    '[--sk-chart-core-ink:#9F1239] [--sk-chart-core-soft:rgba(244,63,94,0.12)] [--sk-chart-warn-ink:#92400E] [--sk-chart-warn-soft:rgba(245,158,11,0.14)] [--sk-chart-ok-ink:#065F46] [--sk-chart-ok-soft:rgba(16,185,129,0.13)] dark:[--sk-chart-core-ink:#FFE4E6] dark:[--sk-chart-core-soft:rgba(159,18,57,0.58)] dark:[--sk-chart-warn-ink:#FEF3C7] dark:[--sk-chart-warn-soft:rgba(146,64,14,0.55)] dark:[--sk-chart-ok-ink:#D1FAE5] dark:[--sk-chart-ok-soft:rgba(6,95,70,0.55)]';
+
   return (
     <PageSheet
       data-testid="analytics-dashboard"
@@ -1771,6 +1775,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 getRowId={(r) => r.attempt.id}
                 columns={attemptArchiveColumns}
                 defaultPageSize={10}
+                searchPlaceholder={isEn ? 'Filter exam or date (/)' : '筛试卷或日期 (/)'}
                 selectable={true}
                 maxSelection={2}
                 selectedRowIds={compareAttemptIds}
@@ -2621,6 +2626,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
             columns={weakTopicColumns}
             defaultSort={{ columnId: 'priority', dir: 'desc' }}
             defaultPageSize={10}
+            searchPlaceholder={isEn ? 'Filter topic or module (/)' : '筛知识点或模块 (/)'}
             searchPredicate={(r, q) =>
               fuzzyMatchesText(q, `${r.titleZh} ${r.titleEn} ${r.moduleLabel} ${r.conceptId}`)
             }
@@ -2686,103 +2692,231 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
       {activeTab === 'overview' && (
         <>
 
-      {/* Unified 4-KPI Summary Strip inside PageSheet */}
-      <section
-        aria-label={isEn ? 'Core learning metrics summary' : '核心学习指标摘要'}
-        className="grid grid-cols-2 rounded-xl border border-border/75 bg-surface overflow-hidden lg:grid-cols-4 lg:divide-x divide-border/75"
-      >
-        {/* KPI 1: Course Mastery */}
-        <div className="px-4 py-4 space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{isEn ? 'Course Mastery' : '课程掌握率'}</span>
-            <Layers className="h-3.5 w-3.5 text-sem-ok" strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <div className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-            {analytics.kpis.masteryRatePct}%
-          </div>
-          <div className="text-[11.5px] text-muted-foreground tabular-nums">
-            {isEn
-              ? `Rated ${analytics.kpis.assessedCount}/${analytics.kpis.totalConcepts} · Avg ${
-                  analytics.kpis.avgMasteryScore !== null
-                    ? analytics.kpis.avgMasteryScore.toFixed(2)
-                    : '—'
-                }`
-              : `已评 ${analytics.kpis.assessedCount}/${analytics.kpis.totalConcepts} · 均分 ${
-                  analytics.kpis.avgMasteryScore !== null
-                    ? analytics.kpis.avgMasteryScore.toFixed(2)
-                    : '—'
-                }`}
-          </div>
-        </div>
+      {/* Unified Asymmetric 4-KPI Summary Strip (Swiss Number-Unit Separation + Tufte Comparators) */}
+      {(() => {
+        const targetRetentionPct = Math.round((fsrsDeckSettings?.requestRetention ?? 0.9) * 100);
+        const retentionVal = analytics.kpis.retentionDisplayPct;
+        const retentionDelta =
+          retentionVal !== null ? Math.round((retentionVal - targetRetentionPct) * 10) / 10 : null;
+        const dueToday = analytics.kpis.dueTodayCount;
+        const streakDays = analytics.kpis.currentStreakDays;
+        const masteryPct = analytics.kpis.masteryRatePct;
 
-        {/* KPI 2: Memory Retention */}
-        <div className="border-l border-border/75 lg:border-l-0 px-4 py-4 space-y-1.5">
-          <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
-            <span>{isEn ? 'Memory Retention' : '记忆保持率'}</span>
-            <Badge variant={retentionBadgeMeta.variant} className="text-[10px]">
-              {retentionBadgeMeta.label}
-            </Badge>
-          </div>
-          <div className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-            {analytics.kpis.retentionDisplayPct !== null
-              ? `${analytics.kpis.retentionDisplayPct}%`
-              : '—'}
-          </div>
-          <div className="text-[11.5px] text-muted-foreground tabular-nums">
-            {analytics.kpis.retentionSource === 'actual'
-              ? isEn
-                ? `Measured across ${fsrsReviewLogs.length} reviews`
-                : `基于 ${fsrsReviewLogs.length} 次复习实测`
-              : analytics.kpis.retentionSource === 'estimated'
-                ? isEn
-                  ? 'Estimated from memory curve'
-                  : '由记忆曲线模型推算'
-                : isEn
-                  ? 'Starts tracking after your first review'
-                  : '完成首轮复习后开始统计'}
-          </div>
-        </div>
+        return (
+          <section
+            aria-label={isEn ? 'Core learning metrics summary' : '核心学习指标摘要'}
+            data-testid="analytics-kpi-strip"
+            className="grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-border/75 bg-surface overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-border/75"
+          >
+            {/* KPI 1 (lg:col-span-4 Focal Anchor): Course Mastery */}
+            <div className="lg:col-span-4 flex flex-col justify-between gap-2.5 px-5 py-4">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span className="font-medium text-foreground/85">
+                  {isEn ? 'Course Mastery (L4–5)' : '课程掌握率（4–5分达标）'}
+                </span>
+                <Layers
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0',
+                    masteryPct >= 80 ? 'text-sem-ok' : 'text-muted-foreground/70',
+                  )}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </div>
 
-        {/* KPI 3: Review Load */}
-        <button
-          type="button"
-          onClick={() => navigate({ view: 'flashcards' })}
-          className="border-t border-border/75 lg:border-t-0 px-4 py-4 text-left space-y-1.5 hover:bg-surface-subtle/45 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{isEn ? 'Review Load' : '复习负荷'}</span>
-            <Activity className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <div className="text-2xl font-semibold tracking-tight text-primary tabular-nums">
-            {isEn
-              ? `${analytics.kpis.dueTodayCount} due today`
-              : `今日到期 ${analytics.kpis.dueTodayCount}`}
-          </div>
-          <div className="text-[11.5px] text-muted-foreground tabular-nums">
-            {isEn
-              ? `Next 7d ${analytics.kpis.dueNext7DaysCount} · Boosted ${analytics.kpis.boostedDueCount}`
-              : `未来7天 ${analytics.kpis.dueNext7DaysCount} · 优先强化 ${analytics.kpis.boostedDueCount}`}
-          </div>
-        </button>
+              <div className="space-y-2">
+                <div className="flex items-baseline gap-1 tabular-nums">
+                  <span
+                    className={cn(
+                      'text-3xl sm:text-4xl font-extrabold tracking-tight leading-none',
+                      masteryPct >= 80 ? 'text-sem-ok' : 'text-foreground',
+                    )}
+                  >
+                    {masteryPct}
+                  </span>
+                  <span className="text-sm font-semibold text-muted-foreground">%</span>
+                </div>
+                <div className="h-1 w-full rounded-full bg-surface-subtle overflow-hidden">
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-[width] duration-300',
+                      masteryPct >= 80 ? 'bg-sem-ok' : 'bg-primary',
+                    )}
+                    style={{ width: `${Math.max(0, Math.min(100, masteryPct))}%` }}
+                  />
+                </div>
+              </div>
 
-        {/* KPI 4: Focus & Streak */}
-        <div className="border-t border-l border-border/75 lg:border-t-0 lg:border-l-0 px-4 py-4 space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{isEn ? 'Study Focus' : '学习专注力'}</span>
-            <Clock className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <div className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-            {isEn
-              ? `${analytics.kpis.currentStreakDays}-day streak`
-              : `连续 ${analytics.kpis.currentStreakDays} 天`}
-          </div>
-          <div className="text-[11.5px] text-muted-foreground tabular-nums">
-            {isEn
-              ? `7d active ${analytics.kpis.activeMinutesLast7d} min · Best ${analytics.kpis.longestStreakDays}d`
-              : `近7日有效 ${analytics.kpis.activeMinutesLast7d} 分钟 · 最长 ${analytics.kpis.longestStreakDays} 天`}
-          </div>
-        </div>
-      </section>
+              <div className="text-[11.5px] text-muted-foreground tabular-nums">
+                {isEn
+                  ? `Rated ${analytics.kpis.assessedCount}/${analytics.kpis.totalConcepts} · Avg ${
+                      analytics.kpis.avgMasteryScore !== null
+                        ? analytics.kpis.avgMasteryScore.toFixed(2)
+                        : '—'
+                    }`
+                  : `已评 ${analytics.kpis.assessedCount}/${analytics.kpis.totalConcepts} · 均分 ${
+                      analytics.kpis.avgMasteryScore !== null
+                        ? analytics.kpis.avgMasteryScore.toFixed(2)
+                        : '—'
+                    }`}
+              </div>
+            </div>
+
+            {/* KPIs 2-4 (lg:col-span-8 -> 3 equal subordinate cells) */}
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border/75">
+              {/* KPI 2: Memory Retention + Tufte Target Comparator */}
+              <div className="flex flex-col justify-between gap-2 px-4 py-4">
+                <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                  <span>{isEn ? 'Memory Retention' : '记忆保持率'}</span>
+                  <Badge variant={retentionBadgeMeta.variant} className="text-[10px]">
+                    {retentionBadgeMeta.label}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
+                  <div className="flex items-baseline gap-0.5">
+                    <span
+                      className={cn(
+                        'text-2xl sm:text-3xl font-bold tracking-tight leading-none',
+                        retentionVal === null
+                          ? 'text-muted-foreground'
+                          : retentionDelta !== null && retentionDelta < -5
+                            ? 'text-sem-warn'
+                            : 'text-foreground',
+                      )}
+                    >
+                      {retentionVal !== null ? retentionVal : '—'}
+                    </span>
+                    {retentionVal !== null && (
+                      <span className="text-xs font-medium text-muted-foreground">%</span>
+                    )}
+                  </div>
+
+                  <span className="inline-flex items-baseline gap-1 text-[11px] font-medium text-muted-foreground">
+                    <span>
+                      {isEn ? `Target ${targetRetentionPct}%` : `目标 ${targetRetentionPct}%`}
+                    </span>
+                    {retentionDelta !== null && (
+                      <span
+                        className={cn(
+                          'font-mono font-semibold',
+                          retentionDelta >= 0 ? 'text-sem-ok' : 'text-sem-warn',
+                        )}
+                      >
+                        {retentionDelta >= 0 ? `+${retentionDelta}%` : `${retentionDelta}%`}
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                <div className="text-[11.5px] text-muted-foreground tabular-nums">
+                  {analytics.kpis.retentionSource === 'actual'
+                    ? isEn
+                      ? `Measured across ${fsrsReviewLogs.length} reviews`
+                      : `基于 ${fsrsReviewLogs.length} 次复习实测`
+                    : analytics.kpis.retentionSource === 'estimated'
+                      ? isEn
+                        ? 'Estimated from memory curve'
+                        : '由记忆曲线模型推算'
+                      : isEn
+                        ? 'Starts tracking after your first review'
+                        : '完成首轮复习后开始统计'}
+                </div>
+              </div>
+
+              {/* KPI 3: Review Load (Strict Swiss Pure Digit + Dark Cockpit + Fogg Arrow) */}
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'flashcards' })}
+                className="group flex flex-col justify-between gap-2 px-4 py-4 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>{isEn ? 'Review Load' : '复习负荷'}</span>
+                  <Activity
+                    className={cn(
+                      'h-3.5 w-3.5 shrink-0',
+                      dueToday > 0 ? 'text-primary' : 'text-muted-foreground/60',
+                    )}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </div>
+
+                <div className="flex items-baseline gap-1.5 tabular-nums">
+                  <span
+                    className={cn(
+                      'text-2xl sm:text-3xl font-bold tracking-tight leading-none',
+                      dueToday > 0 ? 'text-primary' : 'text-foreground',
+                    )}
+                  >
+                    {dueToday}
+                  </span>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {isEn ? 'due today' : '张今日到期'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-1.5 text-[11px] tabular-nums">
+                  <span className="truncate text-muted-foreground">
+                    {isEn
+                      ? `Next 7d ${analytics.kpis.dueNext7DaysCount} · Boost ${analytics.kpis.boostedDueCount}`
+                      : `未来7天 ${analytics.kpis.dueNext7DaysCount} · 强化 ${analytics.kpis.boostedDueCount}`}
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-0.5 font-medium transition-colors',
+                      dueToday > 0
+                        ? 'text-primary'
+                        : 'text-muted-foreground group-hover:text-foreground',
+                    )}
+                  >
+                    <span>{isEn ? 'Review' : '开始复习'}</span>
+                    <ArrowRight
+                      className="h-3 w-3 transition-transform group-hover:translate-x-0.5"
+                      strokeWidth={1.75}
+                    />
+                  </span>
+                </div>
+              </button>
+
+              {/* KPI 4: Study Focus (Strict Swiss Pure Digit + Baseline Unit) */}
+              <div className="flex flex-col justify-between gap-2 px-4 py-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>{isEn ? 'Study Focus' : '学习专注力'}</span>
+                  <Clock
+                    className={cn(
+                      'h-3.5 w-3.5 shrink-0',
+                      streakDays >= 7 ? 'text-sem-ok' : 'text-muted-foreground/70',
+                    )}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </div>
+
+                <div className="flex items-baseline gap-1.5 tabular-nums">
+                  <span
+                    className={cn(
+                      'text-2xl sm:text-3xl font-bold tracking-tight leading-none',
+                      streakDays >= 7 ? 'text-sem-ok' : 'text-foreground',
+                    )}
+                  >
+                    {streakDays}
+                  </span>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {isEn ? 'day streak' : '天连续'}
+                  </span>
+                </div>
+
+                <div className="text-[11.5px] text-muted-foreground tabular-nums">
+                  {isEn
+                    ? `7d active ${analytics.kpis.activeMinutesLast7d} min · Best ${analytics.kpis.longestStreakDays}d`
+                    : `近7日有效 ${analytics.kpis.activeMinutesLast7d} 分钟 · 最长 ${analytics.kpis.longestStreakDays} 天`}
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Consolidated Multi-Chart Composite Surfaces (Semantic Sub-Cards inside PageSheet, 32px rhythm) */}
       <section
@@ -2799,6 +2933,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <ChartInsightBanner
                 insight={chartInsights.heatmap}
                 onAction={handleChartInsightAction}
+                className={insightBadgeContrastClass}
               />
             }
           />
@@ -2923,6 +3058,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <ChartInsightBanner
                 insight={chartInsights.forecast}
                 onAction={handleChartInsightAction}
+                className={insightBadgeContrastClass}
                 compact
               />
             }
@@ -2936,6 +3072,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <ChartInsightBanner
                 insight={chartInsights.retention}
                 onAction={handleChartInsightAction}
+                className={insightBadgeContrastClass}
                 compact
               />
             }
@@ -2953,6 +3090,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <ChartInsightBanner
                 insight={chartInsights.stability}
                 onAction={handleChartInsightAction}
+                className={insightBadgeContrastClass}
                 compact
               />
             }
@@ -2968,6 +3106,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <ChartInsightBanner
                 insight={chartInsights.moduleMastery}
                 onAction={handleChartInsightAction}
+                className={insightBadgeContrastClass}
                 compact
               />
             }
@@ -2983,6 +3122,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <ChartInsightBanner
                 insight={chartInsights.examTrendBloom}
                 onAction={handleChartInsightAction}
+                className={insightBadgeContrastClass}
                 compact
               />
             }
@@ -2995,6 +3135,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <ChartInsightBanner
                 insight={chartInsights.quadrant}
                 onAction={handleChartInsightAction}
+                className={insightBadgeContrastClass}
                 compact
               />
             }

@@ -24,6 +24,7 @@ Scope: Portable open-source React course-notes, active-recall, and mock-exam com
 | :--- | :--- | :--- |
 | Overview, quick start, skill install, directory map | [README.md](README.md) | Orienting or checking implemented scope and commands |
 | Course Markdown & Exam YAML Schema v1.0 syntax | [docs/authoring-guide.md](docs/authoring-guide.md) | Authoring courses/exams or updating schema docs |
+| Visual psychology, data viz & post-CI UX audit (9 chapters + 14 gates) | [docs/visual-design-psychology-guidelines.md](docs/visual-design-psychology-guidelines.md) | Designing/auditing UI hierarchy, KPIs, modals, rails, or running post-CI visual review |
 | Lecture-notes AI skill contract & CLI | [skills/lecture-notes-making/SKILL.md](skills/lecture-notes-making/SKILL.md) | Maintaining or invoking the lecture-notes skill |
 | Course-exam AI skill contract & CLI | [skills/course-exam-making/SKILL.md](skills/course-exam-making/SKILL.md) | Maintaining or invoking the course-exam skill |
 

@@ -1568,7 +1568,7 @@ export function ExamWorkbench({
 
       {/* Failsafe Submission Gate Dialog */}
       <Dialog open={confirmSubmitOpen} onOpenChange={setConfirmSubmitOpen}>
-        <DialogContent>
+        <DialogContent size="narrow">
           <DialogTitle className="pr-8">
             {locale === 'en' ? 'Submit exam and grade responses?' : '确认交卷并结算成绩？'}
           </DialogTitle>
@@ -1610,7 +1610,7 @@ export function ExamWorkbench({
 
       {/* Scratchpad Modal (Domain-Neutral Cross-Disciplinary Copy) */}
       <Dialog open={scratchpadOpen} onOpenChange={setScratchpadOpen}>
-        <DialogContent>
+        <DialogContent size="narrow">
           <DialogTitle className="pr-8">
             {locale === 'en' ? 'Exam Scratchpad' : '数字草稿纸 · Exam Scratchpad'}
           </DialogTitle>
@@ -1635,7 +1635,7 @@ export function ExamWorkbench({
 
       {/* Shortcuts Help Modal */}
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-        <DialogContent data-testid="exam-shortcuts-dialog">
+        <DialogContent size="standard" data-testid="exam-shortcuts-dialog">
           <DialogTitle className="pr-8">
             {locale === 'en' ? 'Exam Keyboard Shortcuts' : '刷题快捷键一览'}
           </DialogTitle>

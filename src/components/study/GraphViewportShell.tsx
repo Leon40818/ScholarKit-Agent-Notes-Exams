@@ -18,6 +18,10 @@ import {
 } from 'lucide-react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  MODAL_SIZE_CLASSES,
+  WORKSPACE_MODAL_OVERLAY_CLASS,
+} from '@/components/ui/dialog';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -464,19 +468,32 @@ export function GraphViewportShell({
         createPortal(
           <div
             data-testid="graph-info-dialog-backdrop"
-            className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1.5px]"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setInfoOpen(false);
-            }}
+            className="fixed inset-0 z-[var(--z-modal)] bg-black/40 backdrop-blur-[1.5px]"
+            onClick={() => setInfoOpen(false)}
           >
             <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={infoTitle ?? (isEn ? 'Graph Legend & Guide' : '图谱图例与指标说明')}
-              data-testid="graph-info-dialog"
-              className="w-full max-w-xl max-h-[82dvh] flex flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
+              className={
+                isFullscreen
+                  ? 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4'
+                  : WORKSPACE_MODAL_OVERLAY_CLASS
+              }
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setInfoOpen(false);
+              }}
             >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={infoTitle ?? (isEn ? 'Graph Legend & Guide' : '图谱图例与指标说明')}
+                data-testid="graph-info-dialog"
+                data-modal-size="standard"
+                data-modal-centering={isFullscreen ? 'viewport' : 'workspace'}
+                className={cn(
+                  'max-h-[82dvh] flex flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl',
+                  MODAL_SIZE_CLASSES.standard,
+                )}
+                onClick={(e) => e.stopPropagation()}
+              >
               <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
                 <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                   <Info className="h-4 w-4 text-primary" strokeWidth={1.75} />
@@ -499,6 +516,7 @@ export function GraphViewportShell({
                 <Button size="xs" variant="default" onClick={() => setInfoOpen(false)}>
                   {isEn ? 'Got it' : '知道了'}
                 </Button>
+              </div>
               </div>
             </div>
           </div>,

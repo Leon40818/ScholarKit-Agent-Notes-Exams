@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,6 +13,8 @@ import {
   Maximize2,
   PenLine,
   Star,
+  Target,
+  Zap,
 } from 'lucide-react';
 import type { CompiledCourse, ImportanceTier, MasteryStatus } from '@schema/index';
 import type { StoredFsrsCard } from '@/engine/db';
@@ -27,7 +29,8 @@ import { FLAG_META } from '@/lib/flags';
 import {
   MASONRY_COLUMN_TEMPLATES,
   type MasonryColumnCount,
-  computeColumnSeededMasonryProfile,
+  type WeightedMasonryProfile,
+  computeWeightedMasonryProfile,
   distributeMasonryColumns,
   extractFlashcardBackBlocks,
   extractFlashcardFrontBlocks,
@@ -135,27 +138,38 @@ export function stripRedundantConceptFrontHeaderHtml(
   return out.trim();
 }
 
-interface MasonryFrontOverflowBoxProps {
+function countFrontClozeBlanks(card: Pick<StoredFsrsCard, 'frontMarkdown' | 'frontHtml'>): number {
+  if (card.frontMarkdown && card.frontMarkdown.trim()) {
+    return (card.frontMarkdown.match(/\{\{(?:@[a-z]+\|)?[^}]+?\}\}/gi) ?? []).length;
+  }
+  if (card.frontHtml && card.frontHtml.trim()) {
+    return (card.frontHtml.match(/class="[^"]*\bsk-cloze\b[^"]*"/gi) ?? []).length;
+  }
+  return 0;
+}
+
+interface MasonryBoundedOverflowBoxProps {
   testId: string;
-  hideAnswers: boolean;
-  maxFrontHeightRem: number;
+  maxHeightRem: number;
   fallbackTruncated: boolean;
   contentSignature: string;
+  className?: string;
   children: React.ReactNode;
 }
 
 /**
- * Bounded front-face container that smoothly fades overflow at the bottom edge whenever
- * content exceeds its height ceiling (preventing harsh mid-line clipping on "考查重心").
+ * Bounded face container (used for both front & back previews) that smoothly fades overflow
+ * at the bottom edge whenever rendered content exceeds its weighted height ceiling
+ * (eliminating harsh mid-line or mid-formula clipping).
  */
-function MasonryFrontOverflowBox({
+function MasonryBoundedOverflowBox({
   testId,
-  hideAnswers,
-  maxFrontHeightRem,
+  maxHeightRem,
   fallbackTruncated,
   contentSignature,
+  className,
   children,
-}: MasonryFrontOverflowBoxProps) {
+}: MasonryBoundedOverflowBoxProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [measuredOverflow, setMeasuredOverflow] = useState(false);
 
@@ -170,7 +184,7 @@ function MasonryFrontOverflowBox({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hideAnswers, maxFrontHeightRem, contentSignature]);
+  }, [maxHeightRem, contentSignature]);
 
   const showFade = measuredOverflow || fallbackTruncated;
 
@@ -179,11 +193,8 @@ function MasonryFrontOverflowBox({
       ref={boxRef}
       data-testid={testId}
       data-overflow-fade={showFade ? 'true' : 'false'}
-      style={hideAnswers ? { maxHeight: `${maxFrontHeightRem}rem` } : undefined}
-      className={cn(
-        'relative mt-2 text-[12px] leading-relaxed text-foreground/85 break-words overflow-hidden',
-        !hideAnswers && 'max-h-[14rem]',
-      )}
+      style={{ maxHeight: `${maxHeightRem}rem` }}
+      className={cn('relative overflow-hidden', className)}
     >
       {children}
       {showFade && (
@@ -198,15 +209,18 @@ function MasonryFrontOverflowBox({
 }
 
 /**
- * Pre-Exam Infinite Masonry Skim Mode (`v4.8.7` Equal-Width Multi-Column Seeded Waterfall):
- * - Uses strictly equal-width columns (`MASONRY_COLUMN_TEMPLATES`, supporting up to 5 columns on
- *   wide/full viewports `>= 1460px`) and greedy shortest-column packing without column-splitting artifacts.
- * - Expands maximum single-card back height 1.5x to `33rem` (528px) and applies an independent
- *   deterministic random seed per column to modulate card height & excerpt cadence smoothly.
- * - Deduplicates system concept card front headers against the card `<h3>` and renders a smooth
- *   bottom fade mask whenever front content overflows `14rem` (eliminating harsh mid-line clipping).
- * - Preserves true staggered heights even when "Hide Answers (Self-Check)" is active by rendering
- *   spoiler-free structured front blocks (no uniform 3-line grid collapse!).
+ * Pre-Exam Infinite Masonry Skim Mode (`v4.8.8` Telemetry-Weighted Equal-Width Waterfall):
+ * - Upgraded from `computeColumnSeededMasonryProfile` to `computeWeightedMasonryProfile`
+ *   combining importance tier (S > A > B > C > D), lapse/leech urgency, mastery deficit,
+ *   user curation marks (boost/flag/star), and deterministic per-card/column hash jitter
+ *   into 4 visual weight tiers (`hero | elevated | standard | compact`).
+ * - Uses strictly equal-width columns (`MASONRY_COLUMN_TEMPLATES`, `repeat(N, minmax(0, 1fr))`
+ *   supporting up to 5 columns on wide/full viewports `>= 1460px`) and greedy shortest-column
+ *   packing without column-splitting artifacts.
+ * - Eliminates uniform `14rem` front clamping and mid-line clipping via weighted `frontMaxHeightRem`
+ *   / `backMaxHeightRem` / `cardMinHeightRem` with smooth overflow fade masks on both faces.
+ * - Preserves vivid staggered rhythm in "Hide Answers (Self-Check)" mode via front-only anti-collapse
+ *   minimums and spoiler-free study telemetry cues on high-priority/leech cards.
  * - Strictly ZERO mastery/rating buttons on cards so rapid skimming never perturbs FSRS intervals.
  */
 export function FlashcardMasonrySkimView({
@@ -277,25 +291,54 @@ export function FlashcardMasonrySkimView({
 
   const visibleCards = useMemo(() => cards.slice(0, visibleCount), [cards, visibleCount]);
 
-  // Distribute cards across asymmetric columns using greedy shortest-column packing & per-column seeds
+  const resolveCardWeightedProfile = useCallback(
+    (card: StoredFsrsCard, colIdx: number): WeightedMasonryProfile => {
+      const isPersonal = isPersonalFlashcard(card);
+      const importance = card.conceptId ? importanceMap.get(card.conceptId) : undefined;
+      const masteryStatus = card.conceptId ? getConceptStatus(card.conceptId) : null;
+      const masteryLevel = masteryStatus ? masteryToScore(masteryStatus) : 0;
+      const contentLength =
+        (card.frontMarkdown?.length ?? card.frontHtml?.length ?? card.title.length) +
+        (card.backHtml?.length ?? 0);
+
+      return computeWeightedMasonryProfile({
+        cardId: card.id,
+        colIdx,
+        importanceTier: importance?.tier,
+        lapses: card.lapses,
+        reps: card.reps,
+        masteryLevel: masteryLevel > 0 ? masteryLevel : undefined,
+        boosted: Boolean(card.priorityBoost && card.priorityBoost > 0),
+        starred: Boolean(card.starred),
+        flagged: Boolean(card.flagColor),
+        leechThreshold,
+        contentLength,
+        isCompactCloze: card.cardType === 'cloze' && !isPersonal,
+      });
+    },
+    [importanceMap, getConceptStatus, leechThreshold],
+  );
+
+  // Distribute cards across strictly equal-width columns using telemetry-weighted height estimation
   const distributedColumns = useMemo(() => {
     return distributeMasonryColumns(visibleCards, columnCount, (card, colIdx) => {
-      const isPersonal = isPersonalFlashcard(card);
-      const isCompactCloze = card.cardType === 'cloze' && !isPersonal;
-      const profile = computeColumnSeededMasonryProfile(card.id, colIdx, isCompactCloze);
+      const profile = resolveCardWeightedProfile(card, colIdx);
       const frontLen = (card.frontMarkdown || card.frontHtml || card.title).length;
       const backLen = (card.backHtml || card.frontMarkdown || '').length;
+      const minHeightPx = (hideAnswers ? profile.frontOnlyMinHeightRem : profile.cardMinHeightRem) * 16;
       if (hideAnswers) {
         const clampedFront = Math.min(frontLen, profile.maxFrontChars);
-        return Math.min(profile.maxFrontHeightRem * 16, 118 + clampedFront * 0.42) + profile.extraBottomPadPx;
+        const contentEst = Math.min(profile.frontMaxHeightRem * 16, 112 + clampedFront * 0.42);
+        return Math.max(minHeightPx, contentEst) + profile.extraBottomPadPx;
       }
       const clampedBack = Math.min(backLen, profile.maxBackChars);
-      return (
-        Math.min(profile.maxBackHeightRem * 16, 155 + Math.min(frontLen, 180) * 0.25 + clampedBack * 0.36) +
-        profile.extraBottomPadPx
+      const contentEst = Math.min(
+        (profile.frontMaxHeightRem * 0.72 + profile.backMaxHeightRem) * 16,
+        150 + Math.min(frontLen, 200) * 0.25 + clampedBack * 0.36,
       );
+      return Math.max(minHeightPx, contentEst) + profile.extraBottomPadPx;
     });
-  }, [visibleCards, columnCount, hideAnswers]);
+  }, [visibleCards, columnCount, hideAnswers, resolveCardWeightedProfile]);
 
   return (
     <div data-testid="flashcard-masonry-skim-view" className="w-full space-y-3">
@@ -315,8 +358,8 @@ export function FlashcardMasonrySkimView({
           </span>
           <span>
             {isEn
-              ? 'Equal-width columns · Organic height cadence · Read-only scan (click any card for dual-side view & edits)'
-              : '等宽列排布 · 按内容与高度自然错落 · 只读扫盲不改写记忆曲线，点击任意卡片进入双面详情与编辑'}
+              ? 'Equal-width columns · Priority & lapse-weighted stagger · Read-only scan (click any card for dual-side view & edits)'
+              : '等宽列排布 · 按考点重要度与错题权重自然错落 · 只读扫盲不改写记忆曲线，点击任意卡片进入双面详情与编辑'}
           </span>
         </div>
 
@@ -379,10 +422,14 @@ export function FlashcardMasonrySkimView({
               const masteryLevel = masteryStatus ? masteryToScore(masteryStatus) : 0;
               const isPersonal = isPersonalFlashcard(card);
               const isLeech = Boolean(card.leechFlagged || card.lapses >= leechThreshold);
+              const isBoosted = Boolean(card.priorityBoost && card.priorityBoost > 0);
+              const clozeCount = countFrontClozeBlanks(card);
 
-              // Column-independent deterministic profile controls height ceiling (up to 33rem = 1.5x) & block budgets
-              const isCompactCloze = card.cardType === 'cloze' && !isPersonal;
-              const profile = computeColumnSeededMasonryProfile(card.id, colIdx, isCompactCloze);
+              // Telemetry-weighted deterministic profile drives 4-tier visual prominence, height stagger & anti-collapse floor
+              const profile = resolveCardWeightedProfile(card, colIdx);
+              const activeMinHeightRem = hideAnswers
+                ? profile.frontOnlyMinHeightRem
+                : profile.cardMinHeightRem;
 
               // Strip duplicated concept kicker + primary title already rendered in `<h3>{displayTitle}</h3>`
               const effectiveFrontHtml =
@@ -393,8 +440,10 @@ export function FlashcardMasonrySkimView({
               const frontPreview = extractFlashcardFrontBlocks(
                 { ...card, frontHtml: effectiveFrontHtml },
                 {
-                  maxBlocks: hideAnswers ? profile.maxFrontBlocks : 4,
-                  maxChars: hideAnswers ? profile.maxFrontChars : isCompactCloze ? 220 : 340,
+                  maxBlocks: hideAnswers ? profile.maxFrontBlocks : Math.max(3, profile.maxFrontBlocks - 1),
+                  maxChars: hideAnswers
+                    ? profile.maxFrontChars
+                    : Math.round(profile.maxFrontChars * 0.85),
                 },
               );
               const backPreview = !hideAnswers
@@ -411,6 +460,29 @@ export function FlashcardMasonrySkimView({
               const sanitizedBackHtml =
                 !hideAnswers && card.backHtml?.trim()
                   ? sanitizeStudyHtml(card.backHtml, { mode: sanitizeMode })
+                  : '';
+
+              const showFrontTelemetryCue =
+                hideAnswers &&
+                (profile.weightTier === 'hero' || profile.weightTier === 'elevated' || isLeech);
+              const normalizedReason = concept?.reason?.trim() ?? '';
+              const reasonProbe = normalizedReason.slice(0, 18).replace(/\s+/g, '');
+              const frontPlainProbe = (
+                effectiveFrontHtml.replace(/<[^>]+>/g, ' ') +
+                ' ' +
+                frontPreview.blocks.map((b) => b.text).join(' ')
+              ).replace(/\s+/g, '');
+              const frontAlreadyHasFocusCallout =
+                effectiveFrontHtml.includes('data-sk-callout="focus"') ||
+                sanitizedFrontHtml.includes('data-sk-callout="focus"') ||
+                frontPlainProbe.includes('考查重心') ||
+                frontPlainProbe.includes('ExamFocus') ||
+                (reasonProbe.length >= 6 && frontPlainProbe.includes(reasonProbe));
+              const examFocusHint =
+                !frontAlreadyHasFocusCallout && normalizedReason ? normalizedReason : '';
+              const boostReasonHint =
+                isBoosted && card.boostReasons && card.boostReasons.length > 0
+                  ? card.boostReasons[0]?.trim() || ''
                   : '';
 
               const mnemonic =
@@ -477,10 +549,13 @@ export function FlashcardMasonrySkimView({
                   key={card.id}
                   data-testid={`flashcard-skim-card-${card.id}`}
                   data-importance-tier={tier ?? 'none'}
+                  data-masonry-weight-tier={profile.weightTier}
+                  data-masonry-weight-score={profile.weightScore}
                   data-masonry-density={hideAnswers ? frontPreview.density : (backPreview?.density ?? frontPreview.density)}
                   data-masonry-max-rem={
-                    hideAnswers ? profile.maxFrontHeightRem : profile.maxBackHeightRem
+                    hideAnswers ? profile.frontMaxHeightRem : profile.maxBackHeightRem
                   }
+                  data-masonry-min-rem={activeMinHeightRem}
                   role="button"
                   tabIndex={0}
                   onClick={() => onInspectCard(card)}
@@ -492,16 +567,19 @@ export function FlashcardMasonrySkimView({
                   }}
                   style={{
                     ...(tierStyle?.spineStyle ? { borderLeftColor: tierStyle.spineStyle } : {}),
+                    minHeight: `${activeMinHeightRem}rem`,
                     paddingBottom: `${14 + profile.extraBottomPadPx}px`,
                   }}
                   className={cn(
-                    'group relative flex w-full flex-col rounded-xl border p-3.5 text-left transition-all cursor-pointer',
+                    'group relative flex w-full flex-col rounded-xl border text-left transition-all cursor-pointer',
+                    profile.frontPaddingClass,
                     'hover:shadow-md hover:border-primary/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     tierStyle ? tierStyle.cardClass : 'border-border bg-surface',
+                    !tierStyle?.spineStyle && profile.accentRingClass,
                   )}
                 >
                   {/* SLOT 1 (Top-Left: Objective Identity) + SLOT 2 (Top-Right: Personal Marks ONLY) */}
-                  <div className="flex items-center justify-between gap-2 pb-1.5">
+                  <div className="flex shrink-0 items-center justify-between gap-2 pb-1.5">
                     <div className="flex min-w-0 items-center gap-1.5">
                       {tier && tierMeta && tierStyle && (
                         <span
@@ -548,127 +626,205 @@ export function FlashcardMasonrySkimView({
                   </div>
 
                   {/* Card Title + Module Context */}
-                  <h3 className="text-[13.5px] font-semibold leading-snug text-foreground group-hover:text-primary transition-colors">
+                  <h3 className="shrink-0 text-[13.5px] font-semibold leading-snug text-foreground group-hover:text-primary transition-colors">
                     {displayTitle}
                   </h3>
                   {modLabel && (
-                    <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground/80">
+                    <div className="mt-0.5 shrink-0 truncate text-[10.5px] text-muted-foreground/80">
                       {modLabel}
                     </div>
                   )}
 
-                  {/* Front Prompt: Pre-rendered KaTeX HTML (with CSS cloze masking) or structured fallback */}
-                  {(sanitizedFrontHtml || frontPreview.blocks.length > 0) && (
-                    <MasonryFrontOverflowBox
-                      testId={`flashcard-skim-front-${card.id}`}
-                      hideAnswers={hideAnswers}
-                      maxFrontHeightRem={profile.maxFrontHeightRem}
-                      fallbackTruncated={frontPreview.truncated}
-                      contentSignature={`${sanitizedFrontHtml.length}:${frontPreview.blocks.length}:${columnCount}`}
-                    >
-                      {sanitizedFrontHtml ? (
-                        <div
-                          className={cn(
-                            'sk-prose sk-cloze-masked pointer-events-none text-[12px] leading-relaxed text-foreground/85',
-                            '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5',
-                            '[&_h1]:my-1 [&_h1]:text-[12.5px] [&_h1]:font-semibold [&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold',
-                            '[&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px] [&_table]:my-1 [&_table]:text-[11px]',
-                            '[&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
-                          )}
-                          dangerouslySetInnerHTML={{ __html: sanitizedFrontHtml }}
-                        />
-                      ) : (
-                        <div className="space-y-1.5">
-                          {frontPreview.blocks.map((blk, fIdx) =>
-                            blk.kind === 'bullet' ? (
-                              <div key={fIdx} className="flex items-start gap-1.5">
-                                <span
-                                  aria-hidden="true"
-                                  className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
-                                />
-                                <span>{blk.text}</span>
-                              </div>
-                            ) : (
-                              <p
-                                key={fIdx}
-                                className={cn(blk.kind === 'headline' && 'font-medium text-foreground')}
-                              >
-                                {blk.text}
-                              </p>
-                            ),
-                          )}
-                        </div>
-                      )}
-                    </MasonryFrontOverflowBox>
-                  )}
-
-                  {/* Back Answer (Pre-rendered KaTeX HTML organically sized up to 33rem per independent column seed) */}
-                  {!hideAnswers && (sanitizedBackHtml || (backPreview && backPreview.blocks.length > 0)) && (
-                    <div
-                      data-testid={`flashcard-skim-back-${card.id}`}
-                      style={{ maxHeight: `${profile.maxBackHeightRem}rem` }}
-                      className="relative mt-2.5 border-t border-border/65 pt-2.5 overflow-hidden"
-                    >
-                      {sanitizedBackHtml ? (
-                        <div
-                          className={cn(
-                            'sk-prose pointer-events-none border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words',
-                            '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5',
-                            '[&_h1]:my-1 [&_h1]:text-[12.5px] [&_h1]:font-semibold [&_h1]:text-foreground',
-                            '[&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h2]:text-foreground',
-                            '[&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold [&_h3]:text-foreground',
-                            '[&_strong]:text-foreground/95 [&_code]:text-[11px] [&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px]',
-                            '[&_table]:my-1.5 [&_table]:w-full [&_table]:text-[11px] [&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
-                          )}
-                          dangerouslySetInnerHTML={{ __html: sanitizedBackHtml }}
-                        />
-                      ) : backPreview ? (
-                        <div className="space-y-1.5 border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words">
-                          {backPreview.blocks.map((blk, bIdx) => {
-                            if (blk.kind === 'headline') {
-                              return (
-                                <div
-                                  key={bIdx}
-                                  className="font-semibold text-[12.5px] text-sem-ok leading-snug"
-                                >
-                                  {blk.text}
-                                </div>
-                              );
-                            }
-                            if (blk.kind === 'bullet') {
-                              return (
-                                <div key={bIdx} className="flex items-start gap-1.5">
+                  {/* Body area flexes gracefully against weighted cardMinHeightRem so footers align cleanly */}
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    {/* Front Prompt: Pre-rendered KaTeX HTML (with CSS cloze masking) or structured fallback */}
+                    {(sanitizedFrontHtml || frontPreview.blocks.length > 0) && (
+                      <MasonryBoundedOverflowBox
+                        testId={`flashcard-skim-front-${card.id}`}
+                        maxHeightRem={profile.frontMaxHeightRem}
+                        fallbackTruncated={frontPreview.truncated}
+                        contentSignature={`${sanitizedFrontHtml.length}:${frontPreview.blocks.length}:${columnCount}:${hideAnswers ? 'f' : 'd'}`}
+                        className="mt-2 text-[12px] leading-relaxed text-foreground/85 break-words"
+                      >
+                        {sanitizedFrontHtml ? (
+                          <div
+                            className={cn(
+                              'sk-prose sk-cloze-masked pointer-events-none text-[12px] leading-relaxed text-foreground/85',
+                              '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5',
+                              '[&_h1]:my-1 [&_h1]:text-[12.5px] [&_h1]:font-semibold [&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold',
+                              '[&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px] [&_table]:my-1 [&_table]:text-[11px]',
+                              '[&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
+                            )}
+                            dangerouslySetInnerHTML={{ __html: sanitizedFrontHtml }}
+                          />
+                        ) : (
+                          <div className="space-y-1.5">
+                            {frontPreview.blocks.map((blk, fIdx) =>
+                              blk.kind === 'bullet' ? (
+                                <div key={fIdx} className="flex items-start gap-1.5">
                                   <span
                                     aria-hidden="true"
-                                    className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-primary/60"
+                                    className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
                                   />
                                   <span>{blk.text}</span>
                                 </div>
-                              );
-                            }
-                            return <p key={bIdx}>{blk.text}</p>;
-                          })}
-                        </div>
-                      ) : null}
-                      {backPreview && backPreview.truncated && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-surface via-surface/85 to-transparent"
-                        />
-                      )}
-                    </div>
-                  )}
+                              ) : (
+                                <p
+                                  key={fIdx}
+                                  className={cn(blk.kind === 'headline' && 'font-medium text-foreground')}
+                                >
+                                  {blk.text}
+                                </p>
+                              ),
+                            )}
+                          </div>
+                        )}
+                      </MasonryBoundedOverflowBox>
+                    )}
 
-                  {/* Optional Compact 1-Line Mnemonic Cue */}
-                  {!hideAnswers && mnemonic && (
-                    <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-surface-subtle/60 px-2 py-1 text-[11px] text-foreground/85">
-                      <Lightbulb className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />
-                      <span className="truncate">{mnemonic}</span>
-                    </div>
-                  )}
+                    {/* Front-Only Mode: Spoiler-free telemetry cues on hero/elevated/leech cards (anti-collapse & recall priming) */}
+                    {showFrontTelemetryCue && (
+                      <div
+                        data-testid={`flashcard-skim-front-telemetry-${card.id}`}
+                        className="mt-2.5 space-y-1.5 rounded-lg border border-border/60 bg-surface-subtle/50 px-2.5 py-2 text-[11px] text-muted-foreground"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          {isLeech ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-sem-core">
+                              <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              <span>
+                                {isEn
+                                  ? `High-lapse ×${card.lapses}`
+                                  : `高频易忘 ×${card.lapses}`}
+                              </span>
+                            </span>
+                          ) : card.lapses > 0 ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-sem-warn">
+                              <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              <span>
+                                {isEn ? `${card.lapses} lapses` : `遗忘 ${card.lapses} 次`}
+                              </span>
+                            </span>
+                          ) : null}
+                          {isBoosted && (
+                            <span className="inline-flex items-center gap-1 font-medium text-primary">
+                              <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              <span>{isEn ? 'Boosted focus' : '强化复习'}</span>
+                            </span>
+                          )}
+                          {clozeCount > 0 && (
+                            <span className="inline-flex items-center gap-1">
+                              <Layers className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              <span className="tabular-nums">
+                                {isEn
+                                  ? `${clozeCount} cloze blanks`
+                                  : `${clozeCount} 处挖空待回忆`}
+                              </span>
+                            </span>
+                          )}
+                          {card.reps > 0 && (isLeech || card.lapses > 0 || isBoosted) && (
+                            <span className="tabular-nums text-muted-foreground/85">
+                              {isEn ? `${card.reps} reviews` : `已复 ${card.reps} 次`}
+                            </span>
+                          )}
+                          {!isLeech && card.lapses === 0 && !isBoosted && clozeCount === 0 && (
+                            <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
+                              <Target className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
+                              <span>
+                                {tier
+                                  ? isEn
+                                    ? `Tier ${tier} priority · Self-recall before peeking`
+                                    : `${tier} 级高频考点 · 先口述要点再核对`
+                                  : isEn
+                                    ? 'High-priority self-check'
+                                    : '重点自测卡片'}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        {boostReasonHint && (
+                          <p className="line-clamp-1 text-[11px] leading-snug text-foreground/80">
+                            <span className="font-medium text-muted-foreground">
+                              {isEn ? 'Trigger: ' : '强化来源：'}
+                            </span>
+                            {boostReasonHint}
+                          </p>
+                        )}
+                        {examFocusHint && (
+                          <p className="line-clamp-2 text-[11px] leading-snug text-foreground/80">
+                            <span className="font-medium text-muted-foreground">
+                              {isEn ? 'Focus: ' : '考查重心：'}
+                            </span>
+                            {examFocusHint}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Back Answer (Pre-rendered KaTeX HTML organically bounded by weighted backMaxHeightRem with soft overflow fade) */}
+                    {!hideAnswers && (sanitizedBackHtml || (backPreview && backPreview.blocks.length > 0)) && (
+                      <MasonryBoundedOverflowBox
+                        testId={`flashcard-skim-back-${card.id}`}
+                        maxHeightRem={profile.maxBackHeightRem}
+                        fallbackTruncated={Boolean(backPreview && backPreview.truncated)}
+                        contentSignature={`${sanitizedBackHtml.length}:${backPreview?.blocks.length ?? 0}:${columnCount}`}
+                        className="mt-2.5 border-t border-border/65 pt-2.5"
+                      >
+                        {sanitizedBackHtml ? (
+                          <div
+                            className={cn(
+                              'sk-prose pointer-events-none border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words',
+                              '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5',
+                              '[&_h1]:my-1 [&_h1]:text-[12.5px] [&_h1]:font-semibold [&_h1]:text-foreground',
+                              '[&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h2]:text-foreground',
+                              '[&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold [&_h3]:text-foreground',
+                              '[&_strong]:text-foreground/95 [&_code]:text-[11px] [&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px]',
+                              '[&_table]:my-1.5 [&_table]:w-full [&_table]:text-[11px] [&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
+                            )}
+                            dangerouslySetInnerHTML={{ __html: sanitizedBackHtml }}
+                          />
+                        ) : backPreview ? (
+                          <div className="space-y-1.5 border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words">
+                            {backPreview.blocks.map((blk, bIdx) => {
+                              if (blk.kind === 'headline') {
+                                return (
+                                  <div
+                                    key={bIdx}
+                                    className="font-semibold text-[12.5px] text-sem-ok leading-snug"
+                                  >
+                                    {blk.text}
+                                  </div>
+                                );
+                              }
+                              if (blk.kind === 'bullet') {
+                                return (
+                                  <div key={bIdx} className="flex items-start gap-1.5">
+                                    <span
+                                      aria-hidden="true"
+                                      className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-primary/60"
+                                    />
+                                    <span>{blk.text}</span>
+                                  </div>
+                                );
+                              }
+                              return <p key={bIdx}>{blk.text}</p>;
+                            })}
+                          </div>
+                        ) : null}
+                      </MasonryBoundedOverflowBox>
+                    )}
+
+                    {/* Optional Compact 1-Line Mnemonic Cue */}
+                    {!hideAnswers && mnemonic && (
+                      <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-surface-subtle/60 px-2 py-1 text-[11px] text-foreground/85">
+                        <Lightbulb className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                        <span className="truncate">{mnemonic}</span>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Footer: Read-Only Health State + Dual-View Cue (ZERO mastery rating buttons!) */}
-                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/55 pt-2 text-[10.5px]">
+                  <div className="mt-2.5 flex shrink-0 items-center justify-between gap-2 border-t border-border/55 pt-2 text-[10.5px]">
                     <div className="flex min-w-0 items-center gap-1.5">
                       {healthBadge ? (
                         <span

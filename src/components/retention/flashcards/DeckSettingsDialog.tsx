@@ -52,13 +52,16 @@ import {
 import { getTopPopoverLayerId } from '@/lib/popover-stack';
 import {
   DEFAULT_FLASHCARD_RAIL_LAYOUT,
+  deriveExpandModeFromRailStyle,
   normalizeFlashcardRailLayout,
   resolveRailTrackSplit,
   resolveVisibleRailBuckets,
+  type FlashcardHorizontalRailStyle,
   type FlashcardRailActionId,
   type FlashcardRailDockPosition,
   type FlashcardRailExpandMode,
   type FlashcardRailLayoutConfig,
+  type FlashcardVerticalRailStyle,
   type FsrsDeckSettings,
   type QuickNextRating,
 } from '@/lib/fsrs-session';
@@ -490,6 +493,10 @@ export function DeckSettingsDialog({
   const railDockPosition: FlashcardRailDockPosition = railLayout.dockPosition ?? 'right';
   const railExpandMode: FlashcardRailExpandMode = railLayout.expandMode ?? 'single';
   const isRailHorizontal = railDockPosition === 'top' || railDockPosition === 'bottom';
+  const railVerticalStyle: FlashcardVerticalRailStyle =
+    railLayout.verticalStyle ?? (railExpandMode === 'split' ? 'circle-staggered' : 'circle-single');
+  const railHorizontalStyle: FlashcardHorizontalRailStyle =
+    railLayout.horizontalStyle ?? 'rect-ribbon';
 
   const commitRailLayout = (next: FlashcardRailLayoutConfig) => {
     const normalized = normalizeFlashcardRailLayout(next);
@@ -728,13 +735,13 @@ export function DeckSettingsDialog({
       },
       {
         id: 'top',
-        label: isEn ? 'Top' : '上方',
+        label: isEn ? 'Top Sticky' : '顶部粘滞',
         icon: <PanelTop className="h-3 w-3" strokeWidth={1.75} />,
         'data-testid': 'rail-dock-top',
       },
       {
         id: 'bottom',
-        label: isEn ? 'Bottom' : '下方',
+        label: isEn ? 'Bottom Sticky' : '底部粘滞',
         icon: <PanelBottom className="h-3 w-3" strokeWidth={1.75} />,
         'data-testid': 'rail-dock-bottom',
       },
@@ -742,32 +749,53 @@ export function DeckSettingsDialog({
     [isEn],
   );
 
-  const expandModeOptions = useMemo<readonly SegmentedControlItem<FlashcardRailExpandMode>[]>(
+  const verticalStyleOptions = useMemo<readonly SegmentedControlItem<FlashcardVerticalRailStyle>[]>(
     () => [
       {
-        id: 'single',
-        label: isRailHorizontal
-          ? isEn
-            ? 'Single Row'
-            : '单行展开'
-          : isEn
-            ? 'Single Col'
-            : '单列展开',
-        'data-testid': 'rail-expand-single',
+        id: 'circle-single',
+        label: isEn ? 'Single Circle' : '圆形单列',
+        'data-testid': 'rail-style-circle-single',
       },
       {
-        id: 'split',
-        label: isRailHorizontal
-          ? isEn
-            ? '2-Row Split'
-            : '双行展开'
-          : isEn
-            ? '2-Col Split'
-            : '双列展开',
-        'data-testid': 'rail-expand-split',
+        id: 'circle-double',
+        label: isEn ? '2-Col Aligned' : '圆形双列对齐',
+        'data-testid': 'rail-style-circle-double',
+      },
+      {
+        id: 'circle-staggered',
+        label: isEn ? 'Honeycomb' : '圆形双列交错',
+        'data-testid': 'rail-style-circle-staggered',
+      },
+      {
+        id: 'compact-rect',
+        label: isEn ? 'Compact Rect' : '紧凑矩形纵列',
+        'data-testid': 'rail-style-compact-rect',
       },
     ],
-    [isEn, isRailHorizontal],
+    [isEn],
+  );
+
+  const horizontalStyleOptions = useMemo<
+    readonly SegmentedControlItem<FlashcardHorizontalRailStyle>[]
+  >(
+    () => [
+      {
+        id: 'rect-ribbon',
+        label: isEn ? 'Rect Ribbon' : '矩形单行工具条',
+        'data-testid': 'rail-style-rect-ribbon',
+      },
+      {
+        id: 'rect-double',
+        label: isEn ? '2-Row Rect' : '矩形双行工具条',
+        'data-testid': 'rail-style-rect-double',
+      },
+      {
+        id: 'icon-strip',
+        label: isEn ? 'Icon Strip' : '极简纯图标横条',
+        'data-testid': 'rail-style-icon-strip',
+      },
+    ],
+    [isEn],
   );
 
   // Clean 3-Tab Orthogonal Structure: Strategy & Spacing Engine | Auto Tagging | Interface & Rail
@@ -974,19 +1002,26 @@ export function DeckSettingsDialog({
       data-testid="deck-settings-dialog-backdrop"
       data-sk-popover="true"
       data-sk-modal-keys="true"
-      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-[1.5px]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="fixed inset-0 z-[var(--z-modal)] bg-black/45 backdrop-blur-[1.5px]"
+      onClick={onClose}
     >
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={isEn ? 'Review Settings & Automation' : '复习设置、策略与自动标注'}
-        data-testid="deck-settings-dialog"
-        className="flex w-full max-w-2xl max-h-[88dvh] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        data-testid="deck-settings-dialog-positioner"
+        className="fixed inset-y-0 right-0 left-[var(--sk-left-sidebar-offset,0px)] flex items-center justify-center p-3 sm:p-4"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
       >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Review Settings & Automation' : '复习设置、策略与自动标注'}
+          data-testid="deck-settings-dialog"
+          data-modal-size="wide"
+          data-modal-centering="workspace"
+          className="flex w-[min(calc(100vw-var(--sk-left-sidebar-offset,0px)-2rem),58rem)] max-h-[88dvh] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
         {/* Header (C9 .sk-modal-header) */}
         <div className="sk-modal-header !pr-6 flex shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
@@ -1846,71 +1881,137 @@ export function DeckSettingsDialog({
           )}
 
           {tab === 'rail' && (() => {
+            const activePreviewStyle = isRailHorizontal ? railHorizontalStyle : railVerticalStyle;
+            const effectivePreviewExpand = deriveExpandModeFromRailStyle(
+              railDockPosition,
+              railVerticalStyle,
+              railHorizontalStyle,
+            );
             const collapsedSplit = resolveRailTrackSplit({
               pinnedIds: railBuckets.pinned,
               moreIds: railBuckets.more,
               moreOpen: false,
               dockPosition: railDockPosition,
-              expandMode: railExpandMode,
+              expandMode: effectivePreviewExpand,
             });
             const expandedSplit = resolveRailTrackSplit({
               pinnedIds: railBuckets.pinned,
               moreIds: railBuckets.more,
               moreOpen: true,
               dockPosition: railDockPosition,
-              expandMode: railExpandMode,
+              expandMode: effectivePreviewExpand,
             });
+            const isPreviewVertRect = !isRailHorizontal && railVerticalStyle === 'compact-rect';
+            const isPreviewStaggered =
+              !isRailHorizontal && railVerticalStyle === 'circle-staggered';
+            const isPreviewIconStrip = isRailHorizontal && railHorizontalStyle === 'icon-strip';
 
-            const renderPreviewMiniBtn = (id: FlashcardRailActionId, subtle = false) => {
+            const renderPreviewCircleBtn = (id: FlashcardRailActionId, subtle = false) => {
               const Icon = RAIL_ACTION_META[id].icon;
               return (
-                <div key={id} className="flex flex-col items-center gap-0.5 shrink-0">
+                <div key={id} className="flex flex-col items-center gap-[1px] shrink-0">
                   <span
                     className={cn(
-                      'inline-flex h-5 w-5 items-center justify-center rounded-full border border-border/80 text-foreground',
+                      'inline-flex h-4 w-4 items-center justify-center rounded-full border border-border/80 text-foreground',
                       subtle ? 'bg-surface-subtle/60' : 'bg-surface',
                     )}
                   >
-                    <Icon className="h-2.5 w-2.5" strokeWidth={1.75} />
+                    <Icon className="h-2 w-2" strokeWidth={1.75} />
                   </span>
-                  <span className="max-w-[26px] truncate text-[8px] leading-none text-muted-foreground">
+                  <span className="max-w-[24px] truncate text-[7px] leading-none text-muted-foreground">
                     {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
                   </span>
                 </div>
               );
             };
 
-            const renderPreviewUndo = (orientation: 'vertical' | 'horizontal') => (
-              <div
-                className={cn(
-                  'shrink-0 flex items-center justify-center',
-                  orientation === 'vertical'
-                    ? 'w-full border-t border-border/60 pt-1.5 mt-1'
-                    : 'self-center border-l border-border/60 pl-1.5 ml-0.5',
-                )}
-              >
-                <div className="flex flex-col items-center gap-0.5">
-                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border/80 bg-surface text-muted-foreground">
-                    <RotateCcw className="h-2.5 w-2.5" strokeWidth={1.75} />
+            const renderPreviewVertRectBtn = (id: FlashcardRailActionId, subtle = false) => {
+              const Icon = RAIL_ACTION_META[id].icon;
+              return (
+                <div
+                  key={id}
+                  className={cn(
+                    'inline-flex h-4 w-[48px] shrink-0 items-center justify-start gap-1 rounded border border-border/80 px-1 text-[7.5px] leading-none text-foreground',
+                    subtle ? 'bg-surface-subtle/60 text-muted-foreground' : 'bg-surface',
+                  )}
+                >
+                  <Icon className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">
+                    {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
                   </span>
-                  <span className="text-[8px] leading-none text-muted-foreground">
+                </div>
+              );
+            };
+
+            const renderPreviewHorizRectBtn = (id: FlashcardRailActionId, subtle = false) => {
+              const Icon = RAIL_ACTION_META[id].icon;
+              return (
+                <div
+                  key={id}
+                  className={cn(
+                    'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border/80 text-[7.5px] leading-none text-foreground',
+                    isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                    subtle ? 'bg-surface-subtle/60 text-muted-foreground' : 'bg-surface',
+                  )}
+                >
+                  <Icon className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                  {!isPreviewIconStrip && (
+                    <span className="whitespace-nowrap">
+                      {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
+                    </span>
+                  )}
+                </div>
+              );
+            };
+
+            const renderPreviewUndo = (mode: 'vertical-circle' | 'vertical-rect' | 'horizontal-rect') => {
+              if (mode === 'vertical-rect') {
+                return (
+                  <div className="mt-1 inline-flex h-4 w-[48px] shrink-0 items-center justify-start gap-1 rounded border border-border/80 bg-surface px-1 text-[7.5px] leading-none text-muted-foreground">
+                    <RotateCcw className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                    <span>{isEn ? 'Undo' : '撤回'}</span>
+                  </div>
+                );
+              }
+              if (mode === 'horizontal-rect') {
+                return (
+                  <div
+                    className={cn(
+                      'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border/80 bg-surface text-[7.5px] leading-none text-muted-foreground',
+                      isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                    )}
+                  >
+                    <RotateCcw className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                    {!isPreviewIconStrip && <span>{isEn ? 'Undo' : '撤回'}</span>}
+                  </div>
+                );
+              }
+              return (
+                <div className="mt-1 flex shrink-0 flex-col items-center gap-[1px]">
+                  <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-border/80 bg-surface text-muted-foreground">
+                    <RotateCcw className="h-2 w-2" strokeWidth={1.75} />
+                  </span>
+                  <span className="text-[7px] leading-none text-muted-foreground">
                     {isEn ? 'Undo' : '撤回'}
                   </span>
                 </div>
-              </div>
-            );
+              );
+            };
 
             const renderPreviewStateCard = (mode: 'collapsed' | 'expanded') => {
               const isExpanded = mode === 'expanded';
               const splitInfo = isExpanded ? expandedSplit : collapsedSplit;
               const isEmpty = railBuckets.pinned.length === 0 && railBuckets.more.length === 0;
+              const renderVertItem = isPreviewVertRect
+                ? renderPreviewVertRectBtn
+                : renderPreviewCircleBtn;
 
               const miniCardSkeleton = (
                 <div
                   aria-hidden="true"
                   className={cn(
                     'flex flex-col justify-between rounded-md border border-border/75 bg-surface-subtle/40 p-2',
-                    isRailHorizontal ? 'w-full h-11' : 'flex-1 min-w-[44px] min-h-[78px] self-stretch',
+                    isRailHorizontal ? 'w-full h-11' : 'flex-1 min-w-[44px] min-h-[82px] self-stretch',
                   )}
                 >
                   <div className="space-y-1">
@@ -1929,97 +2030,120 @@ export function DeckSettingsDialog({
                   {isEn ? 'All hidden' : '已全隐藏'}
                 </span>
               ) : isRailHorizontal ? (
-                <div className="flex w-full items-center justify-center gap-1">
+                <div
+                  className={cn(
+                    'flex w-full flex-col items-center gap-1 rounded-md px-1.5 py-1',
+                    railDockPosition === 'top'
+                      ? 'border-b border-border/70 bg-background/85'
+                      : 'rounded-lg border border-border-strong/75 bg-surface shadow-xs',
+                  )}
+                >
+                  {railDockPosition === 'top' && (
+                    <div className="flex w-full items-center justify-between gap-1 opacity-75">
+                      <span className="h-1 w-8 rounded-full bg-border-strong/70" />
+                      <span className="h-1 w-12 rounded-full bg-primary/45" />
+                      <span className="h-1 w-6 rounded-full bg-border-strong/70" />
+                    </div>
+                  )}
+                  {railDockPosition === 'bottom' && (
+                    <div className="grid w-full grid-cols-4 gap-0.5">
+                      <span className="h-2 rounded bg-sem-core-soft/75" />
+                      <span className="h-2 rounded bg-sem-warn-soft/75" />
+                      <span className="h-2 rounded bg-sem-ok-soft/85" />
+                      <span className="h-2 rounded bg-primary-soft/75" />
+                    </div>
+                  )}
                   {splitInfo.isSplitActive ? (
-                    <div className="flex min-w-0 flex-col items-center gap-1">
+                    <div className="flex w-full min-w-0 flex-col items-center gap-1">
                       {splitInfo.primaryIds.length > 0 && (
-                        <>
-                          <div className="flex flex-wrap items-center justify-center gap-1">
-                            {splitInfo.primaryIds.map((id) => renderPreviewMiniBtn(id))}
-                          </div>
-                          <div className="w-full max-w-[160px] border-t border-border/70" />
-                        </>
+                        <div className="flex w-full flex-wrap items-center justify-center gap-1">
+                          {splitInfo.primaryIds.map((id) => renderPreviewHorizRectBtn(id))}
+                          {renderPreviewUndo('horizontal-rect')}
+                        </div>
                       )}
-                      <div className="flex flex-wrap items-center justify-center gap-1">
+                      <div className="flex w-full flex-wrap items-center justify-center gap-1">
                         {splitInfo.secondaryIds.map((id) =>
-                          renderPreviewMiniBtn(id, !splitInfo.splitFromPinned),
+                          renderPreviewHorizRectBtn(id, !splitInfo.splitFromPinned),
                         )}
                         {!splitInfo.splitFromPinned && (
-                          <div className="flex flex-col items-center gap-0.5">
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
-                              <ChevronUp className="h-2.5 w-2.5" strokeWidth={1.75} />
-                            </span>
-                            <span className="text-[8px] leading-none text-muted-foreground">
-                              {isEn ? 'Fold' : '收起'}
-                            </span>
+                          <div
+                            className={cn(
+                              'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border-strong bg-surface-subtle text-[7.5px] leading-none text-muted-foreground',
+                              isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                            )}
+                          >
+                            <ChevronUp className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            {!isPreviewIconStrip && <span>{isEn ? 'Fold' : '收起'}</span>}
                           </div>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <div className="flex min-w-0 flex-wrap items-center justify-center gap-1">
-                      {railBuckets.pinned.map((id) => renderPreviewMiniBtn(id))}
+                    <div className="flex w-full min-w-0 flex-wrap items-center justify-center gap-1">
+                      {railBuckets.pinned.map((id) => renderPreviewHorizRectBtn(id))}
                       {railBuckets.more.length > 0 && !isExpanded && (
-                        <div className="flex flex-col items-center gap-0.5">
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-primary/40 bg-primary-soft/50 text-primary">
-                            <MoreHorizontal className="h-2.5 w-2.5" strokeWidth={1.75} />
-                          </span>
-                          <span className="text-[8px] leading-none font-medium text-primary">
-                            {isEn ? 'More' : '更多'}
-                          </span>
+                        <div
+                          className={cn(
+                            'inline-flex h-4 shrink-0 items-center justify-center rounded border border-primary/40 bg-primary-soft/50 text-[7.5px] font-medium leading-none text-primary',
+                            isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                          )}
+                        >
+                          <MoreHorizontal className="h-2.5 w-2.5" strokeWidth={1.75} />
+                          {!isPreviewIconStrip && <span>{isEn ? 'More' : '更多'}</span>}
                         </div>
                       )}
                       {railBuckets.more.length > 0 && isExpanded && (
                         <>
-                          {railBuckets.pinned.length > 0 && (
-                            <div className="h-5 w-0 border-l border-border/80 mx-0.5" />
-                          )}
-                          {railBuckets.more.map((id) => renderPreviewMiniBtn(id, true))}
-                          <div className="flex flex-col items-center gap-0.5">
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
-                              <ChevronLeft className="h-2.5 w-2.5" strokeWidth={1.75} />
-                            </span>
-                            <span className="text-[8px] leading-none text-muted-foreground">
-                              {isEn ? 'Fold' : '收起'}
-                            </span>
+                          {railBuckets.more.map((id) => renderPreviewHorizRectBtn(id, true))}
+                          <div
+                            className={cn(
+                              'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border-strong bg-surface-subtle text-[7.5px] leading-none text-muted-foreground',
+                              isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                            )}
+                          >
+                            <ChevronLeft className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            {!isPreviewIconStrip && <span>{isEn ? 'Fold' : '收起'}</span>}
                           </div>
                         </>
                       )}
+                      {renderPreviewUndo('horizontal-rect')}
                     </div>
                   )}
-                  {renderPreviewUndo('horizontal')}
                 </div>
               ) : (
                 <div className="flex shrink-0 flex-col items-center">
                   {splitInfo.isSplitActive ? (
                     <div
                       className={cn(
-                        'flex items-start gap-1',
+                        'flex items-start',
+                        isPreviewStaggered ? 'gap-x-0.5' : 'gap-x-1',
                         railDockPosition === 'left' ? 'flex-row-reverse' : 'flex-row',
                       )}
                     >
                       {splitInfo.primaryIds.length > 0 && (
-                        <div className="flex flex-col items-center gap-1">
-                          {splitInfo.primaryIds.map((id) => renderPreviewMiniBtn(id))}
+                        <div className="flex flex-col items-center gap-0.5">
+                          {splitInfo.primaryIds.map((id) => renderVertItem(id))}
                         </div>
                       )}
-                      {splitInfo.primaryIds.length > 0 && (
-                        <div className="w-0 self-stretch border-l border-border/70" />
-                      )}
-                      <div className="flex flex-col items-center gap-1">
+                      <div
+                        className={cn(
+                          'flex flex-col items-center gap-0.5',
+                          isPreviewStaggered && 'mt-[12px]',
+                        )}
+                      >
                         {splitInfo.secondaryIds.map((id) =>
-                          renderPreviewMiniBtn(id, !splitInfo.splitFromPinned),
+                          renderVertItem(id, !splitInfo.splitFromPinned),
                         )}
                         {!splitInfo.splitFromPinned && (
-                          <div className="flex flex-col items-center gap-0.5">
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
+                          <div className="flex flex-col items-center gap-[1px]">
+                            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
                               {railDockPosition === 'left' ? (
-                                <ChevronRight className="h-2.5 w-2.5" strokeWidth={1.75} />
+                                <ChevronRight className="h-2 w-2" strokeWidth={1.75} />
                               ) : (
-                                <ChevronLeft className="h-2.5 w-2.5" strokeWidth={1.75} />
+                                <ChevronLeft className="h-2 w-2" strokeWidth={1.75} />
                               )}
                             </span>
-                            <span className="text-[8px] leading-none text-muted-foreground">
+                            <span className="text-[7px] leading-none text-muted-foreground">
                               {isEn ? 'Fold' : '收起'}
                             </span>
                           </div>
@@ -2027,37 +2151,48 @@ export function DeckSettingsDialog({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center gap-1">
-                      {railBuckets.pinned.map((id) => renderPreviewMiniBtn(id))}
+                    <div className="flex flex-col items-center gap-0.5">
+                      {railBuckets.pinned.map((id) => renderVertItem(id))}
                       {railBuckets.more.length > 0 && !isExpanded && (
-                        <div className="flex flex-col items-center gap-0.5 pt-0.5">
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-primary/40 bg-primary-soft/50 text-primary">
-                            <MoreHorizontal className="h-2.5 w-2.5" strokeWidth={1.75} />
-                          </span>
-                          <span className="text-[8px] leading-none font-medium text-primary">
-                            {isEn ? 'More' : '更多'}
-                          </span>
-                        </div>
+                        isPreviewVertRect ? (
+                          <div className="inline-flex h-4 w-[48px] shrink-0 items-center justify-start gap-1 rounded border border-primary/40 bg-primary-soft/50 px-1 text-[7.5px] font-medium leading-none text-primary">
+                            <MoreHorizontal className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                            <span>{isEn ? 'More' : '更多'}</span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center gap-[1px] pt-0.5">
+                            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-primary/40 bg-primary-soft/50 text-primary">
+                              <MoreHorizontal className="h-2 w-2" strokeWidth={1.75} />
+                            </span>
+                            <span className="text-[7px] leading-none font-medium text-primary">
+                              {isEn ? 'More' : '更多'}
+                            </span>
+                          </div>
+                        )
                       )}
                       {railBuckets.more.length > 0 && isExpanded && (
                         <>
-                          {railBuckets.pinned.length > 0 && (
-                            <div className="my-0.5 w-5 border-t border-border" />
+                          {railBuckets.more.map((id) => renderVertItem(id, true))}
+                          {isPreviewVertRect ? (
+                            <div className="inline-flex h-4 w-[48px] shrink-0 items-center justify-start gap-1 rounded border border-border-strong bg-surface-subtle px-1 text-[7.5px] leading-none text-muted-foreground">
+                              <ChevronUp className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                              <span>{isEn ? 'Fold' : '收起'}</span>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-center gap-[1px] pt-0.5">
+                              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
+                                <ChevronUp className="h-2 w-2" strokeWidth={1.75} />
+                              </span>
+                              <span className="text-[7px] leading-none text-muted-foreground">
+                                {isEn ? 'Fold' : '收起'}
+                              </span>
+                            </div>
                           )}
-                          {railBuckets.more.map((id) => renderPreviewMiniBtn(id, true))}
-                          <div className="flex flex-col items-center gap-0.5 pt-0.5">
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
-                              <ChevronUp className="h-2.5 w-2.5" strokeWidth={1.75} />
-                            </span>
-                            <span className="text-[8px] leading-none text-muted-foreground">
-                              {isEn ? 'Fold' : '收起'}
-                            </span>
-                          </div>
                         </>
                       )}
                     </div>
                   )}
-                  {renderPreviewUndo('vertical')}
+                  {renderPreviewUndo(isPreviewVertRect ? 'vertical-rect' : 'vertical-circle')}
                 </div>
               );
 
@@ -2067,8 +2202,9 @@ export function DeckSettingsDialog({
                     mode === 'collapsed' ? 'rail-preview-collapsed' : 'rail-preview-expanded'
                   }
                   data-dock-position={railDockPosition}
-                  data-expand-mode={railExpandMode}
-                  className="flex flex-col rounded-lg border border-border/80 bg-surface px-2 py-2 gap-2"
+                  data-expand-mode={effectivePreviewExpand}
+                  data-rail-style={activePreviewStyle}
+                  className="flex flex-col rounded-lg border border-border/80 bg-surface px-2 py-1.5 gap-1.5"
                 >
                   <span className="text-center text-[10px] font-medium text-muted-foreground">
                     {mode === 'collapsed'
@@ -2082,7 +2218,7 @@ export function DeckSettingsDialog({
                   {isRailHorizontal ? (
                     <div
                       className={cn(
-                        'flex flex-col items-center gap-2',
+                        'flex flex-col items-center gap-1.5',
                         railDockPosition === 'bottom' && 'flex-col-reverse',
                       )}
                     >
@@ -2104,33 +2240,42 @@ export function DeckSettingsDialog({
               );
             };
 
-            const renderDropLine = (edge: 'top' | 'bottom') => (
+            const renderDropLine = (edge: 'top' | 'bottom', host: 'row' | 'divider' = 'row') => (
               <div
                 data-testid="rail-drop-indicator"
                 aria-hidden="true"
                 className={cn(
-                  'pointer-events-none absolute inset-x-0 z-20 h-[2px] rounded-full bg-primary',
-                  edge === 'top' ? '-top-[3px]' : '-bottom-[3px]',
+                  'pointer-events-none absolute z-20 flex items-center',
+                  host === 'divider' ? '-left-2.5 -right-2.5' : '-left-4 -right-4',
+                  edge === 'top' ? '-top-[4px]' : '-bottom-[4px]',
                 )}
               >
-                <span className="absolute -left-1 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-primary" />
+                <span
+                  data-testid="rail-drop-wing-left"
+                  className="h-0 w-0 shrink-0 border-y-[5px] border-y-transparent border-l-[7px] border-l-primary drop-shadow-[0_0_4px_color-mix(in_srgb,var(--primary)_65%,transparent)]"
+                />
+                <span className="h-[3px] flex-1 rounded-full bg-primary shadow-[0_0_8px_color-mix(in_srgb,var(--primary)_55%,transparent)]" />
+                <span
+                  data-testid="rail-drop-wing-right"
+                  className="h-0 w-0 shrink-0 border-y-[5px] border-y-transparent border-r-[7px] border-r-primary drop-shadow-[0_0_4px_color-mix(in_srgb,var(--primary)_65%,transparent)]"
+                />
               </div>
             );
 
             return (
-              <div data-testid="deck-settings-rail-panel" className="space-y-4 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-3">
-                  <div className="space-y-0.5">
+              <div data-testid="deck-settings-rail-panel" className="space-y-3 text-xs">
+                <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3 border-b border-border/75 pb-2.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="font-semibold text-foreground">
-                      {isEn ? 'Action Rail Docking & Customizer' : '闪卡操作栏方位、双轨与自定义编排'}
+                      {isEn ? 'Action Rail Docking, Style & Customizer' : '闪卡操作栏停靠方位、多风格布局与自定义编排'}
                     </div>
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    <p className="text-[11px] leading-snug text-muted-foreground">
                       {isEn
-                        ? 'Pick dock side & single/split expansion, toggle eye switches, drag rows smoothly without jumps, and drag (or focus + ↑/↓) the dashed divider (>-------<) to control More.'
-                        : '自由切换停靠方位与单/双轨展开；点击小眼睛切换显隐，平滑拖拽条目或灰色虚线（>-------<）调整顺序与分界，也可点击虚线聚焦后用 ↑/↓ 方向键微调。'}
+                        ? 'Choose sticky top/bottom rectangular ribbons or hairline-free left/right rails (incl. honeycomb staggered), toggle eye switches, and drag rows or the dashed divider (>-------<).'
+                        : '支持顶部/底部粘滞矩形工具条与左右侧无发丝线多形态轨道（含蜂窝交错双列）；点击小眼睛控制显隐，拖拽条目或虚线（>-------<）即可零抖动调整顺序与分界。'}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
                     <Button
                       type="button"
                       size="xs"
@@ -2158,50 +2303,94 @@ export function DeckSettingsDialog({
                   </div>
                 </div>
 
-                {/* Dock Position (Left / Right / Top / Bottom) & Expand Mode (Single / Split) Controls */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-surface-subtle/30 px-3 py-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-medium text-foreground whitespace-nowrap">
-                      {isEn ? 'Dock Position' : '停靠方位'}
-                    </span>
-                    <SegmentedControl<FlashcardRailDockPosition>
-                      size="xs"
-                      items={dockPositionOptions}
-                      value={railDockPosition}
-                      onChange={(nextPos) =>
-                        commitRailLayout({
-                          ...railLayout,
-                          dockPosition: nextPos,
-                        })
-                      }
-                      ariaLabel={isEn ? 'Flashcard rail dock position' : '闪卡操作栏停靠方位'}
-                      data-testid="rail-dock-position-control"
-                    />
+                {/* Dock Position (Left / Right / Top Sticky / Bottom Sticky) & Orientation-Adaptive Rail Style */}
+                <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-surface-subtle/30 px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-medium text-foreground whitespace-nowrap">
+                        {isEn ? 'Dock Position' : '停靠方位'}
+                      </span>
+                      <SegmentedControl<FlashcardRailDockPosition>
+                        size="xs"
+                        items={dockPositionOptions}
+                        value={railDockPosition}
+                        onChange={(nextPos) =>
+                          commitRailLayout({
+                            ...railLayout,
+                            dockPosition: nextPos,
+                            verticalStyle: railVerticalStyle,
+                            horizontalStyle: railHorizontalStyle,
+                            expandMode: deriveExpandModeFromRailStyle(
+                              nextPos,
+                              railVerticalStyle,
+                              railHorizontalStyle,
+                            ),
+                          })
+                        }
+                        ariaLabel={isEn ? 'Flashcard rail dock position' : '闪卡操作栏停靠方位'}
+                        data-testid="rail-dock-position-control"
+                      />
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    data-testid="rail-style-control"
+                    className="flex flex-wrap items-center gap-2"
+                  >
                     <span className="text-[11px] font-medium text-foreground whitespace-nowrap">
-                      {isEn ? 'Expansion' : '展开形态'}
+                      {isRailHorizontal
+                        ? isEn
+                          ? 'Horizontal Style'
+                          : '横向工具条样式'
+                        : isEn
+                          ? 'Vertical Style'
+                          : '纵向操作轨样式'}
                     </span>
-                    <SegmentedControl<FlashcardRailExpandMode>
-                      size="xs"
-                      items={expandModeOptions}
-                      value={railExpandMode}
-                      onChange={(nextMode) =>
-                        commitRailLayout({
-                          ...railLayout,
-                          expandMode: nextMode,
-                        })
-                      }
-                      ariaLabel={isEn ? 'Flashcard rail expansion mode' : '闪卡操作栏展开形态'}
-                      data-testid="rail-expand-mode-control"
-                    />
+                    {isRailHorizontal ? (
+                      <SegmentedControl<FlashcardHorizontalRailStyle>
+                        size="xs"
+                        items={horizontalStyleOptions}
+                        value={railHorizontalStyle}
+                        onChange={(nextStyle) =>
+                          commitRailLayout({
+                            ...railLayout,
+                            horizontalStyle: nextStyle,
+                            expandMode: deriveExpandModeFromRailStyle(
+                              railDockPosition,
+                              railVerticalStyle,
+                              nextStyle,
+                            ),
+                          })
+                        }
+                        ariaLabel={isEn ? 'Horizontal rail style' : '横向操作栏布局样式'}
+                        data-testid="rail-expand-mode-control"
+                      />
+                    ) : (
+                      <SegmentedControl<FlashcardVerticalRailStyle>
+                        size="xs"
+                        items={verticalStyleOptions}
+                        value={railVerticalStyle}
+                        onChange={(nextStyle) =>
+                          commitRailLayout({
+                            ...railLayout,
+                            verticalStyle: nextStyle,
+                            expandMode: deriveExpandModeFromRailStyle(
+                              railDockPosition,
+                              nextStyle,
+                              railHorizontalStyle,
+                            ),
+                          })
+                        }
+                        ariaLabel={isEn ? 'Vertical rail style' : '纵向操作轨布局样式'}
+                        data-testid="rail-expand-mode-control"
+                      />
+                    )}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)] items-start">
-                  {/* Left Live Dual-State Preview reflecting chosen Dock Position & Single/Split Mode */}
-                  <div className="rounded-xl border border-border bg-surface-subtle/35 p-3 space-y-2.5">
+                <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-[296px_minmax(0,1fr)] items-start">
+                  {/* Left Live Dual-State Preview reflecting chosen Dock Position & Orientation Style */}
+                  <div className="rounded-xl border border-border bg-surface-subtle/35 p-2.5 space-y-2">
                     <div className="flex items-center justify-between text-[11px] font-medium text-foreground">
                       <span>{isEn ? 'Live Rail Preview' : '双态实时预览'}</span>
                       <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
@@ -2211,7 +2400,7 @@ export function DeckSettingsDialog({
 
                     <div
                       className={cn(
-                        'grid gap-2.5',
+                        'grid gap-2',
                         isRailHorizontal ? 'grid-cols-1' : 'grid-cols-2',
                       )}
                     >
@@ -2225,23 +2414,41 @@ export function DeckSettingsDialog({
                           ? '0 items in More — the More button is hidden automatically.'
                           : '当前「更多」区为 0 项，刷卡界面将不渲染「更多」按钮。'}
                       </p>
-                    ) : railExpandMode === 'split' ? (
+                    ) : isRailHorizontal ? (
                       <p className="text-[10.5px] leading-snug text-muted-foreground">
-                        {isRailHorizontal
+                        {railDockPosition === 'top'
                           ? isEn
-                            ? 'Split mode puts expanded actions on a compact second row.'
-                            : '双行展开将「更多」操作折排至第二横行，视野更紧凑。'
+                            ? 'Merged into the sticky top header — stays pinned like a Word ribbon while scrolling long cards.'
+                            : '与沉浸顶部微条无缝合体吸顶，阅读长卡滚动全程触手可及。'
                           : isEn
-                            ? 'Split mode expands beside the primary column, cutting rail height nearly in half for short cards.'
-                            : '双列展开在主列外侧紧凑并排，展开高度直降近半，短卡更匀称。'}
+                            ? 'Co-docked inside the sticky bottom floating dock right beneath the 4-level rating pills.'
+                            : '与 4 档评分栏共驻底部粘滞浮坞，无需滚到底部也能随时标旗批注。'}
+                      </p>
+                    ) : railVerticalStyle === 'circle-staggered' ? (
+                      <p className="text-[10.5px] leading-snug text-muted-foreground">
+                        {isEn
+                          ? 'Honeycomb half-pitch interlock nests Column 2 circles cleanly into Column 1 gaps with zero hairlines.'
+                          : '第二列下移半节距嵌入第一列凹谷，零发丝线更省横宽，短卡视觉最匀称。'}
+                      </p>
+                    ) : railVerticalStyle === 'compact-rect' ? (
+                      <p className="text-[10.5px] leading-snug text-muted-foreground">
+                        {isEn
+                          ? 'Compact rectangular sidebar buttons pair icon + horizontal label for crisp scanning.'
+                          : '图标+文字横排紧凑矩形纵列，文字辨识度更高。'}
+                      </p>
+                    ) : railVerticalStyle === 'circle-double' ? (
+                      <p className="text-[10.5px] leading-snug text-muted-foreground">
+                        {isEn
+                          ? 'Clean aligned 2-column circular layout with tight spacing and zero redundant divider hairlines.'
+                          : '对齐双列圆形排布，去除多余竖线与底线，展开高度直降近半。'}
                       </p>
                     ) : null}
                   </div>
 
-                  {/* Right Action List with Zero-Jump, Zero-Ghost Pointer Events DnD */}
+                  {/* Right Action List with Zero-Jump, Outrigger-Wing Pointer Events DnD */}
                   <div
                     data-testid="rail-sortable-list"
-                    className="space-y-1 px-1.5"
+                    className="space-y-1 px-5"
                   >
                     {Array.from({ length: railLayout.order.length + 1 }, (_, slotIdx) => {
                       const isDividerHere = slotIdx === railLayout.moreDividerIndex;
@@ -2290,6 +2497,15 @@ export function DeckSettingsDialog({
                           (pointerDrag.kind === 'divider' ||
                             railLayout.moreDividerIndex !== railLayout.order.length),
                       );
+                      const highlightRowBottomNeighbor = Boolean(
+                        itemId &&
+                          pointerDrag?.active &&
+                          (showRowBottomLine ||
+                            (slotIdx + 1 < railLayout.order.length &&
+                              pointerDrag.targetSlot === slotIdx + 1 &&
+                              (pointerDrag.kind === 'divider' ||
+                                pointerDrag.targetSlot !== railLayout.moreDividerIndex))),
+                      );
 
                       return (
                         <React.Fragment key={slotIdx}>
@@ -2337,8 +2553,8 @@ export function DeckSettingsDialog({
                                 isDraggingDivider && 'opacity-30',
                               )}
                             >
-                              {showDividerTopLine && renderDropLine('top')}
-                              {showDividerBottomLine && renderDropLine('bottom')}
+                              {showDividerTopLine && renderDropLine('top', 'divider')}
+                              {showDividerBottomLine && renderDropLine('bottom', 'divider')}
                               <ChevronRight
                                 className="h-3.5 w-3.5 -mr-1 shrink-0 text-muted-foreground/80 group-hover:text-primary group-focus-visible:text-primary transition-colors"
                                 strokeWidth={1.75}
@@ -2370,12 +2586,14 @@ export function DeckSettingsDialog({
                               data-dragging={isDraggingThisAction ? 'true' : undefined}
                               onPointerDown={(e) => startRailPointerDrag(e, 'action', itemId)}
                               className={cn(
-                                'relative flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-colors select-none touch-none cursor-grab active:cursor-grabbing',
+                                'relative flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1 transition-colors select-none touch-none cursor-grab active:cursor-grabbing',
                                 isDraggingThisAction
                                   ? 'border-dashed border-primary/45 bg-primary-soft/15'
                                   : isHidden
                                     ? 'border-dashed border-border/60 bg-surface-subtle/30 opacity-45'
                                     : 'border-border bg-surface hover:border-primary/40',
+                                showRowTopLine && 'border-t-primary/60',
+                                highlightRowBottomNeighbor && 'border-b-primary/60',
                               )}
                             >
                               {showRowTopLine && renderDropLine('top')}
@@ -2486,7 +2704,7 @@ export function DeckSettingsDialog({
                   </div>
                 </div>
 
-                {/* 100% Opaque Solid Floating Drag Preview Card (zero ghost overlap, zero layout shift) */}
+                {/* 100% Opaque Compact Floating Drag Preview Card (inset 12px each side + lifted -8px so outrigger wings stay unmistakable) */}
                 {pointerDrag?.active &&
                   createPortal(
                     pointerDrag.kind === 'action' && pointerDrag.actionId ? (
@@ -2497,12 +2715,14 @@ export function DeckSettingsDialog({
                         return (
                           <div
                             data-testid="rail-drag-floating-card"
-                            style={{
-                              left: pointerDrag.clientX - pointerDrag.offsetX,
-                              top: pointerDrag.clientY - pointerDrag.offsetY,
-                              width: pointerDrag.width,
-                            }}
-                            className="fixed pointer-events-none z-[var(--z-popover,70)] flex items-center justify-between gap-2 rounded-lg border border-primary bg-surface px-2.5 py-1.5 text-xs shadow-xl scale-[1.01]"
+                            style={
+                              {
+                                '--drag-row-w': `${pointerDrag.width}px`,
+                                left: pointerDrag.clientX - pointerDrag.offsetX + 12,
+                                top: pointerDrag.clientY - pointerDrag.offsetY - 8,
+                              } as React.CSSProperties
+                            }
+                            className="fixed pointer-events-none z-[var(--z-popover,70)] flex min-w-[160px] w-[calc(var(--drag-row-w)-24px)] items-center justify-between gap-2 rounded-lg border border-primary bg-surface px-2.5 py-1.5 text-xs shadow-xl"
                           >
                             <div className="flex min-w-0 flex-1 items-center gap-2">
                               <GripVertical
@@ -2542,12 +2762,14 @@ export function DeckSettingsDialog({
                     ) : (
                       <div
                         data-testid="rail-drag-floating-divider"
-                        style={{
-                          left: pointerDrag.clientX - pointerDrag.offsetX,
-                          top: pointerDrag.clientY - pointerDrag.offsetY,
-                          width: pointerDrag.width,
-                        }}
-                        className="fixed pointer-events-none z-[var(--z-popover,70)] flex h-6 items-center gap-1 rounded-md border border-primary bg-surface px-2 text-[10px] font-semibold text-primary shadow-xl scale-[1.01]"
+                        style={
+                          {
+                            '--drag-row-w': `${pointerDrag.width}px`,
+                            left: pointerDrag.clientX - pointerDrag.offsetX + 12,
+                            top: pointerDrag.clientY - pointerDrag.offsetY - 8,
+                          } as React.CSSProperties
+                        }
+                        className="fixed pointer-events-none z-[var(--z-popover,70)] flex h-6 min-w-[160px] w-[calc(var(--drag-row-w)-24px)] items-center gap-1 rounded-md border border-primary bg-surface px-2 text-[10px] font-semibold text-primary shadow-xl"
                       >
                         <ChevronRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                         <div className="h-0 flex-1 border-t border-dashed border-primary/70" />
@@ -2570,6 +2792,7 @@ export function DeckSettingsDialog({
           <Button type="button" size="xs" variant="default" onClick={onClose}>
             {isEn ? 'Done' : '完成'}
           </Button>
+        </div>
         </div>
       </div>
     </div>,

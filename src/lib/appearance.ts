@@ -149,6 +149,7 @@ export interface ContentWidthDescriptor {
   pageMaxWidth: string;
   readingMaxWidth: string;
   readingSplitMaxWidth: string;
+  flashcardCardMaxWidth: string;
   flashcardStageMaxWidth: string;
   previewPercent: number;
 }
@@ -1650,7 +1651,8 @@ export const CONTENT_WIDTH_PRESETS: readonly ContentWidthDescriptor[] = [
     pageMaxWidth: '960px',
     readingMaxWidth: '720px',
     readingSplitMaxWidth: '920px',
-    flashcardStageMaxWidth: '860px',
+    flashcardCardMaxWidth: '720px',
+    flashcardStageMaxWidth: '900px',
     previewPercent: 62,
   },
   {
@@ -1663,7 +1665,8 @@ export const CONTENT_WIDTH_PRESETS: readonly ContentWidthDescriptor[] = [
     pageMaxWidth: '1160px',
     readingMaxWidth: '820px',
     readingSplitMaxWidth: '1080px',
-    flashcardStageMaxWidth: '960px',
+    flashcardCardMaxWidth: '880px',
+    flashcardStageMaxWidth: '1080px',
     previewPercent: 76,
   },
   {
@@ -1676,7 +1679,8 @@ export const CONTENT_WIDTH_PRESETS: readonly ContentWidthDescriptor[] = [
     pageMaxWidth: '1380px',
     readingMaxWidth: '960px',
     readingSplitMaxWidth: '1280px',
-    flashcardStageMaxWidth: '1080px',
+    flashcardCardMaxWidth: '1080px',
+    flashcardStageMaxWidth: '1300px',
     previewPercent: 89,
   },
   {
@@ -1689,7 +1693,8 @@ export const CONTENT_WIDTH_PRESETS: readonly ContentWidthDescriptor[] = [
     pageMaxWidth: '100%',
     readingMaxWidth: '100%',
     readingSplitMaxWidth: '100%',
-    flashcardStageMaxWidth: 'min(100%, 1240px)',
+    flashcardCardMaxWidth: 'min(100%, 1340px)',
+    flashcardStageMaxWidth: '100%',
     previewPercent: 100,
   },
 ] as const;
@@ -1715,6 +1720,7 @@ export function resolveContentWidthTokens(widthId: ContentWidthId): Record<strin
     '--sk-page-max-width': preset.pageMaxWidth,
     '--sk-reading-max-width': preset.readingMaxWidth,
     '--sk-reading-split-max-width': preset.readingSplitMaxWidth,
+    '--sk-flashcard-card-max-width': preset.flashcardCardMaxWidth,
     '--sk-flashcard-stage-max-width': preset.flashcardStageMaxWidth,
   };
 }

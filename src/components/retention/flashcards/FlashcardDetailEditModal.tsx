@@ -226,11 +226,12 @@ export function FlashcardDetailEditModal({
       }}
     >
       <DialogContent
+        size="wider"
         data-testid="flashcard-detail-edit-modal"
         data-entry-source={entrySource}
         data-editor-open={editorOpen ? 'true' : 'false'}
         data-sk-modal-keys="true"
-        className="flex h-[min(88dvh,740px)] w-[min(96vw,960px)] max-w-none flex-col overflow-hidden p-0 gap-0"
+        className="flex h-[min(88dvh,740px)] flex-col overflow-hidden p-0 gap-0"
       >
         {/* Header (C9 .sk-modal-header with pr-12 clearance for Dialog close x) */}
         <div className="sk-modal-header flex shrink-0 items-center justify-between gap-3 bg-surface">

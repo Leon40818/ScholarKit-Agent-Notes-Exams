@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Compass, Info, Keyboard, ListChecks, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  MODAL_SIZE_CLASSES,
+  WORKSPACE_MODAL_OVERLAY_CLASS,
+} from '@/components/ui/dialog';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -86,19 +90,28 @@ export function PageInfoButton({
             data-testid={`${testId}-backdrop`}
             data-sk-popover="true"
             data-sk-modal-keys="true"
-            className="no-print fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-[1.5px]"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setOpen(false);
-            }}
+            className="no-print fixed inset-0 z-[var(--z-modal)] bg-black/45 backdrop-blur-[1.5px]"
+            onClick={() => setOpen(false)}
           >
             <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={resolvedAriaLabel}
-              data-testid={`${testId}-dialog`}
-              className="flex w-full max-w-lg max-h-[82dvh] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
+              className={WORKSPACE_MODAL_OVERLAY_CLASS}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setOpen(false);
+              }}
             >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={resolvedAriaLabel}
+                data-testid={`${testId}-dialog`}
+                data-modal-size="standard"
+                data-modal-centering="workspace"
+                className={cn(
+                  'flex max-h-[82dvh] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl',
+                  MODAL_SIZE_CLASSES.standard,
+                )}
+                onClick={(e) => e.stopPropagation()}
+              >
               <div className="sk-modal-header !pr-6 flex shrink-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
                   <Info className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
@@ -158,6 +171,7 @@ export function PageInfoButton({
                 <Button type="button" size="xs" variant="default" onClick={() => setOpen(false)}>
                   {isEn ? 'Got it' : '知道了'}
                 </Button>
+              </div>
               </div>
             </div>
           </div>,

@@ -1,16 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpDown,
+  Award,
   BookOpen,
   Calendar,
   CheckCircle2,
+  Clock,
   Columns2,
   Eye,
   Flag,
   Globe,
   Layers,
   LayoutTemplate,
+  Maximize2,
   Monitor,
   Moon,
   Palette,
@@ -26,6 +30,8 @@ import {
   Star,
   Sun,
   Tablet,
+  Target,
+  Zap,
 } from 'lucide-react';
 import type { MasteryStatus } from '@schema/index';
 import type { AiReasoningEffort, SecretSlotIntent } from '@/engine/ai-config';
@@ -33,6 +39,14 @@ import type { ListPageSizeOption } from '@/hooks/useListView';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CollapsibleAdvancedSection } from '@/components/ui/collapsible-advanced-section';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  MODAL_SIZE_CLASSES,
+  type ModalSize,
+} from '@/components/ui/dialog';
 import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
 import { FilterCheckbox, LinearSwitch } from '@/components/ui/filter-checkbox';
 import { HoverMarqueeText } from '@/components/ui/hover-marquee-text';
@@ -75,9 +89,12 @@ import {
   type LightThemePresetId,
   type ThemePresetId,
 } from '@/lib/appearance';
+import { computeWeightedMasonryProfile } from '@/lib/flashcard-preview';
 import type {
+  FlashcardHorizontalRailStyle,
   FlashcardRailDockPosition,
   FlashcardRailExpandMode,
+  FlashcardVerticalRailStyle,
 } from '@/lib/fsrs-session';
 import { FLAG_META } from '@/lib/flags';
 import { saveUiLocale, useI18n } from '@/lib/i18n';
@@ -408,6 +425,14 @@ export function StorybookApp() {
   const [demoChartResetDirty, setDemoChartResetDirty] = useState<boolean>(true);
   const [demoRailDock, setDemoRailDock] = useState<FlashcardRailDockPosition>('right');
   const [demoRailExpand, setDemoRailExpand] = useState<FlashcardRailExpandMode>('split');
+  // v4.8.8 Showcase interactive states
+  const [demoUrgencyTier, setDemoUrgencyTier] = useState<'calm' | 'alert' | 'urgent'>('alert');
+  const [demoMasonryFaceMode, setDemoMasonryFaceMode] = useState<'dual' | 'front'>('dual');
+  const [demoV488RailDock, setDemoV488RailDock] = useState<FlashcardRailDockPosition>('right');
+  const [demoV488VertStyle, setDemoV488VertStyle] = useState<FlashcardVerticalRailStyle>('circle-staggered');
+  const [demoV488HorizStyle, setDemoV488HorizStyle] = useState<FlashcardHorizontalRailStyle>('rect-ribbon');
+  const [demoModalSize, setDemoModalSize] = useState<Exclude<ModalSize, 'fullscreen'>>('wide');
+  const [demoModalPreviewOpen, setDemoModalPreviewOpen] = useState<boolean>(false);
   const demoFocusClockRef = useRef<StudyFocusClock | null>(null);
   if (!demoFocusClockRef.current) {
     demoFocusClockRef.current = new StudyFocusClock({
@@ -467,13 +492,13 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.7 · Native Vite 8
+                  v4.8.8 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {isEn
-                  ? 'Live Atoms, C1–C12 v2 Organisms, 22 ACV Themes & Side-by-Side 9-Page Blueprint Alignment'
-                  : '原子控件 · C1–C12 v2 复合原语 · 22 套 ACV 主题 · 9 大页面骨架并排对齐工作室'}
+                  ? 'Live Atoms, C1–C13 Organisms, Visual Psychology Showcases, 22 ACV Themes & 9-Page Blueprints'
+                  : '原子控件 · C1–C13 复合原语 · 视觉心理展台 · 22 套 ACV 主题 · 9 大页面骨架对齐工作室'}
               </p>
             </div>
           </div>
@@ -1718,6 +1743,459 @@ export function StorybookApp() {
                     ))}
                   </div>
                 </div>
+              </section>
+
+              {/* v4.8.8 Showcase: Visual Psychology, Scale Break Countdown, Weighted Masonry, 7-Style Sticky Rail, 4-Tier Modals (C13) & Peak-End Swiss KPIs */}
+              <section
+                data-testid="storybook-v488-showcase"
+                className="rounded-xl border border-border bg-surface p-5 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-3">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      {isEn
+                        ? 'v4.8.8 Visual Psychology & C13 Showcase: Scale Break, Weighted Masonry, 7-Style Sticky Rail, 4-Tier Modals & Peak-End KPIs'
+                        : 'v4.8.8 视觉心理学与 C13 展台：破形倒计时、权重瀑布流、7 形态粘滞轨、4 档模态窗与峰终瑞士 KPI'}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {isEn
+                        ? 'Implied Boundary Law (borderless collapsed flat bar), Typographic Scale Break, Von Restorff weighted masonry, Fitts sticky rail, C13 optical centering & Swiss pure-digit KPIs.'
+                        : '隐式边界律（无双线折叠筛选栏）、破形倒计时、冯·雷斯托夫权重瀑布流、菲茨粘滞 7 形态轨、C13 光学居中 4 档模态窗与瑞士纯数值 KPI。'}
+                    </p>
+                  </div>
+                  <Badge size="compact" variant="primary">v4.8.8 · C13 · V1–V14</Badge>
+                </div>
+
+                {/* Row 1: Scale Break Countdown + Weighted Masonry */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* 1. Typographic Scale Break Countdown */}
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn ? '1. Typographic Scale Break Countdown' : '1. 破形（Scale Break）考前倒计时'}
+                      </span>
+                      <SegmentedControl<'calm' | 'alert' | 'urgent'>
+                        size="xs"
+                        ariaLabel={isEn ? 'Urgency framing tier' : '紧迫度档位'}
+                        value={demoUrgencyTier}
+                        onChange={setDemoUrgencyTier}
+                        items={[
+                          { id: 'calm', label: isEn ? 'Calm' : '稳态' },
+                          { id: 'alert', label: isEn ? 'Alert' : '冲刺' },
+                          { id: 'urgent', label: isEn ? 'Urgent' : '临考' },
+                        ]}
+                      />
+                    </div>
+                    <div className="space-y-1 bg-transparent">
+                      <div className="font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                        {isEn ? 'Target 2027-01-20 09:00' : '截止 2027-01-20 09:00'}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        {demoUrgencyTier === 'urgent' ? (
+                          <span className="inline-flex h-2 w-2 rounded-full bg-sem-core animate-pulse motion-reduce:animate-none" />
+                        ) : demoUrgencyTier === 'alert' ? (
+                          <Zap className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
+                        ) : (
+                          <Clock className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                        )}
+                        <span>
+                          {demoUrgencyTier === 'urgent'
+                            ? isEn
+                              ? 'Final 72h Countdown'
+                              : '临考 72 小时倒计时'
+                            : demoUrgencyTier === 'alert'
+                              ? isEn
+                                ? 'Pre-Exam Push Window'
+                                : '考前加速冲刺窗'
+                              : isEn
+                                ? 'Steady Build Window'
+                                : '稳态推进周期'}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-end gap-2.5 pb-0.5 tabular-nums">
+                        <div className="inline-flex items-end gap-1">
+                          <span
+                            className={cn(
+                              'text-6xl font-black tracking-tighter leading-[0.82]',
+                              demoUrgencyTier === 'urgent'
+                                ? 'text-sem-core'
+                                : demoUrgencyTier === 'alert'
+                                  ? 'text-sem-warn'
+                                  : 'text-primary',
+                            )}
+                          >
+                            {demoUrgencyTier === 'urgent' ? '18' : demoUrgencyTier === 'alert' ? '07' : '24'}
+                          </span>
+                          <span className="self-end pb-1 text-sm font-bold text-muted-foreground">
+                            {demoUrgencyTier === 'urgent' ? (isEn ? 'h' : '时') : (isEn ? 'd' : '天')}
+                          </span>
+                        </div>
+                        <div className="inline-flex items-end gap-1">
+                          <span className="self-end pb-0.5 text-2xl font-bold tracking-tight leading-none text-foreground/85">
+                            {demoUrgencyTier === 'urgent' ? '42' : demoUrgencyTier === 'alert' ? '14' : '06'}
+                          </span>
+                          <span className="self-end pb-1 text-xs font-medium text-muted-foreground">
+                            {demoUrgencyTier === 'urgent' ? (isEn ? 'm' : '分') : (isEn ? 'h' : '时')}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="border-t border-border/75 pt-2.5 flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span>{isEn ? 'S/A Core Readiness · 68% vs 80% target' : 'S/A 核心就绪度 · 68%（目标 80%）'}</span>
+                        <span className="font-mono font-semibold text-foreground tabular-nums">-12%</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Telemetry-Weighted Masonry Preview */}
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn ? '2. Weighted Per-Card Masonry' : '2. 遥测权重等宽瀑布流'}
+                      </span>
+                      <SegmentedControl<'dual' | 'front'>
+                        size="xs"
+                        ariaLabel={isEn ? 'Masonry face mode' : '瀑布流正反模式'}
+                        value={demoMasonryFaceMode}
+                        onChange={setDemoMasonryFaceMode}
+                        items={[
+                          { id: 'dual', label: isEn ? 'Dual-Side' : '正反展开' },
+                          { id: 'front', label: isEn ? 'Front-Only' : '仅看正面' },
+                        ]}
+                      />
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 items-start">
+                      {[
+                        {
+                          label: 'S · Leech',
+                          telemetry: {
+                            cardId: 'sb-hero',
+                            colIdx: 0,
+                            importanceTier: 'S' as const,
+                            lapses: 5,
+                            masteryLevel: 1,
+                            boosted: true,
+                          },
+                        },
+                        {
+                          label: 'A · Weak',
+                          telemetry: {
+                            cardId: 'sb-elev',
+                            colIdx: 1,
+                            importanceTier: 'A' as const,
+                            lapses: 2,
+                            masteryLevel: 2,
+                            flagged: true,
+                          },
+                        },
+                        {
+                          label: 'B · Mid',
+                          telemetry: {
+                            cardId: 'sb-std',
+                            colIdx: 2,
+                            importanceTier: 'B' as const,
+                            lapses: 0,
+                            masteryLevel: 3,
+                          },
+                        },
+                        {
+                          label: 'D · Done',
+                          telemetry: {
+                            cardId: 'sb-cmp',
+                            colIdx: 3,
+                            importanceTier: 'D' as const,
+                            lapses: 0,
+                            masteryLevel: 5,
+                          },
+                        },
+                      ].map((sample) => {
+                        const profile = computeWeightedMasonryProfile(sample.telemetry);
+                        const rem =
+                          demoMasonryFaceMode === 'front'
+                            ? profile.frontOnlyMinHeightRem
+                            : profile.cardMinHeightRem;
+                        const previewHeightPx = Math.round(rem * 7.2);
+                        return (
+                          <div
+                            key={sample.label}
+                            style={{ minHeight: `${previewHeightPx}px` }}
+                            className={cn(
+                              'rounded-lg border border-border/80 bg-surface-subtle/35 p-2 flex flex-col justify-between text-[10.5px] transition-[min-height] duration-200',
+                              profile.accentRingClass,
+                            )}
+                          >
+                            <div>
+                              <div className="font-semibold text-foreground">{sample.label}</div>
+                              <div className="font-mono text-[10px] text-muted-foreground capitalize">
+                                {profile.weightTier}
+                              </div>
+                            </div>
+                            <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                              W {profile.weightScore} · {rem}rem
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Row 2: 7-Style Multi-Style Sticky Rail + 4-Tier Modal Widths (C13) */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* 3. Multi-Style Sticky Action Rail (4 Vertical + 3 Horizontal, Zero Hairlines) */}
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn ? '3. Multi-Style Sticky Action Rail (7 Styles)' : '3. 7 形态粘滞操作轨（零纵向发丝线）'}
+                      </span>
+                      <SegmentedControl<FlashcardRailDockPosition>
+                        size="xs"
+                        ariaLabel={isEn ? 'v4.8.8 rail dock position' : 'v4.8.8 操作轨方位'}
+                        value={demoV488RailDock}
+                        onChange={setDemoV488RailDock}
+                        items={[
+                          { id: 'left', icon: <PanelLeft className="h-3 w-3" />, label: isEn ? 'L' : '左' },
+                          { id: 'right', icon: <PanelRight className="h-3 w-3" />, label: isEn ? 'R' : '右' },
+                          { id: 'top', icon: <PanelTop className="h-3 w-3" />, label: isEn ? 'T' : '顶' },
+                          { id: 'bottom', icon: <PanelBottom className="h-3 w-3" />, label: isEn ? 'B' : '底' },
+                        ]}
+                      />
+                    </div>
+                    {demoV488RailDock === 'top' || demoV488RailDock === 'bottom' ? (
+                      <SegmentedControl<FlashcardHorizontalRailStyle>
+                        size="xs"
+                        ariaLabel={isEn ? 'Horizontal rail style' : '横向操作轨样式'}
+                        value={demoV488HorizStyle}
+                        onChange={setDemoV488HorizStyle}
+                        items={[
+                          { id: 'rect-ribbon', label: isEn ? 'Rect Ribbon' : '矩形单行' },
+                          { id: 'rect-double', label: isEn ? 'Rect Double' : '矩形双行' },
+                          { id: 'icon-strip', label: isEn ? 'Icon Strip' : '图标条' },
+                        ]}
+                      />
+                    ) : (
+                      <SegmentedControl<FlashcardVerticalRailStyle>
+                        size="xs"
+                        ariaLabel={isEn ? 'Vertical rail style' : '纵向操作轨样式'}
+                        value={demoV488VertStyle}
+                        onChange={setDemoV488VertStyle}
+                        items={[
+                          { id: 'circle-single', label: isEn ? 'Single' : '单列圆' },
+                          { id: 'circle-double', label: isEn ? 'Double' : '双列圆' },
+                          { id: 'circle-staggered', label: isEn ? 'Stagger' : '蜂窝错位' },
+                          { id: 'compact-rect', label: isEn ? 'Rect' : '紧凑矩形' },
+                        ]}
+                      />
+                    )}
+                    <div
+                      className={cn(
+                        'flex items-center justify-center gap-3 rounded-lg border border-border/70 bg-surface-subtle/30 p-3 min-h-[112px]',
+                        demoV488RailDock === 'top'
+                          ? 'flex-col'
+                          : demoV488RailDock === 'bottom'
+                            ? 'flex-col-reverse'
+                            : demoV488RailDock === 'left'
+                              ? 'flex-row-reverse'
+                              : 'flex-row',
+                      )}
+                    >
+                      <div className="flex-1 min-w-[140px] rounded-lg border border-border bg-surface px-3 py-2.5 text-[11px]">
+                        <div className="font-semibold text-foreground">
+                          {isEn ? 'Immersive Hero Card (--sk-flashcard-card-max-width)' : '沉浸闪卡主体（4 档响应宽度）'}
+                        </div>
+                        <div className="mt-1 text-[10.5px] text-muted-foreground">
+                          {demoV488RailDock === 'top'
+                            ? isEn
+                              ? 'Merged sticky topbar + full-width rectangular ribbon'
+                              : '与顶栏融合为粘滞顶带 + 全宽矩形工具条'
+                            : demoV488RailDock === 'bottom'
+                              ? isEn
+                                ? 'Co-docked in sticky bottom rating bar'
+                                : '与 4 档评分融合在底部粘滞悬浮坞'
+                              : isEn
+                                ? `Hairline-free vertical rail · ${demoV488VertStyle}`
+                                : `零竖线/横线纵向轨 · ${demoV488VertStyle}`}
+                        </div>
+                      </div>
+                      {demoV488RailDock === 'top' || demoV488RailDock === 'bottom' ? (
+                        <div className="flex flex-wrap items-center justify-center gap-1">
+                          {[
+                            { Icon: Flag, label: isEn ? 'Flag' : '标旗' },
+                            { Icon: Star, label: isEn ? 'Star' : '收藏' },
+                            { Icon: BookOpen, label: isEn ? 'Note' : '笔记' },
+                            { Icon: RotateCcw, label: isEn ? 'Undo' : '撤回' },
+                          ].map(({ Icon, label }) => (
+                            <span
+                              key={label}
+                              className={cn(
+                                'inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-surface text-[10.5px] text-foreground',
+                                demoV488HorizStyle === 'icon-strip' ? 'w-7 px-0' : 'px-2',
+                              )}
+                            >
+                              <Icon className="h-3 w-3" strokeWidth={1.75} />
+                              {demoV488HorizStyle !== 'icon-strip' && <span>{label}</span>}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex items-start gap-1">
+                          <div className="flex flex-col gap-1">
+                            {[Flag, Star, Eye].map((Icon, i) => (
+                              <span
+                                key={i}
+                                className={cn(
+                                  'inline-flex items-center justify-center border border-border bg-surface text-foreground',
+                                  demoV488VertStyle === 'compact-rect'
+                                    ? 'h-6 w-14 gap-1 rounded-md px-1.5 text-[10px]'
+                                    : 'h-6 w-6 rounded-full',
+                                )}
+                              >
+                                <Icon className="h-3 w-3" strokeWidth={1.75} />
+                                {demoV488VertStyle === 'compact-rect' && (
+                                  <span>{['Flag', 'Star', 'View'][i]}</span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                          {(demoV488VertStyle === 'circle-double' ||
+                            demoV488VertStyle === 'circle-staggered') && (
+                            <div
+                              className={cn(
+                                'flex flex-col gap-1',
+                                demoV488VertStyle === 'circle-staggered' && 'mt-[14px]',
+                              )}
+                            >
+                              {[BookOpen, Sparkles, RotateCcw].map((Icon, i) => (
+                                <span
+                                  key={i}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border bg-surface text-primary"
+                                >
+                                  <Icon className="h-3 w-3" strokeWidth={1.75} />
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 4. Contract C13 4-Tier Modal Widths & Optical Centering */}
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn ? '4. C13 4-Tier Modal Widths & Optical Centering' : '4. C13 全站 4 档模态窗与光学居中'}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setDemoModalPreviewOpen(true)}
+                      >
+                        <Maximize2 className="h-3 w-3" strokeWidth={1.75} />
+                        {isEn ? `Open ${demoModalSize}` : `试开 ${demoModalSize}`}
+                      </Button>
+                    </div>
+                    <SegmentedControl<Exclude<ModalSize, 'fullscreen'>>
+                      size="xs"
+                      ariaLabel={isEn ? 'Modal size tier' : '模态窗尺寸档位'}
+                      value={demoModalSize}
+                      onChange={setDemoModalSize}
+                      items={[
+                        { id: 'narrow', label: 'narrow · 32rem' },
+                        { id: 'standard', label: 'standard · 44rem' },
+                        { id: 'wide', label: 'wide · 58rem' },
+                        { id: 'wider', label: 'wider · 74rem' },
+                      ]}
+                    />
+                    <div className="rounded-lg border border-border/70 bg-background p-2.5 space-y-2">
+                      <div className="flex items-stretch gap-2 h-14">
+                        <div className="w-14 shrink-0 rounded-md border border-dashed border-border-strong bg-surface-subtle/60 flex items-center justify-center text-[9.5px] font-mono text-muted-foreground">
+                          Sidebar
+                        </div>
+                        <div className="flex-1 rounded-md border border-border/60 bg-surface-subtle/25 flex items-center justify-center px-2">
+                          <div
+                            className="h-9 rounded-md border border-primary/50 bg-primary-soft/60 flex items-center justify-center font-mono text-[10px] font-semibold text-primary transition-[width] duration-200"
+                            style={{
+                              width:
+                                demoModalSize === 'narrow'
+                                  ? '42%'
+                                  : demoModalSize === 'standard'
+                                    ? '58%'
+                                    : demoModalSize === 'wide'
+                                      ? '76%'
+                                      : '92%',
+                            }}
+                          >
+                            {demoModalSize} · centered in workspace
+                          </div>
+                        </div>
+                      </div>
+                      <div className="font-mono text-[10px] text-muted-foreground truncate">
+                        {MODAL_SIZE_CLASSES[demoModalSize]}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Peak-End Rule & Swiss Pure-Digit KPI Strip */}
+                <div className="rounded-xl border border-border/75 bg-surface overflow-hidden">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-border/75">
+                    <div className="lg:col-span-5 p-4 space-y-1.5">
+                      <div className="text-[11px] font-medium text-muted-foreground">
+                        {isEn ? '5. Swiss Pure-Digit Anchor · Exam Score Hero' : '5. 瑞士纯数值主锚点 · 破形得分率'}
+                      </div>
+                      <div className="flex items-baseline gap-2 tabular-nums">
+                        <div className="flex items-baseline gap-0.5">
+                          <span className="text-4xl font-black tracking-tighter leading-none text-sem-ok">84</span>
+                          <span className="text-sm font-bold text-muted-foreground">%</span>
+                        </div>
+                        <Badge size="compact" variant="ok">+8% vs #1</Badge>
+                        <span className="text-[11px] text-muted-foreground">
+                          {isEn ? 'Target 80%' : '目标 80% 稳过线'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="lg:col-span-7 p-4 flex flex-col justify-between gap-2.5">
+                      <div className="flex items-center gap-2 rounded-lg border border-sem-ok/30 bg-sem-ok-soft/45 px-3 py-1.5 text-xs">
+                        <Award className="h-3.5 w-3.5 shrink-0 text-sem-ok" strokeWidth={1.75} />
+                        <span className="text-foreground">
+                          {isEn
+                            ? 'Peak Highlight: Multiple-Choice accuracy hit 92% (+14% vs prior attempt).'
+                            : '本卷高光（Peak）：单选题准确率达 92%（较上次 +14%），概念辨析稳固。'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-subtle/40 px-3 py-1.5 text-xs">
+                        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                          <Target className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                          {isEn
+                            ? 'End Action: 3-min drill on 2 remaining weak concepts closes the 80% loop.'
+                            : '收口行动（End）：3 分钟速刷剩余 2 个薄弱概念即可闭合 80% 稳过环。'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-medium text-primary">
+                          {isEn ? 'Drill Now' : '立即巩固'}
+                          <ArrowRight className="h-3 w-3" strokeWidth={1.75} />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <Dialog open={demoModalPreviewOpen} onOpenChange={setDemoModalPreviewOpen}>
+                  <DialogContent size={demoModalSize} data-testid="storybook-c13-modal-preview">
+                    <DialogTitle>
+                      {isEn
+                        ? `Contract C13 Modal Preview (${demoModalSize})`
+                        : `契约 C13 模态窗尺寸实景预览（${demoModalSize}）`}
+                    </DialogTitle>
+                    <DialogDescription className="mt-1">
+                      {isEn
+                        ? 'Full-window backdrop with workspace-centered dialog panel bound to --sk-left-sidebar-offset.'
+                        : '全屏无接缝暗幕 + 扣除 --sk-left-sidebar-offset 的内容区光学居中容器。'}
+                    </DialogDescription>
+                    <div className="mt-4 rounded-lg border border-border bg-surface-subtle/40 p-3 font-mono text-xs text-muted-foreground">
+                      {MODAL_SIZE_CLASSES[demoModalSize]}
+                    </div>
+                  </DialogContent>
+                </Dialog>
               </section>
             </div>
           )}

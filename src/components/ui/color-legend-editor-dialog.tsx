@@ -1042,9 +1042,10 @@ export function ColorLegendEditorDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        size="standard"
         data-testid="color-legend-editor-dialog"
         data-sk-modal-keys="true"
-        className="w-[min(94vw,42rem)] max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
+        className="max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
         <div className="sk-modal-header bg-surface-subtle/50">
           <DialogTitle className="flex items-center gap-2 text-base">

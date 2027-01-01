@@ -179,8 +179,9 @@ export function SupportiveExitDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        size="narrow"
         data-testid="supportive-exit-dialog"
-        className="w-[min(92vw,28rem)] p-6"
+        className="p-6"
       >
         <div className="space-y-4">
           {/* Header with gentle icon accent */}

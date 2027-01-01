@@ -561,16 +561,273 @@ export interface ColumnSeededMasonryProfile {
   extraBottomPadPx: number;
 }
 
+export interface MasonryWeightTelemetry {
+  cardId: string;
+  colIdx: number;
+  importanceTier?: ImportanceTier;
+  lapses?: number;
+  reps?: number;
+  masteryLevel?: number; // 1..5 (0 or undefined treated as unassessed)
+  boosted?: boolean;
+  starred?: boolean;
+  flagged?: boolean;
+  leechThreshold?: number;
+  contentLength?: number; // combined front+back char length
+  isCompactCloze?: boolean;
+}
+
+export type MasonryVisualWeight = 'hero' | 'elevated' | 'standard' | 'compact';
+
+export interface WeightedMasonryProfile {
+  /** Deterministic 32-bit hash unique to (cardId, colIdx, telemetryBucket). */
+  seed: number;
+  /** Independent per-column seed salt used for cross-column rhythm independence. */
+  columnSeed: number;
+  /** Normalized deterministic factor in [0, 1] driving within-tier organic height stagger. */
+  heightFactor: number;
+  /** Normalized visual priority score in [0, 100] from learning telemetry + controlled jitter. */
+  weightScore: number;
+  /** 4-tier visual prominence bucket driving vertical scale & subtle emphasis. */
+  weightTier: MasonryVisualWeight;
+  /** Front face maximum height in rem (8.0..18.5rem; respects unclipped floor). */
+  frontMaxHeightRem: number;
+  /** Back face maximum height in rem (10.5..34.5rem; dramatic organic variance). */
+  backMaxHeightRem: number;
+  /** Dual-side card minimum height in rem (8.25..21.5rem) ensuring unmistakable rhythm. */
+  cardMinHeightRem: number;
+  /** Front-only card minimum height in rem (6.75..16.0rem) preventing flat grid collapse. */
+  frontOnlyMinHeightRem: number;
+  /** Subtle breathing padding class scaled for high-weight hero cards vs compact mastered cards. */
+  frontPaddingClass: string;
+  /** Subtle Von Restorff left-edge emphasis class for hero/leech cards without noisy colored fills. */
+  accentRingClass: string;
+  /** Legacy-compatible alias equal to `backMaxHeightRem`. */
+  maxBackHeightRem: number;
+  /** Legacy-compatible alias equal to `frontMaxHeightRem`. */
+  maxFrontHeightRem: number;
+  /** Dual-side back structured block budget. */
+  maxBackBlocks: number;
+  /** Dual-side back character budget. */
+  maxBackChars: number;
+  /** Front-only structured block budget. */
+  maxFrontBlocks: number;
+  /** Front-only character budget. */
+  maxFrontChars: number;
+  /** Subtle per-card bottom breathing offset (px) to break horizontal baseline lockstep. */
+  extraBottomPadPx: number;
+}
+
+const MASONRY_IMPORTANCE_WEIGHT: Record<ImportanceTier, number> = {
+  S: 38,
+  A: 28,
+  B: 16,
+  C: 6,
+  D: 0,
+};
+
+/**
+ * Computes a telemetry-weighted deterministic per-card masonry profile (`v4.8.8`):
+ * - Combines exam importance (S > A > B > C > D), error/lapse urgency + leech bonus,
+ *   mastery deficit/mastered suppression, user curation signals (boost/flag/star),
+ *   subtle content richness, and controlled per-card/column FNV-1a hash jitter (`[-9, +9]`).
+ * - Maps the resulting `weightScore` (0..100) into 4 distinct visual weight tiers
+ *   (`hero | elevated | standard | compact`) with rich height variance and front-only
+ *   anti-collapse minimums while keeping every column strictly equal width.
+ */
+export function computeWeightedMasonryProfile(
+  telemetry: MasonryWeightTelemetry,
+): WeightedMasonryProfile {
+  const safeCardId = typeof telemetry.cardId === 'string' ? telemetry.cardId : String(telemetry.cardId ?? '');
+  const rawColIdx = Number.isFinite(telemetry.colIdx) ? Math.floor(telemetry.colIdx) : 0;
+  const safeCol = Math.abs(rawColIdx) % MASONRY_COLUMN_SEED_SALTS.length;
+  const columnSeed = MASONRY_COLUMN_SEED_SALTS[safeCol];
+  const rawLapses =
+    typeof telemetry.lapses === 'number' && Number.isFinite(telemetry.lapses)
+      ? telemetry.lapses
+      : 0;
+  const lapses = Math.max(0, Math.floor(rawLapses));
+  const rawLeechThreshold =
+    typeof telemetry.leechThreshold === 'number' && Number.isFinite(telemetry.leechThreshold)
+      ? telemetry.leechThreshold
+      : 4;
+  const leechThreshold = Math.max(1, Math.floor(rawLeechThreshold));
+  const isLeech = lapses >= leechThreshold;
+  const masteryLevel =
+    typeof telemetry.masteryLevel === 'number' && Number.isFinite(telemetry.masteryLevel)
+      ? Math.round(telemetry.masteryLevel)
+      : 0;
+
+  // 1) Objective + behavioral learning telemetry score (baseline 16 keeps B-moderate strictly in standard & C/D-mastered strictly in compact)
+  const importanceBase =
+    telemetry.importanceTier && telemetry.importanceTier in MASONRY_IMPORTANCE_WEIGHT
+      ? MASONRY_IMPORTANCE_WEIGHT[telemetry.importanceTier]
+      : 12;
+  const lapseUrgency = Math.min(28, lapses * 7) + (isLeech ? 10 : 0);
+  const masteryDelta =
+    masteryLevel === 1 ? 16 : masteryLevel === 2 ? 10 : masteryLevel >= 4 ? -12 : 0;
+  const curationBonus =
+    (telemetry.boosted ? 10 : 0) + (telemetry.flagged ? 6 : 0) + (telemetry.starred ? 4 : 0);
+  const safeContentLength =
+    typeof telemetry.contentLength === 'number' && Number.isFinite(telemetry.contentLength)
+      ? telemetry.contentLength
+      : 0;
+  const contentNudge =
+    safeContentLength > 160
+      ? Math.min(4, Math.floor((safeContentLength - 160) / 180))
+      : 0;
+
+  // 2) Per-card + per-column deterministic FNV-1a hashes so identical telemetry still staggers organically
+  const telemetryBucket = [
+    telemetry.importanceTier ?? 'N',
+    `L${Math.min(9, lapses)}`,
+    `M${Math.max(0, Math.min(5, masteryLevel))}`,
+    `B${telemetry.boosted ? 1 : 0}`,
+    `F${telemetry.flagged ? 1 : 0}`,
+    `S${telemetry.starred ? 1 : 0}`,
+  ].join(':');
+  const seed = fnv1a32(`${safeCardId}::col-${safeCol}::${telemetryBucket}`, columnSeed);
+  const hJitter = fnv1a32(`${safeCardId}::col-${safeCol}::salt`, columnSeed ^ 0x517cc1b7);
+  const hHeight = fnv1a32(`${safeCardId}::col-${safeCol}::height`, columnSeed ^ 0x9e3779b9);
+  const hPad = fnv1a32(`${safeCardId}::col-${safeCol}::pad`, columnSeed ^ 0xa5a5a5a5);
+
+  const jitter = (hJitter % 19) - 9; // [-9, +9]
+  const rawScore = 16 + importanceBase + lapseUrgency + masteryDelta + curationBonus + contentNudge + jitter;
+  const weightScore = Math.max(0, Math.min(100, Math.round(rawScore)));
+
+  const weightTier: MasonryVisualWeight =
+    weightScore >= 68
+      ? 'hero'
+      : weightScore >= 45
+        ? 'elevated'
+        : weightScore >= 22
+          ? 'standard'
+          : 'compact';
+
+  const tierRange =
+    weightTier === 'hero'
+      ? [68, 100]
+      : weightTier === 'elevated'
+        ? [45, 67]
+        : weightTier === 'standard'
+          ? [22, 44]
+          : [0, 21];
+  const tierProgress = Math.max(
+    0,
+    Math.min(1, (weightScore - tierRange[0]) / Math.max(1, tierRange[1] - tierRange[0])),
+  );
+  const hashHeightFactor = (hHeight % 1000) / 999;
+  const heightFactor = Number(
+    Math.max(0, Math.min(1, hashHeightFactor * 0.78 + tierProgress * 0.22)).toFixed(4),
+  );
+  const padFactor = (hPad % 1000) / 999;
+
+  let frontMaxHeightRem: number;
+  let backMaxHeightRem: number;
+  let cardMinHeightRem: number;
+  let frontOnlyMinHeightRem: number;
+  let frontPaddingClass: string;
+  let accentRingClass: string;
+  let maxBackBlocks: number;
+  let maxBackChars: number;
+  let maxFrontBlocks: number;
+  let maxFrontChars: number;
+  let extraBottomPadPx: number;
+
+  switch (weightTier) {
+    case 'hero': {
+      backMaxHeightRem = Number((26.5 + heightFactor * 8.0).toFixed(1)); // 26.5..34.5rem
+      frontMaxHeightRem = Number((14.0 + heightFactor * 4.5).toFixed(1)); // 14.0..18.5rem
+      cardMinHeightRem = Number((17.5 + heightFactor * 4.0).toFixed(2)); // 17.5..21.5rem
+      frontOnlyMinHeightRem = Number((12.5 + heightFactor * 3.5).toFixed(2)); // 12.5..16.0rem
+      frontPaddingClass = 'p-4.5';
+      accentRingClass = isLeech
+        ? 'border-l-[3px] border-l-sem-core/75 shadow-[inset_0_1px_0_rgba(244,63,94,0.06)]'
+        : 'border-l-[3px] border-l-primary/70 shadow-[inset_0_1px_0_rgba(59,130,246,0.05)]';
+      maxBackBlocks = 6 + Math.round(heightFactor * 3); // 6..9
+      maxBackChars = Math.round(760 + heightFactor * 440); // 760..1200
+      maxFrontBlocks = 5 + Math.round(heightFactor * 2); // 5..7
+      maxFrontChars = Math.round(440 + heightFactor * 260); // 440..700
+      extraBottomPadPx = Math.round(6 + padFactor * 12); // 6..18px
+      break;
+    }
+    case 'elevated': {
+      backMaxHeightRem = Number((20.0 + heightFactor * 6.0).toFixed(1)); // 20.0..26.0rem
+      frontMaxHeightRem = Number((11.5 + heightFactor * 3.0).toFixed(1)); // 11.5..14.5rem
+      cardMinHeightRem = Number((13.5 + heightFactor * 3.5).toFixed(2)); // 13.5..17.0rem
+      frontOnlyMinHeightRem = Number((10.0 + heightFactor * 2.5).toFixed(2)); // 10.0..12.5rem
+      frontPaddingClass = 'p-3.5';
+      accentRingClass = isLeech ? 'border-l-[3px] border-l-sem-core/70' : '';
+      maxBackBlocks = 5 + Math.round(heightFactor * 2); // 5..7
+      maxBackChars = Math.round(520 + heightFactor * 300); // 520..820
+      maxFrontBlocks = 4 + Math.round(heightFactor * 2); // 4..6
+      maxFrontChars = Math.round(320 + heightFactor * 200); // 320..520
+      extraBottomPadPx = Math.round(4 + padFactor * 10); // 4..14px
+      break;
+    }
+    case 'standard': {
+      backMaxHeightRem = Number((14.5 + heightFactor * 5.0).toFixed(1)); // 14.5..19.5rem
+      frontMaxHeightRem = Number((9.5 + heightFactor * 2.5).toFixed(1)); // 9.5..12.0rem
+      cardMinHeightRem = Number((10.5 + heightFactor * 3.0).toFixed(2)); // 10.5..13.5rem
+      frontOnlyMinHeightRem = Number((8.25 + heightFactor * 2.0).toFixed(2)); // 8.25..10.25rem
+      frontPaddingClass = 'p-3.5';
+      accentRingClass = '';
+      maxBackBlocks = 3 + Math.round(heightFactor * 2); // 3..5
+      maxBackChars = Math.round(340 + heightFactor * 220); // 340..560
+      maxFrontBlocks = 3 + Math.round(heightFactor * 1); // 3..4
+      maxFrontChars = Math.round(220 + heightFactor * 140); // 220..360
+      extraBottomPadPx = Math.round(2 + padFactor * 8); // 2..10px
+      break;
+    }
+    case 'compact': {
+      backMaxHeightRem = Number((10.5 + heightFactor * 3.5).toFixed(1)); // 10.5..14.0rem
+      frontMaxHeightRem = Number((8.0 + heightFactor * 1.5).toFixed(1)); // 8.0..9.5rem
+      cardMinHeightRem = Number((8.25 + heightFactor * 2.0).toFixed(2)); // 8.25..10.25rem
+      frontOnlyMinHeightRem = Number((6.75 + heightFactor * 1.25).toFixed(2)); // 6.75..8.0rem
+      frontPaddingClass = 'p-3';
+      accentRingClass = '';
+      maxBackBlocks = 2 + Math.round(heightFactor * 1); // 2..3
+      maxBackChars = Math.round(200 + heightFactor * 120); // 200..320
+      maxFrontBlocks = 2 + Math.round(heightFactor * 1); // 2..3
+      maxFrontChars = Math.round(150 + heightFactor * 90); // 150..240
+      extraBottomPadPx = Math.round(padFactor * 6); // 0..6px
+      break;
+    }
+  }
+
+  return {
+    seed,
+    columnSeed,
+    heightFactor,
+    weightScore,
+    weightTier,
+    frontMaxHeightRem,
+    backMaxHeightRem,
+    cardMinHeightRem,
+    frontOnlyMinHeightRem,
+    frontPaddingClass,
+    accentRingClass,
+    maxBackHeightRem: backMaxHeightRem,
+    maxFrontHeightRem: frontMaxHeightRem,
+    maxBackBlocks,
+    maxBackChars,
+    maxFrontBlocks,
+    maxFrontChars,
+    extraBottomPadPx,
+  };
+}
+
 /**
  * Computes a deterministic, flicker-free masonry profile using an independent seed per column.
  * Maximum expanded back height is scaled 1.5x from the legacy 22rem ceiling to 33rem (528px).
+ * Kept for backward compatibility; prefer `computeWeightedMasonryProfile` for telemetry-weighted cards.
  */
 export function computeColumnSeededMasonryProfile(
   cardId: string,
   columnIndex: number,
   isCompactCloze: boolean,
 ): ColumnSeededMasonryProfile {
-  const safeCol = Math.abs(Math.floor(columnIndex)) % MASONRY_COLUMN_SEED_SALTS.length;
+  const safeColIdx = Number.isFinite(columnIndex) ? Math.floor(columnIndex) : 0;
+  const safeCol = Math.abs(safeColIdx) % MASONRY_COLUMN_SEED_SALTS.length;
   const columnSeed = MASONRY_COLUMN_SEED_SALTS[safeCol];
   const h1 = fnv1a32(`${cardId}#col${safeCol}`, columnSeed);
   const h2 = fnv1a32(`${cardId}#pad${safeCol}`, columnSeed ^ 0xa5a5a5a5);

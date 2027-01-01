@@ -1655,8 +1655,9 @@ export function AiSettingsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        size="wide"
         data-testid="ai-settings-dialog"
-        className="w-[min(96vw,58rem)] max-h-[90dvh] flex flex-col overflow-hidden p-0 gap-0"
+        className="max-h-[90dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
         {/* Top Modal Header (C9 Unified Skeleton) */}
         <div className="sk-modal-header shrink-0 bg-surface">

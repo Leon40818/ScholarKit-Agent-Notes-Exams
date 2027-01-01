@@ -124,35 +124,37 @@ test('V34-1: Net-color countdown, zero native date inputs, 4-tier ContentWidth e
     assert.equal(nativeDateRe.test(code), false, `Found raw native date/datetime-local input in ${rel}`);
   }
 
-  // 4) 4-tier ContentWidthId engine & exact CSS variable tokens
+  // 4) 4-tier ContentWidthId engine & exact CSS variable tokens (v4.8.8 unlocked --sk-flashcard-card-max-width + updated stage widths)
   const expectedWidths: Record<
     ContentWidthId,
-    [string, string, string, string]
+    [string, string, string, string, string]
   > = {
-    narrow: ['960px', '720px', '920px', '860px'],
-    standard: ['1160px', '820px', '1080px', '960px'],
-    wide: ['1380px', '960px', '1280px', '1080px'],
-    full: ['100%', '100%', '100%', 'min(100%, 1240px)'],
+    narrow: ['960px', '720px', '920px', '900px', '720px'],
+    standard: ['1160px', '820px', '1080px', '1080px', '880px'],
+    wide: ['1380px', '960px', '1280px', '1300px', '1080px'],
+    full: ['100%', '100%', '100%', '100%', 'min(100%, 1340px)'],
   };
   assert.equal(CONTENT_WIDTH_PRESETS.length, 4);
   assert.equal(DEFAULT_APPEARANCE_CONFIG.contentWidth, 'wide');
   assert.equal(isContentWidthId('wide'), true);
   assert.equal(isContentWidthId('ultrawide'), false);
 
-  for (const [id, [pageW, readW, splitW, fcW]] of Object.entries(expectedWidths) as Array<
-    [ContentWidthId, [string, string, string, string]]
+  for (const [id, [pageW, readW, splitW, fcStageW, fcCardW]] of Object.entries(expectedWidths) as Array<
+    [ContentWidthId, [string, string, string, string, string]]
   >) {
     const preset = getContentWidthPreset(id);
     assert.equal(preset.pageMaxWidth, pageW);
     assert.equal(preset.readingMaxWidth, readW);
     assert.equal(preset.readingSplitMaxWidth, splitW);
-    assert.equal(preset.flashcardStageMaxWidth, fcW);
+    assert.equal(preset.flashcardStageMaxWidth, fcStageW);
+    assert.equal(preset.flashcardCardMaxWidth, fcCardW);
 
     const widthTokens = resolveContentWidthTokens(id);
     assert.equal(widthTokens['--sk-page-max-width'], pageW);
     assert.equal(widthTokens['--sk-reading-max-width'], readW);
     assert.equal(widthTokens['--sk-reading-split-max-width'], splitW);
-    assert.equal(widthTokens['--sk-flashcard-stage-max-width'], fcW);
+    assert.equal(widthTokens['--sk-flashcard-stage-max-width'], fcStageW);
+    assert.equal(widthTokens['--sk-flashcard-card-max-width'], fcCardW);
 
     const normalized = normalizeAppearanceConfig({ contentWidth: id });
     assert.equal(normalized.contentWidth, id);
@@ -168,6 +170,7 @@ test('V34-1: Net-color countdown, zero native date inputs, 4-tier ContentWidth e
     '--sk-reading-max-width',
     '--sk-reading-split-max-width',
     '--sk-flashcard-stage-max-width',
+    '--sk-flashcard-card-max-width',
   ]) {
     assert.ok(themeInitJs.includes(token), `public/theme-init.js missing ${token}`);
     assert.ok(portableHtml.includes(token), `portable.html missing ${token}`);

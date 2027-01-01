@@ -334,9 +334,10 @@ export function AppearanceDialog({
   return (
     <Dialog open={effectiveOpen} onOpenChange={handleDialogOpenChange}>
       <DialogContent
+        size="wide"
         data-testid="appearance-dialog"
         data-sk-modal-keys="true"
-        className="w-[min(95vw,48rem)] max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
+        className="max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
         {/* Header + 4-Tab Switcher (C9 .sk-modal-header) */}
         <div className="sk-modal-header bg-surface-subtle/50 pb-0">
@@ -739,12 +740,19 @@ export function AppearanceDialog({
                         {activeContentWidthMeta.readingSplitMaxWidth}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between rounded-md border border-border/70 bg-surface px-2 py-1">
+                    <div
+                      className="flex items-center justify-between rounded-md border border-border/70 bg-surface px-2 py-1"
+                      title={
+                        locale === 'en'
+                          ? `Card ${activeContentWidthMeta.flashcardCardMaxWidth === 'min(100%, 1340px)' ? '1340px' : activeContentWidthMeta.flashcardCardMaxWidth} · Stage ${activeContentWidthMeta.flashcardStageMaxWidth}`
+                          : `单卡 ${activeContentWidthMeta.flashcardCardMaxWidth === 'min(100%, 1340px)' ? '1340px' : activeContentWidthMeta.flashcardCardMaxWidth} · 舞台 ${activeContentWidthMeta.flashcardStageMaxWidth}`
+                      }
+                    >
                       <span className="text-muted-foreground">{t('appearance.contentWidthFlashcard')}</span>
                       <span className="font-mono font-medium text-foreground tabular-nums">
-                        {activeContentWidthMeta.flashcardStageMaxWidth === 'min(100%, 1240px)'
-                          ? '1240px'
-                          : activeContentWidthMeta.flashcardStageMaxWidth}
+                        {activeContentWidthMeta.flashcardCardMaxWidth === 'min(100%, 1340px)'
+                          ? '1340px'
+                          : activeContentWidthMeta.flashcardCardMaxWidth}
                       </span>
                     </div>
                   </div>

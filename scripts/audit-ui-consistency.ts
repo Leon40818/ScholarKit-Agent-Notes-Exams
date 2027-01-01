@@ -395,6 +395,70 @@ export function auditUiConsistencyFromEntries(
         }
       }
     }
+
+    // Rule 19 (v4.8.8): Forbid hardcoded max-w-[780px] lock on immersive flashcard hero; require --sk-flashcard-card-max-width
+    if (entry.relPath === 'src/components/retention/flashcards/VerticalFeedStage.tsx') {
+      const narrowLockMatch = /\bmax-w-\[780px\]/.exec(code);
+      if (narrowLockMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, narrowLockMatch.index)} hardcodes max-w-[780px]; bind to --sk-flashcard-card-max-width (v4.8.8 Rule 19 guard)`,
+        );
+      }
+      if (
+        (code.includes('feed-hero-card') || code.includes('<FlashcardCardFace')) &&
+        !code.includes('--sk-flashcard-card-max-width')
+      ) {
+        violations.push(
+          `${entry.relPath} must bind hero flashcard width to --sk-flashcard-card-max-width so 4-tier display widths apply seamlessly (v4.8.8 Rule 19 guard)`,
+        );
+      }
+    }
+
+    // Rule 20 (v4.8.8 C13 & Gestalt Implied Boundary): Unified 4-tier modal sizing, workspace optical centering & borderless collapsed flat filter bar
+    if (entry.relPath === 'src/components/ui/dialog.tsx') {
+      const hasModalSizes =
+        /export\s+const\s+MODAL_SIZE_CLASSES\b/.test(code) &&
+        /\bnarrow\s*:/.test(code) &&
+        /\bstandard\s*:/.test(code) &&
+        /\bwide\s*:/.test(code) &&
+        /\bwider\s*:/.test(code);
+      if (!hasModalSizes) {
+        violations.push(
+          `${entry.relPath} must export MODAL_SIZE_CLASSES covering narrow, standard, wide, and wider tiers (v4.8.8 Rule 20 guard)`,
+        );
+      }
+      if (!code.includes('--sk-left-sidebar-offset')) {
+        violations.push(
+          `${entry.relPath} must bind var(--sk-left-sidebar-offset for workspace optical centering (v4.8.8 Rule 20 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/retention/flashcards/DeckSettingsDialog.tsx') {
+      const legacyNarrowModal = /\bmax-w-2xl\b/.exec(code);
+      if (legacyNarrowModal) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, legacyNarrowModal.index)} reverts to cramped max-w-2xl; keep unified wide (58rem) tier (v4.8.8 Rule 20 guard)`,
+        );
+      }
+      if (
+        (code.includes('deck-settings-dialog') ||
+          code.includes('role="dialog"') ||
+          /\bfixed\s+inset-0\b[\s\S]{0,120}\bflex\s+items-center\b/.test(code)) &&
+        !code.includes('--sk-left-sidebar-offset')
+      ) {
+        violations.push(
+          `${entry.relPath} must deduct --sk-left-sidebar-offset for workspace optical centering instead of viewport-only centering (v4.8.8 Rule 20 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/ui/inline-collapsible-filter-bar.tsx') {
+      const flatBorderYMatch = /\bborder-y\b/.exec(code);
+      if (flatBorderYMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, flatBorderYMatch.index)} reintroduces collapsed border-y double hairlines on surface="flat" (v4.8.8 Rule 20 Gestalt Implied Boundary guard)`,
+        );
+      }
+    }
   }
 
   // Rule 7: Verify all 8 core views/dialogs mount <PageInfoButton>

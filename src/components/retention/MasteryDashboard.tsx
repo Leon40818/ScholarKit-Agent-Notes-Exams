@@ -590,148 +590,355 @@ export function MasteryDashboard() {
         </div>
       </section>
 
-      {/* Lightweight Bordered KPI Sub-Cards inside PageSheet */}
-      <section
-        aria-label={locale === 'en' ? 'Course key metrics' : '课程核心指标'}
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        <div
-          data-testid="dashboard-mastery-card"
-          className="rounded-xl border border-border/75 bg-surface p-4 space-y-2"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{locale === 'en' ? 'Concept mastery' : '知识点熟练度'}</span>
-            <span className="font-mono text-[11px] tabular-nums">{metrics.weightedPct}%</span>
-          </div>
-          <div className="text-2xl font-semibold tabular-nums">
-            {metrics.avgScore !== null ? (
-              <>
-                {locale === 'en'
-                  ? `Avg ${metrics.avgScore.toFixed(1)}`
-                  : `均分 ${metrics.avgScore.toFixed(1)}`}
-                <span className="text-sm font-normal text-muted-foreground"> / 5</span>
-              </>
-            ) : (
-              <>
-                {metrics.proficient}
-                <span className="text-sm font-normal text-muted-foreground">
-                  {' '}
-                  / {metrics.total}
+      {/* Unified Asymmetric Metric Band inside PageSheet (Tufte Data-Ink + Zeigarnik + Fogg) */}
+      {(() => {
+        const targetProficientCount = Math.ceil(metrics.total * 0.8);
+        const gapToTarget = Math.max(0, targetProficientCount - metrics.proficient);
+        const reachedMasteryTarget =
+          metrics.total > 0 && (metrics.weightedPct >= 80 || gapToTarget === 0);
+        const dueCount = dueFsrsCards.length;
+        const unresolvedCount = metrics.unresolvedWrong;
+        const hasBestScore = metrics.bestScore !== null;
+        const collectionTotal = collectedConceptIds.length + flaggedConceptIds.length;
+
+        return (
+          <section
+            aria-label={locale === 'en' ? 'Course key metrics' : '课程核心指标'}
+            data-testid="dashboard-kpi-strip"
+            className="grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-border/75 bg-surface overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-border/70"
+          >
+            {/* Primary Focal Anchor: Concept Mastery (lg:col-span-5) */}
+            <div
+              data-testid="dashboard-mastery-card"
+              className="lg:col-span-5 flex flex-col justify-between gap-3 p-4 sm:p-5"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground/85">
+                  {locale === 'en' ? 'Concept Mastery' : '知识点熟练度'}
                 </span>
-              </>
-            )}
-          </div>
-          <Progress value={metrics.weightedPct} indicatorClassName="bg-sem-ok" />
-          <div className="text-[11px] text-muted-foreground tabular-nums">
-            {locale === 'en'
-              ? `Proficient (L4–5) ${metrics.proficient} / ${metrics.total}${metrics.assessed > 0 ? ` · Assessed ${metrics.assessed}` : ' · Not assessed yet'}`
-              : `4–5分达标 ${metrics.proficient} / ${metrics.total}${metrics.assessed > 0 ? ` · 已评 ${metrics.assessed}` : ' · 尚未评估'}`}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => navigate({ view: 'flashcards' })}
-          className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{locale === 'en' ? t('dashboard.dueFlashcards') : '今日到期记忆卡'}</span>
-            <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-          </div>
-          <div className="text-2xl font-semibold text-primary tabular-nums">
-            {dueFsrsCards.length}
-          </div>
-          <div className="text-[11px] text-muted-foreground">
-            {locale === 'en' ? 'Scheduled by spaced-review memory curve' : '基于智能遗忘曲线'}
-          </div>
-        </button>
-
-        {showAcademicExamChrome ? (
-          <>
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'errors' })}
-              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>
-                  {locale === 'en' ? 'Unresolved errors / guesses' : '未攻克错题/蒙对'}
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {metrics.avgScore !== null
+                    ? locale === 'en'
+                      ? `Avg ${metrics.avgScore.toFixed(1)} / 5`
+                      : `均分 ${metrics.avgScore.toFixed(1)} / 5`
+                    : locale === 'en'
+                      ? `${metrics.assessed} / ${metrics.total} assessed`
+                      : `已评 ${metrics.assessed} / ${metrics.total}`}
                 </span>
-                <AlertOctagon className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
               </div>
-              <div className="text-2xl font-semibold text-sem-core tabular-nums">
-                {metrics.unresolvedWrong}
-              </div>
-              <div className="text-[11px] text-muted-foreground">
-                {locale === 'en' ? 'Click to drill weak items' : '点击打包专项重刷'}
-              </div>
-            </button>
 
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'graph' })}
-              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>{locale === 'en' ? 'Best exam score' : '模考最高得分率'}</span>
-                <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+              <div className="flex items-baseline justify-between gap-3 tabular-nums">
+                <div className="flex items-baseline gap-1">
+                  <span
+                    className={cn(
+                      'text-4xl sm:text-[2.75rem] font-black tracking-tighter leading-none tabular-nums',
+                      reachedMasteryTarget ? 'text-sem-ok' : 'text-foreground',
+                    )}
+                  >
+                    {metrics.weightedPct}
+                  </span>
+                  <span className="text-base font-bold text-muted-foreground">%</span>
+                </div>
+                <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                  {locale === 'en'
+                    ? `${metrics.proficient} / ${metrics.total} proficient`
+                    : `${metrics.proficient} / ${metrics.total} 已达标`}
+                </span>
               </div>
-              <div className="text-2xl font-semibold tabular-nums">
-                {metrics.bestScore !== null ? `${metrics.bestScore}%` : '—'}
-              </div>
-              <div className="text-[11px] text-muted-foreground">
-                {examAttempts.length > 0
-                  ? locale === 'en'
-                    ? `${examAttempts.length} ${examAttempts.length === 1 ? 'exam' : 'exams'} completed`
-                    : `已完成 ${examAttempts.length} 场测验`
-                  : locale === 'en'
-                    ? 'No mock exams completed yet'
-                    : '尚未完成模考'}
-              </div>
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'collections' })}
-              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>{locale === 'en' ? 'Bookmarked & Flagged' : '收藏与标旗条目'}</span>
-                <Bookmark className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-              </div>
-              <div className="text-2xl font-semibold tabular-nums">
-                {collectedConceptIds.length + flaggedConceptIds.length}
-              </div>
-              <div className="text-[11px] text-muted-foreground tabular-nums">
-                {locale === 'en'
-                  ? `${collectedConceptIds.length} bookmarked · ${flaggedConceptIds.length} flagged`
-                  : `已收藏 ${collectedConceptIds.length} · 已标旗 ${flaggedConceptIds.length}`}
-              </div>
-            </button>
 
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'graph' })}
-              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>{locale === 'en' ? 'Knowledge Graph' : '知识关联图谱'}</span>
-                <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
+              <div className="space-y-1.5">
+                <div
+                  className="relative"
+                  title={locale === 'en' ? '80% mastery benchmark' : '80% 稳过线参考基准'}
+                >
+                  <Progress
+                    value={metrics.weightedPct}
+                    className="h-1.5 bg-surface-subtle"
+                    indicatorClassName={reachedMasteryTarget ? 'bg-sem-ok' : 'bg-primary'}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-0.5 -bottom-0.5 left-[80%] w-[1.5px] -translate-x-1/2 rounded-full bg-foreground/35"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                  <span
+                    className={cn(
+                      'truncate',
+                      reachedMasteryTarget
+                        ? 'font-medium text-sem-ok'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    {metrics.total === 0
+                      ? locale === 'en'
+                        ? 'No concepts indexed yet'
+                        : '暂无知识点记录'
+                      : reachedMasteryTarget
+                        ? locale === 'en'
+                          ? `80% mastery benchmark reached · ${metrics.proficient}/${metrics.total} proficient`
+                          : `已达 80% 稳过线 · ${metrics.proficient}/${metrics.total} 知识点已熟练`
+                        : locale === 'en'
+                          ? `Master ${gapToTarget} more to reach 80% benchmark${metrics.assessed > 0 ? ` · ${metrics.assessed} assessed` : ''}`
+                          : `再攻克 ${gapToTarget} 个知识点达 80% 稳过线${metrics.assessed > 0 ? ` · 已评 ${metrics.assessed}` : ''}`}
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground/80">
+                    80%
+                  </span>
+                </div>
               </div>
-              <div className="text-2xl font-semibold tabular-nums">
-                {metrics.total}
-              </div>
-              <div className="text-[11px] text-muted-foreground tabular-nums">
-                {locale === 'en'
-                  ? `${activeCourse.modules.length} ${activeCourse.modules.length === 1 ? 'section' : 'sections'} indexed`
-                  : `覆盖 ${activeCourse.modules.length} 个文档分组`}
-              </div>
-            </button>
-          </>
-        )}
-      </section>
+            </div>
+
+            {/* Secondary Actionable Metrics Band (lg:col-span-7 -> 3 equal cells) */}
+            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border/70">
+              {/* Cell 2: Due Flashcards */}
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'flashcards' })}
+                className="group flex flex-col justify-between gap-3 p-4 sm:p-5 text-left transition-colors hover:bg-surface-subtle/45 cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>{locale === 'en' ? t('dashboard.dueFlashcards') : '今日到期记忆卡'}</span>
+                  <Sparkles
+                    className={cn(
+                      'h-3.5 w-3.5 shrink-0',
+                      dueCount > 0 ? 'text-primary' : 'text-muted-foreground/60',
+                    )}
+                    strokeWidth={1.75}
+                  />
+                </div>
+                <div className="flex items-baseline gap-1.5 tabular-nums">
+                  <span
+                    className={cn(
+                      'text-2xl sm:text-3xl font-bold tracking-tight leading-none',
+                      dueCount > 0 ? 'text-primary' : 'text-foreground',
+                    )}
+                  >
+                    {dueCount}
+                  </span>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {locale === 'en' ? (dueCount === 1 ? 'card' : 'cards') : '张'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                  <span className="truncate text-muted-foreground">
+                    {dueCount > 0
+                      ? locale === 'en'
+                        ? 'Memory curve due'
+                        : '遗忘曲线到期'
+                      : locale === 'en'
+                        ? 'Queue clear today'
+                        : '今日队列已清空'}
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-0.5 font-medium transition-colors',
+                      dueCount > 0
+                        ? 'text-primary'
+                        : 'text-muted-foreground group-hover:text-foreground',
+                    )}
+                  >
+                    <span>{locale === 'en' ? 'Review' : '去复习'}</span>
+                    <ArrowRight
+                      className="h-3 w-3 transition-transform group-hover:translate-x-0.5"
+                      strokeWidth={1.75}
+                    />
+                  </span>
+                </div>
+              </button>
+
+              {showAcademicExamChrome ? (
+                <>
+                  {/* Cell 3: Unresolved Errors */}
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'errors' })}
+                    className="group flex flex-col justify-between gap-3 p-4 sm:p-5 text-left transition-colors hover:bg-surface-subtle/45 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span>
+                        {locale === 'en' ? 'Unresolved Errors' : '未攻克错题/蒙对'}
+                      </span>
+                      <AlertOctagon
+                        className={cn(
+                          'h-3.5 w-3.5 shrink-0',
+                          unresolvedCount > 0 ? 'text-sem-core' : 'text-muted-foreground/60',
+                        )}
+                        strokeWidth={1.75}
+                      />
+                    </div>
+                    <div className="flex items-baseline gap-1.5 tabular-nums">
+                      <span
+                        className={cn(
+                          'text-2xl sm:text-3xl font-bold tracking-tight leading-none',
+                          unresolvedCount > 0 ? 'text-sem-core' : 'text-foreground',
+                        )}
+                      >
+                        {unresolvedCount}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {locale === 'en' ? (unresolvedCount === 1 ? 'item' : 'items') : '题'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                      <span className="truncate text-muted-foreground">
+                        {unresolvedCount > 0
+                          ? locale === 'en'
+                            ? 'High-leverage fix'
+                            : '优先闭环提分'
+                          : locale === 'en'
+                            ? 'Zero open errors'
+                            : '当前零遗留错题'}
+                      </span>
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-0.5 font-medium transition-colors',
+                          unresolvedCount > 0
+                            ? 'text-sem-core'
+                            : 'text-muted-foreground group-hover:text-foreground',
+                        )}
+                      >
+                        <span>{locale === 'en' ? 'Drill' : '打包重刷'}</span>
+                        <ArrowRight
+                          className="h-3 w-3 transition-transform group-hover:translate-x-0.5"
+                          strokeWidth={1.75}
+                        />
+                      </span>
+                    </div>
+                  </button>
+
+                  {/* Cell 4: Best Exam Score */}
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'graph' })}
+                    className="group flex flex-col justify-between gap-3 p-4 sm:p-5 text-left transition-colors hover:bg-surface-subtle/45 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span>{locale === 'en' ? 'Best Exam Score' : '模考最高得分率'}</span>
+                      <Network
+                        className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                        strokeWidth={1.75}
+                      />
+                    </div>
+                    <div className="flex items-baseline gap-1 tabular-nums">
+                      <span
+                        className={cn(
+                          'text-2xl sm:text-3xl font-bold tracking-tight leading-none',
+                          hasBestScore && (metrics.bestScore ?? 0) >= 80
+                            ? 'text-sem-ok'
+                            : 'text-foreground',
+                        )}
+                      >
+                        {hasBestScore ? metrics.bestScore : '—'}
+                      </span>
+                      {hasBestScore && (
+                        <span className="text-xs font-medium text-muted-foreground">%</span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                      <span className="truncate text-muted-foreground tabular-nums">
+                        {examAttempts.length > 0
+                          ? locale === 'en'
+                            ? `${examAttempts.length} ${examAttempts.length === 1 ? 'exam' : 'exams'} done`
+                            : `已完成 ${examAttempts.length} 场`
+                          : locale === 'en'
+                            ? 'No mock yet'
+                            : '尚未完成模考'}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-muted-foreground group-hover:text-foreground transition-colors">
+                        <span>{locale === 'en' ? 'Graph' : '看图谱'}</span>
+                        <ArrowRight
+                          className="h-3 w-3 transition-transform group-hover:translate-x-0.5"
+                          strokeWidth={1.75}
+                        />
+                      </span>
+                    </div>
+                  </button>
+                </>
+              ) : (
+                <>
+                  {/* Cell 3 (Non-Exam KB): Bookmarked & Flagged */}
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'collections' })}
+                    className="group flex flex-col justify-between gap-3 p-4 sm:p-5 text-left transition-colors hover:bg-surface-subtle/45 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span>{locale === 'en' ? 'Bookmarked & Flagged' : '收藏与标旗条目'}</span>
+                      <Bookmark
+                        className={cn(
+                          'h-3.5 w-3.5 shrink-0',
+                          collectionTotal > 0 ? 'text-primary' : 'text-muted-foreground/60',
+                        )}
+                        strokeWidth={1.75}
+                      />
+                    </div>
+                    <div className="flex items-baseline gap-1.5 tabular-nums">
+                      <span className="text-2xl sm:text-3xl font-bold tracking-tight leading-none text-foreground">
+                        {collectionTotal}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {locale === 'en' ? (collectionTotal === 1 ? 'item' : 'items') : '条'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] tabular-nums">
+                      <span className="truncate text-muted-foreground">
+                        {locale === 'en'
+                          ? `${collectedConceptIds.length} saved · ${flaggedConceptIds.length} flagged`
+                          : `收藏 ${collectedConceptIds.length} · 标旗 ${flaggedConceptIds.length}`}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-muted-foreground group-hover:text-foreground transition-colors">
+                        <span>{locale === 'en' ? 'Open' : '查看'}</span>
+                        <ArrowRight
+                          className="h-3 w-3 transition-transform group-hover:translate-x-0.5"
+                          strokeWidth={1.75}
+                        />
+                      </span>
+                    </div>
+                  </button>
+
+                  {/* Cell 4 (Non-Exam KB): Knowledge Graph */}
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'graph' })}
+                    className="group flex flex-col justify-between gap-3 p-4 sm:p-5 text-left transition-colors hover:bg-surface-subtle/45 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span>{locale === 'en' ? 'Knowledge Graph' : '知识关联图谱'}</span>
+                      <Network
+                        className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                        strokeWidth={1.75}
+                      />
+                    </div>
+                    <div className="flex items-baseline gap-1.5 tabular-nums">
+                      <span className="text-2xl sm:text-3xl font-bold tracking-tight leading-none text-foreground">
+                        {metrics.total}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {locale === 'en' ? 'nodes' : '节点'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] tabular-nums">
+                      <span className="truncate text-muted-foreground">
+                        {locale === 'en'
+                          ? `${activeCourse.modules.length} ${activeCourse.modules.length === 1 ? 'section' : 'sections'}`
+                          : `${activeCourse.modules.length} 个分组`}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-muted-foreground group-hover:text-foreground transition-colors">
+                        <span>{locale === 'en' ? 'Explore' : '进入'}</span>
+                        <ArrowRight
+                          className="h-3 w-3 transition-transform group-hover:translate-x-0.5"
+                          strokeWidth={1.75}
+                        />
+                      </span>
+                    </div>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Dual-Mode Today & 7-Day Study Plan Panel (Rule Plan + Pinned AI Plan) */}
       <StudyPlanPanel plan={deterministicPlan} />

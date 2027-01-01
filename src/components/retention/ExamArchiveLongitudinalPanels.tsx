@@ -430,101 +430,190 @@ function SamePaperLongitudinalPanel({
         )}
       </div>
 
-      {/* Hairline 4-KPI Summary Strip (First -> Latest Delta) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border/75 border-y border-border/75 py-2.5 tabular-nums">
-        <div className="px-3 py-1 space-y-0.5">
-          <div className="text-[11px] text-muted-foreground">{isEn ? 'Exam Score' : '实考得分率'}</div>
-          <div className="flex items-baseline gap-1.5 font-mono text-sm">
-            <strong className="text-foreground">{pts[pts.length - 1].scorePct}%</strong>
-            <span
-              className="text-[11px] font-medium"
-              style={{
-                color:
-                  activePaper.scoreDeltaFirstToLatest > 0
-                    ? CHART_COLORS.okInk
-                    : activePaper.scoreDeltaFirstToLatest < 0
-                      ? CHART_COLORS.coreInk
-                      : CHART_COLORS.muted,
-              }}
-            >
-              {activePaper.scoreDeltaFirstToLatest > 0
-                ? `+${activePaper.scoreDeltaFirstToLatest}%`
-                : `${activePaper.scoreDeltaFirstToLatest}%`}
-            </span>
+      {/* Hairline Asymmetric Longitudinal KPI Strip (Swiss Number-Unit + Personal Growth Delta + Mastery Framing) */}
+      {(() => {
+        const firstPt = pts[0];
+        const latestPt = pts[pts.length - 1];
+        const repairedCount = activePaper.firstToLatestFunnel.newlyMastered.length;
+        const stubbornCount = activePaper.firstToLatestFunnel.persistentMissed.length;
+        const scoreDelta = activePaper.scoreDeltaFirstToLatest;
+        const masteryDelta = activePaper.trueMasteryDeltaFirstToLatest;
+        const secDelta = activePaper.avgSecDeltaFirstToLatest;
+        const overBudgetDelta = activePaper.overBudgetDeltaFirstToLatest;
+
+        return (
+          <div
+            data-testid="same-paper-kpi-strip"
+            className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-border/75 border-y border-border/75 py-3 tabular-nums"
+          >
+            {/* Cell 1 (lg:col-span-4): Latest Exam Score + Prominent Personal Growth Delta */}
+            <div className="lg:col-span-4 px-3 py-1.5 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span className="font-medium text-foreground/85">
+                  {isEn ? 'Latest Exam Score' : '最新实考得分率'}
+                </span>
+                <span className="font-mono text-[10.5px]">
+                  {isEn ? `First ${firstPt.scorePct}%` : `首考 ${firstPt.scorePct}%`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-baseline gap-2">
+                <div className="flex items-baseline gap-0.5">
+                  <span
+                    className="font-mono text-2xl sm:text-3xl font-extrabold tracking-tight leading-none"
+                    style={{ color: scorePctInkColor(latestPt.scorePct) }}
+                  >
+                    {latestPt.scorePct}
+                  </span>
+                  <span className="text-xs font-medium text-muted-foreground">%</span>
+                </div>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold',
+                    scoreDelta > 0
+                      ? 'bg-sem-ok-soft text-sem-ok'
+                      : scoreDelta < 0
+                        ? 'bg-sem-core-soft text-sem-core'
+                        : 'bg-surface-subtle text-muted-foreground',
+                  )}
+                >
+                  {scoreDelta > 0 ? (
+                    <ArrowUpRight className="h-3 w-3" strokeWidth={2} />
+                  ) : scoreDelta < 0 ? (
+                    <ArrowDownRight className="h-3 w-3" strokeWidth={2} />
+                  ) : null}
+                  {scoreDelta > 0 ? `+${scoreDelta}%` : `${scoreDelta}%`}
+                </span>
+              </div>
+
+              <div className="text-[11px] text-muted-foreground">
+                {scoreDelta > 0
+                  ? isEn
+                    ? `Up ${scoreDelta} pts across ${activePaper.attemptCount} attempts`
+                    : `${activePaper.attemptCount} 次复刷累计提分 +${scoreDelta}%`
+                  : scoreDelta < 0
+                    ? isEn
+                      ? `Down ${Math.abs(scoreDelta)} pts vs attempt #1`
+                      : `较首考回落 ${Math.abs(scoreDelta)}%，重点核查下方复发题`
+                    : isEn
+                      ? `Steady across ${activePaper.attemptCount} attempts`
+                      : `与首考得分持平（共 ${activePaper.attemptCount} 场）`}
+              </div>
+            </div>
+
+            {/* Cells 2-4 (lg:col-span-8 -> 3 equal subordinate cells) */}
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border/75">
+              {/* Cell 2: Solid Mastery */}
+              <div className="px-3 py-1.5 flex flex-col justify-between gap-1.5">
+                <div className="text-[11px] text-muted-foreground">
+                  {isEn ? 'Solid Mastery' : '真实掌握率'}
+                </div>
+                <div className="flex items-baseline gap-2">
+                  <div className="flex items-baseline gap-0.5">
+                    <span className="font-mono text-xl sm:text-2xl font-bold tracking-tight leading-none text-foreground">
+                      {latestPt.trueMasteryPct}
+                    </span>
+                    <span className="text-xs font-medium text-muted-foreground">%</span>
+                  </div>
+                  <span
+                    className="font-mono text-[11px] font-semibold"
+                    style={{
+                      color:
+                        masteryDelta > 0
+                          ? CHART_COLORS.okInk
+                          : masteryDelta < 0
+                            ? CHART_COLORS.coreInk
+                            : CHART_COLORS.muted,
+                    }}
+                  >
+                    {masteryDelta > 0 ? `+${masteryDelta}%` : `${masteryDelta}%`}
+                  </span>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {isEn
+                    ? `First attempt ${firstPt.trueMasteryPct}%`
+                    : `首考扎实率 ${firstPt.trueMasteryPct}%`}
+                </div>
+              </div>
+
+              {/* Cell 3: Avg Focus Time (Pace Improvement) */}
+              <div className="px-3 py-1.5 flex flex-col justify-between gap-1.5">
+                <div className="text-[11px] text-muted-foreground">
+                  {isEn ? 'Avg Focus Time' : '均题专注耗时'}
+                </div>
+                <div className="flex items-baseline gap-2">
+                  <div className="flex items-baseline gap-0.5">
+                    <span className="font-mono text-xl sm:text-2xl font-bold tracking-tight leading-none text-foreground">
+                      {latestPt.avgActiveSec}
+                    </span>
+                    <span className="text-xs font-medium text-muted-foreground">s</span>
+                  </div>
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold',
+                      secDelta < 0
+                        ? 'bg-sem-ok-soft text-sem-ok'
+                        : secDelta > 10
+                          ? 'bg-sem-warn-soft text-sem-warn'
+                          : 'text-muted-foreground',
+                    )}
+                  >
+                    {secDelta < 0
+                      ? isEn
+                        ? `${Math.abs(secDelta)}s faster`
+                        : `提速 ${Math.abs(secDelta)}s`
+                      : secDelta > 0
+                        ? `+${secDelta}s`
+                        : '0s'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {isEn
+                    ? `First ${firstPt.avgActiveSec}s · Over-budget ${latestPt.overBudgetCount}${overBudgetDelta !== 0 ? ` (${overBudgetDelta > 0 ? `+${overBudgetDelta}` : overBudgetDelta})` : ''}`
+                    : `首考 ${firstPt.avgActiveSec}s · 超时 ${latestPt.overBudgetCount} 题${overBudgetDelta !== 0 ? `（${overBudgetDelta > 0 ? `+${overBudgetDelta}` : overBudgetDelta}）` : ''}`}
+                </div>
+              </div>
+
+              {/* Cell 4: Mastery Framing — Error Recovery & Stubborn Closure */}
+              <div className="px-3 py-1.5 flex flex-col justify-between gap-1.5">
+                <div className="text-[11px] text-muted-foreground">
+                  {isEn ? 'Error Recovery' : '错题攻克闭环'}
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span
+                    className={cn(
+                      'font-mono text-xl sm:text-2xl font-bold tracking-tight leading-none',
+                      repairedCount > 0 ? 'text-sem-ok' : 'text-foreground',
+                    )}
+                  >
+                    {repairedCount}
+                  </span>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {isEn ? 'fixed' : '道已修复'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
+                  <span className={repairedCount > 0 ? 'font-medium text-sem-ok' : 'text-muted-foreground'}>
+                    {isEn
+                      ? `Fixed ${repairedCount} past error${repairedCount === 1 ? '' : 's'}`
+                      : `已修复 ${repairedCount} 道历史错题`}
+                  </span>
+                  <span aria-hidden="true" className="text-muted-foreground/60">·</span>
+                  <span
+                    className={
+                      stubbornCount > 0 ? 'font-medium text-sem-core' : 'text-muted-foreground'
+                    }
+                  >
+                    {isEn
+                      ? `${stubbornCount} stubborn left`
+                      : `待闭环 ${stubbornCount} 道顽固题`}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="px-3 py-1 space-y-0.5">
-          <div className="text-[11px] text-muted-foreground">
-            {isEn ? 'Solid Mastery' : '真实掌握率'}
-          </div>
-          <div className="flex items-baseline gap-1.5 font-mono text-sm">
-            <strong className="text-foreground">{pts[pts.length - 1].trueMasteryPct}%</strong>
-            <span
-              className="text-[11px] font-medium"
-              style={{
-                color:
-                  activePaper.trueMasteryDeltaFirstToLatest > 0
-                    ? CHART_COLORS.okInk
-                    : activePaper.trueMasteryDeltaFirstToLatest < 0
-                      ? CHART_COLORS.coreInk
-                      : CHART_COLORS.muted,
-              }}
-            >
-              {activePaper.trueMasteryDeltaFirstToLatest > 0
-                ? `+${activePaper.trueMasteryDeltaFirstToLatest}%`
-                : `${activePaper.trueMasteryDeltaFirstToLatest}%`}
-            </span>
-          </div>
-        </div>
-        <div className="px-3 py-1 space-y-0.5">
-          <div className="text-[11px] text-muted-foreground">
-            {isEn ? 'Avg Focus Time' : '均题专注耗时'}
-          </div>
-          <div className="flex items-baseline gap-1.5 font-mono text-sm">
-            <strong className="text-foreground">{pts[pts.length - 1].avgActiveSec}s</strong>
-            <span
-              className="text-[11px] font-medium"
-              style={{
-                color:
-                  activePaper.avgSecDeltaFirstToLatest < 0
-                    ? CHART_COLORS.okInk
-                    : activePaper.avgSecDeltaFirstToLatest > 10
-                      ? CHART_COLORS.warnInk
-                      : CHART_COLORS.muted,
-              }}
-            >
-              {activePaper.avgSecDeltaFirstToLatest > 0
-                ? `+${activePaper.avgSecDeltaFirstToLatest}s`
-                : `${activePaper.avgSecDeltaFirstToLatest}s`}
-            </span>
-          </div>
-        </div>
-        <div className="px-3 py-1 space-y-0.5">
-          <div className="text-[11px] text-muted-foreground">
-            {isEn ? 'Over-Budget Qs' : '超时题数'}
-          </div>
-          <div className="flex items-baseline gap-1.5 font-mono text-sm">
-            <strong className="text-foreground">
-              {pts[pts.length - 1].overBudgetCount} {isEn ? 'qs' : '题'}
-            </strong>
-            <span
-              className="text-[11px] font-medium"
-              style={{
-                color:
-                  activePaper.overBudgetDeltaFirstToLatest < 0
-                    ? CHART_COLORS.okInk
-                    : activePaper.overBudgetDeltaFirstToLatest > 0
-                      ? CHART_COLORS.coreInk
-                      : CHART_COLORS.muted,
-              }}
-            >
-              {activePaper.overBudgetDeltaFirstToLatest > 0
-                ? `+${activePaper.overBudgetDeltaFirstToLatest}`
-                : `${activePaper.overBudgetDeltaFirstToLatest}`}
-            </span>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Main Split: Dual-Axis SVG Trajectory (Left) + Clickable Question Transition Funnel (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:divide-x divide-border/75">

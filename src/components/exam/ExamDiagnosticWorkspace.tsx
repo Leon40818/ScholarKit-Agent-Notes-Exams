@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import {
   ArrowDownRight,
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   Award,
   BookOpen,
@@ -1512,6 +1513,147 @@ export function ExamDiagnosticWorkspace({
       state.filter.lossReasons?.includes('eliminated_correct'),
   );
 
+  // Score Hero Semantic Threshold Tone ("破形" Scale Break + Dark Cockpit Restraint)
+  const scoreHeroTextClass =
+    activeReport.scorePct >= 80
+      ? 'text-sem-ok'
+      : activeReport.scorePct >= 60
+        ? 'text-sem-warn'
+        : 'text-sem-core';
+  const scoreHeroBarClass =
+    activeReport.scorePct >= 80
+      ? 'bg-sem-ok'
+      : activeReport.scorePct >= 60
+        ? 'bg-sem-warn'
+        : 'bg-sem-core';
+  const luckyGuessGapPct = Math.max(0, activeReport.scorePct - activeReport.trueMasteryPct);
+  const paceDeviationPct = activeReport.pacing.paceDeviationPct;
+  const hasPaceBudget = activeReport.pacing.avgEstimatedSec > 0;
+
+  // Peak-End Rule ("Peak"): Deterministic Strength Anchor protecting Bandura Self-Efficacy
+  const peakHighlight = useMemo(() => {
+    const strongType = [...activeReport.assessmentTypes]
+      .filter((item) => item.questionCount > 0 && item.accuracyPct >= 80)
+      .sort((a, b) => b.accuracyPct - a.accuracyPct || b.totalMarks - a.totalMarks)[0];
+    const strongConcept = [...activeReport.conceptMatrix]
+      .filter((c) => c.totalMarks > 0 && c.scorePct >= 80)
+      .sort((a, b) => b.scorePct - a.scorePct || b.totalMarks - a.totalMarks)[0];
+    const positiveDelta =
+      activeReport.deltaFromHistoryPct !== null && activeReport.deltaFromHistoryPct > 0
+        ? activeReport.deltaFromHistoryPct
+        : null;
+
+    if (strongType) {
+      const typeLabel = isEn ? strongType.labelEn : strongType.labelZh;
+      const secondaryNote =
+        positiveDelta !== null
+          ? isEn
+            ? `Up +${positiveDelta}% vs previous`
+            : `较上次提升 +${positiveDelta}%`
+          : strongConcept
+            ? isEn
+              ? `Top concept: ${strongConcept.titleEn} (${strongConcept.scorePct}%)`
+              : `稳健考点「${strongConcept.titleZh}」(${strongConcept.scorePct}%)`
+            : null;
+      return {
+        primary: isEn
+          ? `${typeLabel} hit ${strongType.accuracyPct}% (${strongType.earnedMarks}/${strongType.totalMarks} pts)`
+          : `「${typeLabel}」得分率高达 ${strongType.accuracyPct}%（${strongType.earnedMarks}/${strongType.totalMarks} 分）`,
+        secondary: secondaryNote,
+      };
+    }
+
+    if (positiveDelta !== null) {
+      return {
+        primary: isEn
+          ? `Score jumped +${positiveDelta}% compared to your previous baseline`
+          : `实考得分较上次基线跃升 +${positiveDelta}%，复习投入已兑现`,
+        secondary: strongConcept
+          ? isEn
+            ? `Mastered: ${strongConcept.titleEn} (${strongConcept.scorePct}%)`
+            : `已稳拿「${strongConcept.titleZh}」(${strongConcept.scorePct}%)`
+          : null,
+      };
+    }
+
+    if (strongConcept) {
+      return {
+        primary: isEn
+          ? `Solid mastery on "${strongConcept.titleEn}" (${strongConcept.scorePct}%)`
+          : `核心考点「${strongConcept.titleZh}」发挥稳健（${strongConcept.scorePct}%）`,
+        secondary:
+          activeReport.engagedRatePct >= 85
+            ? isEn
+              ? `${activeReport.engagedRatePct}% engaged focus`
+              : `认真作答率 ${activeReport.engagedRatePct}%`
+            : null,
+      };
+    }
+
+    const bestType = [...activeReport.assessmentTypes]
+      .filter((item) => item.questionCount > 0)
+      .sort((a, b) => b.accuracyPct - a.accuracyPct || b.totalMarks - a.totalMarks)[0];
+    if (bestType && bestType.accuracyPct > 0) {
+      return {
+        primary: isEn
+          ? `Strongest anchor: ${bestType.labelEn} (${bestType.accuracyPct}%) · ${activeReport.correctCount}/${activeReport.questionCount} solved`
+          : `当前相对优势项：「${bestType.labelZh}」(${bestType.accuracyPct}%)，已稳拿 ${activeReport.correctCount}/${activeReport.questionCount} 题`,
+        secondary:
+          activeReport.engagedRatePct >= 80
+            ? isEn
+              ? `Engaged answer rate ${activeReport.engagedRatePct}%`
+              : `认真作答率达 ${activeReport.engagedRatePct}%`
+            : null,
+      };
+    }
+
+    return {
+      primary: isEn
+        ? `Completed ${activeReport.answeredCount}/${activeReport.questionCount} items with full diagnostic telemetry captured`
+        : `已完成 ${activeReport.answeredCount}/${activeReport.questionCount} 题诊断采样，薄弱点已精准定位`,
+      secondary: null,
+    };
+  }, [activeReport, isEn]);
+
+  // Peak-End Rule ("End"): Forward-looking closing action summary (shared duration between heading & body)
+  const closingAction = useMemo(() => {
+    const topWeakConcept =
+      baseReport.prescription.step2TopConcepts[0] ??
+      baseReport.conceptMatrix.find((c) => c.missedQuestionIds.length > 0) ??
+      null;
+    const conceptTitle = topWeakConcept
+      ? isEn
+        ? topWeakConcept.titleEn
+        : topWeakConcept.titleZh
+      : null;
+    const weakCount = primaryRetryList.length;
+    const estMin = Math.max(2, Math.min(5, baseReport.prescription.step1EstimatedMin || 3));
+
+    let summary: string;
+    if (conceptTitle && weakCount > 0) {
+      summary = isEn
+        ? `Spend ${estMin} min closing the top gap "${conceptTitle}", then drill ${weakCount} weak item${weakCount === 1 ? '' : 's'} to lock in the gain.`
+        : `先花 ${estMin} 分钟攻克失分最多的「${conceptTitle}」，并集中重刷 ${weakCount} 道薄弱题完成闭环。`;
+    } else if (conceptTitle) {
+      summary = isEn
+        ? `Spend ${estMin} min reinforcing "${conceptTitle}" flashcards to convert this exam gap into durable memory.`
+        : `先花 ${estMin} 分钟强化「${conceptTitle}」对应闪卡，把本场暴露的边界漏洞转化为长期记忆。`;
+    } else if (weakCount > 0) {
+      summary = isEn
+        ? `Spend ${estMin} min reviewing ${weakCount} missed item${weakCount === 1 ? '' : 's'} in the Error Notebook while the problem context is still fresh.`
+        : `趁记忆新鲜花 ${estMin} 分钟复盘这 ${weakCount} 道错题，即可迅速消解本卷失分项。`;
+    } else {
+      summary = isEn
+        ? `Clean performance (${activeReport.scorePct}%). Consolidate edge details with a quick ${estMin}-min flashcard pass or advance to the next mock.`
+        : `本场发挥扎实（${activeReport.scorePct}%），可用 ${estMin} 分钟闪卡巩固边界细节，或直接推进下一套测验。`;
+    }
+
+    return { estMin, summary };
+  }, [activeReport.scorePct, baseReport, isEn, primaryRetryList.length]);
+
+  const insightBadgeContrastClass =
+    '[--sk-chart-core-ink:#9F1239] [--sk-chart-core-soft:rgba(244,63,94,0.12)] [--sk-chart-warn-ink:#92400E] [--sk-chart-warn-soft:rgba(245,158,11,0.14)] [--sk-chart-ok-ink:#065F46] [--sk-chart-ok-soft:rgba(16,185,129,0.13)] dark:[--sk-chart-core-ink:#FFE4E6] dark:[--sk-chart-core-soft:rgba(159,18,57,0.58)] dark:[--sk-chart-warn-ink:#FEF3C7] dark:[--sk-chart-warn-soft:rgba(146,64,14,0.55)] dark:[--sk-chart-ok-ink:#D1FAE5] dark:[--sk-chart-ok-soft:rgba(6,95,70,0.55)]';
+
   const workspaceBody = (
     <>
       {/* ZONE 1: Compact Decision Header + 4 Hairline KPIs + Loss Bar + Top-3 Verdict Strip */}
@@ -1608,24 +1750,21 @@ export function ExamDiagnosticWorkspace({
           </div>
         </div>
 
-        {/* 4-Column Hairline KPI Bar (ACV anti-card-nesting aesthetic) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border tabular-nums">
-          <div className="px-5 py-3.5">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              {isEn ? 'Exam Score' : '实考得分率'}
-            </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold text-foreground">
-                {activeReport.scorePct}%
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {activeReport.earnedMarks}/{activeReport.totalMarks}
+        {/* Asymmetric lg:grid-cols-12 Diagnostic Ribbon (Score Hero Scale Break + Micro-Comparators) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-border tabular-nums">
+          {/* Cell 1 (lg:col-span-4): Exam Score Hero — Typographic Scale Break ("破形") + 3px Baseline */}
+          <div className="relative lg:col-span-4 flex flex-col justify-between gap-2 px-5 pt-4 pb-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {isEn ? 'Exam Score' : '实考得分率'}
               </span>
               {activeReport.deltaFromHistoryPct !== null && (
                 <span
                   className={cn(
-                    'inline-flex items-center font-mono text-[11px] font-semibold',
-                    activeReport.deltaFromHistoryPct >= 0 ? 'text-sem-ok' : 'text-sem-core',
+                    'inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold',
+                    activeReport.deltaFromHistoryPct >= 0
+                      ? 'bg-sem-ok-soft text-sem-ok'
+                      : 'bg-sem-core-soft text-sem-core',
                   )}
                 >
                   {activeReport.deltaFromHistoryPct >= 0 ? (
@@ -1634,62 +1773,182 @@ export function ExamDiagnosticWorkspace({
                     <ArrowDownRight className="h-3 w-3" strokeWidth={2} />
                   )}
                   {activeReport.deltaFromHistoryPct >= 0 ? '+' : ''}
-                  {activeReport.deltaFromHistoryPct}%
+                  {activeReport.deltaFromHistoryPct}%{' '}
+                  {isEn ? 'vs prev' : '较上次'}
                 </span>
+              )}
+            </div>
+
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex items-baseline gap-1">
+                <span
+                  className={cn(
+                    'font-mono text-4xl sm:text-5xl font-black tracking-tighter leading-[0.88]',
+                    scoreHeroTextClass,
+                  )}
+                >
+                  {activeReport.scorePct}
+                </span>
+                <span
+                  className={cn(
+                    'font-mono text-lg font-bold leading-none opacity-80',
+                    scoreHeroTextClass,
+                  )}
+                >
+                  %
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1 font-mono text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground/85">
+                  {activeReport.earnedMarks}/{activeReport.totalMarks}
+                </span>
+                <span>{isEn ? 'pts' : '分'}</span>
+              </div>
+            </div>
+
+            {/* Crisp 3px semantic score progress baseline anchored to bottom edge */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-[3px] bg-surface-subtle overflow-hidden"
+            >
+              <div
+                className={cn('h-full transition-[width] duration-300', scoreHeroBarClass)}
+                style={{ width: `${Math.max(0, Math.min(100, activeReport.scorePct))}%` }}
+              />
+              {passingPercent > 0 && passingPercent < 100 && (
+                <span
+                  className="absolute top-0 bottom-0 w-[1.5px] bg-foreground/40"
+                  style={{ left: `${passingPercent}%` }}
+                />
               )}
             </div>
           </div>
 
-          <div className="px-5 py-3.5">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              {isEn ? 'True Mastery (excl. guesses)' : '真实掌握率（扣除蒙对）'}
+          {/* Cells 2-4 (lg:col-span-8): Subordinate Metrics with Explicit Comparators */}
+          <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border">
+            {/* Cell 2: True Mastery + Lucky-Guess Gap */}
+            <div className="flex flex-col justify-between gap-1.5 px-5 py-4">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {isEn ? 'True Mastery (excl. guesses)' : '真实掌握率（扣除蒙对）'}
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="font-mono text-2xl font-bold tracking-tight leading-none text-foreground">
+                  {activeReport.trueMasteryPct}
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">%</span>
+              </div>
+              <div className="text-[11px]">
+                {luckyGuessGapPct >= 5 ? (
+                  <span className="inline-flex items-center rounded bg-sem-warn-soft px-1.5 py-0.5 font-mono font-semibold text-sem-warn">
+                    -{luckyGuessGapPct}% {isEn ? 'lucky-guess gap' : '蒙对虚高'}
+                  </span>
+                ) : activeReport.confidenceCalibration.luckyGuesses.length > 0 ? (
+                  <span className="text-muted-foreground">
+                    {isEn
+                      ? `${activeReport.confidenceCalibration.luckyGuesses.length} lucky guess${activeReport.confidenceCalibration.luckyGuesses.length === 1 ? '' : 'es'}`
+                      : `含 ${activeReport.confidenceCalibration.luckyGuesses.length} 题蒙对`}
+                  </span>
+                ) : (
+                  <span className="font-medium text-sem-ok">
+                    {isEn ? 'Zero lucky-guess inflation' : '零蒙对水分'}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold text-foreground">
-                {activeReport.trueMasteryPct}%
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                {activeReport.confidenceCalibration.luckyGuesses.length > 0
-                  ? isEn
-                    ? `${activeReport.confidenceCalibration.luckyGuesses.length} lucky guess`
-                    : `含 ${activeReport.confidenceCalibration.luckyGuesses.length} 题蒙对`
-                  : isEn
-                    ? 'Zero lucky guesses'
-                    : '无侥幸蒙对'}
-              </span>
-            </div>
-          </div>
 
-          <div className="px-5 py-3.5">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              {isEn ? 'Avg Focus Time / Item' : '均题专注用时'}
+            {/* Cell 3: Avg Focus Time + Paper Budget Pace Comparator */}
+            <div className="flex flex-col justify-between gap-1.5 px-5 py-4">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {isEn ? 'Avg Focus Time / Item' : '均题专注用时'}
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono text-2xl font-bold tracking-tight leading-none text-foreground">
+                  {activeReport.avgActiveSecPerQuestion}
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">s</span>
+                <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+                  {isEn
+                    ? `total ${formatTimer(activeReport.totalActiveSec || elapsedSec)}`
+                    : `总计 ${formatTimer(activeReport.totalActiveSec || elapsedSec)}`}
+                </span>
+              </div>
+              <div className="text-[11px]">
+                {hasPaceBudget ? (
+                  paceDeviationPct <= -5 ? (
+                    <span className="font-medium text-sem-ok">
+                      {isEn
+                        ? `${Math.abs(paceDeviationPct)}% faster than budget`
+                        : `较预算快 ${Math.abs(paceDeviationPct)}%`}
+                    </span>
+                  ) : paceDeviationPct >= 10 ? (
+                    <span className="font-medium text-sem-warn">
+                      {isEn
+                        ? `${paceDeviationPct}% slower than budget`
+                        : `较预算偏慢 ${paceDeviationPct}%`}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      {isEn
+                        ? `On pace (budget ~${activeReport.pacing.avgEstimatedSec}s)`
+                        : `贴合预算（均标 ${activeReport.pacing.avgEstimatedSec}s）`}
+                    </span>
+                  )
+                ) : (
+                  <span className="text-muted-foreground">
+                    {isEn ? 'Active question dwell' : '题目有效停留均值'}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold text-foreground">
-                {activeReport.avgActiveSecPerQuestion}s
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {isEn
-                  ? `total ${formatTimer(activeReport.totalActiveSec || elapsedSec)}`
-                  : `总计 ${formatTimer(activeReport.totalActiveSec || elapsedSec)}`}
-              </span>
-            </div>
-          </div>
 
-          <div className="px-5 py-3.5">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              {isEn ? 'Engaged Answer Rate' : '认真作答率'}
-            </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold text-foreground">
-                {activeReport.engagedRatePct}%
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
+            {/* Cell 4: Engaged Answer Rate */}
+            <div className="flex flex-col justify-between gap-1.5 px-5 py-4">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {isEn ? 'Engaged Answer Rate' : '认真作答率'}
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span
+                  className={cn(
+                    'font-mono text-2xl font-bold tracking-tight leading-none',
+                    activeReport.engagedRatePct < 75 ? 'text-sem-warn' : 'text-foreground',
+                  )}
+                >
+                  {activeReport.engagedRatePct}
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">%</span>
+              </div>
+              <div className="font-mono text-[11px] text-muted-foreground">
                 {activeReport.answeredCount}/{activeReport.questionCount}
                 {isEn ? ' answered' : ' 已答'}
-              </span>
+                {activeReport.questionCount > activeReport.answeredCount && (
+                  <span className="ml-1.5 text-sem-warn">
+                    {isEn
+                      ? `· ${activeReport.questionCount - activeReport.answeredCount} blank`
+                      : `· 未答 ${activeReport.questionCount - activeReport.answeredCount} 题`}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
+        </div>
+
+        {/* Peak-End Rule ("Peak"): Deterministic Strength Anchor balancing Loss Breakdown */}
+        <div
+          data-testid="exam-report-peak-highlight"
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-sem-ok-soft/30 px-5 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-sem-ok shrink-0">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              {isEn ? 'Peak Strength:' : '本卷高光：'}
+            </span>
+            <span className="font-medium text-foreground">{peakHighlight.primary}</span>
+          </div>
+          {peakHighlight.secondary && (
+            <span className="font-mono text-[11px] text-sem-ok/90 tabular-nums shrink-0">
+              {peakHighlight.secondary}
+            </span>
+          )}
         </div>
 
         {/* Clickable Loss-Reason Distribution Strip */}
@@ -1940,6 +2199,7 @@ export function ExamDiagnosticWorkspace({
                   : diagnosticInsights.difficultyMatrix
               }
               onAction={handleDiagnosticInsightAction}
+              className={insightBadgeContrastClass}
               compact
             />
           </div>
@@ -2016,6 +2276,7 @@ export function ExamDiagnosticWorkspace({
                   : diagnosticInsights.selfVsExam
               }
               onAction={handleDiagnosticInsightAction}
+              className={insightBadgeContrastClass}
               compact
             />
           </div>
@@ -2142,6 +2403,7 @@ export function ExamDiagnosticWorkspace({
             <ChartInsightBanner
               insight={diagnosticInsights.pacingPulse}
               onAction={handleDiagnosticInsightAction}
+              className={insightBadgeContrastClass}
               compact
             />
           </div>
@@ -2205,6 +2467,7 @@ export function ExamDiagnosticWorkspace({
             <ChartInsightBanner
               insight={diagnosticInsights.habitsCertainty}
               onAction={handleDiagnosticInsightAction}
+              className={insightBadgeContrastClass}
               compact
             />
           </div>
@@ -2464,6 +2727,7 @@ export function ExamDiagnosticWorkspace({
           getRowId={(f) => f.questionId}
           columns={questionColumns}
           defaultPageSize={10}
+          searchPlaceholder={isEn ? 'Filter Q# or keyword (/)' : '筛题号或关键词 (/)'}
           searchQuery={state.filter.searchQuery ?? ''}
           onSearchQueryChange={(q) => dispatch({ type: 'SET_SEARCH', query: q })}
           activeFilterChips={activeFilterChips}
@@ -2525,6 +2789,7 @@ export function ExamDiagnosticWorkspace({
           columns={conceptColumns}
           defaultSort={{ columnId: 'priority', dir: 'desc' }}
           defaultPageSize={10}
+          searchPlaceholder={isEn ? 'Filter concept (/)' : '筛知识点 (/)'}
           searchPredicate={(c, q) =>
             `${c.titleEn} ${c.titleZh} ${c.conceptId}`.toLowerCase().includes(q)
           }
@@ -2551,6 +2816,54 @@ export function ExamDiagnosticWorkspace({
           }}
         />
       )}
+
+      {/* Peak-End Rule ("End"): Calm 3-Minute Forward-Looking Closure Action Strip */}
+      <section
+        data-testid="exam-report-closing-action"
+        aria-label={isEn ? 'Closing next-step recommendation' : '本卷复盘收口建议'}
+        className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/75 bg-surface-subtle/35 px-5 py-4"
+      >
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+            <Target className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-xs font-semibold text-foreground">
+              {isEn
+                ? `Next ${closingAction.estMin}-Minute High-Leverage Step`
+                : `本卷复盘收口建议（约 ${closingAction.estMin} 分钟）`}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">{closingAction.summary}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button size="xs" onClick={() => handleJumpWeakFlashcards()}>
+            <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {isEn ? 'Drill Weak Cards' : '强化本场薄弱闪卡'}
+          </Button>
+          {onRetryWrong && primaryRetryList.length > 0 && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => onRetryWrong(primaryRetryList)}
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {isEn
+                ? `Retry ${primaryRetryList.length} Weak`
+                : `重刷 ${primaryRetryList.length} 道错题`}
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => navigate({ view: 'errors' })}
+          >
+            {isEn ? 'Open Errors' : '打开错题本复盘'}
+            <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </Button>
+        </div>
+      </section>
 
       {/* Share & Export Studio Modal */}
       <ExamShareStudioDialog

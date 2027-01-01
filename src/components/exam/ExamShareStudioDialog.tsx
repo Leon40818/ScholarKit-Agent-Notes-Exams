@@ -163,8 +163,9 @@ export function ExamShareStudioDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        size="wider"
         data-testid="exam-share-studio-dialog"
-        className="flex max-h-[90vh] max-w-4xl flex-col overflow-hidden p-0"
+        className="flex max-h-[90vh] flex-col overflow-hidden p-0"
       >
         <div className="sk-modal-header">
           <div className="flex items-center gap-2 text-xs font-medium text-primary">

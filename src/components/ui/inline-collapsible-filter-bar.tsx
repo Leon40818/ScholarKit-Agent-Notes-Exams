@@ -74,9 +74,11 @@ export interface InlineCollapsibleFilterBarProps {
   footer?: React.ReactNode;
   footerSummary?: React.ReactNode;
   /**
-   * Visual surface treatment (Contract C12):
+   * Visual surface treatment (Contract C12 / Gestalt Implied Boundary Law):
    * - `'card'` (default): standalone rounded bordered card surface.
-   * - `'flat'`: canvas-first full-bleed hairline band (`border-y border-border/75 bg-transparent rounded-none`).
+   * - `'flat'`: canvas-first borderless implied-boundary band (`bg-transparent rounded-none`,
+   *   zero outer horizontal hairlines when collapsed; single subtle internal `border-t border-border/55`
+   *   strictly between the primary pill row and expanded multi-row facet body).
    */
   surface?: 'card' | 'flat';
   className?: string;
@@ -243,7 +245,7 @@ export function InlineCollapsibleFilterBar({
         className={cn(
           'no-print text-foreground transition-colors @container',
           isFlat
-            ? 'rounded-none border-y border-border/75 bg-transparent'
+            ? 'rounded-none bg-transparent'
             : 'rounded-xl border border-border bg-surface',
           className,
         )}
@@ -253,7 +255,7 @@ export function InlineCollapsibleFilterBar({
           data-testid={collapsedRowTestId}
           className={cn(
             'flex flex-wrap items-center justify-between gap-2 text-xs',
-            isFlat ? 'px-0.5 py-2' : 'px-3 py-2',
+            isFlat ? 'px-0.5 py-1.5' : 'px-3 py-2',
             collapsedRowClassName,
           )}
         >
@@ -318,8 +320,8 @@ export function InlineCollapsibleFilterBar({
         {activeChipsBar ? (
           <div
             className={cn(
-              'border-t border-border/60 py-1.5 text-xs',
-              isFlat ? 'px-0.5' : 'px-3',
+              'text-xs',
+              isFlat ? 'px-0.5 pt-1 pb-1.5' : 'border-t border-border/60 px-3 py-1.5',
             )}
           >
             {activeChipsBar}
@@ -350,8 +352,13 @@ export function InlineCollapsibleFilterBar({
           >
             <div
               className={cn(
-                'border-t border-border/70 py-3 space-y-2.5',
-                isFlat ? 'px-0.5' : 'px-3.5',
+                'space-y-2.5',
+                isFlat
+                  ? cn(
+                      'mt-2.5 border-t px-0.5 pt-3 pb-2',
+                      open ? 'border-border/55' : 'border-transparent',
+                    )
+                  : 'border-t border-border/70 px-3.5 py-3',
                 bodyClassName,
               )}
             >
@@ -362,8 +369,10 @@ export function InlineCollapsibleFilterBar({
               footer ? (
                 <div
                   className={cn(
-                    'flex flex-wrap items-center justify-between gap-2 border-t border-border/70 py-2',
-                    isFlat ? 'px-0.5' : 'px-3.5 rounded-b-xl',
+                    'flex flex-wrap items-center justify-between gap-2 border-t py-2',
+                    isFlat
+                      ? cn('px-0.5', open ? 'border-border/55' : 'border-transparent')
+                      : 'border-border/70 px-3.5 rounded-b-xl',
                   )}
                 >
                   {footer}
@@ -372,8 +381,10 @@ export function InlineCollapsibleFilterBar({
             ) : showDefaultFooter ? (
               <div
                 className={cn(
-                  'flex flex-wrap items-center justify-between gap-2 border-t border-border/70 py-2',
-                  isFlat ? 'px-0.5' : 'px-3.5 rounded-b-xl',
+                  'flex flex-wrap items-center justify-between gap-2 border-t py-2',
+                  isFlat
+                    ? cn('px-0.5', open ? 'border-border/55' : 'border-transparent')
+                    : 'border-border/70 px-3.5 rounded-b-xl',
                 )}
               >
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">

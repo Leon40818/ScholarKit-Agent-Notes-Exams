@@ -510,6 +510,7 @@ export function ShortcutHelpDialog() {
       <FlagMicroToastHost />
       <Dialog open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen}>
         <DialogContent
+          size="wide"
           data-testid="shortcut-help-dialog"
           data-sk-shortcut-recording={recordingId ? 'true' : undefined}
           onEscapeKeyDown={(ev) => {
@@ -523,7 +524,7 @@ export function ShortcutHelpDialog() {
               setPendingConflict(null);
             }
           }}
-          className="w-[min(94vw,46rem)] max-h-[86dvh] flex flex-col overflow-hidden p-0 gap-0"
+          className="max-h-[86dvh] flex flex-col overflow-hidden p-0 gap-0"
         >
           {/* Header (C9 .sk-modal-header) */}
           <div className="sk-modal-header bg-surface-subtle/50">

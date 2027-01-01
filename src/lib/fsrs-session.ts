@@ -89,6 +89,17 @@ export type FlashcardRailActionId = (typeof FLASHCARD_RAIL_ACTION_IDS)[number];
 export type FlashcardRailDockPosition = 'right' | 'left' | 'top' | 'bottom';
 export type FlashcardRailExpandMode = 'single' | 'split';
 
+export type FlashcardVerticalRailStyle =
+  | 'circle-single'
+  | 'circle-double'
+  | 'circle-staggered'
+  | 'compact-rect';
+
+export type FlashcardHorizontalRailStyle =
+  | 'rect-ribbon'
+  | 'rect-double'
+  | 'icon-strip';
+
 export interface FlashcardRailLayoutConfig {
   /** Ordered list of all 11 standard flashcard actions. */
   order: FlashcardRailActionId[];
@@ -103,9 +114,16 @@ export interface FlashcardRailLayoutConfig {
   moreDividerIndex: number;
   /** Dock position on desktop/tablet (`@[840px]`): vertical (`right`/`left`) or horizontal (`top`/`bottom`). Default `'right'`. */
   dockPosition?: FlashcardRailDockPosition;
-  /** Expansion layout mode: `'single'` (1 col/row) or `'split'` (compact 2 cols/rows). Default `'single'`. */
+  /** Expansion layout mode: `'single'` (1 col/row) or `'split'` (compact 2 cols/rows). Kept in sync with active rail style. */
   expandMode?: FlashcardRailExpandMode;
+  /** Vertical dock visual style (`left` | `right`). Default derived from `expandMode` (`'circle-staggered'` when `'split'`, else `'circle-single'`). */
+  verticalStyle?: FlashcardVerticalRailStyle;
+  /** Horizontal dock visual style (`top` | `bottom`). Default `'rect-ribbon'`. */
+  horizontalStyle?: FlashcardHorizontalRailStyle;
 }
+
+/** Semantic alias matching Spec 03 terminology. */
+export type FlashcardActionRailConfig = FlashcardRailLayoutConfig;
 
 export const DEFAULT_FLASHCARD_RAIL_LAYOUT: FlashcardRailLayoutConfig = {
   order: [...FLASHCARD_RAIL_ACTION_IDS],
@@ -113,9 +131,38 @@ export const DEFAULT_FLASHCARD_RAIL_LAYOUT: FlashcardRailLayoutConfig = {
   moreDividerIndex: 5,
   dockPosition: 'right',
   expandMode: 'single',
+  verticalStyle: 'circle-single',
+  horizontalStyle: 'rect-ribbon',
 };
 
 const VALID_RAIL_ACTION_SET = new Set<string>(FLASHCARD_RAIL_ACTION_IDS);
+
+function isValidVerticalRailStyle(v: unknown): v is FlashcardVerticalRailStyle {
+  return (
+    v === 'circle-single' ||
+    v === 'circle-double' ||
+    v === 'circle-staggered' ||
+    v === 'compact-rect'
+  );
+}
+
+function isValidHorizontalRailStyle(v: unknown): v is FlashcardHorizontalRailStyle {
+  return v === 'rect-ribbon' || v === 'rect-double' || v === 'icon-strip';
+}
+
+/** Derives canonical legacy `expandMode` (`'single' | 'split'`) from the active orientation style. */
+export function deriveExpandModeFromRailStyle(
+  dockPosition: FlashcardRailDockPosition,
+  verticalStyle: FlashcardVerticalRailStyle,
+  horizontalStyle: FlashcardHorizontalRailStyle,
+): FlashcardRailExpandMode {
+  if (dockPosition === 'top' || dockPosition === 'bottom') {
+    return horizontalStyle === 'rect-double' ? 'split' : 'single';
+  }
+  return verticalStyle === 'circle-double' || verticalStyle === 'circle-staggered'
+    ? 'split'
+    : 'single';
+}
 
 export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutConfig {
   if (!raw || typeof raw !== 'object') {
@@ -125,6 +172,8 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
       moreDividerIndex: DEFAULT_FLASHCARD_RAIL_LAYOUT.moreDividerIndex,
       dockPosition: DEFAULT_FLASHCARD_RAIL_LAYOUT.dockPosition,
       expandMode: DEFAULT_FLASHCARD_RAIL_LAYOUT.expandMode,
+      verticalStyle: DEFAULT_FLASHCARD_RAIL_LAYOUT.verticalStyle,
+      horizontalStyle: DEFAULT_FLASHCARD_RAIL_LAYOUT.horizontalStyle,
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -171,10 +220,44 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
       ? obj.dockPosition
       : 'right';
 
-  const expandMode: FlashcardRailExpandMode =
-    obj.expandMode === 'split' || obj.expandMode === 'single'
-      ? obj.expandMode
-      : 'single';
+  const rawExpandMode: FlashcardRailExpandMode | undefined =
+    obj.expandMode === 'split' || obj.expandMode === 'single' ? obj.expandMode : undefined;
+  const rawVerticalStyle: FlashcardVerticalRailStyle | undefined = isValidVerticalRailStyle(
+    obj.verticalStyle,
+  )
+    ? obj.verticalStyle
+    : undefined;
+  const rawHorizontalStyle: FlashcardHorizontalRailStyle | undefined = isValidHorizontalRailStyle(
+    obj.horizontalStyle,
+  )
+    ? obj.horizontalStyle
+    : undefined;
+
+  const isHorizontal = dockPosition === 'top' || dockPosition === 'bottom';
+
+  let verticalStyle: FlashcardVerticalRailStyle =
+    rawVerticalStyle ?? (rawExpandMode === 'split' ? 'circle-staggered' : 'circle-single');
+  let horizontalStyle: FlashcardHorizontalRailStyle =
+    rawHorizontalStyle ??
+    (isHorizontal && rawExpandMode === 'split' ? 'rect-double' : 'rect-ribbon');
+
+  let expandMode: FlashcardRailExpandMode;
+  if (rawExpandMode === undefined) {
+    expandMode = deriveExpandModeFromRailStyle(dockPosition, verticalStyle, horizontalStyle);
+  } else {
+    const derived = deriveExpandModeFromRailStyle(dockPosition, verticalStyle, horizontalStyle);
+    if (derived === rawExpandMode) {
+      expandMode = rawExpandMode;
+    } else {
+      // Honor explicit expandMode overrides (e.g. legacy `{ ...DEFAULT_FLASHCARD_RAIL_LAYOUT, expandMode: 'split' }`)
+      expandMode = rawExpandMode;
+      if (isHorizontal) {
+        horizontalStyle = rawExpandMode === 'split' ? 'rect-double' : 'rect-ribbon';
+      } else {
+        verticalStyle = rawExpandMode === 'split' ? 'circle-staggered' : 'circle-single';
+      }
+    }
+  }
 
   return {
     order,
@@ -182,8 +265,13 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
     moreDividerIndex,
     dockPosition,
     expandMode,
+    verticalStyle,
+    horizontalStyle,
   };
 }
+
+/** Semantic alias matching Spec 03 / Spec 05 naming. */
+export const normalizeFlashcardActionRailConfig = normalizeFlashcardRailLayout;
 
 export interface RailTrackSplitResult {
   isSplitActive: boolean;

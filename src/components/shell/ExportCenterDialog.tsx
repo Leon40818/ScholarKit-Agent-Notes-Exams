@@ -1061,8 +1061,9 @@ export function ExportCenterDialog({
   return (
     <Dialog open={exportCenterOpen} onOpenChange={(open) => !open && closeExportCenter()}>
       <DialogContent
+        size="wide"
         data-testid="export-center-dialog"
-        className="w-[min(95vw,46rem)] max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
+        className="max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0"
       >
         {/* Header + 3-Tab Switcher (C9 .sk-modal-header) */}
         <div className="sk-modal-header bg-surface-subtle/50 pb-0">

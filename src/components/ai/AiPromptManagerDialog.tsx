@@ -420,8 +420,9 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        size="wide"
         data-testid="ai-prompt-manager-dialog"
-        className="flex max-h-[88dvh] w-[min(94vw,46rem)] max-w-none flex-col overflow-hidden p-0"
+        className="flex max-h-[88dvh] flex-col overflow-hidden p-0"
       >
         {/* Header + 3 Tabs (C9 .sk-modal-header) */}
         <div className="sk-modal-header bg-surface-subtle/60 pb-0 space-y-2.5">

@@ -114,10 +114,25 @@ test('V33-1: Physical spring SegmentedControl, 3 embedded Calendar icons, Overvi
   assert.ok(heroSrc.includes('bg-transparent'), 'ExamUrgencyHeroPanel must keep net-color transparent container surface');
   assert.equal(heroSrc.includes('type="datetime-local"'), false, 'ExamUrgencyHeroPanel must not use native datetime-local input');
 
-  // 4) Contract C12 flat surface on InlineCollapsibleFilterBar + Collections dedup + Graph unified shell
+  // 4) Contract C12 flat surface on InlineCollapsibleFilterBar (v4.8.8 Implied Boundary: borderless collapsed bar + internal expanded divider) + Collections dedup + Graph unified shell
   const barSrc = readRepoFile('src/components/ui/inline-collapsible-filter-bar.tsx');
+  const barCodeOnly = barSrc
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
   assert.ok(barSrc.includes("surface?: 'card' | 'flat'"));
-  assert.ok(barSrc.includes('border-y border-border/75 bg-transparent'));
+  assert.ok(
+    barCodeOnly.includes('rounded-none bg-transparent'),
+    'InlineCollapsibleFilterBar surface="flat" must keep borderless transparent collapsed shell',
+  );
+  assert.equal(
+    /\bborder-y\b/.test(barCodeOnly),
+    false,
+    'InlineCollapsibleFilterBar surface="flat" must not render collapsed border-y double hairlines',
+  );
+  assert.ok(
+    barCodeOnly.includes("open ? 'border-border/55' : 'border-transparent'"),
+    'InlineCollapsibleFilterBar surface="flat" must preserve subtle internal divider only when expanded',
+  );
   const colViewSrc = readRepoFile('src/components/retention/CollectionsView.tsx');
   assert.equal(colViewSrc.includes('collections-cloze-toggle'), false);
   assert.ok(colViewSrc.includes('collections-cloze-banner'));

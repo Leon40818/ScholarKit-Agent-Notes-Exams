@@ -58,6 +58,7 @@ import {
   isCardBuriedToday,
   isCardSuspended,
   loadDailyNewStudiedCount,
+  normalizeFlashcardRailLayout,
   previewDualTrackGrades,
   updateDailyNewStudiedCount,
   type FilteredCramCriteria,
@@ -331,6 +332,7 @@ export function FlashcardSession() {
   }, []);
   const automationToastTimerRef = useRef<number | null>(null);
   const feedBodyScrollRef = useRef<HTMLDivElement | null>(null);
+  const [topRailSlotEl, setTopRailSlotEl] = useState<HTMLDivElement | null>(null);
   const ratingInFlightRef = useRef(false);
   const flagButtonRef = useRef<HTMLButtonElement | null>(null);
   const feedFlagAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -1889,6 +1891,181 @@ export function FlashcardSession() {
     </div>
   );
 
+  const normalizedActiveRailLayout = useMemo(
+    () => normalizeFlashcardRailLayout(deckSettings.railLayout),
+    [deckSettings.railLayout],
+  );
+  const isTopStickyRailActive =
+    studyPhase === 'studying' &&
+    immersiveMode === 'focus' &&
+    Boolean(currentCard) &&
+    normalizedActiveRailLayout.dockPosition === 'top';
+
+  const immersiveTopbarContent = (
+    <div
+      data-testid="flashcard-immersive-topbar"
+      className={cn(
+        'mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 bg-transparent px-0.5 py-1.5 text-xs transition-[max-width] duration-200',
+        !isTopStickyRailActive && 'border-b border-border/75',
+        immersiveMode === 'skim'
+          ? 'max-w-[var(--sk-page-max-width,1380px)]'
+          : 'max-w-[var(--sk-flashcard-stage-max-width,1080px)]',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          data-testid="flashcard-exit-immersive-btn"
+          onClick={() => {
+            const metrics = getActiveSessionMetrics();
+            if (
+              queue.length === 0 ||
+              !shouldPromptSupportiveExit({
+                activeSec: metrics.activeSec,
+                completedCount: sessionDoneCount,
+              })
+            ) {
+              setStudyPhase('setup');
+              return;
+            }
+            setExitSnapshot({
+              activeSec: metrics.activeSec,
+              completedCount: sessionDoneCount,
+            });
+            setExitDialogOpen(true);
+          }}
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          <span>{isEn ? 'Setup' : '返回准备台'}</span>
+        </button>
+        <SegmentedControl<FlashcardImmersiveMode>
+          size="xs"
+          data-testid="flashcard-immersive-mode-switcher"
+          ariaLabel={isEn ? 'Immersive study mode' : '沉浸复习模式切换'}
+          value={immersiveMode}
+          onChange={(nextMode) => {
+            setImmersiveMode(nextMode);
+            setFlipped(false);
+          }}
+          items={[
+            {
+              id: 'focus',
+              label: isEn ? 'Focus' : '精刷',
+              'data-testid': 'flashcard-mode-focus-btn',
+            },
+            {
+              id: 'skim',
+              label: isEn ? 'Skim' : '考前速览',
+              'data-testid': 'flashcard-mode-skim-btn',
+            },
+          ]}
+        />
+        {scopedConceptSet && (
+          <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/35 px-2 py-0.5 text-[10.5px] font-medium text-primary truncate max-w-[180px]">
+            <Bookmark className="h-2.5 w-2.5 shrink-0 fill-current" />
+            <span className="truncate">{scopedLabel || (isEn ? 'Focused' : '专项')}</span>
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2.5">
+        {immersiveMode === 'skim' ? (
+          <span
+            data-testid="flashcard-skim-count-pill"
+            className="font-mono text-[11px] font-medium text-muted-foreground tabular-nums whitespace-nowrap"
+          >
+            {isEn ? `${queue.length} cards · Read-only` : `共 ${queue.length} 张 · 只读速览`}
+          </span>
+        ) : (
+          <>
+            <span className="font-mono text-[11px] font-medium text-foreground tabular-nums whitespace-nowrap">
+              {sessionDoneCount} / {totalSession}
+            </span>
+            <div className="hidden sm:block w-24">
+              <Progress value={pct} />
+            </div>
+            <div
+              data-testid="fsrs-three-color-counters"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-subtle/50 px-2 py-0.5 text-[10.5px] font-mono tabular-nums"
+              title={
+                isEn
+                  ? 'Blue: New · Red: Learning · Green: Review'
+                  : '蓝：新卡 · 红：巩固 · 绿：复习'
+              }
+            >
+              <span className="inline-flex items-center gap-1 text-primary font-semibold">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                {dualTrack.counts.newReady}
+              </span>
+              <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
+                <span className="h-1.5 w-1.5 rounded-full bg-sem-core" />
+                {dualTrack.counts.learningActive}
+              </span>
+              <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
+                <span className="h-1.5 w-1.5 rounded-full bg-sem-ok" />
+                {dualTrack.counts.reviewReady}
+              </span>
+            </div>
+          </>
+        )}
+        <StudyFocusTimerBadge
+          scene="flashcards"
+          compact
+          data-testid="flashcard-focus-timer-badge"
+        />
+      </div>
+
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          size="xs"
+          variant={immersiveFilterModalOpen || totalActiveCount > 0 ? 'soft' : 'ghost'}
+          data-testid="flashcard-immersive-filter-btn"
+          onClick={() => setImmersiveFilterModalOpen(true)}
+        >
+          <Filter className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <span>{isEn ? 'Filters' : '筛选'}</span>
+          {totalActiveCount > 0 && (
+            <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
+              {totalActiveCount}
+            </span>
+          )}
+        </Button>
+
+        <Button
+          type="button"
+          size="xs"
+          variant={settingsOpen ? 'soft' : 'ghost'}
+          data-testid="fsrs-deck-settings-btn"
+          onClick={() => {
+            setSettingsTab('schedule');
+            setSettingsOpen(true);
+          }}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <span className="hidden sm:inline">{isEn ? 'Review Settings' : '复习设置'}</span>
+        </Button>
+
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          data-testid="fsrs-new-custom-card-btn"
+          onClick={handleOpenCreatePersonalCard}
+          title={isEn ? 'New Card' : '新建闪卡'}
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </Button>
+
+        <PageInfoButton
+          data-testid="flashcard-guide-btn"
+          {...flashcardInfoProps}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div
       data-testid="flashcard-session-root"
@@ -2102,170 +2279,23 @@ export function FlashcardSession() {
         }
       />
 
-      {/* Immersive Studying Mode: 36px Slim Top Micro-Bar (De-Carded Canvas Hairline Bar) */}
-      {studyPhase === 'studying' && (
-        <div
-          data-testid="flashcard-immersive-topbar"
-          className={cn(
-            'mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-transparent px-0.5 py-1.5 text-xs transition-[max-width] duration-200',
-            immersiveMode === 'skim'
-              ? 'max-w-[var(--sk-page-max-width,1380px)]'
-              : 'max-w-[var(--sk-flashcard-stage-max-width,1080px)]',
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              data-testid="flashcard-exit-immersive-btn"
-              onClick={() => {
-                const metrics = getActiveSessionMetrics();
-                if (
-                  queue.length === 0 ||
-                  !shouldPromptSupportiveExit({
-                    activeSec: metrics.activeSec,
-                    completedCount: sessionDoneCount,
-                  })
-                ) {
-                  setStudyPhase('setup');
-                  return;
-                }
-                setExitSnapshot({
-                  activeSec: metrics.activeSec,
-                  completedCount: sessionDoneCount,
-                });
-                setExitDialogOpen(true);
-              }}
-              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>{isEn ? 'Setup' : '返回准备台'}</span>
-            </button>
-            <SegmentedControl<FlashcardImmersiveMode>
-              size="xs"
-              data-testid="flashcard-immersive-mode-switcher"
-              ariaLabel={isEn ? 'Immersive study mode' : '沉浸复习模式切换'}
-              value={immersiveMode}
-              onChange={(nextMode) => {
-                setImmersiveMode(nextMode);
-                setFlipped(false);
-              }}
-              items={[
-                {
-                  id: 'focus',
-                  label: isEn ? 'Focus' : '精刷',
-                  'data-testid': 'flashcard-mode-focus-btn',
-                },
-                {
-                  id: 'skim',
-                  label: isEn ? 'Skim' : '考前速览',
-                  'data-testid': 'flashcard-mode-skim-btn',
-                },
-              ]}
-            />
-            {scopedConceptSet && (
-              <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/35 px-2 py-0.5 text-[10.5px] font-medium text-primary truncate max-w-[180px]">
-                <Bookmark className="h-2.5 w-2.5 shrink-0 fill-current" />
-                <span className="truncate">{scopedLabel || (isEn ? 'Focused' : '专项')}</span>
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            {immersiveMode === 'skim' ? (
-              <span
-                data-testid="flashcard-skim-count-pill"
-                className="font-mono text-[11px] font-medium text-muted-foreground tabular-nums whitespace-nowrap"
-              >
-                {isEn ? `${queue.length} cards · Read-only` : `共 ${queue.length} 张 · 只读速览`}
-              </span>
-            ) : (
-              <>
-                <span className="font-mono text-[11px] font-medium text-foreground tabular-nums whitespace-nowrap">
-                  {sessionDoneCount} / {totalSession}
-                </span>
-                <div className="hidden sm:block w-24">
-                  <Progress value={pct} />
-                </div>
-                <div
-                  data-testid="fsrs-three-color-counters"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-subtle/50 px-2 py-0.5 text-[10.5px] font-mono tabular-nums"
-                  title={
-                    isEn
-                      ? 'Blue: New · Red: Learning · Green: Review'
-                      : '蓝：新卡 · 红：巩固 · 绿：复习'
-                  }
-                >
-                  <span className="inline-flex items-center gap-1 text-primary font-semibold">
-                    <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                    {dualTrack.counts.newReady}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
-                    <span className="h-1.5 w-1.5 rounded-full bg-sem-core" />
-                    {dualTrack.counts.learningActive}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
-                    <span className="h-1.5 w-1.5 rounded-full bg-sem-ok" />
-                    {dualTrack.counts.reviewReady}
-                  </span>
-                </div>
-              </>
-            )}
-            <StudyFocusTimerBadge
-              scene="flashcards"
-              compact
-              data-testid="flashcard-focus-timer-badge"
+      {/* Immersive Studying Mode: Unified Word-Style Sticky Top Header when dockPosition === 'top', else Slim Micro-Bar */}
+      {studyPhase === 'studying' &&
+        (isTopStickyRailActive ? (
+          <div
+            data-testid="flashcard-unified-sticky-header"
+            className="@container sticky top-[var(--sk-topbar-h,0px)] z-20 -mx-2 px-2 bg-background/92 backdrop-blur-md border-b border-border/70"
+          >
+            {immersiveTopbarContent}
+            <div
+              ref={setTopRailSlotEl}
+              data-testid="flashcard-top-sticky-rail-slot"
+              className="hidden @[840px]:block mx-auto w-full max-w-[var(--sk-flashcard-card-max-width,880px)] pb-1.5 pt-0.5"
             />
           </div>
-
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              size="xs"
-              variant={immersiveFilterModalOpen || totalActiveCount > 0 ? 'soft' : 'ghost'}
-              data-testid="flashcard-immersive-filter-btn"
-              onClick={() => setImmersiveFilterModalOpen(true)}
-            >
-              <Filter className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>{isEn ? 'Filters' : '筛选'}</span>
-              {totalActiveCount > 0 && (
-                <span className="rounded-full bg-primary px-1.5 font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
-                  {totalActiveCount}
-                </span>
-              )}
-            </Button>
-
-            <Button
-              type="button"
-              size="xs"
-              variant={settingsOpen ? 'soft' : 'ghost'}
-              data-testid="fsrs-deck-settings-btn"
-              onClick={() => {
-                setSettingsTab('schedule');
-                setSettingsOpen(true);
-              }}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span className="hidden sm:inline">{isEn ? 'Review Settings' : '复习设置'}</span>
-            </Button>
-
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              data-testid="fsrs-new-custom-card-btn"
-              onClick={handleOpenCreatePersonalCard}
-              title={isEn ? 'New Card' : '新建闪卡'}
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </Button>
-
-            <PageInfoButton
-              data-testid="flashcard-guide-btn"
-              {...flashcardInfoProps}
-            />
-          </div>
-        </div>
-      )}
+        ) : (
+          immersiveTopbarContent
+        ))}
 
       {/* Automation Rule 3.5s Undoable Feedback Pill (v4.5 T8.3, shown in studying phase above stage) */}
       {studyPhase === 'studying' && automationToastBanner}
@@ -2367,7 +2397,7 @@ export function FlashcardSession() {
                   expiredBannerDismissedFor !== examDate && (
                     <div
                       data-testid="flashcard-exam-expired-banner"
-                      className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-warn border-b border-border/65 bg-sem-warn-soft/20 px-3.5 py-2 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-r-lg border-l-2 border-sem-warn bg-sem-warn-soft/20 px-3.5 py-2 text-xs"
                     >
                       <div className="flex items-center gap-2 text-foreground">
                         <Clock className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
@@ -2415,7 +2445,7 @@ export function FlashcardSession() {
                 {isLast30mReadonly && (
                   <div
                     data-testid="flashcard-last30m-readonly-banner"
-                    className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-core border-b border-border/65 bg-sem-core-soft/20 px-3.5 py-2 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-r-lg border-l-2 border-sem-core bg-sem-core-soft/20 px-3.5 py-2 text-xs"
                   >
                     <div className="flex items-center gap-2 text-sem-core font-medium">
                       <Zap className="h-4 w-4 shrink-0" strokeWidth={1.75} />
@@ -2469,7 +2499,7 @@ export function FlashcardSession() {
             {scopedConceptSet && (
               <section
                 data-testid="flashcard-scope-banner"
-                className="border-l-2 border-primary border-b border-border/65 bg-primary-soft/20 px-3.5 py-2.5"
+                className="rounded-r-lg border-l-2 border-primary bg-primary-soft/20 px-3.5 py-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2 text-xs font-medium text-primary">
@@ -2566,7 +2596,7 @@ export function FlashcardSession() {
               deletedSystemFsrsCards.length > 0) && (
               <section
                 data-testid="fsrs-paused-cards-strip"
-                className="border-b border-border/75 bg-transparent py-2 text-xs"
+                className="bg-transparent py-1.5 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
@@ -3080,6 +3110,7 @@ export function FlashcardSession() {
               onMoreOpenChange={handleSetFeedMoreMenuOpen}
               extraOverlayNode={cardInlineEditorsNode}
               externalBodyScrollRef={feedBodyScrollRef}
+              topRailPortalTarget={isTopStickyRailActive ? topRailSlotEl : undefined}
             />
           </div>
         );
