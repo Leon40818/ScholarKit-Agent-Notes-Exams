@@ -236,15 +236,15 @@ export function buildConceptCardFrontHtml(
       : '';
 
   const focusHtml = cues.examFocus
-    ? `<p class="mt-2 rounded-lg border border-border/70 bg-surface-subtle/60 px-2.5 py-1.5 text-xs text-muted-foreground"><strong class="font-medium text-foreground">${isEn ? 'Exam Focus: ' : '考查重心：'}</strong>${escapeHtml(cues.examFocus)}</p>`
+    ? `<p data-sk-callout="focus" class="mt-2 rounded-lg border border-border/70 bg-surface-subtle/60 px-2.5 py-1.5 text-xs text-muted-foreground"><strong class="font-medium text-foreground">${isEn ? 'Exam Focus: ' : '考查重心：'}</strong>${escapeHtml(cues.examFocus)}</p>`
     : '';
 
   const hintsHtml =
     cues.structureHints.length > 0
-      ? `<div class="mt-2 flex flex-wrap gap-1.5">${cues.structureHints
+      ? `<div data-sk-cue-pills="true" class="mt-2 flex flex-wrap gap-1.5">${cues.structureHints
           .map(
             (h) =>
-              `<span class="inline-flex items-center rounded-md border border-border bg-surface-subtle px-2 py-0.5 text-[11px] text-muted-foreground">${escapeHtml(h)}</span>`,
+              `<span data-sk-cue-pill="true" class="inline-flex items-center rounded-md border border-border bg-surface-subtle px-2 py-0.5 text-[11px] text-muted-foreground">${escapeHtml(h)}</span>`,
           )
           .join('')}</div>`
       : '';
@@ -257,9 +257,11 @@ export function buildConceptCardFrontHtml(
       : '';
 
   return [
-    `<p class="text-xs font-medium text-primary">${isEn ? 'Concept Active Recall' : '概念主动回忆'}</p>`,
-    `<p class="mt-1 text-lg font-semibold leading-snug text-foreground">${primaryTitle}</p>`,
-    secondaryTitle ? `<p class="mt-0.5 text-sm text-muted-foreground">${secondaryTitle}</p>` : '',
+    `<p data-sk-kicker="concept" class="text-xs font-medium text-primary">${isEn ? 'Concept Active Recall' : '概念主动回忆'}</p>`,
+    `<p data-sk-card-title="primary" class="mt-1 text-lg font-semibold leading-snug text-foreground">${primaryTitle}</p>`,
+    secondaryTitle
+      ? `<p data-sk-card-subtitle="secondary" class="mt-0.5 text-sm text-muted-foreground">${secondaryTitle}</p>`
+      : '',
     `<div data-sk-recall-cues="true" class="mt-2.5">`,
     focusHtml,
     hintsHtml,

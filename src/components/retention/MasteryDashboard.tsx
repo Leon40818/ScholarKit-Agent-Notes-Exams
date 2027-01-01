@@ -25,6 +25,7 @@ import { hasQuestionAnswer } from '@/components/exam/grading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { PageSheet } from '@/components/ui/page-sheet';
 import { Progress } from '@/components/ui/progress';
 import {
   DEFAULT_CONCEPT_FILTER,
@@ -304,10 +305,10 @@ export function MasteryDashboard() {
     Boolean(courseSecondaryTitle) && courseSecondaryTitle !== coursePrimaryTitle;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-7 pb-16">
-      {/* Canvas-First Hero Band (C12: Zero Outer Card Box; preserves right-wing slot for Phase B ExamUrgencyHero) */}
-      <section data-testid="dashboard-hero-band" className="space-y-4">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+    <PageSheet className="mb-12">
+      {/* Unified Top Hero Block + Clean Neutral ExamUrgencyHeroPanel */}
+      <section data-testid="dashboard-hero-band" className="space-y-5">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               {activeCourse.meta.code && (
@@ -482,10 +483,10 @@ export function MasteryDashboard() {
           )}
         </div>
 
-        {/* Clickable Mastery & Flag/Collection Quick-Jump Strips (Strictly 2 Distinct Rows) */}
+        {/* Clickable Mastery & Flag/Collection Quick-Jump Strips (Strictly 2 Distinct Rows, 8px intra-group rhythm) */}
         <div
           data-testid="dashboard-mastery-strip"
-          className="border-t border-border/75 pt-3.5 space-y-2 text-xs"
+          className="border-t border-border/70 pt-4 space-y-2 text-xs"
         >
           {/* Row 1: Mastery 1-5 + Unassessed */}
           <div
@@ -589,14 +590,14 @@ export function MasteryDashboard() {
         </div>
       </section>
 
-      {/* Full-Bleed Hairline KPI Matrix Strip (C12: Zero Floating KPI Card Soup) */}
+      {/* Lightweight Bordered KPI Sub-Cards inside PageSheet */}
       <section
         aria-label={locale === 'en' ? 'Course key metrics' : '课程核心指标'}
-        className="grid grid-cols-2 border-y border-border/80 sm:grid-cols-4 sm:divide-x divide-border/75"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
       >
         <div
           data-testid="dashboard-mastery-card"
-          className="px-3.5 py-4 sm:first:pl-1 space-y-2"
+          className="rounded-xl border border-border/75 bg-surface p-4 space-y-2"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{locale === 'en' ? 'Concept mastery' : '知识点熟练度'}</span>
@@ -631,16 +632,16 @@ export function MasteryDashboard() {
         <button
           type="button"
           onClick={() => navigate({ view: 'flashcards' })}
-          className="border-l border-border/75 sm:border-l-0 px-3.5 py-4 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer"
+          className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{locale === 'en' ? t('dashboard.dueFlashcards') : '今日到期记忆卡'}</span>
             <Sparkles className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
           </div>
-          <div className="mt-2 text-2xl font-semibold text-primary tabular-nums">
+          <div className="text-2xl font-semibold text-primary tabular-nums">
             {dueFsrsCards.length}
           </div>
-          <div className="mt-1 text-[11px] text-muted-foreground">
+          <div className="text-[11px] text-muted-foreground">
             {locale === 'en' ? 'Scheduled by spaced-review memory curve' : '基于智能遗忘曲线'}
           </div>
         </button>
@@ -650,7 +651,7 @@ export function MasteryDashboard() {
             <button
               type="button"
               onClick={() => navigate({ view: 'errors' })}
-              className="border-t border-border/75 sm:border-t-0 px-3.5 py-4 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer"
+              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
             >
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>
@@ -658,10 +659,10 @@ export function MasteryDashboard() {
                 </span>
                 <AlertOctagon className="h-3.5 w-3.5 text-sem-core" strokeWidth={1.75} />
               </div>
-              <div className="mt-2 text-2xl font-semibold text-sem-core tabular-nums">
+              <div className="text-2xl font-semibold text-sem-core tabular-nums">
                 {metrics.unresolvedWrong}
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground">
+              <div className="text-[11px] text-muted-foreground">
                 {locale === 'en' ? 'Click to drill weak items' : '点击打包专项重刷'}
               </div>
             </button>
@@ -669,16 +670,16 @@ export function MasteryDashboard() {
             <button
               type="button"
               onClick={() => navigate({ view: 'graph' })}
-              className="border-t border-l border-border/75 sm:border-t-0 sm:border-l-0 px-3.5 py-4 sm:last:pr-1 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer"
+              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
             >
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>{locale === 'en' ? 'Best exam score' : '模考最高得分率'}</span>
                 <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
               </div>
-              <div className="mt-2 text-2xl font-semibold tabular-nums">
+              <div className="text-2xl font-semibold tabular-nums">
                 {metrics.bestScore !== null ? `${metrics.bestScore}%` : '—'}
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground">
+              <div className="text-[11px] text-muted-foreground">
                 {examAttempts.length > 0
                   ? locale === 'en'
                     ? `${examAttempts.length} ${examAttempts.length === 1 ? 'exam' : 'exams'} completed`
@@ -694,16 +695,16 @@ export function MasteryDashboard() {
             <button
               type="button"
               onClick={() => navigate({ view: 'collections' })}
-              className="border-t border-border/75 sm:border-t-0 px-3.5 py-4 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer"
+              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
             >
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>{locale === 'en' ? 'Bookmarked & Flagged' : '收藏与标旗条目'}</span>
                 <Bookmark className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
               </div>
-              <div className="mt-2 text-2xl font-semibold tabular-nums">
+              <div className="text-2xl font-semibold tabular-nums">
                 {collectedConceptIds.length + flaggedConceptIds.length}
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+              <div className="text-[11px] text-muted-foreground tabular-nums">
                 {locale === 'en'
                   ? `${collectedConceptIds.length} bookmarked · ${flaggedConceptIds.length} flagged`
                   : `已收藏 ${collectedConceptIds.length} · 已标旗 ${flaggedConceptIds.length}`}
@@ -713,16 +714,16 @@ export function MasteryDashboard() {
             <button
               type="button"
               onClick={() => navigate({ view: 'graph' })}
-              className="border-t border-l border-border/75 sm:border-t-0 sm:border-l-0 px-3.5 py-4 sm:last:pr-1 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer"
+              className="flex flex-col justify-between rounded-xl border border-border/75 bg-surface p-4 space-y-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/35 cursor-pointer"
             >
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>{locale === 'en' ? 'Knowledge Graph' : '知识关联图谱'}</span>
                 <Network className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
               </div>
-              <div className="mt-2 text-2xl font-semibold tabular-nums">
+              <div className="text-2xl font-semibold tabular-nums">
                 {metrics.total}
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+              <div className="text-[11px] text-muted-foreground tabular-nums">
                 {locale === 'en'
                   ? `${activeCourse.modules.length} ${activeCourse.modules.length === 1 ? 'section' : 'sections'} indexed`
                   : `覆盖 ${activeCourse.modules.length} 个文档分组`}
@@ -735,10 +736,10 @@ export function MasteryDashboard() {
       {/* Dual-Mode Today & 7-Day Study Plan Panel (Rule Plan + Pinned AI Plan) */}
       <StudyPlanPanel plan={deterministicPlan} />
 
-      {/* Canvas-Native Analytics & Insights Preview Strip (Hairline Separated) */}
+      {/* Lightweight Analytics & Insights Preview Banner */}
       <section
         data-testid="dashboard-analytics-preview"
-        className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-5"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/75 bg-surface-subtle/35 px-4 py-3.5"
       >
         <div className="flex flex-wrap items-center gap-3 min-w-0">
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-subtle text-primary">
@@ -791,9 +792,9 @@ export function MasteryDashboard() {
         </Button>
       </section>
 
-      {/* Modules & Exams Directory — Hairline Divide-Y Editorial Lists (C12) */}
+      {/* Modules & Exams Directory — Lightweight Bordered Lists inside PageSheet */}
       <div className="space-y-8">
-        <section className="space-y-2.5">
+        <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2
               data-testid="dashboard-modules-heading"
@@ -807,7 +808,7 @@ export function MasteryDashboard() {
                 : `共 ${activeCourse.modules.length} 章`}
             </span>
           </div>
-          <div className="border-y border-border/80 divide-y divide-border/75">
+          <div className="overflow-hidden rounded-xl border border-border/75 bg-surface divide-y divide-border/70">
             {activeCourse.modules.map((mod) => {
               const modSummary = computeMasterySummary(
                 mod.conceptIds.map((id) => getConceptStatus(id)),
@@ -821,7 +822,7 @@ export function MasteryDashboard() {
                   key={mod.meta.id}
                   type="button"
                   onClick={() => navigate({ view: 'module', moduleId: mod.meta.id })}
-                  className="group flex w-full flex-col gap-2.5 py-3.5 px-2 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer sm:flex-row sm:items-center sm:justify-between"
+                  className="group flex w-full flex-col gap-2.5 py-3.5 px-4 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -873,7 +874,7 @@ export function MasteryDashboard() {
         </section>
 
         {showAcademicExamChrome && activeCourse.exams.length > 0 && (
-          <section data-testid="dashboard-exams-section" className="space-y-2.5">
+          <section data-testid="dashboard-exams-section" className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-foreground">
                 {locale === 'en' ? 'Mock Exams & Practice Sets' : '模拟考试与练习册'}
@@ -884,7 +885,7 @@ export function MasteryDashboard() {
                   : `共 ${activeCourse.exams.length} 套`}
               </span>
             </div>
-            <div className="border-y border-border/80 divide-y divide-border/75">
+            <div className="overflow-hidden rounded-xl border border-border/75 bg-surface divide-y divide-border/70">
               {activeCourse.exams.map((exam) => {
                 const examDraft = draftByExamId.get(exam.id);
                 const draftAnswered = examDraft
@@ -904,7 +905,7 @@ export function MasteryDashboard() {
                     key={exam.id}
                     type="button"
                     onClick={() => navigate({ view: 'exam', examId: exam.id })}
-                    className="group flex w-full items-start justify-between gap-3 py-3.5 px-2 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer sm:items-center"
+                    className="group flex w-full items-start justify-between gap-3 py-3.5 px-4 text-left hover:bg-surface-subtle/45 transition-colors cursor-pointer sm:items-center"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -949,9 +950,9 @@ export function MasteryDashboard() {
         )}
       </div>
 
-      {/* Bilingual Glossary Index (Canvas-Native Hairline Directory) */}
+      {/* Bilingual Glossary Index */}
       {Object.keys(activeCourse.glossary).length > 0 && (
-        <section className="space-y-2.5">
+        <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-foreground">
               {locale === 'en'
@@ -973,16 +974,16 @@ export function MasteryDashboard() {
               />
             </div>
           </div>
-          <div className="border-y border-border/80 divide-y divide-border/70">
+          <div className="overflow-hidden rounded-xl border border-border/75 bg-surface divide-y divide-border/70">
             {glossaryList.length === 0 ? (
-              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+              <div className="px-4 py-6 text-center text-xs text-muted-foreground">
                 {locale === 'en' ? 'No matching terms found.' : '未找到匹配的术语。'}
               </div>
             ) : (
               glossaryList.map((entry) => (
                 <div
                   key={entry.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-2 py-3 text-xs hover:bg-surface-subtle/40 transition-colors"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 text-xs hover:bg-surface-subtle/40 transition-colors"
                 >
                   <div className="min-w-0 flex-1">
                     <span className="font-semibold text-foreground">{entry.en}</span>
@@ -1008,6 +1009,6 @@ export function MasteryDashboard() {
           </div>
         </section>
       )}
-    </div>
+    </PageSheet>
   );
 }

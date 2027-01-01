@@ -287,13 +287,13 @@ test('3. i18n: loadUiLocale & saveUiLocale persistence, document.lang and event 
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2. All 13 Theme Presets: Hex Integrity & WCAG AA Contrast (>= 4.5:1)
+// 2. All 22 Theme Presets (10 Light + 12 Dark): Hex Integrity & WCAG AA Contrast (>= 4.5:1)
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('4. appearance: all 13 theme presets resolve valid #RRGGBB tokens & pass WCAG AA >= 4.5:1', () => {
-  assert.equal(THEME_PRESETS.length, 13);
-  assert.equal(LIGHT_THEME_PRESETS.length, 5);
-  assert.equal(DARK_THEME_PRESETS.length, 8);
+test('4. appearance: all 22 theme presets resolve valid #RRGGBB tokens & pass WCAG AA >= 4.5:1', () => {
+  assert.equal(THEME_PRESETS.length, 22);
+  assert.equal(LIGHT_THEME_PRESETS.length, 10);
+  assert.equal(DARK_THEME_PRESETS.length, 12);
   assert.equal(DEFAULT_LIGHT_THEME_ID, 'default-light');
   assert.equal(DEFAULT_DARK_THEME_ID, 'nord');
 

@@ -22,6 +22,10 @@ import {
   Lightbulb,
   MessageSquare,
   MoreHorizontal,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
   PauseCircle,
   Plus,
   RotateCcw,
@@ -40,17 +44,20 @@ import { useColorLegends } from '@/engine/study-context';
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
 import {
-  buildExamDateTimePreset,
   formatRemainingExamTime,
   getRemainingHoursUntilExam,
   isLegacyDateOnlyExam,
   toLocalDateTimeInputValue,
 } from '@/lib/exam-sprint';
+import { getTopPopoverLayerId } from '@/lib/popover-stack';
 import {
   DEFAULT_FLASHCARD_RAIL_LAYOUT,
   normalizeFlashcardRailLayout,
+  resolveRailTrackSplit,
   resolveVisibleRailBuckets,
   type FlashcardRailActionId,
+  type FlashcardRailDockPosition,
+  type FlashcardRailExpandMode,
   type FlashcardRailLayoutConfig,
   type FsrsDeckSettings,
   type QuickNextRating,
@@ -74,6 +81,10 @@ import { LinearSwitch } from '@/components/ui/filter-checkbox';
 import { PageInfoButton } from '@/components/ui/page-info-button';
 import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
 import { UnderlineTabs, type UnderlineTabItem } from '@/components/ui/underline-tabs';
+import {
+  UnifiedDateTimePicker,
+  buildDefaultExamDateTimePresets,
+} from '@/components/ui/unified-datetime-picker';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
 
@@ -82,6 +93,26 @@ export type SettingsDialogTab = 'schedule' | 'automation' | 'rail' | 'formula';
 
 type EffectiveDialogTab = 'schedule' | 'automation' | 'rail';
 type UnifiedEngineChoice = SchedulingMode | 'custom';
+
+interface RailPointerDragState {
+  kind: 'action' | 'divider';
+  actionId?: FlashcardRailActionId;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+  clientX: number;
+  clientY: number;
+  /** True only after pointer travels >= 4px so normal clicks on buttons/separator stay crisp. */
+  active: boolean;
+  targetSlot: number;
+  dividerDropSide: 'above' | 'below';
+}
+
+const RAIL_POINTER_DRAG_THRESHOLD_PX = 4;
 
 const RAIL_ACTION_META: Readonly<
   Record<
@@ -292,8 +323,10 @@ export function DeckSettingsDialog({
     rawTab === 'automation' ? 'automation' : rawTab === 'rail' ? 'rail' : 'schedule';
 
   const [tab, setTab] = useState<EffectiveDialogTab>(() => resolveDialogTab(initialTab));
-  const [draggingRailItem, setDraggingRailItem] = useState<FlashcardRailActionId | 'divider' | null>(null);
-  const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
+  const [pointerDrag, setPointerDrag] = useState<RailPointerDragState | null>(null);
+  const pointerDragRef = useRef<RailPointerDragState | null>(null);
+  const railRowElsRef = useRef<Map<FlashcardRailActionId, HTMLDivElement>>(new Map());
+  const railDividerElRef = useRef<HTMLDivElement | null>(null);
   const [formulaDraft, setFormulaDraft] = useState(
     deckSettings.customFormula?.trim() || BUILTIN_EQUIVALENT_FORMULAS.cram,
   );
@@ -322,11 +355,24 @@ export function DeckSettingsDialog({
     if (open && !prevOpenRef.current) {
       setTab(resolveDialogTab(initialTab));
       setFormulaNotice(null);
-      setDraggingRailItem(null);
-      setDragOverSlot(null);
+      pointerDragRef.current = null;
+      setPointerDrag(null);
+    } else if (!open && prevOpenRef.current) {
+      pointerDragRef.current = null;
+      setPointerDrag(null);
     }
     prevOpenRef.current = open;
   }, [open, initialTab]);
+
+  // Ensure transient pointer drag never leaks when closing dialog or switching away from the rail tab
+  useEffect(() => {
+    if (!open || tab !== 'rail') {
+      if (pointerDragRef.current !== null) {
+        pointerDragRef.current = null;
+        setPointerDrag(null);
+      }
+    }
+  }, [open, tab]);
 
   // Separate draft synchronization keyed by primitive string values (never mutates `tab`)
   useEffect(() => {
@@ -339,6 +385,7 @@ export function DeckSettingsDialog({
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (getTopPopoverLayerId()) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -347,6 +394,11 @@ export function DeckSettingsDialog({
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open, onClose]);
+
+  const examDateTimePresets = useMemo(
+    () => buildDefaultExamDateTimePresets(isEn),
+    [isEn],
+  );
 
   const trimmedFormula = formulaDraft.trim();
   const formulaValidation = useMemo(() => {
@@ -435,6 +487,9 @@ export function DeckSettingsDialog({
     [deckSettings.railLayout],
   );
   const railBuckets = useMemo(() => resolveVisibleRailBuckets(railLayout), [railLayout]);
+  const railDockPosition: FlashcardRailDockPosition = railLayout.dockPosition ?? 'right';
+  const railExpandMode: FlashcardRailExpandMode = railLayout.expandMode ?? 'single';
+  const isRailHorizontal = railDockPosition === 'top' || railDockPosition === 'bottom';
 
   const commitRailLayout = (next: FlashcardRailLayoutConfig) => {
     const normalized = normalizeFlashcardRailLayout(next);
@@ -443,6 +498,11 @@ export function DeckSettingsDialog({
       railLayout: normalized,
     });
   };
+
+  const railLayoutRef = useRef(railLayout);
+  railLayoutRef.current = railLayout;
+  const commitRailLayoutRef = useRef(commitRailLayout);
+  commitRailLayoutRef.current = commitRailLayout;
 
   const toggleRailActionVisible = (id: FlashcardRailActionId) => {
     const hiddenSet = new Set(railLayout.hiddenIds);
@@ -475,34 +535,240 @@ export function DeckSettingsDialog({
     });
   };
 
-  const handleRailDropAtSlot = (slotIndex: number) => {
-    if (!draggingRailItem) return;
-    if (draggingRailItem === 'divider') {
-      moveRailDividerTo(slotIndex);
-    } else {
-      const fromIdx = railLayout.order.indexOf(draggingRailItem);
-      if (fromIdx !== -1) {
-        const nextOrder = railLayout.order.filter((id) => id !== draggingRailItem);
-        const adjustedSlot = fromIdx < slotIndex ? slotIndex - 1 : slotIndex;
-        const insertAt = Math.max(0, Math.min(nextOrder.length, adjustedSlot));
-        nextOrder.splice(insertAt, 0, draggingRailItem);
-        // Keep divider aligned with intent when dragging across the divider boundary
-        let nextDivider = railLayout.moreDividerIndex;
-        if (fromIdx < railLayout.moreDividerIndex && slotIndex > railLayout.moreDividerIndex) {
-          nextDivider = Math.max(0, nextDivider - 1);
-        } else if (fromIdx >= railLayout.moreDividerIndex && slotIndex <= railLayout.moreDividerIndex) {
-          nextDivider = Math.min(nextOrder.length, nextDivider + 1);
-        }
-        commitRailLayout({
-          ...railLayout,
-          order: nextOrder,
-          moreDividerIndex: nextDivider,
-        });
+  const computeRailPointerTarget = (
+    clientY: number,
+  ): { targetSlot: number; dividerDropSide: 'above' | 'below' } => {
+    const currentLayout = railLayoutRef.current;
+    let targetSlot = currentLayout.order.length;
+    for (let i = 0; i < currentLayout.order.length; i += 1) {
+      const rowEl = railRowElsRef.current.get(currentLayout.order[i]);
+      if (!rowEl) continue;
+      const rect = rowEl.getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) {
+        targetSlot = i;
+        break;
       }
     }
-    setDraggingRailItem(null);
-    setDragOverSlot(null);
+    let dividerDropSide: 'above' | 'below' = 'above';
+    const dividerEl = railDividerElRef.current;
+    if (dividerEl) {
+      const dRect = dividerEl.getBoundingClientRect();
+      dividerDropSide = clientY <= dRect.top + dRect.height / 2 ? 'above' : 'below';
+    }
+    return { targetSlot, dividerDropSide };
   };
+
+  const startRailPointerDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    kind: 'action' | 'divider',
+    actionId?: FlashcardRailActionId,
+  ) => {
+    // Only primary mouse button or touch/pen; never hijack interactive child buttons (eye / arrows)
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button')) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const currentLayout = railLayoutRef.current;
+    const initialSlot =
+      kind === 'divider'
+        ? currentLayout.moreDividerIndex
+        : Math.max(0, actionId ? currentLayout.order.indexOf(actionId) : 0);
+
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore if capture is unsupported in synthetic environments
+    }
+
+    const initialState: RailPointerDragState = {
+      kind,
+      actionId,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      active: false,
+      targetSlot: initialSlot,
+      dividerDropSide: 'above',
+    };
+    pointerDragRef.current = initialState;
+    setPointerDrag(initialState);
+  };
+
+  const isTrackingPointerDrag = pointerDrag !== null;
+  const isPointerDragActive = Boolean(pointerDrag?.active);
+
+  useEffect(() => {
+    if (!isTrackingPointerDrag) return;
+
+    const handleMove = (ev: PointerEvent) => {
+      const current = pointerDragRef.current;
+      if (!current || ev.pointerId !== current.pointerId) return;
+      const dist = Math.hypot(ev.clientX - current.startX, ev.clientY - current.startY);
+      const nowActive = current.active || dist >= RAIL_POINTER_DRAG_THRESHOLD_PX;
+      if (!nowActive) return;
+
+      const { targetSlot, dividerDropSide } = computeRailPointerTarget(ev.clientY);
+      const nextState: RailPointerDragState = {
+        ...current,
+        active: true,
+        clientX: ev.clientX,
+        clientY: ev.clientY,
+        targetSlot,
+        dividerDropSide,
+      };
+      pointerDragRef.current = nextState;
+      setPointerDrag(nextState);
+    };
+
+    const finishDrag = (ev: PointerEvent, commit: boolean) => {
+      const current = pointerDragRef.current;
+      if (!current || ev.pointerId !== current.pointerId) return;
+      pointerDragRef.current = null;
+      setPointerDrag(null);
+
+      if (!commit || !current.active) return;
+
+      const currentLayout = railLayoutRef.current;
+      if (current.kind === 'divider') {
+        const clamped = Math.max(0, Math.min(currentLayout.order.length, current.targetSlot));
+        if (clamped !== currentLayout.moreDividerIndex) {
+          commitRailLayoutRef.current({
+            ...currentLayout,
+            moreDividerIndex: clamped,
+          });
+        }
+        return;
+      }
+
+      if (current.actionId) {
+        const fromIdx = currentLayout.order.indexOf(current.actionId);
+        if (fromIdx === -1) return;
+        const nextOrder = currentLayout.order.filter((id) => id !== current.actionId);
+        const adjustedSlot =
+          fromIdx < current.targetSlot ? current.targetSlot - 1 : current.targetSlot;
+        const insertAt = Math.max(0, Math.min(nextOrder.length, adjustedSlot));
+        nextOrder.splice(insertAt, 0, current.actionId);
+
+        const wasInPinned = fromIdx < currentLayout.moreDividerIndex;
+        const targetInPinned =
+          current.targetSlot < currentLayout.moreDividerIndex ||
+          (current.targetSlot === currentLayout.moreDividerIndex &&
+            current.dividerDropSide === 'above');
+
+        let nextDivider = currentLayout.moreDividerIndex;
+        if (wasInPinned && !targetInPinned) {
+          nextDivider = Math.max(0, nextDivider - 1);
+        } else if (!wasInPinned && targetInPinned) {
+          nextDivider = Math.min(nextOrder.length, nextDivider + 1);
+        }
+
+        const orderChanged = nextOrder.some((id, idx) => id !== currentLayout.order[idx]);
+        if (orderChanged || nextDivider !== currentLayout.moreDividerIndex) {
+          commitRailLayoutRef.current({
+            ...currentLayout,
+            order: nextOrder,
+            moreDividerIndex: nextDivider,
+          });
+        }
+      }
+    };
+
+    const handleUp = (ev: PointerEvent) => finishDrag(ev, true);
+    const handleCancel = (ev: PointerEvent) => finishDrag(ev, false);
+    const handleWindowBlur = () => {
+      if (pointerDragRef.current === null) return;
+      pointerDragRef.current = null;
+      setPointerDrag(null);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleCancel);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [isTrackingPointerDrag]);
+
+  useEffect(() => {
+    if (!isPointerDragActive || typeof document === 'undefined') return;
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'grabbing';
+    return () => {
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+    };
+  }, [isPointerDragActive]);
+
+  const dockPositionOptions = useMemo<readonly SegmentedControlItem<FlashcardRailDockPosition>[]>(
+    () => [
+      {
+        id: 'left',
+        label: isEn ? 'Left' : '左侧',
+        icon: <PanelLeft className="h-3 w-3" strokeWidth={1.75} />,
+        'data-testid': 'rail-dock-left',
+      },
+      {
+        id: 'right',
+        label: isEn ? 'Right' : '右侧',
+        icon: <PanelRight className="h-3 w-3" strokeWidth={1.75} />,
+        'data-testid': 'rail-dock-right',
+      },
+      {
+        id: 'top',
+        label: isEn ? 'Top' : '上方',
+        icon: <PanelTop className="h-3 w-3" strokeWidth={1.75} />,
+        'data-testid': 'rail-dock-top',
+      },
+      {
+        id: 'bottom',
+        label: isEn ? 'Bottom' : '下方',
+        icon: <PanelBottom className="h-3 w-3" strokeWidth={1.75} />,
+        'data-testid': 'rail-dock-bottom',
+      },
+    ],
+    [isEn],
+  );
+
+  const expandModeOptions = useMemo<readonly SegmentedControlItem<FlashcardRailExpandMode>[]>(
+    () => [
+      {
+        id: 'single',
+        label: isRailHorizontal
+          ? isEn
+            ? 'Single Row'
+            : '单行展开'
+          : isEn
+            ? 'Single Col'
+            : '单列展开',
+        'data-testid': 'rail-expand-single',
+      },
+      {
+        id: 'split',
+        label: isRailHorizontal
+          ? isEn
+            ? '2-Row Split'
+            : '双行展开'
+          : isEn
+            ? '2-Col Split'
+            : '双列展开',
+        'data-testid': 'rail-expand-split',
+      },
+    ],
+    [isEn, isRailHorizontal],
+  );
 
   // Clean 3-Tab Orthogonal Structure: Strategy & Spacing Engine | Auto Tagging | Interface & Rail
   const tabItems = useMemo<readonly UnderlineTabItem<EffectiveDialogTab>[]>(
@@ -1095,26 +1361,17 @@ export function DeckSettingsDialog({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="datetime-local"
-                      data-testid="deck-exam-datetime-input"
-                      value={examInputValue}
-                      onChange={(e) => void onSaveExamDateTime(e.target.value)}
-                      className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                    />
-                    {examDateTime && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-8"
-                        onClick={() => void onSaveExamDateTime('')}
-                      >
-                        {isEn ? 'Clear' : '清除时间'}
-                      </Button>
-                    )}
-                  </div>
+                  <UnifiedDateTimePicker
+                    mode="datetime"
+                    size="sm"
+                    data-testid="deck-exam-datetime-input"
+                    value={examInputValue}
+                    onChange={(nextVal) => void onSaveExamDateTime(nextVal)}
+                    presets={examDateTimePresets}
+                    placeholder={isEn ? 'Select exam date & time' : '选择精确开考日期与时间'}
+                    ariaLabel={isEn ? 'Exact exam date and time' : '精确开考日期与时间'}
+                    className="w-full max-w-sm"
+                  />
 
                   {isLegacyDate && (
                     <p className="text-[11px] text-sem-warn">
@@ -1123,30 +1380,6 @@ export function DeckSettingsDialog({
                         : '默认 09:00 · 下午/晚场请修改精确开考时间。'}
                     </p>
                   )}
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-muted-foreground">
-                      {isEn ? 'Quick presets:' : '快捷设定：'}
-                    </span>
-                    {(
-                      [
-                        { id: '3h' as const, zh: '3小时后', en: 'In 3h' },
-                        { id: '6h' as const, zh: '6小时后', en: 'In 6h' },
-                        { id: 'tomorrow_9am' as const, zh: '明早 9:00', en: 'Tomorrow 9:00' },
-                        { id: '3d' as const, zh: '3天后', en: 'In 3 days' },
-                        { id: '7d' as const, zh: '7天后', en: 'In 7 days' },
-                      ] as const
-                    ).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => void onSaveExamDateTime(buildExamDateTimePreset(p.id))}
-                        className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-2.5 text-xs text-foreground/85 hover:border-primary/45 hover:text-primary transition-colors cursor-pointer"
-                      >
-                        {isEn ? p.en : p.zh}
-                      </button>
-                    ))}
-                  </div>
                 </section>
               )}
 
@@ -1612,387 +1845,724 @@ export function DeckSettingsDialog({
             </div>
           )}
 
-          {tab === 'rail' && (
-            <div data-testid="deck-settings-rail-panel" className="space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-3">
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-foreground">
-                    {isEn ? 'Single-Axis Action Rail Customizer' : '闪卡单轴操作栏自定义编排'}
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {isEn
-                      ? 'Toggle eye icons to show/hide buttons, drag or use arrows to reorder, and drag (or focus + press ↑/↓ on) the dashed divider (>-------<) to decide what folds into More. Moving it to the bottom disables More.'
-                      : '点击小眼睛切换显隐（关闭即变灰不显示），拖拽条目或点上下箭头调整高低顺序；拖动灰色虚线（>-------<）或点击选中后按 ↑/↓ 方向键调整「常态显示」与「更多」分界，移到底部即可让「更多」为 0 项。'}
-                  </p>
+          {tab === 'rail' && (() => {
+            const collapsedSplit = resolveRailTrackSplit({
+              pinnedIds: railBuckets.pinned,
+              moreIds: railBuckets.more,
+              moreOpen: false,
+              dockPosition: railDockPosition,
+              expandMode: railExpandMode,
+            });
+            const expandedSplit = resolveRailTrackSplit({
+              pinnedIds: railBuckets.pinned,
+              moreIds: railBuckets.more,
+              moreOpen: true,
+              dockPosition: railDockPosition,
+              expandMode: railExpandMode,
+            });
+
+            const renderPreviewMiniBtn = (id: FlashcardRailActionId, subtle = false) => {
+              const Icon = RAIL_ACTION_META[id].icon;
+              return (
+                <div key={id} className="flex flex-col items-center gap-0.5 shrink-0">
+                  <span
+                    className={cn(
+                      'inline-flex h-5 w-5 items-center justify-center rounded-full border border-border/80 text-foreground',
+                      subtle ? 'bg-surface-subtle/60' : 'bg-surface',
+                    )}
+                  >
+                    <Icon className="h-2.5 w-2.5" strokeWidth={1.75} />
+                  </span>
+                  <span className="max-w-[26px] truncate text-[8px] leading-none text-muted-foreground">
+                    {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
+                  </span>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    data-testid="rail-show-all-pinned-btn"
-                    onClick={() =>
-                      commitRailLayout({
-                        ...railLayout,
-                        moreDividerIndex: railLayout.order.length,
-                      })
-                    }
-                  >
-                    {isEn ? 'Pin all (0 in More)' : '全部常态显示 (0 折叠)'}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    data-testid="rail-reset-default-btn"
-                    onClick={() => commitRailLayout(DEFAULT_FLASHCARD_RAIL_LAYOUT)}
-                  >
-                    <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                    {isEn ? 'Reset' : '恢复默认'}
-                  </Button>
+              );
+            };
+
+            const renderPreviewUndo = (orientation: 'vertical' | 'horizontal') => (
+              <div
+                className={cn(
+                  'shrink-0 flex items-center justify-center',
+                  orientation === 'vertical'
+                    ? 'w-full border-t border-border/60 pt-1.5 mt-1'
+                    : 'self-center border-l border-border/60 pl-1.5 ml-0.5',
+                )}
+              >
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border/80 bg-surface text-muted-foreground">
+                    <RotateCcw className="h-2.5 w-2.5" strokeWidth={1.75} />
+                  </span>
+                  <span className="text-[8px] leading-none text-muted-foreground">
+                    {isEn ? 'Undo' : '撤回'}
+                  </span>
                 </div>
               </div>
+            );
 
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[224px_minmax(0,1fr)] items-start">
-                {/* Left Dual-Column Live Preview: Collapsed vs Expanded */}
-                <div className="rounded-xl border border-border bg-surface-subtle/35 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-foreground">
-                    <span>{isEn ? 'Live Rail Preview' : '双态实时预览'}</span>
-                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      {railBuckets.pinned.length}+{railBuckets.more.length}
-                    </span>
+            const renderPreviewStateCard = (mode: 'collapsed' | 'expanded') => {
+              const isExpanded = mode === 'expanded';
+              const splitInfo = isExpanded ? expandedSplit : collapsedSplit;
+              const isEmpty = railBuckets.pinned.length === 0 && railBuckets.more.length === 0;
+
+              const miniCardSkeleton = (
+                <div
+                  aria-hidden="true"
+                  className={cn(
+                    'flex flex-col justify-between rounded-md border border-border/75 bg-surface-subtle/40 p-2',
+                    isRailHorizontal ? 'w-full h-11' : 'flex-1 min-w-[44px] min-h-[78px] self-stretch',
+                  )}
+                >
+                  <div className="space-y-1">
+                    <div className="h-1.5 w-2/3 rounded-full bg-border-strong/60" />
+                    <div className="h-1 w-full rounded-full bg-border/70" />
+                    {!isRailHorizontal && (
+                      <div className="h-1 w-4/5 rounded-full bg-border/55" />
+                    )}
                   </div>
+                  <div className="h-1 w-1/2 rounded-full bg-primary/25" />
+                </div>
+              );
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {/* Column 1: Collapsed */}
-                    <div
-                      data-testid="rail-preview-collapsed"
-                      className="flex flex-col items-center rounded-lg border border-border/80 bg-surface px-2 py-2.5"
-                    >
-                      <span className="mb-2 text-[10px] font-medium text-muted-foreground">
-                        {isEn ? 'Collapsed' : '未展开态'}
-                      </span>
-                      <div className="flex flex-col items-center gap-1.5">
-                        {railBuckets.pinned.map((id) => {
-                          const Icon = RAIL_ACTION_META[id].icon;
-                          return (
-                            <div key={id} className="flex flex-col items-center gap-0.5">
-                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground">
-                                <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              </span>
-                              <span className="text-[9px] leading-none text-muted-foreground">
-                                {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
-                              </span>
-                            </div>
-                          );
-                        })}
-                        {railBuckets.more.length > 0 && (
-                          <div className="flex flex-col items-center gap-0.5 pt-0.5">
-                            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-primary/40 bg-primary-soft/50 text-primary">
-                              <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+              const railPreviewCluster = isEmpty ? (
+                <span className="py-2 text-center text-[9.5px] text-muted-foreground">
+                  {isEn ? 'All hidden' : '已全隐藏'}
+                </span>
+              ) : isRailHorizontal ? (
+                <div className="flex w-full items-center justify-center gap-1">
+                  {splitInfo.isSplitActive ? (
+                    <div className="flex min-w-0 flex-col items-center gap-1">
+                      {splitInfo.primaryIds.length > 0 && (
+                        <>
+                          <div className="flex flex-wrap items-center justify-center gap-1">
+                            {splitInfo.primaryIds.map((id) => renderPreviewMiniBtn(id))}
+                          </div>
+                          <div className="w-full max-w-[160px] border-t border-border/70" />
+                        </>
+                      )}
+                      <div className="flex flex-wrap items-center justify-center gap-1">
+                        {splitInfo.secondaryIds.map((id) =>
+                          renderPreviewMiniBtn(id, !splitInfo.splitFromPinned),
+                        )}
+                        {!splitInfo.splitFromPinned && (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
+                              <ChevronUp className="h-2.5 w-2.5" strokeWidth={1.75} />
                             </span>
-                            <span className="text-[9px] leading-none text-primary font-medium">
-                              {isEn ? `More (${railBuckets.more.length})` : `更多`}
+                            <span className="text-[8px] leading-none text-muted-foreground">
+                              {isEn ? 'Fold' : '收起'}
                             </span>
                           </div>
                         )}
-                        {railBuckets.pinned.length === 0 && railBuckets.more.length === 0 && (
-                          <span className="py-4 text-center text-[10px] text-muted-foreground">
-                            {isEn ? 'All hidden' : '已全部隐藏'}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex min-w-0 flex-wrap items-center justify-center gap-1">
+                      {railBuckets.pinned.map((id) => renderPreviewMiniBtn(id))}
+                      {railBuckets.more.length > 0 && !isExpanded && (
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-primary/40 bg-primary-soft/50 text-primary">
+                            <MoreHorizontal className="h-2.5 w-2.5" strokeWidth={1.75} />
                           </span>
-                        )}
-                      </div>
+                          <span className="text-[8px] leading-none font-medium text-primary">
+                            {isEn ? 'More' : '更多'}
+                          </span>
+                        </div>
+                      )}
+                      {railBuckets.more.length > 0 && isExpanded && (
+                        <>
+                          {railBuckets.pinned.length > 0 && (
+                            <div className="h-5 w-0 border-l border-border/80 mx-0.5" />
+                          )}
+                          {railBuckets.more.map((id) => renderPreviewMiniBtn(id, true))}
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
+                              <ChevronLeft className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            </span>
+                            <span className="text-[8px] leading-none text-muted-foreground">
+                              {isEn ? 'Fold' : '收起'}
+                            </span>
+                          </div>
+                        </>
+                      )}
                     </div>
-
-                    {/* Column 2: Expanded */}
+                  )}
+                  {renderPreviewUndo('horizontal')}
+                </div>
+              ) : (
+                <div className="flex shrink-0 flex-col items-center">
+                  {splitInfo.isSplitActive ? (
                     <div
-                      data-testid="rail-preview-expanded"
-                      className="flex flex-col items-center rounded-lg border border-border/80 bg-surface px-2 py-2.5"
+                      className={cn(
+                        'flex items-start gap-1',
+                        railDockPosition === 'left' ? 'flex-row-reverse' : 'flex-row',
+                      )}
                     >
-                      <span className="mb-2 text-[10px] font-medium text-muted-foreground">
-                        {isEn ? 'Expanded' : '展开态'}
-                      </span>
-                      <div className="flex flex-col items-center gap-1.5">
-                        {railBuckets.pinned.map((id) => {
-                          const Icon = RAIL_ACTION_META[id].icon;
-                          return (
-                            <div key={id} className="flex flex-col items-center gap-0.5">
-                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground">
-                                <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              </span>
-                              <span className="text-[9px] leading-none text-muted-foreground">
-                                {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
-                              </span>
-                            </div>
-                          );
-                        })}
-                        {railBuckets.more.length > 0 && (
-                          <>
-                            <div className="my-0.5 w-6 border-t border-border" />
-                            {railBuckets.more.map((id) => {
-                              const Icon = RAIL_ACTION_META[id].icon;
-                              return (
-                                <div key={id} className="flex flex-col items-center gap-0.5">
-                                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface-subtle/50 text-foreground">
-                                    <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                  </span>
-                                  <span className="text-[9px] leading-none text-muted-foreground">
-                                    {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                            <div className="flex flex-col items-center gap-0.5 pt-0.5">
-                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
-                                <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              </span>
-                              <span className="text-[9px] leading-none text-muted-foreground">
-                                {isEn ? 'Fold' : '收起'}
-                              </span>
-                            </div>
-                          </>
+                      {splitInfo.primaryIds.length > 0 && (
+                        <div className="flex flex-col items-center gap-1">
+                          {splitInfo.primaryIds.map((id) => renderPreviewMiniBtn(id))}
+                        </div>
+                      )}
+                      {splitInfo.primaryIds.length > 0 && (
+                        <div className="w-0 self-stretch border-l border-border/70" />
+                      )}
+                      <div className="flex flex-col items-center gap-1">
+                        {splitInfo.secondaryIds.map((id) =>
+                          renderPreviewMiniBtn(id, !splitInfo.splitFromPinned),
+                        )}
+                        {!splitInfo.splitFromPinned && (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
+                              {railDockPosition === 'left' ? (
+                                <ChevronRight className="h-2.5 w-2.5" strokeWidth={1.75} />
+                              ) : (
+                                <ChevronLeft className="h-2.5 w-2.5" strokeWidth={1.75} />
+                              )}
+                            </span>
+                            <span className="text-[8px] leading-none text-muted-foreground">
+                              {isEn ? 'Fold' : '收起'}
+                            </span>
+                          </div>
                         )}
                       </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="flex flex-col items-center gap-1">
+                      {railBuckets.pinned.map((id) => renderPreviewMiniBtn(id))}
+                      {railBuckets.more.length > 0 && !isExpanded && (
+                        <div className="flex flex-col items-center gap-0.5 pt-0.5">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-primary/40 bg-primary-soft/50 text-primary">
+                            <MoreHorizontal className="h-2.5 w-2.5" strokeWidth={1.75} />
+                          </span>
+                          <span className="text-[8px] leading-none font-medium text-primary">
+                            {isEn ? 'More' : '更多'}
+                          </span>
+                        </div>
+                      )}
+                      {railBuckets.more.length > 0 && isExpanded && (
+                        <>
+                          {railBuckets.pinned.length > 0 && (
+                            <div className="my-0.5 w-5 border-t border-border" />
+                          )}
+                          {railBuckets.more.map((id) => renderPreviewMiniBtn(id, true))}
+                          <div className="flex flex-col items-center gap-0.5 pt-0.5">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
+                              <ChevronUp className="h-2.5 w-2.5" strokeWidth={1.75} />
+                            </span>
+                            <span className="text-[8px] leading-none text-muted-foreground">
+                              {isEn ? 'Fold' : '收起'}
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {renderPreviewUndo('vertical')}
+                </div>
+              );
 
-                  {railBuckets.more.length === 0 && (
-                    <p className="text-[10.5px] leading-snug text-muted-foreground">
-                      {isEn
-                        ? '0 items in More — the More button & divider are hidden automatically.'
-                        : '当前「更多」区为 0 项，刷卡界面将不渲染「更多」按钮与发丝线。'}
-                    </p>
+              return (
+                <div
+                  data-testid={
+                    mode === 'collapsed' ? 'rail-preview-collapsed' : 'rail-preview-expanded'
+                  }
+                  data-dock-position={railDockPosition}
+                  data-expand-mode={railExpandMode}
+                  className="flex flex-col rounded-lg border border-border/80 bg-surface px-2 py-2 gap-2"
+                >
+                  <span className="text-center text-[10px] font-medium text-muted-foreground">
+                    {mode === 'collapsed'
+                      ? isEn
+                        ? 'Collapsed'
+                        : '未展开态'
+                      : isEn
+                        ? 'Expanded'
+                        : '展开态'}
+                  </span>
+                  {isRailHorizontal ? (
+                    <div
+                      className={cn(
+                        'flex flex-col items-center gap-2',
+                        railDockPosition === 'bottom' && 'flex-col-reverse',
+                      )}
+                    >
+                      {railPreviewCluster}
+                      {miniCardSkeleton}
+                    </div>
+                  ) : (
+                    <div
+                      className={cn(
+                        'flex items-start gap-2',
+                        railDockPosition === 'left' && 'flex-row-reverse',
+                      )}
+                    >
+                      {miniCardSkeleton}
+                      {railPreviewCluster}
+                    </div>
                   )}
                 </div>
+              );
+            };
 
-                {/* Right Streamlined Action List with Eye Switch, Up/Down Arrows & Draggable/Keyboard >-------< Divider */}
-                <div className="space-y-1 px-1.5">
-                  {Array.from({ length: railLayout.order.length + 1 }, (_, slotIdx) => {
-                    const isDividerHere = slotIdx === railLayout.moreDividerIndex;
-                    const itemId = slotIdx < railLayout.order.length ? railLayout.order[slotIdx] : null;
-                    const isHidden = itemId ? railLayout.hiddenIds.includes(itemId) : false;
-                    const meta = itemId ? RAIL_ACTION_META[itemId] : null;
-                    const ItemIcon = meta?.icon;
+            const renderDropLine = (edge: 'top' | 'bottom') => (
+              <div
+                data-testid="rail-drop-indicator"
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute inset-x-0 z-20 h-[2px] rounded-full bg-primary',
+                  edge === 'top' ? '-top-[3px]' : '-bottom-[3px]',
+                )}
+              >
+                <span className="absolute -left-1 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-primary" />
+              </div>
+            );
 
-                    return (
-                      <React.Fragment key={slotIdx}>
-                        {/* Drop target indicator above slot */}
-                        {draggingRailItem && (
-                          <div
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              setDragOverSlot(slotIdx);
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              handleRailDropAtSlot(slotIdx);
-                            }}
-                            className={cn(
-                              'h-2 rounded-full transition-colors',
-                              dragOverSlot === slotIdx ? 'bg-primary/65' : 'bg-transparent',
-                            )}
-                          />
-                        )}
+            return (
+              <div data-testid="deck-settings-rail-panel" className="space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-3">
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-foreground">
+                      {isEn ? 'Action Rail Docking & Customizer' : '闪卡操作栏方位、双轨与自定义编排'}
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {isEn
+                        ? 'Pick dock side & single/split expansion, toggle eye switches, drag rows smoothly without jumps, and drag (or focus + ↑/↓) the dashed divider (>-------<) to control More.'
+                        : '自由切换停靠方位与单/双轨展开；点击小眼睛切换显隐，平滑拖拽条目或灰色虚线（>-------<）调整顺序与分界，也可点击虚线聚焦后用 ↑/↓ 方向键微调。'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      data-testid="rail-show-all-pinned-btn"
+                      onClick={() =>
+                        commitRailLayout({
+                          ...railLayout,
+                          moreDividerIndex: railLayout.order.length,
+                        })
+                      }
+                    >
+                      {isEn ? 'Pin all (0 in More)' : '全部常态显示 (0 折叠)'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      data-testid="rail-reset-default-btn"
+                      onClick={() => commitRailLayout(DEFAULT_FLASHCARD_RAIL_LAYOUT)}
+                    >
+                      <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                      {isEn ? 'Reset' : '恢复默认'}
+                    </Button>
+                  </div>
+                </div>
 
-                        {/* Draggable & Keyboard-Adjustable Gray Dashed Divider (>-------<) extending slightly past row corners */}
-                        {isDividerHere && (
-                          <div
-                            draggable
-                            tabIndex={0}
-                            role="separator"
-                            aria-orientation="horizontal"
-                            aria-valuemin={0}
-                            aria-valuemax={railLayout.order.length}
-                            aria-valuenow={railLayout.moreDividerIndex}
-                            aria-label={
-                              isEn
-                                ? `More fold divider: ${railBuckets.pinned.length} pinned above, ${railBuckets.more.length} in More below. Drag or use Up/Down arrow keys to move.`
-                                : `常态与更多分界线：上方常态 ${railBuckets.pinned.length} 项、下方更多 ${railBuckets.more.length} 项。可拖拽或按上下方向键调整。`
-                            }
-                            data-testid="rail-more-divider"
-                            onKeyDown={(e) => {
-                              if (e.key === 'ArrowUp') {
-                                e.preventDefault();
-                                moveRailDividerTo(railLayout.moreDividerIndex - 1);
-                              } else if (e.key === 'ArrowDown') {
-                                e.preventDefault();
-                                moveRailDividerTo(railLayout.moreDividerIndex + 1);
-                              } else if (e.key === 'Home') {
-                                e.preventDefault();
-                                moveRailDividerTo(0);
-                              } else if (e.key === 'End') {
-                                e.preventDefault();
-                                moveRailDividerTo(railLayout.order.length);
+                {/* Dock Position (Left / Right / Top / Bottom) & Expand Mode (Single / Split) Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-surface-subtle/30 px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-medium text-foreground whitespace-nowrap">
+                      {isEn ? 'Dock Position' : '停靠方位'}
+                    </span>
+                    <SegmentedControl<FlashcardRailDockPosition>
+                      size="xs"
+                      items={dockPositionOptions}
+                      value={railDockPosition}
+                      onChange={(nextPos) =>
+                        commitRailLayout({
+                          ...railLayout,
+                          dockPosition: nextPos,
+                        })
+                      }
+                      ariaLabel={isEn ? 'Flashcard rail dock position' : '闪卡操作栏停靠方位'}
+                      data-testid="rail-dock-position-control"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-medium text-foreground whitespace-nowrap">
+                      {isEn ? 'Expansion' : '展开形态'}
+                    </span>
+                    <SegmentedControl<FlashcardRailExpandMode>
+                      size="xs"
+                      items={expandModeOptions}
+                      value={railExpandMode}
+                      onChange={(nextMode) =>
+                        commitRailLayout({
+                          ...railLayout,
+                          expandMode: nextMode,
+                        })
+                      }
+                      ariaLabel={isEn ? 'Flashcard rail expansion mode' : '闪卡操作栏展开形态'}
+                      data-testid="rail-expand-mode-control"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)] items-start">
+                  {/* Left Live Dual-State Preview reflecting chosen Dock Position & Single/Split Mode */}
+                  <div className="rounded-xl border border-border bg-surface-subtle/35 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-foreground">
+                      <span>{isEn ? 'Live Rail Preview' : '双态实时预览'}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {railBuckets.pinned.length}+{railBuckets.more.length}
+                      </span>
+                    </div>
+
+                    <div
+                      className={cn(
+                        'grid gap-2.5',
+                        isRailHorizontal ? 'grid-cols-1' : 'grid-cols-2',
+                      )}
+                    >
+                      {renderPreviewStateCard('collapsed')}
+                      {renderPreviewStateCard('expanded')}
+                    </div>
+
+                    {railBuckets.more.length === 0 ? (
+                      <p className="text-[10.5px] leading-snug text-muted-foreground">
+                        {isEn
+                          ? '0 items in More — the More button is hidden automatically.'
+                          : '当前「更多」区为 0 项，刷卡界面将不渲染「更多」按钮。'}
+                      </p>
+                    ) : railExpandMode === 'split' ? (
+                      <p className="text-[10.5px] leading-snug text-muted-foreground">
+                        {isRailHorizontal
+                          ? isEn
+                            ? 'Split mode puts expanded actions on a compact second row.'
+                            : '双行展开将「更多」操作折排至第二横行，视野更紧凑。'
+                          : isEn
+                            ? 'Split mode expands beside the primary column, cutting rail height nearly in half for short cards.'
+                            : '双列展开在主列外侧紧凑并排，展开高度直降近半，短卡更匀称。'}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {/* Right Action List with Zero-Jump, Zero-Ghost Pointer Events DnD */}
+                  <div
+                    data-testid="rail-sortable-list"
+                    className="space-y-1 px-1.5"
+                  >
+                    {Array.from({ length: railLayout.order.length + 1 }, (_, slotIdx) => {
+                      const isDividerHere = slotIdx === railLayout.moreDividerIndex;
+                      const itemId =
+                        slotIdx < railLayout.order.length ? railLayout.order[slotIdx] : null;
+                      const isHidden = itemId ? railLayout.hiddenIds.includes(itemId) : false;
+                      const meta = itemId ? RAIL_ACTION_META[itemId] : null;
+                      const ItemIcon = meta?.icon;
+
+                      const isDraggingThisAction = Boolean(
+                        pointerDrag?.active &&
+                          pointerDrag.kind === 'action' &&
+                          pointerDrag.actionId === itemId,
+                      );
+                      const isDraggingDivider = Boolean(
+                        pointerDrag?.active && pointerDrag.kind === 'divider',
+                      );
+
+                      // Zero-layout-height drop indicator placement (guaranteed 0px list height shift)
+                      const showDividerTopLine = Boolean(
+                        isDividerHere &&
+                          pointerDrag?.active &&
+                          pointerDrag.kind === 'action' &&
+                          pointerDrag.targetSlot === railLayout.moreDividerIndex &&
+                          pointerDrag.dividerDropSide === 'above',
+                      );
+                      const showDividerBottomLine = Boolean(
+                        isDividerHere &&
+                          pointerDrag?.active &&
+                          pointerDrag.kind === 'action' &&
+                          pointerDrag.targetSlot === railLayout.moreDividerIndex &&
+                          pointerDrag.dividerDropSide === 'below',
+                      );
+                      const showRowTopLine = Boolean(
+                        itemId &&
+                          pointerDrag?.active &&
+                          pointerDrag.targetSlot === slotIdx &&
+                          (pointerDrag.kind === 'divider' ||
+                            pointerDrag.targetSlot !== railLayout.moreDividerIndex),
+                      );
+                      const showRowBottomLine = Boolean(
+                        itemId &&
+                          slotIdx === railLayout.order.length - 1 &&
+                          pointerDrag?.active &&
+                          pointerDrag.targetSlot === railLayout.order.length &&
+                          (pointerDrag.kind === 'divider' ||
+                            railLayout.moreDividerIndex !== railLayout.order.length),
+                      );
+
+                      return (
+                        <React.Fragment key={slotIdx}>
+                          {/* Pointer-Draggable & Keyboard-Adjustable Gray Dashed Divider (>-------<) */}
+                          {isDividerHere && (
+                            <div
+                              ref={(el) => {
+                                railDividerElRef.current = el;
+                              }}
+                              tabIndex={0}
+                              role="separator"
+                              aria-orientation="horizontal"
+                              aria-valuemin={0}
+                              aria-valuemax={railLayout.order.length}
+                              aria-valuenow={railLayout.moreDividerIndex}
+                              aria-label={
+                                isEn
+                                  ? `More fold divider: ${railBuckets.pinned.length} pinned above, ${railBuckets.more.length} in More below. Drag or use Up/Down arrow keys to move.`
+                                  : `常态与更多分界线：上方常态 ${railBuckets.pinned.length} 项、下方更多 ${railBuckets.more.length} 项。可拖拽或按上下方向键调整。`
                               }
-                            }}
-                            onDragStart={(e) => {
-                              setDraggingRailItem('divider');
-                              e.dataTransfer.effectAllowed = 'move';
-                              e.dataTransfer.setData('text/plain', 'divider');
-                            }}
-                            onDragEnd={() => {
-                              setDraggingRailItem(null);
-                              setDragOverSlot(null);
-                            }}
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              setDragOverSlot(slotIdx);
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              handleRailDropAtSlot(slotIdx);
-                            }}
-                            title={
-                              isEn
-                                ? 'Drag up/down or focus and press ↑/↓ keys to adjust where "More" starts'
-                                : '上下拖动虚线，或点击聚焦后直接按 ↑/↓ 方向键调整分界位置'
-                            }
-                            className="group -mx-1.5 -my-0.5 flex h-4 items-center gap-0.5 rounded px-0 text-muted-foreground select-none cursor-grab active:cursor-grabbing hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                          >
-                            <ChevronRight
-                              className="h-3.5 w-3.5 -mr-1 shrink-0 text-muted-foreground/80 group-hover:text-primary group-focus-visible:text-primary transition-colors"
-                              strokeWidth={1.75}
-                              aria-hidden="true"
-                            />
-                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/60 group-hover:border-primary/65 group-focus-visible:border-primary transition-colors" />
-                            <span className="shrink-0 bg-surface px-1.5 text-[10px] font-medium leading-none text-muted-foreground group-hover:text-foreground transition-colors">
-                              {isEn
-                                ? `Pinned (${railBuckets.pinned.length}) · More (${railBuckets.more.length})`
-                                : `上方常态 (${railBuckets.pinned.length}) · 下方更多 (${railBuckets.more.length})`}
-                            </span>
-                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/60 group-hover:border-primary/65 group-focus-visible:border-primary transition-colors" />
-                            <ChevronLeft
-                              className="h-3.5 w-3.5 -ml-1 shrink-0 text-muted-foreground/80 group-hover:text-primary group-focus-visible:text-primary transition-colors"
-                              strokeWidth={1.75}
-                              aria-hidden="true"
-                            />
-                          </div>
-                        )}
+                              data-testid="rail-more-divider"
+                              onPointerDown={(e) => startRailPointerDrag(e, 'divider')}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowUp') {
+                                  e.preventDefault();
+                                  moveRailDividerTo(railLayout.moreDividerIndex - 1);
+                                } else if (e.key === 'ArrowDown') {
+                                  e.preventDefault();
+                                  moveRailDividerTo(railLayout.moreDividerIndex + 1);
+                                } else if (e.key === 'Home') {
+                                  e.preventDefault();
+                                  moveRailDividerTo(0);
+                                } else if (e.key === 'End') {
+                                  e.preventDefault();
+                                  moveRailDividerTo(railLayout.order.length);
+                                }
+                              }}
+                              title={
+                                isEn
+                                  ? 'Drag up/down or focus and press ↑/↓ keys to adjust where "More" starts'
+                                  : '上下拖动虚线，或点击聚焦后直接按 ↑/↓ 方向键调整分界位置'
+                              }
+                              className={cn(
+                                'group relative -mx-1.5 -my-0.5 flex h-4 items-center gap-0.5 rounded px-0 text-muted-foreground select-none touch-none cursor-grab active:cursor-grabbing hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                                isDraggingDivider && 'opacity-30',
+                              )}
+                            >
+                              {showDividerTopLine && renderDropLine('top')}
+                              {showDividerBottomLine && renderDropLine('bottom')}
+                              <ChevronRight
+                                className="h-3.5 w-3.5 -mr-1 shrink-0 text-muted-foreground/80 group-hover:text-primary group-focus-visible:text-primary transition-colors"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
+                              <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/60 group-hover:border-primary/65 group-focus-visible:border-primary transition-colors" />
+                              <span className="shrink-0 bg-surface px-1.5 text-[10px] font-medium leading-none text-muted-foreground group-hover:text-foreground transition-colors">
+                                {isEn
+                                  ? `Pinned (${railBuckets.pinned.length}) · More (${railBuckets.more.length})`
+                                  : `上方常态 (${railBuckets.pinned.length}) · 下方更多 (${railBuckets.more.length})`}
+                              </span>
+                              <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/60 group-hover:border-primary/65 group-focus-visible:border-primary transition-colors" />
+                              <ChevronLeft
+                                className="h-3.5 w-3.5 -ml-1 shrink-0 text-muted-foreground/80 group-hover:text-primary group-focus-visible:text-primary transition-colors"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
+                            </div>
+                          )}
 
-                        {/* Action Row */}
-                        {itemId && meta && ItemIcon && (
+                          {/* Action Row (Zero-Jump Slot + Solid Floating Preview via Pointer Events) */}
+                          {itemId && meta && ItemIcon && (
+                            <div
+                              ref={(el) => {
+                                if (el) railRowElsRef.current.set(itemId, el);
+                                else railRowElsRef.current.delete(itemId);
+                              }}
+                              data-testid={`rail-row-${itemId}`}
+                              data-dragging={isDraggingThisAction ? 'true' : undefined}
+                              onPointerDown={(e) => startRailPointerDrag(e, 'action', itemId)}
+                              className={cn(
+                                'relative flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-colors select-none touch-none cursor-grab active:cursor-grabbing',
+                                isDraggingThisAction
+                                  ? 'border-dashed border-primary/45 bg-primary-soft/15'
+                                  : isHidden
+                                    ? 'border-dashed border-border/60 bg-surface-subtle/30 opacity-45'
+                                    : 'border-border bg-surface hover:border-primary/40',
+                              )}
+                            >
+                              {showRowTopLine && renderDropLine('top')}
+                              {showRowBottomLine && renderDropLine('bottom')}
+
+                              <div
+                                className={cn(
+                                  'flex min-w-0 flex-1 items-center gap-2',
+                                  isDraggingThisAction && 'opacity-0 pointer-events-none',
+                                )}
+                              >
+                                <GripVertical
+                                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/65"
+                                  strokeWidth={1.75}
+                                />
+                                <ItemIcon
+                                  className={cn(
+                                    'h-3.5 w-3.5 shrink-0',
+                                    isHidden ? 'text-muted-foreground' : 'text-foreground/85',
+                                  )}
+                                  strokeWidth={1.75}
+                                />
+                                <span
+                                  className={cn(
+                                    'truncate font-medium',
+                                    isHidden
+                                      ? 'text-muted-foreground line-through'
+                                      : 'text-foreground',
+                                  )}
+                                >
+                                  {isEn ? meta.labelEn : meta.labelZh}
+                                </span>
+                              </div>
+
+                              <div
+                                className={cn(
+                                  'flex shrink-0 items-center gap-1',
+                                  isDraggingThisAction && 'opacity-0 pointer-events-none',
+                                )}
+                              >
+                                <button
+                                  type="button"
+                                  data-testid={`rail-toggle-vis-${itemId}`}
+                                  aria-pressed={!isHidden}
+                                  aria-label={
+                                    isHidden
+                                      ? isEn
+                                        ? `Show ${meta.labelEn}`
+                                        : `显示${meta.labelZh}`
+                                      : isEn
+                                        ? `Hide ${meta.labelEn}`
+                                        : `隐藏${meta.labelZh}`
+                                  }
+                                  title={
+                                    isHidden
+                                      ? isEn
+                                        ? 'Hidden — click to show'
+                                        : '已隐藏 · 点击重新显示'
+                                      : isEn
+                                        ? 'Visible — click to hide'
+                                        : '已显示 · 点击隐藏'
+                                  }
+                                  onClick={() => toggleRailActionVisible(itemId)}
+                                  className={cn(
+                                    'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer',
+                                    isHidden
+                                      ? 'text-muted-foreground hover:bg-surface hover:text-foreground'
+                                      : 'text-foreground/80 hover:bg-surface-subtle hover:text-primary',
+                                  )}
+                                >
+                                  {isHidden ? (
+                                    <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  data-testid={`rail-move-up-${itemId}`}
+                                  disabled={slotIdx === 0}
+                                  aria-label={
+                                    isEn ? `Move ${meta.labelEn} up` : `上移${meta.labelZh}`
+                                  }
+                                  onClick={() => moveRailActionBy(itemId, -1)}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-25 cursor-pointer"
+                                >
+                                  <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`rail-move-down-${itemId}`}
+                                  disabled={slotIdx === railLayout.order.length - 1}
+                                  aria-label={
+                                    isEn ? `Move ${meta.labelEn} down` : `下移${meta.labelZh}`
+                                  }
+                                  onClick={() => moveRailActionBy(itemId, 1)}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-25 cursor-pointer"
+                                >
+                                  <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 100% Opaque Solid Floating Drag Preview Card (zero ghost overlap, zero layout shift) */}
+                {pointerDrag?.active &&
+                  createPortal(
+                    pointerDrag.kind === 'action' && pointerDrag.actionId ? (
+                      (() => {
+                        const dragMeta = RAIL_ACTION_META[pointerDrag.actionId];
+                        const DragIcon = dragMeta.icon;
+                        const dragHidden = railLayout.hiddenIds.includes(pointerDrag.actionId);
+                        return (
                           <div
-                            draggable
-                            data-testid={`rail-row-${itemId}`}
-                            onDragStart={(e) => {
-                              setDraggingRailItem(itemId);
-                              e.dataTransfer.effectAllowed = 'move';
-                              e.dataTransfer.setData('text/plain', itemId);
+                            data-testid="rail-drag-floating-card"
+                            style={{
+                              left: pointerDrag.clientX - pointerDrag.offsetX,
+                              top: pointerDrag.clientY - pointerDrag.offsetY,
+                              width: pointerDrag.width,
                             }}
-                            onDragEnd={() => {
-                              setDraggingRailItem(null);
-                              setDragOverSlot(null);
-                            }}
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const isLowerHalf = e.clientY > rect.top + rect.height / 2;
-                              setDragOverSlot(isLowerHalf ? slotIdx + 1 : slotIdx);
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const isLowerHalf = e.clientY > rect.top + rect.height / 2;
-                              handleRailDropAtSlot(isLowerHalf ? slotIdx + 1 : slotIdx);
-                            }}
-                            className={cn(
-                              'flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-all select-none cursor-grab active:cursor-grabbing',
-                              isHidden
-                                ? 'border-dashed border-border/60 bg-surface-subtle/30 opacity-45'
-                                : 'border-border bg-surface hover:border-primary/40',
-                              draggingRailItem === itemId && 'opacity-50 ring-1 ring-primary/40',
-                            )}
+                            className="fixed pointer-events-none z-[var(--z-popover,70)] flex items-center justify-between gap-2 rounded-lg border border-primary bg-surface px-2.5 py-1.5 text-xs shadow-xl scale-[1.01]"
                           >
                             <div className="flex min-w-0 flex-1 items-center gap-2">
                               <GripVertical
-                                className="h-3.5 w-3.5 shrink-0 text-muted-foreground/65"
+                                className="h-3.5 w-3.5 shrink-0 text-primary"
                                 strokeWidth={1.75}
                               />
-                              <ItemIcon
+                              <DragIcon
                                 className={cn(
                                   'h-3.5 w-3.5 shrink-0',
-                                  isHidden ? 'text-muted-foreground' : 'text-foreground/85',
+                                  dragHidden ? 'text-muted-foreground' : 'text-primary',
                                 )}
                                 strokeWidth={1.75}
                               />
                               <span
                                 className={cn(
-                                  'truncate font-medium',
-                                  isHidden ? 'text-muted-foreground line-through' : 'text-foreground',
+                                  'truncate font-semibold',
+                                  dragHidden
+                                    ? 'text-muted-foreground line-through'
+                                    : 'text-foreground',
                                 )}
                               >
-                                {isEn ? meta.labelEn : meta.labelZh}
+                                {isEn ? dragMeta.labelEn : dragMeta.labelZh}
                               </span>
                             </div>
-
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                data-testid={`rail-toggle-vis-${itemId}`}
-                                aria-pressed={!isHidden}
-                                aria-label={
-                                  isHidden
-                                    ? isEn
-                                      ? `Show ${meta.labelEn}`
-                                      : `显示${meta.labelZh}`
-                                    : isEn
-                                      ? `Hide ${meta.labelEn}`
-                                      : `隐藏${meta.labelZh}`
-                                }
-                                title={
-                                  isHidden
-                                    ? isEn
-                                      ? 'Hidden — click to show'
-                                      : '已隐藏 · 点击重新显示'
-                                    : isEn
-                                      ? 'Visible — click to hide'
-                                      : '已显示 · 点击隐藏'
-                                }
-                                onClick={() => toggleRailActionVisible(itemId)}
-                                className={cn(
-                                  'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer',
-                                  isHidden
-                                    ? 'text-muted-foreground hover:bg-surface hover:text-foreground'
-                                    : 'text-foreground/80 hover:bg-surface-subtle hover:text-primary',
-                                )}
-                              >
-                                {isHidden ? (
-                                  <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                ) : (
-                                  <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                )}
-                              </button>
-
-                              <button
-                                type="button"
-                                data-testid={`rail-move-up-${itemId}`}
-                                disabled={slotIdx === 0}
-                                aria-label={isEn ? `Move ${meta.labelEn} up` : `上移${meta.labelZh}`}
-                                onClick={() => moveRailActionBy(itemId, -1)}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-25 cursor-pointer"
-                              >
-                                <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`rail-move-down-${itemId}`}
-                                disabled={slotIdx === railLayout.order.length - 1}
-                                aria-label={isEn ? `Move ${meta.labelEn} down` : `下移${meta.labelZh}`}
-                                onClick={() => moveRailActionBy(itemId, 1)}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-25 cursor-pointer"
-                              >
-                                <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
-                              </button>
-                            </div>
+                            <span className="shrink-0 font-mono text-[10px] text-primary">
+                              {dragHidden
+                                ? isEn
+                                  ? 'Hidden'
+                                  : '隐藏'
+                                : isEn
+                                  ? 'Moving'
+                                  : '移动中'}
+                            </span>
                           </div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
+                        );
+                      })()
+                    ) : (
+                      <div
+                        data-testid="rail-drag-floating-divider"
+                        style={{
+                          left: pointerDrag.clientX - pointerDrag.offsetX,
+                          top: pointerDrag.clientY - pointerDrag.offsetY,
+                          width: pointerDrag.width,
+                        }}
+                        className="fixed pointer-events-none z-[var(--z-popover,70)] flex h-6 items-center gap-1 rounded-md border border-primary bg-surface px-2 text-[10px] font-semibold text-primary shadow-xl scale-[1.01]"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <div className="h-0 flex-1 border-t border-dashed border-primary/70" />
+                        <span className="shrink-0">
+                          {isEn ? 'Pinned · More Divider' : '常态 · 更多分界线'}
+                        </span>
+                        <div className="h-0 flex-1 border-t border-dashed border-primary/70" />
+                        <ChevronLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      </div>
+                    ),
+                    document.body,
+                  )}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Footer (C9 .sk-modal-footer) */}

@@ -33,6 +33,7 @@ import {
   isLocalFileOnlyActive,
 } from '@/engine/local-file-mount';
 import { useStudy } from '@/engine/study-context';
+import { UnifiedDateTimePicker } from '@/components/ui/unified-datetime-picker';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,6 +42,7 @@ import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-f
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { PageSheet } from '@/components/ui/page-sheet';
 import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
 import {
   SupportiveExitDialog,
@@ -494,7 +496,7 @@ export function ErrorNotebook() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 pb-12">
+    <>
       <SupportiveExitDialog
         open={exitDialogOpen}
         onOpenChange={setExitDialogOpen}
@@ -505,6 +507,8 @@ export function ErrorNotebook() {
         onContinue={() => setExitDialogOpen(false)}
         onConfirmExit={() => navigate({ view: 'dashboard' })}
       />
+      <PageSheet className="mb-12">
+      <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-sem-core">
@@ -671,11 +675,12 @@ export function ErrorNotebook() {
         data-testid="error-notebook-tabs"
         size="md"
       />
+      </div>
 
       {/* TAB 1: Wrong Items */}
       {activeTab === 'errors' && (
         wrongItems.length === 0 ? (
-          <div className="border-b border-border/75 py-12 px-4 text-center space-y-3">
+          <div className="rounded-xl border border-border/75 bg-surface-subtle/25 py-12 px-4 text-center space-y-3">
             <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
             <h2 className="text-base font-semibold">{t('errors.emptyAll')}</h2>
             <p className="text-sm text-muted-foreground">
@@ -800,37 +805,41 @@ export function ErrorNotebook() {
                       />
 
                       {errorDateFilter.preset === 'custom' && (
-                        <div className="inline-flex items-center gap-1">
-                          <input
-                            type="date"
-                            aria-label={locale === 'en' ? 'Start date' : '开始日期'}
+                        <div className="inline-flex flex-wrap items-center gap-1.5">
+                          <UnifiedDateTimePicker
+                            mode="date"
+                            size="sm"
+                            ariaLabel={locale === 'en' ? 'Start date' : '开始日期'}
+                            placeholder={locale === 'en' ? 'Start date' : '开始日期'}
                             data-testid="errors-date-bar-from"
                             value={errorDateFilter.fromDate}
-                            max={errorDateFilter.toDate || undefined}
-                            onChange={(e) =>
+                            maxDate={errorDateFilter.toDate || undefined}
+                            onChange={(next) =>
                               setErrorDateFilter({
                                 preset: 'custom',
-                                fromDate: e.target.value,
+                                fromDate: next,
                                 toDate: errorDateFilter.toDate,
                               })
                             }
-                            className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                            className="w-[152px]"
                           />
                           <span className="text-muted-foreground">—</span>
-                          <input
-                            type="date"
-                            aria-label={locale === 'en' ? 'End date' : '结束日期'}
+                          <UnifiedDateTimePicker
+                            mode="date"
+                            size="sm"
+                            ariaLabel={locale === 'en' ? 'End date' : '结束日期'}
+                            placeholder={locale === 'en' ? 'End date' : '结束日期'}
                             data-testid="errors-date-bar-to"
                             value={errorDateFilter.toDate}
-                            min={errorDateFilter.fromDate || undefined}
-                            onChange={(e) =>
+                            minDate={errorDateFilter.fromDate || undefined}
+                            onChange={(next) =>
                               setErrorDateFilter({
                                 preset: 'custom',
                                 fromDate: errorDateFilter.fromDate,
-                                toDate: e.target.value,
+                                toDate: next,
                               })
                             }
-                            className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                            className="w-[152px]"
                           />
                         </div>
                       )}
@@ -954,7 +963,7 @@ export function ErrorNotebook() {
               selectedAssessTypes.length > 0) ? (
               <div
                 data-testid="errors-filtered-empty-state"
-                className="border-b border-border/75 py-10 px-4 text-center space-y-2.5"
+                className="rounded-xl border border-border/75 bg-surface-subtle/25 py-10 px-4 text-center space-y-2.5"
               >
                 <p className="text-sm font-medium text-foreground">
                   {locale === 'en'
@@ -1002,7 +1011,7 @@ export function ErrorNotebook() {
                       )}
                       <article
                         data-testid="error-item-card"
-                        className="border-b border-border/75 border-l-[3px] border-l-sem-core bg-transparent pl-4 pr-1 py-4 space-y-3"
+                        className="rounded-xl border border-border/75 border-l-[3px] border-l-sem-core bg-surface px-4 py-4 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1245,37 +1254,41 @@ export function ErrorNotebook() {
                     />
 
                     {weakDateFilter.preset === 'custom' && (
-                      <div className="inline-flex items-center gap-1">
-                        <input
-                          type="date"
-                          aria-label={locale === 'en' ? 'Start date' : '开始日期'}
+                      <div className="inline-flex flex-wrap items-center gap-1.5">
+                        <UnifiedDateTimePicker
+                          mode="date"
+                          size="sm"
+                          ariaLabel={locale === 'en' ? 'Start date' : '开始日期'}
+                          placeholder={locale === 'en' ? 'Start date' : '开始日期'}
                           data-testid="weak-date-bar-from"
                           value={weakDateFilter.fromDate}
-                          max={weakDateFilter.toDate || undefined}
-                          onChange={(e) =>
+                          maxDate={weakDateFilter.toDate || undefined}
+                          onChange={(next) =>
                             setWeakDateFilter({
                               preset: 'custom',
-                              fromDate: e.target.value,
+                              fromDate: next,
                               toDate: weakDateFilter.toDate,
                             })
                           }
-                          className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                          className="w-[152px]"
                         />
                         <span className="text-muted-foreground">—</span>
-                        <input
-                          type="date"
-                          aria-label={locale === 'en' ? 'End date' : '结束日期'}
+                        <UnifiedDateTimePicker
+                          mode="date"
+                          size="sm"
+                          ariaLabel={locale === 'en' ? 'End date' : '结束日期'}
+                          placeholder={locale === 'en' ? 'End date' : '结束日期'}
                           data-testid="weak-date-bar-to"
                           value={weakDateFilter.toDate}
-                          min={weakDateFilter.fromDate || undefined}
-                          onChange={(e) =>
+                          minDate={weakDateFilter.fromDate || undefined}
+                          onChange={(next) =>
                             setWeakDateFilter({
                               preset: 'custom',
                               fromDate: weakDateFilter.fromDate,
-                              toDate: e.target.value,
+                              toDate: next,
                             })
                           }
-                          className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                          className="w-[152px]"
                         />
                       </div>
                     )}
@@ -1339,7 +1352,7 @@ export function ErrorNotebook() {
           })()}
 
           {weakAggregation.totalCount === 0 ? (
-            <div className="border-b border-border/75 py-12 px-4 text-center space-y-3">
+            <div className="rounded-xl border border-border/75 bg-surface-subtle/25 py-12 px-4 text-center space-y-3">
               <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
               <h2 className="text-base font-semibold">
                 {locale === 'en' ? 'No Weak Concepts Right Now' : '当前暂无薄弱知识点'}
@@ -1351,7 +1364,7 @@ export function ErrorNotebook() {
               </p>
             </div>
           ) : filteredWeakEntries.length === 0 ? (
-            <div className="border-b border-border/75 py-10 px-4 text-center space-y-2.5">
+            <div className="rounded-xl border border-border/75 bg-surface-subtle/25 py-10 px-4 text-center space-y-2.5">
               <p className="text-sm font-medium text-foreground">
                 {locale === 'en'
                   ? 'No weak concepts match the selected filters'
@@ -1417,7 +1430,7 @@ export function ErrorNotebook() {
                       <article
                         data-testid="weak-concept-card"
                         data-concept-id={entry.conceptId}
-                        className="border-b border-border/75 border-l-[3px] border-l-sem-warn bg-transparent pl-4 pr-1 py-4 space-y-3"
+                        className="rounded-xl border border-border/75 border-l-[3px] border-l-sem-warn bg-surface px-4 py-4 space-y-3"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2.5">
                           <div className="min-w-0 flex-1 space-y-1.5">
@@ -1582,6 +1595,7 @@ export function ErrorNotebook() {
           )}
         </div>
       )}
-    </div>
+      </PageSheet>
+    </>
   );
 }

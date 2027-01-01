@@ -74,11 +74,15 @@ export function AssessmentTypeDualAxisChart({
   selectedTypes,
   onSelectType,
   onDrillType,
+  resetSignal,
+  onDirtyChange,
 }: {
   types: readonly AssessmentTypeDiagnostic[];
   selectedTypes: readonly AssessmentType[];
   onSelectType: (type: AssessmentType) => void;
   onDrillType?: (type: AssessmentType) => void;
+  resetSignal?: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -88,6 +92,22 @@ export function AssessmentTypeDualAxisChart({
   const [showAccuracyLine, setShowAccuracyLine] = useState(true);
   const [showBudgetTicks, setShowBudgetTicks] = useState(true);
   const [hoveredLegend, setHoveredLegend] = useState<'duration' | 'accuracy' | 'budget' | null>(null);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    setHovered(null);
+    setShowAllTypes(false);
+    setShowDurationBars(true);
+    setShowAccuracyLine(true);
+    setShowBudgetTicks(true);
+    setHoveredLegend(null);
+  }, [resetSignal]);
+
+  const isInternalDirty =
+    showAllTypes || !showDurationBars || !showAccuracyLine || !showBudgetTicks;
+  useEffect(() => {
+    onDirtyChange?.(isInternalDirty);
+  }, [isInternalDirty, onDirtyChange]);
 
   if (types.length === 0) {
     return (
@@ -436,6 +456,8 @@ export function DifficultyLadderAndMatrixChart({
   selectedTypes,
   selectedTiers,
   onSelectMatrixCell,
+  resetSignal,
+  onDirtyChange,
 }: {
   bands: readonly DifficultyBandDiagnostic[];
   cliff: { detected: boolean; summaryZh: string; summaryEn: string } | null;
@@ -451,10 +473,21 @@ export function DifficultyLadderAndMatrixChart({
     tier?: DifficultyTier3;
     type: AssessmentType;
   }) => void;
+  resetSignal?: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const [subMode, setSubMode] = useState<'ladder' | 'unit_matrix' | 'tier_matrix'>('ladder');
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    setSubMode('ladder');
+  }, [resetSignal]);
+
+  useEffect(() => {
+    onDirtyChange?.(subMode !== 'ladder');
+  }, [subMode, onDirtyChange]);
 
   const canUnitMatrix = unitByType.rows.length > 0 && unitByType.cols.length > 0;
   const canTierMatrix = difficultyTierByType.rows.length > 0 && difficultyTierByType.cols.length > 0;
@@ -710,6 +743,8 @@ export function GapFirstNightingaleRoseChart({
   selectedConceptIds,
   onSelectModule,
   onSelectConcept,
+  resetSignal,
+  onDirtyChange,
 }: {
   modules: readonly ModuleDiagnosticRow[];
   concepts: readonly ConceptRemediationRow[];
@@ -717,6 +752,8 @@ export function GapFirstNightingaleRoseChart({
   selectedConceptIds: readonly string[];
   onSelectModule: (moduleId: string) => void;
   onSelectConcept: (conceptId: string) => void;
+  resetSignal?: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -725,6 +762,21 @@ export function GapFirstNightingaleRoseChart({
   const [hoveredSliceId, setHoveredSliceId] = useState<string | null>(null);
   const [selectedTiers, setSelectedTiers] = useState<Array<'weak' | 'warn' | 'solid'>>([]);
   const [hoveredTier, setHoveredTier] = useState<'weak' | 'warn' | 'solid' | null>(null);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    setGranularity('module');
+    setActiveSliceId(null);
+    setHoveredSliceId(null);
+    setSelectedTiers([]);
+    setHoveredTier(null);
+  }, [resetSignal]);
+
+  const isInternalDirty =
+    granularity !== 'module' || activeSliceId !== null || selectedTiers.length > 0;
+  useEffect(() => {
+    onDirtyChange?.(isInternalDirty);
+  }, [isInternalDirty, onDirtyChange]);
 
   const getSliceTier = (pct: number): 'weak' | 'warn' | 'solid' =>
     pct >= 80 ? 'solid' : pct >= 60 ? 'warn' : 'weak';
@@ -1202,17 +1254,30 @@ export function SelfVsExamDumbbellChart({
   selectedModuleIds,
   onSelectModule,
   defaultShowAll = false,
+  resetSignal,
+  onDirtyChange,
 }: {
   modules: readonly ModuleDiagnosticRow[];
   adaptiveProfile: AdaptiveSignalProfile;
   selectedModuleIds: readonly string[];
   onSelectModule: (moduleId: string) => void;
   defaultShowAll?: boolean;
+  resetSignal?: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const [showAll, setShowAll] = useState(defaultShowAll);
   const hasMasteryRatings = adaptiveProfile.masteryRatingTier !== 'degraded';
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    setShowAll(defaultShowAll);
+  }, [resetSignal, defaultShowAll]);
+
+  useEffect(() => {
+    onDirtyChange?.(showAll !== defaultShowAll);
+  }, [showAll, defaultShowAll, onDirtyChange]);
 
   if (modules.length === 0) {
     return (
@@ -1392,7 +1457,22 @@ export function SelfVsExamDumbbellChart({
 // 5. Full-Exam Pacing Pulse (Quick Range Pills + Desktop Brush Selection)
 // ---------------------------------------------------------------------------
 
-type PacingBarSeriesKey = 'correct' | 'missed' | 'time_sink';
+export type PacingBarSeriesKey = 'correct' | 'missed' | 'time_sink';
+
+export const PACING_SERIES_COMPATIBLE_QUADRANTS: Record<
+  PacingBarSeriesKey,
+  readonly SpeedAccuracyQuadrant[]
+> = {
+  correct: ['fast_right', 'slow_right'],
+  missed: ['fast_wrong', 'slow_wrong'],
+  time_sink: ['slow_wrong'],
+};
+
+export function getFactPacingSeries(
+  fact: Pick<QuestionDiagnosticFact, 'isCorrect' | 'isTimeSink'>,
+): PacingBarSeriesKey {
+  return fact.isTimeSink ? 'time_sink' : fact.isCorrect ? 'correct' : 'missed';
+}
 
 export function PacingPulseChart({
   pacing,
@@ -1402,6 +1482,14 @@ export function PacingPulseChart({
   highlightedQuadrants,
   hoveredQuadrant,
   onHoverQuadrant,
+  selectedSeries: controlledSelectedSeries,
+  onToggleSeries,
+  showBudgetLine: controlledShowBudgetLine,
+  onToggleBudgetLine,
+  showMaLine: controlledShowMaLine,
+  onToggleMaLine,
+  resetSignal,
+  onPinnedChange,
   onSelectRange,
   onToggleOverBudget,
   onClickQuestion,
@@ -1413,6 +1501,14 @@ export function PacingPulseChart({
   highlightedQuadrants?: readonly SpeedAccuracyQuadrant[];
   hoveredQuadrant?: SpeedAccuracyQuadrant | null;
   onHoverQuadrant?: (quadrant: SpeedAccuracyQuadrant | null) => void;
+  selectedSeries?: readonly PacingBarSeriesKey[];
+  onToggleSeries?: (series: PacingBarSeriesKey) => void;
+  showBudgetLine?: boolean;
+  onToggleBudgetLine?: () => void;
+  showMaLine?: boolean;
+  onToggleMaLine?: () => void;
+  resetSignal?: number;
+  onPinnedChange?: (hasPinned: boolean) => void;
   onSelectRange: (range: [number, number] | undefined) => void;
   onToggleOverBudget: () => void;
   onClickQuestion?: (questionId: string) => void;
@@ -1422,10 +1518,10 @@ export function PacingPulseChart({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const [customTooltipOpen, setCustomTooltipOpen] = useState(false);
-  const [selectedSeries, setSelectedSeries] = useState<PacingBarSeriesKey[]>([]);
+  const [localSelectedSeries, setLocalSelectedSeries] = useState<PacingBarSeriesKey[]>([]);
   const [hoveredSeries, setHoveredSeries] = useState<PacingBarSeriesKey | null>(null);
-  const [showBudgetLine, setShowBudgetLine] = useState(true);
-  const [showMaLine, setShowMaLine] = useState(true);
+  const [localShowBudgetLine, setLocalShowBudgetLine] = useState(true);
+  const [localShowMaLine, setLocalShowMaLine] = useState(true);
   const [hoveredRefLine, setHoveredRefLine] = useState<'budget' | 'ma' | null>(null);
   const [brushDrag, setBrushDrag] = useState<{
     start: number;
@@ -1435,6 +1531,45 @@ export function PacingPulseChart({
   } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const customPillWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedSeries = controlledSelectedSeries ?? localSelectedSeries;
+  const showBudgetLine = controlledShowBudgetLine ?? localShowBudgetLine;
+  const showMaLine = controlledShowMaLine ?? localShowMaLine;
+
+  const handleToggleSeries = (series: PacingBarSeriesKey) => {
+    if (onToggleSeries) {
+      onToggleSeries(series);
+    } else {
+      setLocalSelectedSeries((prev) => toggleMultiSelectKey(prev, series));
+    }
+  };
+
+  const handleToggleBudgetLine = () => {
+    if (onToggleBudgetLine) onToggleBudgetLine();
+    else setLocalShowBudgetLine((v) => !v);
+  };
+
+  const handleToggleMaLine = () => {
+    if (onToggleMaLine) onToggleMaLine();
+    else setLocalShowMaLine((v) => !v);
+  };
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    setHoveredIdx(null);
+    setPinnedIdx(null);
+    setCustomTooltipOpen(false);
+    setLocalSelectedSeries([]);
+    setHoveredSeries(null);
+    setLocalShowBudgetLine(true);
+    setLocalShowMaLine(true);
+    setHoveredRefLine(null);
+    setBrushDrag(null);
+  }, [resetSignal]);
+
+  useEffect(() => {
+    onPinnedChange?.(pinnedIdx !== null);
+  }, [pinnedIdx, onPinnedChange]);
 
   useEffect(() => {
     if (!customTooltipOpen) return;
@@ -1471,9 +1606,37 @@ export function PacingPulseChart({
     missed: 0,
     time_sink: 0,
   };
+  const hasQuadFilter = Boolean(highlightedQuadrants && highlightedQuadrants.length > 0);
+  const visibleSeriesCounts: Record<PacingBarSeriesKey, number> = {
+    correct: 0,
+    missed: 0,
+    time_sink: 0,
+  };
   for (const p of pts) {
-    seriesCounts[getPointSeries(p)]++;
+    const sk = getPointSeries(p);
+    seriesCounts[sk]++;
+    if (!hasQuadFilter || highlightedQuadrants!.includes(p.quadrant)) {
+      visibleSeriesCounts[sk]++;
+    }
   }
+
+  const getLegendDisplayProps = (key: PacingBarSeriesKey) => {
+    const isActive = selectedSeries.includes(key);
+    const total = seriesCounts[key];
+    const visible = visibleSeriesCounts[key];
+    const isZeroUnderQuad = hasQuadFilter && visible === 0;
+    const isDimmed =
+      (selectedSeries.length > 0 && !isActive) ||
+      (selectedSeries.length === 0 && isZeroUnderQuad);
+    const countLabel: number | string =
+      hasQuadFilter && visible !== total ? `${visible}/${total}` : total;
+    const hintTitle = isZeroUnderQuad
+      ? isEn
+        ? '0 matching items under the active quadrant filter — click to switch directly to this series'
+        : '当前右侧四象限筛选下该类为 0 题；点击将自动清除冲突象限并切换至此系列'
+      : undefined;
+    return { isActive, isDimmed, countLabel, hintTitle };
+  };
 
   const svgW = 580;
   const svgH = 196;
@@ -1679,45 +1842,57 @@ export function PacingPulseChart({
         </div>
 
         <InteractiveChartLegendGroup ariaLabel={isEn ? 'Filter pacing series and reference lines' : '筛选答题节奏图例与辅助线'}>
-          <InteractiveChartLegendItem
-            mode="series"
-            active={selectedSeries.includes('correct')}
-            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('correct')}
-            hovered={hoveredSeries === 'correct' || hoveredBarSeries === 'correct'}
-            indicator="square"
-            color={CHART_COLORS.ok}
-            label={isEn ? 'Correct' : '正确'}
-            count={seriesCounts.correct}
-            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'correct'))}
-            onHoverChange={(h) => setHoveredSeries(h ? 'correct' : null)}
-            testId="pacing-legend-correct"
-          />
-          <InteractiveChartLegendItem
-            mode="series"
-            active={selectedSeries.includes('missed')}
-            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('missed')}
-            hovered={hoveredSeries === 'missed' || hoveredBarSeries === 'missed'}
-            indicator="square"
-            color={CHART_COLORS.warn}
-            label={isEn ? 'Missed' : '失分'}
-            count={seriesCounts.missed}
-            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'missed'))}
-            onHoverChange={(h) => setHoveredSeries(h ? 'missed' : null)}
-            testId="pacing-legend-missed"
-          />
-          <InteractiveChartLegendItem
-            mode="series"
-            active={selectedSeries.includes('time_sink')}
-            dimmed={selectedSeries.length > 0 && !selectedSeries.includes('time_sink')}
-            hovered={hoveredSeries === 'time_sink' || hoveredBarSeries === 'time_sink'}
-            indicator="square"
-            color={CHART_COLORS.core}
-            label={isEn ? 'Time sink' : '超时卡壳'}
-            count={seriesCounts.time_sink}
-            onToggle={() => setSelectedSeries((prev) => toggleMultiSelectKey(prev, 'time_sink'))}
-            onHoverChange={(h) => setHoveredSeries(h ? 'time_sink' : null)}
-            testId="pacing-legend-time-sink"
-          />
+          {(() => {
+            const correctMeta = getLegendDisplayProps('correct');
+            const missedMeta = getLegendDisplayProps('missed');
+            const sinkMeta = getLegendDisplayProps('time_sink');
+            return (
+              <>
+                <InteractiveChartLegendItem
+                  mode="series"
+                  active={correctMeta.isActive}
+                  dimmed={correctMeta.isDimmed}
+                  hovered={hoveredSeries === 'correct' || hoveredBarSeries === 'correct'}
+                  indicator="square"
+                  color={CHART_COLORS.ok}
+                  label={isEn ? 'Correct' : '正确'}
+                  count={correctMeta.countLabel}
+                  title={correctMeta.hintTitle}
+                  onToggle={() => handleToggleSeries('correct')}
+                  onHoverChange={(h) => setHoveredSeries(h ? 'correct' : null)}
+                  testId="pacing-legend-correct"
+                />
+                <InteractiveChartLegendItem
+                  mode="series"
+                  active={missedMeta.isActive}
+                  dimmed={missedMeta.isDimmed}
+                  hovered={hoveredSeries === 'missed' || hoveredBarSeries === 'missed'}
+                  indicator="square"
+                  color={CHART_COLORS.warn}
+                  label={isEn ? 'Missed' : '失分'}
+                  count={missedMeta.countLabel}
+                  title={missedMeta.hintTitle}
+                  onToggle={() => handleToggleSeries('missed')}
+                  onHoverChange={(h) => setHoveredSeries(h ? 'missed' : null)}
+                  testId="pacing-legend-missed"
+                />
+                <InteractiveChartLegendItem
+                  mode="series"
+                  active={sinkMeta.isActive}
+                  dimmed={sinkMeta.isDimmed}
+                  hovered={hoveredSeries === 'time_sink' || hoveredBarSeries === 'time_sink'}
+                  indicator="square"
+                  color={CHART_COLORS.core}
+                  label={isEn ? 'Time sink' : '超时卡壳'}
+                  count={sinkMeta.countLabel}
+                  title={sinkMeta.hintTitle}
+                  onToggle={() => handleToggleSeries('time_sink')}
+                  onHoverChange={(h) => setHoveredSeries(h ? 'time_sink' : null)}
+                  testId="pacing-legend-time-sink"
+                />
+              </>
+            );
+          })()}
           <InteractiveChartLegendItem
             mode="reference"
             active={showBudgetLine}
@@ -1725,7 +1900,7 @@ export function PacingPulseChart({
             indicator="dashed-line"
             color={CHART_COLORS.warn}
             label={isEn ? 'Budget' : '预算线'}
-            onToggle={() => setShowBudgetLine((v) => !v)}
+            onToggle={handleToggleBudgetLine}
             onHoverChange={(h) => setHoveredRefLine(h ? 'budget' : null)}
             testId="pacing-legend-budget"
           />
@@ -1736,7 +1911,7 @@ export function PacingPulseChart({
             indicator="solid-line"
             color={CHART_COLORS.primary}
             label={isEn ? '3Q trend' : '3题均线'}
-            onToggle={() => setShowMaLine((v) => !v)}
+            onToggle={handleToggleMaLine}
             onHoverChange={(h) => setHoveredRefLine(h ? 'ma' : null)}
             testId="pacing-legend-ma"
           />
@@ -2246,6 +2421,7 @@ export function ConfidenceAndHabitsPanel({
   quadrants,
   selectedQuadrants,
   onToggleQuadrant,
+  highlightedPacingSeries,
   hoveredQuadrant,
   onHoverQuadrant,
   selectedCertainties,
@@ -2266,6 +2442,7 @@ export function ConfidenceAndHabitsPanel({
   quadrants?: SpeedAccuracyDiagnostic;
   selectedQuadrants?: readonly SpeedAccuracyQuadrant[];
   onToggleQuadrant?: (q: SpeedAccuracyQuadrant) => void;
+  highlightedPacingSeries?: readonly PacingBarSeriesKey[];
   hoveredQuadrant?: SpeedAccuracyQuadrant | null;
   onHoverQuadrant?: (q: SpeedAccuracyQuadrant | null) => void;
   selectedCertainties: readonly BehavioralCertainty[];
@@ -2376,6 +2553,16 @@ export function ConfidenceAndHabitsPanel({
     },
   ];
 
+  const hasPacingSeriesFilter = Boolean(
+    highlightedPacingSeries && highlightedPacingSeries.length > 0,
+  );
+  const isQuadDimmedByPacing = (q: SpeedAccuracyQuadrant): boolean => {
+    if (!hasPacingSeriesFilter || activeQuads.length > 0) return false;
+    return !highlightedPacingSeries!.some((s) =>
+      PACING_SERIES_COMPATIBLE_QUADRANTS[s].includes(q),
+    );
+  };
+
   return (
     <div className="space-y-3 text-xs">
       {/* Speed × Accuracy 4-Quadrant Interactive Distribution Strip (Bidirectionally linked to Pacing Pulse) */}
@@ -2410,6 +2597,7 @@ export function ConfidenceAndHabitsPanel({
               const isHovered = effectiveHoverQuad === q.key;
               const isDimmed =
                 (activeQuads.length > 0 && !isSelected) ||
+                isQuadDimmedByPacing(q.key) ||
                 (effectiveHoverQuad !== null && !isHovered);
               return (
                 <button
@@ -2440,7 +2628,8 @@ export function ConfidenceAndHabitsPanel({
               const pct = Math.round((cnt / quadTotal) * 100);
               const isSelected = activeQuads.includes(q.key);
               const isHovered = effectiveHoverQuad === q.key;
-              const isDimmed = activeQuads.length > 0 && !isSelected;
+              const isDimmed =
+                (activeQuads.length > 0 && !isSelected) || isQuadDimmedByPacing(q.key);
 
               return (
                 <button

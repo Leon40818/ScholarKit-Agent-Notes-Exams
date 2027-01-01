@@ -69,7 +69,10 @@ import {
 } from '@/lib/flashcard-markdown';
 import { useI18n } from '@/lib/i18n';
 import { isPersonalFlashcard } from '@/lib/flashcard-preview';
-import { resolveSystemCardEditableSources } from '@/lib/minimal-text-patch';
+import {
+  extractCanonicalSystemCardBaseline,
+  resolveSystemCardEditableSources,
+} from '@/lib/minimal-text-patch';
 import { usePopoverEscapeStack } from '@/lib/popover-stack';
 import { Button } from '@/components/ui/button';
 import {
@@ -273,6 +276,39 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     () => (editingCard && isEditingSystemCard ? getSystemCardSeedBaseline(editingCard.id) : null),
     [editingCard, getSystemCardSeedBaseline, isEditingSystemCard],
   );
+  const systemEditableBaseline = useMemo(
+    () =>
+      editingCard && isEditingSystemCard
+        ? extractCanonicalSystemCardBaseline(systemCardBaseline ?? editingCard)
+        : null,
+    [editingCard, isEditingSystemCard, systemCardBaseline],
+  );
+  const systemInitialSources = useMemo(
+    () =>
+      editingCard && isEditingSystemCard
+        ? resolveSystemCardEditableSources(
+            systemCardBaseline ?? editingCard,
+            editingCard.contentPatch,
+          )
+        : null,
+    [editingCard, isEditingSystemCard, systemCardBaseline],
+  );
+
+  const modalTitle = useMemo(() => {
+    if (seed?.mode === 'edit' && editingCard) {
+      if (isEditingSystemCard) {
+        if (editingCard.cardType === 'concept') {
+          return isEn ? 'Edit System Concept Card' : '编辑系统概念闪卡';
+        }
+        if (editingCard.cardType === 'question') {
+          return isEn ? 'Edit System Question Card' : '编辑系统题型闪卡';
+        }
+        return isEn ? 'Edit System Cloze Card' : '编辑系统挖空闪卡';
+      }
+      return isEn ? 'Edit Personal Cloze Card' : '编辑个人挖空闪卡';
+    }
+    return isEn ? 'Create Personal Cloze Card' : '新建个人挖空闪卡';
+  }, [editingCard, isEditingSystemCard, isEn, seed?.mode]);
 
   const resolvedConceptId = seed?.conceptId || editingCard?.conceptId || undefined;
   const linkedConceptRecord = resolvedConceptId
@@ -316,10 +352,16 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
           systemCardBaseline ?? editingCard,
           editingCard.contentPatch,
         );
+        const initAutoDerive = editingCard.contentPatch?.autoDeriveBackFromFront ?? false;
         setCardTitle(sources.title);
         setFrontMarkdown(sources.frontSource);
         setBackMarkdown(sources.backSource);
-        setAutoDeriveBack(editingCard.contentPatch?.autoDeriveBackFromFront ?? false);
+        setAutoDeriveBack(initAutoDerive);
+        setDebouncedDraft({
+          front: sources.frontSource,
+          back: sources.backSource,
+          autoDerive: initAutoDerive,
+        });
         setSelectedHighlightColors([]);
         setIncludeDefaultClozes(false);
         setIsLongNoHighlightTipVisible(false);
@@ -332,9 +374,16 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
         editingCard.frontMarkdown !== undefined
           ? editingCard.frontMarkdown
           : extractFallbackMarkdownFromHtml(editingCard.frontHtml);
+      const initialBack = editingCard.backMarkdown ?? '';
+      const initialAutoDerive = editingCard.autoDeriveBackFromFront ?? true;
       setFrontMarkdown(initialFront);
-      setBackMarkdown(editingCard.backMarkdown ?? '');
-      setAutoDeriveBack(editingCard.autoDeriveBackFromFront ?? true);
+      setBackMarkdown(initialBack);
+      setAutoDeriveBack(initialAutoDerive);
+      setDebouncedDraft({
+        front: initialFront,
+        back: initialBack,
+        autoDerive: initialAutoDerive,
+      });
       setSelectedHighlightColors([]);
       setIncludeDefaultClozes(false);
       setIsLongNoHighlightTipVisible(false);
@@ -363,6 +412,11 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     setFrontMarkdown(built.frontMarkdown);
     setBackMarkdown('');
     setAutoDeriveBack(true);
+    setDebouncedDraft({
+      front: built.frontMarkdown,
+      back: '',
+      autoDerive: true,
+    });
     setSelectedHighlightColors(built.selectedHighlightColors);
     setIncludeDefaultClozes(built.includedSystemClozeIds.length > 0);
     setIsLongNoHighlightTipVisible(built.isLongNoHighlightSelection);
@@ -996,15 +1050,93 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
   // Virtual Card & Annotations for Live `<FlashcardCardFace>` Preview
   // ───────────────────────────────────────────────────────────────────────────
 
+  // System-card faithful preview parity: when an edited face still matches the system baseline
+  // (or its unmodified opened state), display the exact original HTML so Cloze Studio preview
+  // achieves 100% pixel parity with FlashcardDetailEditModal and Immersive Review.
+  const effectivePreviewFrontHtml = useMemo(() => {
+    if (isEditingSystemCard && editingCard) {
+      const sourceCard = systemCardBaseline ?? editingCard;
+      if (
+        systemEditableBaseline &&
+        deferredDraft.front === systemEditableBaseline.frontSource &&
+        sourceCard.frontHtml?.trim()
+      ) {
+        return sourceCard.frontHtml;
+      }
+      if (
+        systemInitialSources &&
+        deferredDraft.front === systemInitialSources.frontSource &&
+        editingCard.frontHtml?.trim()
+      ) {
+        return editingCard.frontHtml;
+      }
+    }
+    return previewCompiled.frontHtml;
+  }, [
+    deferredDraft.front,
+    editingCard,
+    isEditingSystemCard,
+    previewCompiled.frontHtml,
+    systemCardBaseline,
+    systemEditableBaseline,
+    systemInitialSources,
+  ]);
+
+  const effectivePreviewBackHtml = useMemo(() => {
+    if (isEditingSystemCard && editingCard && !deferredDraft.autoDerive) {
+      const sourceCard = systemCardBaseline ?? editingCard;
+      if (
+        systemEditableBaseline &&
+        deferredDraft.back === systemEditableBaseline.backSource &&
+        sourceCard.backHtml?.trim()
+      ) {
+        return sourceCard.backHtml;
+      }
+      if (
+        systemInitialSources &&
+        deferredDraft.back === systemInitialSources.backSource &&
+        editingCard.backHtml?.trim()
+      ) {
+        return editingCard.backHtml;
+      }
+    }
+    return previewCompiled.backHtml;
+  }, [
+    deferredDraft.autoDerive,
+    deferredDraft.back,
+    editingCard,
+    isEditingSystemCard,
+    previewCompiled.backHtml,
+    systemCardBaseline,
+    systemEditableBaseline,
+    systemInitialSources,
+  ]);
+
   const previewCard = useMemo<StoredFsrsCard>(() => {
     if (editingCard) {
+      if (isEditingSystemCard) {
+        // Preserve authentic system cardType & sourceOrigin, and keep frontMarkdown/backMarkdown
+        // unset so `<FlashcardCardFace>` renders original course HTML with default system fidelity
+        // (matching `saveSystemCardPatch` output across Detail, Immersive, and Masonry views).
+        return {
+          ...editingCard,
+          title: cardTitle.trim() || editingCard.title,
+          cardType: editingCard.cardType,
+          sourceOrigin: editingCard.sourceOrigin,
+          frontHtml: effectivePreviewFrontHtml,
+          backHtml: effectivePreviewBackHtml,
+          frontMarkdown: undefined,
+          backMarkdown: undefined,
+          autoDeriveBackFromFront: undefined,
+        };
+      }
       return {
         ...editingCard,
         title: cardTitle.trim() || editingCard.title,
-        cardType: 'cloze',
-        sourceOrigin: 'custom_cloze',
-        frontHtml: previewCompiled.frontHtml,
-        backHtml: previewCompiled.backHtml,
+        cardType: editingCard.cardType,
+        sourceOrigin: editingCard.sourceOrigin ?? 'custom_cloze',
+        frontHtml: effectivePreviewFrontHtml,
+        backHtml: effectivePreviewBackHtml,
         frontMarkdown: deferredDraft.front,
         backMarkdown: deferredDraft.back,
         autoDeriveBackFromFront: deferredDraft.autoDerive,
@@ -1018,8 +1150,8 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
       conceptId: resolvedConceptId ?? '',
       ...(resolvedModuleId ? { moduleId: resolvedModuleId, moduleIds: [resolvedModuleId] } : {}),
       title: cardTitle.trim() || (isEn ? 'Personal Cloze Card' : '个人挖空闪卡'),
-      frontHtml: previewCompiled.frontHtml,
-      backHtml: previewCompiled.backHtml,
+      frontHtml: effectivePreviewFrontHtml,
+      backHtml: effectivePreviewBackHtml,
       sourceOrigin: 'custom_cloze',
       frontMarkdown: deferredDraft.front,
       backMarkdown: deferredDraft.back,
@@ -1036,9 +1168,10 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     deferredDraft.back,
     deferredDraft.front,
     editingCard,
+    effectivePreviewBackHtml,
+    effectivePreviewFrontHtml,
+    isEditingSystemCard,
     isEn,
-    previewCompiled.backHtml,
-    previewCompiled.frontHtml,
     resolvedConceptId,
     resolvedCourseId,
     resolvedModuleId,
@@ -1132,16 +1265,13 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                 <Sparkles className="h-3.5 w-3.5" strokeWidth={1.85} />
               </span>
               <div className="min-w-0">
-                <DialogTitle className="truncate text-sm sm:text-base font-semibold">
-                  {seed?.mode === 'edit'
-                    ? t('clozeStudio.titleEdit')
-                    : t('clozeStudio.titleCreate')}
+                <DialogTitle
+                  data-testid="cloze-studio-modal-title"
+                  className="truncate text-sm sm:text-base font-semibold"
+                >
+                  {modalTitle}
                 </DialogTitle>
-                <DialogDescription className="sr-only">
-                  {seed?.mode === 'edit'
-                    ? t('clozeStudio.titleEdit')
-                    : t('clozeStudio.titleCreate')}
-                </DialogDescription>
+                <DialogDescription className="sr-only">{modalTitle}</DialogDescription>
               </div>
             </div>
 
@@ -1247,18 +1377,22 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                       {previewCard.title}
                     </span>
                     <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                      {isEn
-                        ? `${previewCompiled.clozes.length} cloze(s)`
-                        : `${previewCompiled.clozes.length} 处挖空`}
+                      {previewCard.cardType === 'concept' && previewCompiled.clozes.length === 0
+                        ? isEn
+                          ? 'Concept Card'
+                          : '概念闪卡'
+                        : isEn
+                          ? `${previewCompiled.clozes.length} cloze(s)`
+                          : `${previewCompiled.clozes.length} 处挖空`}
                     </span>
                   </div>
 
-                  {deferredDraft.front.trim() ? (
+                  {deferredDraft.front.trim() || effectivePreviewFrontHtml.trim() ? (
                     <FlashcardCardFace
                       card={previewCard}
                       linkedConcept={linkedConcept}
-                      frontHtml={previewCompiled.frontHtml}
-                      backHtml={previewCompiled.backHtml}
+                      frontHtml={effectivePreviewFrontHtml}
+                      backHtml={effectivePreviewBackHtml}
                       flipped={previewFlipped}
                       frontMasked={previewFrontMasked}
                       frontRevealSignal={previewRevealSignal}

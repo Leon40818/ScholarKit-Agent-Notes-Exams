@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
-  Calendar,
   Clock,
   Flame,
   Sparkles,
   Target,
-  X,
 } from 'lucide-react';
 import { useStudy } from '@/engine/study-context';
 import { Button } from '@/components/ui/button';
 import {
-  buildExamDateTimePreset,
+  UnifiedDateTimePicker,
+  buildDefaultExamDateTimePresets,
+} from '@/components/ui/unified-datetime-picker';
+import {
   getDaysUntilExam,
   getRemainingHoursUntilExam,
   isLegacyDateOnlyExam,
@@ -95,10 +96,10 @@ export interface ExamUrgencyHeroPanelProps {
 
 /**
  * High-salience right hero wing for Course Overview:
- * - Zero heavy nested card borders (left 3px accent spine + subtle 3-tier temperature tint)
+ * - Clean neutral/transparent surface (zero tinted background fills; subtle desktop left divider)
  * - Oversized tabular-nums countdown (`text-4xl sm:text-5xl`) switching to hour+minute mode <= 72h
  * - Dual-track gap bar: Exam time window progress vs. Core (S/A) mastery readiness
- * - Concrete daily review quota line + uniform `h-8` control row with presets & sprint CTA
+ * - Concrete daily review quota line + 2-row bottom stack (full-width UnifiedDateTimePicker + compact CTA)
  */
 export function ExamUrgencyHeroPanel({ plan: externalPlan, className }: ExamUrgencyHeroPanelProps) {
   const {
@@ -186,13 +187,6 @@ export function ExamUrgencyHeroPanel({ plan: externalPlan, className }: ExamUrge
 
   const { quota } = plan;
 
-  const containerToneClass =
-    urgencyTier === 'urgent'
-      ? 'border-l-sem-core bg-sem-core-soft/40'
-      : urgencyTier === 'alert'
-        ? 'border-l-sem-warn bg-sem-warn-soft/38'
-        : 'border-l-primary bg-primary-soft/26';
-
   const accentTextClass =
     urgencyTier === 'urgent'
       ? 'text-sem-core'
@@ -230,13 +224,7 @@ export function ExamUrgencyHeroPanel({ plan: externalPlan, className }: ExamUrge
     return isEn ? 'Exam Countdown' : '距目标开考';
   })();
 
-  const presets = [
-    { id: '3h' as const, zh: '3h后', en: '+3h' },
-    { id: '6h' as const, zh: '6h后', en: '+6h' },
-    { id: 'tomorrow_9am' as const, zh: '明早9点', en: 'Tmr 9am' },
-    { id: '3d' as const, zh: '3天后', en: '+3d' },
-    { id: '7d' as const, zh: '7天后', en: '+7d' },
-  ] as const;
+  const examPresets = useMemo(() => buildDefaultExamDateTimePresets(isEn), [isEn]);
 
   const quotaCallout = (() => {
     if (quota.dailyCardsNeeded === 0 && quota.dailyWeakConceptsNeeded === 0) {
@@ -263,8 +251,7 @@ export function ExamUrgencyHeroPanel({ plan: externalPlan, className }: ExamUrge
       data-testid="dashboard-exam-countdown"
       data-urgency-tier={urgencyTier}
       className={cn(
-        'flex flex-col justify-between gap-4 rounded-r-xl border-l-[3px] px-4 py-4 sm:px-5',
-        containerToneClass,
+        'flex flex-col justify-between gap-4 bg-transparent border-t border-border/75 pt-4 lg:border-t-0 lg:pt-0 lg:border-l lg:border-border/75 lg:pl-6',
         className,
       )}
     >
@@ -370,7 +357,7 @@ export function ExamUrgencyHeroPanel({ plan: externalPlan, className }: ExamUrge
                 : `${quota.timeProgressPct}%`}
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface/85">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
             <div
               className={cn('h-full rounded-full transition-all duration-300', timeBarClass)}
               style={{ width: `${countdown.isUnset ? 0 : quota.timeProgressPct}%` }}
@@ -387,7 +374,7 @@ export function ExamUrgencyHeroPanel({ plan: externalPlan, className }: ExamUrge
               {quota.coreReadyCount}/{quota.coreTotalCount} ({quota.coreReadinessPct}%)
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface/85">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
             <div
               className="h-full rounded-full bg-sem-ok transition-all duration-300"
               style={{ width: `${quota.coreReadinessPct}%` }}
@@ -411,64 +398,37 @@ export function ExamUrgencyHeroPanel({ plan: externalPlan, className }: ExamUrge
         </div>
       </div>
 
-      {/* Uniform h-8 control row: embedded datetime input + clear + 5 presets + high-salience CTA */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <label className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-xs text-muted-foreground focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/35">
-          <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-          <input
-            type="datetime-local"
-            data-testid="dashboard-exam-date-input"
-            aria-label={isEn ? 'Target exam date and time' : '目标考试日期与时间'}
-            value={examInputValue}
-            onChange={(e) => {
-              void saveCourseExamDateTime(e.target.value);
-            }}
-            className="h-full min-w-0 bg-transparent text-xs text-foreground focus:outline-none cursor-pointer tabular-nums"
-          />
-          {examDate && (
-            <button
-              type="button"
-              data-testid="dashboard-exam-date-clear-btn"
-              aria-label={isEn ? 'Clear exam time' : '清除开考时间'}
-              title={isEn ? 'Clear exam time' : '清除开考时间'}
-              onClick={(e) => {
-                e.preventDefault();
-                void saveCourseExamDateTime('');
-              }}
-              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </button>
-          )}
-        </label>
+      {/* Sleek 2-row bottom stack: Row 1 full-width custom picker, Row 2 compact left-aligned CTA */}
+      <div className="space-y-2.5">
+        <UnifiedDateTimePicker
+          mode="datetime"
+          value={examInputValue}
+          onChange={(v) => void saveCourseExamDateTime(v)}
+          presets={examPresets}
+          placeholder={isEn ? 'Set target exam date & time' : '设定目标开考日期与时间'}
+          ariaLabel={isEn ? 'Target exam date and time' : '目标考试日期与时间'}
+          data-testid="dashboard-exam-date-input"
+          clearButtonTestId="dashboard-exam-date-clear-btn"
+          className="w-full"
+        />
 
-        {presets.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            data-testid={`exam-preset-${preset.id}`}
-            onClick={() => void saveCourseExamDateTime(buildExamDateTimePreset(preset.id))}
-            className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-surface px-2 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/45 hover:text-primary cursor-pointer whitespace-nowrap"
+        <div className="flex items-center justify-start">
+          <Button
+            size="sm"
+            variant={urgencyTier === 'urgent' ? 'destructive' : 'default'}
+            data-testid="dashboard-start-sprint-btn"
+            onClick={() => navigate({ view: 'flashcards', initialScope: 'sprint' })}
+            className="h-9 w-auto shrink-0 px-4 text-xs font-semibold"
           >
-            {isEn ? preset.en : preset.zh}
-          </button>
-        ))}
-
-        <Button
-          size="sm"
-          variant={urgencyTier === 'urgent' ? 'destructive' : 'default'}
-          data-testid="dashboard-start-sprint-btn"
-          onClick={() => navigate({ view: 'flashcards', initialScope: 'sprint' })}
-          className="h-8 shrink-0 px-3 text-xs font-semibold"
-        >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>
-            {isEn
-              ? `Pre-Exam Sprint (${quota.sprintQueueCount})`
-              : `进入考前冲刺 (${quota.sprintQueueCount})`}
-          </span>
-          <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-        </Button>
+            <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span>
+              {isEn
+                ? `Pre-Exam Sprint (${quota.sprintQueueCount})`
+                : `进入考前冲刺 (${quota.sprintQueueCount})`}
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          </Button>
+        </div>
       </div>
     </section>
   );

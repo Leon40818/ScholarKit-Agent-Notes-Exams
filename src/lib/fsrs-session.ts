@@ -86,6 +86,9 @@ export const FLASHCARD_RAIL_ACTION_IDS = [
 
 export type FlashcardRailActionId = (typeof FLASHCARD_RAIL_ACTION_IDS)[number];
 
+export type FlashcardRailDockPosition = 'right' | 'left' | 'top' | 'bottom';
+export type FlashcardRailExpandMode = 'single' | 'split';
+
 export interface FlashcardRailLayoutConfig {
   /** Ordered list of all 11 standard flashcard actions. */
   order: FlashcardRailActionId[];
@@ -98,12 +101,18 @@ export interface FlashcardRailLayoutConfig {
    * Setting `moreDividerIndex === order.length` (or hiding all below it) yields 0 items in More.
    */
   moreDividerIndex: number;
+  /** Dock position on desktop/tablet (`@[840px]`): vertical (`right`/`left`) or horizontal (`top`/`bottom`). Default `'right'`. */
+  dockPosition?: FlashcardRailDockPosition;
+  /** Expansion layout mode: `'single'` (1 col/row) or `'split'` (compact 2 cols/rows). Default `'single'`. */
+  expandMode?: FlashcardRailExpandMode;
 }
 
 export const DEFAULT_FLASHCARD_RAIL_LAYOUT: FlashcardRailLayoutConfig = {
   order: [...FLASHCARD_RAIL_ACTION_IDS],
   hiddenIds: [],
   moreDividerIndex: 5,
+  dockPosition: 'right',
+  expandMode: 'single',
 };
 
 const VALID_RAIL_ACTION_SET = new Set<string>(FLASHCARD_RAIL_ACTION_IDS);
@@ -114,6 +123,8 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
       order: [...DEFAULT_FLASHCARD_RAIL_LAYOUT.order],
       hiddenIds: [],
       moreDividerIndex: DEFAULT_FLASHCARD_RAIL_LAYOUT.moreDividerIndex,
+      dockPosition: DEFAULT_FLASHCARD_RAIL_LAYOUT.dockPosition,
+      expandMode: DEFAULT_FLASHCARD_RAIL_LAYOUT.expandMode,
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -152,10 +163,74 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
       : DEFAULT_FLASHCARD_RAIL_LAYOUT.moreDividerIndex;
   const moreDividerIndex = Math.max(0, Math.min(order.length, rawDivider));
 
+  const dockPosition: FlashcardRailDockPosition =
+    obj.dockPosition === 'left' ||
+    obj.dockPosition === 'right' ||
+    obj.dockPosition === 'top' ||
+    obj.dockPosition === 'bottom'
+      ? obj.dockPosition
+      : 'right';
+
+  const expandMode: FlashcardRailExpandMode =
+    obj.expandMode === 'split' || obj.expandMode === 'single'
+      ? obj.expandMode
+      : 'single';
+
   return {
     order,
     hiddenIds: Array.from(hiddenSet),
     moreDividerIndex,
+    dockPosition,
+    expandMode,
+  };
+}
+
+export interface RailTrackSplitResult {
+  isSplitActive: boolean;
+  primaryIds: FlashcardRailActionId[];
+  secondaryIds: FlashcardRailActionId[];
+  /** True when all-pinned actions auto-split into 2 balanced tracks (0 items in More). */
+  splitFromPinned: boolean;
+}
+
+/**
+ * Resolves single vs. compact 2-track (2-column vertical / 2-row horizontal) distribution
+ * consistently across VerticalFeedStage and DeckSettingsDialog live previews.
+ */
+export function resolveRailTrackSplit(params: {
+  pinnedIds: readonly FlashcardRailActionId[];
+  moreIds: readonly FlashcardRailActionId[];
+  moreOpen: boolean;
+  dockPosition: FlashcardRailDockPosition;
+  expandMode: FlashcardRailExpandMode;
+}): RailTrackSplitResult {
+  const { pinnedIds, moreIds, moreOpen, dockPosition, expandMode } = params;
+  const isHorizontal = dockPosition === 'top' || dockPosition === 'bottom';
+  if (expandMode === 'split') {
+    if (moreIds.length > 0 && moreOpen) {
+      return {
+        isSplitActive: true,
+        primaryIds: [...pinnedIds],
+        secondaryIds: [...moreIds],
+        splitFromPinned: false,
+      };
+    }
+    const autoSplitThreshold = isHorizontal ? 7 : 6;
+    if (moreIds.length === 0 && pinnedIds.length > autoSplitThreshold) {
+      const splitAt = Math.ceil(pinnedIds.length / 2);
+      return {
+        isSplitActive: true,
+        primaryIds: pinnedIds.slice(0, splitAt),
+        secondaryIds: pinnedIds.slice(splitAt),
+        splitFromPinned: true,
+      };
+    }
+  }
+  return {
+    isSplitActive: false,
+    primaryIds: [...pinnedIds],
+    secondaryIds: moreOpen ? [...moreIds] : [],
+    splitFromPinned: false,
   };
 }
 

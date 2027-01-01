@@ -10,6 +10,7 @@ import type { MasteryStatus } from '@schema/index';
 import { useColorLegends, useConceptFilter, useStudy } from '@/engine/study-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PageSheet } from '@/components/ui/page-sheet';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   GraphInlineFilterPanel,
@@ -730,12 +731,13 @@ export function ConceptGraph() {
   const bubbleClusters: readonly GraphClusterOption[] = bubbleSummary.clusters;
 
   return (
-    <div
+    <PageSheet
+      padding={isFullscreen ? 'none' : 'compact'}
       data-testid="knowledge-graph-host"
       className={cn(
-        'space-y-3',
-        isFullscreen &&
-          'fixed inset-y-0 left-0 right-0 z-40 flex flex-col bg-background p-4 sm:p-5 sk-drawer-aware-fixed-top',
+        isFullscreen
+          ? 'fixed inset-y-0 left-0 right-0 z-40 flex max-w-none flex-col rounded-none border-0 bg-background p-4 sm:p-5 space-y-3 shadow-none sk-drawer-aware-fixed-top'
+          : 'mb-8 space-y-4',
       )}
     >
       {/* Compact Single-Row Header: Accurate Mode Counts + Dual-View Switcher + Context-Matched Legend */}
@@ -1427,6 +1429,6 @@ export function ConceptGraph() {
       </div>
       </GraphViewportShell>
       )}
-    </div>
+    </PageSheet>
   );
 }

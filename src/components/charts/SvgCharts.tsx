@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, ChevronRight, Flame, Table2 } from 'lucide-react';
 import type {
   BloomStatItem,
@@ -16,6 +16,7 @@ import { useI18n, type UiLocale } from '@/lib/i18n';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnifiedSelect } from '@/components/ui/unified-select';
+import { ChartResetButton } from '@/components/charts/ChartResetButton';
 import {
   InteractiveChartLegendGroup,
   InteractiveChartLegendItem,
@@ -36,6 +37,7 @@ export interface ChartCardShellProps {
   id: string;
   title: string;
   subtitle?: string;
+  titleAction?: React.ReactNode;
   controls?: React.ReactNode;
   isEmpty?: boolean;
   emptyTitle?: string;
@@ -53,6 +55,7 @@ export function ChartCardShell({
   id,
   title,
   subtitle,
+  titleAction,
   controls,
   isEmpty = false,
   emptyTitle,
@@ -86,7 +89,10 @@ export function ChartCardShell({
     >
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="min-w-[13rem] flex-1">
-          <h3 className="text-sm font-semibold tracking-tight text-foreground">{title}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold tracking-tight text-foreground">{title}</h3>
+            {titleAction}
+          </div>
           {subtitle && (
             <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
               {subtitle}
@@ -349,11 +355,13 @@ export function ActivityHeatmapSvg({
   currentStreakDays = 0,
   longestStreakDays = 0,
   insight,
+  resetSignal,
 }: {
   days: HeatmapDayItem[];
   currentStreakDays?: number;
   longestStreakDays?: number;
   insight?: React.ReactNode;
+  resetSignal?: number;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -362,6 +370,25 @@ export function ActivityHeatmapSvg({
   const [metric, setMetric] = useState<HeatmapMetric>('totalActivity');
   const [palette, setPalette] = useState<HeatmapPalette>('forest');
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+
+  const resetHeatmap = () => {
+    setRangeMode('16w');
+    setGranularity('daily');
+    setMetric('totalActivity');
+    setPalette('forest');
+    setActiveIdx(null);
+  };
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    resetHeatmap();
+  }, [resetSignal]);
+
+  const heatmapDirty =
+    rangeMode !== '16w' ||
+    granularity !== 'daily' ||
+    metric !== 'totalActivity' ||
+    palette !== 'forest';
 
   const metricLabel = isEn ? HEATMAP_METRIC_LABELS[metric].en : HEATMAP_METRIC_LABELS[metric].zh;
 
@@ -517,6 +544,14 @@ export function ActivityHeatmapSvg({
     <ChartCardShell
       id="activity-heatmap"
       title={isEn ? 'Study & Review Activity Heatmap' : '学习与复习活跃热力图'}
+      titleAction={
+        <ChartResetButton
+          testId="chart-reset-heatmap"
+          active={heatmapDirty}
+          onReset={resetHeatmap}
+          ariaLabel={isEn ? 'Reset activity heatmap view' : '重置活跃热力图默认视图'}
+        />
+      }
       subtitle={
         isEn
           ? `Metric: ${metricLabel} (${summary.totalMetric} total · ${summary.activeDays} active days)`
@@ -869,12 +904,14 @@ export function StackedForecastBarSvg({
   capacity: controlledCapacity,
   onCapacityChange,
   insight,
+  resetSignal,
 }: {
   forecast30d: ForecastDayItem[];
   peakDay: ForecastDayItem;
   capacity?: number;
   onCapacityChange?: (next: number) => void;
   insight?: React.ReactNode;
+  resetSignal?: number;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -889,6 +926,26 @@ export function StackedForecastBarSvg({
   const [hoveredSeries, setHoveredSeries] = useState<'regular' | 'learning' | 'boosted' | null>(null);
   const [showCapacityLine, setShowCapacityLine] = useState(true);
   const [hoveredCapLine, setHoveredCapLine] = useState(false);
+
+  const resetForecast = () => {
+    setSelectedSeries([]);
+    setHoveredSeries(null);
+    setHoveredIdx(null);
+    setShowCapacityLine(true);
+    setHoveredCapLine(false);
+    setCapacity(20);
+  };
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    setSelectedSeries([]);
+    setHoveredSeries(null);
+    setHoveredIdx(null);
+    setShowCapacityLine(true);
+    setHoveredCapLine(false);
+  }, [resetSignal]);
+
+  const forecastDirty = selectedSeries.length > 0 || !showCapacityLine || capacity !== 20;
 
   const seriesTotals = useMemo(
     () => ({
@@ -945,6 +1002,14 @@ export function StackedForecastBarSvg({
     <ChartCardShell
       id="forecast-30d"
       title={isEn ? '30-Day Review Load Forecast' : '未来 30 天到期复习负荷预测'}
+      titleAction={
+        <ChartResetButton
+          testId="chart-reset-forecast"
+          active={forecastDirty}
+          onReset={resetForecast}
+          ariaLabel={isEn ? 'Reset 30-day review forecast chart' : '重置未来 30 天复习负荷图筛选与默认视图'}
+        />
+      }
       subtitle={
         peakDay.totalDue > 0
           ? isEn
@@ -2270,10 +2335,12 @@ export function ExamTrendAndBloomSvg({
   examTrend,
   bloomStats,
   insight,
+  resetSignal,
 }: {
   examTrend: ExamTrendItem[];
   bloomStats: BloomStatItem[];
   insight?: React.ReactNode;
+  resetSignal?: number;
 }) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -2284,6 +2351,24 @@ export function ExamTrendAndBloomSvg({
   const [showTargetLine, setShowTargetLine] = useState(true);
   const [hoveredTrendLegend, setHoveredTrendLegend] = useState<'score' | 'guess' | 'target' | null>(null);
   const [selectedDepths, setSelectedDepths] = useState<string[]>([]);
+
+  const resetExamTrend = () => {
+    setShowScoreLine(true);
+    setShowGuessMarkers(true);
+    setShowTargetLine(true);
+    setSelectedDepths([]);
+    setHoveredExamIdx(null);
+    setHoveredBloomIdx(null);
+    setHoveredTrendLegend(null);
+  };
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    resetExamTrend();
+  }, [resetSignal]);
+
+  const examTrendDirty =
+    !showScoreLine || !showGuessMarkers || !showTargetLine || selectedDepths.length > 0;
 
   const hasBloomData = bloomStats.some((b) => b.answered > 0);
   const isEmpty = examTrend.length === 0 && !hasBloomData;
@@ -2340,6 +2425,14 @@ export function ExamTrendAndBloomSvg({
     <ChartCardShell
       id="exam-bloom"
       title={isEn ? 'Exam Score Trend × Thinking Depth' : '模考得分趋势 × 考察深度分层'}
+      titleAction={
+        <ChartResetButton
+          testId="chart-reset-exam-trend"
+          active={examTrendDirty}
+          onReset={resetExamTrend}
+          ariaLabel={isEn ? 'Reset exam trend & depth chart' : '重置模考得分趋势与考察深度图筛选'}
+        />
+      }
       insight={insight}
       subtitle={
         isEn
@@ -2708,17 +2801,32 @@ export function WeaknessQuadrantSvg({
   onSelectConcept,
   conceptTitles,
   insight,
+  resetSignal,
 }: {
   points: ConceptQuadrantPoint[];
   onSelectConcept: (conceptId: string) => void;
   conceptTitles?: BilingualTitleMap;
   insight?: React.ReactNode;
+  resetSignal?: number;
 }) {
   const { locale, pickText } = useI18n();
   const isEn = locale === 'en';
   const [selectedQuads, setSelectedQuads] = useState<ConceptQuadrant[]>([]);
   const [hoveredQuad, setHoveredQuad] = useState<ConceptQuadrant | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const resetWeakness = () => {
+    setSelectedQuads([]);
+    setHoveredQuad(null);
+    setHoveredId(null);
+  };
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    resetWeakness();
+  }, [resetSignal]);
+
+  const weaknessDirty = selectedQuads.length > 0;
 
   const resolveConceptTitle = (p: ConceptQuadrantPoint) =>
     conceptTitles?.[p.conceptId] ? pickText(conceptTitles[p.conceptId], p.titleZh) : p.titleZh;
@@ -2796,6 +2904,14 @@ export function WeaknessQuadrantSvg({
     <ChartCardShell
       id="weakness-quadrant"
       title={isEn ? 'Weakness & Friction Quadrant' : '薄弱与困扰四象限诊断图'}
+      titleAction={
+        <ChartResetButton
+          testId="chart-reset-weakness"
+          active={weaknessDirty}
+          onReset={resetWeakness}
+          ariaLabel={isEn ? 'Reset weakness quadrant filter' : '重置薄弱知识点象限图筛选'}
+        />
+      }
       insight={insight}
       subtitle={
         isEn

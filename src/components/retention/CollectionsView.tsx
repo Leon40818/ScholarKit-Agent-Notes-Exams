@@ -27,6 +27,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { PageSheet } from '@/components/ui/page-sheet';
 import { useListView } from '@/hooks/useListView';
 import { CollectionsInlineFilterPanel } from '@/components/retention/CollectionsInlineFilterPanel';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
@@ -489,7 +490,9 @@ export function CollectionsView() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-16">
+    <PageSheet className="mb-12">
+      {/* Cohesive Top Workspace Block: Header + Group Bar + Actions + Flat Filter */}
+      <div className="space-y-4">
       {/* Page Header */}
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -636,10 +639,10 @@ export function CollectionsView() {
         </form>
       )}
 
-      {/* Group Navigation Strip (Canvas-First Hairline Bottom Border) */}
+      {/* Group Navigation Strip */}
       <section
         data-testid="collections-group-strip"
-        className="border-b border-border/80 pb-3"
+        className="pt-1"
       >
         <div className="flex flex-wrap items-center gap-2">
           {/* Virtual: All Collected */}
@@ -938,10 +941,11 @@ export function CollectionsView() {
           onLaunchAiReview={() => launchScopedAiReview(visibleIds)}
         />
       )}
+      </div>
 
       {/* Concept Cards Stream or Empty States */}
       {activeIds.length === 0 ? (
-        <div className="border-y border-border/75 py-12 px-4 text-center space-y-3">
+        <div className="rounded-xl border border-border/75 bg-surface-subtle/25 py-12 px-4 text-center space-y-3">
           {isVirtualFlagged ? (
             <Flag className="mx-auto h-9 w-9 text-sem-warn" strokeWidth={1.75} />
           ) : (
@@ -979,7 +983,7 @@ export function CollectionsView() {
           )}
         </div>
       ) : visibleIds.length === 0 ? (
-        <div className="border-b border-border/75 py-10 px-4 text-center space-y-3">
+        <div className="rounded-xl border border-border/75 bg-surface-subtle/25 py-10 px-4 text-center space-y-3">
           <h3 className="text-base font-semibold text-foreground">
             {locale === 'en'
               ? 'No Concepts Match Current Filters'
@@ -1027,7 +1031,7 @@ export function CollectionsView() {
           clozeHideSignal={clozeHideSignal}
         />
       )}
-    </div>
+    </PageSheet>
   );
 }
 

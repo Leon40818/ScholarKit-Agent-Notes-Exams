@@ -83,6 +83,8 @@ import {
   WeaknessQuadrantSvg,
 } from '@/components/charts/SvgCharts';
 import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
+import { ChartResetButton } from '@/components/charts/ChartResetButton';
+import { PageSheet } from '@/components/ui/page-sheet';
 import {
   InteractiveChartLegendGroup,
   InteractiveChartLegendItem,
@@ -1552,9 +1554,11 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         : { label: isEn ? 'Pending' : '待积累', variant: 'neutral' as const };
 
   return (
-    <div
+    <PageSheet
       data-testid="analytics-dashboard"
-      className="mx-auto max-w-6xl space-y-6 pb-16"
+      maxWidthVariant="page"
+      padding="standard"
+      className="mb-12"
     >
       {/* Canvas-First Page Header + UnderlineTabs (C12: Zero White Card Header Box) */}
       <header className="space-y-3">
@@ -1716,7 +1720,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
 
       {/* TAB 2: Exam Diagnostic Archive (Re-open any attempt in full Workspace + 2-Attempt Delta Compare) */}
       {activeTab === 'exams' && (
-        <div data-testid="analytics-exams-archive-tab" className="space-y-5">
+        <div data-testid="analytics-exams-archive-tab" className="space-y-8">
           {openedAttemptPayload ? (
             <ExamDiagnosticWorkspace
               embedded
@@ -1958,12 +1962,12 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 </div>
               )}
 
-              {/* T4 Cross-Exam Objective vs. Subjective 4-Quadrant Diagnostic Panel (C12 Hairline + Multi-Select + Hover Micro-Scale) */}
+              {/* T4 Cross-Exam Objective vs. Subjective 4-Quadrant Diagnostic Panel (Semantic Sub-Card + Multi-Select + Hover Micro-Scale) */}
               {objSubMatrix.unlocked && (
                 <div
                   data-analytics-anchor="obj-sub-matrix"
                   className={cn(
-                    'scroll-mt-24 pt-6 border-t border-border/80 space-y-3 transition-shadow duration-300',
+                    'scroll-mt-24 rounded-xl border border-border/75 bg-surface p-4 sm:p-5 space-y-3 transition-shadow duration-300',
                     highlightedAnchor === 'obj-sub-matrix' && FOCUS_HIGHLIGHT_CLASS,
                   )}
                 >
@@ -1973,13 +1977,27 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <Target className="h-4 w-4 text-primary" strokeWidth={1.75} />
                           <h2 className="text-sm font-semibold text-foreground">
                             {isEn
                               ? 'Cross-Exam: Objective vs. Subjective Diagnosis'
                               : '跨卷「选择题 vs 大题」四象限诊断'}
                           </h2>
+                          <ChartResetButton
+                            testId="chart-reset-obj-sub"
+                            active={selectedObjSubQuads.length > 0}
+                            onReset={() => {
+                              setSelectedObjSubQuads([]);
+                              setHoveredObjSubQuad(null);
+                              setHoveredObjSubConceptId(null);
+                            }}
+                            ariaLabel={
+                              isEn
+                                ? 'Reset objective vs. subjective quadrant filter'
+                                : '重置选择题与大题四象限筛选'
+                            }
+                          />
                         </div>
                         <p className="text-xs text-muted-foreground">
                           {isEn
@@ -2481,9 +2499,9 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
       )}
 
-      {/* TAB 3: Course-Wide Weak Topics Ledger (Canvas-First Hairline Layout) */}
+      {/* TAB 3: Course-Wide Weak Topics Ledger (Unified PageSheet Layout) */}
       {activeTab === 'weak_topics' && (
-        <div data-testid="analytics-weak-topics-tab" className="space-y-4">
+        <div data-testid="analytics-weak-topics-tab" className="space-y-6">
           {/* D4 Flag Audit & False Mastery Focus Anchor */}
           {crossDimInsights.d4UnflaggedHighRiskIds.size > 0 ||
           crossDimInsights.d4RemovableRedFlagIds.size > 0 ? (
@@ -2668,13 +2686,13 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
       {activeTab === 'overview' && (
         <>
 
-      {/* Unified Full-Bleed Hairline 4-KPI Strip (C12) */}
+      {/* Unified 4-KPI Summary Strip inside PageSheet */}
       <section
         aria-label={isEn ? 'Core learning metrics summary' : '核心学习指标摘要'}
-        className="grid grid-cols-2 border-y border-border/80 lg:grid-cols-4 lg:divide-x divide-border/75"
+        className="grid grid-cols-2 rounded-xl border border-border/75 bg-surface overflow-hidden lg:grid-cols-4 lg:divide-x divide-border/75"
       >
         {/* KPI 1: Course Mastery */}
-        <div className="px-3.5 py-4 lg:first:pl-1 space-y-1.5">
+        <div className="px-4 py-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{isEn ? 'Course Mastery' : '课程掌握率'}</span>
             <Layers className="h-3.5 w-3.5 text-sem-ok" strokeWidth={1.75} aria-hidden="true" />
@@ -2698,7 +2716,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
 
         {/* KPI 2: Memory Retention */}
-        <div className="border-l border-border/75 lg:border-l-0 px-3.5 py-4 space-y-1.5">
+        <div className="border-l border-border/75 lg:border-l-0 px-4 py-4 space-y-1.5">
           <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
             <span>{isEn ? 'Memory Retention' : '记忆保持率'}</span>
             <Badge variant={retentionBadgeMeta.variant} className="text-[10px]">
@@ -2729,7 +2747,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         <button
           type="button"
           onClick={() => navigate({ view: 'flashcards' })}
-          className="border-t border-border/75 lg:border-t-0 px-3.5 py-4 text-left space-y-1.5 hover:bg-surface-subtle/45 transition-colors cursor-pointer"
+          className="border-t border-border/75 lg:border-t-0 px-4 py-4 text-left space-y-1.5 hover:bg-surface-subtle/45 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{isEn ? 'Review Load' : '复习负荷'}</span>
@@ -2748,7 +2766,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </button>
 
         {/* KPI 4: Focus & Streak */}
-        <div className="border-t border-l border-border/75 lg:border-t-0 lg:border-l-0 px-3.5 py-4 lg:last:pr-1 space-y-1.5">
+        <div className="border-t border-l border-border/75 lg:border-t-0 lg:border-l-0 px-4 py-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{isEn ? 'Study Focus' : '学习专注力'}</span>
             <Clock className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} aria-hidden="true" />
@@ -2766,13 +2784,13 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
       </section>
 
-      {/* Consolidated Multi-Chart Composite Surfaces (C12: Split-Container Hairline Surfaces) */}
+      {/* Consolidated Multi-Chart Composite Surfaces (Semantic Sub-Cards inside PageSheet, 32px rhythm) */}
       <section
         aria-label={isEn ? 'Multi-dimensional learning analytics charts' : '多维学习数据图表'}
-        className="space-y-5"
+        className="space-y-8"
       >
         {/* Composite Surface 1: Activity Heatmap + Card Maturity Distribution */}
-        <div className="overflow-hidden rounded-xl border border-border bg-surface divide-y divide-border/75 [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
+        <div className="overflow-hidden rounded-xl border border-border/75 bg-surface divide-y divide-border/75 [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
           <ActivityHeatmapSvg
             days={analytics.heatmapDays}
             currentStreakDays={analytics.kpis.currentStreakDays}
@@ -2895,7 +2913,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
 
         {/* Composite Surface 2: Review Load Forecast + Memory Retention */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
+        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border/75 bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
           <StackedForecastBarSvg
             forecast30d={analytics.forecast30d}
             peakDay={analytics.peakDay}
@@ -2925,7 +2943,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
 
         {/* Composite Surface 3: Memory Stability Distribution + Module Mastery */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
+        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border/75 bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
           <StabilityHistogramSvg
             stabilityHistogram={analytics.stabilityHistogram}
             highLapseCards={analytics.highLapseCards}
@@ -2957,7 +2975,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
 
         {/* Composite Surface 4: Exam Trend + Weakness Quadrant */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
+        <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border/75 overflow-hidden rounded-xl border border-border/75 bg-surface [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
           <ExamTrendAndBloomSvg
             examTrend={analytics.examTrend}
             bloomStats={analytics.bloomStats}
@@ -2984,10 +3002,10 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
       </section>
 
-      {/* BYOK AI Diagnostic Report Section (Canvas-First Hairline Section) */}
+      {/* BYOK AI Diagnostic Report Section (Semantic Sub-Section inside PageSheet) */}
       <section
         data-testid="analytics-ai-report-section"
-        className="border-t border-border/80 pt-6 space-y-5"
+        className="rounded-xl border border-border/75 bg-surface p-4 sm:p-5 space-y-5"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
@@ -3435,6 +3453,6 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
       </section>
         </>
       )}
-    </div>
+    </PageSheet>
   );
 }

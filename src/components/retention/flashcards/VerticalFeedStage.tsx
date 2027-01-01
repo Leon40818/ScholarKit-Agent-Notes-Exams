@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Edit3,
   EyeOff,
@@ -22,6 +24,8 @@ import { useColorLegends } from '@/engine/study-context';
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_META } from '@/lib/flags';
 import {
+  normalizeFlashcardRailLayout,
+  resolveRailTrackSplit,
   resolveVisibleRailBuckets,
   type FlashcardRailActionId,
   type FlashcardRailLayoutConfig,
@@ -527,9 +531,30 @@ export function VerticalFeedStage({
     return set;
   }, [actionCatalog, hasMasteryAction]);
 
+  const normalizedRailLayout = useMemo(
+    () => normalizeFlashcardRailLayout(railLayout),
+    [railLayout],
+  );
+  const dockPosition = normalizedRailLayout.dockPosition ?? 'right';
+  const expandMode = normalizedRailLayout.expandMode ?? 'single';
+  const isHorizontalDock = dockPosition === 'top' || dockPosition === 'bottom';
+  const isLeftDock = dockPosition === 'left';
+
   const { pinned: pinnedIds, more: moreIds } = useMemo(
-    () => resolveVisibleRailBuckets(railLayout, availableIds),
-    [railLayout, availableIds],
+    () => resolveVisibleRailBuckets(normalizedRailLayout, availableIds),
+    [normalizedRailLayout, availableIds],
+  );
+
+  const trackSplit = useMemo(
+    () =>
+      resolveRailTrackSplit({
+        pinnedIds,
+        moreIds,
+        moreOpen,
+        dockPosition,
+        expandMode,
+      }),
+    [pinnedIds, moreIds, moreOpen, dockPosition, expandMode],
   );
 
   const pullProgress = Math.min(1, Math.abs(pullOffsetX) / (SWIPE_TRIGGER_PX * 0.65));
@@ -731,15 +756,308 @@ export function VerticalFeedStage({
     );
   };
 
+  const renderDesktopMoreButton = () => (
+    <button
+      type="button"
+      data-testid="feed-rail-more"
+      aria-expanded={false}
+      title={
+        isHorizontalDock
+          ? isEn
+            ? 'Expand more actions'
+            : '展开更多操作'
+          : isEn
+            ? 'Expand more actions'
+            : '展开更多操作'
+      }
+      aria-label={isEn ? 'Expand more actions' : '展开更多操作'}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.currentTarget.blur();
+        onMoreOpenChange(true);
+      }}
+      className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
+    >
+      <span className="inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-xs transition-colors group-hover:border-primary/45 group-hover:bg-surface-subtle group-focus-visible:ring-2 group-focus-visible:ring-ring">
+        <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
+      </span>
+      <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground group-hover:text-foreground">
+        {isEn ? 'More' : '更多'}
+      </span>
+    </button>
+  );
+
+  const renderDesktopCollapseButton = () => {
+    const CollapseIcon =
+      !isHorizontalDock && trackSplit.isSplitActive
+        ? isLeftDock
+          ? ChevronRight
+          : ChevronLeft
+        : isHorizontalDock && expandMode === 'single'
+          ? ChevronLeft
+          : ChevronUp;
+    return (
+      <button
+        type="button"
+        data-testid="feed-rail-more-collapse"
+        aria-expanded={true}
+        title={isEn ? 'Collapse extra actions' : '收起更多操作'}
+        aria-label={isEn ? 'Collapse extra actions' : '收起更多操作'}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onMoreOpenChange(false);
+        }}
+        className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
+      >
+        <span className="inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground shadow-xs transition-colors group-hover:border-primary/45 group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
+          <CollapseIcon className="h-4 w-4" strokeWidth={1.75} />
+        </span>
+        <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground group-hover:text-foreground">
+          {isEn ? 'Fold' : '收起'}
+        </span>
+      </button>
+    );
+  };
+
+  const renderDesktopUndoButton = (orientation: 'vertical' | 'horizontal') => (
+    <div
+      data-testid="feed-flow-pill"
+      className={cn(
+        'shrink-0 flex flex-col items-center justify-center',
+        orientation === 'vertical'
+          ? 'w-full border-t border-border/60 pt-2'
+          : 'self-center border-l border-border/60 pl-2.5',
+      )}
+    >
+      <button
+        type="button"
+        data-testid="feed-flow-up-btn"
+        disabled={visibleUndoSteps === 0}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onBacktrackPrev();
+        }}
+        title={
+          visibleUndoSteps > 0
+            ? isEn
+              ? `Previous card & clear rating (${visibleUndoSteps}/5, ← / K)`
+              : `回到上一题并清空评分（余 ${visibleUndoSteps}/5，← / K）`
+            : isEn
+              ? 'No previous card to restore (max 5 steps)'
+              : '暂无可撤回的上一题（最多记忆 5 步）'
+        }
+        aria-label={
+          visibleUndoSteps > 0
+            ? isEn
+              ? `Undo (${visibleUndoSteps}/5)`
+              : `撤回 (${visibleUndoSteps}/5)`
+            : isEn
+              ? 'Undo unavailable'
+              : '暂无可撤回步骤'
+        }
+        className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none"
+      >
+        <span
+          className={cn(
+            'relative inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border shadow-xs transition-colors',
+            'group-focus-visible:ring-2 group-focus-visible:ring-ring',
+            visibleUndoSteps > 0
+              ? 'border-border/80 bg-surface text-foreground group-hover:border-primary/45 group-hover:bg-surface-subtle group-hover:text-primary'
+              : 'border-border/70 bg-surface text-muted-foreground',
+          )}
+        >
+          <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
+          {visibleUndoSteps > 0 && (
+            <span
+              data-testid="feed-flow-undo-badge"
+              className="pointer-events-none absolute -top-1 -right-1.5 inline-flex h-4 min-w-[20px] items-center justify-center rounded-full border border-border bg-surface-subtle px-1 font-mono text-[9px] font-semibold leading-none text-foreground tabular-nums shadow-xs"
+            >
+              {visibleUndoSteps}/5
+            </span>
+          )}
+        </span>
+        <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground transition-colors group-hover:text-foreground">
+          {isEn ? 'Undo' : '撤回'}
+        </span>
+      </button>
+    </div>
+  );
+
+  // Desktop / Landscape Tablet (@container >= 840px): Vertical Rail (`right` or `left`, single or split 2-column)
+  const renderVerticalDesktopRail = () => {
+    const isSplit = trackSplit.isSplitActive;
+    const primaryColumn = (
+      <div className="flex w-12 shrink-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5">
+        {trackSplit.primaryIds.map((id) => renderDesktopAction(id))}
+        {!isSplit && moreIds.length > 0 && !moreOpen && renderDesktopMoreButton()}
+        {!isSplit && moreIds.length > 0 && moreOpen && (
+          <>
+            {pinnedIds.length > 0 && (
+              <div
+                data-testid="feed-rail-more-divider"
+                aria-hidden="true"
+                className="my-0.5 w-8 shrink-0 border-t border-border"
+              />
+            )}
+            <div
+              data-testid="feed-rail-more-items"
+              className="flex w-12 shrink-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5"
+            >
+              {moreIds.map((id) => renderDesktopAction(id))}
+            </div>
+            {renderDesktopCollapseButton()}
+          </>
+        )}
+      </div>
+    );
+
+    const secondaryColumn = isSplit ? (
+      <div
+        data-testid={trackSplit.splitFromPinned ? 'feed-rail-split-secondary' : 'feed-rail-more-items'}
+        className="flex w-12 shrink-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5"
+      >
+        {trackSplit.secondaryIds.map((id) => renderDesktopAction(id))}
+        {!trackSplit.splitFromPinned && renderDesktopCollapseButton()}
+      </div>
+    ) : null;
+
+    return (
+      <aside
+        data-testid="feed-single-axis-rail"
+        data-dock-position={dockPosition}
+        data-expand-mode={expandMode}
+        data-split-active={isSplit ? 'true' : 'false'}
+        aria-label={isEn ? 'Flashcard action rail' : '闪卡操作轨'}
+        className={cn(
+          'hidden @[840px]:flex sticky top-16 self-start max-h-[calc(100dvh-5.5rem)] shrink-0 flex-col items-center justify-between gap-2 py-1',
+          isSplit ? 'w-[116px]' : 'w-14',
+        )}
+      >
+        {/* Vertical Circular Action Cluster (NO popover box, NO shortcut blocking) */}
+        <div className="flex flex-1 min-h-0 w-full items-start justify-center overflow-y-auto overflow-x-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {isSplit ? (
+            <div
+              className={cn(
+                'flex items-stretch justify-center gap-2',
+                isLeftDock ? 'flex-row-reverse' : 'flex-row',
+              )}
+            >
+              {trackSplit.primaryIds.length > 0 && primaryColumn}
+              {trackSplit.primaryIds.length > 0 && (
+                <div
+                  data-testid="feed-rail-more-divider"
+                  aria-hidden="true"
+                  className="w-0 shrink-0 self-stretch border-l border-border/70"
+                />
+              )}
+              {secondaryColumn}
+            </div>
+          ) : (
+            primaryColumn
+          )}
+        </div>
+
+        {/* Bottom Circular Undo Button (100% isomorphic with circular rail buttons above) */}
+        {renderDesktopUndoButton('vertical')}
+      </aside>
+    );
+  };
+
+  // Desktop / Landscape Tablet (@container >= 840px): Horizontal Centered Rail (`top` or `bottom`, single or split 2-row)
+  const renderHorizontalDesktopRail = () => {
+    const isSplit = trackSplit.isSplitActive;
+    return (
+      <aside
+        data-testid="feed-single-axis-rail"
+        data-dock-position={dockPosition}
+        data-expand-mode={expandMode}
+        data-split-active={isSplit ? 'true' : 'false'}
+        aria-label={isEn ? 'Flashcard horizontal action rail' : '闪卡横向操作轨'}
+        className="hidden @[840px]:flex mx-auto w-full max-w-[780px] items-center justify-center gap-2.5 py-0.5"
+      >
+        {isSplit ? (
+          <div className="flex min-w-0 flex-col items-center gap-1.5">
+            {trackSplit.primaryIds.length > 0 && (
+              <>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {trackSplit.primaryIds.map((id) => renderDesktopAction(id))}
+                </div>
+                <div
+                  data-testid="feed-rail-more-divider"
+                  aria-hidden="true"
+                  className="w-full max-w-[360px] border-t border-border/70"
+                />
+              </>
+            )}
+            <div
+              data-testid={
+                trackSplit.splitFromPinned ? 'feed-rail-split-secondary' : 'feed-rail-more-items'
+              }
+              className="flex flex-wrap items-center justify-center gap-2"
+            >
+              {trackSplit.secondaryIds.map((id) => renderDesktopAction(id))}
+              {!trackSplit.splitFromPinned && renderDesktopCollapseButton()}
+            </div>
+          </div>
+        ) : (
+          <div className="flex min-w-0 flex-wrap items-center justify-center gap-2">
+            {pinnedIds.map((id) => renderDesktopAction(id))}
+            {moreIds.length > 0 && !moreOpen && renderDesktopMoreButton()}
+            {moreIds.length > 0 && moreOpen && (
+              <>
+                {pinnedIds.length > 0 && (
+                  <div
+                    data-testid="feed-rail-more-divider"
+                    aria-hidden="true"
+                    className="h-7 w-0 shrink-0 border-l border-border/75"
+                  />
+                )}
+                <div
+                  data-testid="feed-rail-more-items"
+                  className="flex flex-wrap items-center justify-center gap-2"
+                >
+                  {moreIds.map((id) => renderDesktopAction(id))}
+                </div>
+                {renderDesktopCollapseButton()}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Right Circular Undo Button separated cleanly by a vertical hairline */}
+        {renderDesktopUndoButton('horizontal')}
+      </aside>
+    );
+  };
+
   return (
     <div
       data-testid="flashcard-horizontal-stage"
+      data-rail-dock={dockPosition}
+      data-rail-expand={expandMode}
       className="@container relative flex w-full flex-col gap-2.5 pb-6"
     >
-      {/* Main Horizontal Immersive Stage: Left Optical Symmetry Rail + Flow Hero Card (max-w-[780px]) + Sticky Single-Axis 56px Circular Rail */}
-      <div className="mx-auto flex w-full max-w-[1160px] items-stretch justify-center gap-3.5">
-        {/* Left Optical Balance Spacer on Wide Viewports (centers Hero Card optically in main pane) */}
-        <div aria-hidden="true" className="hidden @[1040px]:block w-14 shrink-0" />
+      {/* Top Horizontal Dock (@container >= 840px) */}
+      {dockPosition === 'top' && renderHorizontalDesktopRail()}
+
+      {/* Main Horizontal Immersive Stage: Optional Vertical Rail (`left` / `right`) + Flow Hero Card (`max-w-[780px]`) */}
+      <div
+        className={cn(
+          'mx-auto flex w-full max-w-[var(--sk-flashcard-stage-max-width,1080px)] items-stretch justify-center gap-3.5',
+          !isHorizontalDock && isLeftDock && 'flex-row-reverse',
+        )}
+      >
+        {/* Optical Balance Spacer on Wide Viewports when Vertical Rail is Active (keeps Hero Card optically centered) */}
+        {!isHorizontalDock && (
+          <div
+            aria-hidden="true"
+            className={cn(
+              'hidden shrink-0',
+              trackSplit.isSplitActive ? '@[1100px]:block w-[116px]' : '@[1000px]:block w-14',
+            )}
+          />
+        )}
 
         {/* Hero Horizontal Card Container (natural page flow — zero locked inner height or nested scrollbar) */}
         <div className="relative flex min-w-0 flex-1 max-w-[780px] flex-col">
@@ -905,137 +1223,12 @@ export function VerticalFeedStage({
           )}
         </div>
 
-        {/* Desktop / Landscape Tablet (@container >= 840px): Sticky Single-Axis 56px (`w-14`) Circular Rail */}
-        <aside
-          data-testid="feed-single-axis-rail"
-          aria-label={isEn ? 'Flashcard single-axis controls' : '闪卡单轴操作轨'}
-          className="hidden @[840px]:flex sticky top-16 self-start max-h-[calc(100dvh-5.5rem)] w-14 shrink-0 flex-col items-center justify-between gap-2 py-1"
-        >
-          {/* Single-Axis Vertical Circular Cluster (NO popover box, NO data-sk-popover shortcut block) */}
-          <div className="flex w-12 flex-1 min-h-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5 overflow-y-auto overflow-x-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {pinnedIds.map((id) => renderDesktopAction(id))}
-
-            {moreIds.length > 0 && !moreOpen && (
-              <button
-                type="button"
-                data-testid="feed-rail-more"
-                aria-expanded={false}
-                title={isEn ? 'Expand more actions' : '向下展开更多操作'}
-                aria-label={isEn ? 'Expand more actions' : '向下展开更多操作'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.blur();
-                  onMoreOpenChange(true);
-                }}
-                className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
-              >
-                <span className="inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-xs transition-colors group-hover:border-primary/45 group-hover:bg-surface-subtle group-focus-visible:ring-2 group-focus-visible:ring-ring">
-                  <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
-                </span>
-                <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground group-hover:text-foreground">
-                  {isEn ? 'More' : '更多'}
-                </span>
-              </button>
-            )}
-
-            {moreIds.length > 0 && moreOpen && (
-              <>
-                {pinnedIds.length > 0 && (
-                  <div
-                    data-testid="feed-rail-more-divider"
-                    aria-hidden="true"
-                    className="my-0.5 w-8 shrink-0 border-t border-border"
-                  />
-                )}
-                <div
-                  data-testid="feed-rail-more-items"
-                  className="flex w-12 shrink-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5"
-                >
-                  {moreIds.map((id) => renderDesktopAction(id))}
-                </div>
-                <button
-                  type="button"
-                  data-testid="feed-rail-more-collapse"
-                  aria-expanded={true}
-                  title={isEn ? 'Collapse extra actions' : '收起更多操作'}
-                  aria-label={isEn ? 'Collapse extra actions' : '收起更多操作'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    e.currentTarget.blur();
-                    onMoreOpenChange(false);
-                  }}
-                  className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
-                >
-                  <span className="inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground shadow-xs transition-colors group-hover:border-primary/45 group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
-                    <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
-                  </span>
-                  <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground group-hover:text-foreground">
-                    {isEn ? 'Fold' : '收起'}
-                  </span>
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* Bottom Circular Undo Button (100% isomorphic with the circular rail buttons above) */}
-          <div
-            data-testid="feed-flow-pill"
-            className="shrink-0 flex w-12 max-w-12 flex-col items-center border-t border-border/60 pt-2"
-          >
-            <button
-              type="button"
-              data-testid="feed-flow-up-btn"
-              disabled={visibleUndoSteps === 0}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onBacktrackPrev();
-              }}
-              title={
-                visibleUndoSteps > 0
-                  ? isEn
-                    ? `Previous card & clear rating (${visibleUndoSteps}/5, ← / K)`
-                    : `回到上一题并清空评分（余 ${visibleUndoSteps}/5，← / K）`
-                  : isEn
-                    ? 'No previous card to restore (max 5 steps)'
-                    : '暂无可撤回的上一题（最多记忆 5 步）'
-              }
-              aria-label={
-                visibleUndoSteps > 0
-                  ? isEn
-                    ? `Undo (${visibleUndoSteps}/5)`
-                    : `撤回 (${visibleUndoSteps}/5)`
-                  : isEn
-                    ? 'Undo unavailable'
-                    : '暂无可撤回步骤'
-              }
-              className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none"
-            >
-              <span
-                className={cn(
-                  'relative inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border shadow-xs transition-colors',
-                  'group-focus-visible:ring-2 group-focus-visible:ring-ring',
-                  visibleUndoSteps > 0
-                    ? 'border-border/80 bg-surface text-foreground group-hover:border-primary/45 group-hover:bg-surface-subtle group-hover:text-primary'
-                    : 'border-border/70 bg-surface text-muted-foreground',
-                )}
-              >
-                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
-                {visibleUndoSteps > 0 && (
-                  <span
-                    data-testid="feed-flow-undo-badge"
-                    className="pointer-events-none absolute -top-1 -right-1.5 inline-flex h-4 min-w-[20px] items-center justify-center rounded-full border border-border bg-surface-subtle px-1 font-mono text-[9px] font-semibold leading-none text-foreground tabular-nums shadow-xs"
-                  >
-                    {visibleUndoSteps}/5
-                  </span>
-                )}
-              </span>
-              <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground transition-colors group-hover:text-foreground">
-                {isEn ? 'Undo' : '撤回'}
-              </span>
-            </button>
-          </div>
-        </aside>
+        {/* Desktop / Landscape Tablet (@container >= 840px): Vertical Circular Rail (`right` or `left`) */}
+        {!isHorizontalDock && renderVerticalDesktopRail()}
       </div>
+
+      {/* Bottom Horizontal Dock (@container >= 840px) */}
+      {dockPosition === 'bottom' && renderHorizontalDesktopRail()}
 
       {/* Narrow / Portrait Tablet & Mobile (@container < 840px): Thumb-Zone Auxiliary Bar BELOW Hero Card & 4-Rating Tray */}
       <div

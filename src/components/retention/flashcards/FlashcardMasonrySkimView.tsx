@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -26,6 +26,7 @@ import {
 import { FLAG_META } from '@/lib/flags';
 import {
   MASONRY_COLUMN_TEMPLATES,
+  type MasonryColumnCount,
   computeColumnSeededMasonryProfile,
   distributeMasonryColumns,
   extractFlashcardBackBlocks,
@@ -54,19 +55,156 @@ export interface FlashcardMasonrySkimViewProps {
 const INITIAL_BATCH_SIZE = 48;
 const LOAD_MORE_STEP = 36;
 
-function resolveColumnCountForWidth(widthPx: number): 1 | 2 | 3 | 4 {
+function resolveColumnCountForWidth(widthPx: number): MasonryColumnCount {
+  if (widthPx >= 1460) return 5;
   if (widthPx >= 1180) return 4;
   if (widthPx >= 840) return 3;
   if (widthPx >= 540) return 2;
   return 1;
 }
 
+function decodeMasonryHeaderEntities(raw: string): string {
+  return raw
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&amp;/gi, '&');
+}
+
 /**
- * Pre-Exam Infinite Masonry Skim Mode (`v4.8.5` Asymmetric Multi-Column Seeded Waterfall):
- * - Uses explicit asymmetric-width columns (`MASONRY_COLUMN_TEMPLATES`, e.g. 1.09fr / 0.90fr / 1.06fr / 0.95fr)
- *   and greedy shortest-column packing for authentic visual rhythm without column-splitting artifacts.
+ * Strips the redundant top kicker ("概念主动回忆" / "Concept Active Recall") and
+ * primary title paragraph from a system concept card's `frontHtml` when rendered inside
+ * the Masonry Skim View (where the card header already displays `<h3>{displayTitle}</h3>`).
+ * Preserves the secondary subtitle, exam-focus callout, structure cue pills, recall prompts,
+ * and any user-renamed custom `<h2>` heading.
+ */
+export function stripRedundantConceptFrontHeaderHtml(
+  html: string,
+  displayTitle?: string,
+): string {
+  if (!html) return '';
+  let out = html.trim();
+  let strippedKicker = false;
+
+  // 1) Strip semantic, legacy, or post-edit plain concept active-recall kicker paragraph
+  const semanticKickerRe = /^<p\b[^>]*\bdata-sk-kicker="concept"[^>]*>[\s\S]*?<\/p>\s*/i;
+  const plainKickerRe =
+    /^<p\b[^>]*>\s*(?:概念主动回忆|Concept Active Recall)\s*<\/p>\s*/i;
+  if (semanticKickerRe.test(out)) {
+    out = out.replace(semanticKickerRe, '');
+    strippedKicker = true;
+  } else if (plainKickerRe.test(out)) {
+    out = out.replace(plainKickerRe, '');
+    strippedKicker = true;
+  }
+
+  // 2) Strip semantic or legacy primary title paragraph duplicated by card `<h3>`
+  const semanticTitleRe = /^<p\b[^>]*\bdata-sk-card-title="primary"[^>]*>[\s\S]*?<\/p>\s*/i;
+  const legacyTitleRe =
+    /^<p\b[^>]*class="[^"]*\btext-lg\b[^"]*\bfont-semibold\b[^"]*"[^>]*>[\s\S]*?<\/p>\s*/i;
+  if (semanticTitleRe.test(out)) {
+    out = out.replace(semanticTitleRe, '');
+  } else if (
+    (strippedKicker || out.includes('data-sk-recall-cues')) &&
+    legacyTitleRe.test(out)
+  ) {
+    out = out.replace(legacyTitleRe, '');
+  } else if (displayTitle && displayTitle.trim()) {
+    // Also strip leading `<h2>` matching `displayTitle` (decoding HTML entities, while keeping custom user titles!)
+    const leadingH2 = /^<h2\b[^>]*>([\s\S]*?)<\/h2>\s*/i.exec(out);
+    if (leadingH2) {
+      const h2Plain = decodeMasonryHeaderEntities(leadingH2[1].replace(/<[^>]+>/g, ''))
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (h2Plain === displayTitle.trim()) {
+        out = out.slice(leadingH2[0].length);
+      }
+    }
+  }
+
+  return out.trim();
+}
+
+interface MasonryFrontOverflowBoxProps {
+  testId: string;
+  hideAnswers: boolean;
+  maxFrontHeightRem: number;
+  fallbackTruncated: boolean;
+  contentSignature: string;
+  children: React.ReactNode;
+}
+
+/**
+ * Bounded front-face container that smoothly fades overflow at the bottom edge whenever
+ * content exceeds its height ceiling (preventing harsh mid-line clipping on "考查重心").
+ */
+function MasonryFrontOverflowBox({
+  testId,
+  hideAnswers,
+  maxFrontHeightRem,
+  fallbackTruncated,
+  contentSignature,
+  children,
+}: MasonryFrontOverflowBoxProps) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [measuredOverflow, setMeasuredOverflow] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const measure = () => {
+      setMeasuredOverflow(el.scrollHeight > el.clientHeight + 2);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hideAnswers, maxFrontHeightRem, contentSignature]);
+
+  const showFade = measuredOverflow || fallbackTruncated;
+
+  return (
+    <div
+      ref={boxRef}
+      data-testid={testId}
+      data-overflow-fade={showFade ? 'true' : 'false'}
+      style={hideAnswers ? { maxHeight: `${maxFrontHeightRem}rem` } : undefined}
+      className={cn(
+        'relative mt-2 text-[12px] leading-relaxed text-foreground/85 break-words overflow-hidden',
+        !hideAnswers && 'max-h-[14rem]',
+      )}
+    >
+      {children}
+      {showFade && (
+        <div
+          aria-hidden="true"
+          data-testid={`${testId}-fade`}
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-surface via-surface/85 to-transparent"
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Pre-Exam Infinite Masonry Skim Mode (`v4.8.7` Equal-Width Multi-Column Seeded Waterfall):
+ * - Uses strictly equal-width columns (`MASONRY_COLUMN_TEMPLATES`, supporting up to 5 columns on
+ *   wide/full viewports `>= 1460px`) and greedy shortest-column packing without column-splitting artifacts.
  * - Expands maximum single-card back height 1.5x to `33rem` (528px) and applies an independent
  *   deterministic random seed per column to modulate card height & excerpt cadence smoothly.
+ * - Deduplicates system concept card front headers against the card `<h3>` and renders a smooth
+ *   bottom fade mask whenever front content overflows `14rem` (eliminating harsh mid-line clipping).
  * - Preserves true staggered heights even when "Hide Answers (Self-Check)" is active by rendering
  *   spoiler-free structured front blocks (no uniform 3-line grid collapse!).
  * - Strictly ZERO mastery/rating buttons on cards so rapid skimming never perturbs FSRS intervals.
@@ -86,7 +224,7 @@ export function FlashcardMasonrySkimView({
   const { colorLegends } = useColorLegends();
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH_SIZE);
   const [hideAnswers, setHideAnswers] = useState(false);
-  const [columnCount, setColumnCount] = useState<1 | 2 | 3 | 4>(() =>
+  const [columnCount, setColumnCount] = useState<MasonryColumnCount>(() =>
     typeof window !== 'undefined' ? resolveColumnCountForWidth(window.innerWidth - 280) : 4,
   );
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
@@ -177,8 +315,8 @@ export function FlashcardMasonrySkimView({
           </span>
           <span>
             {isEn
-              ? 'Organic staggered widths & heights · Read-only scan (click any card for dual-side view & edits)'
-              : '宽窄与高度自然错落排布 · 只读扫盲不改写记忆曲线，点击任意卡片进入双面详情与编辑'}
+              ? 'Equal-width columns · Organic height cadence · Read-only scan (click any card for dual-side view & edits)'
+              : '等宽列排布 · 按内容与高度自然错落 · 只读扫盲不改写记忆曲线，点击任意卡片进入双面详情与编辑'}
           </span>
         </div>
 
@@ -211,7 +349,7 @@ export function FlashcardMasonrySkimView({
         </button>
       </div>
 
-      {/* Explicit Asymmetric-Width Multi-Column Waterfall Container */}
+      {/* Explicit Equal-Width Multi-Column Waterfall Container */}
       <div
         ref={gridContainerRef}
         data-testid="flashcard-masonry-skim-grid"
@@ -246,10 +384,19 @@ export function FlashcardMasonrySkimView({
               const isCompactCloze = card.cardType === 'cloze' && !isPersonal;
               const profile = computeColumnSeededMasonryProfile(card.id, colIdx, isCompactCloze);
 
-              const frontPreview = extractFlashcardFrontBlocks(card, {
-                maxBlocks: hideAnswers ? profile.maxFrontBlocks : 2,
-                maxChars: hideAnswers ? profile.maxFrontChars : isCompactCloze ? 160 : 240,
-              });
+              // Strip duplicated concept kicker + primary title already rendered in `<h3>{displayTitle}</h3>`
+              const effectiveFrontHtml =
+                card.cardType === 'concept' && !isPersonal && card.frontHtml?.trim()
+                  ? stripRedundantConceptFrontHeaderHtml(card.frontHtml, displayTitle)
+                  : (card.frontHtml ?? '');
+
+              const frontPreview = extractFlashcardFrontBlocks(
+                { ...card, frontHtml: effectiveFrontHtml },
+                {
+                  maxBlocks: hideAnswers ? profile.maxFrontBlocks : 4,
+                  maxChars: hideAnswers ? profile.maxFrontChars : isCompactCloze ? 220 : 340,
+                },
+              );
               const backPreview = !hideAnswers
                 ? extractFlashcardBackBlocks(card, {
                     maxBlocks: profile.maxBackBlocks,
@@ -258,8 +405,8 @@ export function FlashcardMasonrySkimView({
                 : null;
 
               const sanitizeMode = isPersonal ? 'user_flashcard' : 'default';
-              const sanitizedFrontHtml = card.frontHtml?.trim()
-                ? sanitizeStudyHtml(card.frontHtml, { mode: sanitizeMode })
+              const sanitizedFrontHtml = effectiveFrontHtml.trim()
+                ? sanitizeStudyHtml(effectiveFrontHtml, { mode: sanitizeMode })
                 : '';
               const sanitizedBackHtml =
                 !hideAnswers && card.backHtml?.trim()
@@ -412,17 +559,12 @@ export function FlashcardMasonrySkimView({
 
                   {/* Front Prompt: Pre-rendered KaTeX HTML (with CSS cloze masking) or structured fallback */}
                   {(sanitizedFrontHtml || frontPreview.blocks.length > 0) && (
-                    <div
-                      data-testid={`flashcard-skim-front-${card.id}`}
-                      style={
-                        hideAnswers
-                          ? { maxHeight: `${profile.maxFrontHeightRem}rem` }
-                          : undefined
-                      }
-                      className={cn(
-                        'relative mt-2 text-[12px] leading-relaxed text-foreground/85 break-words overflow-hidden',
-                        !hideAnswers && 'max-h-[8.5rem]',
-                      )}
+                    <MasonryFrontOverflowBox
+                      testId={`flashcard-skim-front-${card.id}`}
+                      hideAnswers={hideAnswers}
+                      maxFrontHeightRem={profile.maxFrontHeightRem}
+                      fallbackTruncated={frontPreview.truncated}
+                      contentSignature={`${sanitizedFrontHtml.length}:${frontPreview.blocks.length}:${columnCount}`}
                     >
                       {sanitizedFrontHtml ? (
                         <div
@@ -457,13 +599,7 @@ export function FlashcardMasonrySkimView({
                           )}
                         </div>
                       )}
-                      {hideAnswers && frontPreview.truncated && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-surface via-surface/80 to-transparent"
-                        />
-                      )}
-                    </div>
+                    </MasonryFrontOverflowBox>
                   )}
 
                   {/* Back Answer (Pre-rendered KaTeX HTML organically sized up to 33rem per independent column seed) */}

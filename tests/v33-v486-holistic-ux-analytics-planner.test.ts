@@ -100,7 +100,7 @@ test('V33-1: Physical spring SegmentedControl, 3 embedded Calendar icons, Overvi
     'ErrorNotebook must embed Calendar via UnifiedSelect leadingIcon on both tabs',
   );
 
-  // 3) Overview 2-row mastery/flag split + uniform h-8 countdown control row
+  // 3) Overview 2-row mastery/flag split + net-color countdown with 2-row UnifiedDateTimePicker + compact CTA (v4.8.7)
   const dashSrc = readRepoFile('src/components/retention/MasteryDashboard.tsx');
   const heroSrc = readRepoFile('src/components/retention/ExamUrgencyHeroPanel.tsx');
   assert.ok(dashSrc.includes('data-testid="dashboard-mastery-row"'));
@@ -110,7 +110,9 @@ test('V33-1: Physical spring SegmentedControl, 3 embedded Calendar icons, Overvi
   assert.ok(heroSrc.includes('data-testid="dashboard-exam-countdown"'));
   assert.ok(heroSrc.includes('data-testid="exam-urgency-digits"'));
   assert.ok(heroSrc.includes('data-testid="exam-urgency-dual-track"'));
-  assert.ok(heroSrc.includes('inline-flex h-8'), 'ExamUrgencyHeroPanel presets & input must share uniform h-8 height');
+  assert.ok(heroSrc.includes('<UnifiedDateTimePicker'), 'ExamUrgencyHeroPanel must use shared <UnifiedDateTimePicker>');
+  assert.ok(heroSrc.includes('bg-transparent'), 'ExamUrgencyHeroPanel must keep net-color transparent container surface');
+  assert.equal(heroSrc.includes('type="datetime-local"'), false, 'ExamUrgencyHeroPanel must not use native datetime-local input');
 
   // 4) Contract C12 flat surface on InlineCollapsibleFilterBar + Collections dedup + Graph unified shell
   const barSrc = readRepoFile('src/components/ui/inline-collapsible-filter-bar.tsx');

@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { LocalLangOverrideControl } from '@/components/ui/local-lang-override';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { PageSheet } from '@/components/ui/page-sheet';
 import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
 import { MASTERY_STATUS_META, computeMasterySummary } from '@/lib/mastery';
 import {
@@ -650,14 +651,12 @@ export function ModuleView({ module }: { module: CompiledModule }) {
   );
 
   return (
-    <div
-      className={cn(
-        'mx-auto w-full pb-16 transition-[max-width] duration-200',
-        languageMode === 'split' ? 'max-w-[1060px]' : 'max-w-[760px]',
-      )}
+    <PageSheet
+      maxWidthVariant={languageMode === 'split' ? 'reading-split' : 'reading'}
+      className="mb-12 print:max-w-none print:rounded-none print:border-0 print:bg-transparent print:p-0 print:shadow-none"
     >
       {/* Module Header */}
-      <header className="border-b border-border pb-6">
+      <header className="border-b border-border/80 pb-6">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {module.meta.week && <Badge variant="primary">Week {module.meta.week}</Badge>}
           <span className="inline-flex items-center gap-1 tabular-nums">
@@ -783,7 +782,8 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         )}
       </header>
 
-      {/* Dual-State Lightroom Composable Filter Bar */}
+      {/* Dual-State Lightroom Composable Filter Bar & Active Mode Ribbons */}
+      <div className="space-y-3">
       <ConceptFilterBar
         scope="module"
         conceptIds={module.conceptIds}
@@ -828,7 +828,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
 
       {/* Active Mode / Filter Ribbons */}
       {readingMode === 'cram' && (
-        <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-3">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-medium text-primary">
             <Filter className="h-3.5 w-3.5" strokeWidth={1.75} />
             {locale === 'en'
@@ -860,7 +860,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       )}
 
       {clozeEnabled && clozeVisibilityMode !== 'none' && (
-        <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-2.5">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-2.5">
           <span className="text-xs font-medium text-primary">
             {locale === 'en'
               ? 'Global active-recall cloze enabled (Alt+C to toggle): recall key terms first, then click pills to verify.'
@@ -881,10 +881,11 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           </div>
         </div>
       )}
+      </div>
 
       {/* Empty State when Composable Filter matches 0 items */}
       {isConceptFilterActive && visibleBlocks.length === 0 ? (
-        <div className="mt-8 rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
+        <div className="rounded-xl border border-border/75 bg-surface-subtle/25 p-10 text-center space-y-3">
           <CheckCircle2 className="mx-auto h-9 w-9 text-sem-ok" strokeWidth={1.75} />
           <h2 className="text-base font-semibold text-foreground">
             {locale === 'en'
@@ -901,7 +902,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           </Button>
         </div>
       ) : timelineView ? (
-        <div data-testid="module-timeline-view" className="mt-6 space-y-3 border-l-2 border-border pl-4">
+        <div data-testid="module-timeline-view" className="space-y-3 border-l-2 border-border pl-4">
           {timelineEntries.map((item) => (
             <div
               key={item.id}
@@ -924,7 +925,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         </div>
       ) : (
         /* Content Stream */
-        <div ref={contentStreamRef} className="mt-6 space-y-5">
+        <div ref={contentStreamRef} className="space-y-5">
           {visibleBlocks.map((block) => {
             switch (block.type) {
               case 'heading':
@@ -1067,7 +1068,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       {/* Lightweight Personal Supplement Cards (localStorage + 1-click `.md` export) */}
       <section
         data-testid="module-personal-cards-section"
-        className="no-print mt-8 rounded-xl border border-border/85 bg-surface-subtle/35 p-4 space-y-3"
+        className="no-print rounded-xl border border-border/80 bg-surface-subtle/35 p-4 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -1219,7 +1220,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
       </section>
 
       {/* Bottom Study Loop Action Bar — Single Primary CTA */}
-      <footer className="no-print mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
+      <footer className="no-print flex flex-wrap items-center justify-between gap-3 border-t border-border/80 pt-6">
         <div className="flex flex-wrap items-center gap-2">
           {prevModule && (
             <Button
@@ -1255,6 +1256,6 @@ export function ModuleView({ module }: { module: CompiledModule }) {
           </Button>
         )}
       </footer>
-    </div>
+    </PageSheet>
   );
 }

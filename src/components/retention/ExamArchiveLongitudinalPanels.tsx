@@ -55,6 +55,8 @@ import {
   toggleMultiSelectKey,
 } from '@/components/charts/InteractiveChartLegend';
 import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
+import { UnifiedSelect } from '@/components/ui/unified-select';
+import { ChartResetButton } from '@/components/charts/ChartResetButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
@@ -191,7 +193,7 @@ function SamePaperLongitudinalPanel({
     return (
       <section
         data-testid="longitudinal-same-paper-panel"
-        className="pt-6 border-t border-border/80 space-y-3"
+        className="rounded-xl border border-border/75 bg-surface p-4 sm:p-5 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -306,22 +308,53 @@ function SamePaperLongitudinalPanel({
             b.items.length > 0,
         );
 
+  const samePaperDirty =
+    !showScoreLine ||
+    !showMasteryLine ||
+    !showAvgSecBars ||
+    selectedBuckets.length > 0 ||
+    funnelBaseline !== 'first' ||
+    hoveredAttemptIdx !== null;
+
+  const resetSamePaperPanel = () => {
+    setShowScoreLine(true);
+    setShowMasteryLine(true);
+    setShowAvgSecBars(true);
+    setSelectedBuckets([]);
+    setFunnelBaseline('first');
+    setHoveredAttemptIdx(null);
+    setHoveredSeries(null);
+    setHoveredBucket(null);
+  };
+
   return (
     <section
       data-testid="longitudinal-same-paper-panel"
-      className="pt-6 border-t border-border/80 space-y-4"
+      className="rounded-xl border border-border/75 bg-surface p-4 sm:p-5 space-y-4"
     >
       {/* Header + Multi-Paper Switcher */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-0.5">
+        <div className="space-y-0.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Repeat className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
             <h2 className="text-sm font-semibold tracking-tight text-foreground">
               {isEn ? 'Same-Paper Multi-Attempt Trajectory' : '同卷多刷时序演进与逐题攻克漏斗'}
             </h2>
-            <Badge size="compact" variant="primary" className="tabular-nums">
-              {activePaper.attemptCount} {isEn ? 'attempts' : '次作答'}
-            </Badge>
+            <ChartResetButton
+              testId="chart-reset-same-paper"
+              active={samePaperDirty}
+              onReset={resetSamePaperPanel}
+              ariaLabel={
+                isEn
+                  ? 'Reset same-paper trajectory chart & funnel'
+                  : '重置同卷多刷曲线显隐、迁移漏斗与对比基准'
+              }
+            />
+            {data.papers.length === 1 && (
+              <Badge size="compact" variant="primary" className="tabular-nums">
+                {activePaper.attemptCount} {isEn ? 'attempts' : '次作答'}
+              </Badge>
+            )}
           </div>
           <p className="text-xs text-muted-foreground">
             {isEn
@@ -331,31 +364,69 @@ function SamePaperLongitudinalPanel({
         </div>
 
         {data.papers.length > 1 && (
-          <div className="flex flex-wrap items-center gap-1">
-            {data.papers.map((p) => {
-              const isAct = p.examId === activePaper.examId;
-              return (
-                <button
-                  key={p.examId}
-                  type="button"
-                  data-testid={`same-paper-tab-${p.examId}`}
-                  onClick={() => {
-                    setSelectedExamId(p.examId);
-                    setSelectedBuckets([]);
-                    setHoveredAttemptIdx(null);
-                  }}
-                  className={cn(
-                    'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
-                    isAct
-                      ? 'border-primary bg-primary-soft text-primary'
-                      : 'border-border bg-surface-subtle/40 text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {p.title} ({p.attemptCount})
-                </button>
-              );
+          <UnifiedSelect<string>
+            data-testid="same-paper-selector"
+            size="sm"
+            align="end"
+            value={activePaper.examId}
+            onChange={(nextExamId) => {
+              setSelectedExamId(nextExamId);
+              setSelectedBuckets([]);
+              setHoveredAttemptIdx(null);
+              setHoveredBucket(null);
+              setHoveredSeries(null);
+            }}
+            ariaLabel={isEn ? 'Select repeated exam paper' : '选择同卷多刷试卷'}
+            wrapOptionLabels
+            preferredPopoverWidth={460}
+            className="w-full sm:w-auto sm:min-w-[340px] md:min-w-[420px] max-w-[540px]"
+            triggerClassName="bg-surface-subtle/60 hover:bg-surface-subtle border-border"
+            options={data.papers.map((p) => {
+              const firstPt = p.points[0];
+              const latestPt = p.points[p.points.length - 1];
+              const deltaStr =
+                p.scoreDeltaFirstToLatest > 0
+                  ? `+${p.scoreDeltaFirstToLatest}%`
+                  : `${p.scoreDeltaFirstToLatest}%`;
+              const dateSpan =
+                firstPt && latestPt && firstPt.dateLabel !== latestPt.dateLabel
+                  ? `${firstPt.dateLabel} → ${latestPt.dateLabel}`
+                  : latestPt?.dateLabel ?? '';
+              return {
+                value: p.examId,
+                label: p.title,
+                title: p.title,
+                badge: isEn ? `${p.attemptCount} runs` : `${p.attemptCount} 次作答`,
+                description: isEn
+                  ? `Latest ${latestPt?.scorePct ?? 0}% (${deltaStr}) · ${dateSpan}`
+                  : `最近得分 ${latestPt?.scorePct ?? 0}%（首末 ${deltaStr}）· ${dateSpan}`,
+              };
             })}
-          </div>
+            renderTriggerValue={(selected) => {
+              if (!selected) return null;
+              const matched = data.papers.find((p) => p.examId === selected.value);
+              const countLabel = matched
+                ? isEn
+                  ? `${matched.attemptCount} runs`
+                  : `${matched.attemptCount} 次作答`
+                : selected.badge;
+              return (
+                <span className="flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden">
+                  <span
+                    className="truncate font-medium text-foreground"
+                    title={selected.label}
+                  >
+                    {selected.label}
+                  </span>
+                  {countLabel ? (
+                    <span className="shrink-0 rounded bg-primary-soft/80 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-primary tabular-nums">
+                      {countLabel}
+                    </span>
+                  ) : null}
+                </span>
+              );
+            }}
+          />
         )}
       </div>
 
@@ -869,7 +940,7 @@ function CrossExamTypeDriftPanel({
     return (
       <section
         data-testid="longitudinal-type-drift-panel"
-        className="pt-6 border-t border-border/80 space-y-3"
+        className="rounded-xl border border-border/75 bg-surface p-4 sm:p-5 space-y-3"
       >
         <div className="flex items-center gap-2">
           <TrendingUp className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
@@ -882,10 +953,17 @@ function CrossExamTypeDriftPanel({
     );
   }
 
+  const typeDriftDirty = selectedTrends.length > 0 || expandedType !== null;
+  const resetTypeDriftPanel = () => {
+    setSelectedTrends([]);
+    setHoveredTrend(null);
+    setExpandedType(null);
+  };
+
   return (
     <section
       data-testid="longitudinal-type-drift-panel"
-      className="pt-6 border-t border-border/80 space-y-4"
+      className="rounded-xl border border-border/75 bg-surface p-4 sm:p-5 space-y-4"
     >
       {/* Header + Multi-Select Trend Filter Legend */}
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -895,6 +973,16 @@ function CrossExamTypeDriftPanel({
             <h2 className="text-sm font-semibold tracking-tight text-foreground">
               {isEn ? 'Cross-Exam Type & Difficulty Drift' : '跨卷考察题型与 5 档难度演变'}
             </h2>
+            <ChartResetButton
+              testId="chart-reset-type-drift"
+              active={typeDriftDirty}
+              onReset={resetTypeDriftPanel}
+              ariaLabel={
+                isEn
+                  ? 'Reset cross-exam type drift filter & expanded rows'
+                  : '重置跨卷题型演变筛选与展开行'
+              }
+            />
             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
               {isEn ? `${data.attemptCount} exam(s)` : `跨 ${data.attemptCount} 场汇总`}
             </span>
@@ -1362,10 +1450,18 @@ function ConceptPenetrationMatrixPanel({
     setBoostedSingleIds((prev) => ({ ...prev, [conceptId]: true }));
   };
 
+  const penetrationDirty = selectedCohorts.length > 0 || includeBalanced || showAllRows;
+  const resetPenetrationPanel = () => {
+    setSelectedCohorts([]);
+    setHoveredCohort(null);
+    setIncludeBalanced(false);
+    setShowAllRows(false);
+  };
+
   return (
     <section
       data-testid="longitudinal-penetration-panel"
-      className="pt-6 border-t border-border/80 space-y-4"
+      className="rounded-xl border border-border/75 bg-surface p-4 sm:p-5 space-y-4"
     >
       {/* Header + Bulk Flashcard Boost CTA */}
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1377,6 +1473,16 @@ function ConceptPenetrationMatrixPanel({
                 ? '4-Layer Concept Penetration Matrix'
                 : '知识点 × 笔记自评 × 闪卡稳固度 × 模考实得四层穿透矩阵'}
             </h2>
+            <ChartResetButton
+              testId="chart-reset-penetration"
+              active={penetrationDirty}
+              onReset={resetPenetrationPanel}
+              ariaLabel={
+                isEn
+                  ? 'Reset 4-layer penetration matrix filters'
+                  : '重置四层穿透矩阵筛选与展开状态'
+              }
+            />
           </div>
           <p className="text-xs text-muted-foreground">
             {isEn
@@ -1758,7 +1864,7 @@ export function ExamArchiveLongitudinalPanels({
   return (
     <div
       data-testid="exam-archive-longitudinal-panels"
-      className={cn('space-y-6', className)}
+      className={cn('space-y-8', className)}
     >
       <SamePaperLongitudinalPanel
         data={samePaperData}

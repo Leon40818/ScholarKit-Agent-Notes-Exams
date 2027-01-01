@@ -1241,6 +1241,8 @@ export interface StudyColorLegendContextValue {
   resetColorLegends: () => Promise<StudyColorLegends>;
   isColorLegendEditorOpen: boolean;
   colorLegendEditorInitialTab: ColorLegendChannel;
+  /** Monotonic counter incremented on every openColorLegendEditor() call so AppearanceDialog switches directly to the annotations tab & channel even if already open. */
+  colorLegendOpenRequestSeq: number;
   openColorLegendEditor: (initialTab?: ColorLegendChannel) => void;
   closeColorLegendEditor: () => void;
 }
@@ -1426,6 +1428,7 @@ function StudyProviderInner({
   const [isColorLegendEditorOpen, setIsColorLegendEditorOpen] = useState(false);
   const [colorLegendEditorInitialTab, setColorLegendEditorInitialTab] =
     useState<ColorLegendChannel>('flag');
+  const [colorLegendOpenRequestSeq, setColorLegendOpenRequestSeq] = useState(0);
 
   const [allCustomInlineClozes, setAllCustomInlineClozes] = useState<CustomInlineClozeRecord[]>(
     () => loadAllCustomInlineClozes(),
@@ -5765,6 +5768,7 @@ function StudyProviderInner({
 
   const openColorLegendEditor = useCallback((initialTab: ColorLegendChannel = 'flag') => {
     setColorLegendEditorInitialTab(initialTab);
+    setColorLegendOpenRequestSeq((seq) => seq + 1);
     setIsColorLegendEditorOpen(true);
   }, []);
 
@@ -5795,6 +5799,7 @@ function StudyProviderInner({
       resetColorLegends,
       isColorLegendEditorOpen,
       colorLegendEditorInitialTab,
+      colorLegendOpenRequestSeq,
       openColorLegendEditor,
       closeColorLegendEditor,
     }),
@@ -5808,6 +5813,7 @@ function StudyProviderInner({
       resetColorLegends,
       isColorLegendEditorOpen,
       colorLegendEditorInitialTab,
+      colorLegendOpenRequestSeq,
       openColorLegendEditor,
       closeColorLegendEditor,
     ],
@@ -6842,6 +6848,7 @@ export function useColorLegends(): StudyColorLegendContextValue {
       resetColorLegends: async () => saveColorLegendsMirror(createEmptyStudyColorLegends()),
       isColorLegendEditorOpen: false,
       colorLegendEditorInitialTab: 'flag',
+      colorLegendOpenRequestSeq: 0,
       openColorLegendEditor: () => undefined,
       closeColorLegendEditor: () => undefined,
     };

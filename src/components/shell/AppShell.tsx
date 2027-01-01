@@ -2171,7 +2171,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {showReconnectBanner && (
                 <div
                   data-testid="local-mount-reconnect-banner"
-                  className="no-print mx-auto mb-5 flex max-w-[920px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/30 bg-primary-soft/45 px-3.5 py-2.5 text-xs text-foreground shadow-xs"
+                  className="no-print mx-auto mb-5 flex max-w-[var(--sk-page-max-width,1380px)] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/30 bg-primary-soft/45 px-3.5 py-2.5 text-xs text-foreground shadow-xs transition-[max-width] duration-200"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <FolderOpen className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />

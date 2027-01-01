@@ -6,6 +6,7 @@ import {
   type DateRangePreset,
 } from '@/lib/date-filter';
 import { useI18n } from '@/lib/i18n';
+import { UnifiedDateTimePicker } from '@/components/ui/unified-datetime-picker';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
 
@@ -102,36 +103,40 @@ export function DateFilterSortBar<TSort extends string>({
 
         {dateFilter.preset === 'custom' && (
           <div className="inline-flex flex-wrap items-center gap-1.5 pl-1">
-            <input
-              type="date"
-              aria-label={isEn ? 'Start date' : '开始日期'}
+            <UnifiedDateTimePicker
+              mode="date"
+              size="sm"
+              ariaLabel={isEn ? 'Start date' : '开始日期'}
+              placeholder={isEn ? 'Start date' : '开始日期'}
               data-testid={`${testIdPrefix}-from`}
               value={dateFilter.fromDate}
-              max={dateFilter.toDate || undefined}
-              onChange={(e) =>
+              maxDate={dateFilter.toDate || undefined}
+              onChange={(next) =>
                 onDateFilterChange({
                   preset: 'custom',
-                  fromDate: e.target.value,
+                  fromDate: next,
                   toDate: dateFilter.toDate,
                 })
               }
-              className="h-6 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+              className="w-[152px]"
             />
             <span className="text-muted-foreground">—</span>
-            <input
-              type="date"
-              aria-label={isEn ? 'End date' : '结束日期'}
+            <UnifiedDateTimePicker
+              mode="date"
+              size="sm"
+              ariaLabel={isEn ? 'End date' : '结束日期'}
+              placeholder={isEn ? 'End date' : '结束日期'}
               data-testid={`${testIdPrefix}-to`}
               value={dateFilter.toDate}
-              min={dateFilter.fromDate || undefined}
-              onChange={(e) =>
+              minDate={dateFilter.fromDate || undefined}
+              onChange={(next) =>
                 onDateFilterChange({
                   preset: 'custom',
                   fromDate: dateFilter.fromDate,
-                  toDate: e.target.value,
+                  toDate: next,
                 })
               }
-              className="h-6 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+              className="w-[152px]"
             />
           </div>
         )}

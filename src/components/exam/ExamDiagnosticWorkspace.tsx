@@ -49,14 +49,19 @@ import {
   ConfidenceAndHabitsPanel,
   DifficultyLadderAndMatrixChart,
   GapFirstNightingaleRoseChart,
+  getFactPacingSeries,
   MultiConceptComparisonDock,
   MultiTypeComparisonDock,
+  PACING_SERIES_COMPATIBLE_QUADRANTS,
   PacingPulseChart,
   QuestionBehaviorInlineDetail,
   SelfVsExamDumbbellChart,
   TypeTimingDrilldownChart,
+  type PacingBarSeriesKey,
 } from '@/components/charts/OlapCharts';
 import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
+import { ChartResetButton } from '@/components/charts/ChartResetButton';
+import { PageSheet } from '@/components/ui/page-sheet';
 import {
   routeAssessmentTypeInsight,
   routeDifficultyMatrixInsight,
@@ -80,8 +85,9 @@ import { cn, formatTimer } from '@/lib/utils';
 // Unified Cross-Filter & Drill-Down State Machine (useReducer)
 // ---------------------------------------------------------------------------
 
-interface WorkspaceFilterState {
+export interface WorkspaceFilterState {
   filter: DiagnosticSliceFilter;
+  pacingSeries?: PacingBarSeriesKey[];
   speedQuadrants?: SpeedAccuracyQuadrant[];
   confidenceLevels?: ConfidenceLevel[];
   onlyAnswerChanged?: boolean;
@@ -97,14 +103,15 @@ interface WorkspaceFilterState {
   ledgerMode: 'questions' | 'concepts';
 }
 
-type WorkspaceAction =
+export type WorkspaceAction =
   | { type: 'TOGGLE_ASSESSMENT_TYPE'; value: AssessmentType }
   | { type: 'TOGGLE_DIFFICULTY_BAND'; value: DifficultyBand }
   | { type: 'TOGGLE_MODULE'; value: string }
   | { type: 'TOGGLE_CONCEPT'; value: string; openProfile?: boolean }
   | { type: 'TOGGLE_LOSS_REASON'; value: LossReasonKey }
   | { type: 'TOGGLE_CERTAINTY'; value: BehavioralCertainty }
-  | { type: 'TOGGLE_SPEED_QUADRANT'; value: SpeedAccuracyQuadrant }
+  | { type: 'TOGGLE_PACING_SERIES'; value: PacingBarSeriesKey; facts?: readonly QuestionDiagnosticFact[] }
+  | { type: 'TOGGLE_SPEED_QUADRANT'; value: SpeedAccuracyQuadrant; facts?: readonly QuestionDiagnosticFact[] }
   | { type: 'TOGGLE_CONFIDENCE_LEVEL'; value: ConfidenceLevel }
   | { type: 'TOGGLE_ANSWER_CHANGED' }
   | { type: 'SET_MATRIX_CELL'; moduleId?: string; tier?: DifficultyTier3; assessmentType: AssessmentType }
@@ -113,19 +120,37 @@ type WorkspaceAction =
   | { type: 'TOGGLE_ONLY_WRONG' }
   | { type: 'SET_SEARCH'; query: string }
   | { type: 'APPLY_FILTER_PRESET'; filter: DiagnosticSliceFilter }
+  | { type: 'RESET_PACING_PANEL' }
+  | { type: 'RESET_HABITS_PANEL' }
+  | { type: 'RESET_TYPE_PANEL' }
+  | { type: 'RESET_MODULE_PANEL' }
   | { type: 'CLEAR_ALL' }
   | { type: 'SET_ZONE2_LEFT'; tab: 'type_dual' | 'difficulty_matrix' }
   | { type: 'SET_ZONE2_RIGHT'; tab: 'rose' | 'dumbbell' }
   | { type: 'SET_ZONE3_STAGE'; stage: WorkspaceFilterState['zone3Stage'] }
   | { type: 'SET_LEDGER_MODE'; mode: 'questions' | 'concepts' };
 
-const INITIAL_WORKSPACE_STATE: WorkspaceFilterState = {
+export const INITIAL_WORKSPACE_STATE: WorkspaceFilterState = {
   filter: {},
   zone2LeftTab: 'type_dual',
   zone2RightTab: 'rose',
   zone3Stage: { kind: 'pacing' },
   ledgerMode: 'questions',
 };
+
+function hasSeriesQuadrantOverlap(
+  series: PacingBarSeriesKey,
+  quad: SpeedAccuracyQuadrant,
+  facts?: readonly QuestionDiagnosticFact[],
+): boolean {
+  if (!PACING_SERIES_COMPATIBLE_QUADRANTS[series].includes(quad)) return false;
+  if (facts && facts.length > 0) {
+    return facts.some(
+      (f) => f.quadrant === quad && getFactPacingSeries(f) === series,
+    );
+  }
+  return true;
+}
 
 function toggleArrayItem<T>(arr: readonly T[] | undefined, item: T): T[] | undefined {
   const cur = arr ? [...arr] : [];
@@ -135,7 +160,7 @@ function toggleArrayItem<T>(arr: readonly T[] | undefined, item: T): T[] | undef
   return cur.length > 0 ? cur : undefined;
 }
 
-function workspaceReducer(
+export function workspaceReducer(
   state: WorkspaceFilterState,
   action: WorkspaceAction,
 ): WorkspaceFilterState {
@@ -204,11 +229,52 @@ function workspaceReducer(
           behavioralCertainties: toggleArrayItem(state.filter.behavioralCertainties, action.value),
         },
       };
-    case 'TOGGLE_SPEED_QUADRANT':
+    case 'TOGGLE_PACING_SERIES': {
+      const nextSeries = toggleArrayItem(state.pacingSeries, action.value);
+      const added = Boolean(nextSeries?.includes(action.value));
+      let nextQuads = state.speedQuadrants;
+      if (added && nextQuads && nextQuads.length > 0) {
+        const intersectsClicked = nextQuads.some((q) =>
+          hasSeriesQuadrantOverlap(action.value, q, action.facts),
+        );
+        if (!intersectsClicked) {
+          nextQuads = undefined;
+        } else {
+          const compatibleQuads = nextQuads.filter((q) =>
+            nextSeries!.some((s) => hasSeriesQuadrantOverlap(s, q, action.facts)),
+          );
+          nextQuads = compatibleQuads.length > 0 ? compatibleQuads : undefined;
+        }
+      }
       return {
         ...state,
-        speedQuadrants: toggleArrayItem(state.speedQuadrants, action.value),
+        pacingSeries: nextSeries,
+        speedQuadrants: nextQuads,
       };
+    }
+    case 'TOGGLE_SPEED_QUADRANT': {
+      const nextQuads = toggleArrayItem(state.speedQuadrants, action.value);
+      const added = Boolean(nextQuads?.includes(action.value));
+      let nextSeries = state.pacingSeries;
+      if (added && nextSeries && nextSeries.length > 0) {
+        const intersectsClicked = nextSeries.some((s) =>
+          hasSeriesQuadrantOverlap(s, action.value, action.facts),
+        );
+        if (!intersectsClicked) {
+          nextSeries = undefined;
+        } else {
+          const compatibleSeries = nextSeries.filter((s) =>
+            nextQuads!.some((q) => hasSeriesQuadrantOverlap(s, q, action.facts)),
+          );
+          nextSeries = compatibleSeries.length > 0 ? compatibleSeries : undefined;
+        }
+      }
+      return {
+        ...state,
+        speedQuadrants: nextQuads,
+        pacingSeries: nextSeries,
+      };
+    }
     case 'TOGGLE_CONFIDENCE_LEVEL':
       return {
         ...state,
@@ -261,14 +327,74 @@ function workspaceReducer(
       return {
         ...state,
         filter: { ...action.filter },
+        pacingSeries: undefined,
         speedQuadrants: undefined,
         confidenceLevels: undefined,
         onlyAnswerChanged: false,
+      };
+    case 'RESET_PACING_PANEL':
+      return {
+        ...state,
+        filter: {
+          ...state.filter,
+          questionIndexRange: undefined,
+          onlyOverBudget: false,
+        },
+        pacingSeries: undefined,
+      };
+    case 'RESET_HABITS_PANEL': {
+      const remainingLossReasons = state.filter.lossReasons?.filter(
+        (r) => r !== 'eliminated_correct',
+      );
+      return {
+        ...state,
+        filter: {
+          ...state.filter,
+          behavioralCertainties: undefined,
+          lossReasons:
+            remainingLossReasons && remainingLossReasons.length > 0
+              ? remainingLossReasons
+              : undefined,
+        },
+        speedQuadrants: undefined,
+        confidenceLevels: undefined,
+        onlyAnswerChanged: false,
+      };
+    }
+    case 'RESET_TYPE_PANEL':
+      return {
+        ...state,
+        filter: {
+          ...state.filter,
+          assessmentTypes: undefined,
+          difficultyBands: undefined,
+          difficultyTiers: undefined,
+        },
+        zone3Stage:
+          state.zone3Stage.kind === 'type_drill' ||
+          state.zone3Stage.kind === 'multi_type_compare'
+            ? { kind: 'pacing' }
+            : state.zone3Stage,
+      };
+    case 'RESET_MODULE_PANEL':
+      return {
+        ...state,
+        filter: {
+          ...state.filter,
+          moduleIds: undefined,
+          conceptIds: undefined,
+        },
+        zone3Stage:
+          state.zone3Stage.kind === 'concept_profile' ||
+          state.zone3Stage.kind === 'multi_concept_compare'
+            ? { kind: 'pacing' }
+            : state.zone3Stage,
       };
     case 'CLEAR_ALL':
       return {
         ...state,
         filter: {},
+        pacingSeries: undefined,
         speedQuadrants: undefined,
         confidenceLevels: undefined,
         onlyAnswerChanged: false,
@@ -341,6 +467,16 @@ export function ExamDiagnosticWorkspace({
 
   const [state, dispatch] = useReducer(workspaceReducer, INITIAL_WORKSPACE_STATE);
   const [hoveredSpeedQuadrant, setHoveredSpeedQuadrant] = useState<SpeedAccuracyQuadrant | null>(null);
+  const [showBudgetLine, setShowBudgetLine] = useState(true);
+  const [showMaLine, setShowMaLine] = useState(true);
+  const [pacingHasPinned, setPacingHasPinned] = useState(false);
+  const [pacingResetSignal, setPacingResetSignal] = useState(0);
+  const [typeResetSignal, setTypeResetSignal] = useState(0);
+  const [moduleResetSignal, setModuleResetSignal] = useState(0);
+  const [typeChartDirty, setTypeChartDirty] = useState(false);
+  const [difficultyChartDirty, setDifficultyChartDirty] = useState(false);
+  const [roseChartDirty, setRoseChartDirty] = useState(false);
+  const [dumbbellChartDirty, setDumbbellChartDirty] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [dropMasteryOnApply, setDropMasteryOnApply] = useState(false);
   const [step1Applied, setStep1Applied] = useState(false);
@@ -349,11 +485,45 @@ export function ExamDiagnosticWorkspace({
   const [scopeChipsExpanded, setScopeChipsExpanded] = useState(false);
   const zone3Ref = useRef<HTMLDivElement | null>(null);
 
+  const handleResetAll = useCallback(() => {
+    setScopeChipsExpanded(false);
+    setShowBudgetLine(true);
+    setShowMaLine(true);
+    setPacingHasPinned(false);
+    setPacingResetSignal((n) => n + 1);
+    setTypeResetSignal((n) => n + 1);
+    setModuleResetSignal((n) => n + 1);
+    dispatch({ type: 'CLEAR_ALL' });
+  }, []);
+
+  const handleResetPacingPanel = useCallback(() => {
+    setShowBudgetLine(true);
+    setShowMaLine(true);
+    setPacingHasPinned(false);
+    setPacingResetSignal((n) => n + 1);
+    dispatch({ type: 'RESET_PACING_PANEL' });
+  }, []);
+
+  const handleResetHabitsPanel = useCallback(() => {
+    setHoveredSpeedQuadrant(null);
+    dispatch({ type: 'RESET_HABITS_PANEL' });
+  }, []);
+
+  const handleResetTypePanel = useCallback(() => {
+    setTypeResetSignal((n) => n + 1);
+    dispatch({ type: 'RESET_TYPE_PANEL' });
+  }, []);
+
+  const handleResetModulePanel = useCallback(() => {
+    setModuleResetSignal((n) => n + 1);
+    dispatch({ type: 'RESET_MODULE_PANEL' });
+  }, []);
+
   // Reset filter & transient flags when switching attempts
   useEffect(() => {
-    dispatch({ type: 'CLEAR_ALL' });
+    handleResetAll();
     setStep1Applied(false);
-  }, [examId, currentAttemptId]);
+  }, [examId, currentAttemptId, handleResetAll]);
 
   const pulseZone3 = useCallback(() => {
     // v4.8.3: Never hijack viewport scroll — in-place Focus Strip renders directly below Layer 2
@@ -410,25 +580,35 @@ export function ExamDiagnosticWorkspace({
   const applyExtraWorkspaceFilters = useCallback(
     (
       facts: readonly QuestionDiagnosticFact[],
-      opts?: { skipQuadrants?: boolean; skipConfidences?: boolean; skipAnswerChanged?: boolean },
+      opts?: {
+        skipPacingSeries?: boolean;
+        skipQuadrants?: boolean;
+        skipConfidences?: boolean;
+        skipAnswerChanged?: boolean;
+      },
     ) => {
+      const series = opts?.skipPacingSeries ? undefined : state.pacingSeries;
       const quads = opts?.skipQuadrants ? undefined : state.speedQuadrants;
       const confs = opts?.skipConfidences ? undefined : state.confidenceLevels;
       const onlyChanged = opts?.skipAnswerChanged ? false : Boolean(state.onlyAnswerChanged);
-      if (!quads?.length && !confs?.length && !onlyChanged) return [...facts];
+      if (!series?.length && !quads?.length && !confs?.length && !onlyChanged) return [...facts];
       return facts.filter((f) => {
+        if (series && series.length > 0 && !series.includes(getFactPacingSeries(f))) return false;
         if (quads && quads.length > 0 && !quads.includes(f.quadrant)) return false;
         if (confs && confs.length > 0 && (!f.confidence || !confs.includes(f.confidence))) return false;
         if (onlyChanged && f.answerChangeCount <= 0) return false;
         return true;
       });
     },
-    [state.speedQuadrants, state.confidenceLevels, state.onlyAnswerChanged],
+    [state.pacingSeries, state.speedQuadrants, state.confidenceLevels, state.onlyAnswerChanged],
   );
 
   // 3. Strictly additive sliced report (recomputed from atomic facts on any cross-filter)
   const hasExtraFilter = Boolean(
-    state.speedQuadrants?.length || state.confidenceLevels?.length || state.onlyAnswerChanged,
+    state.pacingSeries?.length ||
+      state.speedQuadrants?.length ||
+      state.confidenceLevels?.length ||
+      state.onlyAnswerChanged,
   );
   const isFiltered = hasActiveSliceFilter(state.filter) || hasExtraFilter;
   const filteredFacts = useMemo(() => {
@@ -591,6 +771,7 @@ export function ExamDiagnosticWorkspace({
       !isFiltered ||
       (!state.filter.questionIndexRange &&
         !state.filter.onlyOverBudget &&
+        !state.pacingSeries?.length &&
         !state.speedQuadrants?.length)
     ) {
       return activeReport;
@@ -600,7 +781,10 @@ export function ExamDiagnosticWorkspace({
       questionIndexRange: undefined,
       onlyOverBudget: undefined,
     });
-    const exclFacts = applyExtraWorkspaceFilters(core, { skipQuadrants: true });
+    const exclFacts = applyExtraWorkspaceFilters(core, {
+      skipPacingSeries: true,
+      skipQuadrants: true,
+    });
     return aggregateDiagnostics({
       examId,
       currentAttemptId,
@@ -618,6 +802,7 @@ export function ExamDiagnosticWorkspace({
   }, [
     isFiltered,
     state.filter,
+    state.pacingSeries,
     state.speedQuadrants,
     activeReport,
     baseFacts,
@@ -637,7 +822,8 @@ export function ExamDiagnosticWorkspace({
   const habitsChartReport = useMemo(() => {
     if (
       !isFiltered ||
-      (!state.speedQuadrants?.length &&
+      (!state.pacingSeries?.length &&
+        !state.speedQuadrants?.length &&
         !state.confidenceLevels?.length &&
         !state.onlyAnswerChanged &&
         !state.filter.behavioralCertainties?.length)
@@ -662,6 +848,7 @@ export function ExamDiagnosticWorkspace({
   }, [
     isFiltered,
     state.filter,
+    state.pacingSeries,
     state.speedQuadrants,
     state.confidenceLevels,
     state.onlyAnswerChanged,
@@ -873,6 +1060,18 @@ export function ExamDiagnosticWorkspace({
         onRemove: () => dispatch({ type: 'TOGGLE_CERTAINTY', value: bc }),
       });
     }
+    const pacingSeriesLabels: Record<PacingBarSeriesKey, { zh: string; en: string }> = {
+      correct: { zh: '正确', en: 'Correct' },
+      missed: { zh: '失分', en: 'Missed' },
+      time_sink: { zh: '超时卡壳', en: 'Time sink' },
+    };
+    for (const s of state.pacingSeries ?? []) {
+      chips.push({
+        id: `series:${s}`,
+        label: `${isEn ? 'Series' : '节奏'}: ${isEn ? pacingSeriesLabels[s].en : pacingSeriesLabels[s].zh}`,
+        onRemove: () => dispatch({ type: 'TOGGLE_PACING_SERIES', value: s, facts: baseFacts }),
+      });
+    }
     const quadLabels: Record<SpeedAccuracyQuadrant, { zh: string; en: string }> = {
       fast_right: { zh: '快而准', en: 'Fast & Right' },
       slow_right: { zh: '稳而慢', en: 'Slow & Right' },
@@ -883,7 +1082,7 @@ export function ExamDiagnosticWorkspace({
       chips.push({
         id: `quad:${q}`,
         label: `${isEn ? 'Pace' : '象限'}: ${isEn ? quadLabels[q].en : quadLabels[q].zh}`,
-        onRemove: () => dispatch({ type: 'TOGGLE_SPEED_QUADRANT', value: q }),
+        onRemove: () => dispatch({ type: 'TOGGLE_SPEED_QUADRANT', value: q, facts: baseFacts }),
       });
     }
     const confLabels: Record<ConfidenceLevel, { zh: string; en: string }> = {
@@ -937,9 +1136,11 @@ export function ExamDiagnosticWorkspace({
     return chips;
   }, [
     state.filter,
+    state.pacingSeries,
     state.speedQuadrants,
     state.confidenceLevels,
     state.onlyAnswerChanged,
+    baseFacts,
     activeCourse,
     isEn,
     locale,
@@ -1274,17 +1475,47 @@ export function ExamDiagnosticWorkspace({
     return Array.from(set);
   }, [baseReport.topVerdicts, baseReport.conceptMatrix]);
 
-  return (
-    <div
-      data-testid="exam-diagnostic-workspace"
-      className={
-        embedded
-          ? 'w-full space-y-5 pb-12'
-          : 'mx-auto max-w-6xl space-y-5 py-5 pb-16'
-      }
-    >
+  const typePanelActive = Boolean(
+    state.filter.assessmentTypes?.length ||
+      state.filter.difficultyBands?.length ||
+      state.filter.difficultyTiers?.length ||
+      (state.zone2LeftTab === 'type_dual' ? typeChartDirty : difficultyChartDirty) ||
+      state.zone3Stage.kind === 'type_drill' ||
+      state.zone3Stage.kind === 'multi_type_compare',
+  );
+
+  const modulePanelActive = Boolean(
+    state.filter.moduleIds?.length ||
+      state.filter.conceptIds?.length ||
+      (state.zone2RightTab === 'rose' ? roseChartDirty : dumbbellChartDirty) ||
+      state.zone3Stage.kind === 'concept_profile' ||
+      state.zone3Stage.kind === 'multi_concept_compare',
+  );
+
+  // Strictly panel-local reset ownership: `chart-reset-pacing` tracks and resets only left-panel
+  // pacing controls (range brush, over-budget, series legend, ref lines, pinned bar); right-panel
+  // `speedQuadrants` are owned by `chart-reset-habits` (while workspace Reset All clears both).
+  const pacingPanelActive = Boolean(
+    state.filter.questionIndexRange ||
+      state.filter.onlyOverBudget ||
+      state.pacingSeries?.length ||
+      !showBudgetLine ||
+      !showMaLine ||
+      pacingHasPinned,
+  );
+
+  const habitsPanelActive = Boolean(
+    state.speedQuadrants?.length ||
+      state.confidenceLevels?.length ||
+      state.onlyAnswerChanged ||
+      state.filter.behavioralCertainties?.length ||
+      state.filter.lossReasons?.includes('eliminated_correct'),
+  );
+
+  const workspaceBody = (
+    <>
       {/* ZONE 1: Compact Decision Header + 4 Hairline KPIs + Loss Bar + Top-3 Verdict Strip */}
-      <header className="rounded-xl border border-border bg-surface overflow-hidden">
+      <header className="rounded-xl border border-border/75 bg-surface overflow-hidden">
         <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-border">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -1327,8 +1558,9 @@ export function ExamDiagnosticWorkspace({
                 value={currentAttemptId ?? ''}
                 onChange={onSelectAttempt}
                 ariaLabel={isEn ? 'Switch historical attempt' : '切换历史测验记录'}
-                className="w-[200px]"
-                preferredPopoverWidth={260}
+                className="w-full sm:w-auto sm:min-w-[240px] max-w-[360px]"
+                triggerClassName="bg-surface-subtle/60 hover:bg-surface-subtle"
+                preferredPopoverWidth={360}
                 wrapOptionLabels
                 options={availableAttempts.map((att) => {
                   const pct =
@@ -1609,10 +1841,7 @@ export function ExamDiagnosticWorkspace({
             variant="outline"
             data-testid="workspace-reset-all-btn"
             className="self-start shrink-0"
-            onClick={() => {
-              setScopeChipsExpanded(false);
-              dispatch({ type: 'CLEAR_ALL' });
-            }}
+            onClick={handleResetAll}
           >
             <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.75} />
             <span>
@@ -1627,21 +1856,33 @@ export function ExamDiagnosticWorkspace({
       {/* LAYER 2: Macro Structure Diagnosis (CSS Subgrid 3-Row Alignment + In-Place Zero-Scroll Focus Strip) */}
       <section
         data-testid="exam-layer2-structure"
-        className="rounded-xl border border-border bg-surface overflow-hidden"
+        className="rounded-xl border border-border/75 bg-surface overflow-hidden"
       >
-        <div className="sk-diag-subgrid grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-border">
+        <div className="sk-diag-subgrid grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-border/75">
           {/* Layer 2 Left: Assessment Type Dual-Axis <-> Difficulty Ladder & Cross-Matrices */}
           <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {state.zone2LeftTab === 'type_dual'
-                  ? isEn
-                    ? 'Assessment Type Time & Score'
-                    : '各考察类型用时与得分率'
-                  : isEn
-                    ? 'Difficulty Ladder & Breakdown'
-                    : '难度阶梯与交叉分布'}
-              </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  {state.zone2LeftTab === 'type_dual'
+                    ? isEn
+                      ? 'Assessment Type Time & Score'
+                      : '各考察类型用时与得分率'
+                    : isEn
+                      ? 'Difficulty Ladder & Breakdown'
+                      : '难度阶梯与交叉分布'}
+                </h2>
+                <ChartResetButton
+                  testId="chart-reset-type"
+                  active={typePanelActive}
+                  onReset={handleResetTypePanel}
+                  ariaLabel={
+                    isEn
+                      ? 'Reset assessment type & difficulty filters'
+                      : '重置考察类型与难度筛选及默认视图'
+                  }
+                />
+              </div>
               <SegmentedControl<'type_dual' | 'difficulty_matrix'>
                 size="xs"
                 ariaLabel={isEn ? 'Left chart panel switch' : '左侧分析图表切换'}
@@ -1659,6 +1900,8 @@ export function ExamDiagnosticWorkspace({
                 <AssessmentTypeDualAxisChart
                   types={typeChartReport.assessmentTypes}
                   selectedTypes={state.filter.assessmentTypes ?? []}
+                  resetSignal={typeResetSignal}
+                  onDirtyChange={setTypeChartDirty}
                   onSelectType={(type) => {
                     dispatch({ type: 'TOGGLE_ASSESSMENT_TYPE', value: type });
                     pulseZone3();
@@ -1679,6 +1922,8 @@ export function ExamDiagnosticWorkspace({
                   selectedModules={state.filter.moduleIds ?? []}
                   selectedTypes={state.filter.assessmentTypes ?? []}
                   selectedTiers={state.filter.difficultyTiers ?? []}
+                  resetSignal={typeResetSignal}
+                  onDirtyChange={setDifficultyChartDirty}
                   onSelectMatrixCell={({ moduleId, tier, type }) => {
                     dispatch({ type: 'SET_MATRIX_CELL', moduleId, tier, assessmentType: type });
                     dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
@@ -1702,15 +1947,27 @@ export function ExamDiagnosticWorkspace({
           {/* Layer 2 Right: Gap-First Nightingale Rose (248px) <-> Self-vs-Exam Dumbbell */}
           <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {state.zone2RightTab === 'rose'
-                  ? isEn
-                    ? 'Weakness Gap Distribution'
-                    : '单元与知识点失分缺口分布'
-                  : isEn
-                    ? 'Self-Rating vs Exam Reality'
-                    : '自以为会 vs 实考表现对照'}
-              </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  {state.zone2RightTab === 'rose'
+                    ? isEn
+                      ? 'Weakness Gap Distribution'
+                      : '单元与知识点失分缺口分布'
+                    : isEn
+                      ? 'Self-Rating vs Exam Reality'
+                      : '自以为会 vs 实考表现对照'}
+                </h2>
+                <ChartResetButton
+                  testId="chart-reset-module"
+                  active={modulePanelActive}
+                  onReset={handleResetModulePanel}
+                  ariaLabel={
+                    isEn
+                      ? 'Reset module & concept gap filters'
+                      : '重置单元与知识点筛选及默认视图'
+                  }
+                />
+              </div>
               <SegmentedControl<'rose' | 'dumbbell'>
                 size="xs"
                 ariaLabel={isEn ? 'Right chart panel switch' : '右侧分析图表切换'}
@@ -1730,6 +1987,8 @@ export function ExamDiagnosticWorkspace({
                   concepts={moduleChartReport.conceptMatrix}
                   selectedModuleIds={state.filter.moduleIds ?? []}
                   selectedConceptIds={state.filter.conceptIds ?? []}
+                  resetSignal={moduleResetSignal}
+                  onDirtyChange={setRoseChartDirty}
                   onSelectModule={(mid) => {
                     dispatch({ type: 'TOGGLE_MODULE', value: mid });
                   }}
@@ -1743,6 +2002,8 @@ export function ExamDiagnosticWorkspace({
                   modules={moduleChartReport.moduleRollup}
                   adaptiveProfile={adaptiveProfile}
                   selectedModuleIds={state.filter.moduleIds ?? []}
+                  resetSignal={moduleResetSignal}
+                  onDirtyChange={setDumbbellChartDirty}
                   onSelectModule={(mid) => dispatch({ type: 'TOGGLE_MODULE', value: mid })}
                 />
               )}
@@ -1827,15 +2088,27 @@ export function ExamDiagnosticWorkspace({
       {/* LAYER 3: Process & Time Psychology (Balanced Side-by-Side: Pacing Pulse | Speed×Accuracy Quadrants & Habits) */}
       <section
         data-testid="exam-layer3-process"
-        className="rounded-xl border border-border bg-surface overflow-hidden"
+        className="rounded-xl border border-border/75 bg-surface overflow-hidden"
       >
-        <div className="sk-diag-subgrid grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border">
+        <div className="sk-diag-subgrid grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border/75">
           {/* Layer 3 Left: Full-Exam Pacing Pulse + 4-KPI Strip + Pacing Insight */}
           <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {isEn ? 'Full-Exam Pacing Pulse' : '全卷逐题答题节奏'}
-              </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  {isEn ? 'Full-Exam Pacing Pulse' : '全卷逐题答题节奏'}
+                </h2>
+                <ChartResetButton
+                  testId="chart-reset-pacing"
+                  active={pacingPanelActive}
+                  onReset={handleResetPacingPanel}
+                  ariaLabel={
+                    isEn
+                      ? 'Reset pacing chart filters, series & reference lines'
+                      : '重置答题节奏图筛选、图例、参考线与锁定题号'
+                  }
+                />
+              </div>
               <span className="text-[11px] text-muted-foreground">
                 {isEn ? 'Drag bars to slice · Click peak Q# for drawer' : '拖拽框选题段 · 点击峰值题号抽屉复盘'}
               </span>
@@ -1850,6 +2123,16 @@ export function ExamDiagnosticWorkspace({
                 highlightedQuadrants={state.speedQuadrants}
                 hoveredQuadrant={hoveredSpeedQuadrant}
                 onHoverQuadrant={setHoveredSpeedQuadrant}
+                selectedSeries={state.pacingSeries ?? []}
+                onToggleSeries={(series) =>
+                  dispatch({ type: 'TOGGLE_PACING_SERIES', value: series, facts: baseFacts })
+                }
+                showBudgetLine={showBudgetLine}
+                onToggleBudgetLine={() => setShowBudgetLine((v) => !v)}
+                showMaLine={showMaLine}
+                onToggleMaLine={() => setShowMaLine((v) => !v)}
+                resetSignal={pacingResetSignal}
+                onPinnedChange={setPacingHasPinned}
                 onSelectRange={(range) => dispatch({ type: 'SET_INDEX_RANGE', range })}
                 onToggleOverBudget={() => dispatch({ type: 'TOGGLE_OVER_BUDGET' })}
                 onClickQuestion={onJumpToQuestion}
@@ -1866,9 +2149,21 @@ export function ExamDiagnosticWorkspace({
           {/* Layer 3 Right: Speed×Accuracy Quadrants + Confidence, Elimination & Answer-Change Habits */}
           <div className="sk-diag-subgrid-col p-4 sm:p-5 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {isEn ? 'Speed Quadrants, Certainty & Habits' : '速度象限、把握度与做题习惯'}
-              </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  {isEn ? 'Speed Quadrants, Certainty & Habits' : '速度象限、把握度与做题习惯'}
+                </h2>
+                <ChartResetButton
+                  testId="chart-reset-habits"
+                  active={habitsPanelActive}
+                  onReset={handleResetHabitsPanel}
+                  ariaLabel={
+                    isEn
+                      ? 'Reset speed quadrants, confidence & habit filters'
+                      : '重置速度象限、把握度与做题习惯筛选'
+                  }
+                />
+              </div>
               <span className="text-[11px] text-muted-foreground">
                 {isEn ? 'Multi-select quadrants · Hover links pacing chart' : '四象限可多选筛题 · 悬停联动左侧节奏图'}
               </span>
@@ -1883,7 +2178,10 @@ export function ExamDiagnosticWorkspace({
                 answerChangeAudit={habitsChartReport.answerChangeAudit}
                 quadrants={habitsChartReport.quadrants}
                 selectedQuadrants={state.speedQuadrants ?? []}
-                onToggleQuadrant={(q) => dispatch({ type: 'TOGGLE_SPEED_QUADRANT', value: q })}
+                onToggleQuadrant={(q) =>
+                  dispatch({ type: 'TOGGLE_SPEED_QUADRANT', value: q, facts: baseFacts })
+                }
+                highlightedPacingSeries={state.pacingSeries ?? []}
                 hoveredQuadrant={hoveredSpeedQuadrant}
                 onHoverQuadrant={setHoveredSpeedQuadrant}
                 selectedCertainties={state.filter.behavioralCertainties ?? []}
@@ -1916,7 +2214,7 @@ export function ExamDiagnosticWorkspace({
       {/* LAYER 4: Dedicated Horizontal 3-Column Post-Exam Action Plan (Natural Decision Closure) */}
       <section
         data-testid="exam-layer4-action-plan"
-        className="rounded-xl border border-border bg-surface overflow-hidden"
+        className="rounded-xl border border-border/75 bg-surface overflow-hidden"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/20 px-4 sm:px-5 py-3">
           <div className="flex items-center gap-2">
@@ -2169,7 +2467,7 @@ export function ExamDiagnosticWorkspace({
           searchQuery={state.filter.searchQuery ?? ''}
           onSearchQueryChange={(q) => dispatch({ type: 'SET_SEARCH', query: q })}
           activeFilterChips={activeFilterChips}
-          onClearAllFilters={() => dispatch({ type: 'CLEAR_ALL' })}
+          onClearAllFilters={handleResetAll}
           leftControls={
             <SegmentedControl<'questions' | 'concepts'>
               size="xs"
@@ -2231,7 +2529,7 @@ export function ExamDiagnosticWorkspace({
             `${c.titleEn} ${c.titleZh} ${c.conceptId}`.toLowerCase().includes(q)
           }
           activeFilterChips={activeFilterChips}
-          onClearAllFilters={() => dispatch({ type: 'CLEAR_ALL' })}
+          onClearAllFilters={handleResetAll}
           leftControls={
             <SegmentedControl<'questions' | 'concepts'>
               size="xs"
@@ -2262,6 +2560,28 @@ export function ExamDiagnosticWorkspace({
         course={activeCourse}
         onToast={showToast}
       />
-    </div>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div
+        data-testid="exam-diagnostic-workspace"
+        className="w-full space-y-8 pb-6"
+      >
+        {workspaceBody}
+      </div>
+    );
+  }
+
+  return (
+    <PageSheet
+      data-testid="exam-diagnostic-workspace"
+      maxWidthVariant="page"
+      padding="standard"
+      className="my-5 mb-14"
+    >
+      {workspaceBody}
+    </PageSheet>
   );
 }

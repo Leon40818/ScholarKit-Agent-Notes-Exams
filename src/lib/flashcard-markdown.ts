@@ -801,9 +801,13 @@ function parseOrderedListItem(trimmed: string): { num: number; text: string } | 
 }
 
 function parseEscapedBlockquoteLine(trimmedEscaped: string): string | null {
-  if (trimmedEscaped === '&gt;') return '';
-  if (trimmedEscaped.startsWith('&gt; ')) return trimmedEscaped.slice(5);
-  return null;
+  if (!trimmedEscaped.startsWith('&gt;')) return null;
+  if (trimmedEscaped.length === 4) return '';
+  const nextCode = trimmedEscaped.charCodeAt(4);
+  if (nextCode === 32 /* space */ || nextCode === 9 /* tab */) {
+    return trimmedEscaped.slice(5);
+  }
+  return trimmedEscaped.slice(4);
 }
 
 function isBlockStartLine(lines: readonly string[], idx: number): boolean {
@@ -1245,7 +1249,7 @@ export function compileFlashcardMarkdown(
       continue;
     }
 
-    // 9. Blockquote `> quote`
+    // 9. Blockquote `> quote` (matches concept card exam-focus callout styling; survives user_flashcard sanitize)
     const firstQuote = parseEscapedBlockquoteLine(trimmed);
     if (firstQuote !== null) {
       const quoteLines: string[] = [];
@@ -1255,7 +1259,9 @@ export function compileFlashcardMarkdown(
         quoteLines.push(renderInlineStr(q));
         i += 1;
       }
-      htmlBlocks.push(`<blockquote>${quoteLines.join('<br />')}</blockquote>`);
+      htmlBlocks.push(
+        `<blockquote class="sk-fc-callout my-2 rounded-lg rounded border border-border/70 border-border bg-surface-subtle/60 px-2.5 py-1.5 text-xs text-muted-foreground" style="background-color: var(--surface-subtle); padding: 0.375rem 0.625rem">${quoteLines.join('<br />')}</blockquote>`,
+      );
       continue;
     }
 

@@ -70,6 +70,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { PageSheet } from '@/components/ui/page-sheet';
 import { Progress } from '@/components/ui/progress';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
@@ -1721,18 +1722,185 @@ export function FlashcardSession() {
     return inspectedConcept?.memoryAnchor;
   }, [getConceptUserMnemonic, inspectedCard, inspectedConcept?.memoryAnchor]);
 
+  const automationToastBanner = automationToast ? (
+    <div
+      data-testid="flashcard-automation-toast"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary-soft/40 px-3.5 py-2 text-xs text-foreground shadow-xs"
+    >
+      <span className="inline-flex items-center gap-1.5 font-medium">
+        <Zap className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+        <span>
+          {isEn ? 'Auto-action: ' : '自动标注：'}
+          {automationToast.labels.join(' · ')}
+        </span>
+      </span>
+      <div className="flex items-center gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          data-testid="flashcard-automation-undo-btn"
+          onClick={() => void handleUndoAutomationEntry(automationToast.undoEntry)}
+        >
+          <Undo2 className="h-3 w-3" strokeWidth={1.75} />
+          {isEn ? 'Undo this tag' : '撤销此标注'}
+        </Button>
+        <button
+          type="button"
+          onClick={() => setAutomationToast(null)}
+          aria-label={isEn ? 'Close' : '关闭'}
+          className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
+        >
+          <X className="h-3 w-3" strokeWidth={1.75} />
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const renderEmptyQueuePanel = (inSheet: boolean) => (
+    <div
+      className={cn(
+        'p-10 text-center space-y-3',
+        inSheet
+          ? 'rounded-xl border border-border/75 bg-surface-subtle/25'
+          : 'rounded-2xl border border-border bg-surface',
+      )}
+    >
+      {scope === 'due' && waitingWakeupMin !== null ? (
+        <>
+          <Clock className="mx-auto h-10 w-10 text-sem-warn" strokeWidth={1.75} />
+          <h2 className="text-lg font-semibold">
+            {isEn
+              ? `Next short-term card returns in ~${waitingWakeupMin} min`
+              : `下一张当日巩固卡将在约 ${waitingWakeupMin} 分钟后自动回流`}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {isEn
+              ? 'Stay on this page or come back later — the timer will automatically bring learning cards back when due.'
+              : '单定时器已挂载，切回标签页时自动唤醒回流；也可以调大 Learn Ahead 缓冲或提前浏览全部卡片。'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              variant="soft"
+              onClick={() => {
+                updateDeckSettingsPatch({
+                  learnAheadMinutes: Math.min(
+                    60,
+                    Math.max(deckSettings.learnAheadMinutes + 15, waitingWakeupMin + 1),
+                  ),
+                });
+                setClockTick(Date.now());
+              }}
+            >
+              {isEn ? 'Pull Learning Card Now' : '立即提前拉取巩固卡'}
+            </Button>
+            <Button variant="outline" onClick={() => setScope('all')}>
+              {isEn ? 'Preview All in Scope' : '预览本范围全部卡片'}
+            </Button>
+          </div>
+        </>
+      ) : unitScopedCards.length === 0 && activeFilterCount > 0 ? (
+        <>
+          <Filter className="mx-auto h-10 w-10 text-muted-foreground" strokeWidth={1.75} />
+          <h2 className="text-lg font-semibold">
+            {isEn ? 'No cards match current filters' : '当前筛选条件下暂无匹配卡片'}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {isEn
+              ? 'Try relaxing one of the active filter criteria or reset all filters to return to your review queue.'
+              : '可以放宽部分筛选条件（如重要度、单元或学习信号），或一键重置恢复默认复习队列。'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button variant="soft" data-testid="flashcard-empty-reset-btn" onClick={resetAllFilters}>
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {isEn ? 'Reset All Filters' : '重置全部筛选'}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() =>
+                inSheet ? setFilterBarOpen(true) : setImmersiveFilterModalOpen(true)
+              }
+            >
+              {isEn ? 'Adjust Filters' : '调整筛选条件'}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
+          <h2 className="text-lg font-semibold">
+            {sessionDoneCount > 0 ? t('flashcards.sessionComplete') : t('flashcards.emptyQueue')}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {scope === 'cram'
+              ? isEn
+                ? 'You finished this high-frequency pass. Adjust filters or reset the cram queue to drill again.'
+                : '本轮高频强化已完成！你可以调整筛选条件或点击「重刷本组」继续练习。'
+              : scope === 'due' && unitScopedCards.length > 0 && activeFilterCount > 0
+                ? isEn
+                  ? `${unitScopedCards.length} card(s) match your active filters, with 0 due today. Switch to All Cards or High-Frequency Focus to practice ahead.`
+                  : `当前筛选共命中 ${unitScopedCards.length} 张卡片，但今日暂无到期。可切换到「全部卡片」或「高频薄弱加练」提前练习。`
+                : sessionDoneCount > 0
+                  ? isEn
+                    ? `You completed ${sessionDoneCount} card(s) this session. All due cards in scope are scheduled on your memory curve.`
+                    : `本轮已完成 ${sessionDoneCount} 张卡片复习！当前范围到期卡片均已排入长期记忆曲线。`
+                  : isEn
+                    ? 'All due cards in the selected scope are scheduled. Switch queue mode in Filter to study ahead.'
+                    : '当前选定范围内的到期卡片均已排入后续计划。可在「筛选」中切换模式继续加练。'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {scope === 'cram' && cramMatchedCards.length > 0 && (
+              <Button variant="soft" onClick={() => setLocalCramQueueIds(null)}>
+                {isEn ? 'Restart High-Frequency Pass' : '重刷本组过滤牌组'}
+              </Button>
+            )}
+            {scope === 'due' && unitScopedCards.length > 0 && (
+              <>
+                <Button variant="soft" onClick={() => setScope('cram')}>
+                  {isEn ? 'Switch to High-Frequency Focus' : '切换高频薄弱加练'}
+                </Button>
+                <Button variant="outline" onClick={() => setScope('all')}>
+                  {isEn
+                    ? `Study All Matched (${unitScopedCards.length})`
+                    : `练习全部命中卡 (${unitScopedCards.length})`}
+                </Button>
+              </>
+            )}
+            {scopedConceptSet ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setFlipped(false);
+                  navigate({ view: 'flashcards' });
+                }}
+              >
+                {isEn ? 'Restore Full Course' : '恢复全课复习'}
+              </Button>
+            ) : (
+              activeFilterCount > 0 && (
+                <Button variant="outline" onClick={resetAllFilters}>
+                  {isEn ? 'Reset All Filters' : '重置全部筛选'}
+                </Button>
+              )
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div
       data-testid="flashcard-session-root"
       data-study-phase={studyPhase}
       data-immersive-mode={studyPhase === 'studying' ? immersiveMode : 'setup'}
       className={cn(
-        'mx-auto w-full',
+        'mx-auto w-full transition-[max-width] duration-200',
         studyPhase === 'studying'
           ? immersiveMode === 'skim'
-            ? 'max-w-7xl space-y-3 pb-12'
-            : 'max-w-[1220px] flex min-h-[calc(100dvh-var(--sk-topbar-h)-2.5rem)] flex-col gap-2.5 pb-4'
-          : 'max-w-5xl space-y-4 pb-12',
+            ? 'max-w-[var(--sk-page-max-width,1380px)] space-y-3 pb-12'
+            : 'max-w-[var(--sk-flashcard-stage-max-width,1080px)] flex min-h-[calc(100dvh-var(--sk-topbar-h)-2.5rem)] flex-col gap-2.5 pb-4'
+          : 'pb-12',
       )}
     >
       {/* Dual-Side Flashcard Detail & Metadata Editor Modal (Catalog Grid / Masonry Skim / Immersive Edit) */}
@@ -1935,12 +2103,14 @@ export function FlashcardSession() {
       />
 
       {/* Immersive Studying Mode: 36px Slim Top Micro-Bar (De-Carded Canvas Hairline Bar) */}
-      {studyPhase === 'studying' ? (
+      {studyPhase === 'studying' && (
         <div
           data-testid="flashcard-immersive-topbar"
           className={cn(
-            'mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-transparent px-0.5 py-1.5 text-xs',
-            immersiveMode === 'skim' ? 'max-w-7xl' : 'max-w-[960px]',
+            'mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-transparent px-0.5 py-1.5 text-xs transition-[max-width] duration-200',
+            immersiveMode === 'skim'
+              ? 'max-w-[var(--sk-page-max-width,1380px)]'
+              : 'max-w-[var(--sk-flashcard-stage-max-width,1080px)]',
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -2095,359 +2265,331 @@ export function FlashcardSession() {
             />
           </div>
         </div>
-      ) : (
-        /* Setup Phase Header: Guide sits cleanly beside h1 (not mixed into action cluster) */
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
-              <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-              {interfaceMode === 'standard'
-                ? isEn
-                  ? `${formatUxTerm('fsrs', 'standard', locale)} · ${Math.round(deckSettings.requestRetention * 100)}% Recall Goal`
-                  : `${formatUxTerm('fsrs', 'standard', locale)} · 目标记住率 ${Math.round(deckSettings.requestRetention * 100)}%`
-                : isEn
-                  ? `Dual-Track Spaced-Review Engine · ${Math.round(deckSettings.requestRetention * 100)}% Target Retention`
-                  : `专业双轨智能复习引擎 · 目标留存率 ${Math.round(deckSettings.requestRetention * 100)}%`}
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight">
-                {isEn ? 'Active Recall Flashcards' : '主动回忆抽认卡'}
-              </h1>
-              <PageInfoButton
-                data-testid="flashcard-guide-btn"
-                triggerLabel={isEn ? 'Guide' : '使用指引'}
-                {...flashcardInfoProps}
-              />
-            </div>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {isEn
-                ? 'Choose your study scope below, then launch Distraction-Free Immersive Mode to focus 100% on the flashcards.'
-                : '先在下方选好复习范围与筛选条件，点击开始后自动收起顶部杂项，进入全专注沉浸横版闪卡模式。'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {/* Classic 3-Color Live Queue Counters */}
-            <div
-              data-testid="fsrs-three-color-counters"
-              className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-mono tabular-nums"
-              title={
-                isEn
-                  ? 'Blue: New cards today · Red: Intra-day learning/relearning · Green: Long-term reviews due'
-                  : '蓝：今日待学新卡 · 红：当日巩固/重学 · 绿：到期长期复习'
-              }
-            >
-              <span className="inline-flex items-center gap-1 text-primary font-semibold">
-                <span className="h-2 w-2 rounded-full bg-primary" />
-                {dualTrack.counts.newReady}
-              </span>
-              <span className="text-border">·</span>
-              <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
-                <span className="h-2 w-2 rounded-full bg-sem-core" />
-                {dualTrack.counts.learningActive}
-              </span>
-              <span className="text-border">·</span>
-              <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
-                <span className="h-2 w-2 rounded-full bg-sem-ok" />
-                {dualTrack.counts.reviewReady}
-              </span>
-            </div>
-
-            <Button
-              type="button"
-              size="xs"
-              variant={settingsOpen ? 'soft' : 'outline'}
-              data-testid="fsrs-deck-settings-btn"
-              onClick={() => {
-                setSettingsTab('schedule');
-                setSettingsOpen((v) => !v);
-              }}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isEn ? 'Review Settings' : '复习设置'}
-            </Button>
-
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="fsrs-new-custom-card-btn"
-              onClick={handleOpenCreatePersonalCard}
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isEn ? 'New Card' : '新建闪卡'}
-            </Button>
-          </div>
-        </div>
       )}
 
-      {/* Pre-Exam Awareness Banners & Setup Filter Panel (hidden during studying for clean immersive viewport) */}
-      {studyPhase === 'setup' && showAcademicExamChrome && (
-        <>
-          {examHorizonPhase === 'expired' &&
-            examDate &&
-            expiredBannerDismissedFor !== examDate && (
-              <div
-                data-testid="flashcard-exam-expired-banner"
-                className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-warn border-b border-border/65 bg-sem-warn-soft/20 px-3.5 py-2 text-xs"
-              >
-                <div className="flex items-center gap-2 text-foreground">
-                  <Clock className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
-                  <span>
-                    {isEn
-                      ? 'The previous exam date has passed — returned to normal spaced review.'
-                      : '上次设置的考试时间已过，已恢复常规复习节奏'}
+      {/* Automation Rule 3.5s Undoable Feedback Pill (v4.5 T8.3, shown in studying phase above stage) */}
+      {studyPhase === 'studying' && automationToastBanner}
+
+      {/* Setup Phase: Unified White PageSheet with 32px Gestalt 4x Section Rhythm & 4-Tier Dynamic Width */}
+      {studyPhase === 'setup' && (
+        <PageSheet maxWidthVariant="page" padding="standard">
+          {/* Group 1: Header + Contextual Banners + Inline Filter Controls (tight 8-16px intra-group rhythm) */}
+          <div className="space-y-4">
+            {/* Setup Phase Header: Guide sits cleanly beside h1 (not mixed into action cluster) */}
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-medium text-primary">
+                  <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+                  {interfaceMode === 'standard'
+                    ? isEn
+                      ? `${formatUxTerm('fsrs', 'standard', locale)} · ${Math.round(deckSettings.requestRetention * 100)}% Recall Goal`
+                      : `${formatUxTerm('fsrs', 'standard', locale)} · 目标记住率 ${Math.round(deckSettings.requestRetention * 100)}%`
+                    : isEn
+                      ? `Dual-Track Spaced-Review Engine · ${Math.round(deckSettings.requestRetention * 100)}% Target Retention`
+                      : `专业双轨智能复习引擎 · 目标留存率 ${Math.round(deckSettings.requestRetention * 100)}%`}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <h1 className="text-2xl font-semibold tracking-tight">
+                    {isEn ? 'Active Recall Flashcards' : '主动回忆抽认卡'}
+                  </h1>
+                  <PageInfoButton
+                    data-testid="flashcard-guide-btn"
+                    triggerLabel={isEn ? 'Guide' : '使用指引'}
+                    {...flashcardInfoProps}
+                  />
+                </div>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {isEn
+                    ? 'Choose your study scope below, then launch Distraction-Free Immersive Mode to focus 100% on the flashcards.'
+                    : '先在下方选好复习范围与筛选条件，点击开始后自动收起顶部杂项，进入全专注沉浸横版闪卡模式。'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {/* Classic 3-Color Live Queue Counters */}
+                <div
+                  data-testid="fsrs-three-color-counters"
+                  className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-mono tabular-nums"
+                  title={
+                    isEn
+                      ? 'Blue: New cards today · Red: Intra-day learning/relearning · Green: Long-term reviews due'
+                      : '蓝：今日待学新卡 · 红：当日巩固/重学 · 绿：到期长期复习'
+                  }
+                >
+                  <span className="inline-flex items-center gap-1 text-primary font-semibold">
+                    <span className="h-2 w-2 rounded-full bg-primary" />
+                    {dualTrack.counts.newReady}
+                  </span>
+                  <span className="text-border">·</span>
+                  <span className="inline-flex items-center gap-1 text-sem-core font-semibold">
+                    <span className="h-2 w-2 rounded-full bg-sem-core" />
+                    {dualTrack.counts.learningActive}
+                  </span>
+                  <span className="text-border">·</span>
+                  <span className="inline-flex items-center gap-1 text-sem-ok font-semibold">
+                    <span className="h-2 w-2 rounded-full bg-sem-ok" />
+                    {dualTrack.counts.reviewReady}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => {
-                      setSettingsTab('schedule');
-                      setSettingsOpen(true);
-                    }}
-                  >
-                    {isEn ? 'Update' : '更新'}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => {
-                      void saveCourseExamDateTime('');
-                      setExpiredBannerDismissedFor(examDate);
-                    }}
-                  >
-                    {isEn ? 'Clear' : '清除'}
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={() => setExpiredBannerDismissedFor(examDate)}
-                    aria-label={isEn ? 'Dismiss notice' : '关闭提示'}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  </button>
-                </div>
+
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={settingsOpen ? 'soft' : 'outline'}
+                  data-testid="fsrs-deck-settings-btn"
+                  onClick={() => {
+                    setSettingsTab('schedule');
+                    setSettingsOpen((v) => !v);
+                  }}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {isEn ? 'Review Settings' : '复习设置'}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="fsrs-new-custom-card-btn"
+                  onClick={handleOpenCreatePersonalCard}
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {isEn ? 'New Card' : '新建闪卡'}
+                </Button>
               </div>
+            </div>
+
+            {/* Pre-Exam Awareness Banners */}
+            {showAcademicExamChrome && (
+              <>
+                {examHorizonPhase === 'expired' &&
+                  examDate &&
+                  expiredBannerDismissedFor !== examDate && (
+                    <div
+                      data-testid="flashcard-exam-expired-banner"
+                      className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-warn border-b border-border/65 bg-sem-warn-soft/20 px-3.5 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 text-foreground">
+                        <Clock className="h-4 w-4 shrink-0 text-sem-warn" strokeWidth={1.75} />
+                        <span>
+                          {isEn
+                            ? 'The previous exam date has passed — returned to normal spaced review.'
+                            : '上次设置的考试时间已过，已恢复常规复习节奏'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            setSettingsTab('schedule');
+                            setSettingsOpen(true);
+                          }}
+                        >
+                          {isEn ? 'Update' : '更新'}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            void saveCourseExamDateTime('');
+                            setExpiredBannerDismissedFor(examDate);
+                          }}
+                        >
+                          {isEn ? 'Clear' : '清除'}
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => setExpiredBannerDismissedFor(examDate)}
+                          aria-label={isEn ? 'Dismiss notice' : '关闭提示'}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                {isLast30mReadonly && (
+                  <div
+                    data-testid="flashcard-last30m-readonly-banner"
+                    className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-core border-b border-border/65 bg-sem-core-soft/20 px-3.5 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 text-sem-core font-medium">
+                      <Zap className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                      <span>
+                        {isEn
+                          ? `Last 30 min quick glance (${remainingExamLabel || '<30m left'}) — read-only weak-first order; long-term memory intervals are untouched.`
+                          : `临考最后 30 分钟速览保护中（${remainingExamLabel || '距开考不足 30 分钟'}）— 按薄弱度优先排序，不改写长期记忆间隔`}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setSettingsTab('schedule');
+                        setSettingsOpen(true);
+                      }}
+                    >
+                      {isEn ? 'Adjust Exam Time' : '调整考试时间'}
+                    </Button>
+                  </div>
+                )}
+
+                {!isLast30mReadonly && isExamCramActive && remainingExamLabel && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      data-testid="flashcard-exam-cram-pill"
+                      onClick={() => {
+                        setSettingsTab('schedule');
+                        setSettingsOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-sem-warn/45 bg-sem-warn-soft/45 px-3 py-1 text-[11.5px] font-medium text-sem-warn hover:bg-sem-warn-soft/70 transition-colors cursor-pointer"
+                    >
+                      <Zap className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <span>
+                        {isEn
+                          ? `Pre-exam accelerated review (${remainingExamLabel}) — tap for schedule`
+                          : `考前加密复习中（${remainingExamLabel}）· 点击查看节奏说明`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </>
             )}
 
-          {isLast30mReadonly && (
-            <div
-              data-testid="flashcard-last30m-readonly-banner"
-              className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-sem-core border-b border-border/65 bg-sem-core-soft/20 px-3.5 py-2 text-xs"
-            >
-              <div className="flex items-center gap-2 text-sem-core font-medium">
-                <Zap className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                <span>
-                  {isEn
-                    ? `Last 30 min quick glance (${remainingExamLabel || '<30m left'}) — read-only weak-first order; long-term memory intervals are untouched.`
-                    : `临考最后 30 分钟速览保护中（${remainingExamLabel || '距开考不足 30 分钟'}）— 按薄弱度优先排序，不改写长期记忆间隔`}
-                </span>
-              </div>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  setSettingsTab('schedule');
-                  setSettingsOpen(true);
-                }}
+            {/* Automation Rule 3.5s Undoable Feedback Pill */}
+            {automationToastBanner}
+
+            {/* Scoped Collection / Remediation Banner */}
+            {scopedConceptSet && (
+              <section
+                data-testid="flashcard-scope-banner"
+                className="border-l-2 border-primary border-b border-border/65 bg-primary-soft/20 px-3.5 py-2.5"
               >
-                {isEn ? 'Adjust Exam Time' : '调整考试时间'}
-              </Button>
-            </div>
-          )}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 text-xs font-medium text-primary">
+                    <Bookmark className="h-4 w-4 shrink-0 fill-current" strokeWidth={1.75} />
+                    <span>
+                      {isEn ? (
+                        <>
+                          Focused deck mode: <strong>{scopedLabel || 'Custom Concept Set'}</strong> (
+                          <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
+                          concepts ·{' '}
+                          <span className="font-mono tabular-nums">{unitScopedCards.length}</span> cards)
+                        </>
+                      ) : (
+                        <>
+                          当前处于专项记忆卡模式：<strong>{scopedLabel || '自定义知识点集合'}</strong>
+                          （涉及 <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
+                          个知识点 ·{' '}
+                          <span className="font-mono tabular-nums">{unitScopedCards.length}</span> 张卡）
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    data-testid="flashcard-restore-full-btn"
+                    onClick={() => {
+                      setFlipped(false);
+                      navigate({ view: 'flashcards' });
+                    }}
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    {isCourseKb
+                      ? isEn
+                        ? 'Restore Full Course'
+                        : '恢复全课复习'
+                      : isEn
+                        ? 'Restore All Sections'
+                        : '恢复全部单元'}
+                  </Button>
+                </div>
+              </section>
+            )}
 
-          {!isLast30mReadonly && isExamCramActive && remainingExamLabel && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                data-testid="flashcard-exam-cram-pill"
-                onClick={() => {
-                  setSettingsTab('schedule');
-                  setSettingsOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-sem-warn/45 bg-sem-warn-soft/45 px-3 py-1 text-[11.5px] font-medium text-sem-warn hover:bg-sem-warn-soft/70 transition-colors cursor-pointer"
+            {/* In-Flow Dual-State Collapsible Filter Bar (C10 Carrier B · C12 flat canvas surface) */}
+            <FlashcardInlineFilterPanel
+              open={filterBarOpen}
+              onOpenChange={setFilterBarOpen}
+              surface="flat"
+              isEn={isEn}
+              locale={locale}
+              showAcademicExamChrome={showAcademicExamChrome}
+              isScopedConceptMode={Boolean(scopedConceptSet)}
+              scope={scope}
+              onScopeChange={handleScopeChange}
+              dueCount={dualTrack.queue.length}
+              allCount={unitScopedCards.length}
+              cramCount={cramMatchedCards.length}
+              queueCount={queue.length}
+              matchedCount={unitScopedCards.length}
+              examDateTime={examDate}
+              daysUntilExam={daysUntilExam}
+              remainingExamLabel={remainingExamLabel}
+              onSaveExamDateTime={saveCourseExamDateTime}
+              onOpenExamScheduleSettings={handleOpenExamScheduleSettings}
+              rescheduleLongTerm={Boolean(cramCriteria.rescheduleLongTerm)}
+              onToggleRescheduleLongTerm={handleToggleRescheduleLongTerm}
+              hasLocalCramPass={localCramQueueIds !== null}
+              onResetLocalCramPass={handleResetLocalCramPass}
+              unitOptions={unitOptions}
+              totalUnitCount={activeCourse.modules.length}
+              weakUnitIds={weakUnitIds}
+              selectedModuleIds={selectedModuleIds}
+              onSelectedModuleIdsChange={handleSelectedModuleIdsChange}
+              cardTypeFilter={cardTypeFilter}
+              onCardTypeFilterChange={handleCardTypeFilterChange}
+              selectedImportanceTiers={selectedImportanceTiers}
+              importanceFacetCounts={importanceFacetCounts}
+              onToggleImportanceTier={toggleImportanceTier}
+              onApplyQuickImportanceTiers={applyQuickImportanceTiers}
+              cramCriteria={cramCriteria}
+              onToggleFlagColor={handleToggleFlagColor}
+              onUpdateSignalCriteria={handleUpdateSignalCriteria}
+              availableDeckTags={availableDeckTags}
+              hiddenActiveCount={hiddenActiveCount}
+              totalActiveCount={totalActiveCount}
+              activeFilterChips={activeFilterChips}
+              shortcutHint={shortcutBindings['toggle-filter-bar'] ? filterBarKeyLabel : undefined}
+              onResetAll={resetAllFilters}
+            />
+
+            {(suspendedCards.length > 0 ||
+              buriedTodayCards.length > 0 ||
+              deletedSystemFsrsCards.length > 0) && (
+              <section
+                data-testid="fsrs-paused-cards-strip"
+                className="border-b border-border/75 bg-transparent py-2 text-xs"
               >
-                <Zap className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span>
-                  {isEn
-                    ? `Pre-exam accelerated review (${remainingExamLabel}) — tap for schedule`
-                    : `考前加密复习中（${remainingExamLabel}）· 点击查看节奏说明`}
-                </span>
-              </button>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* Automation Rule 3.5s Undoable Feedback Pill (v4.5 T8.3) */}
-      {automationToast && (
-        <div
-          data-testid="flashcard-automation-toast"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary-soft/40 px-3.5 py-2 text-xs text-foreground shadow-xs"
-        >
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Zap className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-            <span>
-              {isEn ? 'Auto-action: ' : '自动标注：'}
-              {automationToast.labels.join(' · ')}
-            </span>
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="flashcard-automation-undo-btn"
-              onClick={() => void handleUndoAutomationEntry(automationToast.undoEntry)}
-            >
-              <Undo2 className="h-3 w-3" strokeWidth={1.75} />
-              {isEn ? 'Undo this tag' : '撤销此标注'}
-            </Button>
-            <button
-              type="button"
-              onClick={() => setAutomationToast(null)}
-              aria-label={isEn ? 'Close' : '关闭'}
-              className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              <X className="h-3 w-3" strokeWidth={1.75} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Scoped Collection / Remediation Banner (Setup Phase — De-Carded Hairline Accent Strip) */}
-      {studyPhase === 'setup' && scopedConceptSet && (
-        <section
-          data-testid="flashcard-scope-banner"
-          className="border-l-2 border-primary border-b border-border/65 bg-primary-soft/20 px-3.5 py-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-primary">
-              <Bookmark className="h-4 w-4 shrink-0 fill-current" strokeWidth={1.75} />
-              <span>
-                {isEn ? (
-                  <>
-                    Focused deck mode: <strong>{scopedLabel || 'Custom Concept Set'}</strong> (
-                    <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
-                    concepts ·{' '}
-                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> cards)
-                  </>
-                ) : (
-                  <>
-                    当前处于专项记忆卡模式：<strong>{scopedLabel || '自定义知识点集合'}</strong>
-                    （涉及 <span className="font-mono tabular-nums">{scopedConceptSet.size}</span>{' '}
-                    个知识点 ·{' '}
-                    <span className="font-mono tabular-nums">{unitScopedCards.length}</span> 张卡）
-                  </>
-                )}
-              </span>
-            </div>
-            <Button
-              size="xs"
-              variant="outline"
-              data-testid="flashcard-restore-full-btn"
-              onClick={() => {
-                setFlipped(false);
-                navigate({ view: 'flashcards' });
-              }}
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {isCourseKb
-                ? isEn
-                  ? 'Restore Full Course'
-                  : '恢复全课复习'
-                : isEn
-                  ? 'Restore All Sections'
-                  : '恢复全部单元'}
-            </Button>
-          </div>
-        </section>
-      )}
-
-      {/* Setup Phase: In-Flow Filter Panel + Suspended Recovery + Launch Card */}
-      {studyPhase === 'setup' && (
-        <>
-          {/* In-Flow Dual-State Collapsible Filter Bar (C10 Carrier B · C12 flat canvas surface) */}
-          <FlashcardInlineFilterPanel
-            open={filterBarOpen}
-            onOpenChange={setFilterBarOpen}
-            surface="flat"
-            isEn={isEn}
-            locale={locale}
-            showAcademicExamChrome={showAcademicExamChrome}
-            isScopedConceptMode={Boolean(scopedConceptSet)}
-            scope={scope}
-            onScopeChange={handleScopeChange}
-            dueCount={dualTrack.queue.length}
-            allCount={unitScopedCards.length}
-            cramCount={cramMatchedCards.length}
-            queueCount={queue.length}
-            matchedCount={unitScopedCards.length}
-            examDateTime={examDate}
-            daysUntilExam={daysUntilExam}
-            remainingExamLabel={remainingExamLabel}
-            onSaveExamDateTime={saveCourseExamDateTime}
-            onOpenExamScheduleSettings={handleOpenExamScheduleSettings}
-            rescheduleLongTerm={Boolean(cramCriteria.rescheduleLongTerm)}
-            onToggleRescheduleLongTerm={handleToggleRescheduleLongTerm}
-            hasLocalCramPass={localCramQueueIds !== null}
-            onResetLocalCramPass={handleResetLocalCramPass}
-            unitOptions={unitOptions}
-            totalUnitCount={activeCourse.modules.length}
-            weakUnitIds={weakUnitIds}
-            selectedModuleIds={selectedModuleIds}
-            onSelectedModuleIdsChange={handleSelectedModuleIdsChange}
-            cardTypeFilter={cardTypeFilter}
-            onCardTypeFilterChange={handleCardTypeFilterChange}
-            selectedImportanceTiers={selectedImportanceTiers}
-            importanceFacetCounts={importanceFacetCounts}
-            onToggleImportanceTier={toggleImportanceTier}
-            onApplyQuickImportanceTiers={applyQuickImportanceTiers}
-            cramCriteria={cramCriteria}
-            onToggleFlagColor={handleToggleFlagColor}
-            onUpdateSignalCriteria={handleUpdateSignalCriteria}
-            availableDeckTags={availableDeckTags}
-            hiddenActiveCount={hiddenActiveCount}
-            totalActiveCount={totalActiveCount}
-            activeFilterChips={activeFilterChips}
-            shortcutHint={shortcutBindings['toggle-filter-bar'] ? filterBarKeyLabel : undefined}
-            onResetAll={resetAllFilters}
-          />
-
-          {(suspendedCards.length > 0 ||
-            buriedTodayCards.length > 0 ||
-            deletedSystemFsrsCards.length > 0) && (
-            <section
-              data-testid="fsrs-paused-cards-strip"
-              className="border-b border-border/75 bg-transparent py-2 text-xs"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  data-testid="fsrs-paused-cards-toggle"
-                  aria-expanded={recoveryStripOpen}
-                  onClick={() => setRecoveryStripOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                >
-                  <ChevronDown
-                    className={cn(
-                      'h-3.5 w-3.5 shrink-0 transition-transform duration-150',
-                      recoveryStripOpen ? 'rotate-0' : '-rotate-90',
-                    )}
-                    strokeWidth={1.75}
-                  />
-                  <PauseCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="text-foreground">
-                    {isEn
-                      ? `${suspendedCards.length} suspended · ${buriedTodayCards.length} buried today${deletedSystemFsrsCards.length > 0 ? ` · ${deletedSystemFsrsCards.length} deleted` : ''}`
-                      : `已暂停 ${suspendedCards.length} 张 · 今日搁置 ${buriedTodayCards.length} 张${deletedSystemFsrsCards.length > 0 ? ` · 已删除系统卡 ${deletedSystemFsrsCards.length} 张` : ''}`}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid="fsrs-paused-cards-toggle"
+                    aria-expanded={recoveryStripOpen}
+                    onClick={() => setRecoveryStripOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={cn(
+                        'h-3.5 w-3.5 shrink-0 transition-transform duration-150',
+                        recoveryStripOpen ? 'rotate-0' : '-rotate-90',
+                      )}
+                      strokeWidth={1.75}
+                    />
+                    <PauseCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="text-foreground">
+                      {isEn
+                        ? `${suspendedCards.length} suspended · ${buriedTodayCards.length} buried today${deletedSystemFsrsCards.length > 0 ? ` · ${deletedSystemFsrsCards.length} deleted` : ''}`
+                        : `已暂停 ${suspendedCards.length} 张 · 今日搁置 ${buriedTodayCards.length} 张${deletedSystemFsrsCards.length > 0 ? ` · 已删除系统卡 ${deletedSystemFsrsCards.length} 张` : ''}`}
+                    </span>
+                  </button>
                 <div className="flex flex-wrap items-center gap-3">
                   {buriedTodayCards.length > 0 && (
                     <button
@@ -2578,8 +2720,10 @@ export function FlashcardSession() {
               )}
             </section>
           )}
+          </div>
 
-          {currentCard && (
+          {/* Group 2 (32px breathing rhythm from PageSheet space-y-8): Catalog Grid or In-Sheet Empty State */}
+          {currentCard ? (
             <FlashcardCatalogGrid
               cards={queue}
               course={activeCourse}
@@ -2604,124 +2748,15 @@ export function FlashcardSession() {
               onStartFromCard={handleStartFromCatalogCard}
               onInspectCard={(card) => openCardDetailModal(card, 'browse')}
             />
+          ) : (
+            renderEmptyQueuePanel(true)
           )}
-        </>
+        </PageSheet>
       )}
 
-      {/* Active Immersive Flashcard (Focus / Pre-Exam Skim) OR Empty/Waiting State */}
-      {(studyPhase === 'studying' || !currentCard) && (!currentCard ? (
-        <div className="rounded-2xl border border-border bg-surface p-10 text-center space-y-3">
-          {scope === 'due' && waitingWakeupMin !== null ? (
-            <>
-              <Clock className="mx-auto h-10 w-10 text-sem-warn" strokeWidth={1.75} />
-              <h2 className="text-lg font-semibold">
-                {isEn
-                  ? `Next short-term card returns in ~${waitingWakeupMin} min`
-                  : `下一张当日巩固卡将在约 ${waitingWakeupMin} 分钟后自动回流`}
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {isEn
-                  ? 'Stay on this page or come back later — the timer will automatically bring learning cards back when due.'
-                  : '单定时器已挂载，切回标签页时自动唤醒回流；也可以调大 Learn Ahead 缓冲或提前浏览全部卡片。'}
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button
-                  variant="soft"
-                  onClick={() => {
-                    updateDeckSettingsPatch({
-                      learnAheadMinutes: Math.min(60, Math.max(deckSettings.learnAheadMinutes + 15, waitingWakeupMin + 1)),
-                    });
-                    setClockTick(Date.now());
-                  }}
-                >
-                  {isEn ? 'Pull Learning Card Now' : '立即提前拉取巩固卡'}
-                </Button>
-                <Button variant="outline" onClick={() => setScope('all')}>
-                  {isEn ? 'Preview All in Scope' : '预览本范围全部卡片'}
-                </Button>
-              </div>
-            </>
-          ) : unitScopedCards.length === 0 && activeFilterCount > 0 ? (
-            <>
-              <Filter className="mx-auto h-10 w-10 text-muted-foreground" strokeWidth={1.75} />
-              <h2 className="text-lg font-semibold">
-                {isEn ? 'No cards match current filters' : '当前筛选条件下暂无匹配卡片'}
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {isEn
-                  ? 'Try relaxing one of the active filter criteria or reset all filters to return to your review queue.'
-                  : '可以放宽部分筛选条件（如重要度、单元或学习信号），或一键重置恢复默认复习队列。'}
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button variant="soft" data-testid="flashcard-empty-reset-btn" onClick={resetAllFilters}>
-                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {isEn ? 'Reset All Filters' : '重置全部筛选'}
-                </Button>
-                <Button variant="outline" onClick={() => setFilterBarOpen(true)}>
-                  {isEn ? 'Adjust Filters' : '调整筛选条件'}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <CheckCircle2 className="mx-auto h-10 w-10 text-sem-ok" strokeWidth={1.75} />
-              <h2 className="text-lg font-semibold">
-                {sessionDoneCount > 0 ? t('flashcards.sessionComplete') : t('flashcards.emptyQueue')}
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {scope === 'cram'
-                  ? isEn
-                    ? 'You finished this high-frequency pass. Adjust filters or reset the cram queue to drill again.'
-                    : '本轮高频强化已完成！你可以调整筛选条件或点击「重刷本组」继续练习。'
-                  : scope === 'due' && unitScopedCards.length > 0 && activeFilterCount > 0
-                    ? isEn
-                      ? `${unitScopedCards.length} card(s) match your active filters, with 0 due today. Switch to All Cards or High-Frequency Focus to practice ahead.`
-                      : `当前筛选共命中 ${unitScopedCards.length} 张卡片，但今日暂无到期。可切换到「全部卡片」或「高频薄弱加练」提前练习。`
-                    : sessionDoneCount > 0
-                      ? isEn
-                        ? `You completed ${sessionDoneCount} card(s) this session. All due cards in scope are scheduled on your memory curve.`
-                        : `本轮已完成 ${sessionDoneCount} 张卡片复习！当前范围到期卡片均已排入长期记忆曲线。`
-                      : isEn
-                        ? 'All due cards in the selected scope are scheduled. Switch queue mode in Filter to study ahead.'
-                        : '当前选定范围内的到期卡片均已排入后续计划。可在「筛选」中切换模式继续加练。'}
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {scope === 'cram' && cramMatchedCards.length > 0 && (
-                  <Button variant="soft" onClick={() => setLocalCramQueueIds(null)}>
-                    {isEn ? 'Restart High-Frequency Pass' : '重刷本组过滤牌组'}
-                  </Button>
-                )}
-                {scope === 'due' && unitScopedCards.length > 0 && (
-                  <>
-                    <Button variant="soft" onClick={() => setScope('cram')}>
-                      {isEn ? 'Switch to High-Frequency Focus' : '切换高频薄弱加练'}
-                    </Button>
-                    <Button variant="outline" onClick={() => setScope('all')}>
-                      {isEn ? `Study All Matched (${unitScopedCards.length})` : `练习全部命中卡 (${unitScopedCards.length})`}
-                    </Button>
-                  </>
-                )}
-                {scopedConceptSet ? (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setFlipped(false);
-                      navigate({ view: 'flashcards' });
-                    }}
-                  >
-                    {isEn ? 'Restore Full Course' : '恢复全课复习'}
-                  </Button>
-                ) : (
-                  activeFilterCount > 0 && (
-                    <Button variant="outline" onClick={resetAllFilters}>
-                      {isEn ? 'Reset All Filters' : '重置全部筛选'}
-                    </Button>
-                  )
-                )}
-              </div>
-            </>
-          )}
-        </div>
+      {/* Active Immersive Flashcard (Focus / Pre-Exam Skim) OR Studying Empty/Waiting State */}
+      {studyPhase === 'studying' && (!currentCard ? (
+        renderEmptyQueuePanel(false)
       ) : studyPhase === 'studying' && immersiveMode === 'skim' ? (
         <FlashcardMasonrySkimView
           cards={queue}

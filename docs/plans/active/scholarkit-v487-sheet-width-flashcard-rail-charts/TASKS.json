@@ -1,0 +1,575 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v487-sheet-width-flashcard-rail-charts",
+  "title": "ScholarKit v4.8.7 统一白底页板与4档宽度、闪卡等宽渲染对齐、多方位操作栏无抖动拖拽与图表消冲突一键重置修复计划",
+  "planVersion": "v1.0.0",
+  "createdAt": "2027-01-01T16:54:44Z",
+  "updatedAt": "2027-01-01T17:52:14Z",
+  "updatedAtEpoch": 1798825934.726968,
+  "tasks": [
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1 · 统一白底页板、4×组间距、4档宽度与倒计时净色",
+      "title": "倒计时净色重构、封装 UnifiedDateTimePicker 收纳预设（上长下短布局）并清零全仓 11 处原生日期框",
+      "spec": "specs/01-page-sheet-spacing-width-and-countdown.md",
+      "owner": "w1-sheet-width",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:50Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "移除 bg-sem-core-soft / bg-sem-warn-soft / bg-primary-soft 大面积容器底色，改用极净透明/中性分隔",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "保留超大等宽倒计时数字、阶段徽标、双轨进度条与冲刺 CTA 的 3 档语义强调色及统一 h-8 控制行",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:50Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1 · 统一白底页板、4×组间距、4档宽度与倒计时净色",
+      "title": "在外观与排版中新增 4 档页面显示宽度（窄/正常/宽/铺满）及全局 CSS 变量驱动",
+      "spec": "specs/01-page-sheet-spacing-width-and-countdown.md",
+      "owner": "w5-theme-color",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:50Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "appearance.ts 新增 ContentWidthId（narrow/standard/wide/full）与 --sk-page-max-width 等 CSS 变量实时同步并持久化",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "AppearanceDialog 排版页签提供 4 档弹簧分段切换与直观宽窄示意，支持一键恢复默认",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:50Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W1-T3",
+      "wave": "Wave 1 · 统一白底页板、4×组间距、4档宽度与倒计时净色",
+      "title": "构建共享 PageSheet 白底主容器与 4× 组间距体系，消除满屏发丝线并接入全站核心页",
+      "spec": "specs/01-page-sheet-spacing-width-and-countdown.md",
+      "owner": "w1-sheet-width",
+      "depends_on": [
+        "W1-T1",
+        "W1-T2"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:50Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "创建共享 PageSheet 原语（浅灰外底 + 统一白底圆角容器 + 8px 组内/32px 组间 4× 呼吸律）",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "总览/收藏夹/闪卡/错题本/学习分析/试卷诊断/知识图谱/讲义阅读全部接入 PageSheet 与 4 档动态宽度",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:50Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2 · 闪卡瀑布流等宽去重与工坊/详情/精读渲染一致性",
+      "title": "闪卡瀑布流回归严格等宽列并修复概念卡标题重复与正面 8.5rem 拦腰截断",
+      "spec": "specs/02-flashcard-masonry-and-editor-parity.md",
+      "owner": "w2-masonry-editor",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:50Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "MASONRY_COLUMN_TEMPLATES 改为 repeat(N, minmax(0, 1fr)) 严格等宽（宽屏支持 5 列），保留独立随机高度错落",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "瀑布流概念卡剥离与顶栏重复的标题头部，放宽双面模式正面高度并补齐底部渐隐省略，彻底消除拦腰截断",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:50Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2 · 闪卡瀑布流等宽去重与工坊/详情/精读渲染一致性",
+      "title": "根治 htmlToEditableMarkdown 平衡提取嵌套公式挖空、保色与结构徽标防粘连，并增强编译样式",
+      "spec": "specs/02-flashcard-masonry-and-editor-parity.md",
+      "owner": "w2-masonry-editor",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:50Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "平衡标签提取 .sk-cloze（保护内嵌 KaTeX 与 data-cloze-color）且概念卡 3 个结构徽标分隔输出绝不粘连",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "concept-cues.ts 补全语义属性且 flashcard-markdown.ts 线性 O(n) 支持考查重心引用块与结构标签富渲染",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:50Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W2-T3",
+      "wave": "Wave 2 · 闪卡瀑布流等宽去重与工坊/详情/精读渲染一致性",
+      "title": "修复 ClozeStudioModal 弹窗身份标题与未改动系统卡保真预览，实现四端渲染 100% 一致",
+      "spec": "specs/02-flashcard-masonry-and-editor-parity.md",
+      "owner": "w2-masonry-editor",
+      "depends_on": [
+        "W2-T2"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:50Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "按系统概念卡/系统挖空卡/个人闪卡精准显示弹窗标题并保留真实 cardType 与 sourceOrigin",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "打开未改动系统卡时预览直接保真原 HTML，编辑改动后与详情页/精读页/瀑布流共享同一渲染效果",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:50Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3 · 闪卡操作栏 4 方位单/双轨布局与无抖动 Pointer 拖拽",
+      "title": "扩展 FlashcardRailLayoutConfig 支持上下左右停靠与单/双行(列)展开并落地 VerticalFeedStage",
+      "spec": "specs/03-flashcard-rail-docking-and-dnd.md",
+      "owner": "w3-rail-dnd",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:50Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "fsrs-session.ts 新增 dockPosition (left/right/top/bottom) 与 expandMode (single/split) 并兼容旧配置",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "VerticalFeedStage 实现 4 方位精准停靠与单/双列(行)展开，短卡遇双列/横轨高度协调且快捷键不冲突",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:50Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W3-T2",
+      "wave": "Wave 3 · 闪卡操作栏 4 方位单/双轨布局与无抖动 Pointer 拖拽",
+      "title": "重构 DeckSettingsDialog 操作栏配置面板与 Pointer Events 零跳动无重影拖拽体验",
+      "spec": "specs/03-flashcard-rail-docking-and-dnd.md",
+      "owner": "w3-rail-dnd",
+      "depends_on": [
+        "W3-T1"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:51Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新增停靠方位与单/双轨切换控件，左侧实时双态预览动态对齐所选方位与展开形态",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "以 Pointer Events + 100% 实心浮卡 + 零占位 2px 落点蓝线取代 HTML5 draggable，拖拽全过程列表零跳动无双半透明重影",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4 · 同卷多刷加长下拉、试卷分析消冲突与全站图表一键重置",
+      "title": "将同卷多刷试卷胶囊替换为多课程同款加长版 UnifiedSelect 并横向核查全站长标题切换",
+      "spec": "specs/04-exam-dropdown-conflict-and-chart-reset.md",
+      "owner": "w4-charts-reset",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:51Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "SamePaperLongitudinalPanel 接入加长版 UnifiedSelect，完整呈现试卷名称与作答次数徽标，无不必要截断与滚动",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "横向核查全站学习分析与试卷诊断面板无同类多卷长标题胶囊堆积",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W4-T2",
+      "wave": "Wave 4 · 同卷多刷加长下拉、试卷分析消冲突与全站图表一键重置",
+      "title": "彻底解决试卷分析左右面板（答题节奏 vs 速度四象限）筛选冲突与 0 柱死锁",
+      "spec": "specs/04-exam-dropdown-conflict-and-chart-reset.md",
+      "owner": "w4-charts-reset",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:51Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "右侧选四象限时左侧未命中的节奏系列图例自动柔化并同步展示可见计数，消除左右自相矛盾",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "跨侧点击互斥筛选时自动平滑解耦防 0 柱死锁，且随全局/局部重置同步清空全部筛选与锁定状态",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W4-T3",
+      "wave": "Wave 4 · 同卷多刷加长下拉、试卷分析消冲突与全站图表一键重置",
+      "title": "封装共享 ChartResetButton 圆圈重置箭头并统一接入全站交互式图表标题旁",
+      "spec": "specs/04-exam-dropdown-conflict-and-chart-reset.md",
+      "owner": "w4-charts-reset",
+      "depends_on": [
+        "W4-T2"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:51Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "封装 ChartResetButton（线框 RotateCcw 圆钮，静默态克制、激活态点亮强调）",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "接入答题节奏、速度四象限、考察类型、薄弱花瓣图、同卷多刷、跨卷漂移、客观×主观、四层穿透与 30 天负荷标题旁",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W5-T1",
+      "wave": "Wave 5 · 契约文档同步、CI 护栏、v34 回归测试与双对抗验收发布",
+      "title": "升级契约 C12 v2、同步组件展廊 v2.6 / 功能字典 v2.6.0 与 Storybook v4.8.7",
+      "spec": "specs/05-governance-tests-and-release.md",
+      "owner": "challenger-qa",
+      "depends_on": [
+        "W1-T3",
+        "W2-T3",
+        "W3-T2",
+        "W4-T1",
+        "W4-T3",
+        "W6-T3"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:52:14Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "更新 component-gallery-and-business-dictionary.md (v2.6 · C12 v2)、feature-ui-registry.json (v2.6.0) 与 feature-ui-dictionary.md",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "StorybookApp.tsx 新增 PageSheet 4 档宽度、净色倒计时、ChartResetButton 与 4 方位操作栏对照展示",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:52:14Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W5-T2",
+      "wave": "Wave 5 · 契约文档同步、CI 护栏、v34 回归测试与双对抗验收发布",
+      "title": "新增 tests/v34 全覆盖回归测试、升级 audit:ui 规则并全绿通过 verify:release",
+      "spec": "specs/05-governance-tests-and-release.md",
+      "owner": "challenger-qa",
+      "depends_on": [
+        "W5-T1"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:52:14Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "tests/v34-v487-sheet-width-flashcard-rail-charts.test.ts 全量通过且 audit:ui / audit:feature-map 0 违规",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "pnpm run verify:release（check/typecheck/audit/tests/4 builds）全绿 exit 0",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:52:14Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W5-T3",
+      "wave": "Wave 5 · 契约文档同步、CI 护栏、v34 回归测试与双对抗验收发布",
+      "title": "完成挑战者 + Helium 双对抗验收、推送重部署 GitHub Pages 实测 4 端 200 并归档",
+      "spec": "specs/05-governance-tests-and-release.md",
+      "owner": "coordinator",
+      "depends_on": [
+        "W5-T2"
+      ],
+      "verify_cmd": "",
+      "status": "pending",
+      "updated_at": "2027-01-01T16:56:38Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "challenger-qa 与 visual-helium（Gemini Helium High）双对抗复验全部通过并闭环",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "推送 origin/fix/v4.8-bugfix 触发 Pages 部署实测 4 端 HTTP 200，计划严格归档且零触碰主工作区与 origin/main",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": "W6-T1",
+      "wave": "Wave 6 · 跨色系主题扩充、ACV 主题色彩计算引擎与一级标注色标面板",
+      "title": "扩充 10 套跨全色系成熟亮色主题与 12 套暗色主题（消除 4 蓝撞色）",
+      "spec": "specs/06-theme-presets-color-engine-and-annotations-tab.md",
+      "owner": "w5-theme-color",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:51Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "亮色主题扩充至 10 套全色系零撞蓝（含 Rose Pine Dawn/Tokyo Night Day/Everforest/Ayu/Kanagawa Lotus/Flexoki 等）",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "暗色主题同步扩充至 12 套（新增 Rose Pine/Kanagawa Wave/Monokai Pro/Flexoki Dark），全部具备差异化视觉预览",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W6-T2",
+      "wave": "Wave 6 · 跨色系主题扩充、ACV 主题色彩计算引擎与一级标注色标面板",
+      "title": "复刻 ACV 主题色彩适配计算引擎（study-color-engine.ts）与五色同色域安全微调护栏",
+      "spec": "specs/06-theme-presets-color-engine-and-annotations-tab.md",
+      "owner": "w5-theme-color",
+      "depends_on": [
+        "W6-T1"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:51Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "实现多表面二分对比度求解器、背景撞色避让并由 resolveThemeTokens 动态下发全部 25 个插旗/高亮/画线/文字令牌",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "五色用户微调严格锁死同色相域与防黑化/白化/糊字/透明不可见护栏，在 Dracula 暗紫与 Vesper 纯黑下 WCAG AA 达标",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W6-T3",
+      "wave": "Wave 6 · 跨色系主题扩充、ACV 主题色彩计算引擎与一级标注色标面板",
+      "title": "将标注与色标晋升为 AppearanceDialog 一级 Tab（原地备注+实时同色域微调+去底部二跳窗）",
+      "spec": "specs/06-theme-presets-color-engine-and-annotations-tab.md",
+      "owner": "w5-theme-color",
+      "depends_on": [
+        "W6-T2"
+      ],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T17:23:51Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "AppearanceDialog 升级为 4 个一级 Tab（配色主题|标注与色标|三域排版|界面语言），删除底部二跳按钮区块",
+          "done": false
+        },
+        {
+          "id": "C2",
+          "text": "一级 Tab 内原地完成三通道 5 色备注、当前主题实时预览与同色域微调，openColorLegendEditor 统一路由直达该页签",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T17:23:51Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-01T17:23:49Z"
+  }
+}

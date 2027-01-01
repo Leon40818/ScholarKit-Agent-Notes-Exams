@@ -47,11 +47,13 @@ function makeCard(overrides: Partial<StoredFsrsCard> = {}): StoredFsrsCard {
   };
 }
 
-test('V32-1: Asymmetric multi-column templates, 1.5x (33rem) seeded height ceiling & spoiler-free front blocks', () => {
-  // 1) Explicit asymmetric width ratios for 2/3/4 columns
-  assert.ok(MASONRY_COLUMN_TEMPLATES[2].includes('1.07fr') && MASONRY_COLUMN_TEMPLATES[2].includes('0.93fr'));
-  assert.ok(MASONRY_COLUMN_TEMPLATES[3].includes('1.08fr') && MASONRY_COLUMN_TEMPLATES[3].includes('0.91fr'));
-  assert.ok(MASONRY_COLUMN_TEMPLATES[4].includes('1.09fr') && MASONRY_COLUMN_TEMPLATES[4].includes('0.90fr'));
+test('V32-1: Equal-width 1..5 multi-column templates, 1.5x (33rem) seeded height ceiling & spoiler-free front blocks', () => {
+  // 1) Strictly equal-width templates for 1..5 columns (upgraded in v4.8.7 while keeping per-column seeded height modulation)
+  assert.equal(MASONRY_COLUMN_TEMPLATES[1], 'repeat(1, minmax(0, 1fr))');
+  assert.equal(MASONRY_COLUMN_TEMPLATES[2], 'repeat(2, minmax(0, 1fr))');
+  assert.equal(MASONRY_COLUMN_TEMPLATES[3], 'repeat(3, minmax(0, 1fr))');
+  assert.equal(MASONRY_COLUMN_TEMPLATES[4], 'repeat(4, minmax(0, 1fr))');
+  assert.equal(MASONRY_COLUMN_TEMPLATES[5], 'repeat(5, minmax(0, 1fr))');
 
   // 2) Independent per-column deterministic seeds produce distinct height modulation & scale up to 33rem (1.5x)
   const pCol0 = computeColumnSeededMasonryProfile('card-alpha', 0, false);

@@ -14,7 +14,12 @@ import {
   Monitor,
   Moon,
   Palette,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
   Play,
+  RotateCcw,
   Search,
   Smartphone,
   Sparkles,
@@ -35,17 +40,23 @@ import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-f
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
 import { PageInfoButton } from '@/components/ui/page-info-button';
+import { PageSection, PageSheet } from '@/components/ui/page-sheet';
 import { Progress } from '@/components/ui/progress';
 import { RadialMasteryRing } from '@/components/ui/radial-mastery-ring';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
 import { SupportiveExitDialog } from '@/components/ui/supportive-exit-dialog';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import {
+  UnifiedDateTimePicker,
+  buildDefaultExamDateTimePresets,
+} from '@/components/ui/unified-datetime-picker';
 import { FilterSection } from '@/components/ui/unified-filter-popover';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { WorkflowStepper } from '@/components/ui/workflow-stepper';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
+import { ChartResetButton } from '@/components/charts/ChartResetButton';
 import {
   InteractiveChartLegendGroup,
   InteractiveChartLegendItem,
@@ -55,13 +66,19 @@ import { GraphLockedNodeBar } from '@/components/study/GraphViewportShell';
 import { STUDY_COLORS, type StudyColor } from '@/lib/annotation-colors';
 import { StudyFocusClock } from '@/lib/study-focus-timer';
 import {
+  CONTENT_WIDTH_PRESETS,
   DEFAULT_APPEARANCE_CONFIG,
   THEME_PRESETS,
   applyAppearanceToDocument,
+  type ContentWidthId,
   type DarkThemePresetId,
   type LightThemePresetId,
   type ThemePresetId,
 } from '@/lib/appearance';
+import type {
+  FlashcardRailDockPosition,
+  FlashcardRailExpandMode,
+} from '@/lib/fsrs-session';
 import { FLAG_META } from '@/lib/flags';
 import { saveUiLocale, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -384,6 +401,13 @@ export function StorybookApp() {
   const [demoPlanMode, setDemoPlanMode] = useState<'rule' | 'ai'>('rule');
   const [demoExitDialogOpen, setDemoExitDialogOpen] = useState<boolean>(false);
   const [demoSurfaceMode, setDemoSurfaceMode] = useState<'flat' | 'card'>('flat');
+  // v4.8.7 Showcase interactive states
+  const [demoContentWidth, setDemoContentWidth] = useState<ContentWidthId>('wide');
+  const [demoExamDateTime, setDemoExamDateTime] = useState<string>('2027-01-20T09:00');
+  const [demoFilterDate, setDemoFilterDate] = useState<string>('2027-01-01');
+  const [demoChartResetDirty, setDemoChartResetDirty] = useState<boolean>(true);
+  const [demoRailDock, setDemoRailDock] = useState<FlashcardRailDockPosition>('right');
+  const [demoRailExpand, setDemoRailExpand] = useState<FlashcardRailExpandMode>('split');
   const demoFocusClockRef = useRef<StudyFocusClock | null>(null);
   if (!demoFocusClockRef.current) {
     demoFocusClockRef.current = new StudyFocusClock({
@@ -410,6 +434,7 @@ export function StorybookApp() {
     document.documentElement.classList.toggle('dark', dark);
     applyAppearanceToDocument(mode, {
       ...DEFAULT_APPEARANCE_CONFIG,
+      contentWidth: demoContentWidth,
       lightThemeId:
         presetMeta?.mode === 'light'
           ? (presetMeta.id as LightThemePresetId)
@@ -419,7 +444,7 @@ export function StorybookApp() {
           ? (presetMeta.id as DarkThemePresetId)
           : DEFAULT_APPEARANCE_CONFIG.darkThemeId,
     });
-  }, [dark, presetId]);
+  }, [dark, presetId, demoContentWidth]);
 
   const leftSpec = PAGE_BLUEPRINTS.find((p) => p.id === leftBlueprintId) ?? PAGE_BLUEPRINTS[0];
   const rightSpec = PAGE_BLUEPRINTS.find((p) => p.id === rightBlueprintId) ?? PAGE_BLUEPRINTS[1];
@@ -442,13 +467,13 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.6 · Native Vite 8
+                  v4.8.7 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {isEn
-                  ? 'Live Atoms, C1–C12 Organisms & Side-by-Side 9-Page Blueprint Alignment'
-                  : '原子控件 · C1–C12 复合原语 · 9 大页面骨架并排对齐工作室'}
+                  ? 'Live Atoms, C1–C12 v2 Organisms, 22 ACV Themes & Side-by-Side 9-Page Blueprint Alignment'
+                  : '原子控件 · C1–C12 v2 复合原语 · 22 套 ACV 主题 · 9 大页面骨架并排对齐工作室'}
               </p>
             </div>
           </div>
@@ -467,7 +492,7 @@ export function StorybookApp() {
               ]}
             />
 
-            {/* 13 Theme Presets Live Selector */}
+            {/* 22 Theme Presets Live Selector */}
             <UnifiedSelect<ThemePresetId>
               data-testid="storybook-theme-select"
               ariaLabel={isEn ? 'Theme preset' : '切换配色主题'}
@@ -1433,6 +1458,266 @@ export function StorybookApp() {
                   onContinue={() => setDemoExitDialogOpen(false)}
                   onConfirmExit={() => setDemoExitDialogOpen(false)}
                 />
+              </section>
+
+              {/* v4.8.7 Showcase: C12 v2 <PageSheet> 4-Tier Widths, Net-Color Countdown + <UnifiedDateTimePicker>, <ChartResetButton>, 4-Dock Split Rail & ACV 5-Color Marks */}
+              <section
+                data-testid="storybook-v487-showcase"
+                className="rounded-xl border border-border bg-surface p-5 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-3">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      {isEn
+                        ? 'v4.8.7 C12 v2 Showcase: PageSheet 4-Tier Width, UnifiedDateTimePicker, ChartResetButton, 4-Dock Rail & ACV 5-Color Engine'
+                        : 'v4.8.7 C12 v2 展台：PageSheet 4 档宽度、自定义日期选择器、图表重置钮、4 方位双轨操作栏与 ACV 五色引擎'}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {isEn
+                        ? 'L0 backdrop -> L1 unified white PageSheet (8px intra / 32px inter-group Gestalt 4x rhythm) -> L2 semantic sub-cards; zero native date inputs and dynamic 25-token ACV study marks.'
+                        : 'L0 浅灰外底 → L1 统一白底 PageSheet（8px/32px 4× 呼吸律）→ L2 语义细边子卡；零原生日期框与 25 令牌动态 ACV 五色标注。'}
+                    </p>
+                  </div>
+                  <Badge size="compact" variant="primary">v4.8.7 · C12 v2</Badge>
+                </div>
+
+                {/* 1. <PageSheet> + <PageSection> 4-Tier Width Live Demo */}
+                <div className="rounded-xl border border-border/70 bg-background p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {isEn ? '<PageSheet> + <PageSection> 4-Tier Global Content Width' : '<PageSheet> + <PageSection> 全局 4 档显示宽度实时联动'}
+                    </span>
+                    <SegmentedControl<ContentWidthId>
+                      size="xs"
+                      ariaLabel={isEn ? 'Page display width tier' : '页面显示宽度档位'}
+                      value={demoContentWidth}
+                      onChange={setDemoContentWidth}
+                      items={CONTENT_WIDTH_PRESETS.map((p) => ({
+                        id: p.id,
+                        label: isEn ? p.label.en : p.label.zh,
+                      }))}
+                    />
+                  </div>
+                  <PageSheet maxWidthVariant="page" padding="compact" data-testid="storybook-page-sheet-demo">
+                    <PageSection
+                      header={
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-foreground">
+                            {isEn ? 'Unified L1 White Page Sheet' : '统一 L1 白底页面承载板'}
+                          </span>
+                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                            {CONTENT_WIDTH_PRESETS.find((p) => p.id === demoContentWidth)?.pageMaxWidth}
+                          </span>
+                        </div>
+                      }
+                    >
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-muted-foreground">
+                        {['KPI 1 · 86%', 'KPI 2 · 24/28', 'KPI 3 · 12d', 'KPI 4 · 4.3/5'].map((label) => (
+                          <div key={label} className="rounded-xl border border-border/75 bg-surface px-3 py-2 font-mono tabular-nums text-foreground">
+                            {label}
+                          </div>
+                        ))}
+                      </div>
+                    </PageSection>
+                  </PageSheet>
+                </div>
+
+                {/* 2. Net-Color Countdown + UnifiedDateTimePicker (datetime & date) + ChartResetButton */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn ? 'Net-Color Countdown & <UnifiedDateTimePicker>' : '净色倒计时与 <UnifiedDateTimePicker>（零双图标）'}
+                      </span>
+                      <Badge size="compact" variant="warn">14d 06h</Badge>
+                    </div>
+                    <div className="flex items-baseline gap-2 tabular-nums">
+                      <span className="text-3xl font-bold text-primary leading-none">14</span>
+                      <span className="text-xs text-muted-foreground">{isEn ? 'd' : '天'}</span>
+                      <span className="text-3xl font-bold text-foreground leading-none">06</span>
+                      <span className="text-xs text-muted-foreground">{isEn ? 'h' : '时'}</span>
+                    </div>
+                    <div className="space-y-2">
+                      <UnifiedDateTimePicker
+                        mode="datetime"
+                        value={demoExamDateTime}
+                        onChange={setDemoExamDateTime}
+                        presets={buildDefaultExamDateTimePresets(isEn)}
+                        ariaLabel={isEn ? 'Demo exam datetime picker' : '示例开考时间选择器'}
+                        data-testid="storybook-datetime-picker"
+                        className="w-full"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Button size="sm" variant="default" className="h-9 px-4 text-xs font-semibold">
+                          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          {isEn ? 'Pre-Exam Sprint (30)' : '进入考前冲刺 (30)'}
+                        </Button>
+                        <UnifiedDateTimePicker
+                          mode="date"
+                          size="sm"
+                          value={demoFilterDate}
+                          onChange={setDemoFilterDate}
+                          ariaLabel={isEn ? 'Demo filter date picker' : '示例日期筛选选择器'}
+                          data-testid="storybook-date-picker"
+                          className="w-[156px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3. <ChartResetButton> & 4-Dock × Single/Split Rail Preview */}
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-foreground">
+                          {isEn ? '<ChartResetButton> Calm vs Active' : '<ChartResetButton> 静默 / 激活态'}
+                        </span>
+                        <ChartResetButton
+                          testId="storybook-chart-reset-btn"
+                          active={demoChartResetDirty}
+                          onReset={() => setDemoChartResetDirty(false)}
+                        />
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setDemoChartResetDirty((v) => !v)}
+                      >
+                        {demoChartResetDirty
+                          ? isEn
+                            ? 'Mark Clean'
+                            : '切回静默态'
+                          : isEn
+                            ? 'Simulate Filter Active'
+                            : '模拟筛选激活'}
+                      </Button>
+                    </div>
+
+                    <div className="border-t border-border/70 pt-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">
+                          {isEn ? '4-Dock × Single/Split Flashcard Rail' : '闪卡 4 方位 × 单/双轨操作栏'}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <SegmentedControl<FlashcardRailDockPosition>
+                            size="xs"
+                            ariaLabel="Demo rail dock position"
+                            value={demoRailDock}
+                            onChange={setDemoRailDock}
+                            items={[
+                              { id: 'left', icon: <PanelLeft className="h-3 w-3" />, label: isEn ? 'L' : '左' },
+                              { id: 'right', icon: <PanelRight className="h-3 w-3" />, label: isEn ? 'R' : '右' },
+                              { id: 'top', icon: <PanelTop className="h-3 w-3" />, label: isEn ? 'T' : '上' },
+                              { id: 'bottom', icon: <PanelBottom className="h-3 w-3" />, label: isEn ? 'B' : '下' },
+                            ]}
+                          />
+                          <SegmentedControl<FlashcardRailExpandMode>
+                            size="xs"
+                            ariaLabel="Demo rail expand mode"
+                            value={demoRailExpand}
+                            onChange={setDemoRailExpand}
+                            items={[
+                              { id: 'single', label: isEn ? 'Single' : '单轨' },
+                              { id: 'split', label: isEn ? 'Split' : '双轨' },
+                            ]}
+                          />
+                        </div>
+                      </div>
+                      <div
+                        className={cn(
+                          'flex items-center justify-center gap-2.5 rounded-lg border border-border/75 bg-surface-subtle/35 p-3',
+                          demoRailDock === 'top'
+                            ? 'flex-col'
+                            : demoRailDock === 'bottom'
+                              ? 'flex-col-reverse'
+                              : demoRailDock === 'left'
+                                ? 'flex-row-reverse'
+                                : 'flex-row',
+                        )}
+                      >
+                        <div className={cn('flex gap-1', demoRailDock === 'top' || demoRailDock === 'bottom' ? 'flex-row' : 'flex-col')}>
+                          <div className={cn('flex gap-1', demoRailDock === 'top' || demoRailDock === 'bottom' ? 'flex-row' : 'flex-col')}>
+                            {[Flag, Star, Eye].map((Icon, i) => (
+                              <span key={i} className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border bg-surface text-foreground">
+                                <Icon className="h-3 w-3" strokeWidth={1.75} />
+                              </span>
+                            ))}
+                          </div>
+                          {demoRailExpand === 'split' && (
+                            <div className={cn('flex gap-1', demoRailDock === 'top' || demoRailDock === 'bottom' ? 'flex-row border-l border-border/75 pl-1' : 'flex-col border-t border-border/75 pt-1')}>
+                              {[BookOpen, Sparkles, RotateCcw].map((Icon, i) => (
+                                <span key={i} className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border bg-surface text-primary">
+                                  <Icon className="h-3 w-3" strokeWidth={1.75} />
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-[140px] max-w-[240px] rounded-lg border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
+                          <div className="font-semibold text-foreground">
+                            {isEn ? 'Short Flashcard Stage' : '短题闪卡主体'}
+                          </div>
+                          <div className="mt-0.5 text-[10px]">
+                            {demoRailDock} · {demoRailExpand}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. ACV Adaptive 5-Color Study Marks Live Strip (reacts to all 22 presets above!) */}
+                <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {isEn
+                        ? 'ACV Adaptive 5-Color Study Marks (25 Dynamic CSS Vars — Switch Top 22 Themes to Inspect)'
+                        : 'ACV 主题自适应五色标注实时条（25 个动态 CSS 令牌，切换顶部 22 套主题实时检视对比度）'}
+                    </span>
+                    <span className="font-mono text-[10.5px] text-muted-foreground">
+                      WCAG AA · Same-Gamut Clamped
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    {STUDY_COLORS.map((color) => (
+                      <div
+                        key={color}
+                        className="rounded-lg border border-border/70 bg-surface px-2.5 py-2 space-y-1.5 text-[11px]"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-flex h-5 items-center gap-1 rounded-md border px-1.5 font-medium"
+                            style={{
+                              color: `var(--flag-${color})`,
+                              backgroundColor: `var(--flag-${color}-soft)`,
+                              borderColor: `color-mix(in srgb, var(--flag-${color}) 32%, transparent)`,
+                            }}
+                          >
+                            <Flag className="h-3 w-3" strokeWidth={1.75} />
+                            <span className="capitalize">{color}</span>
+                          </span>
+                        </div>
+                        <div className="leading-snug text-foreground">
+                          <mark
+                            className="rounded px-1 py-0.5 text-foreground"
+                            style={{ backgroundColor: `var(--hl-${color})` }}
+                          >
+                            {isEn ? 'Highlight' : '高亮正文'}
+                          </mark>
+                        </div>
+                        <div
+                          className="font-medium underline decoration-wavy underline-offset-4"
+                          style={{
+                            color: `var(--sk-fg-${color})`,
+                            textDecorationColor: `var(--sk-ann-${color})`,
+                          }}
+                        >
+                          {isEn ? 'Wavy + Ink' : '波浪画线与色字'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </section>
             </div>
           )}

@@ -500,16 +500,20 @@ export function extractFlashcardFrontBlocks(
   return { blocks: out, truncated, density };
 }
 
+/** Supported equal-width column counts for the Pre-Exam Masonry Waterfall (up to 5 cols on wide/full viewports). */
+export type MasonryColumnCount = 1 | 2 | 3 | 4 | 5;
+
 /**
- * Explicit asymmetric column width templates for the Pre-Exam Masonry Waterfall.
- * Subtle width variation (9%–19% span) eliminates the mechanical rigid-grid look while
- * keeping every column comfortable for dense bilingual academic text & formulas.
+ * Strictly equal-width column templates for the Pre-Exam Masonry Waterfall.
+ * Every column receives identical pixel width while per-column deterministic height seeds
+ * and real content density drive the organic staggered vertical cadence.
  */
-export const MASONRY_COLUMN_TEMPLATES: Record<1 | 2 | 3 | 4, string> = {
-  1: 'minmax(0, 1fr)',
-  2: 'minmax(0, 1.07fr) minmax(0, 0.93fr)',
-  3: 'minmax(0, 1.08fr) minmax(0, 0.91fr) minmax(0, 1.01fr)',
-  4: 'minmax(0, 1.09fr) minmax(0, 0.90fr) minmax(0, 1.06fr) minmax(0, 0.95fr)',
+export const MASONRY_COLUMN_TEMPLATES: Record<MasonryColumnCount, string> = {
+  1: 'repeat(1, minmax(0, 1fr))',
+  2: 'repeat(2, minmax(0, 1fr))',
+  3: 'repeat(3, minmax(0, 1fr))',
+  4: 'repeat(4, minmax(0, 1fr))',
+  5: 'repeat(5, minmax(0, 1fr))',
 };
 
 /** Independent deterministic per-column seed salts so each column develops its own height rhythm. */
@@ -518,6 +522,7 @@ const MASONRY_COLUMN_SEED_SALTS = [
   0x85ebca6b,
   0xc2b2ae35,
   0x27d4eb2f,
+  0x165667b1,
 ] as const;
 
 function fnv1a32(input: string, seed: number): number {
@@ -624,7 +629,7 @@ export function distributeMasonryColumns<T>(
   columnCount: number,
   estimateHeightPx: (item: T, columnIndex: number) => number,
 ): Array<Array<{ item: T; index: number }>> {
-  const cols = Math.max(1, Math.min(4, Math.floor(columnCount)));
+  const cols = Math.max(1, Math.min(5, Math.floor(columnCount)));
   const columns: Array<Array<{ item: T; index: number }>> = Array.from({ length: cols }, () => []);
   const heights = new Array<number>(cols).fill(0);
 

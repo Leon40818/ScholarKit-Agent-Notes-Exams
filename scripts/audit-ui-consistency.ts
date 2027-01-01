@@ -360,6 +360,41 @@ export function auditUiConsistencyFromEntries(
         );
       }
     }
+
+    // Rule 18 (v4.8.7 C12 v2): Zero raw native date/datetime-local inputs, zero HTML5 draggable in DeckSettingsDialog, and equal-width MASONRY_COLUMN_TEMPLATES
+    if (
+      (entry.relPath.startsWith('src/components/') || entry.relPath.startsWith('src/demo/')) &&
+      entry.relPath.endsWith('.tsx')
+    ) {
+      const nativeDateInputRe = /<input\b[^>]*\btype\s*=\s*(?:"(?:date|datetime-local)"|'(?:date|datetime-local)'|\{\s*['"](?:date|datetime-local)['"]\s*\})/i;
+      const dateMatch = nativeDateInputRe.exec(code);
+      if (dateMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, dateMatch.index)} uses raw native <input type="date|datetime-local">; migrate to shared <UnifiedDateTimePicker> (v4.8.7 Rule 18 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/retention/flashcards/DeckSettingsDialog.tsx') {
+      const dragMatch = /\bdraggable(?:\s*=\s*(?:\{[^}]*\}|"[^"]*"|'[^']*'))?/.exec(code);
+      if (dragMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, dragMatch.index)} reintroduces HTML5 draggable attribute; use zero-jump Pointer Events DnD (v4.8.7 Rule 18 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/lib/flashcard-preview.ts') {
+      const tplBlockMatch = /MASONRY_COLUMN_TEMPLATES[\s\S]{0,600}\};/.exec(code);
+      if (tplBlockMatch) {
+        const block = tplBlockMatch[0];
+        const expected = [1, 2, 3, 4, 5].map((n) => `repeat(${n}, minmax(0, 1fr))`);
+        const missing = expected.filter((tpl) => !block.includes(tpl));
+        if (missing.length > 0 || /\b1\.0[1-9]fr\b|\b0\.9\dfr\b/.test(block)) {
+          violations.push(
+            `${entry.relPath} MASONRY_COLUMN_TEMPLATES must use strictly equal-width repeat(N, minmax(0, 1fr)) for 1..5 columns (v4.8.7 Rule 18 guard)`,
+          );
+        }
+      }
+    }
   }
 
   // Rule 7: Verify all 8 core views/dialogs mount <PageInfoButton>

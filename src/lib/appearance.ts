@@ -1,9 +1,35 @@
+import {
+  computeAccentContrastTokens,
+  deriveAdaptiveCustomSeedTokens,
+  hasAnyStudyColorTuning,
+  prefersDarkPanelInk,
+  resolveAdaptiveStudyColorTokens,
+  sanitizeStudyColorTuningOverrides,
+  solveContrastColor,
+  type AdaptiveStudyColorResult,
+  type StudyColorTuningOverrides,
+} from './study-color-engine';
+
+export type {
+  AdaptiveStudyColorResult,
+  StudyColorChannelTuningMap,
+  StudyColorCuratedSwatch,
+  StudyColorGamutSpec,
+  StudyColorSlotTuning,
+  StudyColorTuningOverrides,
+} from './study-color-engine';
+
 export type ThemeMode = 'light' | 'dark';
 
 export type LightThemePresetId =
   | 'default-light'
-  | 'catppuccin-latte'
+  | 'rose-pine-dawn'
+  | 'tokyo-night-day'
   | 'everforest-light'
+  | 'ayu-light'
+  | 'kanagawa-lotus'
+  | 'flexoki-light'
+  | 'catppuccin-latte'
   | 'gruvbox-light'
   | 'solarized-light';
 
@@ -15,9 +41,15 @@ export type DarkThemePresetId =
   | 'dracula'
   | 'everforest-dark'
   | 'gruvbox-dark'
-  | 'vesper';
+  | 'vesper'
+  | 'rose-pine'
+  | 'kanagawa-wave'
+  | 'monokai-pro'
+  | 'flexoki-dark';
 
 export type ThemePresetId = LightThemePresetId | DarkThemePresetId;
+
+export type ContentWidthId = 'narrow' | 'standard' | 'wide' | 'full';
 
 export type BodyFontId =
   | 'modern-sans'
@@ -110,16 +142,30 @@ export interface FontSizeDescriptor<Id extends string> {
   cssValue: string;
 }
 
+export interface ContentWidthDescriptor {
+  id: ContentWidthId;
+  label: { en: string; zh: string };
+  description: { en: string; zh: string };
+  pageMaxWidth: string;
+  readingMaxWidth: string;
+  readingSplitMaxWidth: string;
+  flashcardStageMaxWidth: string;
+  previewPercent: number;
+}
+
 export interface AppearanceConfig {
   lightThemeId: LightThemePresetId;
   darkThemeId: DarkThemePresetId;
   customSeedsLight: ThemeSeedOverrides;
   customSeedsDark: ThemeSeedOverrides;
+  studyColorTuningLight?: StudyColorTuningOverrides;
+  studyColorTuningDark?: StudyColorTuningOverrides;
   bodyFont: BodyFontId;
   aiFont: AiFontId;
   codeFont: CodeFontId;
   proseSize: ProseSizeId;
   aiSize: AiSizeId;
+  contentWidth: ContentWidthId;
 }
 
 export interface RgbColor {
@@ -133,17 +179,21 @@ export const APPEARANCE_CHANGE_EVENT = 'scholarkit:appearance-changed';
 
 export const DEFAULT_LIGHT_THEME_ID: LightThemePresetId = 'default-light';
 export const DEFAULT_DARK_THEME_ID: DarkThemePresetId = 'nord';
+export const DEFAULT_CONTENT_WIDTH_ID: ContentWidthId = 'wide';
 
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   lightThemeId: DEFAULT_LIGHT_THEME_ID,
   darkThemeId: DEFAULT_DARK_THEME_ID,
   customSeedsLight: {},
   customSeedsDark: {},
+  studyColorTuningLight: {},
+  studyColorTuningDark: {},
   bodyFont: 'modern-sans',
   aiFont: 'follow-body',
   codeFont: 'jetbrains-mono',
   proseSize: 'standard',
   aiSize: 'standard',
+  contentWidth: DEFAULT_CONTENT_WIDTH_ID,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -264,11 +314,11 @@ export function pickReadableForeground(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 13 Antigravity-Inspired Theme Presets (5 Light + 8 Dark)
+// 22 Cross-Hue Curated Theme Presets (10 Diverse Light + 12 Classic Dark)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const THEME_PRESETS: readonly ThemePreset[] = [
-  // ── Light Presets (5) ──
+  // ── Light Presets (10 — Distinct Hue Families, Zero 4-Blue Collision) ──
   {
     id: 'default-light',
     mode: 'light',
@@ -321,43 +371,349 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
     },
   },
   {
+    id: 'rose-pine-dawn',
+    mode: 'light',
+    name: { en: 'Rosé Pine Dawn', zh: '玫瑰晨曦' },
+    description: {
+      en: 'Warm blush dawn parchment paired with vintage rose accents',
+      zh: '温润暖粉羊皮纸底色搭配复古玫瑰红主色',
+    },
+    swatches: ['#FAF4ED', '#FFFAF3', '#B4637A', '#3D3856'],
+    palette: {
+      background: '#FAF4ED',
+      surface: '#FFFAF3',
+      surfaceSubtle: '#F2E9E1',
+      foreground: '#3D3856',
+      muted: '#ECE2DA',
+      mutedForeground: '#6E6985',
+      border: '#E2D6CE',
+      borderStrong: '#CDBFB7',
+      primary: '#B4637A',
+      primaryForeground: '#120A0D',
+      primarySoft: '#F5E4E9',
+      ring: '#B4637A',
+      codeBg: '#F2E9E1',
+      codeInlineBg: '#F2E9E1',
+      codeFg: '#907AA9',
+      diagramBg: '#FFFAF3',
+      strongFg: '#28243A',
+      semCore: '#B43E5C',
+      semCoreSoft: '#F8E3E8',
+      semL2: '#C2612B',
+      semL2Soft: '#F9EADF',
+      semWarn: '#A66D12',
+      semWarnSoft: '#F8F0DB',
+      semL4: '#286983',
+      semL4Soft: '#E3EFF3',
+      semOk: '#2E7D67',
+      semOkSoft: '#E4F3EE',
+      semNeutral: '#6E6985',
+      semNeutralSoft: '#EFE7E0',
+      flagRed: '#B83D5B',
+      flagRedSoft: '#F8E3E8',
+      flagYellow: '#A86D14',
+      flagYellowSoft: '#F8F0DB',
+      flagGreen: '#2E7D67',
+      flagGreenSoft: '#E4F3EE',
+      flagBlue: '#286983',
+      flagBlueSoft: '#E3EFF3',
+      flagPurple: '#7B59A6',
+      flagPurpleSoft: '#EFE8F7',
+    },
+  },
+  {
+    id: 'tokyo-night-day',
+    mode: 'light',
+    name: { en: 'Tokyo Night Day', zh: '晴空紫藤' },
+    description: {
+      en: 'Crisp cool-mist daylight canvas with wisteria indigo focus',
+      zh: '清朗冷雾晴空浅底搭配紫藤深紫强调色',
+    },
+    swatches: ['#E9ECF4', '#F7F8FC', '#6D3FD1', '#28304A'],
+    palette: {
+      background: '#E9ECF4',
+      surface: '#F7F8FC',
+      surfaceSubtle: '#DFE3EE',
+      foreground: '#28304A',
+      muted: '#D5DBE9',
+      mutedForeground: '#56607F',
+      border: '#CBD2E3',
+      borderStrong: '#B4BDD5',
+      primary: '#6D3FD1',
+      primaryForeground: '#FFFFFF',
+      primarySoft: '#ECE5FA',
+      ring: '#6D3FD1',
+      codeBg: '#DFE3EE',
+      codeInlineBg: '#DFE3EE',
+      codeFg: '#5831B3',
+      diagramBg: '#F7F8FC',
+      strongFg: '#1B2238',
+      semCore: '#C93152',
+      semCoreSoft: '#F8E2E7',
+      semL2: '#B85A17',
+      semL2Soft: '#F7E9DD',
+      semWarn: '#996810',
+      semWarnSoft: '#F6EEDB',
+      semL4: '#157A8C',
+      semL4Soft: '#DEF0F4',
+      semOk: '#2E7A4E',
+      semOkSoft: '#E1F2E8',
+      semNeutral: '#56607F',
+      semNeutralSoft: '#E2E6F0',
+      flagRed: '#C93152',
+      flagRedSoft: '#F8E2E7',
+      flagYellow: '#9B6B12',
+      flagYellowSoft: '#F6EEDB',
+      flagGreen: '#2E7A4E',
+      flagGreenSoft: '#E1F2E8',
+      flagBlue: '#275BD6',
+      flagBlueSoft: '#E4ECFC',
+      flagPurple: '#6D3FD1',
+      flagPurpleSoft: '#ECE5FA',
+    },
+  },
+  {
+    id: 'everforest-light',
+    mode: 'light',
+    name: { en: 'Everforest Light', zh: '常青松林' },
+    description: {
+      en: 'Calm sage-paper surface inspired by cool mountain pine forests',
+      zh: '清润微绿纸感底色与常青松林绿护眼主色',
+    },
+    swatches: ['#F4F7F2', '#FCFDFA', '#3F7D4C', '#34423A'],
+    palette: {
+      background: '#F4F7F2',
+      surface: '#FCFDFA',
+      surfaceSubtle: '#E9EFE6',
+      foreground: '#34423A',
+      muted: '#E0E8DC',
+      mutedForeground: '#596A60',
+      border: '#D3DDD0',
+      borderStrong: '#BAC8B6',
+      primary: '#3F7D4C',
+      primaryForeground: '#FFFFFF',
+      primarySoft: '#E4F2E7',
+      ring: '#3F7D4C',
+      codeBg: '#E9EFE6',
+      codeInlineBg: '#E9EFE6',
+      codeFg: '#2F6F4E',
+      diagramBg: '#FCFDFA',
+      strongFg: '#222E27',
+      semCore: '#C13D45',
+      semCoreSoft: '#F9E4E6',
+      semL2: '#BC5A22',
+      semL2Soft: '#F8E9DF',
+      semWarn: '#986C14',
+      semWarnSoft: '#F6EED8',
+      semL4: '#237A6B',
+      semL4Soft: '#E1F2EE',
+      semOk: '#3F7D4C',
+      semOkSoft: '#E4F2E7',
+      semNeutral: '#596A60',
+      semNeutralSoft: '#E8EEE5',
+      flagRed: '#C13D45',
+      flagRedSoft: '#F9E4E6',
+      flagYellow: '#9A6E14',
+      flagYellowSoft: '#F6EED8',
+      flagGreen: '#3F7D4C',
+      flagGreenSoft: '#E4F2E7',
+      flagBlue: '#276B9E',
+      flagBlueSoft: '#E3EFF7',
+      flagPurple: '#7E4BA3',
+      flagPurpleSoft: '#F0E7F7',
+    },
+  },
+  {
+    id: 'ayu-light',
+    mode: 'light',
+    name: { en: 'Ayu Light', zh: '晴日琥珀' },
+    description: {
+      en: 'Crisp sunlit alabaster canvas energized by warm amber gold',
+      zh: '明净瓷白底色搭配晴日暖金琥珀橙主色',
+    },
+    swatches: ['#F8F8FA', '#FFFFFF', '#D97706', '#2A303C'],
+    palette: {
+      background: '#F8F8FA',
+      surface: '#FFFFFF',
+      surfaceSubtle: '#EFEFF4',
+      foreground: '#2A303C',
+      muted: '#E7E8EE',
+      mutedForeground: '#5C6474',
+      border: '#DFDFE8',
+      borderStrong: '#C6C7D6',
+      primary: '#D97706',
+      primaryForeground: '#1A1104',
+      primarySoft: '#FDF1DF',
+      ring: '#D97706',
+      codeBg: '#F1F1F6',
+      codeInlineBg: '#EFEFF4',
+      codeFg: '#B45309',
+      diagramBg: '#FFFFFF',
+      strongFg: '#171C24',
+      semCore: '#C8373E',
+      semCoreSoft: '#FCE8E9',
+      semL2: '#C85A17',
+      semL2Soft: '#FDEEE3',
+      semWarn: '#A66A08',
+      semWarnSoft: '#FDF3DF',
+      semL4: '#1D7C86',
+      semL4Soft: '#E5F4F6',
+      semOk: '#2E7D46',
+      semOkSoft: '#E6F4EA',
+      semNeutral: '#5C6474',
+      semNeutralSoft: '#EFEFF4',
+      flagRed: '#C8373E',
+      flagRedSoft: '#FCE8E9',
+      flagYellow: '#A66A08',
+      flagYellowSoft: '#FDF3DF',
+      flagGreen: '#2E7D46',
+      flagGreenSoft: '#E6F4EA',
+      flagBlue: '#2563C9',
+      flagBlueSoft: '#E7F0FD',
+      flagPurple: '#7A42C8',
+      flagPurpleSoft: '#F2EAFC',
+    },
+  },
+  {
+    id: 'kanagawa-lotus',
+    mode: 'light',
+    name: { en: 'Kanagawa Lotus', zh: '神奈川莲青' },
+    description: {
+      en: 'Ukiyo-e warm washi paper paired with refined celadon teal ink',
+      zh: '浮世绘暖宣纸底色搭配温雅青瓷莲青强调色',
+    },
+    swatches: ['#F4F1E4', '#FCFBF4', '#2E7D78', '#2F3438'],
+    palette: {
+      background: '#F4F1E4',
+      surface: '#FCFBF4',
+      surfaceSubtle: '#EAE5D4',
+      foreground: '#2F3438',
+      muted: '#E1DBC8',
+      mutedForeground: '#5C6166',
+      border: '#D6CEB8',
+      borderStrong: '#BEB59C',
+      primary: '#2E7D78',
+      primaryForeground: '#FFFFFF',
+      primarySoft: '#E3F2F0',
+      ring: '#2E7D78',
+      codeBg: '#EAE5D4',
+      codeInlineBg: '#EAE5D4',
+      codeFg: '#246B66',
+      diagramBg: '#FCFBF4',
+      strongFg: '#1D2124',
+      semCore: '#BD3442',
+      semCoreSoft: '#F7E3E5',
+      semL2: '#BC5A22',
+      semL2Soft: '#F7E9DE',
+      semWarn: '#986B11',
+      semWarnSoft: '#F5EED8',
+      semL4: '#2E7D78',
+      semL4Soft: '#E3F2F0',
+      semOk: '#3D7B47',
+      semOkSoft: '#E5F2E6',
+      semNeutral: '#5C6166',
+      semNeutralSoft: '#EAE5D6',
+      flagRed: '#BD3442',
+      flagRedSoft: '#F7E3E5',
+      flagYellow: '#9A6C11',
+      flagYellowSoft: '#F5EED8',
+      flagGreen: '#3D7B47',
+      flagGreenSoft: '#E5F2E6',
+      flagBlue: '#2B62A8',
+      flagBlueSoft: '#E3ECF8',
+      flagPurple: '#784DA8',
+      flagPurpleSoft: '#EFE7F8',
+    },
+  },
+  {
+    id: 'flexoki-light',
+    mode: 'light',
+    name: { en: 'Flexoki Light', zh: '墨韵朱砂' },
+    description: {
+      en: 'Inky archival book paper accented with classic vermilion seal red',
+      zh: '典籍暖纸墨黑排版搭配传统朱砂印泥红主色',
+    },
+    swatches: ['#F8F5EB', '#FFFCF0', '#AF3029', '#1C1B1A'],
+    palette: {
+      background: '#F8F5EB',
+      surface: '#FFFCF0',
+      surfaceSubtle: '#EFEAE0',
+      foreground: '#1C1B1A',
+      muted: '#E6E1D5',
+      mutedForeground: '#5C5852',
+      border: '#DAD4C6',
+      borderStrong: '#C2BBAE',
+      primary: '#AF3029',
+      primaryForeground: '#FFFCF0',
+      primarySoft: '#F7E4E2',
+      ring: '#AF3029',
+      codeBg: '#EFEAE0',
+      codeInlineBg: '#EFEAE0',
+      codeFg: '#9E2A24',
+      diagramBg: '#FFFCF0',
+      strongFg: '#100F0F',
+      semCore: '#AF3029',
+      semCoreSoft: '#F7E4E2',
+      semL2: '#BC5215',
+      semL2Soft: '#F7E9DF',
+      semWarn: '#9E6E0B',
+      semWarnSoft: '#F6EED9',
+      semL4: '#24837B',
+      semL4Soft: '#E2F2F0',
+      semOk: '#4D7B2B',
+      semOkSoft: '#E9F2E2',
+      semNeutral: '#5C5852',
+      semNeutralSoft: '#ECE7DC',
+      flagRed: '#AF3029',
+      flagRedSoft: '#F7E4E2',
+      flagYellow: '#A0700B',
+      flagYellowSoft: '#F6EED9',
+      flagGreen: '#4D7B2B',
+      flagGreenSoft: '#E9F2E2',
+      flagBlue: '#205EA6',
+      flagBlueSoft: '#E3EDF8',
+      flagPurple: '#6F42A8',
+      flagPurpleSoft: '#EFE7F8',
+    },
+  },
+  {
     id: 'catppuccin-latte',
     mode: 'light',
-    name: { en: 'Catppuccin Latte', zh: '卡布奇诺浅' },
+    name: { en: 'Catppuccin Latte', zh: '薰衣草拿铁' },
     description: {
-      en: 'Soothing pastel cool-ivory palette with sapphire highlights',
-      zh: '柔和冷象牙浅调搭配柔和蓝宝强调色',
+      en: 'Soothing pastel cool-ivory palette with signature mauve violet accent',
+      zh: '柔和冷象牙浅调搭配卡布奇诺紫罗兰主色',
     },
-    swatches: ['#EFF1F5', '#F8F9FC', '#1E66F5', '#4C4F69'],
+    swatches: ['#EFF1F5', '#F9FAFD', '#8839EF', '#4C4F69'],
     palette: {
       background: '#EFF1F5',
-      surface: '#F8F9FC',
+      surface: '#F9FAFD',
       surfaceSubtle: '#E6E9EF',
       foreground: '#4C4F69',
       muted: '#DCE0E8',
-      mutedForeground: '#6C6F85',
+      mutedForeground: '#61647A',
       border: '#CCD0DA',
-      borderStrong: '#BCC0CC',
-      primary: '#1E66F5',
+      borderStrong: '#B7BCC9',
+      primary: '#8839EF',
       primaryForeground: '#FFFFFF',
-      primarySoft: '#DCE7FD',
-      ring: '#1E66F5',
+      primarySoft: '#EFE5FD',
+      ring: '#8839EF',
       codeBg: '#E6E9EF',
       codeInlineBg: '#E6E9EF',
-      codeFg: '#7287FD',
-      diagramBg: '#F8F9FC',
-      strongFg: '#3B3E56',
+      codeFg: '#7231CC',
+      diagramBg: '#F9FAFD',
+      strongFg: '#32354C',
       semCore: '#D20F39',
       semCoreSoft: '#F8DFE5',
       semL2: '#D45714',
       semL2Soft: '#F9E7DC',
       semWarn: '#A86E14',
       semWarnSoft: '#F7EEDB',
-      semL4: '#179299',
+      semL4: '#178A91',
       semL4Soft: '#DDF1F2',
       semOk: '#358823',
       semOkSoft: '#E1F1DD',
-      semNeutral: '#6C6F85',
+      semNeutral: '#61647A',
       semNeutralSoft: '#E4E7EE',
       flagRed: '#D20F39',
       flagRedSoft: '#F8DFE5',
@@ -372,82 +728,31 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
     },
   },
   {
-    id: 'everforest-light',
-    mode: 'light',
-    name: { en: 'Everforest Light', zh: '常青森林浅' },
-    description: {
-      en: 'Warm parchment background inspired by calm pine forests',
-      zh: '温润羊皮纸底色与松林自然系护眼色盘',
-    },
-    swatches: ['#FDF6E3', '#FFFBF0', '#2B77A3', '#4B565C'],
-    palette: {
-      background: '#FDF6E3',
-      surface: '#FFFBF0',
-      surfaceSubtle: '#F4ECD8',
-      foreground: '#4B565C',
-      muted: '#EFE7D4',
-      mutedForeground: '#708089',
-      border: '#E0D7C0',
-      borderStrong: '#C8BEAA',
-      primary: '#2B77A3',
-      primaryForeground: '#FFFFFF',
-      primarySoft: '#E5F1F6',
-      ring: '#2B77A3',
-      codeBg: '#F3EAD3',
-      codeInlineBg: '#F3EAD3',
-      codeFg: '#35A77C',
-      diagramBg: '#FFFBF0',
-      strongFg: '#384247',
-      semCore: '#C64346',
-      semCoreSoft: '#F9E5E3',
-      semL2: '#C45B26',
-      semL2Soft: '#F9E9DF',
-      semWarn: '#9E7316',
-      semWarnSoft: '#F6EED9',
-      semL4: '#2E8D6B',
-      semL4Soft: '#E3F2EA',
-      semOk: '#5B8426',
-      semOkSoft: '#EBF2DF',
-      semNeutral: '#708089',
-      semNeutralSoft: '#EEE7D5',
-      flagRed: '#C64346',
-      flagRedSoft: '#F9E5E3',
-      flagYellow: '#A67A14',
-      flagYellowSoft: '#F7EED8',
-      flagGreen: '#5B8426',
-      flagGreenSoft: '#EBF2DF',
-      flagBlue: '#2B77A3',
-      flagBlueSoft: '#E5F1F6',
-      flagPurple: '#A65482',
-      flagPurpleSoft: '#F4E5EE',
-    },
-  },
-  {
     id: 'gruvbox-light',
     mode: 'light',
-    name: { en: 'Gruvbox Material Light', zh: '复古暖纸' },
+    name: { en: 'Gruvbox Material Light', zh: '复古暖陶' },
     description: {
       en: 'Warm sepia paper tones with terracotta and ochre accents',
-      zh: '复古暖黄纸张质感搭配赤陶与赭石强调色',
+      zh: '复古暖黄纸张质感搭配赤陶赭棕强调色',
     },
-    swatches: ['#F9F5D7', '#FBF8E4', '#AF3A03', '#3C3836'],
+    swatches: ['#F6EED3', '#FBF7E6', '#AF3A03', '#3C3836'],
     palette: {
-      background: '#F9F5D7',
-      surface: '#FBF8E4',
-      surfaceSubtle: '#F2E5BC',
+      background: '#F6EED3',
+      surface: '#FBF7E6',
+      surfaceSubtle: '#EFE3BE',
       foreground: '#3C3836',
-      muted: '#EBDBB2',
-      mutedForeground: '#665C54',
-      border: '#DFD2AA',
-      borderStrong: '#C7B88E',
+      muted: '#E6D7AC',
+      mutedForeground: '#61574F',
+      border: '#D9C99C',
+      borderStrong: '#C0AE7E',
       primary: '#AF3A03',
-      primaryForeground: '#FBF8E4',
+      primaryForeground: '#FBF7E6',
       primarySoft: '#F4E1CD',
       ring: '#AF3A03',
-      codeBg: '#F2E5BC',
-      codeInlineBg: '#F2E5BC',
-      codeFg: '#B57614',
-      diagramBg: '#FBF8E4',
+      codeBg: '#EFE3BE',
+      codeInlineBg: '#EFE3BE',
+      codeFg: '#9D4806',
+      diagramBg: '#FBF7E6',
       strongFg: '#282828',
       semCore: '#9D0006',
       semCoreSoft: '#F4DFD5',
@@ -457,75 +762,75 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
       semWarnSoft: '#F4EAD0',
       semL4: '#3D7856',
       semL4Soft: '#E4EFE3',
-      semOk: '#656D0B',
+      semOk: '#5F6E12',
       semOkSoft: '#ECEFD4',
-      semNeutral: '#665C54',
-      semNeutralSoft: '#ECE2C3',
-      flagRed: '#9D0006',
+      semNeutral: '#61574F',
+      semNeutralSoft: '#EAE0C0',
+      flagRed: '#A61C1C',
       flagRedSoft: '#F4DFD5',
       flagYellow: '#9C650D',
       flagYellowSoft: '#F4EAD0',
-      flagGreen: '#5D6E12',
-      flagGreenSoft: '#EBF0D6',
-      flagBlue: '#076678',
+      flagGreen: '#4E7A26',
+      flagGreenSoft: '#E9F0D8',
+      flagBlue: '#1D648A',
       flagBlueSoft: '#DCEBEA',
-      flagPurple: '#8F3F71',
+      flagPurple: '#8A3F8E',
       flagPurpleSoft: '#F0DFEA',
     },
   },
   {
     id: 'solarized-light',
     mode: 'light',
-    name: { en: 'Solarized Light', zh: '日光柔和' },
+    name: { en: 'Solarized Light', zh: '青碧书斋' },
     description: {
-      en: 'Precision warm cream palette balanced for long study sessions',
-      zh: '经典日光米白低刺激色盘，适合长时间学术阅读',
+      en: 'Precision warm cream palette balanced with classic Solarized teal',
+      zh: '经典暖米白书斋底色搭配 Solarized 湖青强调色',
     },
-    swatches: ['#FDF6E3', '#FFFDF5', '#1D70B8', '#475B62'],
+    swatches: ['#F7F1DF', '#FFFDF5', '#1A8179', '#3B5056'],
     palette: {
-      background: '#FDF6E3',
+      background: '#F7F1DF',
       surface: '#FFFDF5',
-      surfaceSubtle: '#EEE8D5',
-      foreground: '#475B62',
-      muted: '#EAE3CE',
-      mutedForeground: '#657B83',
-      border: '#DDD6C1',
-      borderStrong: '#C5BFA9',
-      primary: '#1D70B8',
+      surfaceSubtle: '#ECE4CE',
+      foreground: '#3B5056',
+      muted: '#E4DCC5',
+      mutedForeground: '#576C73',
+      border: '#D9D1B9',
+      borderStrong: '#C0B8A0',
+      primary: '#1A8179',
       primaryForeground: '#FFFFFF',
-      primarySoft: '#E3F0F9',
-      ring: '#1D70B8',
-      codeBg: '#EEE8D5',
-      codeInlineBg: '#EEE8D5',
-      codeFg: '#2AA198',
+      primarySoft: '#E0F2F0',
+      ring: '#1A8179',
+      codeBg: '#ECE4CE',
+      codeInlineBg: '#ECE4CE',
+      codeFg: '#16756E',
       diagramBg: '#FFFDF5',
-      strongFg: '#2F434A',
+      strongFg: '#24373D',
       semCore: '#C42B28',
       semCoreSoft: '#F9E3DF',
       semL2: '#BE4616',
       semL2Soft: '#F9E6DC',
       semWarn: '#967200',
       semWarnSoft: '#F7EED4',
-      semL4: '#1E877F',
-      semL4Soft: '#E1F1EE',
-      semOk: '#687C00',
-      semOkSoft: '#ECEFD6',
-      semNeutral: '#657B83',
-      semNeutralSoft: '#ECE6D4',
+      semL4: '#1A8179',
+      semL4Soft: '#E0F2F0',
+      semOk: '#547D18',
+      semOkSoft: '#EAF0D8',
+      semNeutral: '#576C73',
+      semNeutralSoft: '#EAE3CE',
       flagRed: '#C42B28',
       flagRedSoft: '#F9E3DF',
       flagYellow: '#967200',
       flagYellowSoft: '#F7EED4',
-      flagGreen: '#687C00',
-      flagGreenSoft: '#ECEFD6',
-      flagBlue: '#1D70B8',
-      flagBlueSoft: '#E3F0F9',
-      flagPurple: '#6065B8',
-      flagPurpleSoft: '#EAEAF8',
+      flagGreen: '#447D2C',
+      flagGreenSoft: '#E6F1DD',
+      flagBlue: '#1D6DB8',
+      flagBlueSoft: '#E3EFF9',
+      flagPurple: '#6F49B8',
+      flagPurpleSoft: '#ECE7F8',
     },
   },
 
-  // ── Dark Presets (8 — Nord is the default dark preset) ──
+  // ── Dark Presets (12 — Nord is the default dark preset) ──
   {
     id: 'nord',
     mode: 'dark',
@@ -934,6 +1239,210 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
       flagPurpleSoft: '#2B253A',
     },
   },
+  {
+    id: 'rose-pine',
+    mode: 'dark',
+    name: { en: 'Rosé Pine', zh: '玫瑰星夜' },
+    description: {
+      en: 'Velvet indigo night surfaces with signature rose-petal glow',
+      zh: '深邃星夜暮紫暗底搭配柔和玫瑰粉强调色',
+    },
+    swatches: ['#191724', '#1F1D2E', '#EB6F92', '#E0DEF4'],
+    palette: {
+      background: '#191724',
+      surface: '#1F1D2E',
+      surfaceSubtle: '#26233A',
+      foreground: '#E0DEF4',
+      muted: '#2E2B44',
+      mutedForeground: '#9A96B6',
+      border: '#35314E',
+      borderStrong: '#4A4569',
+      primary: '#EB6F92',
+      primaryForeground: '#191724',
+      primarySoft: '#3A2438',
+      ring: '#EB6F92',
+      codeBg: '#151320',
+      codeInlineBg: '#232034',
+      codeFg: '#9CCFD8',
+      diagramBg: '#1D1B2B',
+      strongFg: '#F4F2FF',
+      semCore: '#EB6F92',
+      semCoreSoft: '#3A2438',
+      semL2: '#F6C177',
+      semL2Soft: '#3B3232',
+      semWarn: '#F6C177',
+      semWarnSoft: '#3B3232',
+      semL4: '#9CCFD8',
+      semL4Soft: '#243540',
+      semOk: '#87D4B6',
+      semOkSoft: '#213638',
+      semNeutral: '#9A96B6',
+      semNeutralSoft: '#2B2840',
+      flagRed: '#F27D9A',
+      flagRedSoft: '#3C2538',
+      flagYellow: '#F6C177',
+      flagYellowSoft: '#3C3233',
+      flagGreen: '#82D6A8',
+      flagGreenSoft: '#213634',
+      flagBlue: '#84B8F6',
+      flagBlueSoft: '#22314A',
+      flagPurple: '#C8A5FA',
+      flagPurpleSoft: '#332952',
+    },
+  },
+  {
+    id: 'kanagawa-wave',
+    mode: 'dark',
+    name: { en: 'Kanagawa Wave', zh: '神奈川浪墨' },
+    description: {
+      en: 'Sumi-ink nocturnal slate paired with tranquil wave celadon',
+      zh: '深墨浮世绘夜色底盘搭配温润浪青强调色',
+    },
+    swatches: ['#1F1F28', '#262632', '#7AA89F', '#DCD7BA'],
+    palette: {
+      background: '#1F1F28',
+      surface: '#262632',
+      surfaceSubtle: '#2D2D3B',
+      foreground: '#DCD7BA',
+      muted: '#353545',
+      mutedForeground: '#9E9B8C',
+      border: '#3C3C4E',
+      borderStrong: '#525268',
+      primary: '#7AA89F',
+      primaryForeground: '#16161D',
+      primarySoft: '#29383A',
+      ring: '#7AA89F',
+      codeBg: '#181820',
+      codeInlineBg: '#23232E',
+      codeFg: '#7FB4CA',
+      diagramBg: '#23232E',
+      strongFg: '#F1ECCE',
+      semCore: '#E46876',
+      semCoreSoft: '#3F2933',
+      semL2: '#FFA066',
+      semL2Soft: '#41322E',
+      semWarn: '#E6C384',
+      semWarnSoft: '#3F3830',
+      semL4: '#7AA89F',
+      semL4Soft: '#29383A',
+      semOk: '#98BB6C',
+      semOkSoft: '#303A2E',
+      semNeutral: '#9E9B8C',
+      semNeutralSoft: '#30303E',
+      flagRed: '#E46876',
+      flagRedSoft: '#3F2933',
+      flagYellow: '#E6C384',
+      flagYellowSoft: '#3F3830',
+      flagGreen: '#98BB6C',
+      flagGreenSoft: '#303A2E',
+      flagBlue: '#7FB4CA',
+      flagBlueSoft: '#283645',
+      flagPurple: '#B399E8',
+      flagPurpleSoft: '#352E4A',
+    },
+  },
+  {
+    id: 'monokai-pro',
+    mode: 'dark',
+    name: { en: 'Monokai Pro', zh: '霓虹炭影' },
+    description: {
+      en: 'Refined warm-charcoal dark canvas lit with vivid neon rose',
+      zh: '质感炭影暗底色搭配鲜明霓虹玫红聚焦色',
+    },
+    swatches: ['#2D2A2E', '#353237', '#FF6188', '#FCFCFA'],
+    palette: {
+      background: '#2D2A2E',
+      surface: '#353237',
+      surfaceSubtle: '#3E3A41',
+      foreground: '#FCFCFA',
+      muted: '#46424A',
+      mutedForeground: '#A8A3AE',
+      border: '#4C4850',
+      borderStrong: '#615C66',
+      primary: '#FF6188',
+      primaryForeground: '#1D1B1E',
+      primarySoft: '#4A2E3B',
+      ring: '#FF6188',
+      codeBg: '#221F22',
+      codeInlineBg: '#2F2C31',
+      codeFg: '#78DCE8',
+      diagramBg: '#312E33',
+      strongFg: '#FFFFFF',
+      semCore: '#FF6188',
+      semCoreSoft: '#4A2E3B',
+      semL2: '#FC9867',
+      semL2Soft: '#4A3832',
+      semWarn: '#FFD866',
+      semWarnSoft: '#4A4331',
+      semL4: '#78DCE8',
+      semL4Soft: '#2D4249',
+      semOk: '#A9DC76',
+      semOkSoft: '#364432',
+      semNeutral: '#A8A3AE',
+      semNeutralSoft: '#3F3B42',
+      flagRed: '#FF6B8E',
+      flagRedSoft: '#4A2E3B',
+      flagYellow: '#FFD866',
+      flagYellowSoft: '#4A4331',
+      flagGreen: '#A9DC76',
+      flagGreenSoft: '#364432',
+      flagBlue: '#78C8F2',
+      flagBlueSoft: '#2C3F4D',
+      flagPurple: '#AB9DF2',
+      flagPurpleSoft: '#3B3552',
+    },
+  },
+  {
+    id: 'flexoki-dark',
+    mode: 'dark',
+    name: { en: 'Flexoki Dark', zh: '墨黑青玉' },
+    description: {
+      en: 'Deep carbon-ink obsidian paired with balanced celadon jade',
+      zh: '纯正墨黑护眼底盘搭配沉稳青玉色强调',
+    },
+    swatches: ['#100F0F', '#1C1B1A', '#3AA99F', '#CECDC3'],
+    palette: {
+      background: '#100F0F',
+      surface: '#1C1B1A',
+      surfaceSubtle: '#262523',
+      foreground: '#CECDC3',
+      muted: '#302E2C',
+      mutedForeground: '#94928A',
+      border: '#343331',
+      borderStrong: '#4A4844',
+      primary: '#3AA99F',
+      primaryForeground: '#100F0F',
+      primarySoft: '#193230',
+      ring: '#3AA99F',
+      codeBg: '#0B0A0A',
+      codeInlineBg: '#191817',
+      codeFg: '#5ABDAC',
+      diagramBg: '#171615',
+      strongFg: '#F2F0E5',
+      semCore: '#E0625B',
+      semCoreSoft: '#382120',
+      semL2: '#E38443',
+      semL2Soft: '#38281D',
+      semWarn: '#DFB14B',
+      semWarnSoft: '#362E1D',
+      semL4: '#3AA99F',
+      semL4Soft: '#193230',
+      semOk: '#87B552',
+      semOkSoft: '#26311D',
+      semNeutral: '#94928A',
+      semNeutralSoft: '#262523',
+      flagRed: '#E86B64',
+      flagRedSoft: '#382120',
+      flagYellow: '#E2B44F',
+      flagYellowSoft: '#362E1D',
+      flagGreen: '#7CC674',
+      flagGreenSoft: '#223322',
+      flagBlue: '#69A8EB',
+      flagBlueSoft: '#1C2C3D',
+      flagPurple: '#B392E8',
+      flagPurpleSoft: '#2B243D',
+    },
+  },
 ] as const;
 
 export const LIGHT_THEME_PRESETS: readonly ThemePreset[] = THEME_PRESETS.filter(
@@ -1130,11 +1639,85 @@ export const AI_SIZE_PRESETS: readonly FontSizeDescriptor<AiSizeId>[] = [
   { id: 'large', label: { en: 'Large', zh: '大号' }, px: 16, cssValue: '16px' },
 ] as const;
 
+export const CONTENT_WIDTH_PRESETS: readonly ContentWidthDescriptor[] = [
+  {
+    id: 'narrow',
+    label: { en: 'Narrow', zh: '窄' },
+    description: {
+      en: 'Focused editorial column for concentrated reading',
+      zh: '专注阅读窄栏，减少大屏眼球横移距离',
+    },
+    pageMaxWidth: '960px',
+    readingMaxWidth: '720px',
+    readingSplitMaxWidth: '920px',
+    flashcardStageMaxWidth: '860px',
+    previewPercent: 62,
+  },
+  {
+    id: 'standard',
+    label: { en: 'Standard', zh: '正常' },
+    description: {
+      en: 'Balanced classic notebook canvas width',
+      zh: '均衡桌面视口，兼顾信息密度与留白',
+    },
+    pageMaxWidth: '1160px',
+    readingMaxWidth: '820px',
+    readingSplitMaxWidth: '1080px',
+    flashcardStageMaxWidth: '960px',
+    previewPercent: 76,
+  },
+  {
+    id: 'wide',
+    label: { en: 'Wide', zh: '宽' },
+    description: {
+      en: 'Spacious widescreen workspace (default)',
+      zh: '现代宽屏舒展视野（默认推荐）',
+    },
+    pageMaxWidth: '1380px',
+    readingMaxWidth: '960px',
+    readingSplitMaxWidth: '1280px',
+    flashcardStageMaxWidth: '1080px',
+    previewPercent: 89,
+  },
+  {
+    id: 'full',
+    label: { en: 'Full', zh: '铺满' },
+    description: {
+      en: 'Edge-to-edge fluid canvas across the full viewport',
+      zh: '铺满可用视口，最大化图表与双栏阅读空间',
+    },
+    pageMaxWidth: '100%',
+    readingMaxWidth: '100%',
+    readingSplitMaxWidth: '100%',
+    flashcardStageMaxWidth: 'min(100%, 1240px)',
+    previewPercent: 100,
+  },
+] as const;
+
 const BODY_FONT_MAP = new Map(BODY_FONT_PRESETS.map((item) => [item.id, item]));
 const AI_FONT_MAP = new Map(AI_FONT_PRESETS.map((item) => [item.id, item]));
 const CODE_FONT_MAP = new Map(CODE_FONT_PRESETS.map((item) => [item.id, item]));
 const PROSE_SIZE_MAP = new Map(PROSE_SIZE_PRESETS.map((item) => [item.id, item]));
 const AI_SIZE_MAP = new Map(AI_SIZE_PRESETS.map((item) => [item.id, item]));
+const CONTENT_WIDTH_MAP = new Map(CONTENT_WIDTH_PRESETS.map((item) => [item.id, item]));
+
+export function isContentWidthId(value: unknown): value is ContentWidthId {
+  return typeof value === 'string' && CONTENT_WIDTH_MAP.has(value as ContentWidthId);
+}
+
+export function getContentWidthPreset(widthId: ContentWidthId): ContentWidthDescriptor {
+  return CONTENT_WIDTH_MAP.get(widthId) ?? CONTENT_WIDTH_PRESETS[2];
+}
+
+export function resolveContentWidthTokens(widthId: ContentWidthId): Record<string, string> {
+  const preset = getContentWidthPreset(widthId);
+  return {
+    '--sk-page-max-width': preset.pageMaxWidth,
+    '--sk-reading-max-width': preset.readingMaxWidth,
+    '--sk-reading-split-max-width': preset.readingSplitMaxWidth,
+    '--sk-flashcard-stage-max-width': preset.flashcardStageMaxWidth,
+  };
+}
 
 export function isBodyFontId(value: unknown): value is BodyFontId {
   return typeof value === 'string' && BODY_FONT_MAP.has(value as BodyFontId);
@@ -1222,6 +1805,9 @@ export function normalizeAppearanceConfig(
       bodyFont: defaultBodyFont,
       customSeedsLight: {},
       customSeedsDark: {},
+      studyColorTuningLight: {},
+      studyColorTuningDark: {},
+      contentWidth: DEFAULT_CONTENT_WIDTH_ID,
     };
   }
 
@@ -1234,11 +1820,16 @@ export function normalizeAppearanceConfig(
       : DEFAULT_DARK_THEME_ID,
     customSeedsLight: sanitizeSeedOverrides(raw.customSeedsLight),
     customSeedsDark: sanitizeSeedOverrides(raw.customSeedsDark),
+    studyColorTuningLight: sanitizeStudyColorTuningOverrides(raw.studyColorTuningLight),
+    studyColorTuningDark: sanitizeStudyColorTuningOverrides(raw.studyColorTuningDark),
     bodyFont: isBodyFontId(raw.bodyFont) ? raw.bodyFont : defaultBodyFont,
     aiFont: isAiFontId(raw.aiFont) ? raw.aiFont : DEFAULT_APPEARANCE_CONFIG.aiFont,
     codeFont: isCodeFontId(raw.codeFont) ? raw.codeFont : DEFAULT_APPEARANCE_CONFIG.codeFont,
     proseSize: isProseSizeId(raw.proseSize) ? raw.proseSize : DEFAULT_APPEARANCE_CONFIG.proseSize,
     aiSize: isAiSizeId(raw.aiSize) ? raw.aiSize : DEFAULT_APPEARANCE_CONFIG.aiSize,
+    contentWidth: isContentWidthId(raw.contentWidth)
+      ? raw.contentWidth
+      : DEFAULT_CONTENT_WIDTH_ID,
   };
 }
 
@@ -1330,11 +1921,29 @@ export function hasCustomSeeds(seeds?: ThemeSeedOverrides | null): boolean {
   );
 }
 
+export function getActiveStudyColorTuning(
+  mode: ThemeMode,
+  config: AppearanceConfig,
+): StudyColorTuningOverrides {
+  return sanitizeStudyColorTuningOverrides(
+    mode === 'dark' ? config.studyColorTuningDark : config.studyColorTuningLight,
+  );
+}
+
+export function resolveActiveStudyColorReport(
+  mode: ThemeMode,
+  config: AppearanceConfig,
+): AdaptiveStudyColorResult {
+  const palette = resolveThemePalette(mode, config);
+  const tuning = getActiveStudyColorTuning(mode, config);
+  return resolveAdaptiveStudyColorTokens(palette, tuning);
+}
+
 /**
  * Resolves the active ThemePalette for a given mode & AppearanceConfig,
- * deterministically deriving elevated surfaces, subtle fills, borders,
- * muted foreground, primarySoft, and >=4.5:1 primaryForeground whenever
- * custom seeds are set.
+ * upgrading custom seed derivation with ACV surface math (`prefersDarkPanelInk`,
+ * `isTintedLight`, `isMidDarkTrap`, `solveContrastColor`, `computeAccentContrastTokens`)
+ * and dynamically syncing 5-color flag tokens & semantic fills.
  */
 export function resolveThemePalette(mode: ThemeMode, config: AppearanceConfig): ThemePalette {
   const preset = getActiveThemePreset(mode, config);
@@ -1342,78 +1951,86 @@ export function resolveThemePalette(mode: ThemeMode, config: AppearanceConfig): 
   const seeds = sanitizeSeedOverrides(
     mode === 'dark' ? config.customSeedsDark : config.customSeedsLight,
   );
+  const activeTuning = getActiveStudyColorTuning(mode, config);
 
-  if (!seeds.background && !seeds.foreground && !seeds.primary) {
-    return base;
-  }
+  if (seeds.background || seeds.foreground || seeds.primary) {
+    const derived = deriveAdaptiveCustomSeedTokens({
+      baseBackground: base.background,
+      baseForeground: base.foreground,
+      basePrimary: base.primary,
+      seedBackground: seeds.background,
+      seedForeground: seeds.foreground,
+      seedPrimary: seeds.primary,
+    });
 
-  let bg = seeds.background ?? base.background;
-  let fg = seeds.foreground ?? base.foreground;
-  const isDarkSurface = relativeLuminance(bg) < 0.25;
+    if (seeds.background) {
+      base.background = derived.background;
+      base.surface = derived.surface;
+      base.surfaceSubtle = derived.surfaceSubtle;
+      base.muted = derived.muted;
+      base.border = derived.border;
+      base.borderStrong = derived.borderStrong;
+      base.codeBg = derived.codeBg;
+      base.codeInlineBg = derived.codeInlineBg;
+      base.diagramBg = derived.diagramBg;
+    }
 
-  if (seeds.background) {
-    const surface = isDarkSurface
-      ? mixHex(bg, '#FFFFFF', 0.055)
-      : mixHex(bg, '#FFFFFF', 0.65);
-    const surfaceSubtle = isDarkSurface
-      ? mixHex(bg, '#FFFFFF', 0.1)
-      : mixHex(bg, '#000000', 0.045);
-    const muted = isDarkSurface
-      ? mixHex(bg, '#FFFFFF', 0.14)
-      : mixHex(bg, '#000000', 0.075);
+    if (seeds.foreground || seeds.background) {
+      base.foreground = derived.foreground;
+      base.mutedForeground = derived.mutedForeground;
+      base.strongFg = derived.strongFg;
+      base.semNeutral = derived.semNeutral;
+      base.semNeutralSoft = derived.semNeutralSoft;
+    }
 
-    if (!seeds.foreground) {
-      const minBgContrast = Math.min(contrastRatio(fg, bg), contrastRatio(fg, surface));
-      if (minBgContrast < 4.5) {
-        fg = pickReadableForeground(bg, { dark: '#1B2230', light: '#E5E9F0' });
+    if (seeds.primary) {
+      base.primary = derived.primary;
+      base.primaryForeground = derived.primaryForeground;
+      base.primarySoft = derived.primarySoft;
+      base.ring = derived.ring;
+      base.codeFg = derived.codeFg;
+    } else if (seeds.background) {
+      const accentRebased = computeAccentContrastTokens(base.primary, {
+        bg: base.background,
+        fg: base.foreground,
+        card: base.surface,
+        surface: base.surfaceSubtle,
+      });
+      base.primarySoft = accentRebased.softBg;
+      base.codeFg = solveContrastColor(base.codeFg, base.foreground, [base.codeInlineBg, base.surface], 4.5);
+    }
+
+    // Re-adapt semantic fills & ink contrast whenever custom background seed changes
+    if (seeds.background) {
+      const paper = prefersDarkPanelInk(base.surface);
+      const pole = paper ? '#000000' : '#FFFFFF';
+      const semKeys = [
+        ['semCore', 'semCoreSoft'],
+        ['semL2', 'semL2Soft'],
+        ['semWarn', 'semWarnSoft'],
+        ['semL4', 'semL4Soft'],
+        ['semOk', 'semOkSoft'],
+      ] as const;
+      for (const [fgKey, softKey] of semKeys) {
+        const soft = mixHex(base.surface, base[fgKey], paper ? 0.13 : 0.24);
+        base[softKey] = soft;
+        base[fgKey] = solveContrastColor(base[fgKey], pole, [base.surface, base.surfaceSubtle, soft], 4.5);
       }
     }
-
-    base.background = bg;
-    base.surface = surface;
-    base.surfaceSubtle = surfaceSubtle;
-    base.muted = muted;
-    base.border = isDarkSurface ? mixHex(bg, fg, 0.17) : mixHex(bg, fg, 0.14);
-    base.borderStrong = isDarkSurface ? mixHex(bg, fg, 0.28) : mixHex(bg, fg, 0.26);
-    base.codeBg = isDarkSurface ? mixHex(bg, '#000000', 0.2) : mixHex(bg, fg, 0.05);
-    base.codeInlineBg = isDarkSurface ? mixHex(bg, '#FFFFFF', 0.06) : surfaceSubtle;
-    base.diagramBg = isDarkSurface ? mixHex(bg, '#FFFFFF', 0.03) : surface;
   }
 
-  if (seeds.foreground || seeds.background) {
-    base.foreground = fg;
-    // Derive mutedForeground with readable contrast while visually softer than fg
-    let derivedMuted = mixHex(fg, bg, 0.34);
-    if (contrastRatio(derivedMuted, bg) < 4.5) {
-      derivedMuted = mixHex(fg, bg, 0.2);
-    }
-    base.mutedForeground = derivedMuted;
-    base.strongFg = isDarkSurface ? mixHex(fg, '#FFFFFF', 0.35) : mixHex(fg, '#000000', 0.22);
-    base.semNeutral = derivedMuted;
-    base.semNeutralSoft = base.surfaceSubtle;
-  }
-
-  if (seeds.primary) {
-    const primary = seeds.primary;
-    base.primary = primary;
-    base.primaryForeground = pickReadableForeground(primary, {
-      dark: '#14181F',
-      light: '#FFFFFF',
-      minContrast: 4.5,
-    });
-    base.primarySoft = isDarkSurface
-      ? mixHex(base.background, primary, 0.22)
-      : mixHex(base.surface, primary, 0.13);
-    base.ring = primary;
-    base.codeFg =
-      isDarkSurface && contrastRatio(primary, base.codeInlineBg) < 4.5
-        ? mixHex(primary, '#FFFFFF', 0.28)
-        : primary;
-  } else if (seeds.background) {
-    base.primarySoft = isDarkSurface
-      ? mixHex(base.background, base.primary, 0.22)
-      : mixHex(base.surface, base.primary, 0.13);
-  }
+  // Always sync adaptive 5-color flag tokens (collision avoidance + WCAG AA >= 4.5:1 + user tuning)
+  const studyColors = resolveAdaptiveStudyColorTokens(base, activeTuning);
+  base.flagRed = studyColors.colors.red.flag;
+  base.flagRedSoft = studyColors.colors.red.flagSoft;
+  base.flagYellow = studyColors.colors.yellow.flag;
+  base.flagYellowSoft = studyColors.colors.yellow.flagSoft;
+  base.flagGreen = studyColors.colors.green.flag;
+  base.flagGreenSoft = studyColors.colors.green.flagSoft;
+  base.flagBlue = studyColors.colors.blue.flag;
+  base.flagBlueSoft = studyColors.colors.blue.flagSoft;
+  base.flagPurple = studyColors.colors.purple.flag;
+  base.flagPurpleSoft = studyColors.colors.purple.flagSoft;
 
   return base;
 }
@@ -1423,6 +2040,9 @@ export function resolveThemeTokens(
   config: AppearanceConfig,
 ): Record<string, string> {
   const palette = resolveThemePalette(mode, config);
+  const activeTuning = getActiveStudyColorTuning(mode, config);
+  const studyColors = resolveAdaptiveStudyColorTokens(palette, activeTuning);
+  const contentWidthTokens = resolveContentWidthTokens(config.contentWidth);
   const bodyFontStack = resolveBodyFontStack(config.bodyFont);
   const aiFontStack = resolveAiFontStack(config.aiFont, config.bodyFont);
   const codeFontStack = resolveCodeFontStack(config.codeFont);
@@ -1454,16 +2074,7 @@ export function resolveThemeTokens(
     '--sem-ok-soft': palette.semOkSoft,
     '--sem-neutral': palette.semNeutral,
     '--sem-neutral-soft': palette.semNeutralSoft,
-    '--flag-red': palette.flagRed,
-    '--flag-red-soft': palette.flagRedSoft,
-    '--flag-yellow': palette.flagYellow,
-    '--flag-yellow-soft': palette.flagYellowSoft,
-    '--flag-green': palette.flagGreen,
-    '--flag-green-soft': palette.flagGreenSoft,
-    '--flag-blue': palette.flagBlue,
-    '--flag-blue-soft': palette.flagBlueSoft,
-    '--flag-purple': palette.flagPurple,
-    '--flag-purple-soft': palette.flagPurpleSoft,
+    ...studyColors.cssVars,
     '--sk-code-bg': palette.codeBg,
     '--sk-code-inline-bg': palette.codeInlineBg,
     '--sk-code-inline-fg': palette.codeFg,
@@ -1474,6 +2085,7 @@ export function resolveThemeTokens(
     '--sk-font-mono': codeFontStack,
     '--sk-prose-font-size': proseFontSize,
     '--sk-ai-font-size': aiFontSize,
+    ...contentWidthTokens,
   };
 }
 
@@ -1494,6 +2106,9 @@ export function applyAppearanceToDocument(
   const html = targetDoc.documentElement;
   const activePreset = getActiveThemePreset(mode, config);
   const legacyFont = bodyFontToLegacyFontPreset(config.bodyFont);
+  const activeWidth = isContentWidthId(config.contentWidth)
+    ? config.contentWidth
+    : DEFAULT_CONTENT_WIDTH_ID;
   // BUG-21 FIX: Derive `.dark` & `colorScheme` from actual resolved background luminance so
   // custom dark background seeds in light mode (or light seeds in dark mode) keep Shiki/Mermaid contrast intact.
   const effectiveDark = relativeLuminance(palette.background) < 0.25;
@@ -1503,6 +2118,11 @@ export function applyAppearanceToDocument(
   html.setAttribute('data-theme-mode', mode);
   html.setAttribute('data-effective-dark', effectiveDark ? 'true' : 'false');
   html.setAttribute('data-font', legacyFont);
+  html.setAttribute('data-content-width', activeWidth);
+  html.setAttribute(
+    'data-study-color-tuned',
+    hasAnyStudyColorTuning(getActiveStudyColorTuning(mode, config)) ? 'true' : 'false',
+  );
   html.style.colorScheme = effectiveDark ? 'dark' : 'light';
 
   for (const [cssVar, cssValue] of Object.entries(tokens)) {

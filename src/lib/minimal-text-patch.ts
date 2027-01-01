@@ -808,79 +808,444 @@ export function applyFieldMinimalPatch(
 // Deterministic HTML -> Readable Markdown Baseline Extractor (Node-safe, zero DOMParser)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const VALID_STUDY_CLOZE_COLORS = new Set<string>(['red', 'yellow', 'green', 'blue', 'purple']);
+
 function decodeBasicHtmlEntities(raw: string): string {
   return raw
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&hellip;/gi, '…')
     .replace(/&amp;/gi, '&');
 }
 
 /**
- * Deterministically converts compiled study/flashcard HTML into clean, editable Markdown text,
- * preserving KaTeX TeX annotations and `.sk-cloze` answers (`{{answer::hint}}`).
+ * Decodes HTML attribute values (`data-hint`, `data-answer`), safely resolving one extra layer
+ * of entity escaping produced by Node fallback sanitization (`&amp;lt;` -> `&lt;` -> `<`).
+ */
+function decodeHtmlAttrEntities(raw: string): string {
+  const once = decodeBasicHtmlEntities(raw);
+  if (/&(?:lt|gt|quot|apos|#39|nbsp|amp|#\d+|#x[0-9a-f]+);/i.test(once) && /&amp;/i.test(raw)) {
+    return decodeBasicHtmlEntities(once);
+  }
+  return once;
+}
+
+/**
+ * Finds the matching closing `</tagName>` for an opening tag ending at `openTagEnd`,
+ * tracking nesting depth for arbitrary nested elements of the same tag name in O(n).
+ */
+function findBalancedElementClose(
+  html: string,
+  tagName: string,
+  openTagEnd: number,
+): { innerEnd: number; closeEnd: number } | null {
+  const lowerTag = tagName.toLowerCase();
+  const tagRe = new RegExp(`<(\\/?)${lowerTag}\\b[^>]*>`, 'gi');
+  tagRe.lastIndex = openTagEnd;
+  let depth = 1;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(html)) !== null) {
+    const full = match[0];
+    const isClosing = match[1] === '/';
+    const isSelfClosing = !isClosing && /\/\s*>$/.test(full);
+    if (isSelfClosing) continue;
+    if (isClosing) {
+      depth -= 1;
+      if (depth === 0) {
+        return { innerEnd: match.index, closeEnd: tagRe.lastIndex };
+      }
+    } else {
+      depth += 1;
+    }
+  }
+  return null;
+}
+
+/**
+ * Replaces balanced `<tagName ...>...</tagName>` blocks matching `openTagRe` without
+ * premature closing on nested tags of the same type or swallowing outer closing tags.
+ */
+function replaceBalancedTagBlocks(
+  html: string,
+  tagName: string,
+  openTagRe: RegExp,
+  replacer: (openTag: string, innerHtml: string) => string,
+): string {
+  const flags = openTagRe.flags.includes('g') ? openTagRe.flags : `${openTagRe.flags}g`;
+  const scanner = new RegExp(openTagRe.source, flags);
+  let out = '';
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = scanner.exec(html)) !== null) {
+    if (match.index < cursor) continue;
+    const openTag = match[0];
+    const openEnd = scanner.lastIndex;
+    const closed = findBalancedElementClose(html, tagName, openEnd);
+    if (!closed) {
+      continue;
+    }
+    out += html.slice(cursor, match.index);
+    const innerHtml = html.slice(openEnd, closed.innerEnd);
+    out += replacer(openTag, innerHtml);
+    cursor = closed.closeEnd;
+    scanner.lastIndex = cursor;
+  }
+
+  if (cursor === 0) return html;
+  out += html.slice(cursor);
+  return out;
+}
+
+function extractKatexAnnotationTex(innerHtml: string): string | null {
+  const exact = /<annotation\b[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/i.exec(
+    innerHtml,
+  );
+  if (exact) {
+    const tex = decodeBasicHtmlEntities(exact[1]).trim();
+    if (tex) return tex;
+  }
+  const fallback = /<annotation\b[^>]*>([\s\S]*?)<\/annotation>/i.exec(innerHtml);
+  if (fallback) {
+    const tex = decodeBasicHtmlEntities(fallback[1]).trim();
+    if (tex) return tex;
+  }
+  return null;
+}
+
+function extractClozeColorFromOpenTag(openTag: string): string | undefined {
+  const attrMatch = /\bdata-cloze-color="([^"]+)"/i.exec(openTag);
+  if (attrMatch) {
+    const cand = attrMatch[1].trim().toLowerCase();
+    if (VALID_STUDY_CLOZE_COLORS.has(cand)) return cand;
+  }
+  const classMatch = /\bsk-cloze-hl-(red|yellow|green|blue|purple)\b/i.exec(openTag);
+  if (classMatch) {
+    const cand = classMatch[1].toLowerCase();
+    if (VALID_STUDY_CLOZE_COLORS.has(cand)) return cand;
+  }
+  return undefined;
+}
+
+function formatInlineFragmentToMarkdown(fragment: string): string {
+  let out = fragment;
+  out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_m, code: string) => {
+    const cleaned = decodeBasicHtmlEntities(code.replace(/<[^>]+>/g, '')).trim();
+    return cleaned ? `\`${cleaned}\`` : '';
+  });
+  out = out.replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_m, inner: string) => {
+    const cleaned = inner.trim();
+    return cleaned ? `**${cleaned}**` : '';
+  });
+  out = out.replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_m, inner: string) => {
+    const cleaned = inner.trim();
+    return cleaned ? `*${cleaned}*` : '';
+  });
+  out = out.replace(/<br\s*\/?>/gi, ' ');
+  out = out.replace(/<[^>]+>/g, '');
+  return decodeBasicHtmlEntities(out).replace(/\s+/g, ' ').trim();
+}
+
+function formatInlinePillToken(text: string): string {
+  const cleaned = decodeBasicHtmlEntities(text).replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  if (cleaned.includes('`')) {
+    return `\`\` ${cleaned} \`\``;
+  }
+  return `\`${cleaned}\``;
+}
+
+function formatBlockquoteInnerToMarkdown(innerHtml: string): string {
+  let work = innerHtml
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li)>/gi, '\n');
+  work = work.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_m, code: string) => {
+    const cleaned = decodeBasicHtmlEntities(code.replace(/<[^>]+>/g, ''));
+    return cleaned ? `\`${cleaned}\`` : '';
+  });
+  work = work.replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_m, inner: string) => {
+    const cleaned = inner.replace(/<[^>]+>/g, '');
+    return cleaned.trim() ? `**${cleaned}**` : '';
+  });
+  work = work.replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_m, inner: string) => {
+    const cleaned = inner.replace(/<[^>]+>/g, '');
+    return cleaned.trim() ? `*${cleaned}*` : '';
+  });
+  work = decodeBasicHtmlEntities(work.replace(/<[^>]+>/g, ''));
+  const lines = work
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '';
+  return lines.map((line) => `> ${line}`).join('\n');
+}
+
+/**
+ * Deterministically converts compiled study/flashcard HTML into clean, editable Markdown text:
+ * - Balanced tag scanning for KaTeX blocks (`.katex-display` / `.katex`) and `.sk-cloze`
+ *   so nested KaTeX `<span>` trees inside clozes NEVER close prematurely;
+ * - Preserves inline KaTeX `$...$` inside clozes AND `data-cloze-color` (`{{@color|answer::hint}}`);
+ * - Cleanly maps concept-card semantic blocks (`data-sk-card-title`, `data-sk-callout`,
+ *   `data-sk-cue-pills`) and separates sibling pill/badge spans so tokens NEVER glue together.
  */
 export function htmlToEditableMarkdown(html: string): string {
   if (!html) return '';
   let out = html;
 
-  // 1. Preserve display math blocks via KaTeX annotation
-  out = out.replace(
-    /<span[^>]*class="[^"]*\bkatex-display\b[^"]*"[^>]*>[\s\S]*?<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/span>(?:\s*<\/span>)*/gi,
-    (_m, tex: string) => `\n$$\n${decodeBasicHtmlEntities(tex).trim()}\n$$\n`,
-  );
+  // Protect restored math/cloze/code/semantic-markdown tokens from subsequent tag-stripping passes
+  // so decoded `<` / `>` (e.g. `n < d`, `$a < b \text{ and } c > d$`, `vector<int>`) are NEVER
+  // misread as HTML tags by Step 7 tag cleanup.
+  const protectedTokens: string[] = [];
+  const stashToken = (value: string): string => {
+    const id = protectedTokens.length;
+    protectedTokens.push(value);
+    return `\uE000SKTOK_${id}\uE001`;
+  };
+  const restoreTokens = (text: string): string => {
+    if (protectedTokens.length === 0) return text;
+    let cur = text;
+    // Multi-pass resolves nested tokens (e.g. math/code tokens inside blockquotes or clozes)
+    for (let pass = 0; pass < 6 && cur.includes('\uE000SKTOK_'); pass++) {
+      cur = cur.replace(/\uE000SKTOK_(\d+)\uE001/g, (_m, idxStr: string) => {
+        const idx = Number(idxStr);
+        return Number.isInteger(idx) && idx >= 0 && idx < protectedTokens.length
+          ? protectedTokens[idx]
+          : '';
+      });
+    }
+    return cur;
+  };
 
-  // 2. Preserve inline KaTeX math via annotation
-  out = out.replace(
-    /<span[^>]*class="[^"]*\bkatex\b[^"]*"[^>]*>[\s\S]*?<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/span>(?:\s*<\/span>)*/gi,
-    (_m, tex: string) => `$${decodeBasicHtmlEntities(tex).trim()}$`,
-  );
-
-  // 3. Preserve .sk-cloze spans as {{answer::hint}}
-  out = out.replace(
-    /<span[^>]*class="[^"]*\bsk-cloze\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
-    (fullTag, inner: string) => {
-      const hintMatch = fullTag.match(/data-hint="([^"]*)"/i);
-      const answerMatch = fullTag.match(/data-answer="([^"]*)"/i);
-      const answer = decodeBasicHtmlEntities(
-        (answerMatch ? answerMatch[1] : inner.replace(/<[^>]+>/g, '')).trim(),
-      );
-      const hint = hintMatch ? decodeBasicHtmlEntities(hintMatch[1]).trim() : '';
-      if (!answer) return '';
-      return hint ? `{{${answer}::${hint}}}` : `{{${answer}}}`;
+  // 1. Balanced preservation of KaTeX math blocks BEFORE cloze extraction so nested KaTeX
+  //    inside `.sk-cloze` cleanly becomes a protected `$...$` token without corrupting `</span>` depth.
+  out = replaceBalancedTagBlocks(
+    out,
+    'span',
+    /<span\b[^>]*class="[^"]*\bkatex-display\b[^"]*"[^>]*>/gi,
+    (_openTag, innerHtml) => {
+      const tex = extractKatexAnnotationTex(innerHtml);
+      return tex ? `\n${stashToken(`$$\n${tex}\n$$`)}\n` : innerHtml.replace(/<[^>]+>/g, ' ');
     },
   );
 
-  // 4. Preserve fenced code blocks & inline code
-  out = out.replace(
-    /<pre[^>]*>\s*<code[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
-    (_m, code: string) => `\n\`\`\`\n${decodeBasicHtmlEntities(code.replace(/<[^>]+>/g, '')).trim()}\n\`\`\`\n`,
-  );
-  out = out.replace(
-    /<code[^>]*>([\s\S]*?)<\/code>/gi,
-    (_m, code: string) => `\`${decodeBasicHtmlEntities(code.replace(/<[^>]+>/g, ''))}\``,
+  out = replaceBalancedTagBlocks(
+    out,
+    'span',
+    /<span\b[^>]*class="[^"]*\bkatex\b(?!-)[^"]*"[^>]*>/gi,
+    (_openTag, innerHtml) => {
+      const tex = extractKatexAnnotationTex(innerHtml);
+      return tex ? stashToken(`$${tex}$`) : innerHtml.replace(/<[^>]+>/g, ' ');
+    },
   );
 
-  // 5. Structural headings, lists, paragraphs, emphasis
-  out = out.replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, lvl: string, inner: string) => {
+  // 2. Balanced preservation of `.sk-cloze` (`<span>` and `<button>`) as `{{@color|answer::hint}}`
+  const convertClozeElement = (openTag: string, innerHtml: string): string => {
+    const color = extractClozeColorFromOpenTag(openTag);
+    const hintMatch = /\bdata-hint="([^"]*)"/i.exec(openTag);
+    const answerMatch = /\bdata-answer="([^"]*)"/i.exec(openTag);
+    const hint = hintMatch ? decodeHtmlAttrEntities(hintMatch[1]).trim() : '';
+    const dataAnswer = answerMatch ? decodeHtmlAttrEntities(answerMatch[1]).trim() : '';
+    const hasProtectedMath = innerHtml.includes('\uE000SKTOK_');
+    const renderedInner = restoreTokens(formatInlineFragmentToMarkdown(innerHtml));
+
+    // Prefer rendered inner text whenever it preserves restored KaTeX (`$...$`),
+    // while keeping `data-answer` fallback compatibility for masked/placeholder inner text.
+    const answer = hasProtectedMath || renderedInner.includes('$')
+      ? renderedInner
+      : dataAnswer || renderedInner;
+
+    if (!answer) return '';
+    const colorPrefix = color ? `@${color}|` : '';
+    const hintSuffix = hint ? `::${hint}` : '';
+    return stashToken(`{{${colorPrefix}${answer}${hintSuffix}}}`);
+  };
+
+  out = replaceBalancedTagBlocks(
+    out,
+    'span',
+    /<span\b[^>]*class="[^"]*\bsk-cloze\b[^"]*"[^>]*>/gi,
+    convertClozeElement,
+  );
+  out = replaceBalancedTagBlocks(
+    out,
+    'button',
+    /<button\b[^>]*class="[^"]*\bsk-cloze\b[^"]*"[^>]*>/gi,
+    convertClozeElement,
+  );
+
+  // 3. Preserve fenced code blocks & inline code early (before tag/span transforms)
+  out = out.replace(
+    /<pre\b[^>]*>\s*<code\b[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    (_m, code: string) =>
+      `\n${stashToken(`\`\`\`\n${decodeBasicHtmlEntities(code.replace(/<[^>]+>/g, '')).trim()}\n\`\`\``)}\n`,
+  );
+  out = out.replace(
+    /<code\b[^>]*>([\s\S]*?)<\/code>/gi,
+    (_m, code: string) => stashToken(`\`${decodeBasicHtmlEntities(code.replace(/<[^>]+>/g, ''))}\``),
+  );
+
+  // 4. Concept card semantic blocks (with graceful structural fallbacks for legacy cached HTML)
+  //    All decoded outputs are wrapped in `stashToken()` so literal `<` / `>` survive Step 7!
+  // 4a. Primary title -> `## Title`
+  const convertPrimaryTitle = (_openTag: string, innerHtml: string): string => {
+    const title = formatInlineFragmentToMarkdown(innerHtml);
+    return title ? `\n${stashToken(`## ${title}`)}\n\n` : '';
+  };
+  out = replaceBalancedTagBlocks(
+    out,
+    'p',
+    /<p\b[^>]*\bdata-sk-card-title="primary"[^>]*>/gi,
+    convertPrimaryTitle,
+  );
+  out = replaceBalancedTagBlocks(
+    out,
+    'p',
+    /<p\b[^>]*class="[^"]*\btext-lg\b[^"]*\bfont-semibold\b[^"]*"[^>]*>/gi,
+    convertPrimaryTitle,
+  );
+
+  // 4b. Exam Focus callout -> `> **考查重心：**...`
+  const convertCalloutBlock = (_openTag: string, innerHtml: string): string => {
+    const quoted = formatBlockquoteInnerToMarkdown(innerHtml);
+    return quoted ? `\n${stashToken(quoted)}\n\n` : '';
+  };
+  out = replaceBalancedTagBlocks(
+    out,
+    'p',
+    /<p\b[^>]*\bdata-sk-callout="focus"[^>]*>/gi,
+    convertCalloutBlock,
+  );
+  out = replaceBalancedTagBlocks(
+    out,
+    'p',
+    /<p\b[^>]*class="[^"]*\brounded-lg\b[^"]*\bborder\b[^"]*\bbg-surface-subtle[^"]*"[^>]*>/gi,
+    convertCalloutBlock,
+  );
+
+  // 4c. Cue pills container -> `` `pill 1` · `pill 2` · `pill 3` `` (NEVER glued together)
+  const convertPillContainer = (_openTag: string, innerHtml: string): string => {
+    const pills: string[] = [];
+    const spanRe = /<span\b[^>]*>([\s\S]*?)<\/span>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = spanRe.exec(innerHtml)) !== null) {
+      const plain = m[1].replace(/<[^>]+>/g, '');
+      const token = formatInlinePillToken(plain);
+      if (token) pills.push(stashToken(token));
+    }
+    if (pills.length === 0) {
+      const fallback = formatInlineFragmentToMarkdown(innerHtml);
+      return fallback ? `\n${stashToken(fallback)}\n\n` : '';
+    }
+    return `\n${pills.join(' · ')}\n\n`;
+  };
+  out = replaceBalancedTagBlocks(
+    out,
+    'div',
+    /<div\b[^>]*\bdata-sk-cue-pills="true"[^>]*>/gi,
+    convertPillContainer,
+  );
+  out = replaceBalancedTagBlocks(
+    out,
+    'div',
+    /<div\b[^>]*class="[^"]*\bflex-wrap\b[^"]*\bgap-1\.5\b[^"]*"[^>]*>/gi,
+    convertPillContainer,
+  );
+
+  // 4d. Standard blockquotes (e.g. round-tripping compiled `> ...` callouts)
+  out = replaceBalancedTagBlocks(
+    out,
+    'blockquote',
+    /<blockquote\b[^>]*>/gi,
+    convertCalloutBlock,
+  );
+
+  // 5. Preserve rich-text study marks (5-color highlights, foreground colors, wavy, strike)
+  out = replaceBalancedTagBlocks(
+    out,
+    'mark',
+    /<mark\b[^>]*class="[^"]*\bsk-hl-(?:red|yellow|green|blue|purple)\b[^"]*"[^>]*>/gi,
+    (openTag, innerHtml) => {
+      const cm = /\bsk-hl-(red|yellow|green|blue|purple)\b/i.exec(openTag);
+      const inner = formatInlineFragmentToMarkdown(innerHtml);
+      if (!inner) return '';
+      return stashToken(cm ? `==${cm[1].toLowerCase()}:${inner}==` : inner);
+    },
+  );
+  out = replaceBalancedTagBlocks(
+    out,
+    'span',
+    /<span\b[^>]*class="[^"]*\bsk-fg-(?:red|yellow|green|blue|purple)\b[^"]*"[^>]*>/gi,
+    (openTag, innerHtml) => {
+      const cm = /\bsk-fg-(red|yellow|green|blue|purple)\b/i.exec(openTag);
+      const inner = formatInlineFragmentToMarkdown(innerHtml);
+      if (!inner) return '';
+      return stashToken(cm ? `{c:${cm[1].toLowerCase()}}${inner}{/c}` : inner);
+    },
+  );
+  out = out.replace(
+    /<u\b[^>]*class="[^"]*\bsk-md-wavy\b[^"]*"[^>]*>([\s\S]*?)<\/u>/gi,
+    (_m, inner: string) => {
+      const text = formatInlineFragmentToMarkdown(inner);
+      return text ? stashToken(`++${text}++`) : '';
+    },
+  );
+  out = out.replace(/<del\b[^>]*>([\s\S]*?)<\/del>/gi, (_m, inner: string) => {
+    const text = formatInlineFragmentToMarkdown(inner);
+    return text ? stashToken(`~~${text}~~`) : '';
+  });
+
+  // 6. Structural headings, lists, emphasis & fallback sibling pill/badge separation
+  out = out.replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_m, inner: string) => {
+    const cleaned = inner.trim();
+    return cleaned ? `**${cleaned}**` : '';
+  });
+  out = out.replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_m, inner: string) => {
+    const cleaned = inner.trim();
+    return cleaned ? `*${cleaned}*` : '';
+  });
+  out = out.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, lvl: string, inner: string) => {
     const hashes = '#'.repeat(Math.min(4, Math.max(1, Number(lvl))));
     return `\n${hashes} ${inner.replace(/<[^>]+>/g, '').trim()}\n`;
   });
-  out = out.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_m, inner: string) => {
+  out = out.replace(/<li\b([^>]*)>([\s\S]*?)<\/li>/gi, (_m, attrs: string, inner: string) => {
     const cleaned = inner.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-    return cleaned ? `\n- ${cleaned}` : '';
+    if (!cleaned) return '';
+    const checkedMatch = /\bdata-checked="(true|false)"/i.exec(attrs);
+    if (checkedMatch) {
+      return `\n- [${checkedMatch[1].toLowerCase() === 'true' ? 'x' : ' '}] ${cleaned}`;
+    }
+    return `\n- ${cleaned}`;
   });
-  out = out.replace(/<(?:strong|b)[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, '**$1**');
-  out = out.replace(/<(?:em|i)[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, '*$1*');
+
+  // Fallback separator between sibling inline-flex / rounded / badge / cue-pill `<span>` elements
+  // so no adjacent badge spans ever glue together without a clear separator.
+  out = out.replace(
+    /<\/span>\s*(?=<span\b[^>]*(?:data-sk-cue-pill="true"|class="[^"]*(?:\binline-flex\b|\brounded(?:-[a-z0-9]+)?\b|\bbadge\b)[^"]*")[^>]*>)/gi,
+    '</span> · ',
+  );
+
   out = out.replace(/<br\s*\/?>/gi, '\n');
   out = out.replace(/<\/(?:p|div|section|blockquote|tr)>/gi, '\n\n');
-  out = out.replace(/<hr[^>]*\/?>/gi, '\n---\n');
+  out = out.replace(/<hr\b[^>]*\/?>/gi, '\n---\n');
 
-  // 6. Strip remaining tags & normalize whitespace
+  // 7. Strip remaining tags, decode entities, restore protected math/cloze/code tokens & normalize
   out = out.replace(/<[^>]+>/g, '');
   out = decodeBasicHtmlEntities(out);
+  out = restoreTokens(out);
   out = out
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')

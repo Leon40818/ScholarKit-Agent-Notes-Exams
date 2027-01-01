@@ -20,20 +20,25 @@ import {
   IMPORTANCE_TIERS,
   IMPORTANCE_TIER_META,
 } from '@/lib/concept-importance';
-import {
-  buildExamDateTimePreset,
-  toLocalDateTimeInputValue,
-} from '@/lib/exam-sprint';
+import { toLocalDateTimeInputValue } from '@/lib/exam-sprint';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import type { FilteredCramCriteria } from '@/lib/fsrs-session';
 import type { UiLocale } from '@/lib/i18n';
-import { useStackedAnchoredPopover } from '@/lib/popover-stack';
+import {
+  PopoverOwnerContext,
+  usePopoverOwnerProvider,
+  useStackedAnchoredPopover,
+} from '@/lib/popover-stack';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-filter-bar';
 import {
   SearchableMultiSelect,
   type MultiSelectOption,
 } from '@/components/ui/searchable-multi-select';
+import {
+  UnifiedDateTimePicker,
+  buildDefaultExamDateTimePresets,
+} from '@/components/ui/unified-datetime-picker';
 import { FilterSection } from '@/components/ui/unified-filter-popover';
 import { UnifiedFilterTrigger } from '@/components/ui/unified-filter-trigger';
 import { cn } from '@/lib/utils';
@@ -202,9 +207,15 @@ function FlashcardInlineFilterPanelInner({
   const { colorLegends, openColorLegendEditor } = useColorLegends();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const examPillRef = useRef<HTMLButtonElement | null>(null);
+  const examPopoverPanelRef = useRef<HTMLDivElement | null>(null);
   const [examPopoverOpen, setExamPopoverOpen] = useState(false);
   const reactId = useId();
   const expandedBodyControlId = `flashcard-inline-filter-expanded-${reactId}`;
+
+  const examPopoverOwner = usePopoverOwnerProvider(
+    `flashcard-exam-date-popover:${reactId}`,
+    examPopoverPanelRef,
+  );
 
   const { popoverRef: examPopoverRef, position: examPopoverPos } =
     useStackedAnchoredPopover({
@@ -212,14 +223,21 @@ function FlashcardInlineFilterPanelInner({
       onOpenChange: setExamPopoverOpen,
       layerId: `flashcard-exam-date-popover:${reactId}`,
       anchorRef: examPillRef,
-      preferredWidth: 276,
-      minWidth: 240,
+      panelRef: examPopoverPanelRef,
+      ownerContext: examPopoverOwner,
+      preferredWidth: 296,
+      minWidth: 256,
       maxHeightCap: 280,
-      estimatedHeight: 210,
+      estimatedHeight: 168,
       align: 'start',
       offset: 6,
       margin: 12,
     });
+
+  const examDateTimePresets = useMemo(
+    () => buildDefaultExamDateTimePresets(isEn),
+    [isEn],
+  );
 
   const isHideLowImportanceActive = useMemo(
     () => sameTiers(selectedImportanceTiers, HIDE_LOW_IMPORTANCE_TIERS),
@@ -860,97 +878,70 @@ function FlashcardInlineFilterPanelInner({
       {examPopoverOpen &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div
-            ref={examPopoverRef}
-            role="dialog"
-            aria-label={isEn ? 'Set exam date & time' : '设置考试日期与时间'}
-            data-testid="flashcard-inline-exam-date-popover"
-            data-sk-popover="true"
-            data-sk-nested-popover="true"
-            style={{
-              left: examPopoverPos.left,
-              top: examPopoverPos.top,
-              bottom: examPopoverPos.bottom,
-              width: examPopoverPos.width,
-              maxHeight: examPopoverPos.maxHeight,
-            }}
-            className="no-print fixed z-[var(--z-nested-popover)] rounded-xl border border-border-strong/80 bg-surface p-3 text-xs text-foreground shadow-xl space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-foreground">
-                {isEn ? 'Exam Date & Time' : '考试日期与开考时间'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setExamPopoverOpen(false)}
-                aria-label={isEn ? 'Close' : '关闭'}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
-            </div>
+          <PopoverOwnerContext.Provider value={examPopoverOwner}>
+            <div
+              ref={examPopoverRef}
+              role="dialog"
+              aria-label={isEn ? 'Set exam date & time' : '设置考试日期与时间'}
+              data-testid="flashcard-inline-exam-date-popover"
+              data-sk-popover="true"
+              data-sk-nested-popover="true"
+              style={{
+                left: examPopoverPos.left,
+                top: examPopoverPos.top,
+                bottom: examPopoverPos.bottom,
+                width: examPopoverPos.width,
+                maxHeight: examPopoverPos.maxHeight,
+              }}
+              className="no-print fixed z-[var(--z-nested-popover)] rounded-xl border border-border-strong/80 bg-surface p-3 text-xs text-foreground shadow-xl space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">
+                  {isEn ? 'Exam Date & Time' : '考试日期与开考时间'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExamPopoverOpen(false)}
+                  aria-label={isEn ? 'Close' : '关闭'}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
 
-            <div className="flex items-center gap-1.5">
-              <input
-                type="datetime-local"
+              <UnifiedDateTimePicker
+                mode="datetime"
+                size="sm"
                 data-testid="flashcard-inline-exam-datetime-input"
                 value={examInputValue}
-                onChange={(e) => void onSaveExamDateTime(e.target.value)}
-                className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+                onChange={(nextVal) => void onSaveExamDateTime(nextVal)}
+                presets={examDateTimePresets}
+                placeholder={isEn ? 'Select exam date & time' : '选择开考日期与时间'}
+                ariaLabel={isEn ? 'Exam date and time' : '考试日期与时间'}
+                className="w-full"
               />
-              {examDateTime ? (
-                <button
-                  type="button"
-                  onClick={() => void onSaveExamDateTime('')}
-                  className="shrink-0 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-surface-subtle hover:text-sem-core cursor-pointer"
-                >
-                  {isEn ? 'Clear' : '清除'}
-                </button>
-              ) : null}
-            </div>
 
-            <div className="flex flex-wrap items-center gap-1">
-              {(
-                [
-                  { id: 'tomorrow_9am' as const, zh: '明早 9:00', en: 'Tomorrow 9:00' },
-                  { id: '3d' as const, zh: '3 天后', en: 'In 3d' },
-                  { id: '7d' as const, zh: '7 天后', en: 'In 7d' },
-                ] as const
-              ).map((preset) => (
+              <div className="flex items-center justify-between border-t border-border/65 pt-2">
                 <button
-                  key={preset.id}
                   type="button"
                   onClick={() => {
-                    void onSaveExamDateTime(buildExamDateTimePreset(preset.id));
                     setExamPopoverOpen(false);
+                    onOpenExamScheduleSettings();
                   }}
-                  className="inline-flex h-7 items-center rounded-md border border-border bg-surface-subtle/60 px-2 text-[11px] text-foreground hover:border-primary/45 hover:text-primary transition-colors cursor-pointer"
+                  className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
                 >
-                  {isEn ? preset.en : preset.zh}
+                  {isEn ? 'More schedule options…' : '更多复习节奏设置…'}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setExamPopoverOpen(false)}
+                  className="rounded-md bg-primary-soft/65 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary-soft cursor-pointer"
+                >
+                  {isEn ? 'Done' : '完成'}
+                </button>
+              </div>
             </div>
-
-            <div className="flex items-center justify-between border-t border-border/65 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setExamPopoverOpen(false);
-                  onOpenExamScheduleSettings();
-                }}
-                className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
-              >
-                {isEn ? 'More schedule options…' : '更多复习节奏设置…'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setExamPopoverOpen(false)}
-                className="rounded-md bg-primary-soft/65 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary-soft cursor-pointer"
-              >
-                {isEn ? 'Done' : '完成'}
-              </button>
-            </div>
-          </div>,
+          </PopoverOwnerContext.Provider>,
           document.body,
         )}
     </>

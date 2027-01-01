@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "2.5.0",
-  "generatedFor": "ScholarKit v4.8.6 (fix/v4.8-bugfix)",
+  "schemaVersion": "2.6.0",
+  "generatedFor": "ScholarKit v4.8.7 (fix/v4.8-bugfix)",
   "pages": [
     {
       "id": "shell-global",
@@ -163,13 +163,24 @@
         },
         {
           "id": "dashboard.exam-urgency-hero",
-          "uiControl": "首屏右翼高紧迫考前倒计时指挥带（超大等宽数字 + 双轨进度差 + 等高 h-8 快捷预设与冲刺按钮）",
-          "primitive": "ExamUrgencyHeroPanel",
+          "uiControl": "首屏右翼净色考前倒计时指挥带（通透中性表面 + 超大等宽数字 + 双轨进度差 + 上全宽自定义日期选择 / 下克制短矩形冲刺按钮）",
+          "primitive": "ExamUrgencyHeroPanel + UnifiedDateTimePicker",
           "file": "src/components/retention/ExamUrgencyHeroPanel.tsx",
           "testId": "dashboard-exam-countdown",
-          "userAction": "设置精确开考时刻或一键应用 5 档时间预设，对照时间余量与 S/A 核心就绪度并直达考前冲刺队列",
+          "userAction": "通过全宽 <UnifiedDateTimePicker>（内置 5 档快捷预设与 24h 时分微调）设定精确开考时刻，对照时间余量与 S/A 核心就绪度并一键进入考前冲刺",
           "engineBinding": "StudyContext.saveCourseExamDateTime + study-planner.ts buildDeterministicStudyPlan",
-          "navigationOrSync": "实时联动 StudyPlanPanel 阶段路由与 FlashcardSession 考前冲刺队列",
+          "navigationOrSync": "实时联动 StudyPlanPanel 阶段路由、DeckSettingsDialog 与 FlashcardSession 考前冲刺队列；全仓 6 文件 11 处原生 date/datetime-local 清零",
+          "status": "bound"
+        },
+        {
+          "id": "dashboard.exam-datetime-picker",
+          "uiControl": "统一自定义主题日期/时间选择器（单一左侧线性日历图标 + 内置快捷预设 + 24h 步进器）",
+          "primitive": "UnifiedDateTimePicker",
+          "file": "src/components/ui/unified-datetime-picker.tsx",
+          "testId": "exam-preset-",
+          "userAction": "在任意日期/时间场景弹出主题自适应 Portal 日历与快捷预设，支持键盘 Esc LIFO 关闭与模态内 z-70 防遮挡",
+          "engineBinding": "useStackedAnchoredPopover + buildDefaultExamDateTimePresets",
+          "navigationOrSync": "复用至 ExamUrgencyHeroPanel、DeckSettingsDialog、FlashcardInlineFilterPanel、CollectionsInlineFilterPanel、DateFilterSortBar 与 ErrorNotebook",
           "status": "bound"
         },
         {
@@ -367,14 +378,25 @@
         },
         {
           "id": "flashcards.review-settings",
-          "uiControl": "复习设置弹窗（全页单一入口，3 正交 Tab + 边沿触发防跳页 + 键盘/拖拽可调 >-------< 无胶囊嵌合分界线）",
-          "primitive": "UnderlineTabs + UnifiedSelect + SegmentedControl + PageInfoButton",
+          "uiControl": "复习设置弹窗（全页单一入口，3 正交 Tab + 4 方位单/双轨停靠配置 + 零跳动 Pointer Events 拖拽编排与键盘可调 >-------< 分界线）",
+          "primitive": "UnderlineTabs + UnifiedSelect + UnifiedDateTimePicker + SegmentedControl + PageInfoButton",
           "actionGroup": "review-settings",
           "file": "src/components/retention/flashcards/DeckSettingsDialog.tsx",
           "testId": "deck-settings-dialog",
-          "userAction": "套用预设、4 选 1 切换间隔引擎、配置自动标注，并在「界面与操作栏」用小眼睛显隐、拖拽/上下箭头排序、拖动或聚焦按 ↑/↓ 移动略宽嵌合圆角缝隙的 >-------< 虚线与左侧双列实时预览定制单轴操作栏",
-          "engineBinding": "fsrs-session.ts FsrsDeckSettings (incl. railLayout) + srs-formula.ts evaluateSafeSrsFormulaHours",
-          "navigationOrSync": "同步 Dexie userSettings 与本地挂载快照",
+          "userAction": "套用预设、4 选 1 切换间隔引擎、通过内嵌 UnifiedDateTimePicker 设置开考时间，并在「界面与操作栏」切换左/右/上/下停靠与单/双轨展开、零跳动 Pointer 拖拽排序（z-70 实心跟随卡）或聚焦按 ↑/↓ 调整分界线",
+          "engineBinding": "fsrs-session.ts FsrsDeckSettings (incl. railLayout.dockPosition & expandMode + resolveRailTrackSplit) + srs-formula.ts",
+          "navigationOrSync": "实时同步左侧双态预览、VerticalFeedStage 4 方位操作轨、Dexie userSettings 与本地挂载快照",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.rail-dock-split",
+          "uiControl": "闪卡操作栏 4 方位停靠（左/右/上/下）× 单/双轨展开切换",
+          "primitive": "SegmentedControl + VerticalFeedStage",
+          "file": "src/components/retention/flashcards/DeckSettingsDialog.tsx",
+          "testId": "rail-dock-position-control",
+          "userAction": "自由选择操作栏停靠在闪卡左/右/上/下，并开启双列/双行展开使短题卡高度匀称",
+          "engineBinding": "fsrs-session.ts normalizeFlashcardRailLayout + resolveRailTrackSplit",
+          "navigationOrSync": "即时驱动 VerticalFeedStage 桌面端 4 方位布局并保持零快捷键阻断与窄屏底栏保底",
           "status": "bound"
         },
         {
@@ -485,6 +507,17 @@
           "userAction": "3 秒读懂定性徽章、具体知识点/题型/题号归因与下一步微建议，并一键执行联动筛选或抽屉直达",
           "engineBinding": "chart-insight-router.ts (6 Exam Diagnostic routes)",
           "navigationOrSync": "随 ExamDiagnosticWorkspace 交叉筛选实时重算，严守 C6 零黑话",
+          "status": "bound"
+        },
+        {
+          "id": "exam.chart-reset-and-conflict-harmony",
+          "uiControl": "考后诊断 4 大图表标题旁一键重置圆圈箭头 + 左右节奏/四象限防死锁协同",
+          "primitive": "ChartResetButton + ExamDiagnosticWorkspace",
+          "file": "src/components/exam/ExamDiagnosticWorkspace.tsx",
+          "testId": "chart-reset-pacing",
+          "userAction": "点击任意交互图表标题旁圆形 <RotateCcw> 恢复本图默认视图；左右筛选跨侧互斥点击自动解耦杜绝 0 柱死锁，非命中图例同步淡化为 0/N",
+          "engineBinding": "ExamDiagnosticWorkspace workspaceReducer (TOGGLE_PACING_SERIES / RESET_PACING_PANEL / RESET_HABITS_PANEL / CLEAR_ALL)",
+          "navigationOrSync": "同步复位题段框选、系列图例、参考线、锁定题号与四象限/习惯筛选",
           "status": "bound"
         }
       ]
@@ -629,13 +662,24 @@
         },
         {
           "id": "analytics.longitudinal-panels",
-          "uiControl": "测验诊断档案纵深工作台（同卷多刷时序演进与迁移漏斗 + 跨卷题型/难度演变 + 四层概念穿透矩阵）",
-          "primitive": "ExamArchiveLongitudinalPanels + InteractiveChartLegendItem",
+          "uiControl": "测验诊断档案纵深工作台（同卷多刷加长下拉选择器与迁移漏斗 + 跨卷题型/难度演变 + 四层概念穿透矩阵 + 标题旁一键重置圆圈箭头）",
+          "primitive": "ExamArchiveLongitudinalPanels + UnifiedSelect + ChartResetButton + InteractiveChartLegendItem",
           "file": "src/components/retention/ExamArchiveLongitudinalPanels.tsx",
           "testId": "exam-archive-longitudinal-panels",
-          "userAction": "追踪同卷得分/掌握/耗时曲线与逐题攻克漏斗、按题型与 5 档难度演变定位顽固失分、按四层穿透诊断一键加练高优闪卡或直达原题/知识卡抽屉",
+          "userAction": "通过加长版 <UnifiedSelect>（same-paper-selector）切换多刷试卷、按标题旁 <ChartResetButton> 一键重置曲线/筛选/排序，并直达原题或知识卡抽屉",
           "engineBinding": "exam-longitudinal.ts (buildSamePaperLongitudinalSeries / buildCrossExamTypeDrift / buildConceptPenetrationMatrix)",
           "navigationOrSync": "严格遵循 Kimball 可加性与未批改主观题守卫，联动 openQuestionDrawer / openConceptDrawer / markConceptWeakness",
+          "status": "bound"
+        },
+        {
+          "id": "analytics.same-paper-selector",
+          "uiControl": "同卷多刷加长版试卷下拉选择器（460px 完整可读多行菜单 + 作答次数徽标）",
+          "primitive": "UnifiedSelect + ChartResetButton",
+          "file": "src/components/retention/ExamArchiveLongitudinalPanels.tsx",
+          "testId": "same-paper-selector",
+          "userAction": "清晰切换多套反复作答的模拟卷并自动重置漏斗与悬停状态",
+          "engineBinding": "SamePaperLongitudinalPanel selectedExamId",
+          "navigationOrSync": "替代易换行崩塌的多卷胶囊条，与左侧栏课程切换器保持 100% 一致视觉原语",
           "status": "bound"
         }
       ]
@@ -743,6 +787,17 @@
           "engineBinding": "shouldPromptSupportiveExit + buildSupportiveExitCopy + StudyFocusClock",
           "navigationOrSync": "统一复用至 FlashcardSession、ExamWorkbench 与 ErrorNotebook",
           "status": "bound"
+        },
+        {
+          "id": "modal.appearance-annotations-width",
+          "uiControl": "外观与排版设置（4 一级页签：10L+12D 跨色系主题 | 一级标注与色标同色域微调 | 三域排版 + 4 档页面显示宽度 | 界面语言）",
+          "primitive": "AppearanceDialog + StudyAnnotationsColorPanel + SegmentedControl + UnderlineTabs",
+          "file": "src/components/shell/AppearanceDialog.tsx",
+          "testId": "appearance-tab-annotations",
+          "userAction": "切换 22 套亮暗跨色系主题、在「标注与色标」一级页签原地配置 5 色备注与同色域微调（零二跳弹窗）、或在「三域排版」切换 窄/正常/宽/铺满 4 档全站页面宽度",
+          "engineBinding": "appearance.ts (ContentWidthId / 22 presets) + study-color-engine.ts (25 dynamic CSS vars + ACV contrast & gamut clamping) + StudyColorLegendContext.openColorLegendEditor",
+          "navigationOrSync": "实时驱动全站 <PageSheet> 宽度（并同步 public/theme-init.js & portable.html 防闪烁）与全站 5 色旗帜/高亮/波浪线/富文本色标",
+          "status": "bound"
         }
       ]
     }
@@ -800,6 +855,14 @@
       {
         "symbol": "src/components/ui/effort-visual-slider.tsx::EFFORT_LEVELS",
         "reason": "Default effort stop table exported for tests and custom slider presets"
+      },
+      {
+        "symbol": "src/components/exam/ExamDiagnosticWorkspace.tsx::INITIAL_WORKSPACE_STATE",
+        "reason": "Exported diagnostic workspace reducer initial state asserted by unit tests"
+      },
+      {
+        "symbol": "src/components/ui/color-legend-editor-dialog.tsx::StudyColorLegendAndTuningPanel",
+        "reason": "Spec 06 named alias for StudyAnnotationsColorPanel retained for compatibility"
       }
     ],
     "skCssClasses": [
