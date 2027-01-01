@@ -134,6 +134,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
     readingMode,
     languageMode,
     clozeEnabled,
+    clozeVisibilityMode,
     clozeRevealSignal,
     clozeHideSignal,
     triggerRevealAllCloze,
@@ -851,7 +852,7 @@ export function ModuleView({ module }: { module: CompiledModule }) {
         </div>
       )}
 
-      {clozeEnabled && (
+      {clozeEnabled && clozeVisibilityMode !== 'none' && (
         <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft/45 px-4 py-2.5">
           <span className="text-xs font-medium text-primary">
             {locale === 'en'

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledBilingualRow, LanguageMode } from '@schema/index';
+import type { ClozeVisibilityMode } from '@/lib/text-decorations';
 import { useI18n } from '@/lib/i18n';
 import { RichHtml } from './RichHtml';
 import { cn } from '@/lib/utils';
@@ -87,6 +88,7 @@ export function BilingualContent({
   conceptId,
   splitVariant = 'side-by-side',
   masked = false,
+  clozeVisibilityMode,
   revealSignal = 0,
   hideSignal = 0,
   zhExpandSignal = 0,
@@ -102,6 +104,7 @@ export function BilingualContent({
   conceptId?: string;
   splitVariant?: 'side-by-side' | 'stacked';
   masked?: boolean;
+  clozeVisibilityMode?: ClozeVisibilityMode;
   revealSignal?: number;
   hideSignal?: number;
   zhExpandSignal?: number;
@@ -155,6 +158,7 @@ export function BilingualContent({
               conceptId={conceptId}
               langSide="en"
               masked={masked}
+              clozeVisibilityMode={clozeVisibilityMode}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
             />
@@ -168,6 +172,7 @@ export function BilingualContent({
               conceptId={conceptId}
               langSide="zh"
               masked={masked}
+              clozeVisibilityMode={clozeVisibilityMode}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
             />
@@ -220,6 +225,7 @@ export function BilingualContent({
                         conceptId={conceptId}
                         langSide="en"
                         masked={masked}
+                        clozeVisibilityMode={clozeVisibilityMode}
                         revealSignal={revealSignal}
                         hideSignal={hideSignal}
                       />
@@ -254,6 +260,7 @@ export function BilingualContent({
                         conceptId={conceptId}
                         langSide="zh"
                         masked={masked}
+                        clozeVisibilityMode={clozeVisibilityMode}
                         revealSignal={revealSignal}
                         hideSignal={hideSignal}
                       />
@@ -280,6 +287,7 @@ export function BilingualContent({
               conceptId={conceptId}
               langSide="en"
               masked={masked}
+              clozeVisibilityMode={clozeVisibilityMode}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
             />
@@ -293,6 +301,7 @@ export function BilingualContent({
               conceptId={conceptId}
               langSide="zh"
               masked={masked}
+              clozeVisibilityMode={clozeVisibilityMode}
               revealSignal={revealSignal}
               hideSignal={hideSignal}
             />
@@ -310,6 +319,7 @@ export function BilingualContent({
           conceptId={conceptId}
           langSide="zh"
           masked={masked}
+          clozeVisibilityMode={clozeVisibilityMode}
           revealSignal={revealSignal}
           hideSignal={hideSignal}
         />
@@ -325,6 +335,7 @@ export function BilingualContent({
           conceptId={conceptId}
           langSide="en"
           masked={masked}
+          clozeVisibilityMode={clozeVisibilityMode}
           revealSignal={revealSignal}
           hideSignal={hideSignal}
         />
@@ -351,6 +362,7 @@ export function BilingualContent({
                 conceptId={conceptId}
                 langSide="zh"
                 masked={masked}
+                clozeVisibilityMode={clozeVisibilityMode}
                 revealSignal={revealSignal}
                 hideSignal={hideSignal}
               />

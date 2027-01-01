@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -631,7 +632,10 @@ function CrossMatrixTable({
 
 interface RoseSlice {
   id: string;
-  label: string;
+  /** Compact label reserved strictly for SVG outer ticks (never leaks into detail bar). */
+  shortLabel: string;
+  /** Complete untruncated title shown in the unified bottom detail strip. */
+  fullLabel: string;
   gapScore: number;
   scorePct: number;
   questionCount: number;
@@ -667,24 +671,42 @@ export function GapFirstNightingaleRoseChart({
       const sorted = [...modules].sort((a, b) => b.gapScore - a.gapScore);
       const top = sorted.slice(0, 11);
       const rest = sorted.slice(11);
-      const mapped: RoseSlice[] = top.map((m) => ({
-        id: m.moduleId,
-        label: m.week != null ? (isEn ? `W${m.week}` : `第${m.week}周`) : truncateLabel(isEn ? m.titleEn : m.titleZh, 8),
-        gapScore: m.gapScore,
-        scorePct: m.scorePct,
-        questionCount: m.questionCount,
-        wrongCount: m.wrongCount,
-        avgActiveSec: m.avgActiveSec,
-        masteryScore: m.masteryScore,
-        drillConceptIds: m.conceptIds,
-      }));
+      const mapped: RoseSlice[] = top.map((m) => {
+        const full =
+          m.week != null
+            ? isEn
+              ? `W${m.week} · ${m.titleEn}`
+              : `第${m.week}周 · ${m.titleZh}`
+            : isEn
+              ? m.titleEn
+              : m.titleZh;
+        return {
+          id: m.moduleId,
+          shortLabel:
+            m.week != null
+              ? isEn
+                ? `W${m.week}`
+                : `第${m.week}周`
+              : truncateLabel(isEn ? m.titleEn : m.titleZh, 7),
+          fullLabel: full,
+          gapScore: m.gapScore,
+          scorePct: m.scorePct,
+          questionCount: m.questionCount,
+          wrongCount: m.wrongCount,
+          avgActiveSec: m.avgActiveSec,
+          masteryScore: m.masteryScore,
+          drillConceptIds: m.conceptIds,
+        };
+      });
       if (rest.length > 0) {
         const sumEarned = rest.reduce((s, r) => s + r.earnedMarks, 0);
         const sumTotal = rest.reduce((s, r) => s + r.totalMarks, 0);
         const avgPct = sumTotal > 0 ? Math.round((sumEarned / sumTotal) * 100) : 100;
+        const othersLabel = isEn ? `Others (${rest.length})` : `其余 ${rest.length} 个单元`;
         mapped.push({
           id: '__others__',
-          label: isEn ? `Others (${rest.length})` : `其余 ${rest.length} 单元`,
+          shortLabel: isEn ? `Others (${rest.length})` : `其余 ${rest.length} 单元`,
+          fullLabel: othersLabel,
           gapScore: Math.max(0, 100 - avgPct),
           scorePct: avgPct,
           questionCount: rest.reduce((s, r) => s + r.questionCount, 0),
@@ -701,26 +723,33 @@ export function GapFirstNightingaleRoseChart({
       return mapped;
     }
 
-    const sortedC = [...concepts].sort((a, b) => b.gapScore - a.gapScore || b.remediationPriority - a.remediationPriority);
+    const sortedC = [...concepts].sort(
+      (a, b) => b.gapScore - a.gapScore || b.remediationPriority - a.remediationPriority,
+    );
     const topC = sortedC.slice(0, 11);
     const restC = sortedC.slice(11);
-    const mappedC: RoseSlice[] = topC.map((c) => ({
-      id: c.conceptId,
-      label: truncateLabel(isEn ? c.titleEn : c.titleZh, isEn ? 11 : 7),
-      gapScore: c.gapScore,
-      scorePct: c.scorePct,
-      questionCount: c.questionIds.length,
-      wrongCount: c.missedQuestionIds.length,
-      avgActiveSec: c.avgActiveSec,
-      masteryScore: c.masteryScore,
-    }));
+    const mappedC: RoseSlice[] = topC.map((c) => {
+      const full = isEn ? c.titleEn : c.titleZh;
+      return {
+        id: c.conceptId,
+        shortLabel: truncateLabel(full, isEn ? 10 : 7),
+        fullLabel: full,
+        gapScore: c.gapScore,
+        scorePct: c.scorePct,
+        questionCount: c.questionIds.length,
+        wrongCount: c.missedQuestionIds.length,
+        avgActiveSec: c.avgActiveSec,
+        masteryScore: c.masteryScore,
+      };
+    });
     if (restC.length > 0) {
       const sumE = restC.reduce((s, r) => s + r.earnedMarks, 0);
       const sumT = restC.reduce((s, r) => s + r.totalMarks, 0);
       const avgPct = sumT > 0 ? Math.round((sumE / sumT) * 100) : 100;
       mappedC.push({
         id: '__others__',
-        label: isEn ? `Others (${restC.length})` : `其余 ${restC.length} 点`,
+        shortLabel: isEn ? `Others (${restC.length})` : `其余 ${restC.length} 点`,
+        fullLabel: isEn ? `Other ${restC.length} concepts` : `其余 ${restC.length} 个知识点`,
         gapScore: Math.max(0, 100 - avgPct),
         scorePct: avgPct,
         questionCount: restC.reduce((s, r) => s + r.questionIds.length, 0),
@@ -757,18 +786,20 @@ export function GapFirstNightingaleRoseChart({
     );
   }
 
-  const size = 264;
-  const cx = size / 2;
-  const cy = size / 2;
-  const maxR = 98;
+  // Generous horizontal viewBox (380x252) guarantees outer radial labels NEVER collide or clip
+  const svgW = 380;
+  const svgH = 252;
+  const cx = svgW / 2;
+  const cy = svgH / 2;
+  const maxR = 88;
   // Strictly enforce innerRadius >= 28% of maxR to avoid central congestion & small hit targets
-  const innerR = 32;
+  const innerR = 30;
   const stepDeg = 360 / slices.length;
   const gapDeg = slices.length > 1 ? 2.4 : 0;
 
   return (
     <div className="flex flex-1 flex-col justify-between gap-2.5">
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SegmentedControl<'module' | 'concept'>
             size="xs"
@@ -792,226 +823,216 @@ export function GapFirstNightingaleRoseChart({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-[252px_1fr] items-center gap-3.5">
+        {/* Centered Full-Breathing Rose SVG (Zero side-card overlap & zero duplicate readout!) */}
+        <div className="flex items-center justify-center py-0.5">
           <svg
-            viewBox={`0 0 ${size} ${size}`}
+            viewBox={`0 0 ${svgW} ${svgH}`}
             role="img"
             aria-label={isEn ? 'Gap-first donut rose chart' : '缺口优先薄弱分布花瓣图'}
-            className="mx-auto w-[248px] h-[248px] shrink-0 overflow-visible select-none"
+            className="mx-auto w-full max-w-[380px] h-[238px] overflow-visible select-none"
           >
-          {/* Reference concentric rings */}
-          {[0.33, 0.66, 1].map((f) => (
-            <circle
-              key={f}
-              cx={cx}
-              cy={cy}
-              r={innerR + (maxR - innerR) * f}
-              fill="none"
-              stroke={CHART_COLORS.border}
-              strokeDasharray="2,3"
-              strokeWidth={0.9}
-            />
-          ))}
+            {/* Reference concentric rings */}
+            {[0.33, 0.66, 1].map((f) => (
+              <circle
+                key={f}
+                cx={cx}
+                cy={cy}
+                r={innerR + (maxR - innerR) * f}
+                fill="none"
+                stroke={CHART_COLORS.border}
+                strokeDasharray="2,3"
+                strokeWidth={0.9}
+              />
+            ))}
 
-          {slices.map((sl, i) => {
-            const start = i * stepDeg + gapDeg / 2;
-            const end = (i + 1) * stepDeg - gapDeg / 2;
-            const mid = (start + end) / 2;
-            // Emphasize score gap so weakest items protrude unmistakably; keep min petal visible
-            const normGap = clampNum(sl.gapScore, 8, 100) / 100;
-            const outerR = innerR + 14 + (maxR - innerR - 14) * normGap;
-            const hitPath = describeDonutWedgePath(cx, cy, innerR - 4, maxR + 18, start, end);
-            const petalPath = describeDonutWedgePath(cx, cy, innerR, outerR, start, end);
-            const labelPos = polarToCartesian(cx, cy, maxR + 14, mid);
+            {slices.map((sl, i) => {
+              const start = i * stepDeg + gapDeg / 2;
+              const end = (i + 1) * stepDeg - gapDeg / 2;
+              const mid = (start + end) / 2;
+              const normGap = clampNum(sl.gapScore, 8, 100) / 100;
+              const outerR = innerR + 13 + (maxR - innerR - 13) * normGap;
+              const hitPath = describeDonutWedgePath(cx, cy, innerR - 4, maxR + 20, start, end);
+              const petalPath = describeDonutWedgePath(cx, cy, innerR, outerR, start, end);
+              const labelPos = polarToCartesian(cx, cy, maxR + 15, mid);
 
-            const isSelected =
-              effectiveGranularity === 'module'
-                ? selectedModuleIds.includes(sl.id)
-                : selectedConceptIds.includes(sl.id);
-            const isActive = activeSlice?.id === sl.id;
-            const fill = scorePctFillColor(sl.scorePct);
+              const isSelected =
+                effectiveGranularity === 'module'
+                  ? selectedModuleIds.includes(sl.id)
+                  : selectedConceptIds.includes(sl.id);
+              const isActive = activeSlice?.id === sl.id;
+              const fill = scorePctFillColor(sl.scorePct);
 
-            return (
-              <g
-                key={sl.id}
-                role="button"
-                tabIndex={0}
-                aria-label={`${sl.label}: ${sl.scorePct}%`}
-                onPointerEnter={(e) => {
-                  if (e.pointerType === 'mouse') setActiveSliceId(sl.id);
-                }}
-                onClick={(e) => {
-                  const isTouch =
-                    'pointerType' in e.nativeEvent &&
-                    (e.nativeEvent as PointerEvent).pointerType === 'touch';
-                  if (isTouch && activeSliceId !== sl.id) {
-                    // Touch-safe two-step: first tap pins 4D detail card
-                    setActiveSliceId(sl.id);
-                    return;
-                  }
-                  setActiveSliceId(sl.id);
-                  if (sl.isAggregateOthers) return;
-                  if (effectiveGranularity === 'module') onSelectModule(sl.id);
-                  else onSelectConcept(sl.id);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setActiveSliceId(sl.id);
-                    if (!sl.isAggregateOthers) {
-                      if (effectiveGranularity === 'module') onSelectModule(sl.id);
-                      else onSelectConcept(sl.id);
-                    }
-                  }
-                }}
-                className="cursor-pointer focus:outline-none"
-              >
-                {/* Generous full-wedge + outer-label hit target for touch & tiny petals */}
-                <path d={hitPath} fill="transparent" />
-                <path
-                  d={petalPath}
-                  fill={fill}
-                  fillOpacity={isSelected || isActive ? 0.86 : 0.52}
-                  stroke={isSelected ? CHART_COLORS.fg : fill}
-                  strokeWidth={isSelected ? 1.8 : 1.15}
-                  style={{ transition: 'fill-opacity 140ms ease' }}
-                />
-                {slices.length <= 10 && (
-                  <text
-                    x={labelPos.x}
-                    y={labelPos.y + 3}
-                    textAnchor={
-                      labelPos.x < cx - 8 ? 'end' : labelPos.x > cx + 8 ? 'start' : 'middle'
-                    }
-                    fontSize={9.5}
-                    fontWeight={isSelected || isActive ? 600 : 500}
-                    fill={isSelected ? CHART_COLORS.primary : CHART_COLORS.muted}
-                  >
-                    {truncateLabel(sl.label, 6)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-
-          {/* Hollow Center Readout */}
-          <circle cx={cx} cy={cy} r={innerR - 1} fill={CHART_COLORS.surface} />
-          <text
-            x={cx}
-            y={cy - 2}
-            textAnchor="middle"
-            fontSize={13}
-            fontWeight={700}
-            fill={activeSlice ? scorePctInkColor(activeSlice.scorePct) : CHART_COLORS.fg}
-            className="font-mono"
-          >
-            {activeSlice ? `${activeSlice.scorePct}%` : '—'}
-          </text>
-          <text
-            x={cx}
-            y={cy + 11}
-            textAnchor="middle"
-            fontSize={8.5}
-            fill={CHART_COLORS.muted}
-          >
-            {isEn ? 'Score' : '得分率'}
-          </text>
-        </svg>
-
-        {/* Pinned 4D Readout Panel (Desktop hover + Touch 1st-tap card) */}
-        {activeSlice && (
-          <div className="rounded-lg border border-border bg-surface-subtle/35 p-3 space-y-2 text-xs">
-            <div className="flex items-start justify-between gap-2">
-              <div className="font-semibold text-foreground leading-snug">{activeSlice.label}</div>
-              <Badge
-                variant={
-                  activeSlice.scorePct >= 80
-                    ? 'ok'
-                    : activeSlice.scorePct >= 60
-                      ? 'warn'
-                      : 'core'
-                }
-                className="tabular-nums shrink-0"
-              >
-                {activeSlice.scorePct}%
-              </Badge>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 text-[11px] tabular-nums">
-              <div className="rounded border border-border/70 bg-surface px-2 py-1">
-                <div className="text-muted-foreground">{isEn ? 'Gap' : '失分缺口'}</div>
-                <div className="font-mono font-semibold text-sem-core">{activeSlice.gapScore}%</div>
-              </div>
-              <div className="rounded border border-border/70 bg-surface px-2 py-1">
-                <div className="text-muted-foreground">{isEn ? 'Items / Miss' : '题数 / 失分'}</div>
-                <div className="font-mono font-semibold text-foreground">
-                  {activeSlice.questionCount} / {activeSlice.wrongCount}
-                </div>
-              </div>
-              <div className="rounded border border-border/70 bg-surface px-2 py-1">
-                <div className="text-muted-foreground">{isEn ? 'Avg Focus' : '均耗专注'}</div>
-                <div className="font-mono font-semibold text-foreground">
-                  {activeSlice.avgActiveSec}s
-                </div>
-              </div>
-              <div className="rounded border border-border/70 bg-surface px-2 py-1">
-                <div className="text-muted-foreground">{isEn ? 'Self Rating' : '笔记自评'}</div>
-                <div className="font-mono font-semibold text-foreground">
-                  {activeSlice.masteryScore > 0 ? `${activeSlice.masteryScore}%` : '—'}
-                </div>
-              </div>
-            </div>
-            {!activeSlice.isAggregateOthers && (
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                <Button
-                  size="xs"
-                  variant="soft"
-                  onClick={() => {
-                    if (effectiveGranularity === 'module') onSelectModule(activeSlice.id);
-                    else onSelectConcept(activeSlice.id);
+              return (
+                <g
+                  key={sl.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${sl.fullLabel}: ${sl.scorePct}%`}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === 'mouse') setActiveSliceId(sl.id);
                   }}
+                  onClick={(e) => {
+                    const isTouch =
+                      'pointerType' in e.nativeEvent &&
+                      (e.nativeEvent as PointerEvent).pointerType === 'touch';
+                    if (isTouch && activeSliceId !== sl.id) {
+                      setActiveSliceId(sl.id);
+                      return;
+                    }
+                    setActiveSliceId(sl.id);
+                    if (sl.isAggregateOthers) return;
+                    if (effectiveGranularity === 'module') onSelectModule(sl.id);
+                    else onSelectConcept(sl.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveSliceId(sl.id);
+                      if (!sl.isAggregateOthers) {
+                        if (effectiveGranularity === 'module') onSelectModule(sl.id);
+                        else onSelectConcept(sl.id);
+                      }
+                    }
+                  }}
+                  className="cursor-pointer focus:outline-none"
                 >
-                  {isEn ? 'Focus this slice' : '联动聚焦此项'}
-                </Button>
-                {effectiveGranularity === 'module' && (
-                  <Button
-                    size="xs"
-                    variant="outline"
+                  <path d={hitPath} fill="transparent" />
+                  <path
+                    d={petalPath}
+                    fill={fill}
+                    fillOpacity={isSelected || isActive ? 0.88 : 0.54}
+                    stroke={isSelected ? CHART_COLORS.fg : fill}
+                    strokeWidth={isSelected ? 1.8 : 1.15}
+                    style={{ transition: 'fill-opacity 140ms ease' }}
+                  />
+                  {slices.length <= 10 && (
+                    <text
+                      x={labelPos.x}
+                      y={labelPos.y + 3}
+                      textAnchor={
+                        labelPos.x < cx - 10 ? 'end' : labelPos.x > cx + 10 ? 'start' : 'middle'
+                      }
+                      fontSize={10}
+                      fontWeight={isSelected || isActive ? 600 : 500}
+                      fill={isSelected ? CHART_COLORS.primary : CHART_COLORS.muted}
+                    >
+                      {sl.shortLabel}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Hollow Center Readout */}
+            <circle cx={cx} cy={cy} r={innerR - 1} fill={CHART_COLORS.surface} />
+            <text
+              x={cx}
+              y={cy - 2}
+              textAnchor="middle"
+              fontSize={13}
+              fontWeight={700}
+              fill={activeSlice ? scorePctInkColor(activeSlice.scorePct) : CHART_COLORS.fg}
+              className="font-mono"
+            >
+              {activeSlice ? `${activeSlice.scorePct}%` : '—'}
+            </text>
+            <text
+              x={cx}
+              y={cy + 11}
+              textAnchor="middle"
+              fontSize={8.5}
+              fill={CHART_COLORS.muted}
+            >
+              {isEn ? 'Score' : '得分率'}
+            </text>
+          </svg>
+        </div>
+      </div>
+
+      {/* Single Unified Full-Width Detail Strip (Zero duplication; untruncated fullLabel + 4D metrics + direct focus action) */}
+      <div
+        data-testid="rose-detail-strip"
+        className="rounded-lg border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11.5px] space-y-1.5"
+      >
+        {activeSlice ? (
+          <>
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <span
+                title={activeSlice.fullLabel}
+                data-testid="rose-detail-full-title"
+                className="min-w-0 flex-1 truncate font-semibold text-foreground"
+              >
+                {activeSlice.fullLabel}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Badge
+                  size="compact"
+                  variant={
+                    activeSlice.scorePct >= 80
+                      ? 'ok'
+                      : activeSlice.scorePct >= 60
+                        ? 'warn'
+                        : 'core'
+                  }
+                  className="tabular-nums"
+                >
+                  {activeSlice.scorePct}%
+                </Badge>
+                {!activeSlice.isAggregateOthers && (
+                  <button
+                    type="button"
+                    data-testid="rose-detail-focus-btn"
+                    onClick={() => {
+                      if (effectiveGranularity === 'module') onSelectModule(activeSlice.id);
+                      else onSelectConcept(activeSlice.id);
+                    }}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary-soft/65 px-2 text-[10.5px] font-medium text-primary hover:bg-primary-soft transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {isEn ? 'Focus' : '联动聚焦'}
+                  </button>
+                )}
+                {!activeSlice.isAggregateOthers && effectiveGranularity === 'module' && (
+                  <button
+                    type="button"
                     onClick={() => {
                       onSelectModule(activeSlice.id);
                       setGranularity('concept');
                     }}
+                    className="inline-flex h-6 items-center rounded-md border border-border bg-surface px-2 text-[10.5px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    {isEn ? 'Drill concepts' : '展开看知识点'}
-                  </Button>
+                    {isEn ? 'Concepts' : '细看知识点'}
+                  </button>
                 )}
               </div>
-            )}
-          </div>
-        )}
-        </div>
-      </div>
-
-      {/* Symmetric Interactive Status Strip (Matches left dual-axis detail strip baseline) */}
-      <div
-        data-testid="rose-detail-strip"
-        className="flex min-h-[38px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/40 px-3 py-2 text-[11.5px]"
-      >
-        {activeSlice ? (
-          <>
-            <span className="font-medium text-foreground truncate max-w-[200px]">
-              {activeSlice.label}
-            </span>
-            <span className="font-mono text-muted-foreground tabular-nums">
-              {isEn
-                ? `Gap ${activeSlice.gapScore}% · ${activeSlice.wrongCount}/${activeSlice.questionCount} missed · Avg ${activeSlice.avgActiveSec}s`
-                : `缺口 ${activeSlice.gapScore}% · 失分 ${activeSlice.wrongCount}/${activeSlice.questionCount} 题 · 均耗 ${activeSlice.avgActiveSec}s`}
-            </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span>
+                {isEn ? 'Gap ' : '失分缺口 '}
+                <strong className="text-sem-core">{activeSlice.gapScore}%</strong>
+              </span>
+              <span>
+                {isEn ? 'Miss ' : '失分/总题 '}
+                <strong className="text-foreground">
+                  {activeSlice.wrongCount}/{activeSlice.questionCount}
+                </strong>
+              </span>
+              <span>
+                {isEn ? 'Avg ' : '均耗专注 '}
+                <strong className="text-foreground">{activeSlice.avgActiveSec}s</strong>
+              </span>
+              <span>
+                {isEn ? 'Self ' : '笔记自评 '}
+                <strong className="text-foreground">
+                  {activeSlice.masteryScore > 0 ? `${activeSlice.masteryScore}%` : '—'}
+                </strong>
+              </span>
+            </div>
           </>
         ) : (
           <span className="text-muted-foreground">
             {isEn
-              ? 'Click any petal to filter or inspect its concept trend inline below.'
-              : '点击任意花瓣即可联动筛选，或在下方同屏展开单知识点历次走势。'}
+              ? 'Click any petal to filter or inspect concepts inline below.'
+              : '点击任意花瓣即可联动筛选，支持多选并在下方同屏对比。'}
           </span>
         )}
       </div>
@@ -1259,7 +1280,13 @@ export function PacingPulseChart({
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [brushDrag, setBrushDrag] = useState<{ start: number; current: number } | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
+  const [brushDrag, setBrushDrag] = useState<{
+    start: number;
+    current: number;
+    startX: number;
+    movedPx: number;
+  } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const pts = pacing.points;
@@ -1323,10 +1350,13 @@ export function PacingPulseChart({
     return clampNum(Math.floor(relX / Math.max(1, slotW)), 0, pts.length - 1);
   };
 
-  const hoveredPoint = hoveredIdx !== null ? pts[hoveredIdx] : null;
-  const brushRange: [number, number] | null = brushDrag
-    ? [Math.min(brushDrag.start, brushDrag.current), Math.max(brushDrag.start, brushDrag.current)]
-    : null;
+  const inspectedIdx = hoveredIdx ?? pinnedIdx;
+  const hoveredPoint = inspectedIdx !== null ? pts[inspectedIdx] ?? null : null;
+  const pinnedPoint = pinnedIdx !== null ? pts[pinnedIdx] ?? null : null;
+  const brushRange: [number, number] | null =
+    brushDrag && brushDrag.movedPx >= 6
+      ? [Math.min(brushDrag.start, brushDrag.current), Math.max(brushDrag.start, brushDrag.current)]
+      : null;
 
   const avgDeltaPct =
     pacing.avgEstimatedSec > 0
@@ -1422,7 +1452,7 @@ export function PacingPulseChart({
         </div>
       </div>
 
-      {/* Interactive SVG with Desktop Drag-Brush */}
+      {/* Interactive SVG with Desktop Drag-Brush (Decoupled from Drawer Open to prevent accidental pops) */}
       <svg
         ref={svgRef}
         viewBox={`0 0 ${svgW} ${svgH}`}
@@ -1433,23 +1463,34 @@ export function PacingPulseChart({
           if (e.pointerType !== 'mouse' || e.button !== 0) return;
           e.currentTarget.setPointerCapture?.(e.pointerId);
           const idx = clientXToSlotIdx(e.clientX);
-          setBrushDrag({ start: idx, current: idx });
+          setBrushDrag({ start: idx, current: idx, startX: e.clientX, movedPx: 0 });
         }}
         onPointerMove={(e) => {
           if (!brushDrag) return;
           const idx = clientXToSlotIdx(e.clientX);
-          if (idx !== brushDrag.current) setBrushDrag({ ...brushDrag, current: idx });
+          const movedPx = Math.max(brushDrag.movedPx, Math.abs(e.clientX - brushDrag.startX));
+          if (idx !== brushDrag.current || movedPx !== brushDrag.movedPx) {
+            setBrushDrag({ ...brushDrag, current: idx, movedPx });
+          }
         }}
         onPointerUp={(e) => {
           if (!brushDrag) return;
           e.currentTarget.releasePointerCapture?.(e.pointerId);
           const lo = Math.min(brushDrag.start, brushDrag.current);
           const hi = Math.max(brushDrag.start, brushDrag.current);
+          const wasDrag = brushDrag.movedPx >= 6;
           setBrushDrag(null);
-          if (hi - lo >= 1) {
+          if (wasDrag && hi - lo >= 1) {
             onSelectRange([pts[lo].index, pts[hi].index]);
-          } else if (pts[lo] && onClickQuestion) {
-            onClickQuestion(pts[lo].questionId);
+          } else if (!wasDrag && pts[lo]) {
+            // Single click pins question safely in readout bar (never abruptly opens drawer!)
+            setPinnedIdx((prev) => (prev === lo ? null : lo));
+          }
+        }}
+        onDoubleClick={(e) => {
+          const idx = clientXToSlotIdx(e.clientX);
+          if (pts[idx] && onClickQuestion) {
+            onClickQuestion(pts[idx].questionId);
           }
         }}
         onPointerLeave={() => {
@@ -1560,7 +1601,9 @@ export function PacingPulseChart({
                 height={Math.max(2, barH)}
                 rx={2.5}
                 fill={fill}
-                fillOpacity={!inActiveSlice ? 0.2 : hoveredIdx === i ? 0.95 : 0.72}
+                fillOpacity={!inActiveSlice ? 0.2 : hoveredIdx === i || pinnedIdx === i ? 0.95 : 0.72}
+                stroke={pinnedIdx === i ? CHART_COLORS.fg : 'none'}
+                strokeWidth={pinnedIdx === i ? 1.4 : 0}
               />
               {p.isTimeSink && (
                 <circle cx={cx} cy={Math.max(padT + 3, y - 5)} r={2.5} fill={CHART_COLORS.core} />
@@ -1594,38 +1637,54 @@ export function PacingPulseChart({
         )}
       </svg>
 
-      {/* Hover / Stamina Readout */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/35 px-3 py-1.5 text-[11px] tabular-nums">
+      {/* Hover / Pinned Readout Bar (Explicit Safe Question Drawer Trigger — Zero Accidental Opens) */}
+      <div
+        data-testid="pacing-readout-bar"
+        className="flex min-h-[34px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/35 px-3 py-1.5 text-[11px] tabular-nums"
+      >
         {hoveredPoint ? (
           <>
-            <span className="font-medium text-foreground">
-              Q{hoveredPoint.index + 1} ·{' '}
-              {hoveredPoint.isCorrect
-                ? isEn
-                  ? 'Correct'
-                  : '正确'
-                : hoveredPoint.answered
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="font-medium text-foreground">
+                Q{hoveredPoint.index + 1} ·{' '}
+                {hoveredPoint.isCorrect
                   ? isEn
-                    ? 'Missed'
-                    : '失分'
-                  : isEn
-                    ? 'Unanswered'
-                    : '未作答'}
-            </span>
-            <span className="font-mono text-muted-foreground">
-              {isEn
-                ? `Focus ${hoveredPoint.actualSec}s / Budget ${hoveredPoint.estimatedSec}s${hoveredPoint.idleSec > 0 ? ` (+${hoveredPoint.idleSec}s away)` : ''}`
-                : `专注 ${hoveredPoint.actualSec}s / 建议 ${hoveredPoint.estimatedSec}s${hoveredPoint.idleSec > 0 ? `（离屏 ${hoveredPoint.idleSec}s）` : ''}`}
-            </span>
+                    ? 'Correct'
+                    : '正确'
+                  : hoveredPoint.answered
+                    ? isEn
+                      ? 'Missed'
+                      : '失分'
+                    : isEn
+                      ? 'Unanswered'
+                      : '未作答'}
+              </span>
+              <span className="font-mono text-muted-foreground">
+                {isEn
+                  ? `Focus ${hoveredPoint.actualSec}s / Budget ${hoveredPoint.estimatedSec}s${hoveredPoint.idleSec > 0 ? ` (+${hoveredPoint.idleSec}s away)` : ''}`
+                  : `专注 ${hoveredPoint.actualSec}s / 建议 ${hoveredPoint.estimatedSec}s${hoveredPoint.idleSec > 0 ? `（离屏 ${hoveredPoint.idleSec}s）` : ''}`}
+              </span>
+            </div>
+            {onClickQuestion && pinnedPoint && (
+              <button
+                type="button"
+                data-testid="pacing-open-pinned-question-btn"
+                onClick={() => onClickQuestion(pinnedPoint.questionId)}
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary-soft/65 px-2 text-[10.5px] font-medium text-primary hover:bg-primary-soft transition-colors cursor-pointer"
+              >
+                <span>{isEn ? `Inspect Q${pinnedPoint.index + 1}` : `查看 Q${pinnedPoint.index + 1} 原题`}</span>
+                <ArrowUpRight className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              </button>
+            )}
           </>
         ) : (
           <span className="text-muted-foreground">
             {isEn
-              ? 'Drag across bars on desktop or tap quick range pills to filter questions by stage.'
-              : '桌面端可按住拖拽框选任意题段，触屏可点击上方快捷区间胶囊即时筛选。'}
+              ? 'Drag bars to filter a stage · Click a bar to inspect safely (or double-click for drawer).'
+              : '拖拽柱子框选题段筛选 · 单击锁定下方信息条（防误触抽屉），双击或点按钮查看原题。'}
           </span>
         )}
-        {pacing.endCollapseDetected && (
+        {pacing.endCollapseDetected && !pinnedPoint && (
           <span className="font-medium text-sem-core">
             {isEn ? 'Late-stage drop detected' : '后段正确率明显滑坡'}
           </span>
@@ -2304,6 +2363,200 @@ export function TypeTimingDrilldownChart({
 // ---------------------------------------------------------------------------
 // 8. Single-Concept Longitudinal Profile Chart
 // ---------------------------------------------------------------------------
+
+export function MultiConceptComparisonDock({
+  rows,
+  onDrillSingle,
+  onOpenNote,
+  onClose,
+}: {
+  rows: readonly ConceptRemediationRow[];
+  onDrillSingle: (conceptId: string) => void;
+  onOpenNote: (conceptId: string) => void;
+  onClose: () => void;
+}) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+  const sorted = useMemo(
+    () =>
+      [...rows].sort(
+        (a, b) => b.gapScore - a.gapScore || b.missedQuestionIds.length - a.missedQuestionIds.length,
+      ),
+    [rows],
+  );
+  const avgScore =
+    sorted.length > 0
+      ? Math.round(sorted.reduce((s, r) => s + r.scorePct, 0) / sorted.length)
+      : 0;
+  const totalMissed = sorted.reduce((s, r) => s + r.missedQuestionIds.length, 0);
+  const totalDueCards = sorted.reduce((s, r) => s + r.dueCardCount, 0);
+
+  return (
+    <div data-testid="multi-concept-comparison-dock" className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h4 className="text-xs font-semibold text-foreground">
+            {isEn
+              ? `Multi-Concept Comparison (${sorted.length} selected)`
+              : `已选 ${sorted.length} 个知识点横向对比剖析`}
+          </h4>
+          <p className="text-[11px] text-muted-foreground tabular-nums">
+            {isEn
+              ? `Avg score ${avgScore}% · ${totalMissed} missed items across selection · ${totalDueCards} due flashcards · Click any row for its trend`
+              : `所选平均得分率 ${avgScore}% · 合计失分 ${totalMissed} 题 · 关联待复闪卡 ${totalDueCards} 张 · 点击任一行查看单点历次走势`}
+          </p>
+        </div>
+        <Button size="xs" variant="outline" onClick={onClose}>
+          {isEn ? 'Close comparison' : '收起对比'}
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        {sorted.map((row) => (
+          <div
+            key={row.conceptId}
+            data-testid={`multi-concept-row-${row.conceptId}`}
+            className="flex flex-col justify-between gap-1.5 rounded-lg border border-border/80 bg-surface p-2.5 text-xs"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => onDrillSingle(row.conceptId)}
+                className="min-w-0 flex-1 text-left font-medium text-foreground hover:text-primary transition-colors cursor-pointer line-clamp-1"
+                title={isEn ? row.titleEn : row.titleZh}
+              >
+                {isEn ? row.titleEn : row.titleZh}
+              </button>
+              <span
+                className="shrink-0 font-mono text-[11px] font-semibold tabular-nums"
+                style={{ color: scorePctInkColor(row.scorePct) }}
+              >
+                {row.scorePct}%
+              </span>
+            </div>
+
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${clampNum(row.scorePct, 4, 100)}%`,
+                  backgroundColor: scorePctFillColor(row.scorePct),
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted-foreground tabular-nums">
+              <span className="font-mono">
+                {isEn
+                  ? `Gap ${row.gapScore}% · Miss ${row.missedQuestionIds.length}/${row.questionIds.length} · ${row.avgActiveSec}s · ${row.dueCardCount} due`
+                  : `缺口 ${row.gapScore}% · 失分 ${row.missedQuestionIds.length}/${row.questionIds.length} · 均耗 ${row.avgActiveSec}s · 待复 ${row.dueCardCount}`}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onDrillSingle(row.conceptId)}
+                  className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary-soft/60 cursor-pointer"
+                >
+                  {isEn ? 'Trend' : '看走势'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenNote(row.conceptId)}
+                  className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                >
+                  {isEn ? 'Card' : '原卡'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function MultiTypeComparisonDock({
+  types,
+  onDrillSingleType,
+  onClose,
+}: {
+  types: readonly AssessmentTypeDiagnostic[];
+  onDrillSingleType: (type: AssessmentType) => void;
+  onClose: () => void;
+}) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+  const sorted = useMemo(
+    () => [...types].sort((a, b) => a.accuracyPct - b.accuracyPct || b.avgActiveSec - a.avgActiveSec),
+    [types],
+  );
+
+  return (
+    <div data-testid="multi-type-comparison-dock" className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h4 className="text-xs font-semibold text-foreground">
+            {isEn
+              ? `Multi-Type Comparison (${sorted.length} selected)`
+              : `已选 ${sorted.length} 类考察题型横向对比`}
+          </h4>
+          <p className="text-[11px] text-muted-foreground">
+            {isEn
+              ? 'Sorted from lowest to highest accuracy · Click any type to inspect per-question timing.'
+              : '按得分率由低到高排序 · 点击任意题型查看逐题耗时明细。'}
+          </p>
+        </div>
+        <Button size="xs" variant="outline" onClick={onClose}>
+          {isEn ? 'Close comparison' : '收起对比'}
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        {sorted.map((t) => {
+          const timeDelta = t.avgActiveSec - t.avgBudgetSec;
+          return (
+            <button
+              key={t.type}
+              type="button"
+              onClick={() => onDrillSingleType(t.type)}
+              className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-surface p-2.5 text-left text-xs hover:border-primary/45 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">
+                  {isEn ? t.labelEn : t.labelZh}
+                </span>
+                <span
+                  className="font-mono font-semibold tabular-nums"
+                  style={{ color: scorePctInkColor(t.accuracyPct) }}
+                >
+                  {t.accuracyPct}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${clampNum(t.accuracyPct, 4, 100)}%`,
+                    backgroundColor: scorePctFillColor(t.accuracyPct),
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                <span>
+                  {isEn ? `${t.questionCount} items` : `${t.questionCount} 题`}
+                </span>
+                <span>
+                  {t.avgActiveSec}s / {t.avgBudgetSec}s
+                  {timeDelta > 0 ? ` (+${timeDelta}s)` : ''}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function ConceptLongitudinalChart({
   conceptRow,

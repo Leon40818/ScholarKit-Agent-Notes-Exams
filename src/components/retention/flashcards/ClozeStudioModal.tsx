@@ -68,6 +68,8 @@ import {
   type EditorSelectionTransformResult,
 } from '@/lib/flashcard-markdown';
 import { useI18n } from '@/lib/i18n';
+import { isPersonalFlashcard } from '@/lib/flashcard-preview';
+import { resolveSystemCardEditableSources } from '@/lib/minimal-text-patch';
 import { usePopoverEscapeStack } from '@/lib/popover-stack';
 import { Button } from '@/components/ui/button';
 import {
@@ -151,6 +153,9 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     getConceptUserMnemonic,
     addCustomFsrsCard,
     updateCustomFsrsCard,
+    getSystemCardSeedBaseline,
+    saveSystemCardPatch,
+    revertSystemCardToOriginal,
     showToast,
   } = useStudy();
   const {
@@ -263,6 +268,12 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     return fsrsCards.find((c) => c.id === seed.editingCardId) ?? null;
   }, [fsrsCards, seed]);
 
+  const isEditingSystemCard = Boolean(editingCard && !isPersonalFlashcard(editingCard));
+  const systemCardBaseline = useMemo(
+    () => (editingCard && isEditingSystemCard ? getSystemCardSeedBaseline(editingCard.id) : null),
+    [editingCard, getSystemCardSeedBaseline, isEditingSystemCard],
+  );
+
   const resolvedConceptId = seed?.conceptId || editingCard?.conceptId || undefined;
   const linkedConceptRecord = resolvedConceptId
     ? activeCourse.concepts[resolvedConceptId] ?? null
@@ -300,6 +311,22 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     setPreviewHideSignal(0);
 
     if (seed.mode === 'edit' && editingCard) {
+      if (isEditingSystemCard) {
+        const sources = resolveSystemCardEditableSources(
+          systemCardBaseline ?? editingCard,
+          editingCard.contentPatch,
+        );
+        setCardTitle(sources.title);
+        setFrontMarkdown(sources.frontSource);
+        setBackMarkdown(sources.backSource);
+        setAutoDeriveBack(editingCard.contentPatch?.autoDeriveBackFromFront ?? false);
+        setSelectedHighlightColors([]);
+        setIncludeDefaultClozes(false);
+        setIsLongNoHighlightTipVisible(false);
+        resetEditorHistory();
+        setSyncToConceptBody(false);
+        return;
+      }
       setCardTitle(editingCard.title);
       const initialFront =
         editingCard.frontMarkdown !== undefined
@@ -341,7 +368,18 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     setIsLongNoHighlightTipVisible(built.isLongNoHighlightSelection);
     setSyncToConceptBody(Boolean(resolvedConceptId));
     resetEditorHistory();
-  }, [editingCard, getCardLinkedInlineClozes, isEn, linkedConcept, open, resetEditorHistory, resolvedConceptId, seed]);
+  }, [
+    editingCard,
+    getCardLinkedInlineClozes,
+    isEditingSystemCard,
+    isEn,
+    linkedConcept,
+    open,
+    resetEditorHistory,
+    resolvedConceptId,
+    seed,
+    systemCardBaseline,
+  ]);
 
   // Restore textarea cursor/selection synchronously after programmatic toolbar edits
   useEffect(() => {
@@ -869,6 +907,25 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
       let targetCardId = editingCard?.id ?? '';
 
       if (seed?.mode === 'edit' && editingCard) {
+        if (isEditingSystemCard) {
+          const hasDelta = await saveSystemCardPatch(editingCard.id, {
+            title: resolvedTitle,
+            frontSource: trimmedFront,
+            backSource: backMarkdown,
+            autoDeriveBackFromFront: autoDeriveBack,
+          });
+          handleClose();
+          showToast(
+            hasDelta
+              ? isEn
+                ? 'Saved minimal edit patch (review progress preserved)'
+                : '已保存系统卡最简补丁修改（复习进度完整保留）'
+              : isEn
+                ? 'Matches original course card (patch cleared)'
+                : '内容已与课件原版一致，自动清除多余补丁',
+          );
+          return;
+        }
         await updateCustomFsrsCard(editingCard.id, {
           title: resolvedTitle,
           frontHtml: compiled.frontHtml,
@@ -1209,6 +1266,7 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                       isEn={isEn}
                       resolvedMnemonic={previewMnemonic}
                       annotations={previewAnnotations}
+                      scrollMode="flow"
                       className="px-4 sm:px-5 py-4"
                     />
                   ) : (
@@ -1935,10 +1993,10 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
             </section>
           </div>
 
-          {/* Bottom Action Bar: Sync-to-Concept-Body Checkbox + Cancel + Primary Save */}
+          {/* Bottom Action Bar: Sync-to-Concept-Body Checkbox (or System Revert) + Cancel + Primary Save */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3 sm:px-5">
-            <div className="min-w-0">
-              {resolvedConceptId && (
+            <div className="min-w-0 flex flex-wrap items-center gap-2">
+              {!isEditingSystemCard && resolvedConceptId && (
                 <FilterCheckbox
                   size="sm"
                   tone="primary"
@@ -1947,6 +2005,36 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
                   label={t('clozeStudio.syncToConceptBody')}
                   data-testid="cloze-studio-sync-body-checkbox"
                 />
+              )}
+              {isEditingSystemCard && editingCard && (
+                <>
+                  <span className="text-[11px] text-muted-foreground">
+                    {isEn
+                      ? 'System card · Saved as minimal delta patch'
+                      : '系统闪卡 · 以最简差异补丁存储，不损复习进度'}
+                  </span>
+                  {editingCard.contentPatch && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      data-testid="cloze-studio-revert-system-btn"
+                      onClick={() => {
+                        void revertSystemCardToOriginal(editingCard.id).then(() => {
+                          handleClose();
+                          showToast(
+                            isEn
+                              ? 'Restored original course flashcard'
+                              : '已还原为课件原版闪卡（复习进度保留）',
+                          );
+                        });
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      {isEn ? 'Restore original' : '还原课件原版'}
+                    </Button>
+                  )}
+                </>
               )}
             </div>
 

@@ -205,6 +205,140 @@ export function extractFlashcardBackExcerpt(
   return { text, truncated: false };
 }
 
+export interface FlashcardBackContentBlock {
+  kind: 'headline' | 'bullet' | 'paragraph';
+  text: string;
+}
+
+export interface FlashcardStructuredBackPreview {
+  blocks: FlashcardBackContentBlock[];
+  truncated: boolean;
+  density: 'compact' | 'medium' | 'rich';
+}
+
+/**
+ * Extracts structured paragraphs & bullet items from a flashcard's back face so the
+ * Pre-Exam Masonry Skim view reflects true organic height variation (short crisp cards,
+ * medium bullet cards, and tall rich explanation cards with soft overflow truncation).
+ */
+export function extractFlashcardBackBlocks(
+  card: Pick<StoredFsrsCard, 'cardType' | 'backHtml' | 'frontMarkdown' | 'frontHtml' | 'title'>,
+  options: { maxBlocks?: number; maxChars?: number } = {},
+): FlashcardStructuredBackPreview {
+  const maxBlocks = options.maxBlocks ?? 5;
+  const maxChars = options.maxChars ?? 560;
+  const rawBlocks: FlashcardBackContentBlock[] = [];
+
+  if (card.backHtml && card.backHtml.trim()) {
+    let html = card.backHtml
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+    html = stripKatexToLatexText(html);
+
+    // Split on structural block tags while keeping list items distinct from paragraphs
+    const blockRe = /<(li|p|h[1-6]|blockquote)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    let m: RegExpExecArray | null;
+    const seen = new Set<string>();
+    while ((m = blockRe.exec(html)) !== null) {
+      const tag = m[1].toLowerCase();
+      const inner = decodeBasicHtmlEntities(
+        m[2]
+          .replace(/<\s*br\s*\/?>/gi, ' ')
+          .replace(/<[^>]+>/g, ' '),
+      )
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!inner) continue;
+      const dedupeKey = inner.slice(0, 80);
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const isClozeLeadAnswer =
+        rawBlocks.length === 0 &&
+        card.cardType === 'cloze' &&
+        tag === 'p' &&
+        inner.length <= 96;
+      const kind: FlashcardBackContentBlock['kind'] =
+        isClozeLeadAnswer || tag.startsWith('h')
+          ? 'headline'
+          : tag === 'li'
+            ? 'bullet'
+            : 'paragraph';
+      rawBlocks.push({ kind, text: inner });
+    }
+  } else if (card.frontMarkdown && card.frontMarkdown.trim()) {
+    const lines = card.frontMarkdown
+      .replace(/\{\{(?:@[a-z]+\|)?([^}]+?)\}\}/gi, (_m, inner: string) => {
+        const sep = inner.indexOf('::');
+        return (sep >= 0 ? inner.slice(0, sep) : inner).trim();
+      })
+      .replace(/==[a-z]+:([\s\S]*?)==/gi, '$1')
+      .replace(/\[(?:red|yellow|green|blue|purple):([\s\S]*?)\]/gi, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/(\*\*|\*|~~|\+\+)/g, '')
+      .split(/\r?\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (const line of lines) {
+      if (/^[-*+•]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
+        rawBlocks.push({ kind: 'bullet', text: line.replace(/^(?:[-*+•]|\d+\.)\s+/, '').trim() });
+      } else {
+        rawBlocks.push({ kind: 'paragraph', text: line.replace(/^#{1,6}\s+/, '').trim() });
+      }
+    }
+  }
+
+  if (rawBlocks.length === 0) {
+    const fallback = extractFlashcardBackExcerpt(card, maxChars);
+    const blocks: FlashcardBackContentBlock[] = fallback.text
+      ? [{ kind: 'paragraph', text: fallback.text }]
+      : [];
+    return {
+      blocks,
+      truncated: fallback.truncated,
+      density: fallback.text.length <= 90 ? 'compact' : fallback.text.length <= 240 ? 'medium' : 'rich',
+    };
+  }
+
+  const out: FlashcardBackContentBlock[] = [];
+  let usedChars = 0;
+  let truncated = false;
+
+  for (let i = 0; i < rawBlocks.length; i++) {
+    if (out.length >= maxBlocks) {
+      truncated = true;
+      break;
+    }
+    const blk = rawBlocks[i];
+    const remaining = maxChars - usedChars;
+    if (remaining <= 24) {
+      truncated = true;
+      break;
+    }
+    if (blk.text.length > remaining) {
+      out.push({
+        kind: blk.kind,
+        text: `${blk.text.slice(0, Math.max(20, remaining - 1)).trimEnd()}…`,
+      });
+      usedChars = maxChars;
+      truncated = true;
+      break;
+    }
+    out.push(blk);
+    usedChars += blk.text.length;
+  }
+
+  const density: FlashcardStructuredBackPreview['density'] =
+    out.length <= 1 && usedChars <= 100
+      ? 'compact'
+      : out.length <= 3 && usedChars <= 260
+        ? 'medium'
+        : 'rich';
+
+  return { blocks: out, truncated, density };
+}
+
 export function formatCardDueSummary(
   card: StoredFsrsCard,
   nowMs: number,

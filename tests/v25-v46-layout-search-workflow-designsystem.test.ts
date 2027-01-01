@@ -151,12 +151,11 @@ test('V25-1: Batch 1 layout symmetry, zero-reflow sidebars, 3-layer KnowledgeCar
       !appShell.includes("locale === 'en' ? 'Reveal' : '全揭晓'"),
     'AppShell cloze toggle must be fixed-width zero-shift without dynamic Reveal/Hide injection',
   );
+  const clozePos = appShell.indexOf('<TopbarClozeSplitControl');
   assert.ok(
-    appShell.indexOf('data-testid="topbar-language-mode-control"') <
-      appShell.indexOf('data-testid="topbar-cloze-toggle"') &&
-      appShell.indexOf('data-testid="topbar-cloze-toggle"') <
-        appShell.indexOf('data-testid="topbar-filter-toggle"'),
-    'AppShell center group must place View sliders -> Cloze toggle -> Filter trigger in order',
+    appShell.indexOf('data-testid="topbar-language-mode-control"') < clozePos &&
+      clozePos < appShell.indexOf('data-testid="topbar-filter-toggle"'),
+    'AppShell center group must place View sliders -> Cloze split control -> Filter trigger in order',
   );
   assert.ok(
     appShell.indexOf('data-testid="open-command-palette-btn"') <

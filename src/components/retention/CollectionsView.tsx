@@ -136,6 +136,7 @@ export function CollectionsView() {
     fsrsCards,
     openAiTutor,
     clozeEnabled,
+    clozeVisibilityMode,
     toggleClozeEnabled,
     clozeRevealSignal,
     clozeHideSignal,
@@ -939,32 +940,42 @@ export function CollectionsView() {
               })}
             </div>
 
-            <button
-              type="button"
-              data-testid="collections-cloze-toggle"
-              aria-pressed={clozeEnabled}
-              onClick={toggleClozeEnabled}
-              className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs whitespace-nowrap transition-colors cursor-pointer',
-                'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                clozeEnabled
-                  ? 'border-primary/45 bg-primary-soft text-primary font-medium'
-                  : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
-              )}
-            >
-              {clozeEnabled ? (
-                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              ) : (
-                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              )}
-              <span>{locale === 'en' ? 'Cloze All' : '全部挖空'}</span>
-            </button>
+            {clozeVisibilityMode !== 'none' && (
+              <button
+                type="button"
+                data-testid="collections-cloze-toggle"
+                aria-pressed={clozeEnabled}
+                onClick={toggleClozeEnabled}
+                className={cn(
+                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs whitespace-nowrap transition-colors cursor-pointer',
+                  'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  clozeEnabled
+                    ? 'border-primary/45 bg-primary-soft text-primary font-medium'
+                    : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+                )}
+              >
+                {clozeEnabled ? (
+                  <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                ) : (
+                  <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                )}
+                <span>
+                  {clozeVisibilityMode === 'custom_only'
+                    ? locale === 'en'
+                      ? 'My Clozes'
+                      : '仅我的挖空'
+                    : locale === 'en'
+                      ? 'Cloze All'
+                      : '全部挖空'}
+                </span>
+              </button>
+            )}
           </div>
         )}
       </section>
 
       {/* Active Cloze Status Banner (matches ModuleView — keeps cloze button fixed-width with zero jump) */}
-      {clozeEnabled && activeIds.length > 0 && (
+      {clozeEnabled && clozeVisibilityMode !== 'none' && activeIds.length > 0 && (
         <div
           data-testid="collections-cloze-banner"
           className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary-soft/35 px-4 py-2 text-xs"

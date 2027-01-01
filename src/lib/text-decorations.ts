@@ -1060,11 +1060,30 @@ function decorateBlockElement(
   }
 }
 
+export type ClozeVisibilityMode = 'all' | 'custom_only' | 'none';
+
+/**
+ * Canonical annotation ordering across the entire app:
+ * Pinned annotations always lead (newest pinned first), followed by unpinned items sorted by recency.
+ */
+export function sortAnnotationsPinnedFirst<
+  T extends Pick<ConceptAnnotationRecord, 'pinned' | 'updatedAt' | 'createdAt'>,
+>(annotations: readonly T[]): T[] {
+  return [...annotations].sort((a, b) => {
+    const pa = a.pinned ? 1 : 0;
+    const pb = b.pinned ? 1 : 0;
+    if (pb !== pa) return pb - pa;
+    return (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt);
+  });
+}
+
 export interface DecorateHtmlOffscreenOptions {
   highlights?: readonly TextHighlightRecord[];
   annotations?: readonly ConceptAnnotationRecord[];
   customClozes?: readonly CustomInlineClozeRecord[];
   suppressedClozeIds?: ReadonlySet<string> | readonly string[];
+  /** Controls visibility of system & custom clozes while strictly preserving highlights & annotations. */
+  clozeVisibilityMode?: ClozeVisibilityMode;
   colorLegends?: StudyColorLegends | null;
   langSide?: 'en' | 'zh';
   masked?: boolean;
@@ -1116,9 +1135,15 @@ export function decorateHtmlOffscreen(
     });
   }
 
-  const customClozes = (options.customClozes ?? []).filter(
-    (cc) => !options.langSide || cc.lang === options.langSide,
-  );
+  const clozeVisibilityMode: ClozeVisibilityMode = options.clozeVisibilityMode ?? 'all';
+  const hideAllSystemClozes = clozeVisibilityMode !== 'all';
+  const hideAllCustomClozes = clozeVisibilityMode === 'none';
+
+  const customClozes = hideAllCustomClozes
+    ? []
+    : (options.customClozes ?? []).filter(
+        (cc) => !options.langSide || cc.lang === options.langSide,
+      );
 
   const suppressedSet: ReadonlySet<string> =
     options.suppressedClozeIds instanceof Set
@@ -1142,16 +1167,20 @@ export function decorateHtmlOffscreen(
   tpl.innerHTML = safeHtml;
   const root = tpl.content;
 
-  // Stage 0: Flatten suppressed system clozes (zero hover `×` injection; selection menu handles deletion)
+  // Stage 0: Flatten suppressed OR mode-hidden system clozes (preserves inner text for highlights & annotations!)
   if (hasSystemClozeMarkup) {
     const sysClozes = Array.from(root.querySelectorAll<HTMLElement>('.sk-cloze[data-cloze-id]'));
     for (const el of sysClozes) {
       const clozeId = el.getAttribute('data-cloze-id')?.trim();
       if (!clozeId) continue;
 
-      if (suppressedSet.has(clozeId)) {
+      if (hideAllSystemClozes || suppressedSet.has(clozeId)) {
         const flatSpan = document.createElement('span');
-        flatSpan.setAttribute('data-sk-suppressed-cloze-id', clozeId);
+        if (suppressedSet.has(clozeId)) {
+          flatSpan.setAttribute('data-sk-suppressed-cloze-id', clozeId);
+        } else {
+          flatSpan.setAttribute('data-sk-hidden-sys-cloze-id', clozeId);
+        }
         while (el.firstChild) {
           flatSpan.appendChild(el.firstChild);
         }

@@ -11,6 +11,7 @@
 import type { CompiledConceptBlock } from '@schema/index';
 import type { StoredFsrsCard } from '@/engine/db';
 import type { UiLocale } from '@/lib/i18n';
+import { replaySystemCardPatch } from '@/lib/minimal-text-patch';
 
 export interface ConceptRecallCues {
   examFocus?: string;
@@ -270,8 +271,44 @@ export function buildConceptCardFrontHtml(
 }
 
 /**
- * Hot-refreshes a persisted seeded concept flashcard's front/back HTML & module metadata
- * while 100% preserving all personal FSRS scheduling state, flags, stars, mnemonics & boost metadata.
+ * Hot-refreshes a persisted seeded system flashcard (`concept` or `cloze`) against latest compiled
+ * course HTML while replaying any squashed `contentPatch` and 100% preserving all personal FSRS
+ * scheduling state, flags, stars, mnemonics, boost metadata, and soft-delete tombstone (`deletedAt`).
+ */
+export function mergeSeededSystemCardPreservingProgress(
+  existing: StoredFsrsCard,
+  seeded: StoredFsrsCard,
+): StoredFsrsCard {
+  if (existing.id !== seeded.id) {
+    return existing;
+  }
+  const replayed = existing.contentPatch
+    ? replaySystemCardPatch(seeded, existing.contentPatch)
+    : {
+        title: seeded.title,
+        frontHtml: seeded.frontHtml,
+        backHtml: seeded.backHtml,
+      };
+  if (
+    existing.frontHtml === replayed.frontHtml &&
+    existing.backHtml === replayed.backHtml &&
+    existing.title === replayed.title &&
+    existing.moduleId === seeded.moduleId
+  ) {
+    return existing;
+  }
+  return {
+    ...existing,
+    title: replayed.title,
+    moduleId: seeded.moduleId,
+    moduleIds: seeded.moduleIds,
+    frontHtml: replayed.frontHtml,
+    backHtml: replayed.backHtml,
+  };
+}
+
+/**
+ * Backward-compatible concept-card wrapper around `mergeSeededSystemCardPreservingProgress`.
  */
 export function mergeSeededConceptCardPreservingProgress(
   existing: StoredFsrsCard,
@@ -280,20 +317,5 @@ export function mergeSeededConceptCardPreservingProgress(
   if (existing.cardType !== 'concept' || existing.id !== seeded.id) {
     return existing;
   }
-  if (
-    existing.frontHtml === seeded.frontHtml &&
-    existing.backHtml === seeded.backHtml &&
-    existing.title === seeded.title &&
-    existing.moduleId === seeded.moduleId
-  ) {
-    return existing;
-  }
-  return {
-    ...existing,
-    title: seeded.title,
-    moduleId: seeded.moduleId,
-    moduleIds: seeded.moduleIds,
-    frontHtml: seeded.frontHtml,
-    backHtml: seeded.backHtml,
-  };
+  return mergeSeededSystemCardPreservingProgress(existing, seeded);
 }

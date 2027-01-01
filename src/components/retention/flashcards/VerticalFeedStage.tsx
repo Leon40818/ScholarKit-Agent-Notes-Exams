@@ -2,21 +2,33 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
+  ChevronUp,
+  Edit3,
+  EyeOff,
   Flag,
   Lightbulb,
   MessageSquare,
   MoreHorizontal,
+  PauseCircle,
   RotateCcw,
   Star,
+  Tag,
+  Trash2,
 } from 'lucide-react';
-import type { CompiledConceptBlock } from '@schema/index';
+import type { CompiledConceptBlock, MasteryStatus } from '@schema/index';
 import type { ConceptAnnotationRecord, StoredFsrsCard } from '@/engine/db';
 import type { GradePreview, ReviewGradeKey } from '@/engine/fsrs';
 import { useColorLegends } from '@/engine/study-context';
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_META } from '@/lib/flags';
-import type { QuickNextRating } from '@/lib/fsrs-session';
+import {
+  resolveVisibleRailBuckets,
+  type FlashcardRailActionId,
+  type FlashcardRailLayoutConfig,
+  type QuickNextRating,
+} from '@/lib/fsrs-session';
 import { Button } from '@/components/ui/button';
+import { RadialMasteryRing } from '@/components/ui/radial-mastery-ring';
 import { FlashcardCardFace } from './FlashcardCardFace';
 import { cn } from '@/lib/utils';
 
@@ -31,6 +43,8 @@ export interface VerticalFeedStageProps {
   isEn: boolean;
   gradePreviews: readonly GradePreview[];
   quickNextRating: QuickNextRating;
+  railLayout?: FlashcardRailLayoutConfig;
+  conceptMasteryStatus?: MasteryStatus | null;
   resolvedMnemonic?: string;
   annotations: readonly ConceptAnnotationRecord[];
   /** Unified 5-step backtrack count (0..5). */
@@ -47,24 +61,28 @@ export interface VerticalFeedStageProps {
   onOpenAnnotations: () => void;
   onEditMnemonic: () => void;
   onOpenOriginCard?: () => void;
+  onChangeConceptMastery?: (next: MasteryStatus) => void;
+  onEditTags: () => void;
+  onBuryToday: () => void;
+  onSuspendCard: () => void;
+  onEditCard: () => void;
+  onDeleteCard: () => void;
   moreOpen: boolean;
   onMoreOpenChange: (open: boolean) => void;
-  /** Vertical secondary actions rendered in an adjacent column beside the right rail (never top of card). */
-  moreColumnNode?: React.ReactNode;
   extraOverlayNode?: React.ReactNode;
   externalBodyScrollRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 interface FeedRailActionDescriptor {
-  id: 'flag' | 'star' | 'notes' | 'mnemonic' | 'origin' | 'more';
+  id: FlashcardRailActionId;
   testId: string;
   label: string;
   title: string;
   icon: React.ReactNode;
   active?: boolean;
   activeCircleClass?: string;
+  danger?: boolean;
   badgeCount?: number;
-  lowFrequencyFoldable?: boolean;
   onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
@@ -72,13 +90,6 @@ const SWIPE_DEADZONE_PX = 14;
 const SWIPE_TRIGGER_PX = 60;
 const TRANSITION_GUARD_MS = 220;
 const TRAY_TOUCH_MOVE_GUARD_PX = 8;
-
-function isShortViewportNow(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(max-height: 780px)').matches;
-}
 
 function getQuickNextLabel(rating: QuickNextRating, isEn: boolean): string {
   switch (rating) {
@@ -94,12 +105,11 @@ function getQuickNextLabel(rating: QuickNextRating, isEn: boolean): string {
 }
 
 /**
- * Unified Horizontal Immersive Flashcard Stage (v4.8.1 H12):
- * - Single horizontal card layout (`max-w-[820px]`) paired with a 56px (`w-14`) single-axis right rail
- * - Bidirectional tap-to-flip on card blank surface (`Space` / `Enter` or click card; zero flip button on rail)
- * - Horizontal touch swipe left/right (works on BOTH front & back faces; vertical scroll stays untouched)
- * - Adjacent vertical "More" column (`feed-more-column`) expanding beside the right rail without pushing card content
- * - Dedicated 4-rating back-face tray (`feed-back-split-bar`) that auto-advances on click
+ * Unified Horizontal Immersive Flashcard Stage (v4.8.4 W4-T1/T2/T3/T4):
+ * - Single horizontal card (`max-w-[780px]`) paired with a 56px (`w-14`) single-axis circular right rail
+ * - Same-column hairline fold-down "More" (persistent across cards, Collapse moves to bottom, 0-item auto-hide, ZERO `data-sk-popover` shortcut blocking!)
+ * - Concentric 5-sector `<RadialMasteryRing>` integrated directly as a circular rail action
+ * - Narrow viewport (`<840px`) auxiliary action bar placed BELOW the hero card & 4-rating tray for thumb ergonomics
  */
 export function VerticalFeedStage({
   card,
@@ -112,6 +122,8 @@ export function VerticalFeedStage({
   isEn,
   gradePreviews,
   quickNextRating,
+  railLayout,
+  conceptMasteryStatus,
   resolvedMnemonic,
   annotations,
   undoAvailableCount,
@@ -125,9 +137,14 @@ export function VerticalFeedStage({
   onOpenAnnotations,
   onEditMnemonic,
   onOpenOriginCard,
+  onChangeConceptMastery,
+  onEditTags,
+  onBuryToday,
+  onSuspendCard,
+  onEditCard,
+  onDeleteCard,
   moreOpen,
   onMoreOpenChange,
-  moreColumnNode,
   extraOverlayNode,
   externalBodyScrollRef,
 }: VerticalFeedStageProps) {
@@ -135,8 +152,6 @@ export function VerticalFeedStage({
   const locale = isEn ? 'en' : 'zh-CN';
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const railColumnWrapperRef = useRef<HTMLDivElement>(null);
-  const mobileToolsRef = useRef<HTMLDivElement>(null);
   const internalBodyScrollRef = useRef<HTMLDivElement>(null);
   const bodyScrollRef = externalBodyScrollRef ?? internalBodyScrollRef;
   const transitionLockUntilRef = useRef<number>(0);
@@ -156,7 +171,6 @@ export function VerticalFeedStage({
 
   const [pullOffsetX, setPullOffsetX] = useState(0);
   const [spoilerConfirmOpen, setSpoilerConfirmOpen] = useState(false);
-  const [isShortViewport, setIsShortViewport] = useState<boolean>(isShortViewportNow);
 
   const touchStateRef = useRef<{
     active: boolean;
@@ -166,54 +180,11 @@ export function VerticalFeedStage({
     aborted: boolean;
   } | null>(null);
 
-  // Track @media (max-height: 780px) so low-frequency rail buttons fold into More cleanly
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia('(max-height: 780px)');
-    const sync = () => setIsShortViewport(mql.matches);
-    sync();
-    mql.addEventListener?.('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mql.removeEventListener?.('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  }, []);
-
-  // Reset transient states when switching cards or flipping
+  // Reset transient card-local states when switching cards or flipping (NOTE: preserves persistent `moreOpen`!)
   useEffect(() => {
     setSpoilerConfirmOpen(false);
     setPullOffsetX(0);
   }, [card.id, flipped]);
-
-  // Dismiss adjacent More column on outside pointerdown or Escape
-  useEffect(() => {
-    if (!moreOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (
-        railColumnWrapperRef.current?.contains(target) ||
-        mobileToolsRef.current?.contains(target)
-      ) {
-        return;
-      }
-      onMoreOpenChange(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.preventDefault();
-        e.stopPropagation();
-        onMoreOpenChange(false);
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [moreOpen, onMoreOpenChange]);
 
   // Horizontal touch swipe engine: Left -> Quick Next (front & back), Right -> Backtrack Prev (front & back)
   useEffect(() => {
@@ -255,7 +226,6 @@ export function VerticalFeedStage({
 
       if (!ts.lockedHorizontal) {
         if (absDx < SWIPE_DEADZONE_PX && absDy < SWIPE_DEADZONE_PX) return;
-        // Require strictly horizontal intent so vertical scrolling inside card stays 100% native
         if (absDx <= absDy * 1.25) {
           ts.aborted = true;
           return;
@@ -337,114 +307,213 @@ export function VerticalFeedStage({
     onOpenAnnotations();
   };
 
-  const allActionItems: FeedRailActionDescriptor[] = [
-    {
-      id: 'flag',
-      testId: 'feed-rail-flag',
-      label: isEn ? 'Flag' : '标旗',
-      title: flagTooltipText,
-      icon: (
-        <Flag
-          className={cn('h-4 w-4', flagMeta?.textClass, card.flagColor && 'fill-current')}
-          strokeWidth={1.75}
-        />
-      ),
-      active: Boolean(card.flagColor),
-      activeCircleClass: flagMeta?.badgeClass,
-      onClick: (e) => {
-        e.stopPropagation();
-        onOpenFlagPicker();
-      },
-    },
-    {
-      id: 'star',
-      testId: 'feed-rail-star',
-      label: isEn ? 'Star' : '收藏',
-      title: card.starred
-        ? isEn
-          ? 'Starred (S)'
-          : '已收藏星标 (S)'
-        : isEn
-          ? 'Star card (S)'
-          : '收藏星标 (S)',
-      icon: (
-        <Star
-          className={cn('h-4 w-4', card.starred && 'fill-current')}
-          strokeWidth={1.75}
-        />
-      ),
-      active: Boolean(card.starred),
-      activeCircleClass: 'border-sem-warn/45 bg-sem-warn-soft/75 text-sem-warn',
-      onClick: (e) => {
-        e.stopPropagation();
-        onToggleStar();
-      },
-    },
-    {
-      id: 'notes',
-      testId: 'feed-rail-notes',
-      label: isEn ? 'Notes' : '批注',
-      title: isEn
-        ? `Concept annotations (${annotations.length})`
-        : `知识点批注 (${annotations.length})`,
-      icon: <MessageSquare className="h-4 w-4" strokeWidth={1.75} />,
-      active: annotations.length > 0,
-      activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
-      badgeCount: annotations.length > 0 ? annotations.length : undefined,
-      onClick: (e) => {
-        e.stopPropagation();
-        handleAnnotationsClick();
-      },
-    },
-    {
-      id: 'mnemonic',
-      testId: 'feed-rail-mnemonic',
-      label: isEn ? 'Cue' : '口诀',
-      title: isEn ? 'Add or edit mnemonic cue' : '添加或编辑速记口诀',
-      icon: <Lightbulb className="h-4 w-4" strokeWidth={1.75} />,
-      active: Boolean(resolvedMnemonic),
-      activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
-      lowFrequencyFoldable: true,
-      onClick: (e) => {
-        e.stopPropagation();
-        onEditMnemonic();
-      },
-    },
-    ...(onOpenOriginCard
-      ? [
-          {
-            id: 'origin' as const,
-            testId: 'feed-rail-origin',
-            label: isEn ? 'Card' : '原卡',
-            title: isEn ? 'Open source knowledge card' : '查看原知识卡',
-            icon: <BookOpen className="h-4 w-4" strokeWidth={1.75} />,
-            lowFrequencyFoldable: true,
-            onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
-              e.stopPropagation();
-              onOpenOriginCard();
-            },
-          },
-        ]
-      : []),
-    {
-      id: 'more',
-      testId: 'feed-rail-more',
-      label: isEn ? 'More' : '更多',
-      title: isEn ? 'More card actions' : '更多操作（熟练度 / 标签 / 搁置 / 暂停等）',
-      icon: <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />,
-      active: moreOpen,
-      activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
-      onClick: (e) => {
-        e.stopPropagation();
-        onMoreOpenChange(!moreOpen);
-      },
-    },
-  ];
+  const hasOriginAction = Boolean(onOpenOriginCard);
+  const hasMasteryAction = Boolean(
+    onChangeConceptMastery &&
+      conceptMasteryStatus !== null &&
+      conceptMasteryStatus !== undefined,
+  );
+  const hasTags = Boolean(card.deckTags && card.deckTags.length > 0);
 
-  // Under @media (max-height: 780px), fold low-frequency `口诀` & `原卡` into `更多 (···)`
-  const desktopRailItems = isShortViewport
-    ? allActionItems.filter((item) => !item.lowFrequencyFoldable)
-    : allActionItems;
+  const actionCatalog = useMemo<
+    Partial<Record<FlashcardRailActionId, FeedRailActionDescriptor>>
+  >(
+    () => ({
+      flag: {
+        id: 'flag',
+        testId: 'feed-rail-flag',
+        label: isEn ? 'Flag' : '标旗',
+        title: flagTooltipText,
+        icon: (
+          <Flag
+            className={cn('h-4 w-4', flagMeta?.textClass, card.flagColor && 'fill-current')}
+            strokeWidth={1.75}
+          />
+        ),
+        active: Boolean(card.flagColor),
+        activeCircleClass: flagMeta?.badgeClass,
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onOpenFlagPicker();
+        },
+      },
+      star: {
+        id: 'star',
+        testId: 'feed-rail-star',
+        label: isEn ? 'Star' : '收藏',
+        title: card.starred
+          ? isEn
+            ? 'Starred (S)'
+            : '已收藏星标 (S)'
+          : isEn
+            ? 'Star card (S)'
+            : '收藏星标 (S)',
+        icon: (
+          <Star
+            className={cn('h-4 w-4', card.starred && 'fill-current')}
+            strokeWidth={1.75}
+          />
+        ),
+        active: Boolean(card.starred),
+        activeCircleClass: 'border-sem-warn/45 bg-sem-warn-soft/75 text-sem-warn',
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onToggleStar();
+        },
+      },
+      notes: {
+        id: 'notes',
+        testId: 'feed-rail-notes',
+        label: isEn ? 'Notes' : '批注',
+        title: isEn
+          ? `Concept annotations (${annotations.length})`
+          : `知识点批注 (${annotations.length})`,
+        icon: <MessageSquare className="h-4 w-4" strokeWidth={1.75} />,
+        active: annotations.length > 0,
+        activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
+        badgeCount: annotations.length > 0 ? annotations.length : undefined,
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          handleAnnotationsClick();
+        },
+      },
+      mnemonic: {
+        id: 'mnemonic',
+        testId: 'feed-rail-mnemonic',
+        label: isEn ? 'Cue' : '口诀',
+        title: isEn ? 'Add or edit mnemonic cue' : '添加或编辑速记口诀',
+        icon: <Lightbulb className="h-4 w-4" strokeWidth={1.75} />,
+        active: Boolean(resolvedMnemonic),
+        activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onEditMnemonic();
+        },
+      },
+      ...(hasOriginAction && onOpenOriginCard
+        ? {
+            origin: {
+              id: 'origin' as const,
+              testId: 'feed-rail-origin',
+              label: isEn ? 'Card' : '原卡',
+              title: isEn ? 'Open source knowledge card' : '查看原知识卡',
+              icon: <BookOpen className="h-4 w-4" strokeWidth={1.75} />,
+              onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation();
+                e.currentTarget.blur();
+                onOpenOriginCard();
+              },
+            },
+          }
+        : {}),
+      tags: {
+        id: 'tags',
+        testId: 'feed-rail-tags',
+        label: isEn ? 'Tags' : '标签',
+        title: isEn ? 'Edit deck tags' : '编辑分组标签',
+        icon: <Tag className="h-4 w-4" strokeWidth={1.75} />,
+        active: hasTags,
+        activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
+        badgeCount: hasTags ? card.deckTags?.length : undefined,
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onEditTags();
+        },
+      },
+      bury: {
+        id: 'bury',
+        testId: 'feed-rail-bury',
+        label: isEn ? 'Skip' : '跳过',
+        title: isEn ? 'Skip card for today (bury)' : '今天先跳过此卡',
+        icon: <EyeOff className="h-4 w-4" strokeWidth={1.75} />,
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onBuryToday();
+        },
+      },
+      suspend: {
+        id: 'suspend',
+        testId: 'feed-rail-suspend',
+        label: isEn ? 'Pause' : '暂停',
+        title: isEn ? 'Suspend card from queue' : '暂停此闪卡',
+        icon: <PauseCircle className="h-4 w-4" strokeWidth={1.75} />,
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onSuspendCard();
+        },
+      },
+      edit: {
+        id: 'edit',
+        testId: 'feed-rail-edit',
+        label: isEn ? 'Edit' : '编辑',
+        title: isEn ? 'Edit front/back & clozes in studio' : '在工坊编辑正面、背面与挖空',
+        icon: <Edit3 className="h-4 w-4" strokeWidth={1.75} />,
+        active: Boolean(card.contentPatch),
+        activeCircleClass: 'border-primary/45 bg-primary-soft/55 text-primary',
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onEditCard();
+        },
+      },
+      delete: {
+        id: 'delete',
+        testId: 'feed-rail-delete',
+        label: isEn ? 'Delete' : '删除',
+        title: isEn ? 'Delete flashcard' : '删除此闪卡',
+        icon: <Trash2 className="h-4 w-4" strokeWidth={1.75} />,
+        danger: true,
+        onClick: (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onDeleteCard();
+        },
+      },
+    }),
+    [
+      annotations.length,
+      card.contentPatch,
+      card.deckTags?.length,
+      card.flagColor,
+      card.starred,
+      flagMeta?.badgeClass,
+      flagMeta?.textClass,
+      flagTooltipText,
+      hasOriginAction,
+      hasTags,
+      isEn,
+      onBuryToday,
+      onDeleteCard,
+      onEditCard,
+      onEditMnemonic,
+      onEditTags,
+      onOpenFlagPicker,
+      onOpenOriginCard,
+      onSuspendCard,
+      onToggleStar,
+      resolvedMnemonic,
+    ],
+  );
+
+  const availableIds = useMemo(() => {
+    const set = new Set<FlashcardRailActionId>(
+      Object.keys(actionCatalog) as FlashcardRailActionId[],
+    );
+    if (hasMasteryAction) set.add('mastery');
+    return set;
+  }, [actionCatalog, hasMasteryAction]);
+
+  const { pinned: pinnedIds, more: moreIds } = useMemo(
+    () => resolveVisibleRailBuckets(railLayout, availableIds),
+    [railLayout, availableIds],
+  );
 
   const pullProgress = Math.min(1, Math.abs(pullOffsetX) / (SWIPE_TRIGGER_PX * 0.65));
 
@@ -486,6 +555,7 @@ export function VerticalFeedStage({
       trayTouchGuardRef.current.movedBeyondThreshold = false;
       return;
     }
+    e.currentTarget.blur();
     onRate(grade);
   };
 
@@ -535,85 +605,121 @@ export function VerticalFeedStage({
     },
   ];
 
+  const renderDesktopAction = (id: FlashcardRailActionId) => {
+    if (id === 'mastery') {
+      if (!hasMasteryAction || !onChangeConceptMastery || !conceptMasteryStatus) return null;
+      return (
+        <RadialMasteryRing
+          key="mastery"
+          variant="circle"
+          value={conceptMasteryStatus}
+          onSelect={onChangeConceptMastery}
+          isEn={isEn}
+          testId="feed-rail-mastery"
+        />
+      );
+    }
+    const item = actionCatalog[id];
+    if (!item) return null;
+    return (
+      <button
+        key={item.id}
+        ref={item.id === 'flag' ? flagAnchorRef : undefined}
+        type="button"
+        data-testid={item.testId}
+        title={item.title}
+        aria-label={item.title}
+        aria-pressed={item.active}
+        onClick={item.onClick}
+        className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
+      >
+        <span
+          className={cn(
+            'relative inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border shadow-xs transition-colors',
+            'group-focus-visible:ring-2 group-focus-visible:ring-ring',
+            item.danger
+              ? 'border-border/80 bg-surface text-sem-core group-hover:border-sem-core/45 group-hover:bg-sem-core-soft/40'
+              : item.active
+                ? (item.activeCircleClass ??
+                  'border-primary/45 bg-primary-soft/65 text-primary')
+                : 'border-border/80 bg-surface text-foreground group-hover:border-primary/45 group-hover:bg-surface-subtle',
+          )}
+        >
+          {item.icon}
+          {item.badgeCount !== undefined && item.badgeCount > 0 ? (
+            <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[9.5px] font-semibold leading-none text-primary-foreground shadow-xs">
+              {item.badgeCount > 99 ? '99+' : item.badgeCount}
+            </span>
+          ) : null}
+        </span>
+        <span
+          className={cn(
+            'w-full truncate text-center text-[10px] leading-tight transition-colors',
+            item.danger
+              ? 'text-sem-core/85 group-hover:text-sem-core'
+              : item.active
+                ? 'font-semibold text-foreground'
+                : 'text-muted-foreground group-hover:text-foreground',
+          )}
+        >
+          {item.label}
+        </span>
+      </button>
+    );
+  };
+
+  const renderMobileAction = (id: FlashcardRailActionId) => {
+    if (id === 'mastery') {
+      if (!hasMasteryAction || !onChangeConceptMastery || !conceptMasteryStatus) return null;
+      return (
+        <RadialMasteryRing
+          key="mastery"
+          variant="compact"
+          value={conceptMasteryStatus}
+          onSelect={onChangeConceptMastery}
+          isEn={isEn}
+          testId="feed-mobile-mastery"
+        />
+      );
+    }
+    const item = actionCatalog[id];
+    if (!item) return null;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        data-testid={`feed-mobile-${item.id}`}
+        title={item.title}
+        aria-label={item.title}
+        aria-pressed={item.active}
+        onClick={item.onClick}
+        className={cn(
+          'relative inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-2 text-[11px] transition-colors select-none cursor-pointer',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          item.danger
+            ? 'text-sem-core hover:bg-sem-core-soft/45'
+            : item.active
+              ? (item.activeCircleClass ?? 'bg-primary-soft/65 text-primary font-semibold')
+              : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+        )}
+      >
+        <span className="shrink-0">{item.icon}</span>
+        <span className="hidden @[440px]:inline truncate">{item.label}</span>
+        {item.badgeCount !== undefined && item.badgeCount > 0 ? (
+          <span className="inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[9px] font-semibold leading-none text-primary-foreground">
+            {item.badgeCount > 99 ? '99+' : item.badgeCount}
+          </span>
+        ) : null}
+      </button>
+    );
+  };
+
   return (
     <div
       data-testid="flashcard-horizontal-stage"
-      className="@container relative flex w-full flex-col gap-2"
+      className="@container relative flex w-full flex-col gap-2.5"
     >
-      {/* Narrow / Portrait Tablet & Mobile (@container < 840px): Compact Auxiliary Row + In-Flow Expandable More Panel (0px card overlap) */}
-      <div ref={mobileToolsRef} className="@[840px]:hidden flex w-full flex-col gap-2">
-        <div
-          data-testid="feed-mobile-top-tools"
-          role="toolbar"
-          aria-label={isEn ? 'Flashcard tools' : '闪卡辅助工具栏'}
-          className="relative flex w-full items-center justify-between gap-1 rounded-xl border border-border bg-surface px-1.5 py-1"
-        >
-        <div className="flex min-w-0 flex-1 items-center justify-around gap-0.5">
-          {allActionItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`feed-mobile-${item.id}`}
-              title={item.title}
-              aria-label={item.title}
-              aria-pressed={item.active}
-              onClick={item.onClick}
-              className={cn(
-                'relative inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] transition-colors select-none cursor-pointer',
-                'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                item.active
-                  ? (item.activeCircleClass ?? 'bg-primary-soft/65 text-primary font-semibold')
-                  : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
-              )}
-            >
-              <span className="shrink-0">{item.icon}</span>
-              <span className="hidden @[480px]:inline truncate">{item.label}</span>
-              {item.badgeCount !== undefined && item.badgeCount > 0 ? (
-                <span className="inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[9px] font-semibold leading-none text-primary-foreground">
-                  {item.badgeCount > 99 ? '99+' : item.badgeCount}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-
-        {/* Mobile Backtrack Previous Card Button (clears previous rating, max 5 steps) */}
-        <button
-          type="button"
-          data-testid="feed-mobile-undo-btn"
-          disabled={visibleUndoSteps === 0}
-          onClick={onBacktrackPrev}
-          title={
-            visibleUndoSteps > 0
-              ? isEn
-                ? `Previous card & undo rating (${visibleUndoSteps}/5)`
-                : `上一题并清空评分（${visibleUndoSteps}/5）`
-              : isEn
-                ? 'No previous card (5-step memory)'
-                : '暂无可回退的上一题（最多 5 步）'
-          }
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border/80 bg-surface-subtle/45 px-2 text-[10.5px] font-medium text-foreground transition-colors hover:border-primary/45 hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.85} />
-          <span className="tabular-nums whitespace-nowrap">
-            {isEn ? `Prev ${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
-          </span>
-        </button>
-        </div>
-
-        {/* Mobile In-Flow Secondary Panel Directly Below Toolbar (pushes card down, 0px overlap!) */}
-        {moreOpen && moreColumnNode && (
-          <div
-            data-testid="feed-more-column-mobile"
-            data-sk-popover="true"
-            className="w-full rounded-xl border border-border-strong bg-surface p-2 shadow-sm animate-in fade-in duration-120 motion-reduce:animate-none"
-          >
-            {moreColumnNode}
-          </div>
-        )}
-      </div>
-
-      {/* Main Horizontal Immersive Stage: Left Optical Symmetry Rail + Hero Card (max-w-[780px]) + Single-Axis 56px Rail + Zero-Overlap Outer More Column */}
+      {/* Main Horizontal Immersive Stage: Left Optical Symmetry Rail + Hero Card (max-w-[780px]) + Single-Axis 56px Circular Rail */}
       <div className="mx-auto flex w-full max-w-[1160px] items-stretch justify-center gap-3.5">
         {/* Left Optical Balance Spacer on Wide Viewports (centers Hero Card optically in main pane) */}
         <div aria-hidden="true" className="hidden @[1040px]:block w-14 shrink-0" />
@@ -780,101 +886,186 @@ export function VerticalFeedStage({
           )}
         </div>
 
-        {/* Desktop / Landscape Tablet (@container >= 840px): Single-Axis 56px (`w-14`) Rail + Zero-Overlap Outer More Column */}
-        <div
-          ref={railColumnWrapperRef}
-          className="hidden @[840px]:flex relative shrink-0 items-stretch gap-2.5"
+        {/* Desktop / Landscape Tablet (@container >= 840px): Single-Axis 56px (`w-14`) Circular Rail with Same-Column Hairline Fold-Down More */}
+        <aside
+          data-testid="feed-single-axis-rail"
+          aria-label={isEn ? 'Flashcard single-axis controls' : '闪卡单轴操作轨'}
+          className="hidden @[840px]:flex h-[min(74dvh,640px)] min-h-[440px] [@media(max-height:780px)]:min-h-[396px] w-14 shrink-0 flex-col items-center justify-between gap-2 py-1"
         >
-          <aside
-            data-testid="feed-single-axis-rail"
-            aria-label={isEn ? 'Flashcard single-axis controls' : '闪卡单轴操作轨'}
-            className="flex h-[min(74dvh,640px)] min-h-[440px] [@media(max-height:780px)]:min-h-[396px] w-14 shrink-0 flex-col items-center justify-between py-1"
-          >
-            {/* Top Interaction Cluster: strictly centered on exact `w-12` axis */}
-            <div className="flex w-12 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5">
-              {desktopRailItems.map((item) => (
-                <button
-                  key={item.id}
-                  ref={item.id === 'flag' ? flagAnchorRef : undefined}
-                  type="button"
-                  data-testid={item.testId}
-                  title={item.title}
-                  aria-label={item.title}
-                  aria-pressed={item.active}
-                  onClick={item.onClick}
-                  className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
-                >
-                  <span
-                    className={cn(
-                      'relative inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border shadow-xs transition-colors',
-                      'group-focus-visible:ring-2 group-focus-visible:ring-ring',
-                      item.active
-                        ? (item.activeCircleClass ??
-                          'border-primary/45 bg-primary-soft/65 text-primary')
-                        : 'border-border/80 bg-surface text-foreground group-hover:border-primary/45 group-hover:bg-surface-subtle',
-                    )}
-                  >
-                    {item.icon}
-                    {item.badgeCount !== undefined && item.badgeCount > 0 ? (
-                      <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[9.5px] font-semibold leading-none text-primary-foreground shadow-xs">
-                        {item.badgeCount > 99 ? '99+' : item.badgeCount}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span
-                    className={cn(
-                      'w-full truncate text-center text-[10px] leading-tight transition-colors',
-                      item.active
-                        ? 'font-semibold text-foreground'
-                        : 'text-muted-foreground group-hover:text-foreground',
-                    )}
-                  >
-                    {item.label}
-                  </span>
-                </button>
-              ))}
-            </div>
+          {/* Single-Axis Vertical Circular Cluster (NO popover box, NO data-sk-popover shortcut block) */}
+          <div className="flex w-12 flex-1 min-h-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5 overflow-y-auto overflow-x-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {pinnedIds.map((id) => renderDesktopAction(id))}
 
-            {/* Bottom Single Backtrack Button (NO flip button on rail — flip/flip-back is card-tap or Space/Enter only!) */}
-            <div
-              data-testid="feed-flow-pill"
-              className="mt-auto flex w-12 max-w-12 shrink-0 flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
-            >
+            {moreIds.length > 0 && !moreOpen && (
               <button
                 type="button"
-                data-testid="feed-flow-up-btn"
-                disabled={visibleUndoSteps === 0}
-                onClick={onBacktrackPrev}
-                title={
-                  visibleUndoSteps > 0
-                    ? isEn
-                      ? `Previous card & clear rating (${visibleUndoSteps}/5, ← / K)`
-                      : `回到上一题并清空评分（余 ${visibleUndoSteps}/5，← / K）`
-                    : isEn
-                      ? 'No previous card to restore (max 5 steps)'
-                      : '暂无可撤回的上一题（最多记忆 5 步）'
-                }
-                className="flex h-12 w-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-subtle hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                data-testid="feed-rail-more"
+                aria-expanded={false}
+                title={isEn ? 'Expand more actions' : '向下展开更多操作'}
+                aria-label={isEn ? 'Expand more actions' : '向下展开更多操作'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  onMoreOpenChange(true);
+                }}
+                className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
               >
-                <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-                <span className="w-full truncate text-center text-[9.5px] leading-none tabular-nums">
-                  {isEn ? `${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
+                <span className="inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-xs transition-colors group-hover:border-primary/45 group-hover:bg-surface-subtle group-focus-visible:ring-2 group-focus-visible:ring-ring">
+                  <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
+                </span>
+                <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground group-hover:text-foreground">
+                  {isEn ? 'More' : '更多'}
                 </span>
               </button>
-            </div>
-          </aside>
+            )}
 
-          {/* Outer Right-Side Vertical More Column: dedicated column outside the 56px rail with 0px card overlap */}
-          {moreOpen && moreColumnNode && (
-            <div
-              data-testid="feed-more-column"
-              data-sk-popover="true"
-              className="self-start mt-1 w-44 shrink-0 rounded-2xl border border-border-strong bg-surface p-2 shadow-lg animate-in fade-in duration-120 motion-reduce:animate-none @[1220px]:absolute @[1220px]:left-[calc(100%+10px)] @[1220px]:top-1 @[1220px]:mt-0 @[1220px]:z-30"
+            {moreIds.length > 0 && moreOpen && (
+              <>
+                {pinnedIds.length > 0 && (
+                  <div
+                    data-testid="feed-rail-more-divider"
+                    aria-hidden="true"
+                    className="my-0.5 w-8 shrink-0 border-t border-border"
+                  />
+                )}
+                <div
+                  data-testid="feed-rail-more-items"
+                  className="flex w-12 shrink-0 flex-col items-center gap-2 [@media(max-height:780px)]:gap-1.5"
+                >
+                  {moreIds.map((id) => renderDesktopAction(id))}
+                </div>
+                <button
+                  type="button"
+                  data-testid="feed-rail-more-collapse"
+                  aria-expanded={true}
+                  title={isEn ? 'Collapse extra actions' : '收起更多操作'}
+                  aria-label={isEn ? 'Collapse extra actions' : '收起更多操作'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.blur();
+                    onMoreOpenChange(false);
+                  }}
+                  className="group flex w-12 max-w-12 shrink-0 flex-col items-center gap-0.5 select-none cursor-pointer focus:outline-none"
+                >
+                  <span className="inline-flex h-10 w-10 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground shadow-xs transition-colors group-hover:border-primary/45 group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
+                    <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                  </span>
+                  <span className="w-full truncate text-center text-[10px] leading-tight text-muted-foreground group-hover:text-foreground">
+                    {isEn ? 'Fold' : '收起'}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Bottom Single Backtrack Button */}
+          <div
+            data-testid="feed-flow-pill"
+            className="shrink-0 flex w-12 max-w-12 flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
+          >
+            <button
+              type="button"
+              data-testid="feed-flow-up-btn"
+              disabled={visibleUndoSteps === 0}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onBacktrackPrev();
+              }}
+              title={
+                visibleUndoSteps > 0
+                  ? isEn
+                    ? `Previous card & clear rating (${visibleUndoSteps}/5, ← / K)`
+                    : `回到上一题并清空评分（余 ${visibleUndoSteps}/5，← / K）`
+                  : isEn
+                    ? 'No previous card to restore (max 5 steps)'
+                    : '暂无可撤回的上一题（最多记忆 5 步）'
+              }
+              className="flex h-12 w-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-subtle hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
-              {moreColumnNode}
-            </div>
-          )}
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+              <span className="w-full truncate text-center text-[9.5px] leading-none tabular-nums">
+                {isEn ? `${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
+              </span>
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      {/* Narrow / Portrait Tablet & Mobile (@container < 840px): Thumb-Zone Auxiliary Bar BELOW Hero Card & 4-Rating Tray */}
+      <div
+        data-testid="feed-mobile-bottom-tools"
+        role="toolbar"
+        aria-label={isEn ? 'Flashcard bottom tools' : '闪卡底部辅助操作栏'}
+        className="@[840px]:hidden mx-auto flex w-full max-w-[780px] flex-col gap-1.5 rounded-xl border border-border bg-surface px-2 py-1.5"
+      >
+        <div className="flex w-full items-center justify-between gap-1">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
+            {pinnedIds.map((id) => renderMobileAction(id))}
+            {moreIds.length > 0 && (
+              <button
+                type="button"
+                data-testid="feed-mobile-more"
+                aria-expanded={moreOpen}
+                title={moreOpen ? (isEn ? 'Collapse more' : '收起更多') : isEn ? 'More actions' : '更多操作'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  onMoreOpenChange(!moreOpen);
+                }}
+                className={cn(
+                  'inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] transition-colors select-none cursor-pointer',
+                  moreOpen
+                    ? 'bg-primary-soft/65 text-primary font-semibold'
+                    : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+                )}
+              >
+                {moreOpen ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                ) : (
+                  <MoreHorizontal className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                )}
+                <span className="hidden @[440px]:inline">
+                  {moreOpen ? (isEn ? 'Fold' : '收起') : isEn ? 'More' : '更多'}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="feed-mobile-undo-btn"
+            disabled={visibleUndoSteps === 0}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onBacktrackPrev();
+            }}
+            title={
+              visibleUndoSteps > 0
+                ? isEn
+                  ? `Previous card & undo rating (${visibleUndoSteps}/5)`
+                  : `上一题并清空评分（${visibleUndoSteps}/5）`
+                : isEn
+                  ? 'No previous card (5-step memory)'
+                  : '暂无可回退的上一题（最多 5 步）'
+            }
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border/80 bg-surface-subtle/45 px-2 text-[10.5px] font-medium text-foreground transition-colors hover:border-primary/45 hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.85} />
+            <span className="tabular-nums whitespace-nowrap">
+              {isEn ? `Prev ${visibleUndoSteps}/5` : `撤回 ${visibleUndoSteps}/5`}
+            </span>
+          </button>
         </div>
+
+        {/* Hairline-Separated In-Flow Secondary Actions Below Primary Mobile Row (0px card overlap, zero shortcut blocking) */}
+        {moreOpen && moreIds.length > 0 && (
+          <div
+            data-testid="feed-mobile-more-row"
+            className="flex flex-wrap items-center gap-1 border-t border-border/75 pt-1.5"
+          >
+            {moreIds.map((id) => renderMobileAction(id))}
+          </div>
+        )}
       </div>
     </div>
   );

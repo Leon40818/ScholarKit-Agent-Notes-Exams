@@ -25,7 +25,7 @@ import {
 } from '@/lib/concept-importance';
 import { FLAG_META } from '@/lib/flags';
 import {
-  extractFlashcardBackExcerpt,
+  extractFlashcardBackBlocks,
   extractFlashcardFrontExcerpt,
   isPersonalFlashcard,
 } from '@/lib/flashcard-preview';
@@ -51,13 +51,13 @@ const INITIAL_BATCH_SIZE = 48;
 const LOAD_MORE_STEP = 36;
 
 /**
- * Pre-Exam Infinite Masonry Skim Mode (`v4.8.3`).
- * - Displays all filtered flashcards in a responsive multi-column vertical waterfall
- *   (tall rectangular cards with BOTH front and back expanded by default).
- * - Long back answers are capped via `line-clamp-6` + excerpt ellipsis (`…`) to prevent
- *   excessive card height; clicking any card opens `FlashcardDetailEditModal` (defaults to Both Sides).
- * - Strictly ZERO mastery/rating buttons on cards so pre-exam rapid skimming never perturbs FSRS intervals.
- * - Shares `IMPORTANCE_CARD_STYLE` and 4-slot spatial semantics with `FlashcardCatalogGrid`.
+ * Pre-Exam Infinite Masonry Skim Mode (`v4.8.4` Organic-Height Masonry Redesign).
+ * - Preserves true vertical masonry rhythm: short cloze/definition cards stay compact (~150px),
+ *   multi-bullet concepts breathe naturally (~240–340px), and long derivations expand gracefully
+ *   up to `max-h-[24rem]` with a soft bottom fade + trailing ellipsis (`…`).
+ * - Front and back are expanded by default (optional `hideAnswers` self-check toggle).
+ * - Strictly ZERO mastery/rating buttons on cards so rapid skimming never perturbs FSRS intervals.
+ * - Clicking any card opens `FlashcardDetailEditModal` (defaults to Both Sides for reading & edits).
  */
 export function FlashcardMasonrySkimView({
   cards,
@@ -84,7 +84,6 @@ export function FlashcardMasonrySkimView({
     return map;
   }, [course.modules, pickText]);
 
-  // Reset batch window smoothly when filter set changes
   useEffect(() => {
     setVisibleCount(INITIAL_BATCH_SIZE);
   }, [cards.length]);
@@ -107,10 +106,7 @@ export function FlashcardMasonrySkimView({
     return () => observer.disconnect();
   }, [hasMore, cards.length]);
 
-  const visibleCards = useMemo(
-    () => cards.slice(0, visibleCount),
-    [cards, visibleCount],
-  );
+  const visibleCards = useMemo(() => cards.slice(0, visibleCount), [cards, visibleCount]);
 
   return (
     <div data-testid="flashcard-masonry-skim-view" className="w-full space-y-3">
@@ -119,7 +115,7 @@ export function FlashcardMasonrySkimView({
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           <span className="font-medium text-foreground tabular-nums">
             {isEn
-              ? `${cards.length} flashcards · Pre-Exam Skim`
+              ? `${cards.length} flashcards · Pre-Exam Masonry Skim`
               : `共 ${cards.length} 张闪卡 · 考前无界瀑布流速览`}
           </span>
           <span aria-hidden="true" className="text-border">
@@ -127,8 +123,8 @@ export function FlashcardMasonrySkimView({
           </span>
           <span>
             {isEn
-              ? 'Read-only quick scan (zero rating friction; click any card for full dual-side view & edits)'
-              : '正反双面默认展开，只读扫盲不改写记忆曲线；点击任意卡片进入双面对照详情与编辑'}
+              ? 'Natural staggered layout · Read-only scan (click any card for dual-side view & edits)'
+              : '按内容密度自然参差排布 · 只读扫盲不改写记忆曲线，点击任意卡片进入双面详情与编辑'}
           </span>
         </div>
 
@@ -161,7 +157,7 @@ export function FlashcardMasonrySkimView({
         </button>
       </div>
 
-      {/* Responsive CSS Multi-Column Vertical Infinite Masonry Waterfall */}
+      {/* Organic Multi-Column Vertical Infinite Masonry Waterfall */}
       <div
         data-testid="flashcard-masonry-skim-grid"
         className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 gap-3.5"
@@ -182,8 +178,16 @@ export function FlashcardMasonrySkimView({
           const masteryLevel = masteryStatus ? masteryToScore(masteryStatus) : 0;
           const isPersonal = isPersonalFlashcard(card);
           const isLeech = Boolean(card.leechFlagged || card.lapses >= leechThreshold);
-          const frontExcerpt = extractFlashcardFrontExcerpt(card, 180);
-          const backInfo = extractFlashcardBackExcerpt(card, 320);
+
+          // Adaptive prompt & structured back content to create authentic staggered card heights
+          const isCompactCloze = card.cardType === 'cloze' && !isPersonal;
+          const frontExcerpt = extractFlashcardFrontExcerpt(card, isCompactCloze ? 130 : 210);
+          const frontDiffersFromTitle =
+            frontExcerpt.trim().toLowerCase() !== displayTitle.trim().toLowerCase();
+          const backPreview = extractFlashcardBackBlocks(card, {
+            maxBlocks: isCompactCloze ? 2 : 5,
+            maxChars: isCompactCloze ? 220 : 580,
+          });
           const mnemonic =
             card.userMnemonic?.trim() ||
             (card.conceptId ? getConceptUserMnemonic(card.conceptId)?.trim() : undefined) ||
@@ -244,6 +248,7 @@ export function FlashcardMasonrySkimView({
               key={card.id}
               data-testid={`flashcard-skim-card-${card.id}`}
               data-importance-tier={tier ?? 'none'}
+              data-masonry-density={backPreview.density}
               role="button"
               tabIndex={0}
               onClick={() => onInspectCard(card)}
@@ -261,17 +266,17 @@ export function FlashcardMasonrySkimView({
               className={cn(
                 'group relative mb-3.5 inline-flex w-full break-inside-avoid flex-col rounded-xl border p-3.5 text-left transition-all cursor-pointer',
                 'hover:shadow-md hover:border-primary/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                tierStyle
-                  ? tierStyle.cardClass
-                  : 'border-border bg-surface',
+                tierStyle ? tierStyle.cardClass : 'border-border bg-surface',
               )}
             >
               {/* SLOT 1 (Top-Left: Objective Identity) + SLOT 2 (Top-Right: Personal Marks ONLY) */}
-              <div className="flex items-center justify-between gap-2 pb-2">
+              <div className="flex items-center justify-between gap-2 pb-1.5">
                 <div className="flex min-w-0 items-center gap-1.5">
                   {tier && tierMeta && tierStyle && (
                     <span
-                      title={importance ? formatImportanceEvidenceTooltip(importance, locale) : undefined}
+                      title={
+                        importance ? formatImportanceEvidenceTooltip(importance, locale) : undefined
+                      }
                       className={cn(
                         'inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
                         tierStyle.badgeClass,
@@ -309,50 +314,71 @@ export function FlashcardMasonrySkimView({
                 </div>
               </div>
 
-              {/* Card Title + Module Context */}
-              <h3 className="text-[13.5px] font-semibold leading-snug text-foreground line-clamp-2 group-hover:text-primary transition-colors">
+              {/* Front Prompt (Natural Typographic Hierarchy — Zero Boilerplate Uppercase Headers) */}
+              <h3 className="text-[13.5px] font-semibold leading-snug text-foreground group-hover:text-primary transition-colors">
                 {displayTitle}
               </h3>
               {modLabel && (
-                <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground/85">
+                <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground/80">
                   {modLabel}
                 </div>
               )}
 
-              {/* Front Prompt Zone (Compact, capped at 4 lines) */}
-              <div className="mt-2.5 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground/80">
-                  {isEn ? 'Front' : '题面'}
-                </div>
+              {frontDiffersFromTitle && (
                 <p
                   data-testid={`flashcard-skim-front-${card.id}`}
-                  className="text-[12px] leading-relaxed text-foreground/90 line-clamp-4 break-words"
+                  className="mt-2 text-[12px] leading-relaxed text-foreground/85 line-clamp-3 break-words"
                 >
                   {frontExcerpt}
                 </p>
-              </div>
+              )}
 
-              {/* Back Answer Zone (Expanded by default, height-capped with trailing ellipsis) */}
-              {!hideAnswers && (
-                <div className="mt-2.5 border-t border-border/70 pt-2.5 space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wide text-primary/85">
-                    <span>{isEn ? 'Answer' : '答案要点'}</span>
-                    {backInfo.truncated && (
-                      <span className="normal-case font-normal text-muted-foreground">
-                        {isEn ? 'Truncated · click for full' : '已截断 · 点击看全文'}
-                      </span>
-                    )}
+              {/* Back Answer (Organically Sized Structured Blocks: Short Crisp -> Medium Bullets -> Rich Fade) */}
+              {!hideAnswers && backPreview.blocks.length > 0 && (
+                <div
+                  data-testid={`flashcard-skim-back-${card.id}`}
+                  className="relative mt-2.5 border-t border-border/65 pt-2.5 max-h-[22rem] overflow-hidden"
+                >
+                  <div className="space-y-1.5 border-l-2 border-primary/30 pl-2.5 text-[12px] leading-relaxed text-muted-foreground break-words">
+                    {backPreview.blocks.map((blk, bIdx) => {
+                      if (blk.kind === 'headline') {
+                        return (
+                          <div
+                            key={bIdx}
+                            className="font-semibold text-[12.5px] text-sem-ok leading-snug"
+                          >
+                            {blk.text}
+                          </div>
+                        );
+                      }
+                      if (blk.kind === 'bullet') {
+                        return (
+                          <div key={bIdx} className="flex items-start gap-1.5">
+                            <span
+                              aria-hidden="true"
+                              className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-primary/60"
+                            />
+                            <span className="line-clamp-4">{blk.text}</span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <p key={bIdx} className="line-clamp-6">
+                          {blk.text}
+                        </p>
+                      );
+                    })}
                   </div>
-                  <p
-                    data-testid={`flashcard-skim-back-${card.id}`}
-                    className="border-l-2 border-primary/35 pl-2.5 text-[12px] leading-relaxed text-muted-foreground line-clamp-6 max-h-[10.5rem] overflow-hidden break-words"
-                  >
-                    {backInfo.text}
-                  </p>
+                  {backPreview.truncated && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-surface via-surface/80 to-transparent"
+                    />
+                  )}
                 </div>
               )}
 
-              {/* Compact 1-Line Mnemonic Cue when present */}
+              {/* Optional Compact 1-Line Mnemonic Cue */}
               {!hideAnswers && mnemonic && (
                 <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-surface-subtle/60 px-2 py-1 text-[11px] text-foreground/85">
                   <Lightbulb className="h-3 w-3 shrink-0 text-sem-warn" strokeWidth={1.75} />
@@ -360,8 +386,8 @@ export function FlashcardMasonrySkimView({
                 </div>
               )}
 
-              {/* Footer: Read-Only Health Indicator + Detail Affordance (ZERO rating buttons!) */}
-              <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[10.5px]">
+              {/* Footer: Read-Only Health State + Dual-View Cue (ZERO mastery rating buttons!) */}
+              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/55 pt-2 text-[10.5px]">
                 <div className="flex min-w-0 items-center gap-1.5">
                   {healthBadge ? (
                     <span
@@ -374,7 +400,7 @@ export function FlashcardMasonrySkimView({
                       <span>{healthBadge.label}</span>
                     </span>
                   ) : (
-                    <span className="text-muted-foreground/75">
+                    <span className="text-muted-foreground/70">
                       {isEn ? 'Unrated' : '未评估'}
                     </span>
                   )}
@@ -382,7 +408,15 @@ export function FlashcardMasonrySkimView({
 
                 <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-muted-foreground group-hover:text-primary transition-colors">
                   <Maximize2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  <span>{isEn ? 'Dual View' : '双面详情'}</span>
+                  <span>
+                    {backPreview.truncated
+                      ? isEn
+                        ? 'Read full'
+                        : '展开全文'
+                      : isEn
+                        ? 'Dual View'
+                        : '双面详情'}
+                  </span>
                 </span>
               </div>
             </article>

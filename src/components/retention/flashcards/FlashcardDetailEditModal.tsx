@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Check,
-  CopyPlus,
   Flag,
   PauseCircle,
   PenLine,
   Play,
+  RotateCcw,
   Star,
   Tag,
   Trash2,
@@ -60,7 +60,7 @@ export interface FlashcardDetailEditModalProps {
   ) => void | Promise<unknown>;
   onChangeConceptMastery?: (conceptId: string, status: MasteryStatus) => void;
   onOpenClozeStudioEdit?: (card: StoredFsrsCard) => void;
-  onForkToPersonalCard?: (card: StoredFsrsCard) => void;
+  onRevertSystemCard?: (card: StoredFsrsCard) => void;
   onDeletePersonalCard?: (card: StoredFsrsCard) => void;
   onOpenConceptDrawer?: (conceptId: string) => void;
   onStartFromCard: (card: StoredFsrsCard) => void;
@@ -84,7 +84,7 @@ export function FlashcardDetailEditModal({
   onSaveMeta,
   onChangeConceptMastery,
   onOpenClozeStudioEdit,
-  onForkToPersonalCard,
+  onRevertSystemCard,
   onDeletePersonalCard,
   onOpenConceptDrawer,
   onStartFromCard,
@@ -219,6 +219,7 @@ export function FlashcardDetailEditModal({
                   isEn={isEn}
                   resolvedMnemonic={mnemonicDraft.trim() || resolvedMnemonic}
                   annotations={annotations}
+                  scrollMode="flow"
                   className="px-4 sm:px-5 py-4"
                 />
               </div>
@@ -385,9 +386,9 @@ export function FlashcardDetailEditModal({
                 </div>
               </div>
 
-              {/* Front/Back Content Editing Actions */}
+              {/* Front/Back Content Editing Actions (uniform for both system & personal cards) */}
               <div className="border-t border-border/75 pt-3.5 flex flex-wrap items-center gap-2">
-                {isPersonal && onOpenClozeStudioEdit ? (
+                {onOpenClozeStudioEdit && (
                   <Button
                     type="button"
                     size="xs"
@@ -401,21 +402,23 @@ export function FlashcardDetailEditModal({
                     <PenLine className="h-3.5 w-3.5" strokeWidth={1.75} />
                     {isEn ? 'Edit Prompt & Clozes in Studio' : '进入闪卡工坊编辑正文与挖空'}
                   </Button>
-                ) : onForkToPersonalCard ? (
+                )}
+
+                {!isPersonal && card.contentPatch && onRevertSystemCard && (
                   <Button
                     type="button"
                     size="xs"
-                    variant="outline"
-                    data-testid="fc-detail-fork-personal"
+                    variant="ghost"
+                    data-testid="fc-detail-revert-system-btn"
                     onClick={() => {
                       onClose();
-                      onForkToPersonalCard(card);
+                      onRevertSystemCard(card);
                     }}
                   >
-                    <CopyPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    {isEn ? 'Fork as Editable Personal Card' : '派生为个人可编辑闪卡'}
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    {isEn ? 'Restore Course Original' : '还原课件原版'}
                   </Button>
-                ) : null}
+                )}
 
                 {linkedConcept && onOpenConceptDrawer && (
                   <Button
@@ -432,11 +435,12 @@ export function FlashcardDetailEditModal({
                   </Button>
                 )}
 
-                {isPersonal && onDeletePersonalCard && (
+                {onDeletePersonalCard && (
                   <Button
                     type="button"
                     size="xs"
                     variant="ghost"
+                    data-testid="fc-detail-delete-card-btn"
                     className="text-sem-core hover:text-sem-core"
                     onClick={() => {
                       onClose();
@@ -444,7 +448,13 @@ export function FlashcardDetailEditModal({
                     }}
                   >
                     <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    {isEn ? 'Delete Card' : '删除个人卡'}
+                    {isPersonal
+                      ? isEn
+                        ? 'Delete Card'
+                        : '删除个人卡'
+                      : isEn
+                        ? 'Delete Card (Recoverable)'
+                        : '删除此卡（可恢复）'}
                   </Button>
                 )}
               </div>

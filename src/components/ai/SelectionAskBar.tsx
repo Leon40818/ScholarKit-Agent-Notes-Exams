@@ -2750,7 +2750,18 @@ export function SelectionAskBar() {
                     >
                       <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                       <span className="truncate">
-                        {isEn ? 'Delete Cloze' : '删除挖空'}
+                        {(() => {
+                          const total =
+                            selectionState.matchedSystemClozeIds.length +
+                            selectionState.matchedCustomClozeIds.length;
+                          return total >= 2
+                            ? isEn
+                              ? `Delete ${total} Clozes`
+                              : `删除 ${total} 处挖空`
+                            : isEn
+                              ? 'Delete Cloze'
+                              : '删除挖空';
+                        })()}
                       </span>
                     </button>
                   )}
@@ -3042,7 +3053,20 @@ export function SelectionAskBar() {
                       className="inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg border border-sem-core/40 bg-sem-core-soft/55 px-2 font-medium text-sem-core hover:bg-sem-core-soft disabled:opacity-50 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      <span className="truncate">{isEn ? 'Del Cloze' : '删除挖空'}</span>
+                      <span className="truncate">
+                        {(() => {
+                          const total =
+                            selectionState.matchedSystemClozeIds.length +
+                            selectionState.matchedCustomClozeIds.length;
+                          return total >= 2
+                            ? isEn
+                              ? `Del ${total} Clozes`
+                              : `删除 ${total} 处挖空`
+                            : isEn
+                              ? 'Del Cloze'
+                              : '删除挖空';
+                        })()}
+                      </span>
                     </button>
                   )}
 
@@ -3378,7 +3402,20 @@ export function SelectionAskBar() {
                     className="inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg border border-sem-core/40 bg-sem-core-soft/55 px-1.5 text-[11.5px] font-medium text-sem-core hover:bg-sem-core-soft disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    <span className="truncate">{isEn ? 'Delete Cloze' : '删除挖空'}</span>
+                    <span className="truncate">
+                      {(() => {
+                        const total =
+                          selectionState.matchedSystemClozeIds.length +
+                          selectionState.matchedCustomClozeIds.length;
+                        return total >= 2
+                          ? isEn
+                            ? `Delete ${total} Clozes`
+                            : `删除 ${total} 处挖空`
+                          : isEn
+                            ? 'Delete Cloze'
+                            : '删除挖空';
+                      })()}
+                    </span>
                   </button>
                 )}
 

@@ -159,9 +159,10 @@ test('V30-4: Flashcard catalog enforces 4 slots + single entry, detail defaults 
   assert.ok(detailModal.includes("setPreviewSide('both')"));
   assert.equal(detailModal.includes("setPreviewSide('front')"), false);
 
-  // Immersive Focus stage: zero left-overlapping More popover & optical centering wrapper
+  // Immersive Focus stage: zero left-overlapping More popover, single-axis hairline fold-down & optical centering wrapper
   assert.equal(/right-\[calc\(100%\+/.test(feedStage), false, 'VerticalFeedStage must never overlap card from right');
-  assert.ok(feedStage.includes('data-testid="feed-more-column"'));
+  assert.equal(feedStage.includes('data-sk-popover="true"'), false, 'VerticalFeedStage single-axis rail must not block shortcuts');
+  assert.ok(feedStage.includes('data-testid="feed-rail-more-items"'));
   assert.ok(session.includes('data-testid="flashcard-focus-optical-stage"'));
   assert.ok(session.includes('data-testid="flashcard-immersive-mode-switcher"'));
 });

@@ -162,23 +162,21 @@ export function DateFilterSortBar<TSort extends string>({
                 : `共 ${totalCount} 项`}
           </span>
         )}
-        <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <UnifiedSelect<TSort>
-            data-testid={`${testIdPrefix}-sort`}
-            size="2xs"
-            align="end"
-            ariaLabel={isEn ? 'Sort by' : '排序方式'}
-            value={sortValue}
-            onChange={onSortChange}
-            minPopoverWidth={148}
-            triggerClassName="font-medium"
-            options={sortOptions.map((opt) => ({
-              value: opt.value,
-              label: isEn ? opt.labelEn : opt.labelZh,
-            }))}
-          />
-        </div>
+        <UnifiedSelect<TSort>
+          data-testid={`${testIdPrefix}-sort`}
+          size="2xs"
+          align="end"
+          ariaLabel={isEn ? 'Sort by' : '排序方式'}
+          leadingIcon={<ArrowUpDown className="h-3 w-3" strokeWidth={1.75} />}
+          value={sortValue}
+          onChange={onSortChange}
+          minPopoverWidth={148}
+          triggerClassName="font-medium"
+          options={sortOptions.map((opt) => ({
+            value: opt.value,
+            label: isEn ? opt.labelEn : opt.labelZh,
+          }))}
+        />
       </div>
     </div>
   );

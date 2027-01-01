@@ -86,10 +86,10 @@ test('V28-5..7: Cloze selection delete + click toggle + auto-grow pill, Studio U
   );
 
   const kc = readRepoFile('src/components/study/KnowledgeCard.tsx');
-  assert.ok(kc.includes('pulseClozeInDom'), 'Cloze manager hover must spotlight & pulse matching cloze in DOM');
+  assert.ok(kc.includes('pulseClozeInDom'), 'Cloze manager locate must spotlight & pulse matching cloze in DOM');
   assert.ok(
-    kc.includes('hoveredClozeKey') && kc.includes('opacity-25'),
-    'Cloze manager must dim on hover while spotlighting content',
+    kc.includes('data-testid="concept-cloze-manager-panel"') && !kc.includes('opacity-25'),
+    'Cloze manager must render as non-blocking in-flow panel without hover opacity dimming',
   );
 
   const drawer = readRepoFile('src/components/shell/ContextDrawer.tsx');
@@ -147,7 +147,10 @@ test('V28-8..11: Carrier B filters, Review Settings + PageInfoButton, unified ho
   const face = readRepoFile('src/components/retention/flashcards/FlashcardCardFace.tsx');
   assert.equal(flashSession.includes('flashcard-mode-switcher'), false, 'FlashcardSession must unify into horizontal immersive mode without split mode switcher');
   assert.ok(flashSession.includes('flashcard-immersive-topbar'), 'FlashcardSession must enter distraction-free immersive topbar during study');
-  assert.ok(stage.includes('feed-more-column'), 'Right rail More actions must expand in an adjacent column beside the rail');
+  assert.ok(
+    stage.includes('feed-rail-more-items') && stage.includes('feed-rail-more-collapse'),
+    'Right rail More actions must fold down inside the single-axis circular rail with bottom Collapse',
+  );
   assert.ok(face.includes('enableTapToFlip') && face.includes('onToggleFlip'), 'FlashcardCardFace must support clicking card blank space to flip and flip back');
 
   const cmdk = readRepoFile('src/components/shell/CommandPalette.tsx');

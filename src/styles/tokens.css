@@ -936,10 +936,11 @@ html[data-sidebar-resizing="true"] * {
   color: inherit;
   text-align: left;
   background: color-mix(in oklch, var(--primary-soft) 72%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary-soft) 72%, transparent);
   border: 0;
   border-bottom: 1.5px solid color-mix(in oklch, var(--primary) 45%, transparent);
-  border-radius: 0.25rem;
-  padding: 0.04em 0.34em;
+  border-radius: 0.2rem;
+  padding: 0.02em 0.06em;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   cursor: text;

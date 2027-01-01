@@ -774,22 +774,20 @@ export function ErrorNotebook() {
                         </div>
                       )}
 
-                      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                        <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                        <UnifiedSelect<ErrorSortMode>
-                          data-testid="errors-date-bar-sort"
-                          size="xs"
-                          ariaLabel={locale === 'en' ? 'Sort errors' : '错题排序'}
-                          value={errorSort}
-                          onChange={setErrorSort}
-                          minPopoverWidth={148}
-                          triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
-                          options={ERROR_SORT_OPTIONS.map((opt) => ({
-                            value: opt.value,
-                            label: locale === 'en' ? opt.labelEn : opt.labelZh,
-                          }))}
-                        />
-                      </div>
+                      <UnifiedSelect<ErrorSortMode>
+                        data-testid="errors-date-bar-sort"
+                        size="xs"
+                        ariaLabel={locale === 'en' ? 'Sort errors' : '错题排序'}
+                        leadingIcon={<ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                        value={errorSort}
+                        onChange={setErrorSort}
+                        minPopoverWidth={148}
+                        triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
+                        options={ERROR_SORT_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label: locale === 'en' ? opt.labelEn : opt.labelZh,
+                        }))}
+                      />
                     </div>
                   }
                   activeChipsBar={
@@ -1219,22 +1217,20 @@ export function ErrorNotebook() {
                       </div>
                     )}
 
-                    <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      <UnifiedSelect<WeakSortMode>
-                        data-testid="weak-date-bar-sort"
-                        size="xs"
-                        ariaLabel={locale === 'en' ? 'Sort weak concepts' : '薄弱点排序'}
-                        value={weakSort}
-                        onChange={setWeakSort}
-                        minPopoverWidth={148}
-                        triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
-                        options={WEAK_SORT_OPTIONS.map((opt) => ({
-                          value: opt.value,
-                          label: locale === 'en' ? opt.labelEn : opt.labelZh,
-                        }))}
-                      />
-                    </div>
+                    <UnifiedSelect<WeakSortMode>
+                      data-testid="weak-date-bar-sort"
+                      size="xs"
+                      ariaLabel={locale === 'en' ? 'Sort weak concepts' : '薄弱点排序'}
+                      leadingIcon={<ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      value={weakSort}
+                      onChange={setWeakSort}
+                      minPopoverWidth={148}
+                      triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
+                      options={WEAK_SORT_OPTIONS.map((opt) => ({
+                        value: opt.value,
+                        label: locale === 'en' ? opt.labelEn : opt.labelZh,
+                      }))}
+                    />
                   </div>
                 }
                 activeChipsBar={

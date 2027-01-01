@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   BookOpen,
   CheckCircle2,
   Columns2,
@@ -34,6 +35,7 @@ import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
 import { PageInfoButton } from '@/components/ui/page-info-button';
 import { Progress } from '@/components/ui/progress';
+import { RadialMasteryRing } from '@/components/ui/radial-mastery-ring';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { FilterSection } from '@/components/ui/unified-filter-popover';
@@ -364,6 +366,8 @@ export function StorybookApp() {
   const [demoSecretIntent, setDemoSecretIntent] = useState<SecretSlotIntent>({ action: 'keep' });
   const [demoIsolate, setDemoIsolate] = useState(false);
   const [demoCourseSelect, setDemoCourseSelect] = useState<string>('ai301');
+  const [demoRadialMastery, setDemoRadialMastery] = useState<MasteryStatus>('level_4');
+  const [demoRowSort, setDemoRowSort] = useState<string>('recommended');
 
   // Side-by-side page blueprint comparator
   const [leftBlueprintId, setLeftBlueprintId] = useState<string>('collections');
@@ -407,7 +411,7 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.3 · Native Vite 8
+                  v4.8.4 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
@@ -1095,6 +1099,63 @@ export function StorybookApp() {
                         <Play className="h-3 w-3" strokeWidth={1.75} />
                       </span>
                     </div>
+                  </div>
+                </div>
+
+                {/* v4.8.4 Same-Row Uniformity (UnifiedSelect leadingIcon + sm buttons) & RadialMasteryRing */}
+                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-border/70 pt-4">
+                  <div className="rounded-xl border border-border bg-surface-subtle/35 p-3.5 space-y-2.5">
+                    <div className="text-xs font-semibold">
+                      {isEn
+                        ? 'C11 Same-Row Height & Embedded Leading Icon (v4.8.4)'
+                        : 'C11 同行等高与图标内嵌对齐规范（v4.8.4）'}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {isEn
+                        ? 'Sort icon is embedded inside UnifiedSelect (size="sm", h-8) to match adjacent Button size="sm" controls pixel-for-pixel.'
+                        : '排序图标通过 leadingIcon 内嵌进 UnifiedSelect（size="sm" / h-8），与同排按钮实现像素级等高齐平。'}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <UnifiedSelect<string>
+                        size="sm"
+                        ariaLabel={isEn ? 'Demo sort order' : '示例排序'}
+                        leadingIcon={<ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                        value={demoRowSort}
+                        onChange={setDemoRowSort}
+                        options={[
+                          { value: 'recommended', label: isEn ? 'Queue Priority' : '推荐复习顺序' },
+                          { value: 'weakest', label: isEn ? 'Weakest First' : '最薄弱优先' },
+                        ]}
+                      />
+                      <Button type="button" size="sm" variant="outline">
+                        {isEn ? 'Pre-Exam Skim' : '考前速览'}
+                      </Button>
+                      <Button type="button" size="sm" variant="default">
+                        <Play className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        {isEn ? 'Start Focus' : '开始精刷'}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-surface-subtle/35 p-3.5 flex items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold">
+                        {isEn
+                          ? 'Concentric 5-Sector RadialMasteryRing (v4.8.4)'
+                          : '同心 5 等分熟练度圆环 RadialMasteryRing（v4.8.4）'}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {isEn
+                          ? 'Click or press-drag outward to choose 1–5 mastery; displays live score & ring color directly on the circular rail trigger.'
+                          : '点击或按住滑向 5 等分扇区直接选定 1–5 熟练度，已标定时圆钮直接呈现分值与语义环色。'}
+                      </p>
+                    </div>
+                    <RadialMasteryRing
+                      value={demoRadialMastery}
+                      onSelect={setDemoRadialMastery}
+                      isEn={isEn}
+                      testId="storybook-radial-mastery"
+                    />
                   </div>
                 </div>
               </section>

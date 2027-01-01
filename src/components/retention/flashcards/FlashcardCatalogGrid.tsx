@@ -179,25 +179,23 @@ export function FlashcardCatalogGrid({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-            <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <UnifiedSelect<FlashcardCatalogSortMode>
-              data-testid="flashcard-catalog-sort"
-              size="xs"
-              align="end"
-              ariaLabel={isEn ? 'Sort flashcards' : '闪卡排序'}
-              value={sortMode}
-              onChange={setSortMode}
-              minPopoverWidth={168}
-              options={[
-                { value: 'recommended', label: isEn ? 'Queue Priority' : '推荐复习顺序' },
-                { value: 'importance_desc', label: isEn ? 'Importance (S → D)' : '重要度从高到低' },
-                { value: 'weakest_first', label: isEn ? 'Weakest Mastery First' : '最薄弱优先' },
-                { value: 'lapses_desc', label: isEn ? 'Most Lapses First' : '遗忘次数最多' },
-                { value: 'personal_first', label: isEn ? 'Personal Cards First' : '个人新建优先' },
-              ]}
-            />
-          </div>
+          <UnifiedSelect<FlashcardCatalogSortMode>
+            data-testid="flashcard-catalog-sort"
+            size="sm"
+            align="end"
+            ariaLabel={isEn ? 'Sort flashcards' : '闪卡排序'}
+            leadingIcon={<ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            value={sortMode}
+            onChange={setSortMode}
+            minPopoverWidth={168}
+            options={[
+              { value: 'recommended', label: isEn ? 'Queue Priority' : '推荐复习顺序' },
+              { value: 'importance_desc', label: isEn ? 'Importance (S → D)' : '重要度从高到低' },
+              { value: 'weakest_first', label: isEn ? 'Weakest Mastery First' : '最薄弱优先' },
+              { value: 'lapses_desc', label: isEn ? 'Most Lapses First' : '遗忘次数最多' },
+              { value: 'personal_first', label: isEn ? 'Personal Cards First' : '个人新建优先' },
+            ]}
+          />
 
           {onStartSkim && (
             <Button

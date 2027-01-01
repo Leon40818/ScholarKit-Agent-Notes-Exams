@@ -702,7 +702,7 @@ function GraphInlineFilterPanelInner({
                 ? 'Toggle multi-facet graph filters (shortcut \\)'
                 : '展开或收起多维组合筛选（快捷键 \\）'
             }
-            size="xs"
+            size="sm"
             filterGroupId="concept-filter"
             triggerRef={triggerRef}
             data-testid="graph-filter-toggle"
@@ -716,7 +716,7 @@ function GraphInlineFilterPanelInner({
               onClick={onResetAll}
               title={isEn ? 'Clear all filters' : '清空全部筛选条件'}
               aria-label={isEn ? 'Clear all filters' : '清空全部筛选条件'}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-muted-foreground whitespace-nowrap hover:bg-surface-subtle hover:text-sem-core transition-colors cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-muted-foreground whitespace-nowrap hover:bg-surface-subtle hover:text-sem-core transition-colors cursor-pointer"
             >
               <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.75} />
               <span>{isEn ? 'Clear' : '清空'}</span>

@@ -538,23 +538,21 @@ function CollectionsInlineFilterPanelInner<TSort extends string>({
         )}
       </div>
 
-      {/* Inline Sort Selector */}
-      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-        <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <UnifiedSelect<TSort>
-          data-testid="collections-sort-select"
-          size="xs"
-          ariaLabel={isEn ? 'Sort order' : '排序方式'}
-          value={sortValue}
-          onChange={onSortChange}
-          minPopoverWidth={148}
-          triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
-          options={sortOptions.map((opt) => ({
-            value: opt.value,
-            label: isEn ? opt.labelEn : opt.labelZh,
-          }))}
-        />
-      </div>
+      {/* Inline Sort Selector (icon embedded inside UnifiedSelect trigger per C11) */}
+      <UnifiedSelect<TSort>
+        data-testid="collections-sort-select"
+        size="xs"
+        ariaLabel={isEn ? 'Sort order' : '排序方式'}
+        leadingIcon={<ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />}
+        value={sortValue}
+        onChange={onSortChange}
+        minPopoverWidth={148}
+        triggerClassName="bg-surface-subtle/45 font-medium hover:bg-surface-subtle"
+        options={sortOptions.map((opt) => ({
+          value: opt.value,
+          label: isEn ? opt.labelEn : opt.labelZh,
+        }))}
+      />
     </div>
   );
 

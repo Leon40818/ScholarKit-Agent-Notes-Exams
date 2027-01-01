@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **阅读密度切换** | `<SegmentedControl>` (`topbar-reading-mode-control`) | 精读 / 速记互斥切换 | `StudyContext.setReadingMode` (`prefs:v1`) | 同步所有讲义卡片与摘要显示 |
 | **双语视图切换** | `<SegmentedControl>` (`topbar-language-mode-control`) | 纯英 / 英+中 / 双栏 / 中文 | `StudyContext.setLanguageMode` (`prefs:v1`) | 联动 `BilingualContent`、单卡可见挖空计数 |
-| **全页挖空开关** | 定宽 Toggle (`topbar-cloze-toggle`) | 开关全页挖空遮挡（`Alt+C`），零位移不变形 | `StudyContext.toggleClozeEnabled` | 联动讲义批量揭晓横幅与收藏夹挖空开关 |
+| **全页挖空合体控件** | `TopbarClozeSplitControl` (`topbar-cloze-split-group`) | 开关全页挖空（`Alt+C`）或下拉切 3 态（全部/仅我的/隐藏，全局覆写单卡，隐藏态自动隐去冗余显隐钮且保留高亮与批注） | `StudyContext.toggleClozeEnabled` + `setClozeVisibilityMode` | 联动讲义批量揭晓横幅、单卡挖空管理面板与收藏夹 |
 | **顶栏组合筛选** | `<UnifiedFilterTrigger>` (`topbar-filter-toggle`) | 展开/暂停/清空居中筛选浮层（`\`） | `ConceptFilterContext` → `<ConceptFilterBar>` | 扣除 `--sk-left-sidebar-offset` 居中主阅读区 |
 | **全局检索入口** | 按钮 (`open-command-palette-btn`) | 打开检索与快捷动作中心（`Ctrl+K` / `/`） | `StudyContext.setCommandOpen` | 打开 `<CommandPalette>` |
 | **界面语言切换** | 幽灵按钮 (`ui-locale-toggle`) | 切换 `zh-CN` / `en` | `StudyContext.toggleUiLocale` (`i18n.ts`) | 实时切换全站 UI 与 `document.lang` |
@@ -50,8 +50,8 @@
 - **答题卡与置信度**：答题卡 3 态过滤（全部/未答/标旗）与题卡底部置信度（确信/犹豫/蒙的）全部统一为 `<SegmentedControl size="xs">`。
 - **4 层认知金字塔诊断报告（零跳滚 Focus+Context + Subgrid 齐平 + 节奏×四象限对称）**：
   - Layer 1 总览结论；
-  - Layer 2（`exam-layer2-structure`）通过 `.sk-diag-subgrid` 保证左题型双轴图与右 `248px` 放大花瓣图标题/图区/解读 3 行严格齐平，点击后直接在紧邻下方的 `exam-layer2-focus-dock` 同屏展开细分曲线（彻底取消 `scrollIntoView` 跳滚）；
-  - Layer 3（`exam-layer3-process`）以 `1.25fr : 1fr` 并排展示答题节奏脉冲图（`pacing-micro-kpi-strip`）与自感/速度×正确率四象限分布带（`speed-accuracy-quadrant-strip`），消除底部空白；
+  - Layer 2（`exam-layer2-structure`）通过 `.sk-diag-subgrid` 保证左题型双轴图与右 `380×252` 居中不撞字花瓣图（统一底部不截断全名 `rose-detail-strip`）3 行严格齐平；吸顶切片条置顶「一键重置全部 (N)」且删除冗余趋势/题型胶囊；点击多选 `>=2` 个知识点或题型时 `exam-layer2-focus-dock` 动态切换为横向对比剖析；
+  - Layer 3（`exam-layer3-process`）以 `1.25fr : 1fr` 并排展示答题节奏脉冲图（`6px` 框选与单击锁定状态条解耦防误弹抽屉 + `pacing-micro-kpi-strip`）与自感/速度×正确率四象限分布带（`speed-accuracy-quadrant-strip`），消除底部空白；
   - Layer 4（`exam-layer4-action-plan`）独立横向 3 列考后提分处方；逐题明细与图表下钻统一走 `openQuestionDrawer`。
 
 ### 2.5 我的收藏夹（`CollectionsView.tsx` + `CollectionsInlineFilterPanel.tsx` · `view: 'collections'`）

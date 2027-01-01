@@ -48,6 +48,8 @@ import {
   ConfidenceAndHabitsPanel,
   DifficultyLadderAndMatrixChart,
   GapFirstNightingaleRoseChart,
+  MultiConceptComparisonDock,
+  MultiTypeComparisonDock,
   PacingPulseChart,
   QuestionBehaviorInlineDetail,
   SelfVsExamDumbbellChart,
@@ -85,7 +87,9 @@ interface WorkspaceFilterState {
     | { kind: 'pacing' }
     | { kind: 'habits' }
     | { kind: 'type_drill'; type: AssessmentType }
-    | { kind: 'concept_profile'; conceptId: string };
+    | { kind: 'multi_type_compare' }
+    | { kind: 'concept_profile'; conceptId: string }
+    | { kind: 'multi_concept_compare' };
   ledgerMode: 'questions' | 'concepts';
 }
 
@@ -137,9 +141,11 @@ function workspaceReducer(
         zone3Stage:
           next && next.length === 1
             ? { kind: 'type_drill', type: next[0] }
-            : state.zone3Stage.kind === 'type_drill'
-              ? { kind: 'pacing' }
-              : state.zone3Stage,
+            : next && next.length >= 2
+              ? { kind: 'multi_type_compare' }
+              : state.zone3Stage.kind === 'type_drill' || state.zone3Stage.kind === 'multi_type_compare'
+                ? { kind: 'pacing' }
+                : state.zone3Stage,
       };
     }
     case 'TOGGLE_DIFFICULTY_BAND':
@@ -164,9 +170,15 @@ function workspaceReducer(
         ...state,
         filter: { ...state.filter, conceptIds: next },
         zone3Stage:
-          action.openProfile && next && next.length === 1
-            ? { kind: 'concept_profile', conceptId: next[0] }
-            : state.zone3Stage,
+          next && next.length >= 2
+            ? { kind: 'multi_concept_compare' }
+            : next && next.length === 1
+              ? action.openProfile || state.zone3Stage.kind === 'concept_profile' || state.zone3Stage.kind === 'multi_concept_compare'
+                ? { kind: 'concept_profile', conceptId: next[0] }
+                : state.zone3Stage
+              : state.zone3Stage.kind === 'concept_profile' || state.zone3Stage.kind === 'multi_concept_compare'
+                ? { kind: 'pacing' }
+                : state.zone3Stage,
       };
     }
     case 'TOGGLE_LOSS_REASON':
@@ -305,6 +317,7 @@ export function ExamDiagnosticWorkspace({
   const [step1Applied, setStep1Applied] = useState(false);
   const [copiedCoachPrompt, setCopiedCoachPrompt] = useState(false);
   const [stagePulse, setStagePulse] = useState(false);
+  const [scopeChipsExpanded, setScopeChipsExpanded] = useState(false);
   const zone3Ref = useRef<HTMLDivElement | null>(null);
 
   // Reset filter & transient flags when switching attempts
@@ -681,6 +694,20 @@ export function ExamDiagnosticWorkspace({
     );
     return { row, history };
   }, [state.zone3Stage, baseReport.conceptMatrix, examAttempts, activeCourse]);
+
+  const multiConceptCompareRows = useMemo(() => {
+    const selectedIds = state.filter.conceptIds ?? [];
+    if (selectedIds.length < 2) return [];
+    const idSet = new Set(selectedIds);
+    return baseReport.conceptMatrix.filter((c) => idSet.has(c.conceptId));
+  }, [state.filter.conceptIds, baseReport.conceptMatrix]);
+
+  const multiTypeCompareRows = useMemo(() => {
+    const selectedTypes = state.filter.assessmentTypes ?? [];
+    if (selectedTypes.length < 2) return [];
+    const typeSet = new Set(selectedTypes);
+    return baseReport.assessmentTypes.filter((t) => typeSet.has(t.type));
+  }, [state.filter.assessmentTypes, baseReport.assessmentTypes]);
 
   // Active filter chips for sticky scope bar & DataLedgerTable
   const activeFilterChips: DataLedgerFilterChip[] = useMemo(() => {
@@ -1382,51 +1409,63 @@ export function ExamDiagnosticWorkspace({
         )}
       </header>
 
-      {/* Sticky Active Scope & Drill-Down Feedback Bar */}
-      {(isFiltered || state.zone3Stage.kind === 'type_drill' || state.zone3Stage.kind === 'concept_profile') && (
+      {/* Sticky Active Scope Bar (Zero redundant trend/type chips; pinned top-right 1-click Reset All) */}
+      {isFiltered && (
         <div
           data-testid="workspace-sticky-scope-bar"
-          className="sticky top-[calc(var(--sk-topbar-h,3rem)+6px)] z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-surface/95 px-4 py-2.5 shadow-sm backdrop-blur-md"
+          className="sticky top-[calc(var(--sk-topbar-h,3rem)+6px)] z-20 flex items-start justify-between gap-2.5 rounded-xl border border-primary/40 bg-surface/95 px-4 py-2.5 shadow-sm backdrop-blur-md"
         >
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="font-semibold text-primary">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-semibold text-primary shrink-0">
               {isEn ? 'Focused scope:' : '正在深入查看：'}
             </span>
-            {activeFilterChips.map((chip) => (
+            {(scopeChipsExpanded ? activeFilterChips : activeFilterChips.slice(0, 4)).map((chip) => (
               <button
                 key={chip.id}
                 type="button"
                 onClick={chip.onRemove}
-                className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary-soft px-2 py-0.5 text-[11px] font-medium text-primary cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary-soft px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-soft/80 transition-colors cursor-pointer"
               >
-                {chip.label}
-                <X className="h-3 w-3" strokeWidth={1.75} />
+                <span className="max-w-[220px] truncate">{chip.label}</span>
+                <X className="h-3 w-3 shrink-0" strokeWidth={1.75} />
               </button>
             ))}
-            {state.zone3Stage.kind === 'type_drill' && typeDrilldownData && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary-soft/60 px-2 py-0.5 text-[11px] font-medium text-primary">
-                {isEn
-                  ? `Timing drill: ${typeDrilldownData.labelEn} (${typeDrilldownData.items.length}q)`
-                  : `单题型细看：${typeDrilldownData.labelZh}（${typeDrilldownData.items.length} 题）`}
-              </span>
+            {activeFilterChips.length > 4 && (
+              <button
+                type="button"
+                data-testid="workspace-scope-chips-toggle"
+                onClick={() => setScopeChipsExpanded((v) => !v)}
+                className="inline-flex items-center rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                {scopeChipsExpanded
+                  ? isEn
+                    ? 'Collapse'
+                    : '收起'
+                  : isEn
+                    ? `+${activeFilterChips.length - 4} more`
+                    : `+${activeFilterChips.length - 4} 项`}
+              </button>
             )}
-            {state.zone3Stage.kind === 'concept_profile' && conceptProfileData && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary-soft/60 px-2 py-0.5 text-[11px] font-medium text-primary">
-                {isEn
-                  ? `Concept trend: ${conceptProfileData.row.titleEn}`
-                  : `知识点走势：${conceptProfileData.row.titleZh}`}
-              </span>
-            )}
-            <span className="ml-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+            <span className="ml-0.5 font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
               ({filteredFacts.length}/{baseFacts.length} {isEn ? 'items' : '题'} · {activeReport.scorePct}%)
             </span>
           </div>
           <Button
             size="xs"
             variant="outline"
-            onClick={() => dispatch({ type: 'CLEAR_ALL' })}
+            data-testid="workspace-reset-all-btn"
+            className="self-start shrink-0"
+            onClick={() => {
+              setScopeChipsExpanded(false);
+              dispatch({ type: 'CLEAR_ALL' });
+            }}
           >
-            {isEn ? 'Back to full exam' : '返回全卷总览'}
+            <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+            <span>
+              {isEn
+                ? `Reset All (${activeFilterChips.length})`
+                : `一键重置全部 (${activeFilterChips.length})`}
+            </span>
           </Button>
         </div>
       )}
@@ -1467,16 +1506,8 @@ export function ExamDiagnosticWorkspace({
                   types={typeChartReport.assessmentTypes}
                   selectedTypes={state.filter.assessmentTypes ?? []}
                   onSelectType={(type) => {
-                    const alreadySole =
-                      state.filter.assessmentTypes?.length === 1 &&
-                      state.filter.assessmentTypes[0] === type;
                     dispatch({ type: 'TOGGLE_ASSESSMENT_TYPE', value: type });
-                    if (alreadySole) {
-                      dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } });
-                    } else {
-                      dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
-                      pulseZone3();
-                    }
+                    pulseZone3();
                   }}
                   onDrillType={(type) => {
                     dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } });
@@ -1575,9 +1606,11 @@ export function ExamDiagnosticWorkspace({
           </div>
         </div>
 
-        {/* In-Place Focus+Context Drill-Down Strip (Coexists in same viewport directly beneath Layer 2 — zero scroll jump!) */}
+        {/* In-Place Focus+Context Drill-Down Strip (Single Deep-Dive OR Multi-Selection Comparison — zero scroll jump!) */}
         {((state.zone3Stage.kind === 'type_drill' && typeDrilldownData) ||
-          (state.zone3Stage.kind === 'concept_profile' && conceptProfileData)) && (
+          (state.zone3Stage.kind === 'multi_type_compare' && multiTypeCompareRows.length >= 2) ||
+          (state.zone3Stage.kind === 'concept_profile' && conceptProfileData) ||
+          (state.zone3Stage.kind === 'multi_concept_compare' && multiConceptCompareRows.length >= 2)) && (
           <div
             ref={zone3Ref}
             data-testid="exam-layer2-focus-dock"
@@ -1590,14 +1623,47 @@ export function ExamDiagnosticWorkspace({
               <TypeTimingDrilldownChart
                 drilldown={typeDrilldownData}
                 onClickQuestion={onJumpToQuestion}
-                onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
+                onBack={() =>
+                  dispatch({
+                    type: 'SET_ZONE3_STAGE',
+                    stage:
+                      multiTypeCompareRows.length >= 2
+                        ? { kind: 'multi_type_compare' }
+                        : { kind: 'pacing' },
+                  })
+                }
+              />
+            ) : state.zone3Stage.kind === 'multi_type_compare' && multiTypeCompareRows.length >= 2 ? (
+              <MultiTypeComparisonDock
+                types={multiTypeCompareRows}
+                onDrillSingleType={(type) =>
+                  dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'type_drill', type } })
+                }
+                onClose={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
               />
             ) : state.zone3Stage.kind === 'concept_profile' && conceptProfileData ? (
               <ConceptLongitudinalChart
                 conceptRow={conceptProfileData.row}
                 history={conceptProfileData.history}
                 onOpenNote={(cid) => openConceptDrawer(cid)}
-                onBack={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
+                onBack={() =>
+                  dispatch({
+                    type: 'SET_ZONE3_STAGE',
+                    stage:
+                      multiConceptCompareRows.length >= 2
+                        ? { kind: 'multi_concept_compare' }
+                        : { kind: 'pacing' },
+                  })
+                }
+              />
+            ) : state.zone3Stage.kind === 'multi_concept_compare' && multiConceptCompareRows.length >= 2 ? (
+              <MultiConceptComparisonDock
+                rows={multiConceptCompareRows}
+                onDrillSingle={(conceptId) =>
+                  dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'concept_profile', conceptId } })
+                }
+                onOpenNote={(cid) => openConceptDrawer(cid)}
+                onClose={() => dispatch({ type: 'SET_ZONE3_STAGE', stage: { kind: 'pacing' } })}
               />
             ) : null}
           </div>

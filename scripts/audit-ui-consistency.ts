@@ -234,6 +234,11 @@ export function auditUiConsistencyFromEntries(
           `${entry.relPath} positions feed-more-column to the left over card content (right-[calc(100%+...]); place strictly outside the right rail`,
         );
       }
+      if (code.includes('data-sk-popover="true"')) {
+        violations.push(
+          `${entry.relPath} attaches data-sk-popover="true" to single-axis rail controls, blocking Space/Enter/J/K shortcuts (v4.8.4 W4-T1 violation)`,
+        );
+      }
     }
 
     // Rule 12 (v4.8.3 C11): Ban inverted <Flame> semantics for negative/stubborn/time-sink/boost contexts
@@ -256,6 +261,43 @@ export function auditUiConsistencyFromEntries(
           );
           break;
         }
+      }
+    }
+
+    // Rule 13 (v4.8.4 C11): Ban floating <ArrowUpDown> immediately outside <UnifiedSelect> (must use leadingIcon)
+    if (
+      (entry.relPath.startsWith('src/components/') || entry.relPath.startsWith('src/demo/')) &&
+      entry.relPath.endsWith('.tsx') &&
+      code.includes('<ArrowUpDown') &&
+      code.includes('<UnifiedSelect')
+    ) {
+      const floatingSortIconRe = /<ArrowUpDown\b[^>]*\/>\s*\n\s*<UnifiedSelect\b/g;
+      let match: RegExpExecArray | null;
+      while ((match = floatingSortIconRe.exec(code)) !== null) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, match.index)} renders floating <ArrowUpDown> outside <UnifiedSelect> (C11 row-alignment violation; pass leadingIcon inside <UnifiedSelect> instead)`,
+        );
+      }
+    }
+
+    // Rule 14 (v4.8.4 C11): Same-row height uniformity & zero nested scroll-lock in flashcard modals
+    if (entry.relPath === 'src/components/retention/flashcards/FlashcardCatalogGrid.tsx') {
+      const sortBlockMatch = /<UnifiedSelect[\s\S]{0,260}data-testid="flashcard-catalog-sort"[\s\S]{0,260}size="xs"/.exec(code)
+        ?? /data-testid="flashcard-catalog-sort"[\s\S]{0,160}size="xs"/.exec(code);
+      if (sortBlockMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, sortBlockMatch.index)} mixes size="xs" UnifiedSelect beside size="sm" buttons in FlashcardCatalogGrid toolbar (C11 same-row height violation; use size="sm")`,
+        );
+      }
+    }
+    if (
+      entry.relPath === 'src/components/retention/flashcards/FlashcardDetailEditModal.tsx' ||
+      entry.relPath === 'src/components/retention/flashcards/ClozeStudioModal.tsx'
+    ) {
+      if (code.includes('<FlashcardCardFace') && !code.includes('scrollMode="flow"')) {
+        violations.push(
+          `${entry.relPath} embeds <FlashcardCardFace> inside an outer scroll container without scrollMode="flow", causing wheel lock (v4.8.4 W2-T2 violation)`,
+        );
       }
     }
   }

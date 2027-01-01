@@ -9,10 +9,16 @@ import type {
   SearchDocument,
 } from '@schema/index';
 import { parseSvgDimensions } from '@/components/study/DiagramViewport';
+import type { ClozeVisibilityMode } from '@/lib/text-decorations';
 import {
   buildConceptCardFrontHtml,
-  mergeSeededConceptCardPreservingProgress,
+  mergeSeededSystemCardPreservingProgress,
 } from '@/lib/concept-cues';
+import {
+  computeSystemCardContentPatch,
+  extractCanonicalSystemCardBaseline,
+  replaySystemCardPatch,
+} from '@/lib/minimal-text-patch';
 import { getCourseConceptImportanceMap } from '@/lib/concept-importance';
 import { fuzzyMatchesText } from '@/lib/fuzzy-search';
 import {
@@ -520,6 +526,7 @@ interface StudyPrefs {
   readingMode: ReadingMode;
   languageMode: LanguageMode;
   clozeEnabled: boolean;
+  clozeVisibilityMode: ClozeVisibilityMode;
   headerPinned: boolean;
   focusMode: boolean;
   leftSidebarCollapsed: boolean;
@@ -529,7 +536,26 @@ interface StudyPrefs {
 }
 
 const PREFS_KEY = 'scholarkit:prefs:v1';
+const CARD_CLOZE_VIS_KEY = 'scholarkit:card-cloze-vis:v1';
 const SESSION_KEY = 'scholarkit:session:v1';
+
+function loadInitialCardClozeVisibilityMap(): Record<string, ClozeVisibilityMode> {
+  try {
+    const raw = localStorage.getItem(CARD_CLOZE_VIS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const clean: Record<string, ClozeVisibilityMode> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === 'all' || v === 'custom_only' || v === 'none') {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
 const LAST_FLAG_COLOR_KEY = 'scholarkit:last-flag-color:v1';
 const FILTER_PRESET_SETTING_KIND = 'filter_preset';
 const FILTER_PRESET_KEY_PREFIX = 'filter_preset:';
@@ -553,6 +579,8 @@ export function isPersistableFsrsCard(card: StoredFsrsCard): boolean {
     card.id.includes(':custom:') ||
     Boolean(card.frontMarkdown) ||
     Boolean(card.backMarkdown) ||
+    Boolean(card.contentPatch) ||
+    Boolean(card.deletedAt) ||
     card.reps > 0 ||
     card.lapses > 0 ||
     (card.priorityBoost ?? 0) > 0 ||
@@ -711,6 +739,7 @@ function loadInitialPrefs(defaultLang: LanguageMode): StudyPrefs {
     readingMode: 'study',
     languageMode: defaultLang,
     clozeEnabled: false,
+    clozeVisibilityMode: 'all',
     headerPinned: false,
     focusMode: false,
     leftSidebarCollapsed: false,
@@ -731,11 +760,16 @@ function loadInitialPrefs(defaultLang: LanguageMode): StudyPrefs {
       parsed.readingMode === 'cram' ? 'cram' : 'study';
     const tabletDrawerMode: TabletDrawerMode =
       parsed.tabletDrawerMode === 'split' ? 'split' : 'overlay';
+    const migratedClozeVisibility: ClozeVisibilityMode =
+      parsed.clozeVisibilityMode === 'custom_only' || parsed.clozeVisibilityMode === 'none'
+        ? parsed.clozeVisibilityMode
+        : 'all';
     return {
       ...defaults,
       ...parsed,
       readingMode: migratedMode,
-      clozeEnabled: migratedCloze,
+      clozeEnabled: migratedClozeVisibility === 'none' ? false : migratedCloze,
+      clozeVisibilityMode: migratedClozeVisibility,
       leftSidebarCollapsed: Boolean(parsed.leftSidebarCollapsed),
       rightTocCollapsed: Boolean(parsed.rightTocCollapsed),
       tabletDrawerMode,
@@ -835,6 +869,10 @@ interface StudyContextValue {
   clozeEnabled: boolean;
   setClozeEnabled: (enabled: boolean) => void;
   toggleClozeEnabled: () => void;
+  clozeVisibilityMode: ClozeVisibilityMode;
+  setClozeVisibilityMode: (mode: ClozeVisibilityMode) => void;
+  getCardClozeVisibility: (conceptId: string) => ClozeVisibilityMode;
+  setCardClozeVisibility: (conceptId: string, mode: ClozeVisibilityMode) => void;
   clozeRevealSignal: number;
   clozeHideSignal: number;
   triggerRevealAllCloze: () => void;
@@ -912,7 +950,21 @@ interface StudyContextValue {
   deleteCollection: (collectionId: string) => Promise<void>;
 
   fsrsCards: StoredFsrsCard[];
+  deletedSystemFsrsCards: StoredFsrsCard[];
   dueFsrsCards: StoredFsrsCard[];
+  getSystemCardSeedBaseline: (cardId: string) => StoredFsrsCard | null;
+  saveSystemCardPatch: (
+    cardId: string,
+    edited: {
+      title: string;
+      frontSource: string;
+      backSource: string;
+      autoDeriveBackFromFront?: boolean;
+    },
+  ) => Promise<boolean>;
+  revertSystemCardToOriginal: (cardId: string) => Promise<void>;
+  softDeleteSystemFsrsCard: (cardId: string) => Promise<void>;
+  restoreDeletedSystemFsrsCard: (cardId: string) => Promise<void>;
   fsrsDeckSettings: FsrsDeckSettings;
   saveCourseFsrsDeckSettings: (settings: FsrsDeckSettings) => Promise<FsrsDeckSettings>;
   srsAutomationRules: SrsAutomationRule[];
@@ -1426,6 +1478,9 @@ function StudyProviderInner({
     useState<ExportCenterTab>('json');
   const [clozeRevealSignal, setClozeRevealSignal] = useState(0);
   const [clozeHideSignal, setClozeHideSignal] = useState(0);
+  const [cardClozeVisibilityMap, setCardClozeVisibilityMap] = useState<
+    Record<string, ClozeVisibilityMode>
+  >(() => loadInitialCardClozeVisibilityMap());
 
   const [conceptProgressMap, setConceptProgressMap] = useState<
     Record<string, ConceptProgressRecord>
@@ -2010,10 +2065,10 @@ function StudyProviderInner({
           const existingCard = existingCardMap.get(seeded.id);
           if (!existingCard) {
             existingCardMap.set(seeded.id, seeded);
-          } else if (seeded.cardType === 'concept') {
+          } else {
             existingCardMap.set(
               seeded.id,
-              mergeSeededConceptCardPreservingProgress(existingCard, seeded),
+              mergeSeededSystemCardPreservingProgress(existingCard, seeded),
             );
           }
         }
@@ -2403,10 +2458,10 @@ function StudyProviderInner({
         const existingCard = existingCardMap.get(seeded.id);
         if (!existingCard) {
           existingCardMap.set(seeded.id, seeded);
-        } else if (seeded.cardType === 'concept') {
+        } else {
           existingCardMap.set(
             seeded.id,
-            mergeSeededConceptCardPreservingProgress(existingCard, seeded),
+            mergeSeededSystemCardPreservingProgress(existingCard, seeded),
           );
         }
       }
@@ -3646,8 +3701,23 @@ function StudyProviderInner({
     [activeCourse.meta.id, showToast],
   );
 
+  const seededFsrsCardMap = useMemo(() => {
+    const map = new Map<string, StoredFsrsCard>();
+    for (const course of courses) {
+      for (const seeded of buildSeedFsrsCards(course)) {
+        map.set(seeded.id, seeded);
+      }
+    }
+    return map;
+  }, [courses]);
+
   const courseFsrsCards = useMemo(
-    () => allFsrsCards.filter((c) => c.courseId === activeCourse.meta.id),
+    () => allFsrsCards.filter((c) => c.courseId === activeCourse.meta.id && !c.deletedAt),
+    [allFsrsCards, activeCourse.meta.id],
+  );
+
+  const deletedSystemFsrsCards = useMemo(
+    () => allFsrsCards.filter((c) => c.courseId === activeCourse.meta.id && Boolean(c.deletedAt)),
     [allFsrsCards, activeCourse.meta.id],
   );
 
@@ -4902,6 +4972,112 @@ function StudyProviderInner({
     [persistCustomInlineClozesState],
   );
 
+  const getSystemCardSeedBaseline = useCallback(
+    (cardId: string): StoredFsrsCard | null => seededFsrsCardMap.get(cardId) ?? null,
+    [seededFsrsCardMap],
+  );
+
+  const saveSystemCardPatch = useCallback(
+    async (
+      cardId: string,
+      edited: {
+        title: string;
+        frontSource: string;
+        backSource: string;
+        autoDeriveBackFromFront?: boolean;
+      },
+    ): Promise<boolean> => {
+      const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+      const seeded = seededFsrsCardMap.get(cardId);
+      if (!target || !seeded) return false;
+      const baseline = extractCanonicalSystemCardBaseline(seeded);
+      const patch = computeSystemCardContentPatch(baseline, edited);
+      const replayed = replaySystemCardPatch(seeded, patch);
+      const updated = sanitizeStoredFsrsCard({
+        ...target,
+        title: replayed.title,
+        frontHtml: replayed.frontHtml,
+        backHtml: replayed.backHtml,
+        frontMarkdown: undefined,
+        backMarkdown: undefined,
+        autoDeriveBackFromFront: undefined,
+        contentPatch: patch,
+        updatedAt: new Date().toISOString(),
+      });
+      const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(updated);
+      }
+      void syncToBoundFile();
+      return Boolean(patch);
+    },
+    [seededFsrsCardMap],
+  );
+
+  const revertSystemCardToOriginal = useCallback(
+    async (cardId: string) => {
+      const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+      const seeded = seededFsrsCardMap.get(cardId);
+      if (!target || !seeded) return;
+      const updated = sanitizeStoredFsrsCard({
+        ...target,
+        title: seeded.title,
+        frontHtml: seeded.frontHtml,
+        backHtml: seeded.backHtml,
+        frontMarkdown: undefined,
+        backMarkdown: undefined,
+        autoDeriveBackFromFront: undefined,
+        contentPatch: undefined,
+        updatedAt: new Date().toISOString(),
+      });
+      const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+      allFsrsCardsRef.current = nextFsrs;
+      setAllFsrsCards(nextFsrs);
+      if (!isLocalFileOnlyActive()) {
+        await upsertFsrsCard(updated);
+      }
+      void syncToBoundFile();
+    },
+    [seededFsrsCardMap],
+  );
+
+  const softDeleteSystemFsrsCard = useCallback(async (cardId: string) => {
+    const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const updated = sanitizeStoredFsrsCard({
+      ...target,
+      deletedAt: nowIso,
+      updatedAt: nowIso,
+    });
+    const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+    allFsrsCardsRef.current = nextFsrs;
+    setAllFsrsCards(nextFsrs);
+    if (!isLocalFileOnlyActive()) {
+      await upsertFsrsCard(updated);
+    }
+    void syncToBoundFile();
+  }, []);
+
+  const restoreDeletedSystemFsrsCard = useCallback(async (cardId: string) => {
+    const target = allFsrsCardsRef.current.find((c) => c.id === cardId);
+    if (!target) return;
+    const updated = sanitizeStoredFsrsCard({
+      ...target,
+      deletedAt: undefined,
+      updatedAt: new Date().toISOString(),
+    });
+    const nextFsrs = allFsrsCardsRef.current.map((c) => (c.id === cardId ? updated : c));
+    allFsrsCardsRef.current = nextFsrs;
+    setAllFsrsCards(nextFsrs);
+    if (!isLocalFileOnlyActive()) {
+      await upsertFsrsCard(updated);
+    }
+    void syncToBoundFile();
+  }, []);
+
   const toggleWrongResolved = useCallback(
     async (wrongId: string, resolved: boolean) => {
       // BUG-01 & BUG-11 FIX: Read & update latest ref synchronously + record resolvedAt timestamp
@@ -6046,17 +6222,72 @@ function StudyProviderInner({
   );
 
   const setClozeEnabled = useCallback((clozeEnabled: boolean) => {
-    setPrefs((p) => ({ ...p, clozeEnabled }));
+    setPrefs((p) => ({
+      ...p,
+      clozeEnabled: p.clozeVisibilityMode === 'none' ? false : clozeEnabled,
+    }));
     if (clozeEnabled) setClozeHideSignal((s) => s + 1);
   }, []);
 
   const toggleClozeEnabled = useCallback(() => {
     setPrefs((p) => {
+      if (p.clozeVisibilityMode === 'none') return p;
       const next = !p.clozeEnabled;
       if (next) setClozeHideSignal((s) => s + 1);
       return { ...p, clozeEnabled: next };
     });
   }, []);
+
+  /**
+   * Global 3-state cloze visibility switch (`all` | `custom_only` | `none`):
+   * Directly overwrites ALL per-card overrides so there is never a confusing "follow global" 4th state.
+   */
+  const setClozeVisibilityMode = useCallback((mode: ClozeVisibilityMode) => {
+    setPrefs((p) => ({
+      ...p,
+      clozeVisibilityMode: mode,
+      clozeEnabled: mode === 'none' ? false : p.clozeEnabled,
+    }));
+    setCardClozeVisibilityMap({});
+    try {
+      localStorage.removeItem(CARD_CLOZE_VIS_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const getCardClozeVisibility = useCallback(
+    (conceptId: string): ClozeVisibilityMode => {
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      return cardClozeVisibilityMap[key] ?? prefs.clozeVisibilityMode;
+    },
+    [activeCourse.meta.id, cardClozeVisibilityMap, prefs.clozeVisibilityMode],
+  );
+
+  const setCardClozeVisibility = useCallback(
+    (conceptId: string, mode: ClozeVisibilityMode) => {
+      const key = `${activeCourse.meta.id}:${conceptId}`;
+      setCardClozeVisibilityMap((prev) => {
+        const next = { ...prev };
+        if (mode === prefs.clozeVisibilityMode) {
+          delete next[key];
+        } else {
+          next[key] = mode;
+        }
+        try {
+          if (Object.keys(next).length === 0) {
+            localStorage.removeItem(CARD_CLOZE_VIS_KEY);
+          } else {
+            localStorage.setItem(CARD_CLOZE_VIS_KEY, JSON.stringify(next));
+          }
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    },
+    [activeCourse.meta.id, prefs.clozeVisibilityMode],
+  );
 
   const triggerRevealAllCloze = useCallback(() => setClozeRevealSignal((s) => s + 1), []);
   const triggerHideAllCloze = useCallback(() => {
@@ -6100,6 +6331,10 @@ function StudyProviderInner({
       clozeEnabled: prefs.clozeEnabled,
       setClozeEnabled,
       toggleClozeEnabled,
+      clozeVisibilityMode: prefs.clozeVisibilityMode,
+      setClozeVisibilityMode,
+      getCardClozeVisibility,
+      setCardClozeVisibility,
       clozeRevealSignal,
       clozeHideSignal,
       triggerRevealAllCloze,
@@ -6154,7 +6389,13 @@ function StudyProviderInner({
       renameCollection,
       deleteCollection,
       fsrsCards: courseFsrsCards,
+      deletedSystemFsrsCards,
       dueFsrsCards,
+      getSystemCardSeedBaseline,
+      saveSystemCardPatch,
+      revertSystemCardToOriginal,
+      softDeleteSystemFsrsCard,
+      restoreDeletedSystemFsrsCard,
       fsrsDeckSettings,
       saveCourseFsrsDeckSettings,
       srsAutomationRules,
@@ -6291,6 +6532,10 @@ function StudyProviderInner({
       prefs.clozeEnabled,
       setClozeEnabled,
       toggleClozeEnabled,
+      prefs.clozeVisibilityMode,
+      setClozeVisibilityMode,
+      getCardClozeVisibility,
+      setCardClozeVisibility,
       clozeRevealSignal,
       clozeHideSignal,
       triggerRevealAllCloze,
@@ -6343,7 +6588,13 @@ function StudyProviderInner({
       renameCollection,
       deleteCollection,
       courseFsrsCards,
+      deletedSystemFsrsCards,
       dueFsrsCards,
+      getSystemCardSeedBaseline,
+      saveSystemCardPatch,
+      revertSystemCardToOriginal,
+      softDeleteSystemFsrsCard,
+      restoreDeletedSystemFsrsCard,
       fsrsDeckSettings,
       saveCourseFsrsDeckSettings,
       srsAutomationRules,

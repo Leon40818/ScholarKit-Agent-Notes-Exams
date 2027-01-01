@@ -24,7 +24,7 @@ import {
   type InlineClozesChangeEventDetail,
   type SuppressedSystemClozeRecord,
 } from '@/lib/inline-clozes';
-import { decorateHtmlOffscreen } from '@/lib/text-decorations';
+import { decorateHtmlOffscreen, type ClozeVisibilityMode } from '@/lib/text-decorations';
 import {
   HIGHLIGHT_COLOR_STYLES,
   TEXT_HIGHLIGHTS_CHANGE_EVENT,
@@ -109,6 +109,7 @@ export function RichHtml({
   hideSignal = 0,
   conceptId,
   langSide,
+  clozeVisibilityMode,
   disableDecorations = false,
   className,
   onClozeStatsChange,
@@ -120,6 +121,7 @@ export function RichHtml({
   hideSignal?: number;
   conceptId?: string;
   langSide?: 'en' | 'zh';
+  clozeVisibilityMode?: ClozeVisibilityMode;
   disableDecorations?: boolean;
   className?: string;
   onClozeStatsChange?: (revealed: number, total: number) => void;
@@ -139,12 +141,15 @@ export function RichHtml({
   const {
     activeCourse,
     fsrsCards,
+    clozeVisibilityMode: globalClozeVisibilityMode,
     getConceptAnnotations,
     openConceptDrawer,
     openConceptAnnotationsDrawer,
     openMediaInspector,
     showToast,
   } = useStudy();
+  const effectiveClozeVisibilityMode: ClozeVisibilityMode =
+    clozeVisibilityMode ?? globalClozeVisibilityMode;
 
   const hasColorLegendProvider = React.useContext(StudyColorLegendContext) !== null;
   const hasInlineClozeProvider = React.useContext(InlineClozeContext) !== null;
@@ -296,12 +301,14 @@ export function RichHtml({
 
   // 4-stage offscreen unified decoration engine
   const renderedHtml = useMemo(() => {
-    if (disableDecorations || !conceptId) return safeHtml;
+    if (disableDecorations) return safeHtml;
+    if (!conceptId && effectiveClozeVisibilityMode === 'all') return safeHtml;
     return decorateHtmlOffscreen(safeHtml, {
-      highlights: conceptHighlights,
-      annotations: conceptAnnotations,
-      customClozes: conceptCustomClozesAll,
-      suppressedClozeIds: conceptSuppressedIdSet,
+      highlights: conceptId ? conceptHighlights : [],
+      annotations: conceptId ? conceptAnnotations : [],
+      customClozes: conceptId ? conceptCustomClozesAll : [],
+      suppressedClozeIds: conceptId ? conceptSuppressedIdSet : undefined,
+      clozeVisibilityMode: effectiveClozeVisibilityMode,
       colorLegends: hasColorLegendProvider ? colorLegends : undefined,
       langSide,
       masked,
@@ -315,6 +322,7 @@ export function RichHtml({
     conceptAnnotations,
     conceptCustomClozesAll,
     conceptSuppressedIdSet,
+    effectiveClozeVisibilityMode,
     hasColorLegendProvider,
     colorLegends,
     langSide,
@@ -375,6 +383,13 @@ export function RichHtml({
         ? btn.getAttribute('data-revealed') === 'true'
         : btn.getAttribute('data-local-masked') !== 'true';
       btn.setAttribute('aria-pressed', isShowingAnswer ? 'true' : 'false');
+      // Plaintext/revealed state drops `tabindex` so Chromium never hijacks focus during edge-character selection;
+      // masked state restores `tabindex="0"` for full keyboard accessibility.
+      if (isShowingAnswer) {
+        btn.removeAttribute('tabindex');
+      } else {
+        btn.setAttribute('tabindex', '0');
+      }
     });
     if (onClozeStatsChange) {
       const revealed = el.querySelectorAll('.sk-cloze[data-revealed="true"]').length;
@@ -498,10 +513,12 @@ export function RichHtml({
       if (isRev) {
         clozeBtn.removeAttribute('data-revealed');
         clozeBtn.setAttribute('aria-pressed', 'false');
+        clozeBtn.setAttribute('tabindex', '0');
         revealedClozeKeysRef.current.delete(key);
       } else {
         clozeBtn.setAttribute('data-revealed', 'true');
         clozeBtn.setAttribute('aria-pressed', 'true');
+        clozeBtn.removeAttribute('tabindex');
         revealedClozeKeysRef.current.add(key);
       }
     } else {
@@ -509,10 +526,12 @@ export function RichHtml({
       if (isLocalMasked) {
         clozeBtn.removeAttribute('data-local-masked');
         clozeBtn.setAttribute('aria-pressed', 'true');
+        clozeBtn.removeAttribute('tabindex');
         localMaskedClozeKeysRef.current.delete(key);
       } else {
         clozeBtn.setAttribute('data-local-masked', 'true');
         clozeBtn.setAttribute('aria-pressed', 'false');
+        clozeBtn.setAttribute('tabindex', '0');
         localMaskedClozeKeysRef.current.add(key);
       }
     }

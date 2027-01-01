@@ -1,0 +1,660 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v484-precision-ux-polish",
+  "title": "ScholarKit v4.8.4 精密交互修复、同排对齐契约与闪卡单轴环形重构计划",
+  "planVersion": "v1.3.0",
+  "createdAt": "2027-01-01T09:52:14Z",
+  "updatedAt": "2027-01-01T11:12:17Z",
+  "updatedAtEpoch": 1798801937.5484824,
+  "tasks": [
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1 · 考后诊断花瓣图重构、多选下钻与防误触",
+      "title": "重构 GapFirstNightingaleRoseChart：拆分 shortLabel/fullLabel、消除文字撞框与信息重复",
+      "spec": "specs/01-exam-diagnostics-precision.md",
+      "owner": "exam-ia-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:45:28Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "花瓣图居中舒展、外圈文字零重叠撞框，移除重复右侧小卡片",
+          "done": true,
+          "evidence": "src/components/charts/OlapCharts.tsx Rose 380x252 centered viewBox removed overlapping side card, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "底部一体化详情条完整展示 fullLabel（不再 7 字截断）+ 4 项指标 + 联动聚焦按钮",
+          "done": true,
+          "evidence": "src/components/charts/OlapCharts.tsx rose-detail-strip shows untruncated fullLabel + 4D metrics + focus CTA, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:42:15Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:45:28Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1 · 考后诊断花瓣图重构、多选下钻与防误触",
+      "title": "升级深入查看一键重置、删除冗余趋势/题型胶囊，并实现多选知识点/题型联合对比同屏下钻",
+      "spec": "specs/01-exam-diagnostics-precision.md",
+      "owner": "exam-ia-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:45:29Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "活跃切片条右侧固定置顶「重置全部筛选 (N)」按钮，趋势/题型胶囊支持独立关闭 ×",
+          "done": true,
+          "evidence": "src/components/exam/ExamDiagnosticWorkspace.tsx deleted redundant trend/type chips & pinned top-right Reset All, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "多选 >=2 个知识点或题型时 exam-layer2-focus-dock 动态切换为多选对比剖析，不再僵死首项",
+          "done": true,
+          "evidence": "src/components/charts/OlapCharts.tsx MultiConceptComparisonDock & MultiTypeComparisonDock wired in exam-layer2-focus-dock, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:42:16Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:45:29Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T3",
+      "wave": "Wave 1 · 考后诊断花瓣图重构、多选下钻与防误触",
+      "title": "解耦 PacingPulseChart 框选筛选与单题抽屉触发防止拖拽误弹",
+      "spec": "specs/01-exam-diagnostics-precision.md",
+      "owner": "exam-ia-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:45:29Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "SVG 拖拽框选（>=6px）仅做题段筛选，单击柱子锁定下方状态条不自动弹出抽屉",
+          "done": true,
+          "evidence": "src/components/charts/OlapCharts.tsx PacingPulseChart 6px drag threshold & single-click pin readout without drawer open, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "下方锁定状态条与峰值胶囊提供显式「查看 Q# 原题」按钮（及双击柱子）安全打开单题抽屉",
+          "done": true,
+          "evidence": "src/components/charts/OlapCharts.tsx pacing-open-pinned-question-btn + double-click open drawer safely, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:42:16Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:45:29Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2 · 真参差瀑布流重设计与详情弹窗滚轮修复",
+      "title": "重构 FlashcardMasonrySkimView 为内容驱动长短错落参差瀑布流",
+      "spec": "specs/02-masonry-and-detail-scroll.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:47:37Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新增 extractFlashcardBackBlocks 保留段落/要点层次，短中长卡呈现自然参差高度差",
+          "done": true,
+          "evidence": "src/lib/flashcard-preview.ts extractFlashcardBackBlocks + FlashcardMasonrySkimView.tsx organic staggered heights, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "超长卡设弹性最大高度与底部渐隐+省略号截断，保持零熟练度按钮与 4 槽语义",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardMasonrySkimView.tsx max-h-[22rem] soft fade + zero rating buttons, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:45:29Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:47:37Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2 · 真参差瀑布流重设计与详情弹窗滚轮修复",
+      "title": "为 FlashcardCardFace 增加 scrollMode='flow' 根治详情页左侧滚轮锁死",
+      "spec": "specs/02-masonry-and-detail-scroll.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:47:37Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "FlashcardDetailEditModal 左侧预览区传 scrollMode='flow'，全区域滚轮顺滑滚动",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardCardFace.tsx scrollMode=flow applied to FlashcardDetailEditModal & ClozeStudioModal, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:45:29Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:47:37Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3 · 挖空划词头尾优化、无闪烁内联管理与批注置顶同步",
+      "title": "优化明文挖空头尾字符无阻力划选，并透明化多挖空批量删除计数",
+      "spec": "specs/03-cloze-selection-manager-and-pins.md",
+      "owner": "notes-cloze-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:57:17Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "收窄明文 .sk-cloze 左右 padding 并取消明文态 tabindex 焦点争夺，头尾字母一键顺滑选中",
+          "done": true,
+          "evidence": "tokens.css narrowed plaintext .sk-cloze padding + RichHtml stripped plaintext tabindex, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "三端 SelectionAskBar 命中 >=2 处挖空时显式展示「删除 N 处挖空」并全部删除",
+          "done": true,
+          "evidence": "SelectionAskBar shows Delete N Clozes count across all 3 viewports, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:47:38Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:57:17Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T2",
+      "wave": "Wave 3 · 挖空划词头尾优化、无闪烁内联管理与批注置顶同步",
+      "title": "将单卡挖空管理重构为卡片内联流式面板，废除悬停降透与滚屏消失",
+      "spec": "specs/03-cloze-selection-manager-and-pins.md",
+      "owner": "notes-cloze-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:57:17Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "移除 opacity-25 悬停降透与悬停自动 scrollIntoView，改为卡片内流式展开面板零遮挡零消失",
+          "done": true,
+          "evidence": "KnowledgeCard replaced floating opacity-25 popover with in-flow concept-cloze-manager-panel, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "个人与默认挖空双区均支持显式「定位」按钮（平滑滚动+脉冲）与清晰可点的删除/恢复操作",
+          "done": true,
+          "evidence": "KnowledgeCard custom & default cloze rows support explicit Locate + stable Delete/Restore, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:47:38Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:57:17Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T3",
+      "wave": "Wave 3 · 挖空划词头尾优化、无闪烁内联管理与批注置顶同步",
+      "title": "抽离 sortAnnotationsPinnedFirst 同步修复知识卡与闪卡背面批注置顶显示",
+      "spec": "specs/03-cloze-selection-manager-and-pins.md",
+      "owner": "notes-cloze-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:57:18Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "KnowledgeCard 折叠笔记预览条与 FlashcardCardFace 背面批注精华均优先显示置顶项",
+          "done": true,
+          "evidence": "sortAnnotationsPinnedFirst synced across KnowledgeCard preview strip & FlashcardCardFace back preview, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:47:38Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:57:18Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4 · 闪卡单轴圆形折叠、同心 5 等分熟练度圆环与窄屏底置操作栏",
+      "title": "重构沉浸精刷「更多」为单轴圆形向下折叠（发丝线分隔、持久展开、零拦截快捷键）",
+      "spec": "specs/04-flashcard-rail-radial-and-mobile.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:04:42Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "废除顶部矩形浮窗与 data-sk-popover，在右轨同列发丝线下方展开一致圆形按钮且收起钮置于最底端",
+          "done": true,
+          "evidence": "VerticalFeedStage replaced top floating box & data-sk-popover with single-axis hairline fold-down circular rail & bottom Collapse, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "展开态跨卡片持久保持直至手动折叠，且不拦截翻面/切题/标旗/收藏快捷键",
+          "done": true,
+          "evidence": "FlashcardSession persists feedMoreMenuOpen in localStorage across cards & buttons blur on click with zero shortcut blocking, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:57:18Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:04:42Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T2",
+      "wave": "Wave 4 · 闪卡单轴圆形折叠、同心 5 等分熟练度圆环与窄屏底置操作栏",
+      "title": "实现同心 5 等分扇形熟练度圆环 RadialMasteryRing 并接入单轴熟练度按钮",
+      "spec": "specs/04-flashcard-rail-radial-and-mobile.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:04:43Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "点击/按住熟练度圆钮展开 5 等分同心扇形圆环，滑向对应扇区实时高亮并选定 1–5 分（再点清空）",
+          "done": true,
+          "evidence": "Created RadialMasteryRing 5-sector 72deg SVG concentric ring with click & press-drag selection, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "已标记熟练度时圆形按钮直接展示对应分值与语义颜色",
+          "done": true,
+          "evidence": "RadialMasteryRing trigger displays live 1-5 score & semantic ringCssVar color when rated, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:57:19Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:04:43Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T3",
+      "wave": "Wave 4 · 闪卡单轴圆形折叠、同心 5 等分熟练度圆环与窄屏底置操作栏",
+      "title": "将窄屏操作栏下移至评分按钮与卡片底部下方形成拇指热区",
+      "spec": "specs/04-flashcard-rail-radial-and-mobile.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:04:43Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "<840px 辅助操作栏渲染在卡片及 4 档熟练度按钮正下方，展开「更多」在底栏下方顺延零遮挡",
+          "done": true,
+          "evidence": "VerticalFeedStage moved feed-mobile-bottom-tools below feed-hero-card & 4-rating bar with hairline-separated in-flow More, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:57:19Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:04:43Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T1",
+      "wave": "Wave 5 · 同行同列一致性收敛、CI 门禁升级与线上重部署",
+      "title": "UnifiedSelect 支持 leadingIcon 并拉齐全仓 5 处游离排序图标与同行按钮高度",
+      "spec": "specs/05-row-alignment-governance-and-release.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:12:17Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "UnifiedSelect 新增 leadingIcon；FlashcardCatalogGrid/Collections/ErrorNotebook/DateFilterSortBar 图标全部内嵌",
+          "done": true,
+          "evidence": "UnifiedSelect added leadingIcon & pulled all 5 floating ArrowUpDown icons inside across Catalog/Collections/ErrorNotebook/DateFilterSortBar, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "FlashcardCatalogGrid 顶条全行统一 h-8，GraphInlineFilterPanel 顶条全行统一 h-8，全站同排高度对齐",
+          "done": true,
+          "evidence": "FlashcardCatalogGrid & GraphInlineFilterPanel top rows unified to h-8 / size=sm, audit:ui 136 files 0 violations"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T11:04:44Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:12:17Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "verify:release exit 0; audit:ui 136 files 0 violations"
+        }
+      ],
+      "evidence": "verify:release exit 0; audit:ui 136 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T2",
+      "wave": "Wave 5 · 同行同列一致性收敛、CI 门禁升级与线上重部署",
+      "title": "扩展 C11 同行同列对齐验收标准、audit:ui Rule 13/14、v31 回归测试与线上重新部署",
+      "spec": "specs/05-row-alignment-governance-and-release.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "in_progress",
+      "updated_at": "2027-01-01T11:12:17Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "更新 C11 展廊/手册/AGENTS.md/Registry/Storybook 与 audit:ui Rule 13–14 自动化拦截",
+          "done": true,
+          "evidence": "Updated C11 gallery/handbook/AGENTS.md/registry v2.3.0/dictionary/Storybook v4.8.4 & audit:ui Rules 13-14 + audit:feature-map Checks 1-8 PASS"
+        },
+        {
+          "id": "C2",
+          "text": "新增 v31 单测通过全量 verify:release、推送 fix/v4.8-bugfix 并重部署 Pages（4 URL HTTP 200）且归档计划",
+          "done": false
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T11:04:44Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "W3-T4",
+      "wave": "Wave 3 · 挖空划词头尾优化、无闪烁内联管理与批注置顶同步",
+      "title": "顶栏合体 Split 控件与单卡极简 3 态挖空显示模式（全局覆写单卡 & 全隐藏自动隐去冗余显隐钮）",
+      "spec": "specs/03-cloze-selection-manager-and-pins.md",
+      "owner": "notes-cloze-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T10:57:18Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "顶栏支持全部/仅我的/隐藏挖空三态切换；选隐藏挖空时自动隐藏顶栏/收藏夹/单卡挖空显隐按钮且完整保留高亮与批注",
+          "done": true,
+          "evidence": "AppShell TopbarClozeSplitControl + ModuleView + CollectionsView auto-hide mask buttons on none while keeping highlights/annotations, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "知识卡内联挖空管理顶部整合单卡三态覆盖（跟随全局/全部/仅我的/隐藏），剔除默认挖空时正文仅留个人挖空并精准计数",
+          "done": true,
+          "evidence": "KnowledgeCard inline panel 3-state SegmentedControl + BilingualContent/RichHtml/text-decorations clozeVisibilityMode, global overwrites card, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:47:38Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T10:57:18Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T4",
+      "wave": "Wave 4 · 闪卡单轴圆形折叠、同心 5 等分熟练度圆环与窄屏底置操作栏",
+      "title": "复习设置「界面与操作栏」：小眼睛显隐 + 拖拽/上下排序 + 可拖 >-------< 虚线分界 + 左侧双列预览",
+      "spec": "specs/04-flashcard-rail-radial-and-mobile.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:04:43Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "FsrsDeckSettings.railLayout 持久化 9 项按钮顺序与常驻/更多/隐藏三态，复习设置第 3 Tab 支持拖拽/上下排序与一键预设",
+          "done": true,
+          "evidence": "FsrsDeckSettings.railLayout + DeckSettingsDialog Tab 3 Interface & Rail with eye hide/dim, drag/arrow reorder, draggable >-------< divider & dual-column live preview, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "当「更多」中为 0 个按钮时右轨与窄屏底栏彻底不显示更多钮与发丝线，隐藏项完全不渲染",
+          "done": true,
+          "evidence": "resolveVisibleRailBuckets yields 0 More items when divider at bottom or hidden; VerticalFeedStage omits More button & divider cleanly, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:57:19Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:04:43Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T5",
+      "wave": "Wave 4 · 闪卡单轴圆形折叠、同心 5 等分熟练度圆环与窄屏底置操作栏",
+      "title": "实现系统闪卡最短编辑脚本（Myers State-Diff Squashing）补丁重播与 Tombstone 逻辑删除/恢复",
+      "spec": "specs/04b-system-card-minimal-patch-overlay.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T11:04:44Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "StoredFsrsCard 新增 userEditedContent 与 deletedAt，经 mergeSeededConceptCardPreservingProgress 无损重播并随快照持久化",
+          "done": true,
+          "evidence": "minimal-text-patch.ts Myers state-diff squashing + db.ts contentPatch/deletedAt + concept-cues mergeSeededSystemCardPreservingProgress + study-context overlay/tombstone, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "全站闪卡队列/网格/瀑布流过滤 deletedAt；系统卡支持直进 ClozeStudio 编辑、逻辑删除撤销与准备台随时恢复及还原原版",
+          "done": true,
+          "evidence": "ClozeStudioModal + FlashcardDetailEditModal + FlashcardSession support direct edit, revert original, soft-delete filtering & Setup restore tray, 0 errors"
+        }
+      ],
+      "history": [
+        {
+          "at": "2027-01-01T10:57:19Z",
+          "from": "pending",
+          "to": "in_progress",
+          "note": ""
+        },
+        {
+          "at": "2027-01-01T11:04:44Z",
+          "from": "in_progress",
+          "to": "done",
+          "note": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 136 files 0 violations",
+      "verify_mode": "evidence"
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-01T10:42:15Z"
+  }
+}

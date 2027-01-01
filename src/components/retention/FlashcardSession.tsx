@@ -4,11 +4,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bookmark,
-  BookOpen,
   CheckCircle2,
   Clock,
-  Edit3,
-  EyeOff,
   Filter,
   Lightbulb,
   PauseCircle,
@@ -18,12 +15,11 @@ import {
   SlidersHorizontal,
   Sparkles,
   Tag,
-  Trash2,
   Undo2,
   X,
   Zap,
 } from 'lucide-react';
-import type { ImportanceTier, MasteryStatus } from '@schema/index';
+import type { ImportanceTier } from '@schema/index';
 import type { StoredFsrsCard } from '@/engine/db';
 import {
   useColorLegends,
@@ -80,7 +76,7 @@ import type { FlagColor } from '@/lib/flags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { formatUxTerm, useInterfaceMode } from '@/lib/ux-mode';
 import { isAcademicCourseKb, shouldShowAcademicExamChrome } from '@/lib/kb-type';
-import { isWeakMastery, MASTERY_LEVELS, masteryToScore } from '@/lib/mastery';
+import { isWeakMastery } from '@/lib/mastery';
 import {
   formatShortcutCombo,
   isShortcutBlockedTarget,
@@ -197,12 +193,16 @@ export function FlashcardSession() {
   const isEn = locale === 'en';
   const {
     fsrsCards,
+    deletedSystemFsrsCards,
     wrongItems,
     rateFsrsCard,
     undoFsrsRating,
     updateFsrsCardMeta,
     addCustomFsrsCard,
     deleteCustomFsrsCard,
+    revertSystemCardToOriginal,
+    softDeleteSystemFsrsCard,
+    restoreDeletedSystemFsrsCard,
     openConceptDrawer,
     openConceptAnnotationsDrawer,
     openAiTutor,
@@ -293,7 +293,27 @@ export function FlashcardSession() {
     labels: string[];
     undoEntry: FsrsUndoEntry;
   } | null>(null);
-  const [feedMoreMenuOpen, setFeedMoreMenuOpen] = useState(false);
+  const [feedMoreMenuOpen, setFeedMoreMenuOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('scholarkit:flashcard-rail-more-expanded:v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const handleSetFeedMoreMenuOpen = useCallback((nextOpen: boolean) => {
+    setFeedMoreMenuOpen(nextOpen);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          'scholarkit:flashcard-rail-more-expanded:v1',
+          nextOpen ? '1' : '0',
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }, []);
   const automationToastTimerRef = useRef<number | null>(null);
   const feedBodyScrollRef = useRef<HTMLDivElement | null>(null);
   const ratingInFlightRef = useRef(false);
@@ -756,7 +776,6 @@ export function FlashcardSession() {
 
   useEffect(() => {
     setFlipped(false);
-    setFeedMoreMenuOpen(false);
   }, [currentCard?.id]);
 
   useEffect(() => {
@@ -817,21 +836,6 @@ export function FlashcardSession() {
     [activeCourse.meta.id, getCardModuleIds, openClozeStudio],
   );
 
-  const handleForkCardToPersonal = useCallback(
-    (card: StoredFsrsCard) => {
-      const plainFront = stripHtmlPlain(card.frontHtml);
-      openClozeStudio({
-        mode: 'create',
-        courseId: card.courseId || activeCourse.meta.id,
-        moduleId: card.moduleId || getCardModuleIds(card)[0],
-        conceptId: card.conceptId || undefined,
-        sourceLabel: card.title,
-        selectedText: plainFront,
-      });
-    },
-    [activeCourse.meta.id, getCardModuleIds, openClozeStudio],
-  );
-
   const handleStartFromCatalogCard = useCallback((card: StoredFsrsCard) => {
     setPinnedUndoCardId(card.id);
     setImmersiveMode('focus');
@@ -839,8 +843,30 @@ export function FlashcardSession() {
     setStudyPhase('studying');
   }, []);
 
+  const handleRevertSystemCard = useCallback(
+    async (card: StoredFsrsCard) => {
+      await revertSystemCardToOriginal(card.id);
+      showToast(
+        isEn
+          ? 'Restored course original flashcard (progress preserved)'
+          : '已还原为课件原版闪卡（复习进度完整保留）',
+      );
+    },
+    [isEn, revertSystemCardToOriginal, showToast],
+  );
+
   const handleDeletePersonalCard = useCallback(
     async (card: StoredFsrsCard) => {
+      if (!isPersonalFlashcard(card)) {
+        await softDeleteSystemFsrsCard(card.id);
+        setFlipped(false);
+        showToast(
+          isEn
+            ? `Deleted "${card.title}" (recoverable in Setup)`
+            : `已删除系统闪卡「${card.title}」（可在准备台恢复区一键找回）`,
+        );
+        return;
+      }
       const linkedRows = getCardLinkedInlineClozes(card.id);
       if (linkedRows.length > 0 && card.conceptId) {
         await syncCardLinkedInlineClozes({
@@ -854,7 +880,6 @@ export function FlashcardSession() {
       }
       await deleteCustomFsrsCard(card.id);
       setFlipped(false);
-      setFeedMoreMenuOpen(false);
       showToast(
         linkedRows.length > 0
           ? isEn
@@ -871,6 +896,7 @@ export function FlashcardSession() {
       getCardLinkedInlineClozes,
       isEn,
       showToast,
+      softDeleteSystemFsrsCard,
       syncCardLinkedInlineClozes,
     ],
   );
@@ -890,7 +916,6 @@ export function FlashcardSession() {
         const durationMs = Math.max(0, Math.min(120_000, Date.now() - cardShownAtRef.current));
         setFlipped(false);
         setPinnedUndoCardId(null);
-        setFeedMoreMenuOpen(false);
         setSessionDoneCount((c) => c + 1);
         setSessionSkippedIds((prev) => prev.filter((id) => id !== currentCard.id));
 
@@ -999,7 +1024,6 @@ export function FlashcardSession() {
       setSessionSkippedIds((prev) => [...prev.filter((id) => id !== currentCard.id), currentCard.id]);
       setPinnedUndoCardId(null);
       setFlipped(false);
-      setFeedMoreMenuOpen(false);
       showToast(isEn ? 'Skipped to next card (unrated)' : '已跳过至下一题（未改写评分）');
       return;
     }
@@ -1270,10 +1294,6 @@ export function FlashcardSession() {
   const linkedConcept = currentCard?.conceptId
     ? activeCourse.concepts[currentCard.conceptId]?.concept
     : undefined;
-  const linkedMasteryStatus: MasteryStatus | null = currentCard?.conceptId
-    ? getConceptStatus(currentCard.conceptId)
-    : null;
-  const linkedMasteryLevel = linkedMasteryStatus ? masteryToScore(linkedMasteryStatus) : 0;
 
   const isCurrentLeech = Boolean(
     currentCard &&
@@ -1698,7 +1718,9 @@ export function FlashcardSession() {
           setConceptMastery(cid, nextStatus);
         }}
         onOpenClozeStudioEdit={handleOpenEditPersonalCard}
-        onForkToPersonalCard={handleForkCardToPersonal}
+        onRevertSystemCard={(card) => {
+          void handleRevertSystemCard(card);
+        }}
         onDeletePersonalCard={(card) => {
           void handleDeletePersonalCard(card);
         }}
@@ -1889,7 +1911,6 @@ export function FlashcardSession() {
               value={immersiveMode}
               onChange={(nextMode) => {
                 setImmersiveMode(nextMode);
-                setFeedMoreMenuOpen(false);
                 setFlipped(false);
               }}
               items={[
@@ -2326,7 +2347,9 @@ export function FlashcardSession() {
             onResetAll={resetAllFilters}
           />
 
-          {(suspendedCards.length > 0 || buriedTodayCards.length > 0) && (
+          {(suspendedCards.length > 0 ||
+            buriedTodayCards.length > 0 ||
+            deletedSystemFsrsCards.length > 0) && (
             <div
               data-testid="fsrs-paused-cards-strip"
               className="rounded-xl border border-border bg-surface-subtle/50 px-3.5 py-2.5 text-xs space-y-2"
@@ -2336,11 +2359,11 @@ export function FlashcardSession() {
                   <PauseCircle className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
                   <span>
                     {isEn
-                      ? `${suspendedCards.length} suspended · ${buriedTodayCards.length} buried today`
-                      : `已暂停 ${suspendedCards.length} 张 · 今日搁置 ${buriedTodayCards.length} 张`}
+                      ? `${suspendedCards.length} suspended · ${buriedTodayCards.length} buried today${deletedSystemFsrsCards.length > 0 ? ` · ${deletedSystemFsrsCards.length} deleted` : ''}`
+                      : `已暂停 ${suspendedCards.length} 张 · 今日搁置 ${buriedTodayCards.length} 张${deletedSystemFsrsCards.length > 0 ? ` · 已删除系统卡 ${deletedSystemFsrsCards.length} 张` : ''}`}
                   </span>
                 </span>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   {buriedTodayCards.length > 0 && (
                     <button
                       type="button"
@@ -2392,6 +2415,27 @@ export function FlashcardSession() {
                       {isEn ? 'Resume All Suspended' : '恢复全部暂停'}
                     </button>
                   )}
+                  {deletedSystemFsrsCards.length > 0 && (
+                    <button
+                      type="button"
+                      data-testid="fsrs-restore-all-deleted-btn"
+                      onClick={() => {
+                        void Promise.all(
+                          deletedSystemFsrsCards.map((c) => restoreDeletedSystemFsrsCard(c.id)),
+                        ).then(() => {
+                          setClockTick(Date.now());
+                          showToast(
+                            isEn
+                              ? `Restored ${deletedSystemFsrsCards.length} deleted system card(s)`
+                              : `已恢复全部 ${deletedSystemFsrsCards.length} 张已删除系统闪卡`,
+                          );
+                        });
+                      }}
+                      className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                    >
+                      {isEn ? 'Restore All Deleted' : '恢复全部已删系统卡'}
+                    </button>
+                  )}
                 </div>
               </div>
               {suspendedCards.length > 0 && (
@@ -2405,6 +2449,43 @@ export function FlashcardSession() {
                     showToast(isEn ? `Resumed "${card.title}"` : `已恢复「${card.title}」`);
                   }}
                 />
+              )}
+              {deletedSystemFsrsCards.length > 0 && (
+                <div
+                  data-testid="fsrs-deleted-system-cards-section"
+                  className="border-t border-border/60 pt-2 space-y-1.5"
+                >
+                  <div className="text-[11px] font-medium text-muted-foreground">
+                    {isEn
+                      ? 'Deleted system flashcards (restoring preserves review progress):'
+                      : '已逻辑删除的系统闪卡（恢复后完整保留原复习进度）：'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {deletedSystemFsrsCards.map((card) => (
+                      <span
+                        key={card.id}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground"
+                      >
+                        <span className="max-w-[180px] truncate text-foreground">{card.title}</span>
+                        <button
+                          type="button"
+                          data-testid={`fsrs-restore-deleted-card-${card.id}`}
+                          onClick={() => {
+                            void restoreDeletedSystemFsrsCard(card.id).then(() =>
+                              setClockTick(Date.now()),
+                            );
+                            showToast(
+                              isEn ? `Restored "${card.title}"` : `已恢复系统闪卡「${card.title}」`,
+                            );
+                          }}
+                          className="font-medium text-primary hover:underline cursor-pointer"
+                        >
+                          {isEn ? 'Restore' : '恢复'}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -2779,143 +2860,8 @@ export function FlashcardSession() {
           </>
         );
 
-        const isCurrentPersonalCard = isPersonalFlashcard(currentCard);
-
-        // Adjacent Vertical More Column beside right rail (ZERO duplicate Flag button!)
-        const moreColumnNode = (
-          <div className="flex flex-col gap-1 text-xs">
-            {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
-              <div className="border-b border-border/70 pb-1.5 mb-0.5 space-y-1">
-                <div className="px-1 text-[10px] font-medium text-muted-foreground">
-                  {isEn ? 'Concept Mastery (1–5)' : '同步知识点熟练度'}
-                </div>
-                <div className="flex items-center justify-between gap-0.5">
-                  {MASTERY_LEVELS.map((lv) => (
-                    <button
-                      key={lv.level}
-                      type="button"
-                      onClick={() => void setConceptMastery(currentCard.conceptId, lv.status)}
-                      className={cn(
-                        'inline-flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-mono cursor-pointer transition-colors',
-                        linkedMasteryLevel === lv.level
-                          ? 'bg-primary text-primary-foreground font-semibold'
-                          : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
-                      )}
-                    >
-                      {lv.level}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Folded low-frequency actions accessible inside More on <=780px short viewports */}
-            <button
-              type="button"
-              data-testid="feed-more-mnemonic-btn"
-              className="[@media(min-height:781px)]:hidden flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-              onClick={() => {
-                setMnemonicDraft(currentCard.userMnemonic ?? '');
-                setEditingMnemonicCardId((prev) =>
-                  prev === currentCard.id ? null : currentCard.id,
-                );
-                setEditingTagsCardId(null);
-                setFeedMoreMenuOpen(false);
-              }}
-            >
-              <Lightbulb className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{isEn ? 'Mnemonic' : '口诀'}</span>
-            </button>
-
-            {currentCard.conceptId && activeCourse.concepts[currentCard.conceptId] && (
-              <button
-                type="button"
-                data-testid="feed-more-origin-btn"
-                className="[@media(min-height:781px)]:hidden flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-                onClick={() => {
-                  openConceptDrawer(currentCard.conceptId);
-                  setFeedMoreMenuOpen(false);
-                }}
-              >
-                <BookOpen className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span>{isEn ? 'Source Card' : '原卡'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-              onClick={() => {
-                setTagsDraft((currentCard.deckTags ?? []).join(', '));
-                setEditingTagsCardId((prev) => (prev === currentCard.id ? null : currentCard.id));
-                setEditingMnemonicCardId(null);
-                setFeedMoreMenuOpen(false);
-              }}
-            >
-              <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{isEn ? 'Deck Tags' : '分组标签'}</span>
-            </button>
-
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-              onClick={() => {
-                void updateFsrsCardMeta(currentCard.id, { buriedUntilDate: todayYmd }).then(() =>
-                  setClockTick(Date.now()),
-                );
-                setFlipped(false);
-                setFeedMoreMenuOpen(false);
-                showToast(isEn ? 'Buried card until tomorrow' : '已搁置至明日再出现');
-              }}
-            >
-              <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{isEn ? 'Skip Today' : '今天先跳过'}</span>
-            </button>
-
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-              onClick={() => {
-                void updateFsrsCardMeta(currentCard.id, {
-                  suspended: true,
-                  paused: true,
-                }).then(() => setClockTick(Date.now()));
-                setFlipped(false);
-                setFeedMoreMenuOpen(false);
-                showToast(isEn ? 'Suspended card' : '已暂停此闪卡');
-              }}
-            >
-              <PauseCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{isEn ? 'Suspend Card' : '暂停此闪卡'}</span>
-            </button>
-
-            {isCurrentPersonalCard && (
-              <>
-                <div className="my-0.5 border-t border-border/70" />
-                <button
-                  type="button"
-                  data-testid="feed-more-edit-personal-card"
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
-                  onClick={() => {
-                    handleOpenEditPersonalCard(currentCard);
-                    setFeedMoreMenuOpen(false);
-                  }}
-                >
-                  <Edit3 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>{isEn ? 'Edit Card' : '编辑个人闪卡'}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="feed-more-delete-personal-card"
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sem-core hover:bg-sem-core-soft/45 transition-colors cursor-pointer"
-                  onClick={() => void handleDeletePersonalCard(currentCard)}
-                >
-                  <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  <span>{isEn ? 'Delete Card' : '删除此闪卡'}</span>
-                </button>
-              </>
-            )}
-          </div>
+        const hasLinkedConcept = Boolean(
+          currentCard.conceptId && activeCourse.concepts[currentCard.conceptId],
         );
 
         return (
@@ -2939,6 +2885,10 @@ export function FlashcardSession() {
               isEn={isEn}
               gradePreviews={gradePreviews}
               quickNextRating={quickNextRating}
+              railLayout={deckSettings.railLayout}
+              conceptMasteryStatus={
+                hasLinkedConcept ? getConceptStatus(currentCard.conceptId) : null
+              }
               resolvedMnemonic={resolvedMnemonic}
               annotations={currentCardAnnotations}
               undoAvailableCount={totalUndoCount}
@@ -2971,13 +2921,39 @@ export function FlashcardSession() {
                 setEditingTagsCardId(null);
               }}
               onOpenOriginCard={
-                currentCard.conceptId && activeCourse.concepts[currentCard.conceptId]
+                hasLinkedConcept
                   ? () => openConceptDrawer(currentCard.conceptId)
                   : undefined
               }
+              onChangeConceptMastery={
+                hasLinkedConcept
+                  ? (nextStatus) => void setConceptMastery(currentCard.conceptId, nextStatus)
+                  : undefined
+              }
+              onEditTags={() => {
+                setTagsDraft((currentCard.deckTags ?? []).join(', '));
+                setEditingTagsCardId((prev) => (prev === currentCard.id ? null : currentCard.id));
+                setEditingMnemonicCardId(null);
+              }}
+              onBuryToday={() => {
+                void updateFsrsCardMeta(currentCard.id, { buriedUntilDate: todayYmd }).then(() =>
+                  setClockTick(Date.now()),
+                );
+                setFlipped(false);
+                showToast(isEn ? 'Buried card until tomorrow' : '已搁置至明日再出现');
+              }}
+              onSuspendCard={() => {
+                void updateFsrsCardMeta(currentCard.id, {
+                  suspended: true,
+                  paused: true,
+                }).then(() => setClockTick(Date.now()));
+                setFlipped(false);
+                showToast(isEn ? 'Suspended card' : '已暂停此闪卡');
+              }}
+              onEditCard={() => handleOpenEditPersonalCard(currentCard)}
+              onDeleteCard={() => void handleDeletePersonalCard(currentCard)}
               moreOpen={feedMoreMenuOpen}
-              onMoreOpenChange={setFeedMoreMenuOpen}
-              moreColumnNode={moreColumnNode}
+              onMoreOpenChange={handleSetFeedMoreMenuOpen}
               extraOverlayNode={cardInlineEditorsNode}
               externalBodyScrollRef={feedBodyScrollRef}
             />

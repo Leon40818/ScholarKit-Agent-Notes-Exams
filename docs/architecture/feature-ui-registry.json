@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "2.2.0",
-  "generatedFor": "ScholarKit v4.8.3 (fix/v4.8-bugfix)",
+  "schemaVersion": "2.3.0",
+  "generatedFor": "ScholarKit v4.8.4 (fix/v4.8-bugfix)",
   "pages": [
     {
       "id": "shell-global",
@@ -32,14 +32,14 @@
         },
         {
           "id": "shell.cloze-toggle",
-          "uiControl": "顶部定宽零位移全页挖空开关",
-          "primitive": "Button (Toggle)",
+          "uiControl": "顶部定宽零位移全页挖空合体 Split 控件（一键显隐 + 3 态显示模式：全部/仅我的/隐藏）",
+          "primitive": "Button (Toggle) + TopbarClozeSplitControl",
           "actionGroup": "cloze-toggle",
           "file": "src/components/shell/AppShell.tsx",
-          "testId": "topbar-cloze-toggle",
-          "userAction": "开启或关闭全页挖空遮挡（Alt+C）",
-          "engineBinding": "StudyContext.toggleClozeEnabled",
-          "navigationOrSync": "联动 ModuleView 批量揭晓/重遮横幅与 RichHtml 挖空渲染",
+          "testId": "topbar-cloze-split-group",
+          "userAction": "开关全页挖空遮挡（Alt+C），或下拉切换全部/仅我的/隐藏（全局覆写单卡，选隐藏自动隐去冗余显隐钮并保留高亮与批注）",
+          "engineBinding": "StudyContext.toggleClozeEnabled + setClozeVisibilityMode",
+          "navigationOrSync": "联动 ModuleView、CollectionsView、KnowledgeCard 与 RichHtml 挖空渲染",
           "status": "bound"
         },
         {
@@ -268,13 +268,24 @@
         },
         {
           "id": "flashcards.right-rail-more",
-          "uiControl": "56px 单轴右轨 + 右轨外侧零遮挡「更多」列与双轴视觉光学居中（无重复标旗）",
-          "primitive": "VerticalFeedStage",
+          "uiControl": "56px 单轴圆形右轨 + 发丝线向下折叠「更多」+ 同心 5 等分熟练度圆环 + 窄屏底置热区",
+          "primitive": "VerticalFeedStage + RadialMasteryRing",
           "file": "src/components/retention/flashcards/VerticalFeedStage.tsx",
-          "testId": "feed-more-column",
-          "userAction": "在单轴右轨最外侧单开一列展示低频动作（零遮挡卡片），正反面支持点击翻面/翻回与 5 步撤回",
-          "engineBinding": "FlashcardSession handleQuickNext / handleBacktrackStep / StudyContext FSRS queue",
-          "navigationOrSync": "支持移动端水平滑与桌面 J/K/←/→、Space/Enter、Z；专注精刷视窗自动垂直与水平光学居中",
+          "testId": "feed-rail-more-items",
+          "userAction": "在单轴圆形轨同列发丝线下方展开一致圆形按钮（展开态跨卡持久、收起置底、0 项折叠自动隐去更多钮、零快捷键阻断），并通过同心圆环标定 1–5 熟练度",
+          "engineBinding": "FlashcardSession handleQuickNext / handleBacktrackPrev / deckSettings.railLayout + StudyContext FSRS queue",
+          "navigationOrSync": "支持移动端底置单手工具栏与左右滑、桌面 J/K/←/→、Space/Enter、Z；专注精刷视窗自动垂直与水平光学居中",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.radial-mastery-ring",
+          "uiControl": "闪卡单轴同心 5 等分扇形熟练度圆环选择器（1–5 分值与环色直显）",
+          "primitive": "RadialMasteryRing",
+          "file": "src/components/ui/radial-mastery-ring.tsx",
+          "testId": "feed-rail-mastery",
+          "userAction": "点击或按住向外滑动至 5 等分扇区设置 1–5 熟练度（再点已选清空），已标定时圆钮直接呈现分值与对应语义色",
+          "engineBinding": "StudyContext.setConceptMastery",
+          "navigationOrSync": "双向同步知识卡与全课掌握度统计",
           "status": "bound"
         },
         {
@@ -312,14 +323,25 @@
         },
         {
           "id": "flashcards.review-settings",
-          "uiControl": "复习设置弹窗（全页单一入口，2 正交 Tab + 统一 4 选 1 引擎与永不空白实时试算）",
+          "uiControl": "复习设置弹窗（全页单一入口，3 正交 Tab：策略引擎 / 自动标注 / 界面与操作栏自定义）",
           "primitive": "UnderlineTabs + UnifiedSelect + SegmentedControl + PageInfoButton",
           "actionGroup": "review-settings",
           "file": "src/components/retention/flashcards/DeckSettingsDialog.tsx",
           "testId": "deck-settings-dialog",
-          "userAction": "一键套用预设、4 选 1 切换间隔引擎、实时查看当前生效规则与 4 档试算天数、一键派生自定义公式",
-          "engineBinding": "fsrs-session.ts FsrsDeckSettings + srs-formula.ts evaluateSafeSrsFormulaHours",
+          "userAction": "套用预设、4 选 1 切换间隔引擎、配置自动标注，并在「界面与操作栏」用小眼睛显隐、拖拽/上下箭头排序、拖动 >-------< 虚线分界与左侧双列实时预览定制单轴操作栏",
+          "engineBinding": "fsrs-session.ts FsrsDeckSettings (incl. railLayout) + srs-formula.ts evaluateSafeSrsFormulaHours",
           "navigationOrSync": "同步 Dexie userSettings 与本地挂载快照",
+          "status": "bound"
+        },
+        {
+          "id": "flashcards.system-card-patch-restore",
+          "uiControl": "系统闪卡最简差异补丁直编、还原课件原版与 Tombstone 逻辑删除/准备台恢复区",
+          "primitive": "ClozeStudioModal + FlashcardSession",
+          "file": "src/components/retention/FlashcardSession.tsx",
+          "testId": "fsrs-paused-cards-strip",
+          "userAction": "直接编辑任意系统卡（按 Myers 最短编辑脚本相对原版基线压扁为单步补丁）、一键还原原版、逻辑删除并在准备台随时恢复且保留复习进度",
+          "engineBinding": "minimal-text-patch.ts + StudyContext.saveSystemCardPatch / revertSystemCardToOriginal / softDeleteSystemFsrsCard / restoreDeletedSystemFsrsCard",
+          "navigationOrSync": "全站复习队列/网格/瀑布流统一过滤 deletedAt，合并课件更新时无损重播并安全 Rebase",
           "status": "bound"
         }
       ]

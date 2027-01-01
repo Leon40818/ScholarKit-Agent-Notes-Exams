@@ -3,6 +3,7 @@ import { Eye, Lightbulb, MessageSquare, Sparkles } from 'lucide-react';
 import type { CompiledConceptBlock } from '@schema/index';
 import type { ConceptAnnotationRecord, StoredFsrsCard } from '@/engine/db';
 import { sanitizeStudyHtml } from '@/lib/html-sanitize';
+import { sortAnnotationsPinnedFirst } from '@/lib/text-decorations';
 import { RichHtml } from '@/components/study/RichHtml';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -30,6 +31,12 @@ export interface FlashcardCardFaceProps {
   onToggleFlip?: () => void;
   onFlipToBack?: () => void;
   onOpenAnnotations?: () => void;
+  /**
+   * Controls scrolling behavior:
+   * - `'internal'` (default): card face itself is a bounded scroll container (`overflow-y-auto overscroll-contain`), used in fixed-height immersive focus stage.
+   * - `'flow'`: card face flows naturally inside an outer scroll pane (`FlashcardDetailEditModal`, `ClozeStudioModal`) so mouse wheel works across the entire pane.
+   */
+  scrollMode?: 'internal' | 'flow';
   className?: string;
   bodyScrollRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -59,6 +66,7 @@ export function FlashcardCardFace({
   onToggleFlip,
   onFlipToBack,
   onOpenAnnotations,
+  scrollMode = 'internal',
   className,
   bodyScrollRef,
 }: FlashcardCardFaceProps) {
@@ -97,19 +105,18 @@ export function FlashcardCardFace({
     return hasCloze && !flipped;
   }, [card.cardType, card.sourceOrigin, flipped, frontMasked, sanitizedFrontHtml]);
 
-  // Latest 2 non-duplicate annotations shown on back face (filters out mnemonic identical to banner!)
+  // Top 2 non-duplicate annotations shown on back face (pinned always first, filters out mnemonic identical to banner!)
   const backPreviewAnnotations = useMemo(() => {
     if (!flipped || annotations.length === 0) return [];
     const normMnemonic = (resolvedMnemonic ?? '').trim();
-    return [...annotations]
-      .filter((ann) => {
+    return sortAnnotationsPinnedFirst(
+      annotations.filter((ann) => {
         if (ann.kind === 'mnemonic' && normMnemonic && ann.answerExcerpt.trim() === normMnemonic) {
           return false;
         }
         return true;
-      })
-      .sort((a, b) => (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt))
-      .slice(0, 2);
+      }),
+    ).slice(0, 2);
   }, [flipped, annotations, resolvedMnemonic]);
 
   const handleCardSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -154,9 +161,12 @@ export function FlashcardCardFace({
     <div
       ref={bodyScrollRef}
       data-testid="flashcard-card-face-surface"
+      data-scroll-mode={scrollMode}
       onClick={handleCardSurfaceClick}
       className={cn(
-        'min-h-0 flex-1 overflow-y-auto overscroll-contain sk-scroll-pane px-5 sm:px-7 py-5 space-y-5',
+        scrollMode === 'internal'
+          ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain sk-scroll-pane px-5 sm:px-7 py-5 space-y-5'
+          : 'px-5 sm:px-7 py-5 space-y-5',
         canTapSurface && 'cursor-pointer',
         className,
       )}

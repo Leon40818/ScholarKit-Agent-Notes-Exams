@@ -70,6 +70,120 @@ export function saveFlashcardUiPrefsLocal(prefs: FlashcardUiPrefs): FlashcardUiP
 
 export type QuickNextRating = 'good' | 'easy' | 'hard' | 'skip';
 
+export const FLASHCARD_RAIL_ACTION_IDS = [
+  'flag',
+  'star',
+  'notes',
+  'mnemonic',
+  'origin',
+  'mastery',
+  'tags',
+  'bury',
+  'suspend',
+  'edit',
+  'delete',
+] as const;
+
+export type FlashcardRailActionId = (typeof FLASHCARD_RAIL_ACTION_IDS)[number];
+
+export interface FlashcardRailLayoutConfig {
+  /** Ordered list of all 11 standard flashcard actions. */
+  order: FlashcardRailActionId[];
+  /** Actions toggled hidden via the eye switch (never rendered on rail or mobile bar). */
+  hiddenIds: FlashcardRailActionId[];
+  /**
+   * Divider slot index in `[0, order.length]`:
+   * visible items with index < moreDividerIndex render pinned directly;
+   * visible items with index >= moreDividerIndex fold into "More".
+   * Setting `moreDividerIndex === order.length` (or hiding all below it) yields 0 items in More.
+   */
+  moreDividerIndex: number;
+}
+
+export const DEFAULT_FLASHCARD_RAIL_LAYOUT: FlashcardRailLayoutConfig = {
+  order: [...FLASHCARD_RAIL_ACTION_IDS],
+  hiddenIds: [],
+  moreDividerIndex: 5,
+};
+
+const VALID_RAIL_ACTION_SET = new Set<string>(FLASHCARD_RAIL_ACTION_IDS);
+
+export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutConfig {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      order: [...DEFAULT_FLASHCARD_RAIL_LAYOUT.order],
+      hiddenIds: [],
+      moreDividerIndex: DEFAULT_FLASHCARD_RAIL_LAYOUT.moreDividerIndex,
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const seen = new Set<FlashcardRailActionId>();
+  const order: FlashcardRailActionId[] = [];
+  if (Array.isArray(obj.order)) {
+    for (const item of obj.order) {
+      if (typeof item === 'string' && VALID_RAIL_ACTION_SET.has(item)) {
+        const id = item as FlashcardRailActionId;
+        if (!seen.has(id)) {
+          seen.add(id);
+          order.push(id);
+        }
+      }
+    }
+  }
+  for (const fallbackId of FLASHCARD_RAIL_ACTION_IDS) {
+    if (!seen.has(fallbackId)) {
+      seen.add(fallbackId);
+      order.push(fallbackId);
+    }
+  }
+
+  const hiddenSet = new Set<FlashcardRailActionId>();
+  if (Array.isArray(obj.hiddenIds)) {
+    for (const item of obj.hiddenIds) {
+      if (typeof item === 'string' && VALID_RAIL_ACTION_SET.has(item)) {
+        hiddenSet.add(item as FlashcardRailActionId);
+      }
+    }
+  }
+
+  const rawDivider =
+    typeof obj.moreDividerIndex === 'number' && Number.isFinite(obj.moreDividerIndex)
+      ? Math.round(obj.moreDividerIndex)
+      : DEFAULT_FLASHCARD_RAIL_LAYOUT.moreDividerIndex;
+  const moreDividerIndex = Math.max(0, Math.min(order.length, rawDivider));
+
+  return {
+    order,
+    hiddenIds: Array.from(hiddenSet),
+    moreDividerIndex,
+  };
+}
+
+export function resolveVisibleRailBuckets(
+  layout: FlashcardRailLayoutConfig | undefined,
+  availableIds?: ReadonlySet<FlashcardRailActionId>,
+): {
+  pinned: FlashcardRailActionId[];
+  more: FlashcardRailActionId[];
+} {
+  const norm = normalizeFlashcardRailLayout(layout);
+  const hiddenSet = new Set<FlashcardRailActionId>(norm.hiddenIds);
+  const pinned: FlashcardRailActionId[] = [];
+  const more: FlashcardRailActionId[] = [];
+
+  for (let i = 0; i < norm.order.length; i++) {
+    const id = norm.order[i];
+    if (hiddenSet.has(id)) continue;
+    if (availableIds && !availableIds.has(id)) continue;
+    if (i < norm.moreDividerIndex) {
+      pinned.push(id);
+    } else {
+      more.push(id);
+    }
+  }
+  return { pinned, more };
+}
+
 export interface FsrsDeckSettings {
   requestRetention: number; // 0.80..0.95 (default 0.90)
   dailyNewLimit: number; // default 20
@@ -83,6 +197,8 @@ export interface FsrsDeckSettings {
   quickNextRating?: QuickNextRating;
   customFormulaEnabled?: boolean;
   customFormula?: string;
+  /** Customizable single-axis flashcard action rail visibility, order & More divider position (v4.8.4 W4-T4). */
+  railLayout?: FlashcardRailLayoutConfig;
 }
 
 export const DEFAULT_FSRS_DECK_SETTINGS: FsrsDeckSettings = {
@@ -96,6 +212,7 @@ export const DEFAULT_FSRS_DECK_SETTINGS: FsrsDeckSettings = {
   quickNextRating: 'good',
   customFormulaEnabled: false,
   customFormula: '',
+  railLayout: DEFAULT_FLASHCARD_RAIL_LAYOUT,
 };
 
 export interface FsrsUndoEntry {
@@ -216,6 +333,7 @@ export function normalizeFsrsDeckSettings(raw: unknown): FsrsDeckSettings {
     quickNextRating,
     customFormulaEnabled,
     customFormula: formulaValid ? rawFormula : '',
+    railLayout: normalizeFlashcardRailLayout(obj.railLayout),
   };
 }
 

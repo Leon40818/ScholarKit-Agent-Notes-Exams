@@ -2,15 +2,34 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
   Calendar,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Code2,
+  Edit3,
+  Eye,
+  EyeOff,
+  Flag,
   FlaskConical,
+  Gauge,
+  GripVertical,
+  Lightbulb,
+  MessageSquare,
+  MoreHorizontal,
+  PauseCircle,
   Plus,
   RotateCcw,
   Settings,
+  SlidersHorizontal,
   Sparkles,
+  Star,
+  Tag,
   Trash2,
   X,
   Zap,
@@ -27,7 +46,15 @@ import {
   isLegacyDateOnlyExam,
   toLocalDateTimeInputValue,
 } from '@/lib/exam-sprint';
-import type { FsrsDeckSettings, QuickNextRating } from '@/lib/fsrs-session';
+import {
+  DEFAULT_FLASHCARD_RAIL_LAYOUT,
+  normalizeFlashcardRailLayout,
+  resolveVisibleRailBuckets,
+  type FlashcardRailActionId,
+  type FlashcardRailLayoutConfig,
+  type FsrsDeckSettings,
+  type QuickNextRating,
+} from '@/lib/fsrs-session';
 import {
   DEFAULT_SRS_AUTOMATION_RULES,
   MAX_CUSTOM_AUTOMATION_RULES,
@@ -51,10 +78,35 @@ import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
 
 /** Backward-compatible tab type (`'formula'` redirects seamlessly into `'schedule'` engine view). */
-export type SettingsDialogTab = 'schedule' | 'automation' | 'formula';
+export type SettingsDialogTab = 'schedule' | 'automation' | 'rail' | 'formula';
 
-type EffectiveDialogTab = 'schedule' | 'automation';
+type EffectiveDialogTab = 'schedule' | 'automation' | 'rail';
 type UnifiedEngineChoice = SchedulingMode | 'custom';
+
+const RAIL_ACTION_META: Readonly<
+  Record<
+    FlashcardRailActionId,
+    {
+      labelZh: string;
+      shortZh: string;
+      labelEn: string;
+      shortEn: string;
+      icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    }
+  >
+> = {
+  flag: { labelZh: '五色标旗', shortZh: '标旗', labelEn: 'Color Flag', shortEn: 'Flag', icon: Flag },
+  star: { labelZh: '星标收藏', shortZh: '收藏', labelEn: 'Star Favorite', shortEn: 'Star', icon: Star },
+  notes: { labelZh: '知识点批注', shortZh: '批注', labelEn: 'Annotations', shortEn: 'Notes', icon: MessageSquare },
+  mnemonic: { labelZh: '速记口诀', shortZh: '口诀', labelEn: 'Mnemonic Cue', shortEn: 'Cue', icon: Lightbulb },
+  origin: { labelZh: '查看原知识卡', shortZh: '原卡', labelEn: 'Source Card', shortEn: 'Card', icon: BookOpen },
+  mastery: { labelZh: '熟练度圆环 (1–5)', shortZh: '熟练', labelEn: 'Mastery Ring (1–5)', shortEn: 'Mastery', icon: Gauge },
+  tags: { labelZh: '分组标签', shortZh: '标签', labelEn: 'Deck Tags', shortEn: 'Tags', icon: Tag },
+  bury: { labelZh: '今天先跳过', shortZh: '跳过', labelEn: 'Skip Today', shortEn: 'Skip', icon: EyeOff },
+  suspend: { labelZh: '暂停此闪卡', shortZh: '暂停', labelEn: 'Suspend Card', shortEn: 'Pause', icon: PauseCircle },
+  edit: { labelZh: '编辑正文与挖空', shortZh: '编辑', labelEn: 'Edit Card', shortEn: 'Edit', icon: Edit3 },
+  delete: { labelZh: '删除闪卡', shortZh: '删除', labelEn: 'Delete Card', shortEn: 'Del', icon: Trash2 },
+};
 
 export interface DeckSettingsDialogProps {
   open: boolean;
@@ -236,9 +288,12 @@ export function DeckSettingsDialog({
 }: DeckSettingsDialogProps) {
   const { colorLegends } = useColorLegends();
   const locale = isEn ? 'en' : 'zh-CN';
-  const [tab, setTab] = useState<EffectiveDialogTab>(
-    initialTab === 'automation' ? 'automation' : 'schedule',
-  );
+  const resolveDialogTab = (rawTab: SettingsDialogTab): EffectiveDialogTab =>
+    rawTab === 'automation' ? 'automation' : rawTab === 'rail' ? 'rail' : 'schedule';
+
+  const [tab, setTab] = useState<EffectiveDialogTab>(() => resolveDialogTab(initialTab));
+  const [draggingRailItem, setDraggingRailItem] = useState<FlashcardRailActionId | 'divider' | null>(null);
+  const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
   const [formulaDraft, setFormulaDraft] = useState(
     deckSettings.customFormula?.trim() || BUILTIN_EQUIVALENT_FORMULAS.cram,
   );
@@ -260,8 +315,10 @@ export function DeckSettingsDialog({
 
   useEffect(() => {
     if (open) {
-      setTab(initialTab === 'automation' ? 'automation' : 'schedule');
+      setTab(resolveDialogTab(initialTab));
       setFormulaNotice(null);
+      setDraggingRailItem(null);
+      setDragOverSlot(null);
     }
     const existingFormula = deckSettings.customFormula?.trim();
     setFormulaDraft(existingFormula || BUILTIN_EQUIVALENT_FORMULAS[deckSettings.schedulingMode ?? 'cram']);
@@ -369,7 +426,81 @@ export function DeckSettingsDialog({
     [automationRules],
   );
 
-  // Clean 2-Tab Orthogonal Structure: Strategy & Spacing Engine | Auto Tagging
+  const railLayout = useMemo(
+    () => normalizeFlashcardRailLayout(deckSettings.railLayout),
+    [deckSettings.railLayout],
+  );
+  const railBuckets = useMemo(() => resolveVisibleRailBuckets(railLayout), [railLayout]);
+
+  const commitRailLayout = (next: FlashcardRailLayoutConfig) => {
+    const normalized = normalizeFlashcardRailLayout(next);
+    void onSaveDeckSettings({
+      ...deckSettings,
+      railLayout: normalized,
+    });
+  };
+
+  const toggleRailActionVisible = (id: FlashcardRailActionId) => {
+    const hiddenSet = new Set(railLayout.hiddenIds);
+    if (hiddenSet.has(id)) hiddenSet.delete(id);
+    else hiddenSet.add(id);
+    commitRailLayout({
+      ...railLayout,
+      hiddenIds: Array.from(hiddenSet),
+    });
+  };
+
+  const moveRailActionBy = (id: FlashcardRailActionId, delta: -1 | 1) => {
+    const idx = railLayout.order.indexOf(id);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= railLayout.order.length) return;
+    const nextOrder = [...railLayout.order];
+    [nextOrder[idx], nextOrder[targetIdx]] = [nextOrder[targetIdx], nextOrder[idx]];
+    commitRailLayout({
+      ...railLayout,
+      order: nextOrder,
+    });
+  };
+
+  const moveRailDividerTo = (slotIndex: number) => {
+    const clamped = Math.max(0, Math.min(railLayout.order.length, slotIndex));
+    if (clamped === railLayout.moreDividerIndex) return;
+    commitRailLayout({
+      ...railLayout,
+      moreDividerIndex: clamped,
+    });
+  };
+
+  const handleRailDropAtSlot = (slotIndex: number) => {
+    if (!draggingRailItem) return;
+    if (draggingRailItem === 'divider') {
+      moveRailDividerTo(slotIndex);
+    } else {
+      const fromIdx = railLayout.order.indexOf(draggingRailItem);
+      if (fromIdx !== -1) {
+        const nextOrder = railLayout.order.filter((id) => id !== draggingRailItem);
+        const adjustedSlot = fromIdx < slotIndex ? slotIndex - 1 : slotIndex;
+        const insertAt = Math.max(0, Math.min(nextOrder.length, adjustedSlot));
+        nextOrder.splice(insertAt, 0, draggingRailItem);
+        // Keep divider aligned with intent when dragging across the divider boundary
+        let nextDivider = railLayout.moreDividerIndex;
+        if (fromIdx < railLayout.moreDividerIndex && slotIndex > railLayout.moreDividerIndex) {
+          nextDivider = Math.max(0, nextDivider - 1);
+        } else if (fromIdx >= railLayout.moreDividerIndex && slotIndex <= railLayout.moreDividerIndex) {
+          nextDivider = Math.min(nextOrder.length, nextDivider + 1);
+        }
+        commitRailLayout({
+          ...railLayout,
+          order: nextOrder,
+          moreDividerIndex: nextDivider,
+        });
+      }
+    }
+    setDraggingRailItem(null);
+    setDragOverSlot(null);
+  };
+
+  // Clean 3-Tab Orthogonal Structure: Strategy & Spacing Engine | Auto Tagging | Interface & Rail
   const tabItems = useMemo<readonly UnderlineTabItem<EffectiveDialogTab>[]>(
     () => [
       {
@@ -383,6 +514,12 @@ export function DeckSettingsDialog({
         'data-testid': 'deck-settings-tab-automation',
         icon: <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />,
         label: isEn ? 'Auto Tagging' : '条件自动标注',
+      },
+      {
+        id: 'rail',
+        'data-testid': 'deck-settings-tab-rail',
+        icon: <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        label: isEn ? 'Interface & Rail' : '界面与操作栏',
       },
     ],
     [isEn],
@@ -1467,6 +1604,376 @@ export function DeckSettingsDialog({
                   </div>
                 </form>
               )}
+            </div>
+          )}
+
+          {tab === 'rail' && (
+            <div data-testid="deck-settings-rail-panel" className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-3">
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-foreground">
+                    {isEn ? 'Single-Axis Action Rail Customizer' : '闪卡单轴操作栏自定义编排'}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    {isEn
+                      ? 'Toggle eye icons to show/hide buttons, drag or use arrows to reorder, and drag the dashed divider (>-------<) to decide what folds into More. Moving it to the bottom disables More.'
+                      : '点击小眼睛切换显隐（关闭即变灰不显示），拖拽条目或点上下箭头调整高低顺序；拖动灰色虚线（>-------<）决定哪些常态显示、哪些进入「更多」，拖到底部即可让「更多」为 0 项直接全部显示。'}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-testid="rail-show-all-pinned-btn"
+                    onClick={() =>
+                      commitRailLayout({
+                        ...railLayout,
+                        moreDividerIndex: railLayout.order.length,
+                      })
+                    }
+                  >
+                    {isEn ? 'Pin all (0 in More)' : '全部常态显示 (0 折叠)'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    data-testid="rail-reset-default-btn"
+                    onClick={() => commitRailLayout(DEFAULT_FLASHCARD_RAIL_LAYOUT)}
+                  >
+                    <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                    {isEn ? 'Reset' : '恢复默认'}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[224px_minmax(0,1fr)] items-start">
+                {/* Left Dual-Column Live Preview: Collapsed vs Expanded */}
+                <div className="rounded-xl border border-border bg-surface-subtle/35 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-foreground">
+                    <span>{isEn ? 'Live Rail Preview' : '双态实时预览'}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                      {railBuckets.pinned.length}+{railBuckets.more.length}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {/* Column 1: Collapsed */}
+                    <div
+                      data-testid="rail-preview-collapsed"
+                      className="flex flex-col items-center rounded-lg border border-border/80 bg-surface px-2 py-2.5"
+                    >
+                      <span className="mb-2 text-[10px] font-medium text-muted-foreground">
+                        {isEn ? 'Collapsed' : '未展开态'}
+                      </span>
+                      <div className="flex flex-col items-center gap-1.5">
+                        {railBuckets.pinned.map((id) => {
+                          const Icon = RAIL_ACTION_META[id].icon;
+                          return (
+                            <div key={id} className="flex flex-col items-center gap-0.5">
+                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground">
+                                <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              </span>
+                              <span className="text-[9px] leading-none text-muted-foreground">
+                                {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
+                              </span>
+                            </div>
+                          );
+                        })}
+                        {railBuckets.more.length > 0 && (
+                          <div className="flex flex-col items-center gap-0.5 pt-0.5">
+                            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-primary/40 bg-primary-soft/50 text-primary">
+                              <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </span>
+                            <span className="text-[9px] leading-none text-primary font-medium">
+                              {isEn ? `More (${railBuckets.more.length})` : `更多`}
+                            </span>
+                          </div>
+                        )}
+                        {railBuckets.pinned.length === 0 && railBuckets.more.length === 0 && (
+                          <span className="py-4 text-center text-[10px] text-muted-foreground">
+                            {isEn ? 'All hidden' : '已全部隐藏'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Column 2: Expanded */}
+                    <div
+                      data-testid="rail-preview-expanded"
+                      className="flex flex-col items-center rounded-lg border border-border/80 bg-surface px-2 py-2.5"
+                    >
+                      <span className="mb-2 text-[10px] font-medium text-muted-foreground">
+                        {isEn ? 'Expanded' : '展开态'}
+                      </span>
+                      <div className="flex flex-col items-center gap-1.5">
+                        {railBuckets.pinned.map((id) => {
+                          const Icon = RAIL_ACTION_META[id].icon;
+                          return (
+                            <div key={id} className="flex flex-col items-center gap-0.5">
+                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground">
+                                <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              </span>
+                              <span className="text-[9px] leading-none text-muted-foreground">
+                                {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
+                              </span>
+                            </div>
+                          );
+                        })}
+                        {railBuckets.more.length > 0 && (
+                          <>
+                            <div className="my-0.5 w-6 border-t border-border" />
+                            {railBuckets.more.map((id) => {
+                              const Icon = RAIL_ACTION_META[id].icon;
+                              return (
+                                <div key={id} className="flex flex-col items-center gap-0.5">
+                                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface-subtle/50 text-foreground">
+                                    <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  </span>
+                                  <span className="text-[9px] leading-none text-muted-foreground">
+                                    {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                            <div className="flex flex-col items-center gap-0.5 pt-0.5">
+                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border-strong bg-surface-subtle text-muted-foreground">
+                                <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              </span>
+                              <span className="text-[9px] leading-none text-muted-foreground">
+                                {isEn ? 'Fold' : '收起'}
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {railBuckets.more.length === 0 && (
+                    <p className="text-[10.5px] leading-snug text-muted-foreground">
+                      {isEn
+                        ? '0 items in More — the More button & divider are hidden automatically.'
+                        : '当前「更多」区为 0 项，刷卡界面将不渲染「更多」按钮与发丝线。'}
+                    </p>
+                  )}
+                </div>
+
+                {/* Right Streamlined Action List with Eye Switch, Up/Down Arrows & Draggable >-------< Divider */}
+                <div className="space-y-1">
+                  {Array.from({ length: railLayout.order.length + 1 }, (_, slotIdx) => {
+                    const isDividerHere = slotIdx === railLayout.moreDividerIndex;
+                    const itemId = slotIdx < railLayout.order.length ? railLayout.order[slotIdx] : null;
+                    const isHidden = itemId ? railLayout.hiddenIds.includes(itemId) : false;
+                    const meta = itemId ? RAIL_ACTION_META[itemId] : null;
+                    const ItemIcon = meta?.icon;
+
+                    return (
+                      <React.Fragment key={slotIdx}>
+                        {/* Drop target indicator above slot */}
+                        {draggingRailItem && (
+                          <div
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setDragOverSlot(slotIdx);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              handleRailDropAtSlot(slotIdx);
+                            }}
+                            className={cn(
+                              'h-2 rounded-full transition-colors',
+                              dragOverSlot === slotIdx ? 'bg-primary/65' : 'bg-transparent',
+                            )}
+                          />
+                        )}
+
+                        {/* Draggable Gray Dashed Divider (>-------<) */}
+                        {isDividerHere && (
+                          <div
+                            draggable
+                            data-testid="rail-more-divider"
+                            onDragStart={(e) => {
+                              setDraggingRailItem('divider');
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', 'divider');
+                            }}
+                            onDragEnd={() => {
+                              setDraggingRailItem(null);
+                              setDragOverSlot(null);
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setDragOverSlot(slotIdx);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              handleRailDropAtSlot(slotIdx);
+                            }}
+                            title={
+                              isEn
+                                ? 'Drag up/down to set where "More" starts'
+                                : '上下拖动此虚线调整「常态显示」与「更多折叠」分界位置'
+                            }
+                            className="group my-1.5 flex items-center gap-1.5 rounded-lg px-1 py-1 text-muted-foreground select-none cursor-grab active:cursor-grabbing hover:bg-surface-subtle/70"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75" strokeWidth={1.75} />
+                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/55" />
+                            <span className="shrink-0 rounded-full border border-dashed border-border-strong bg-surface px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {isEn
+                                ? `Pinned (${railBuckets.pinned.length}) ↑ · ↓ More (${railBuckets.more.length})`
+                                : `上方常态 (${railBuckets.pinned.length}) · 下方更多 (${railBuckets.more.length})`}
+                            </span>
+                            <div className="h-0 flex-1 border-t border-dashed border-muted-foreground/55" />
+                            <ChevronLeft className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75" strokeWidth={1.75} />
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                data-testid="rail-divider-up"
+                                disabled={railLayout.moreDividerIndex <= 0}
+                                aria-label={isEn ? 'Move More divider up' : '分界线上移一格'}
+                                onClick={() => moveRailDividerTo(railLayout.moreDividerIndex - 1)}
+                                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="rail-divider-down"
+                                disabled={railLayout.moreDividerIndex >= railLayout.order.length}
+                                aria-label={isEn ? 'Move More divider down' : '分界线下移一格'}
+                                onClick={() => moveRailDividerTo(railLayout.moreDividerIndex + 1)}
+                                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Action Row */}
+                        {itemId && meta && ItemIcon && (
+                          <div
+                            draggable
+                            data-testid={`rail-row-${itemId}`}
+                            onDragStart={(e) => {
+                              setDraggingRailItem(itemId);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', itemId);
+                            }}
+                            onDragEnd={() => {
+                              setDraggingRailItem(null);
+                              setDragOverSlot(null);
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const isLowerHalf = e.clientY > rect.top + rect.height / 2;
+                              setDragOverSlot(isLowerHalf ? slotIdx + 1 : slotIdx);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const isLowerHalf = e.clientY > rect.top + rect.height / 2;
+                              handleRailDropAtSlot(isLowerHalf ? slotIdx + 1 : slotIdx);
+                            }}
+                            className={cn(
+                              'flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-all select-none cursor-grab active:cursor-grabbing',
+                              isHidden
+                                ? 'border-dashed border-border/60 bg-surface-subtle/30 opacity-45'
+                                : 'border-border bg-surface hover:border-primary/40',
+                              draggingRailItem === itemId && 'opacity-50 ring-1 ring-primary/40',
+                            )}
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <GripVertical
+                                className="h-3.5 w-3.5 shrink-0 text-muted-foreground/65"
+                                strokeWidth={1.75}
+                              />
+                              <ItemIcon
+                                className={cn(
+                                  'h-3.5 w-3.5 shrink-0',
+                                  isHidden ? 'text-muted-foreground' : 'text-foreground/85',
+                                )}
+                                strokeWidth={1.75}
+                              />
+                              <span
+                                className={cn(
+                                  'truncate font-medium',
+                                  isHidden ? 'text-muted-foreground line-through' : 'text-foreground',
+                                )}
+                              >
+                                {isEn ? meta.labelEn : meta.labelZh}
+                              </span>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                data-testid={`rail-toggle-vis-${itemId}`}
+                                aria-pressed={!isHidden}
+                                aria-label={
+                                  isHidden
+                                    ? isEn
+                                      ? `Show ${meta.labelEn}`
+                                      : `显示${meta.labelZh}`
+                                    : isEn
+                                      ? `Hide ${meta.labelEn}`
+                                      : `隐藏${meta.labelZh}`
+                                }
+                                title={
+                                  isHidden
+                                    ? isEn
+                                      ? 'Hidden — click to show'
+                                      : '已隐藏 · 点击重新显示'
+                                    : isEn
+                                      ? 'Visible — click to hide'
+                                      : '已显示 · 点击隐藏'
+                                }
+                                onClick={() => toggleRailActionVisible(itemId)}
+                                className={cn(
+                                  'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer',
+                                  isHidden
+                                    ? 'text-muted-foreground hover:bg-surface hover:text-foreground'
+                                    : 'text-foreground/80 hover:bg-surface-subtle hover:text-primary',
+                                )}
+                              >
+                                {isHidden ? (
+                                  <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                ) : (
+                                  <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid={`rail-move-up-${itemId}`}
+                                disabled={slotIdx === 0}
+                                aria-label={isEn ? `Move ${meta.labelEn} up` : `上移${meta.labelZh}`}
+                                onClick={() => moveRailActionBy(itemId, -1)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`rail-move-down-${itemId}`}
+                                disabled={slotIdx === railLayout.order.length - 1}
+                                aria-label={isEn ? `Move ${meta.labelEn} down` : `下移${meta.labelZh}`}
+                                onClick={() => moveRailActionBy(itemId, 1)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
         </div>

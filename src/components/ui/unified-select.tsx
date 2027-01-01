@@ -29,6 +29,8 @@ export interface UnifiedSelectProps<T extends string = string> {
   id?: string;
   title?: string;
   disabled?: boolean;
+  /** Optional leading linear icon rendered inside the trigger button on the left. */
+  leadingIcon?: React.ReactNode;
   /** Enable smooth horizontal hover marquee when the selected label overflows the trigger. */
   hoverMarquee?: boolean;
   /** Allow option labels inside the dropdown menu to wrap across lines instead of truncating. */
@@ -78,6 +80,7 @@ export function UnifiedSelect<T extends string = string>({
   id,
   title,
   disabled = false,
+  leadingIcon,
   hoverMarquee = false,
   wrapOptionLabels = false,
   align = 'start',
@@ -270,6 +273,14 @@ export function UnifiedSelect<T extends string = string>({
         )}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+          {leadingIcon ? (
+            <span
+              className="inline-flex shrink-0 items-center text-muted-foreground"
+              aria-hidden="true"
+            >
+              {leadingIcon}
+            </span>
+          ) : null}
           {renderTriggerValue ? (
             renderTriggerValue(selectedOption, hovered || open)
           ) : (

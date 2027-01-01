@@ -11,6 +11,10 @@ import {
 import { FLAG_COLORS, normalizeFlagColor, type FlagColor } from '@/lib/flags';
 import { sanitizeStudyHtml } from '@/lib/html-sanitize';
 import {
+  sanitizeSystemCardContentPatch,
+  type SystemCardContentPatch,
+} from '@/lib/minimal-text-patch';
+import {
   CUSTOM_INLINE_CLOZES_SETTING_KEY,
   CUSTOM_INLINE_CLOZES_SETTING_KIND,
   SUPPRESSED_SYSTEM_CLOZES_SETTING_KEY,
@@ -199,6 +203,10 @@ export interface StoredFsrsCard {
   backMarkdown?: string;
   /** When true, back face top automatically renders the revealed front passage above user notes. */
   autoDeriveBackFromFront?: boolean;
+  /** Squashed minimal-edit-script overlay relative to immutable course baseline (system cards only). */
+  contentPatch?: SystemCardContentPatch;
+  /** Soft-delete tombstone ISO timestamp for system cards (filtered out of all queues/views, recoverable). */
+  deletedAt?: string;
   updatedAt: string;
 }
 
@@ -242,11 +250,18 @@ export function sanitizeStoredFsrsCard(card: StoredFsrsCard): StoredFsrsCard {
     typeof card.autoDeriveBackFromFront === 'boolean'
       ? card.autoDeriveBackFromFront
       : undefined;
+  const contentPatch = sanitizeSystemCardContentPatch(card.contentPatch);
+  const deletedAt =
+    typeof card.deletedAt === 'string' && card.deletedAt.trim().length >= 10
+      ? card.deletedAt.trim().slice(0, 40)
+      : undefined;
   const {
     sourceOrigin: _rawOrigin,
     frontMarkdown: _rawFrontMd,
     backMarkdown: _rawBackMd,
     autoDeriveBackFromFront: _rawAutoDerive,
+    contentPatch: _rawContentPatch,
+    deletedAt: _rawDeletedAt,
     ...restCard
   } = card;
   return {
@@ -257,6 +272,8 @@ export function sanitizeStoredFsrsCard(card: StoredFsrsCard): StoredFsrsCard {
     ...(frontMarkdown !== undefined ? { frontMarkdown } : {}),
     ...(backMarkdown !== undefined ? { backMarkdown } : {}),
     ...(autoDeriveBackFromFront !== undefined ? { autoDeriveBackFromFront } : {}),
+    ...(contentPatch ? { contentPatch } : {}),
+    ...(deletedAt ? { deletedAt } : {}),
     ...(boostReasons && boostReasons.length > 0
       ? { boostReasons }
       : { boostReasons: undefined }),
