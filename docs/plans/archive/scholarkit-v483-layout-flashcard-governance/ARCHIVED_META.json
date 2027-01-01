@@ -1,0 +1,27 @@
+{
+  "planId": "scholarkit-v483-layout-flashcard-governance",
+  "finalVersion": "v1.0.0",
+  "archivedAt": "2027-01-01T09:08:32Z",
+  "archivedAtEpoch": 1798794512.1616704,
+  "ttlDays": 90,
+  "pin": false,
+  "forced": false,
+  "reason": "All tasks verified and archived cleanly.",
+  "taskSummary": {
+    "has_ledger": true,
+    "total": 14,
+    "done": 14,
+    "skipped": 0,
+    "in_progress": 0,
+    "awaiting_verify": 0,
+    "failed": 0,
+    "blocked": 0,
+    "pending": 0,
+    "unapproved_skips": 0,
+    "paused": false,
+    "all_verified": true,
+    "open_ids": [],
+    "active_work_ids": [],
+    "next_ready_ids": []
+  }
+}

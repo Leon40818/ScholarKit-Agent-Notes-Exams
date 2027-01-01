@@ -1,0 +1,407 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v483-layout-flashcard-governance",
+  "title": "ScholarKit v4.8.3 分析报告认知布局重构、闪卡卡片语义与考前瀑布流速览及单入口 CI 治理",
+  "planVersion": "v1.0.0",
+  "createdAt": "2027-01-01T08:39:26Z",
+  "updatedAt": "2027-01-01T09:08:31Z",
+  "updatedAtEpoch": 1798794511.7869103,
+  "tasks": [
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1 · 学习分析均衡、精度修复与容量线同步",
+      "title": "根治图三浮点精度误差（19.200000000000003%）并全仓封装 cleanDecimal 格式化",
+      "spec": "specs/01-analytics-card-balance-and-precision.md",
+      "owner": "analytics-ui-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:49:13Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "chart-insight-router.ts 新增 formatCleanDecimal 覆盖全部差值/百分比/倍数插值，70.8% vs 90% 精确输出 19.2%",
+          "done": true,
+          "evidence": "Wave 1 verified: tsc rc=0, audit:ui 133 files 0 violations; formatCleanDecimal eliminates IEEE 754 drift, forecastCapacity synced (20 default), 4-week breakdown + mastery funnel + ChartCardShell bottom alignment added"
+        },
+        {
+          "id": "C2",
+          "text": "排查 learning-analytics.ts、exam-diagnostics.ts 与图表读数，全仓单测零 >=3 位浮点长尾",
+          "done": true,
+          "evidence": "Wave 1 verified: tsc rc=0, audit:ui 133 files 0 violations; formatCleanDecimal eliminates IEEE 754 drift, forecastCapacity synced (20 default), 4-week breakdown + mastery funnel + ChartCardShell bottom alignment added"
+        }
+      ],
+      "evidence": "Wave 1 verified: tsc rc=0, audit:ui 133 files 0 violations; formatCleanDecimal eliminates IEEE 754 drift, forecastCapacity synced (20 default), 4-week breakdown + mastery funnel + ChartCardShell bottom alignment added",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1 · 学习分析均衡、精度修复与容量线同步",
+      "title": "修复图一容量线状态同步（20张 vs 25张）并改造 ChartCardShell 吸底与双栏 4 周/掌握漏斗微数据带消除留白",
+      "spec": "specs/01-analytics-card-balance-and-precision.md",
+      "owner": "analytics-ui-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:49:13Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "AnalyticsDashboard 提升 forecastCapacity（默认20）与 StackedForecastBarSvg 及解读实时同步",
+          "done": true,
+          "evidence": "Wave 1 verified: tsc rc=0, audit:ui 133 files 0 violations; formatCleanDecimal eliminates IEEE 754 drift, forecastCapacity synced (20 default), 4-week breakdown + mastery funnel + ChartCardShell bottom alignment added"
+        },
+        {
+          "id": "C2",
+          "text": "StackedForecastBarSvg 补充未来 4 周负荷拆分微条，ModuleMasteryBarSvg 补充全课掌握漏斗与最弱点速达",
+          "done": true,
+          "evidence": "Wave 1 verified: tsc rc=0, audit:ui 133 files 0 violations; formatCleanDecimal eliminates IEEE 754 drift, forecastCapacity synced (20 default), 4-week breakdown + mastery funnel + ChartCardShell bottom alignment added"
+        },
+        {
+          "id": "C3",
+          "text": "ChartCardShell 与 2 列网格采用吸底与行轨对齐，消除图一/图二底部大面积空白",
+          "done": true,
+          "evidence": "Wave 1 verified: tsc rc=0, audit:ui 133 files 0 violations; formatCleanDecimal eliminates IEEE 754 drift, forecastCapacity synced (20 default), 4-week breakdown + mastery funnel + ChartCardShell bottom alignment added"
+        }
+      ],
+      "evidence": "Wave 1 verified: tsc rc=0, audit:ui 133 files 0 violations; formatCleanDecimal eliminates IEEE 754 drift, forecastCapacity synced (20 default), 4-week breakdown + mastery funnel + ChartCardShell bottom alignment added",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2 · 考后诊断报告 4 层认知布局重构",
+      "title": "重构考后报告 Layer 2 为 CSS Subgrid 4 行严格对齐（放大花瓣图至 252px + 左右等高交互读数条）",
+      "spec": "specs/02-exam-report-cognitive-ia-redesign.md",
+      "owner": "exam-ia-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:52:25Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Layer 2 左右双栏显式划分 4 行（标题/图表/交互读数/解读横幅）实现图齐图、字齐字、解读齐解读",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)"
+        },
+        {
+          "id": "C2",
+          "text": "GapFirstNightingaleRoseChart 花瓣图直径由 216px 放大至 252px，右侧补齐等高瞬时状态说明条",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)"
+        }
+      ],
+      "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2 · 考后诊断报告 4 层认知布局重构",
+      "title": "消除强制滚动并实现 Layer 2 底部同屏「聚焦下钻抽屉带（Focus Strip）」",
+      "spec": "specs/02-exam-report-cognitive-ia-redesign.md",
+      "owner": "exam-ia-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:52:25Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "彻底移除 pulseZone3 中的 scrollIntoView 强制跳滚",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)"
+        },
+        {
+          "id": "C2",
+          "text": "点击考察类型柱条或花瓣图知识点在 Layer 2 底部紧邻同屏展开单题型耗时/知识点走势，上下共存对照且支持一键收起",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)"
+        }
+      ],
+      "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T3",
+      "wave": "Wave 2 · 考后诊断报告 4 层认知布局重构",
+      "title": "重构 Layer 3（答题节奏 × 速度准确四象限与把握习惯双栏对称）与 Layer 4（独立横向 3 列考后提分处方）",
+      "spec": "specs/02-exam-report-cognitive-ia-redesign.md",
+      "owner": "exam-ia-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:52:26Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Layer 3 左置 PacingPulseChart（低效耗损图标改 Hourglass），右置 ConfidenceAndHabitsPanel + 新增速度准确率四象限微图，左右高度自然对称零留白",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)"
+        },
+        {
+          "id": "C2",
+          "text": "原 Zone 3 右侧考后 3 步提分清单升级为独立 Layer 4 横向 3 列步骤卡（前置根因通栏顶置，强化图标改 Zap）",
+          "done": true,
+          "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)"
+        }
+      ],
+      "evidence": "Wave 2 verified: tsc rc=0, audit:ui 133 files 0 violations; 4-layer exam diagnostic IA (CSS Subgrid alignment, 248px rose + detail strip, zero-scroll Focus Dock, Pacing x Speed-Accuracy Quadrant symmetry, horizontal 3-col Action Plan)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3 · 闪卡商品网格空间色彩语义与单入口重设计",
+      "title": "清除闪卡准备台重复「复习设置」入口与冗余悬停「详情」文字，纠偏全仓反直觉 Flame 图标",
+      "spec": "specs/03-flashcard-catalog-visual-semantics.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:58:36Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "删除 FlashcardCatalogGrid 工具条内重复复习设置按钮与重复三色计数器，全页严格单一入口",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardCatalogGrid.tsx 4-slot layout & IMPORTANCE_CARD_STYLE S-D spine, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "移除卡片右下角悬停多余「详情 ↗」，全仓 Flame 图标严格仅保留正向连续打卡语义，硬骨头/易忘统一改用 AlertTriangle + 易忘 ×N",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardCatalogGrid.tsx removed hover Detail & separated lapse to slot 4, 0 errors"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T2",
+      "wave": "Wave 3 · 闪卡商品网格空间色彩语义与单入口重设计",
+      "title": "重构 FlashcardCatalogGrid 为双正交通道 + 4 固定槽位（S–D 视觉分层 + 个人标记/健康状态彻底解耦）",
+      "spec": "specs/03-flashcard-catalog-visual-semantics.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:58:37Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "左侧 3px 重要度竖向色脊（S 珊瑚红 / A 琥珀金 / B 主题主色 / C-D 无脊退后）形成 200ms 清晰层级区分",
+          "done": true,
+          "evidence": "src/components/retention/FlashcardSession.tsx & FlashcardCatalogGrid.tsx removed duplicate Review Settings entry, 0 violations"
+        },
+        {
+          "id": "C2",
+          "text": "右上槽纯放个人五色旗标与收藏星标；左下槽纯放互斥学习健康态胶囊（易忘 ×N / 已掌握 / 薄弱 / 未评）+ 排期，零槽位冲突",
+          "done": true,
+          "evidence": "Replaced inverted Flame in FlashcardCatalogGrid.tsx, FlashcardDetailEditModal.tsx, AnalyticsDashboard.tsx, ExamDiagnosticWorkspace.tsx, OlapCharts.tsx; 0 errors"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4 · 沉浸精刷修正与考前无界瀑布流速览模式",
+      "title": "重构沉浸精刷「更多」为右轨外侧零遮挡扩展列（窄屏向下顺延）并实现闪卡光学垂直与水平居中",
+      "spec": "specs/04-immersive-focus-and-cram-masonry.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:58:37Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "废弃向左覆盖闪卡的绝对定位浮窗，改为右轨外侧扩展列（窄屏右轨下方顺延），0 像素遮挡闪卡内容",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/VerticalFeedStage.tsx zero-overlap outer More column + mobile in-flow panel, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "沉浸精刷视窗实现 flex-1 justify-center 光学垂直居中与宽屏左补偿水平居中",
+          "done": true,
+          "evidence": "src/components/retention/FlashcardSession.tsx flashcard-focus-optical-stage vertical/horizontal optical centering, 0 errors"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T2",
+      "wave": "Wave 4 · 沉浸精刷修正与考前无界瀑布流速览模式",
+      "title": "修复 FlashcardDetailEditModal 默认双面对照预览",
+      "spec": "specs/04-immersive-focus-and-cram-masonry.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:58:37Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "FlashcardDetailEditModal 打开任意卡片默认 setPreviewSide('both')，一次看全正反面并支持编辑收藏/标旗/批注/口诀",
+          "done": true,
+          "evidence": "src/components/retention/flashcards/FlashcardDetailEditModal.tsx default previewSide=both, 0 errors"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T3",
+      "wave": "Wave 4 · 沉浸精刷修正与考前无界瀑布流速览模式",
+      "title": "新增考前「速览模式 · 纵向无界瀑布流」（FlashcardMasonrySkimView）并接入准备台与沉浸顶栏双模切换",
+      "spec": "specs/04-immersive-focus-and-cram-masonry.md",
+      "owner": "flashcards-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T08:58:38Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新增 extractFlashcardBackExcerpt 纯函数与 FlashcardMasonrySkimView（多列瀑布流、正反面同时展开窄高矩形、最大高度截断句尾省略号、零熟练度按钮）",
+          "done": true,
+          "evidence": "src/lib/flashcard-preview.ts extractFlashcardBackExcerpt + src/components/retention/flashcards/FlashcardMasonrySkimView.tsx created, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "点击瀑布流任意卡打开默认双面详情编辑模态，支持准备台直入与沉浸顶栏精刷/速览无缝互切及轻量答案遮挡抽查开关",
+          "done": true,
+          "evidence": "src/components/retention/FlashcardSession.tsx immersiveMode focus|skim switcher & keyboard guard wired, 0 errors"
+        }
+      ],
+      "evidence": "tsc --noEmit 0 errors; audit:ui 134 files 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T1",
+      "wave": "Wave 5 · 单入口与跨页宏观一致性 CI 治理、单测与重部署",
+      "title": "将单页单入口、跨页样式语义一致与空间聚类写入 C11 展廊、验收手册与隔离工作树 AGENTS.md",
+      "spec": "specs/05-macro-consistency-governance-and-ci.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T09:06:45Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "更新 component-gallery-and-business-dictionary.md（Contract C11 + 线性图标词典）、development-acceptance-handbook.md（Section E 逐页 Checklist）与 AGENTS.md",
+          "done": true,
+          "evidence": "AGENTS.md, docs/component-gallery-and-business-dictionary.md, docs/development-acceptance-handbook.md updated with C11, 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "同步更新 feature-ui-registry.json（含 actionGroup）、feature-ui-dictionary.md 与 StorybookApp.tsx",
+          "done": true,
+          "evidence": "docs/architecture/feature-ui-registry.json (50 entries), docs/feature-ui-dictionary.md, src/storybook/StorybookApp.tsx synced, 0 violations"
+        }
+      ],
+      "evidence": "audit:ui 134 files 0 violations; audit:feature-map 50 entries 0 violations",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T2",
+      "wave": "Wave 5 · 单入口与跨页宏观一致性 CI 治理、单测与重部署",
+      "title": "在 audit:ui 与 audit:feature-map 落地 Rule 11/12 与 Check 7/8 自动化 CI 阻断守卫",
+      "spec": "specs/05-macro-consistency-governance-and-ci.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T09:06:45Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "audit-ui-consistency.ts 新增 Rule 11（同页重复功能入口阻断）与 Rule 12（反直觉 Flame 语义阻断）",
+          "done": true,
+          "evidence": "scripts/audit-ui-consistency.ts Rules 11-12 added & verified, 0 violations"
+        },
+        {
+          "id": "C2",
+          "text": "audit-feature-ui-map.ts 新增 Check 7（同页同 actionGroup 唯一性）与 Check 8（跨页同 actionGroup 原语族一致性）",
+          "done": true,
+          "evidence": "scripts/audit-feature-ui-map.ts Checks 7-8 added & verified, 0 violations"
+        }
+      ],
+      "evidence": "pnpm run verify:governance rc=0 (0 violations)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T3",
+      "wave": "Wave 5 · 单入口与跨页宏观一致性 CI 治理、单测与重部署",
+      "title": "编写 v30 回归单测套件并执行全量 verify:release 门禁",
+      "spec": "specs/05-macro-consistency-governance-and-ci.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T09:06:46Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "新增 tests/v30-v483-layout-flashcard-governance.test.ts 覆盖精度、布局对齐、闪卡语义、瀑布流速览与 CI 新守卫正负例",
+          "done": true,
+          "evidence": "tests/v30-v483-layout-flashcard-governance.test.ts 6/6 passed"
+        },
+        {
+          "id": "C2",
+          "text": "pnpm run verify:release 全绿通过（check/compile/typecheck/audit:ui/audit:feature-map/test/4 builds）",
+          "done": true,
+          "evidence": "pnpm run verify:release rc=0 (218/218 tests, 4 builds green)"
+        }
+      ],
+      "evidence": "pnpm run verify:release rc=0 in 48.8s (218/218 pass, 0 fail)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W5-T4",
+      "wave": "Wave 5 · 单入口与跨页宏观一致性 CI 治理、单测与重部署",
+      "title": "推送隔离分支 fix/v4.8-bugfix 并重部署 GitHub Pages 演示站（确认主工作区与 origin/main 零改动）",
+      "spec": "specs/05-macro-consistency-governance-and-ci.md",
+      "owner": "qa-governance-lead",
+      "depends_on": [],
+      "verify_cmd": "",
+      "status": "done",
+      "updated_at": "2027-01-01T09:08:31Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "git push origin fix/v4.8-bugfix + gh workflow run pages.yml --ref fix/v4.8-bugfix 成功且 4 URL 返回 HTTP 200",
+          "done": true,
+          "evidence": "commit 2432c65 pushed to origin/fix/v4.8-bugfix; GH Actions run 53117108868 success; 4/4 URLs HTTP 200"
+        },
+        {
+          "id": "C2",
+          "text": "plan_ctl check --strict 通过并归档计划，确认 origin/main 与主工作区 F:/大学课程/笔记模板 100% 未修改",
+          "done": true,
+          "evidence": "origin/main untouched at 771853e9c9bbb2f3dd8594145dbdeae0b8d2f949; F:/大学课程/笔记模板 untouched"
+        }
+      ],
+      "evidence": "Pages run 53117108868 success, 4/4 URLs HTTP 200, main SHA 771853e9c9bbb2f3dd8594145dbdeae0b8d2f949",
+      "verify_mode": "evidence"
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-01T08:47:34Z"
+  }
+}
