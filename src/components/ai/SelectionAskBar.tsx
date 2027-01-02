@@ -143,10 +143,14 @@ export interface SelectionContextGuardResult {
   showHighlightBar: boolean;
   clozeConceptId: string | undefined;
   isExamContext: boolean;
+  /** True when strict CBT mock exam mode suppresses the floating SelectionAskBar popover while preserving native selection & Ctrl+C copy. */
+  suppressFloatingMenu: boolean;
 }
 
 /**
- * Enforces non-concept context isolation:
+ * Enforces non-concept context isolation and strict CBT mock exam muting:
+ * - Strict CBT mock exam (`strictExamMode: true`) -> suppresses the floating popover completely
+ *   without interfering with native browser text selection or `Ctrl+C` copy.
  * - Valid concept card -> full highlight + excerpt note + linked cloze.
  * - Exam question (`questionId`, no valid `conceptId`) -> hide highlight bar, disable excerpt note,
  *   keep cloze (`conceptId: undefined`), search, and Ask AI.
@@ -157,7 +161,17 @@ export function resolveSelectionContextGuard(input: {
   questionId?: string;
   examId?: string;
   hasValidConcept: boolean;
+  strictExamMode?: boolean;
 }): SelectionContextGuardResult {
+  if (input.strictExamMode) {
+    return {
+      canAnnotateExcerpt: false,
+      showHighlightBar: false,
+      clozeConceptId: undefined,
+      isExamContext: true,
+      suppressFloatingMenu: true,
+    };
+  }
   const isValidConcept = Boolean(input.conceptId && input.hasValidConcept);
   const isExamContext = Boolean((input.questionId || input.examId) && !isValidConcept);
   return {
@@ -165,6 +179,7 @@ export function resolveSelectionContextGuard(input: {
     showHighlightBar: !isExamContext,
     clozeConceptId: isValidConcept ? input.conceptId : undefined,
     isExamContext,
+    suppressFloatingMenu: false,
   };
 }
 
@@ -1120,6 +1135,7 @@ export function SelectionAskBar() {
   const {
     activeCourse,
     route,
+    strictExamMode,
     drawerOpen,
     commandOpen,
     shortcutHelpOpen,
@@ -1132,6 +1148,8 @@ export function SelectionAskBar() {
     openPromptManager,
     showToast,
   } = useStudy();
+  const strictExamModeRef = useRef(strictExamMode);
+  strictExamModeRef.current = strictExamMode;
   const { colorLegends, openColorLegendEditor } = useColorLegends();
   const {
     openClozeStudio,
@@ -1305,10 +1323,10 @@ export function SelectionAskBar() {
   }, [activeCourse.meta.id, dismiss]);
 
   useEffect(() => {
-    if (commandOpen || shortcutHelpOpen) {
+    if (commandOpen || shortcutHelpOpen || strictExamMode) {
       dismiss();
     }
-  }, [commandOpen, shortcutHelpOpen, dismiss]);
+  }, [commandOpen, shortcutHelpOpen, strictExamMode, dismiss]);
 
   // Dismiss automatically whenever any modal dialog opens so SelectionAskBar never floats above modals
   useEffect(() => {
@@ -1338,6 +1356,13 @@ export function SelectionAskBar() {
   }, [selectionState, dismiss]);
 
   const evaluateSelection = useCallback(() => {
+    // Strict CBT mock exam mode: never show floating selection bar while leaving native selection & Ctrl+C intact.
+    if (strictExamModeRef.current) {
+      selectionCommonAncestorRef.current = null;
+      setSelectionState(null);
+      return;
+    }
+
     const activeEl = document.activeElement as HTMLElement | null;
     // Keep floating menu / morph note card mounted while typing inside its own textarea!
     if (
@@ -1666,6 +1691,12 @@ export function SelectionAskBar() {
 
   // Global selection, unified timer, handle-drag pause & filtered scroll listeners
   useEffect(() => {
+    // Completely detach floating-bar listeners during strict CBT mock exams so native selection & Ctrl+C stay 100% untouched.
+    if (strictExamMode) {
+      dismiss();
+      return;
+    }
+
     const isInsideMenuOrSubmenu = (node: Node | null): boolean =>
       Boolean(
         node &&
@@ -1823,7 +1854,7 @@ export function SelectionAskBar() {
       window.removeEventListener('scroll', onScrollCapture, true);
       window.removeEventListener('resize', onWindowResize);
     };
-  }, [evaluateSelection, dismiss, clearEvalTimer]);
+  }, [strictExamMode, evaluateSelection, dismiss, clearEvalTimer]);
 
   // Capture-phase Esc closes submenu first, then legend strip / note morph card, then menu
   useEffect(() => {
@@ -1964,6 +1995,7 @@ export function SelectionAskBar() {
         )
       : null;
 
+  if (strictExamMode) return null;
   if (!selectionState) return renderClozeUndoPortal();
 
   const hasValidConcept = Boolean(
@@ -1974,7 +2006,9 @@ export function SelectionAskBar() {
     questionId: selectionState.questionId,
     examId: selectionState.examId,
     hasValidConcept,
+    strictExamMode,
   });
+  if (contextGuard.suppressFloatingMenu) return null;
 
   const conceptAnnotations =
     contextGuard.canAnnotateExcerpt && selectionState.conceptId

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "2.6.0",
-  "generatedFor": "ScholarKit v4.8.7 (fix/v4.8-bugfix)",
+  "generatedFor": "ScholarKit v4.8.12 (fix/v4.8-bugfix)",
   "pages": [
     {
       "id": "shell-global",
@@ -67,22 +67,33 @@
         {
           "id": "shell.locale-toggle",
           "uiControl": "顶部界面语言切换（中 / EN）",
-          "primitive": "Button",
-          "file": "src/components/shell/AppShell.tsx",
+          "primitive": "GlobalPreferencesCluster",
+          "file": "src/components/shell/GlobalPreferencesCluster.tsx",
           "testId": "ui-locale-toggle",
           "userAction": "切换简体中文与英文 UI",
           "engineBinding": "StudyContext.toggleUiLocale -> i18n.ts",
-          "navigationOrSync": "全局刷新 UI 文案与 document.lang",
+          "navigationOrSync": "跨 AppShell 与 ExamWorkbench 共享同一顶栏偏好簇，全局刷新 UI 文案与 document.lang",
+          "status": "bound"
+        },
+        {
+          "id": "shell.global-preferences-cluster",
+          "uiControl": "全局顶栏右侧偏好簇（语言 / 明暗 / 外观排版 / 快捷键 / 可选全屏 / AI 助教）",
+          "primitive": "GlobalPreferencesCluster",
+          "file": "src/components/shell/GlobalPreferencesCluster.tsx",
+          "testId": "open-appearance-btn",
+          "userAction": "统一唤起全局共享 AppearanceDialog、快捷键帮助与浏览器全屏，严格 CBT 模考自动隐藏 AI 助教入口",
+          "engineBinding": "StudyContext.appearanceOpen / setAppearanceOpen / toggleTheme / toggleUiLocale / strictExamMode",
+          "navigationOrSync": "在 AppShell 与 ExamWorkbench 顶栏保持 100% 顺序与样式一致",
           "status": "bound"
         },
         {
           "id": "shell.ai-tutor-btn",
           "uiControl": "顶部最右端 AI 助教开关",
-          "primitive": "Button",
-          "file": "src/components/shell/AppShell.tsx",
+          "primitive": "GlobalPreferencesCluster",
+          "file": "src/components/shell/GlobalPreferencesCluster.tsx",
           "testId": "open-ai-tutor-btn",
-          "userAction": "展开/收起右侧非阻塞 AI 助教抽屉",
-          "engineBinding": "StudyContext.openAiTutor / closeRightPanel",
+          "userAction": "展开/收起右侧非阻塞 AI 助教抽屉（严格 CBT 模考自动隐藏并屏蔽 Alt+A）",
+          "engineBinding": "StudyContext.openAiTutor / closeRightPanel / strictExamMode",
           "navigationOrSync": "切换 ContextDrawer Tab 3 并推拉主阅读区",
           "status": "bound"
         },
@@ -488,14 +499,135 @@
           "status": "bound"
         },
         {
-          "id": "exam.focus-timer",
-          "uiControl": "模考工作台抗挂机专注计时微标（180s 大题推导宽限）与温暖退出门禁",
-          "primitive": "StudyFocusTimerBadge + SupportiveExitDialog",
+          "id": "exam.unified-clock",
+          "uiControl": "考场单一融合时钟胶囊（计时/倒计时 + 抗挂机专注状态灯 + HoverCard 自适应长思考明细）与温暖退出门禁",
+          "primitive": "ExamUnifiedClockPill + HoverCard + SupportiveExitDialog",
           "file": "src/components/exam/ExamWorkbench.tsx",
-          "testId": "exam-focus-timer-badge",
-          "userAction": "记录真实专注作答时长；进行中退出时有进度即展示微成就与本地保存定心丸确认弹窗",
-          "engineBinding": "StudyFocusClock -> dailyStudyStats.durationByMode.exam + shouldPromptSupportiveExit",
-          "navigationOrSync": "交卷进入报告后直接放行退出，零额外弹窗打扰",
+          "testId": "exam-unified-clock",
+          "userAction": "单时钟同步呈现练习已用时/模考倒计时与实时专注状态，悬停查看本场/今日真实专注与单题自适应长思考保护上限（客观 120–240s / 主观 300–600s）",
+          "engineBinding": "StudyFocusClock (setDynamicIdleThresholdMs + 90s visible blur grace + creditLongThinkingOnAnswer) -> dailyStudyStats.durationByMode.exam",
+          "navigationOrSync": "彻底移除独立 StudyFocusTimerBadge 与重复顶栏交卷/重置/复盘钮，交卷后直接放行退出",
+          "status": "bound"
+        },
+        {
+          "id": "exam.briefing-dialog",
+          "uiControl": "全屏严格 CBT 模考考前须知弹窗（时长/题量/总分/及格线 KPI + 按题型分组明细表 + 严格模式规则）",
+          "primitive": "ExamBriefingDialog (DialogContent size=standard)",
+          "file": "src/components/exam/ExamBriefingDialog.tsx",
+          "testId": "exam-briefing-dialog",
+          "userAction": "由练习切入模考前确认考场规则，点击开始后请求浏览器全屏并开启 strictExamMode",
+          "engineBinding": "computeExamBriefingSummary + StudyContext.setStrictExamMode(true)",
+          "navigationOrSync": "同步静音 SelectionAskBar 浮条（保留原生划词与 Ctrl+C）、隐藏 AI 助教/难度/自信度/标签直至交卷",
+          "status": "bound"
+        },
+        {
+          "id": "exam.reenter-fullscreen",
+          "uiControl": "严格模考 Esc 退出全屏后的顶栏一键「重进全屏模考」恢复胶囊",
+          "primitive": "Button",
+          "file": "src/components/exam/ExamWorkbench.tsx",
+          "testId": "exam-reenter-fullscreen-btn",
+          "userAction": "在严格模考中意外按 Esc 退出浏览器全屏时，一键重新进入全屏沉浸态",
+          "engineBinding": "ExamWorkbench fullscreenchange listener -> documentElement.requestFullscreen",
+          "navigationOrSync": "交卷、切回练习或离开考试页自动退出全屏并归零 strictExamMode",
+          "status": "bound"
+        },
+        {
+          "id": "exam.sticky-navigator",
+          "uiControl": "独立圆角粘滞浮动答题卡导航（计算器/草稿本入口 + 全部/未答/存疑筛选 + 全卷唯一交卷与重置主按钮）",
+          "primitive": "ExamWorkbench Sticky Navigator + DoubtTriangleFlagIcon",
+          "file": "src/components/exam/ExamWorkbench.tsx",
+          "testId": "exam-sticky-navigator",
+          "userAction": "随题干滚动常驻右侧跳转题号、查看存疑三角旗角标、呼出计算器/草稿抽屉并执行唯一交卷结算",
+          "engineBinding": "ExamWorkbench responses / draft persistence / finalizeExam (auto-clears doubt flags & scratchpad TTL)",
+          "navigationOrSync": "草稿本抽屉打开时自动隐藏并无缝切换为 exam-nav-avoidance-strip 防双侧栏挤压",
+          "status": "bound"
+        },
+        {
+          "id": "exam.nav-avoidance-strip",
+          "uiControl": "草稿本抽屉展开时的顶部粘滞紧凑避让导航带（横向紧凑题号条 <-> 展开题号弹层双模式 + 计算器 + 唯一交卷）",
+          "primitive": "ExamWorkbench Avoidance Strip",
+          "file": "src/components/exam/ExamWorkbench.tsx",
+          "testId": "exam-nav-avoidance-strip",
+          "userAction": "打开右侧草稿抽屉时在题干区顶部以单行紧凑题号或弹层快速切题与交卷，零挤占主阅读宽度",
+          "engineBinding": "ExamWorkbench navAvoidanceMode (collapse-top-strip | auto-hide-drawer) + localStorage",
+          "navigationOrSync": "关闭草稿抽屉即刻恢复右侧独立圆角浮动答题卡",
+          "status": "bound"
+        },
+        {
+          "id": "exam.floating-calculator",
+          "uiControl": "独立悬浮科学计算器（零 eval 递归下降引擎 + DEG/RAD + 2nd + 历史记录 + 跨草稿画布自动键盘路由 + 贴入草稿）",
+          "primitive": "FloatingCalculatorWindow",
+          "file": "src/components/exam/FloatingCalculatorWindow.tsx",
+          "testId": "floating-calculator-window",
+          "userAction": "可拖拽/折叠悬浮演算，在草稿纸画画时直接敲键盘运算、输入文本框或 Fabric IText 时 100% 自动让出焦点，并支持一键贴入草稿画布",
+          "engineBinding": "scientific-calc-engine.ts + exam-keyboard-router.ts",
+          "navigationOrSync": "与 ScratchpadDrawer 通过 onTextEditingChange 与 pendingInsertText 双向联动",
+          "status": "bound"
+        },
+        {
+          "id": "exam.fabric-scratchpad-drawer",
+          "uiControl": "右侧可拖拽调宽 Fabric.js v6 分页矢量草稿本抽屉（12 键单行线性工具栏 + Ctrl+V 贴字 + 压缩持久化）",
+          "primitive": "ScratchpadDrawer",
+          "file": "src/components/exam/ScratchpadDrawer.tsx",
+          "testId": "exam-scratchpad-drawer",
+          "userAction": "按题分页手绘/几何图形/IText 文本演算、拖拽左缘调节宽度（320px–68vw）或全屏、原生 Ctrl+V 粘贴题干数字到画布",
+          "engineBinding": "scratchpad-codec.ts (RDP + 0.5px Delta + Gzip) -> Dexie v6 examScratchpads (24h TTL, cleared on submit/restart)",
+          "navigationOrSync": "零 localStorage 写入，通过 onTextEditingChange 协同悬浮计算器键盘焦点",
+          "status": "bound"
+        },
+        {
+          "id": "exam.doubt-triangle-flag",
+          "uiControl": "ACV 主题自适应直角三角存疑旗标原语（半透浅红旗面 + 100% 不透明描边）",
+          "primitive": "DoubtTriangleFlagIcon",
+          "file": "src/components/ui/doubt-triangle-flag-icon.tsx",
+          "testId": "doubt-triangle-flag-icon",
+          "userAction": "以统一 1.75px 直角三角旗形态在题头、答题卡与草稿避让条标识存疑题目",
+          "engineBinding": "tokens.css --sk-doubt-flag-fill-alpha + --flag-red ACV token",
+          "navigationOrSync": "交卷时自动批量清空当次作答的临时存疑标记，中途暂存保留",
+          "status": "bound"
+        },
+        {
+          "id": "exam.question-doubt-toggle",
+          "uiControl": "题卡顶部「标记存疑 (F)」交互按钮",
+          "primitive": "QuestionCard + DoubtTriangleFlagIcon",
+          "file": "src/components/exam/QuestionCard.tsx",
+          "testId": "question-doubt-toggle",
+          "userAction": "练习与严格模考作答期间一键/按 F 键标记存疑，交卷后自动隐藏并清空临时存疑态",
+          "engineBinding": "ExamWorkbench toggleFlag -> response.flagged",
+          "navigationOrSync": "实时同步至答题卡「存疑」筛选页签与避让导航条角标",
+          "status": "bound"
+        },
+        {
+          "id": "exam.question-confidence-radiogroup",
+          "uiControl": "题卡可反选三态自信度单选芯片组（确定 / 犹豫 / 蒙的）",
+          "primitive": "QuestionCard (role=radiogroup)",
+          "file": "src/components/exam/QuestionCard.tsx",
+          "testId": "question-confidence-radiogroup",
+          "userAction": "默认全未选中，点击选中、再点当前选中项清空回 undefined；严格模考作答中自动隐藏",
+          "engineBinding": "QuestionResponse.confidence ('sure' | 'unsure' | 'guess' | undefined)",
+          "navigationOrSync": "供考后 8D 诊断统计自信度校准与蒙对虚高",
+          "status": "bound"
+        },
+        {
+          "id": "exam.question-tags-visibility-toggle",
+          "uiControl": "练习态题卡自定义五色标签显隐开关（交卷后与单题抽屉自动直出，严格模考隐藏锁定）",
+          "primitive": "QuestionCard + QuestionTagPicker",
+          "file": "src/components/exam/QuestionCard.tsx",
+          "testId": "question-tags-visibility-toggle",
+          "userAction": "练习未交卷前按需展开/收起本题 5 色标签行，交卷复盘与 DrawerQuestionPreview 自动展开",
+          "engineBinding": "useCourseQuestionTags -> Dexie v6 questionTags & questionTagLinks",
+          "navigationOrSync": "与错题本、单题抽屉跨页毫秒级实时双向同步",
+          "status": "bound"
+        },
+        {
+          "id": "exam.question-tag-picker",
+          "uiControl": "跨页共享 5 色自定义题目标签选择器（Top-10 常用池 + Unicode <=25 加权计数 + 每题最多 5 个）",
+          "primitive": "QuestionTagPicker",
+          "file": "src/components/exam/QuestionTagPicker.tsx",
+          "testId": "question-tag-picker",
+          "userAction": "在题卡、单题抽屉或错题卡上快捷增删 5 色 ACV 自适应标签，新建时实时校验中文 2.5 / 英文 1.0 权重上限",
+          "engineBinding": "question-tags.ts + use-question-tags.ts -> Dexie v6 questionTags / questionTagLinks",
+          "navigationOrSync": "全站 QuestionCard / DrawerQuestionPreview / ErrorNotebook 共享单一真相源",
           "status": "bound"
         },
         {
@@ -582,6 +714,39 @@
           "userAction": "按状态、日期、关键词、薄弱源筛选并单键重置",
           "engineBinding": "ErrorNotebook filter state + weakness-engine.ts",
           "navigationOrSync": "薄弱卡集成 MasteryRatingStrip 实时更新掌握度",
+          "status": "bound"
+        },
+        {
+          "id": "errors.tag-color-filter",
+          "uiControl": "错题本与薄弱本五色自定义标签色标筛选行（ACV 自适应 5 色胶囊 + 计数）",
+          "primitive": "ErrorNotebook TagColorFilterRow (FilterSection)",
+          "file": "src/components/retention/ErrorNotebook.tsx",
+          "testId": "errors-tag-color",
+          "userAction": "在两个页签的折叠筛选栏内按 5 种自定义标签颜色多选过滤错题与薄弱概念",
+          "engineBinding": "useCourseQuestionTags + ErrorNotebook selectedTagColors / selectedWeakTagColors",
+          "navigationOrSync": "实时联动错题卡/薄弱卡列表、激活筛选角标与一键重置",
+          "status": "bound"
+        },
+        {
+          "id": "errors.tag-registered-combobox",
+          "uiControl": "错题本 4 级容错防幽灵标签检索组合框（仅限已登记 usageCount>0 标签，支持拼音首字母/子序列/转置容错）",
+          "primitive": "QuestionTagFilterCombobox",
+          "file": "src/components/retention/ErrorNotebook.tsx",
+          "testId": "errors-tag-combobox",
+          "userAction": "搜索并多选当前课程已登记的题目标签，按 Enter 仅命中真实标签，彻底拒绝 0 命中幽灵词条",
+          "engineBinding": "question-tags.ts matchRegisteredQuestionTags -> ErrorNotebook selectedTagIds",
+          "navigationOrSync": "错题卡与已攻克归档行均直出 QuestionTagPicker 并与考场/抽屉实时同步",
+          "status": "bound"
+        },
+        {
+          "id": "errors.weak-tag-combobox",
+          "uiControl": "薄弱知识点本关联题目标签防幽灵组合框筛选器",
+          "primitive": "QuestionTagFilterCombobox",
+          "file": "src/components/retention/ErrorNotebook.tsx",
+          "testId": "weak-tag-combobox",
+          "userAction": "按已登记题目标签联动筛选关联错题所属的薄弱知识点卡片",
+          "engineBinding": "question-tags.ts matchRegisteredQuestionTags -> ErrorNotebook selectedWeakTagIds",
+          "navigationOrSync": "纳入薄弱本激活筛选总数与「重置筛选」统一清空",
           "status": "bound"
         },
         {

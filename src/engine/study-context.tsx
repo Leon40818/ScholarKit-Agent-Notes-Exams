@@ -867,6 +867,8 @@ interface StudyContextValue {
   setAppearance: (next: AppearanceConfig) => void;
   updateAppearance: (patch: Partial<AppearanceConfig>) => void;
   resetAppearance: () => void;
+  appearanceOpen: boolean;
+  setAppearanceOpen: React.Dispatch<React.SetStateAction<boolean>>;
   activeThemePreset: ThemePreset;
   readingMode: ReadingMode;
   setReadingMode: (mode: ReadingMode) => void;
@@ -1058,6 +1060,13 @@ interface StudyContextValue {
   studyFocusClock: StudyFocusClock;
   getActiveSessionMetrics: () => ActiveFocusSessionMetrics;
   resetFocusSession: () => void;
+  /** Sets/clears the per-question adaptive idle threshold (seconds) & active question key on `studyFocusClock`. */
+  setExamQuestionIdleLimitSec: (sec: number | null, questionKey?: string | null) => void;
+  /** Retroactively credits recently rebated long-thinking seconds when submitting/updating an answer on the same question. */
+  creditExamLongThinking: (questionKey?: string) => number;
+  /** True while ExamWorkbench runs strict CBT exam mode (mutes SelectionAskBar floating popup while preserving native selection/copy). */
+  strictExamMode: boolean;
+  setStrictExamMode: (active: boolean) => void;
   recordAiConceptAsk: (conceptIds: string[]) => Promise<void>;
   markConceptWeakness: (
     conceptId: string,
@@ -1390,6 +1399,11 @@ function StudyProviderInner({
   const [appearance, setAppearanceState] = useState<AppearanceConfig>(() =>
     loadAppearanceConfig(prefs.fontPreset),
   );
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [strictExamMode, setStrictExamModeState] = useState(false);
+  const setStrictExamMode = useCallback((active: boolean) => {
+    setStrictExamModeState(Boolean(active));
+  }, []);
   const appearanceRef = useRef<AppearanceConfig>(appearance);
   appearanceRef.current = appearance;
   const activeThemePreset = useMemo(
@@ -3174,6 +3188,11 @@ function StudyProviderInner({
 
   useEffect(() => {
     studyFocusClock.setScene(route.view as FocusRouteScene);
+    if (route.view !== 'exam') {
+      studyFocusClock.setDynamicIdleThresholdMs(null);
+      studyFocusClock.setActiveThinkingKey(null);
+      setStrictExamModeState(false);
+    }
   }, [studyFocusClock, route.view]);
 
   const getActiveSessionMetrics = useCallback(
@@ -3184,6 +3203,27 @@ function StudyProviderInner({
   const resetFocusSession = useCallback(() => {
     studyFocusClock.resetSession();
   }, [studyFocusClock]);
+
+  const setExamQuestionIdleLimitSec = useCallback(
+    (sec: number | null, questionKey?: string | null) => {
+      if (sec === null || !Number.isFinite(sec) || sec <= 0) {
+        studyFocusClock.setDynamicIdleThresholdMs(null);
+      } else {
+        studyFocusClock.setDynamicIdleThresholdMs(Math.round(sec * 1000));
+      }
+      if (questionKey !== undefined) {
+        studyFocusClock.setActiveThinkingKey(questionKey);
+      } else if (sec === null) {
+        studyFocusClock.setActiveThinkingKey(null);
+      }
+    },
+    [studyFocusClock],
+  );
+
+  const creditExamLongThinking = useCallback(
+    (questionKey?: string): number => studyFocusClock.creditLongThinkingOnAnswer(questionKey),
+    [studyFocusClock],
+  );
 
   const preserveConceptProgressExtras = (
     source?: ConceptProgressRecord,
@@ -6274,6 +6314,7 @@ function StudyProviderInner({
       clearAiContextSeed();
       setFilterEnabled(true);
       setConceptFilter(cloneConceptFilter(DEFAULT_CONCEPT_FILTER));
+      setStrictExamModeState(false);
       setActiveCourseId(id);
       setRoute({ view: 'dashboard' });
     },
@@ -6402,6 +6443,8 @@ function StudyProviderInner({
       setAppearance,
       updateAppearance,
       resetAppearance,
+      appearanceOpen,
+      setAppearanceOpen,
       activeThemePreset,
       readingMode: prefs.readingMode,
       setReadingMode,
@@ -6495,6 +6538,10 @@ function StudyProviderInner({
       studyFocusClock,
       getActiveSessionMetrics,
       resetFocusSession,
+      setExamQuestionIdleLimitSec,
+      creditExamLongThinking,
+      strictExamMode,
+      setStrictExamMode,
       recordAiConceptAsk,
       markConceptWeakness,
       resolveConceptWeakness,
@@ -6606,6 +6653,7 @@ function StudyProviderInner({
       setAppearance,
       updateAppearance,
       resetAppearance,
+      appearanceOpen,
       activeThemePreset,
       prefs.readingMode,
       setReadingMode,
@@ -6697,6 +6745,10 @@ function StudyProviderInner({
       studyFocusClock,
       getActiveSessionMetrics,
       resetFocusSession,
+      setExamQuestionIdleLimitSec,
+      creditExamLongThinking,
+      strictExamMode,
+      setStrictExamMode,
       recordAiConceptAsk,
       markConceptWeakness,
       resolveConceptWeakness,

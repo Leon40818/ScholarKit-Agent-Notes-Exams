@@ -19,29 +19,20 @@ import {
   Flag,
   FlaskConical,
   FolderOpen,
-  Globe,
   GraduationCap,
   HardDrive,
   Keyboard,
   Languages,
   LayoutDashboard,
-  Maximize2,
   Menu,
-  Minimize2,
-  Moon,
   Network,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
-  Pin,
-  PinOff,
   Scale,
   ScrollText,
   Search,
   Sparkles,
-  Sun,
   Upload,
   X,
 } from 'lucide-react';
@@ -79,6 +70,7 @@ import { Progress } from '@/components/ui/progress';
 import { ClozeStudioModal } from '@/components/retention/flashcards/ClozeStudioModal';
 import { MediaSplitLayout } from '@/components/study/MediaInspector';
 import { AppearanceDialog } from '@/components/shell/AppearanceDialog';
+import { GlobalPreferencesCluster } from '@/components/shell/GlobalPreferencesCluster';
 import {
   ExportCenterDialog,
   type ExportCenterDialogTab,
@@ -95,7 +87,7 @@ import {
 } from '@/lib/annotation-colors';
 import { DEFAULT_CONCEPT_FILTER, cloneConceptFilter } from '@/lib/concept-filter';
 import { FLAG_COLORS, FLAG_META, type FlagColor } from '@/lib/flags';
-import { getLocaleDescriptor, useI18n, type UiLocale } from '@/lib/i18n';
+import { useI18n, type UiLocale } from '@/lib/i18n';
 import { formatUxTerm, useInterfaceMode } from '@/lib/ux-mode';
 import { getKbUiCopy, shouldShowAcademicExamChrome } from '@/lib/kb-type';
 import {
@@ -162,11 +154,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     selectCourse,
     route,
     navigate,
-    theme,
-    toggleTheme,
-    uiLocale,
-    toggleUiLocale,
-    activeThemePreset,
+    appearanceOpen,
+    setAppearanceOpen,
+    strictExamMode,
     readingMode,
     setReadingMode,
     languageMode,
@@ -176,7 +166,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     clozeVisibilityMode,
     setClozeVisibilityMode,
     headerPinned,
-    toggleHeaderPinned,
     focusMode,
     toggleFocusMode,
     leftSidebarCollapsed,
@@ -245,7 +234,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { locale, t, pickText } = useI18n();
   const { mode: interfaceMode } = useInterfaceMode();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
   const [headerHovered, setHeaderHovered] = useState(false);
   const [activeTocId, setActiveTocId] = useState<string | null>(null);
@@ -255,19 +243,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { bindings: shortcutBindings } = useShortcutBindings();
 
   const languageOptions = useMemo(() => buildLanguageOptions(locale, t), [locale, t]);
-  const activeLocaleDesc = getLocaleDescriptor(uiLocale);
-  const activePresetName = pickText(activeThemePreset.name);
 
   const leftSidebarKeyLabel = formatShortcutCombo(shortcutBindings['toggle-left-sidebar']);
-  const rightTocKeyLabel = formatShortcutCombo(shortcutBindings['toggle-right-toc']);
   const filterBarKeyLabel = formatShortcutCombo(shortcutBindings['toggle-filter-bar']);
   const cmdPaletteKeyLabel = formatShortcutCombo(shortcutBindings['open-command-palette']);
   const quickSearchKeyLabel = formatShortcutCombo(shortcutBindings['quick-search']);
-  const aiTutorKeyLabel = formatShortcutCombo(shortcutBindings['toggle-ai-tutor']);
   const clozeKeyLabel = formatShortcutCombo(shortcutBindings['toggle-cloze']);
   const exportCenterKeyLabel = formatShortcutCombo(shortcutBindings['open-export-center']);
-  const appearanceKeyLabel = formatShortcutCombo(shortcutBindings['open-appearance']);
-  const shortcutHelpKeyLabel = formatShortcutCombo(shortcutBindings['toggle-shortcut-help']);
 
   const hoverCloseTimerRef = useRef<number | null>(null);
   const flagJumpIdxRef = useRef<number>(-1);
@@ -606,6 +588,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       // Toggle AI Tutor drawer (`Alt+A`, works from non-input drawer area; prevents macOS `å`)
       if (matchesShortcutAction(e, 'toggle-ai-tutor', shortcutBindings)) {
+        if (strictExamMode) return;
         if (isShortcutBlockedTarget(e, { allowInDrawer: true })) return;
         e.preventDefault();
         if (drawerOpen && rightPanelTab === 'ai') {
@@ -679,6 +662,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     mobileMenuOpen,
     commandOpen,
     appearanceOpen,
+    setAppearanceOpen,
+    strictExamMode,
     drawerOpen,
     rightPanelTab,
     activeConceptId,
@@ -1887,172 +1872,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="hidden @[640px]:inline-block mx-0.5 h-4 w-px shrink-0 bg-border/80"
                 />
 
-                {/* 2. Global Preferences Cluster (constant order across every page, lightweight ghost styling) */}
-                <button
-                  type="button"
-                  data-testid="ui-locale-toggle"
-                  onClick={toggleUiLocale}
-                  title={`${t('topbar.localeToggle')} (${activeLocaleDesc.nativeLabel})`}
-                  aria-label={t('topbar.localeToggle')}
-                  className="inline-flex h-8 xl:h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="hidden @[440px]:inline text-[11px]">
-                    {activeLocaleDesc.shortLabel}
-                  </span>
-                </button>
-
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  data-testid="topbar-theme-toggle"
-                  className="h-8 w-8 xl:h-7 xl:w-7 shrink-0"
-                  onClick={toggleTheme}
-                  title={
-                    theme === 'dark'
-                      ? `${t('topbar.themeLight')} (${activePresetName})`
-                      : `${t('topbar.themeDark')} (${activePresetName})`
-                  }
-                  aria-label={theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
-                >
-                  {theme === 'dark' ? (
-                    <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  )}
-                </Button>
-
-                <Button
-                  size="icon"
-                  variant={appearanceOpen ? 'soft' : 'ghost'}
-                  data-testid="open-appearance-btn"
-                  className="h-8 w-8 xl:h-7 xl:w-7 shrink-0"
-                  onClick={() => setAppearanceOpen(true)}
-                  title={
-                    shortcutBindings['open-appearance']
-                      ? `${t('topbar.appearance')} · ${activePresetName} (${appearanceKeyLabel})`
-                      : `${t('topbar.appearance')} · ${activePresetName}`
-                  }
-                  aria-label={t('topbar.appearance')}
-                >
-                  <Palette className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </Button>
-
-                <Button
-                  size="icon"
-                  variant={shortcutHelpOpen ? 'soft' : 'ghost'}
-                  data-testid="open-shortcut-help-btn"
-                  className="hidden @[680px]:inline-flex h-8 w-8 xl:h-7 xl:w-7 shrink-0"
-                  onClick={toggleShortcutHelp}
-                  title={
-                    shortcutBindings['toggle-shortcut-help']
-                      ? `${t('topbar.shortcuts')} (${shortcutHelpKeyLabel})`
-                      : t('topbar.shortcuts')
-                  }
-                  aria-label={t('topbar.shortcuts')}
-                >
-                  <Keyboard className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </Button>
-
-                <span
-                  aria-hidden="true"
-                  className="hidden @[760px]:inline-block mx-0.5 h-4 w-px shrink-0 bg-border/80"
+                {/* 2 & 3. Shared Global Preferences Cluster + AppShell Spatial Anchors */}
+                <GlobalPreferencesCluster
+                  useContainerQueries
+                  showDividerAfterPrefs
+                  showPinToggle={route.view === 'module'}
+                  showFocusModeToggle
+                  showRightTocToggle={route.view === 'module' && !drawerOpen && !isAppShellSplit}
+                  onToggleRightToc={handleToggleRightTocClick}
                 />
-
-                {/* 3. Viewport & Right-Edge Spatial Anchors (Pin -> Focus -> Right TOC -> AI Tutor Drawer) */}
-                {route.view === 'module' && (
-                  <Button
-                    size="icon"
-                    variant={headerPinned ? 'soft' : 'ghost'}
-                    className="hidden @[760px]:inline-flex h-8 w-8 xl:h-7 xl:w-7 shrink-0"
-                    onClick={toggleHeaderPinned}
-                    title={
-                      headerPinned
-                        ? locale === 'en'
-                          ? 'Unpin top bar (auto-hide on scroll)'
-                          : '取消钉住（滚动自动收起，顶部悬停展开）'
-                        : locale === 'en'
-                          ? 'Pin top bar open'
-                          : '钉住顶部工具栏常驻显示'
-                    }
-                    aria-label={
-                      headerPinned ? t('topbar.collapseHeader') : t('topbar.expandHeader')
-                    }
-                  >
-                    {headerPinned ? (
-                      <Pin className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    ) : (
-                      <PinOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    )}
-                  </Button>
-                )}
-
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="hidden @[960px]:inline-flex h-8 w-8 xl:h-7 xl:w-7 shrink-0"
-                  onClick={toggleFocusMode}
-                  title={focusMode ? t('topbar.exitFocus') : t('topbar.focusMode')}
-                  aria-label={focusMode ? t('topbar.exitFocus') : t('topbar.focusMode')}
-                >
-                  {focusMode ? (
-                    <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  )}
-                </Button>
-
-                {route.view === 'module' && !drawerOpen && !isAppShellSplit && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    data-testid="toggle-right-toc-btn"
-                    className="hidden xl:inline-flex h-7 w-7 shrink-0"
-                    onClick={handleToggleRightTocClick}
-                    title={
-                      rightTocCollapsed || focusMode
-                        ? shortcutBindings['toggle-right-toc']
-                          ? `${t('nav.expandToc')} (${rightTocKeyLabel})`
-                          : t('nav.expandToc')
-                        : shortcutBindings['toggle-right-toc']
-                          ? `${t('nav.collapseToc')} (${rightTocKeyLabel})`
-                          : t('nav.collapseToc')
-                    }
-                    aria-label={
-                      rightTocCollapsed || focusMode
-                        ? t('nav.expandToc')
-                        : t('nav.collapseToc')
-                    }
-                  >
-                    {rightTocCollapsed || focusMode ? (
-                      <PanelRightOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    ) : (
-                      <PanelRightClose className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    )}
-                  </Button>
-                )}
-
-                <Button
-                  size="xs"
-                  variant={drawerOpen && rightPanelTab === 'ai' ? 'soft' : 'outline'}
-                  data-testid="open-ai-tutor-btn"
-                  onClick={() => openAiTutor()}
-                  title={
-                    shortcutBindings['toggle-ai-tutor']
-                      ? `${t('topbar.aiTutor')} (${aiTutorKeyLabel})`
-                      : t('topbar.aiTutor')
-                  }
-                  aria-label={t('topbar.aiTutor')}
-                  className={cn(
-                    'h-8 xl:h-7 min-w-[30px] px-1.5 @[740px]:px-2 gap-1 shrink-0',
-                    drawerOpen && rightPanelTab === 'ai'
-                      ? 'border border-primary/40 font-medium text-primary ring-1 ring-primary/25'
-                      : 'text-primary hover:border-primary/40 hover:bg-primary-soft/50',
-                  )}
-                >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="hidden @[740px]:inline">{t('topbar.aiTutor')}</span>
-                </Button>
               </div>
             </div>
           </header>

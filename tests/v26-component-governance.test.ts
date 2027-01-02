@@ -5,6 +5,10 @@ import path from 'node:path';
 import { STUDY_COLORS } from '@/lib/annotation-colors';
 import { FLAG_COLORS } from '@/lib/flags';
 import { TEXT_HIGHLIGHT_COLORS } from '@/lib/text-highlights';
+import {
+  auditUiConsistency,
+  auditUiConsistencyFromEntries,
+} from '../scripts/audit-ui-consistency';
 
 const REPO_ROOT = process.cwd();
 
@@ -822,4 +826,74 @@ test('V26-GOV-9: v4.8.1 regression governance guards (cloze hover x, emoji bubbl
   ]) {
     assert.ok(gallery.includes(token), `Component gallery v1.7 must include "${token}"`);
   }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// V26-GOV-10: v4.8.12 Rule 22 Exam Workbench & QuestionCard Governance Traps
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('V26-GOV-10: Rule 22 catches standalone timer, raw Flag, SegmentedControl confidence, 45_000 cutoff & legacy scratchpad dialog', () => {
+  // Positive live-repo check: zero violations across entire repository
+  const liveResult = auditUiConsistency();
+  assert.equal(
+    liveResult.status,
+    'ok',
+    `Live repo must have 0 audit:ui violations, found:\n${liveResult.violations.join('\n')}`,
+  );
+
+  // Negative synthetic traps for ExamWorkbench.tsx
+  const badWorkbench = auditUiConsistencyFromEntries(
+    [
+      {
+        relPath: 'src/components/exam/ExamWorkbench.tsx',
+        content: `
+          export function ExamWorkbench() {
+            const idle = now - last <= 45_000;
+            return (
+              <div>
+                <StudyFocusTimerBadge />
+                <Flag className="h-3.5 w-3.5" />
+                <span>标旗 (F)</span>
+                <Dialog open={scratchpadOpen} />
+              </div>
+            );
+          }
+        `,
+      },
+    ],
+    { checkRequiredFiles: false },
+  );
+  assert.equal(badWorkbench.status, 'fail');
+  assert.ok(badWorkbench.violations.some((v) => v.includes('StudyFocusTimerBadge')));
+  assert.ok(badWorkbench.violations.some((v) => v.includes('<Flag>')));
+  assert.ok(badWorkbench.violations.some((v) => v.includes('标旗')));
+  assert.ok(badWorkbench.violations.some((v) => v.includes('45_000')));
+  assert.ok(badWorkbench.violations.some((v) => v.includes('scratchpadOpen')));
+  assert.ok(badWorkbench.violations.some((v) => v.includes('GlobalPreferencesCluster')));
+  assert.ok(badWorkbench.violations.some((v) => v.includes('FloatingCalculatorWindow')));
+
+  // Negative synthetic traps for QuestionCard.tsx
+  const badCard = auditUiConsistencyFromEntries(
+    [
+      {
+        relPath: 'src/components/exam/QuestionCard.tsx',
+        content: `
+          export function QuestionCard() {
+            return (
+              <div>
+                <SegmentedControl value={response.confidence} options={[]} onChange={() => {}} />
+                <Flag className="h-3.5 w-3.5" />
+                <span>已标旗</span>
+              </div>
+            );
+          }
+        `,
+      },
+    ],
+    { checkRequiredFiles: false },
+  );
+  assert.equal(badCard.status, 'fail');
+  assert.ok(badCard.violations.some((v) => v.includes('SegmentedControl')));
+  assert.ok(badCard.violations.some((v) => v.includes('<Flag>')));
+  assert.ok(badCard.violations.some((v) => v.includes('已标旗')));
 });

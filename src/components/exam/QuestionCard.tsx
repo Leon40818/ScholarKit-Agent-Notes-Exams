@@ -5,23 +5,30 @@ import {
   Check,
   CheckCircle2,
   Code2,
-  Flag,
+  Eye,
+  EyeOff,
   HelpCircle,
   Image as ImageIcon,
   Lightbulb,
   Network,
   Sparkles,
   Strikethrough,
+  Tag,
   XCircle,
 } from 'lucide-react';
 import type { CompiledQuestion, CompiledQuestionMedia, CompiledQuestionPart } from '@schema/index';
 import type { ConfidenceLevel, QuestionResponse } from '@/engine/db';
 import { useStudy } from '@/engine/study-context';
+import { useCourseQuestionTags } from '@/hooks/use-question-tags';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { getAssessmentTypeLabel, getDifficultyBadgeLabel } from '@/lib/exam-taxonomy';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { SegmentedControl } from '@/components/ui/segmented-control';
+import {
+  DOUBT_FLAG_ACTIVE_SURFACE_STYLE,
+  DoubtTriangleFlagIcon,
+} from '@/components/ui/doubt-triangle-flag-icon';
+import { QuestionTagPicker } from '@/components/exam/QuestionTagPicker';
 import { DiagramViewport } from '@/components/study/DiagramViewport';
 import { ImageViewport } from '@/components/study/ImageViewport';
 import { RichHtml } from '@/components/study/RichHtml';
@@ -227,33 +234,40 @@ function MediaFigureCard({
   );
 }
 
-export function QuestionCard({
-  examId,
-  question,
-  index,
-  total,
-  mode,
-  examFinished,
-  response,
-  onUpdateResponse,
-  onCheckPractice,
-  onTelemetryZoneChange,
-  onTelemetryModality,
-  inDrawer = false,
-}: {
+export interface QuestionCardProps {
+  courseId?: string;
   examId?: string;
   question: CompiledQuestion;
   index: number;
   total: number;
   mode: 'practice' | 'exam';
-  examFinished: boolean;
+  examFinished?: boolean;
+  /** Optional alias for `examFinished` (either prop marks the exam/review finished). */
+  finished?: boolean;
   response: QuestionResponse;
   onUpdateResponse: (patch: Partial<QuestionResponse>) => void;
   onCheckPractice: () => void;
   onTelemetryZoneChange?: (zone: string | null, pointerType?: string) => void;
   onTelemetryModality?: (modality: 'mouse' | 'touch' | 'keyboard') => void;
   inDrawer?: boolean;
-}) {
+}
+
+export function QuestionCard({
+  courseId,
+  examId,
+  question,
+  index,
+  total,
+  mode,
+  examFinished = false,
+  finished,
+  response,
+  onUpdateResponse,
+  onCheckPractice,
+  onTelemetryZoneChange,
+  onTelemetryModality,
+  inDrawer = false,
+}: QuestionCardProps) {
   const {
     activeCourse,
     openConceptDrawer,
@@ -265,11 +279,22 @@ export function QuestionCard({
   const { locale, t, pickText } = useI18n();
   const [showHint, setShowHint] = React.useState(false);
   const [showPracticeMetaEarly, setShowPracticeMetaEarly] = React.useState(false);
+  const [showPracticeTagsEarly, setShowPracticeTagsEarly] = React.useState(false);
   const activeZoneRef = React.useRef<string | null>(null);
+  const resolvedCourseId = courseId || activeCourse.meta.id;
   const resolvedExamId = examId || question.examId;
+  const isFinished = Boolean(finished ?? examFinished);
+  const isStrictExamLive = mode === 'exam' && !isFinished;
+  const { getTagsForQuestion } = useCourseQuestionTags(resolvedCourseId);
+  const questionTagCount = getTagsForQuestion(resolvedExamId, question.id).length;
 
   React.useEffect(() => {
     setShowHint(false);
+    setShowPracticeMetaEarly(false);
+    setShowPracticeTagsEarly(false);
+  }, [question.id]);
+
+  React.useEffect(() => {
     activeZoneRef.current = null;
     onTelemetryZoneChange?.(null);
     return () => {
@@ -312,16 +337,23 @@ export function QuestionCard({
   );
 
   const revealFeedback =
-    (mode === 'practice' && Boolean(response.submitted)) || examFinished;
+    (mode === 'practice' && Boolean(response.submitted)) || isFinished;
   const hasV42Meta =
     question.difficultyScore !== undefined || question.assessmentType !== undefined;
+  const autoShowV42Meta = isFinished || revealFeedback || inDrawer;
   // Anti-spoiler rule: hide 1-10 difficulty & assessmentType during live Timed Exam;
-  // in Practice mode, show after submit/reveal unless learner explicitly opts in before answering.
+  // in Practice mode, show automatically after submit/reveal or in DrawerQuestionPreview,
+  // and allow reversible toggling before submitting.
   const canShowV42Meta =
     hasV42Meta &&
-    (examFinished ||
-      revealFeedback ||
-      (mode === 'practice' && showPracticeMetaEarly));
+    (autoShowV42Meta || (mode === 'practice' && showPracticeMetaEarly));
+  const canTogglePracticeMeta =
+    hasV42Meta && mode === 'practice' && !autoShowV42Meta;
+  const showDoubtButton = !isFinished && !(revealFeedback && mode === 'exam');
+  const autoShowQuestionTags =
+    !isStrictExamLive && (isFinished || revealFeedback || inDrawer);
+  const showPracticeTagToggle =
+    !isStrictExamLive && !autoShowQuestionTags && mode === 'practice';
   const isObj = isObjectiveType(question.type);
   const hasParts = Boolean(question.parts && question.parts.length > 0);
   const isMultiBlank =
@@ -1421,14 +1453,28 @@ export function QuestionCard({
               {getAssessmentTypeLabel(question.assessmentType, locale)}
             </Badge>
           )}
-          {hasV42Meta && !canShowV42Meta && mode === 'practice' && (
+          {canTogglePracticeMeta && (
             <button
               type="button"
               data-testid="question-reveal-meta-toggle"
-              onClick={() => setShowPracticeMetaEarly(true)}
-              className="rounded border border-border/80 bg-surface-subtle/60 px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:text-foreground cursor-pointer"
+              aria-pressed={showPracticeMetaEarly}
+              onClick={() => setShowPracticeMetaEarly((v) => !v)}
+              className="inline-flex h-5 items-center gap-1 rounded border border-border/80 bg-surface-subtle/60 px-1.5 text-[10.5px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
             >
-              {locale === 'en' ? 'Show Difficulty / Type' : '显示难度/考法'}
+              {showPracticeMetaEarly ? (
+                <EyeOff className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Eye className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span>
+                {showPracticeMetaEarly
+                  ? locale === 'en'
+                    ? 'Hide Difficulty / Type'
+                    : '隐藏难度/考法'
+                  : locale === 'en'
+                    ? 'Show Difficulty / Type'
+                    : '显示难度/考法'}
+              </span>
             </button>
           )}
           <span className="text-xs text-muted-foreground tabular-nums">
@@ -1439,58 +1485,160 @@ export function QuestionCard({
               {question.sourceRef}
             </span>
           )}
+          {!isStrictExamLive && (autoShowQuestionTags || showPracticeTagToggle) && (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-1 h-3.5 w-px bg-border-strong/75"
+              />
+              {autoShowQuestionTags ? (
+                <QuestionTagPicker
+                  courseId={resolvedCourseId}
+                  examId={resolvedExamId}
+                  questionId={question.id}
+                  locale={locale}
+                  compact
+                  dataTestIdPrefix={`question-card-tags-${question.id}`}
+                />
+              ) : (
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="question-tags-visibility-toggle"
+                    aria-pressed={showPracticeTagsEarly}
+                    onClick={() => setShowPracticeTagsEarly((v) => !v)}
+                    className={cn(
+                      'inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[10.5px] font-medium transition-colors cursor-pointer',
+                      'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      showPracticeTagsEarly
+                        ? 'border-primary/45 bg-primary-soft/45 text-primary'
+                        : 'border-border/80 bg-surface-subtle/60 text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <Tag className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>
+                      {showPracticeTagsEarly
+                        ? locale === 'en'
+                          ? `Hide Tags (${questionTagCount})`
+                          : `隐藏标签 (${questionTagCount})`
+                        : locale === 'en'
+                          ? `Tags (${questionTagCount})`
+                          : `标签 (${questionTagCount})`}
+                    </span>
+                  </button>
+                  {showPracticeTagsEarly && (
+                    <QuestionTagPicker
+                      courseId={resolvedCourseId}
+                      examId={resolvedExamId}
+                      questionId={question.id}
+                      locale={locale}
+                      compact
+                      dataTestIdPrefix={`question-card-tags-${question.id}`}
+                    />
+                  )}
+                </div>
+              )}
+            </>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Confidence Picker */}
-          <SegmentedControl<ConfidenceLevel>
-            size="xs"
-            ariaLabel={locale === 'en' ? 'Answer confidence' : '答题置信度'}
-            value={(response.confidence ?? '') as ConfidenceLevel}
-            onChange={(val) => onUpdateResponse({ confidence: val })}
-            items={CONFIDENCE_VALUES.map((val) => ({
-              id: val,
-              label: getConfidenceLabel(val, locale),
-            }))}
-          />
+          {/* Deselectable Confidence Radio Chips (hidden in live strict exam) */}
+          {!isStrictExamLive && (
+            <div
+              role="radiogroup"
+              aria-label={locale === 'en' ? 'Answer confidence' : '答题置信度'}
+              data-testid="question-confidence-radiogroup"
+              className="inline-flex items-center gap-1"
+            >
+              {CONFIDENCE_VALUES.map((val) => {
+                const isSelected = response.confidence === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    data-testid={`question-confidence-${val}`}
+                    onClick={() =>
+                      onUpdateResponse({
+                        confidence: isSelected ? undefined : val,
+                      })
+                    }
+                    title={
+                      isSelected
+                        ? locale === 'en'
+                          ? 'Click again to deselect'
+                          : '再次点击取消选择'
+                        : undefined
+                    }
+                    className={cn(
+                      'inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium transition-colors cursor-pointer',
+                      'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isSelected
+                        ? val === 'sure'
+                          ? 'border-sem-ok/45 bg-sem-ok-soft text-sem-ok font-semibold'
+                          : val === 'unsure'
+                            ? 'border-sem-warn/45 bg-sem-warn-soft text-sem-warn font-semibold'
+                            : 'border-sem-core/45 bg-sem-core-soft text-sem-core font-semibold'
+                        : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+                    )}
+                  >
+                    {getConfidenceLabel(val, locale)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          <Button
-            size="xs"
-            variant={response.flagged ? 'soft' : 'outline'}
-            onClick={() => onUpdateResponse({ flagged: !response.flagged })}
-            className={response.flagged ? 'text-sem-warn bg-sem-warn-soft' : ''}
-          >
-            <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {response.flagged
-              ? locale === 'en'
-                ? 'Flagged'
-                : '已标旗'
-              : locale === 'en'
-                ? 'Flag (F)'
-                : '标旗 (F)'}
-          </Button>
+          {/* ACV Triangle Doubt Flag (hidden after exam submission) */}
+          {showDoubtButton && (
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="question-doubt-toggle"
+              aria-pressed={Boolean(response.flagged)}
+              onClick={() => onUpdateResponse({ flagged: !response.flagged })}
+              style={response.flagged ? DOUBT_FLAG_ACTIVE_SURFACE_STYLE : undefined}
+            >
+              <DoubtTriangleFlagIcon
+                active={Boolean(response.flagged)}
+                className="h-3.5 w-3.5"
+              />
+              {response.flagged
+                ? locale === 'en'
+                  ? 'Marked Doubt'
+                  : '已标存疑'
+                : locale === 'en'
+                  ? 'Mark Doubt (F)'
+                  : '标记存疑 (F)'}
+            </Button>
+          )}
 
-          <Button
-            size="xs"
-            variant="soft"
-            data-testid="question-ask-ai"
-            onClick={() =>
-              openAiTutor({
-                examId: resolvedExamId,
-                questionId: question.id,
-                conceptId: question.conceptIds[0],
-                sourceLabel: `Q${index + 1}`,
-              })
-            }
-            title={
-              locale === 'en'
-                ? 'Ask AI Tutor about this question or solution'
-                : '向 AI 助教提问本题思路或解析'
-            }
-          >
-            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {t('study.askAi')}
-          </Button>
+          {/* Ask AI Tutor (strictly hidden during live strict exam) */}
+          {!isStrictExamLive && (
+            <Button
+              size="xs"
+              variant="soft"
+              data-testid="question-ask-ai"
+              onClick={() =>
+                openAiTutor({
+                  examId: resolvedExamId,
+                  questionId: question.id,
+                  conceptId: question.conceptIds[0],
+                  sourceLabel: `Q${index + 1}`,
+                })
+              }
+              title={
+                locale === 'en'
+                  ? 'Ask AI Tutor about this question or solution'
+                  : '向 AI 助教提问本题思路或解析'
+              }
+            >
+              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {t('study.askAi')}
+            </Button>
+          )}
         </div>
       </div>
 

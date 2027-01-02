@@ -41,6 +41,7 @@
     "cmdk": "^1.1.1",
     "dexie": "^4.4.7",
     "dexie-export-import": "^4.4.2",
+    "fabric": "^6.9.1",
     "katex": "^0.19.1",
     "lucide-react": "^1.94.0",
     "minisearch": "^7.2.0",

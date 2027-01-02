@@ -872,16 +872,25 @@ test('V21-9: exam_coach registered without breaking 6-agent core invariant, 22 j
   assert.equal(formatUxTerm('fsrs', 'advanced', 'zh-CN'), 'FSRS 间隔重复');
 
   const root = process.cwd();
-  const [appShellSrc, workbenchSrc, appearanceSrc, i18nSrc] = await Promise.all([
+  const [appShellSrc, globalPrefsSrc, workbenchSrc, appearanceSrc, i18nSrc] = await Promise.all([
     fs.readFile(path.join(root, 'src/components/shell/AppShell.tsx'), 'utf8'),
+    fs.readFile(path.join(root, 'src/components/shell/GlobalPreferencesCluster.tsx'), 'utf8'),
     fs.readFile(path.join(root, 'src/components/exam/ExamWorkbench.tsx'), 'utf8'),
     fs.readFile(path.join(root, 'src/components/shell/AppearanceDialog.tsx'), 'utf8'),
     fs.readFile(path.join(root, 'src/lib/i18n.ts'), 'utf8'),
   ]);
 
-  // 1. Topbar UI locale toggle uses Globe instead of duplicate Languages icon
-  const localeBtnIdx = appShellSrc.indexOf('data-testid="ui-locale-toggle"');
-  const localeSnippet = appShellSrc.slice(localeBtnIdx, localeBtnIdx + 650);
+  // 1. Topbar UI locale toggle (extracted to GlobalPreferencesCluster & mounted in AppShell) uses Globe instead of duplicate Languages icon
+  assert.ok(
+    appShellSrc.includes('<GlobalPreferencesCluster'),
+    'AppShell must render shared GlobalPreferencesCluster',
+  );
+  const localeHostSrc = appShellSrc.includes('data-testid="ui-locale-toggle"')
+    ? appShellSrc
+    : globalPrefsSrc;
+  const localeBtnIdx = localeHostSrc.indexOf('data-testid="ui-locale-toggle"');
+  assert.ok(localeBtnIdx >= 0, 'ui-locale-toggle must exist in AppShell or GlobalPreferencesCluster');
+  const localeSnippet = localeHostSrc.slice(localeBtnIdx, localeBtnIdx + 650);
   assert.ok(localeSnippet.includes('<Globe '), 'ui-locale-toggle must use Globe icon');
   assert.ok(!localeSnippet.includes('<Languages '), 'ui-locale-toggle must not duplicate Languages icon');
 

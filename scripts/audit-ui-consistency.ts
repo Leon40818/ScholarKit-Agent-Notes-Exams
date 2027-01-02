@@ -533,6 +533,71 @@ export function auditUiConsistencyFromEntries(
         }
       }
     }
+
+    // Rule 22 (v4.8.12): Exam Workbench Unified Clock, Deselectable Confidence Radio Chips, ACV Triangle Doubt Flag & Scratchpad/Calc Wiring
+    if (entry.relPath === 'src/components/exam/ExamWorkbench.tsx') {
+      const standaloneTimerMatch = /<StudyFocusTimerBadge\b/.exec(code);
+      if (standaloneTimerMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, standaloneTimerMatch.index)} mounts standalone <StudyFocusTimerBadge>; keep single merged exam-unified-clock pill (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      const rawFlagMatch = /<Flag\b/.exec(code);
+      if (rawFlagMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, rawFlagMatch.index)} uses raw Lucide <Flag>; migrate to <DoubtTriangleFlagIcon> (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      const legacyFlagCopyMatch = /标旗\s*\(F\)|已标旗/.exec(code);
+      if (legacyFlagCopyMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, legacyFlagCopyMatch.index)} uses legacy "${legacyFlagCopyMatch[0]}" label; use "标记存疑" / "存疑" (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      const hardcodedIdleMatch = /\b45_000\b/.exec(code);
+      if (hardcodedIdleMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, hardcodedIdleMatch.index)} hardcodes 45_000 ms idle cutoff; use resolveExamQuestionIdleLimitSec(currentQuestion) * 1000 (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      const legacyScratchpadModalMatch = /<Dialog\b[^>]*\bopen=\{\s*scratchpadOpen\s*\}/.exec(code);
+      if (legacyScratchpadModalMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, legacyScratchpadModalMatch.index)} reintroduces legacy <Dialog open={scratchpadOpen}> modal; use <ScratchpadDrawer> (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      if (!code.includes('<GlobalPreferencesCluster')) {
+        violations.push(
+          `${entry.relPath} must mount shared <GlobalPreferencesCluster> in the exam top bar for cross-page parity (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      if (!code.includes('<FloatingCalculatorWindow') || !code.includes('<ScratchpadDrawer')) {
+        violations.push(
+          `${entry.relPath} must mount both <FloatingCalculatorWindow> and <ScratchpadDrawer> for decoupled exam tools (v4.8.12 Rule 22 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/exam/QuestionCard.tsx') {
+      const confidenceSegmentedMatch =
+        /<SegmentedControl\b[\s\S]{0,280}confidence|confidence[\s\S]{0,280}<SegmentedControl\b/.exec(code);
+      if (confidenceSegmentedMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, confidenceSegmentedMatch.index)} uses <SegmentedControl> for question confidence; keep deselectable role="radiogroup" chips (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      const rawFlagMatch = /<Flag\b/.exec(code);
+      if (rawFlagMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, rawFlagMatch.index)} uses raw Lucide <Flag>; migrate to <DoubtTriangleFlagIcon> (v4.8.12 Rule 22 guard)`,
+        );
+      }
+      const legacyFlagCopyMatch = /标旗\s*\(F\)|已标旗/.exec(code);
+      if (legacyFlagCopyMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, legacyFlagCopyMatch.index)} uses legacy "${legacyFlagCopyMatch[0]}" label; use "标记存疑 (F)" / "已标存疑" (v4.8.12 Rule 22 guard)`,
+        );
+      }
+    }
   }
 
   // Rule 7: Verify all 8 core views/dialogs mount <PageInfoButton>

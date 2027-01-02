@@ -1,0 +1,409 @@
+{
+  "schemaVersion": 1,
+  "planId": "scholarkit-v4812-exam-workbench-redesign",
+  "title": "ScholarKit v4.8.12 Exam Workbench, Strict CBT Mock, Adaptive Clock, 5-Color Tags & Fabric Scratchpad Redesign",
+  "planVersion": "v4.8.12",
+  "createdAt": "2027-01-02T13:16:02Z",
+  "updatedAt": "2027-01-02T14:05:22Z",
+  "updatedAtEpoch": 1798898722.287877,
+  "tasks": [
+    {
+      "id": "W0-T1",
+      "wave": "Wave 0",
+      "title": "Upgrade Dexie schema v6, 5-color question tag pure lib & compressed scratchpad codec",
+      "spec": "specs/01-data-schema-and-long-thinking-clock.md",
+      "owner": "w4812-data",
+      "depends_on": [],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:01Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Dexie v6 additive stores (questionTags, questionTagLinks, examScratchpads) never write scratchpad to localStorage",
+          "done": true,
+          "evidence": "Dexie v6 additive stores + question-tags.ts + scratchpad-codec.ts (14400 strokes=457.4KB <500KB) verified by challenger-v4812 & 259/259 tests (#118, #140)"
+        },
+        {
+          "id": "C2",
+          "text": "Unicode weighted tag length (CJK<=10 / ASCII<=25), Top-10 pool & 4-stage typo-tolerant matcher implemented",
+          "done": true,
+          "evidence": "Dexie v6 additive stores + question-tags.ts + scratchpad-codec.ts (14400 strokes=457.4KB <500KB) verified by challenger-v4812 & 259/259 tests (#118, #140)"
+        },
+        {
+          "id": "C3",
+          "text": "RDP+Delta+Gzip scratchpad codec compresses 14400 strokes < 500KB with lossless round-trip",
+          "done": true,
+          "evidence": "Dexie v6 additive stores + question-tags.ts + scratchpad-codec.ts (14400 strokes=457.4KB <500KB) verified by challenger-v4812 & 259/259 tests (#118, #140)"
+        }
+      ],
+      "evidence": "Dexie v6 additive stores + question-tags.ts + scratchpad-codec.ts (14400 strokes=457.4KB <500KB) verified by challenger-v4812 & 259/259 tests (#118, #140)",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W0-T2",
+      "wave": "Wave 0",
+      "title": "Upgrade StudyFocusClock for adaptive long-thinking thresholds, 90s blur grace & StudyContext shared signals",
+      "spec": "specs/01-data-schema-and-long-thinking-clock.md",
+      "owner": "w4812-clock",
+      "depends_on": [
+        "W0-T1"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:18Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Dynamic per-question idle limits (120-240s objective, 300-600s subjective) replace hardcoded 45s & flat 180s",
+          "done": true,
+          "evidence": "src/lib/study-focus-timer.ts + src/engine/study-context.tsx adaptive limits, 90s blur grace & retroactive credit: typecheck 0 errors, 259/259 passed, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "90s visible window blur grace & same-question answer retroactive credit implemented",
+          "done": true,
+          "evidence": "src/lib/study-focus-timer.ts + src/engine/study-context.tsx adaptive limits, 90s blur grace & retroactive credit: typecheck 0 errors, 259/259 passed, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "StudyContext exposes shared appearanceOpen state and strictExamMode signal",
+          "done": true,
+          "evidence": "src/lib/study-focus-timer.ts + src/engine/study-context.tsx adaptive limits, 90s blur grace & retroactive credit: typecheck 0 errors, 259/259 passed, rc=0"
+        }
+      ],
+      "evidence": "src/lib/study-focus-timer.ts + src/engine/study-context.tsx adaptive limits, 90s blur grace & retroactive credit: typecheck 0 errors, 259/259 passed, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W0-T3",
+      "wave": "Wave 0",
+      "title": "Install fabric v6 dependency and verify zero-CDN portable build compatibility",
+      "spec": "specs/04-floating-calculator-fabric-scratchpad-and-nav-avoidance.md",
+      "owner": "w4812-calc-infra",
+      "depends_on": [],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:18Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "fabric v6 MIT added to package.json with zero external CDN/font fetches",
+          "done": true,
+          "evidence": "package.json fabric@6.9.1 zero-CDN portable.html (0 external refs) + src/lib/scientific-calc-engine.ts: typecheck 0 errors, 259/259 passed, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "Zero-eval pure TypeScript scientific-calc-engine implemented with DEG/RAD, trig, log, factorial & float cleanup",
+          "done": true,
+          "evidence": "package.json fabric@6.9.1 zero-CDN portable.html (0 external refs) + src/lib/scientific-calc-engine.ts: typecheck 0 errors, 259/259 passed, rc=0"
+        }
+      ],
+      "evidence": "package.json fabric@6.9.1 zero-CDN portable.html (0 external refs) + src/lib/scientific-calc-engine.ts: typecheck 0 errors, 259/259 passed, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T1",
+      "wave": "Wave 1",
+      "title": "Extract shared GlobalPreferencesCluster, unify ExamWorkbench topbar & merge single exam/focus clock",
+      "spec": "specs/02-unified-topbar-strict-exam-and-merged-clock.md",
+      "owner": "w4812-clock",
+      "depends_on": [
+        "W0-T2"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:18Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "GlobalPreferencesCluster shared cleanly by AppShell and ExamWorkbench with identical order & icons",
+          "done": true,
+          "evidence": "src/components/shell/GlobalPreferencesCluster.tsx + src/components/shell/AppShell.tsx + src/components/exam/ExamWorkbench.tsx: audit:ui 0 violations, typecheck 0 errors, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "Single merged exam/focus clock pill replaces separate StudyFocusTimerBadge with hovercard breakdown",
+          "done": true,
+          "evidence": "src/components/shell/GlobalPreferencesCluster.tsx + src/components/shell/AppShell.tsx + src/components/exam/ExamWorkbench.tsx: audit:ui 0 violations, typecheck 0 errors, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "Zero duplicate submit/restart/review/retake buttons between topbar, navigator & diagnostic report",
+          "done": true,
+          "evidence": "src/components/shell/GlobalPreferencesCluster.tsx + src/components/shell/AppShell.tsx + src/components/exam/ExamWorkbench.tsx: audit:ui 0 violations, typecheck 0 errors, rc=0"
+        }
+      ],
+      "evidence": "src/components/shell/GlobalPreferencesCluster.tsx + src/components/shell/AppShell.tsx + src/components/exam/ExamWorkbench.tsx: audit:ui 0 violations, typecheck 0 errors, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T2",
+      "wave": "Wave 1",
+      "title": "Implement CBT ExamBriefingDialog, browser Fullscreen strict mock lifecycle & SelectionAskBar mute",
+      "spec": "specs/02-unified-topbar-strict-exam-and-merged-clock.md",
+      "owner": "w4812-calc-infra",
+      "depends_on": [
+        "W1-T1"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:19Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "ExamBriefingDialog summarizes duration, total marks, pass line & per-type counts/marks breakdown",
+          "done": true,
+          "evidence": "src/components/exam/ExamBriefingDialog.tsx + src/components/ai/SelectionAskBar.tsx + src/components/exam/ExamWorkbench.tsx: 259/259 passed, browser E2E 0 console errors, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "Confirm enters Fullscreen API with graceful fallback & Esc re-enter banner; submit/exit leaves fullscreen",
+          "done": true,
+          "evidence": "src/components/exam/ExamBriefingDialog.tsx + src/components/ai/SelectionAskBar.tsx + src/components/exam/ExamWorkbench.tsx: 259/259 passed, browser E2E 0 console errors, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "SelectionAskBar suppressed in strictExamMode while native browser selection & Ctrl+C copy still work",
+          "done": true,
+          "evidence": "src/components/exam/ExamBriefingDialog.tsx + src/components/ai/SelectionAskBar.tsx + src/components/exam/ExamWorkbench.tsx: 259/259 passed, browser E2E 0 console errors, rc=0"
+        }
+      ],
+      "evidence": "src/components/exam/ExamBriefingDialog.tsx + src/components/ai/SelectionAskBar.tsx + src/components/exam/ExamWorkbench.tsx: 259/259 passed, browser E2E 0 console errors, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W1-T3",
+      "wave": "Wave 1",
+      "title": "Implement ACV DoubtTriangleFlagIcon, doubt submit-clear lifecycle, radio confidence, reversible difficulty & 5-color Tag picker",
+      "spec": "specs/03-question-header-doubt-flag-and-5color-tags.md",
+      "owner": "w4812-tags-ui",
+      "depends_on": [
+        "W0-T1",
+        "W0-T2"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:19Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "DoubtTriangleFlagIcon uses ACV translucent light-red fill (22% light / 28% dark) + 100% opaque outline",
+          "done": true,
+          "evidence": "src/components/ui/doubt-triangle-flag-icon.tsx + src/components/exam/QuestionCard.tsx + src/components/shell/DrawerQuestionPreview.tsx: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "Exam UI renamed to 标记存疑 (F); preserved on exit/re-enter draft and auto-cleared on final submission",
+          "done": true,
+          "evidence": "src/components/ui/doubt-triangle-flag-icon.tsx + src/components/exam/QuestionCard.tsx + src/components/shell/DrawerQuestionPreview.tsx: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "Difficulty toggle is reversible; confidence uses deselectable radio chips; 5-color Top-10 QuestionTagPicker mounted after divider",
+          "done": true,
+          "evidence": "src/components/ui/doubt-triangle-flag-icon.tsx + src/components/exam/QuestionCard.tsx + src/components/shell/DrawerQuestionPreview.tsx: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        }
+      ],
+      "evidence": "src/components/ui/doubt-triangle-flag-icon.tsx + src/components/exam/QuestionCard.tsx + src/components/shell/DrawerQuestionPreview.tsx: audit:ui 0 violations, browser E2E 0 errors, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T1",
+      "wave": "Wave 2",
+      "title": "Build independent draggable FloatingCalculatorWindow & capture-phase cross-component keyboard focus router",
+      "spec": "specs/04-floating-calculator-fabric-scratchpad-and-nav-avoidance.md",
+      "owner": "w4812-calc-infra",
+      "depends_on": [
+        "W0-T3"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:20Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Smart bottom-right default spawn without obscuring options; draggable title bar, collapse bar & zero debug routing banner",
+          "done": true,
+          "evidence": "src/components/exam/FloatingCalculatorWindow.tsx + src/lib/exam-keyboard-router.ts: 259/259 passed, browser E2E sin(30)+12*3=36.5 with 0 errors, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "Capture-phase keyboard router forwards arithmetic keys from non-text scratchpad canvas while yielding 100% to text inputs",
+          "done": true,
+          "evidence": "src/components/exam/FloatingCalculatorWindow.tsx + src/lib/exam-keyboard-router.ts: 259/259 passed, browser E2E sin(30)+12*3=36.5 with 0 errors, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "Buttons prevent focus theft so Enter after clicking AC/toggle never re-triggers the button",
+          "done": true,
+          "evidence": "src/components/exam/FloatingCalculatorWindow.tsx + src/lib/exam-keyboard-router.ts: 259/259 passed, browser E2E sin(30)+12*3=36.5 with 0 errors, rc=0"
+        }
+      ],
+      "evidence": "src/components/exam/FloatingCalculatorWindow.tsx + src/lib/exam-keyboard-router.ts: 259/259 passed, browser E2E sin(30)+12*3=36.5 with 0 errors, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T2",
+      "wave": "Wave 2",
+      "title": "Build Fabric v6 touch-native resizable ScratchpadDrawer with IText, Ctrl+V paste & per-question compressed cache",
+      "spec": "specs/04-floating-calculator-fabric-scratchpad-and-nav-avoidance.md",
+      "owner": "w4812-data",
+      "depends_on": [
+        "W0-T1",
+        "W0-T3"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:20Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Left-edge resize handle (320px-68vw), fullscreen toggle & single-row 12-tool linear toolbar with touch-action none",
+          "done": true,
+          "evidence": "src/components/exam/ScratchpadDrawer.tsx race-free IDB per-question cache & 12-tool single-row bar: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "IText textbox tool, native Ctrl+V text paste into canvas & bounded 40-step Undo/Redo with DPR<=2 anti-jank",
+          "done": true,
+          "evidence": "src/components/exam/ScratchpadDrawer.tsx race-free IDB per-question cache & 12-tool single-row bar: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "Per-question sharded 1.5s debounced IndexedDB persistence with 24h TTL and instant clear on submit/restart",
+          "done": true,
+          "evidence": "src/components/exam/ScratchpadDrawer.tsx race-free IDB per-question cache & 12-tool single-row bar: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        }
+      ],
+      "evidence": "src/components/exam/ScratchpadDrawer.tsx race-free IDB per-question cache & 12-tool single-row bar: audit:ui 0 violations, browser E2E 0 errors, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W2-T3",
+      "wave": "Wave 2",
+      "title": "Integrate rounded sticky floating Answer-Card Navigator with ScratchpadDrawer auto-avoidance & remove legacy modal",
+      "spec": "specs/04-floating-calculator-fabric-scratchpad-and-nav-avoidance.md",
+      "owner": "w4812-calc-infra",
+      "depends_on": [
+        "W1-T1",
+        "W1-T3",
+        "W2-T1",
+        "W2-T2"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:21Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Navigator remains a standalone rounded sticky floating card when scratchpad is closed with sole Submit/Restart & Calc/Scratch launchers",
+          "done": true,
+          "evidence": "src/components/exam/ExamWorkbench.tsx sticky navigator + avoidance strip + legacy modal removed: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "Opening scratchpad collapses navigator into sticky top strip (with optional auto-hide popover mode) preventing double-sidebar squeeze",
+          "done": true,
+          "evidence": "src/components/exam/ExamWorkbench.tsx sticky navigator + avoidance strip + legacy modal removed: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "Legacy plain-textarea scratchpad Dialog completely removed",
+          "done": true,
+          "evidence": "src/components/exam/ExamWorkbench.tsx sticky navigator + avoidance strip + legacy modal removed: audit:ui 0 violations, browser E2E 0 errors, rc=0"
+        }
+      ],
+      "evidence": "src/components/exam/ExamWorkbench.tsx sticky navigator + avoidance strip + legacy modal removed: audit:ui 0 violations, browser E2E 0 errors, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W3-T1",
+      "wave": "Wave 3",
+      "title": "Sync 5-color Question Tags into ErrorNotebook & add anti-ghost typo-tolerant QuestionTagFilterCombobox",
+      "spec": "specs/05-error-notebook-tag-filter-and-sync.md",
+      "owner": "w4812-tags-ui",
+      "depends_on": [
+        "W0-T1",
+        "W1-T3"
+      ],
+      "verify_cmd": "pnpm run typecheck",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:21Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "Error cards display and edit synced 5-color tags after short gray divider on Active & Resolved tabs",
+          "done": true,
+          "evidence": "src/components/retention/ErrorNotebook.tsx + src/components/retention/QuestionTagFilterCombobox.tsx: audit:ui 0 violations, browser E2E 1/32 fuzzy hit with 0 errors, rc=0"
+        },
+        {
+          "id": "C2",
+          "text": "ErrorNotebook InlineCollapsibleFilterBar supports 5-color tag filter & usage-sorted registered-tag searchable combobox",
+          "done": true,
+          "evidence": "src/components/retention/ErrorNotebook.tsx + src/components/retention/QuestionTagFilterCombobox.tsx: audit:ui 0 violations, browser E2E 1/32 fuzzy hit with 0 errors, rc=0"
+        },
+        {
+          "id": "C3",
+          "text": "4-stage typo-tolerant search rejects ghost/unregistered tags and never produces 0-hit bogus filter chips",
+          "done": true,
+          "evidence": "src/components/retention/ErrorNotebook.tsx + src/components/retention/QuestionTagFilterCombobox.tsx: audit:ui 0 violations, browser E2E 1/32 fuzzy hit with 0 errors, rc=0"
+        }
+      ],
+      "evidence": "src/components/retention/ErrorNotebook.tsx + src/components/retention/QuestionTagFilterCombobox.tsx: audit:ui 0 violations, browser E2E 1/32 fuzzy hit with 0 errors, rc=0",
+      "verify_mode": "evidence"
+    },
+    {
+      "id": "W4-T1",
+      "wave": "Wave 4",
+      "title": "Add v4.8.12 unit tests, Storybook stories, Feature-UI Dictionary sync, Audit Rule 22 & full release/browser verification",
+      "spec": "specs/06-storybook-feature-dict-governance-and-release.md",
+      "owner": "w4812-data",
+      "depends_on": [
+        "W1-T2",
+        "W2-T3",
+        "W3-T1"
+      ],
+      "verify_cmd": "pnpm run verify:release",
+      "status": "done",
+      "updated_at": "2027-01-02T14:05:22Z",
+      "fail_count": 0,
+      "checks": [
+        {
+          "id": "C1",
+          "text": "tests/v4812-exam-redesign.test.ts passes all clock, calculator, tag matcher, codec (<500KB) & keyboard router assertions",
+          "done": true,
+          "evidence": "pnpm run verify:release rc=0 (259/259 passed, audit:ui 0 violations, audit:feature-map 79 entries 0 orphans), Python unittests 7/7 + 2/2 passed, browser E2E 0 errors"
+        },
+        {
+          "id": "C2",
+          "text": "Storybook gallery, feature-ui-registry.json, audit-ui-consistency Rule 22 & governance docs updated and passing",
+          "done": true,
+          "evidence": "pnpm run verify:release rc=0 (259/259 passed, audit:ui 0 violations, audit:feature-map 79 entries 0 orphans), Python unittests 7/7 + 2/2 passed, browser E2E 0 errors"
+        },
+        {
+          "id": "C3",
+          "text": "pnpm run verify:release, Python skill unittests & live browser E2E visual verification all pass cleanly",
+          "done": true,
+          "evidence": "pnpm run verify:release rc=0 (259/259 passed, audit:ui 0 violations, audit:feature-map 79 entries 0 orphans), Python unittests 7/7 + 2/2 passed, browser E2E 0 errors"
+        }
+      ],
+      "evidence": "pnpm run verify:release rc=0 (259/259 passed, audit:ui 0 violations, audit:feature-map 79 entries 0 orphans), Python unittests 7/7 + 2/2 passed, browser E2E 0 errors",
+      "verify_mode": "evidence"
+    }
+  ],
+  "pauseState": {
+    "paused": false,
+    "resumedAt": "2027-01-02T13:26:16Z"
+  }
+}

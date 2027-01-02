@@ -261,12 +261,14 @@ export function DrawerQuestionPreview({ payload }: { payload: DrawerQuestionPayl
       {/* Reused Full QuestionCard in Drawer Mode */}
       <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
         <QuestionCard
+          courseId={activeCourse.meta.id}
           examId={resolved.examId}
           question={question}
           index={resolved.index}
           total={resolved.total}
           mode={isReviewMode ? 'exam' : 'practice'}
           examFinished={effectiveFinished}
+          finished={effectiveFinished}
           response={activeResponse}
           onUpdateResponse={handleUpdateLocalResponse}
           onCheckPractice={handleCheckPractice}

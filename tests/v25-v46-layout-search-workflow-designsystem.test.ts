@@ -136,6 +136,7 @@ function readRepoFile(relPath: string): string {
 
 test('V25-1: Batch 1 layout symmetry, zero-reflow sidebars, 3-layer KnowledgeCard & CommandPalette close', () => {
   const appShell = readRepoFile('src/components/shell/AppShell.tsx');
+  const globalPrefs = readRepoFile('src/components/shell/GlobalPreferencesCluster.tsx');
   const diagWs = readRepoFile('src/components/exam/ExamDiagnosticWorkspace.tsx');
   const kc = readRepoFile('src/components/study/KnowledgeCard.tsx');
   const cmdk = readRepoFile('src/components/shell/CommandPalette.tsx');
@@ -158,10 +159,12 @@ test('V25-1: Batch 1 layout symmetry, zero-reflow sidebars, 3-layer KnowledgeCar
     'AppShell center group must place View sliders -> Cloze split control -> Filter trigger in order',
   );
   assert.ok(
-    appShell.indexOf('data-testid="open-command-palette-btn"') <
-      appShell.indexOf('data-testid="ui-locale-toggle"') &&
-      appShell.indexOf('data-testid="ui-locale-toggle"') <
-        appShell.indexOf('data-testid="open-ai-tutor-btn"'),
+    appShell.indexOf('data-testid="open-command-palette-btn"') >= 0 &&
+      appShell.indexOf('data-testid="open-command-palette-btn"') <
+        appShell.indexOf('<GlobalPreferencesCluster') &&
+      globalPrefs.indexOf('data-testid="ui-locale-toggle"') >= 0 &&
+      globalPrefs.indexOf('data-testid="ui-locale-toggle"') <
+        globalPrefs.indexOf('data-testid="open-ai-tutor-btn"'),
     'AppShell right group must place Search first, Global prefs middle, AI Tutor at right edge',
   );
   assert.ok(

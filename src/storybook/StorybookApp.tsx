@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Award,
   BookOpen,
+  Calculator,
   Calendar,
   CheckCircle2,
   CircleDashed,
@@ -57,6 +58,10 @@ import {
   type ModalSize,
 } from '@/components/ui/dialog';
 import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
+import {
+  DOUBT_FLAG_ACTIVE_SURFACE_STYLE,
+  DoubtTriangleFlagIcon,
+} from '@/components/ui/doubt-triangle-flag-icon';
 import { FilterCheckbox, LinearSwitch } from '@/components/ui/filter-checkbox';
 import { HoverMarqueeText } from '@/components/ui/hover-marquee-text';
 import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-filter-bar';
@@ -79,6 +84,18 @@ import { UnifiedSelect } from '@/components/ui/unified-select';
 import { WorkflowStepper } from '@/components/ui/workflow-stepper';
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { ChartInsightBanner } from '@/components/charts/ChartInsightBanner';
+import { FloatingCalculatorWindow } from '@/components/exam/FloatingCalculatorWindow';
+import { QuestionTagPicker } from '@/components/exam/QuestionTagPicker';
+import {
+  QuestionTagFilterCombobox,
+  type RegisteredTagOption,
+} from '@/components/retention/QuestionTagFilterCombobox';
+import {
+  listCourseQuestionTags,
+  setQuestionTags,
+  upsertQuestionTag,
+} from '@/engine/db';
+import { invalidateCourseQuestionTagsCache } from '@/hooks/use-question-tags';
 import { ChartResetButton } from '@/components/charts/ChartResetButton';
 import {
   InteractiveChartLegendGroup,
@@ -300,6 +317,61 @@ const VIEWPORT_WIDTH_MAP: Record<ViewportPreset, string> = {
   mobile: '390px',
 };
 
+const STORYBOOK_V4812_COURSE_ID = 'storybook-demo-v4812';
+const STORYBOOK_V4812_EXAM_ID = 'demo-exam-1';
+const STORYBOOK_V4812_QUESTION_ID = 'demo-q1';
+
+const DEMO_V4812_REGISTERED_TAGS: readonly RegisteredTagOption[] = [
+  {
+    id: 'sb-tag-attn',
+    label: '注意力机制',
+    color: 'yellow',
+    usageCount: 12,
+    scopedCount: 8,
+    updatedAt: '2027-01-02T10:00:00.000Z',
+  },
+  {
+    id: 'sb-tag-tf',
+    label: 'Transformer',
+    color: 'blue',
+    usageCount: 9,
+    scopedCount: 6,
+    updatedAt: '2027-01-02T09:30:00.000Z',
+  },
+  {
+    id: 'sb-tag-trap',
+    label: '高频陷阱',
+    color: 'red',
+    usageCount: 7,
+    scopedCount: 5,
+    updatedAt: '2027-01-02T09:00:00.000Z',
+  },
+  {
+    id: 'sb-tag-boundary',
+    label: '边值与界限',
+    color: 'green',
+    usageCount: 5,
+    scopedCount: 3,
+    updatedAt: '2027-01-02T08:30:00.000Z',
+  },
+  {
+    id: 'sb-tag-proof',
+    label: '公式推导',
+    color: 'purple',
+    usageCount: 4,
+    scopedCount: 2,
+    updatedAt: '2027-01-02T08:00:00.000Z',
+  },
+  {
+    id: 'sb-tag-ghost',
+    label: '零使用幽灵标签',
+    color: 'red',
+    usageCount: 0,
+    scopedCount: 0,
+    updatedAt: '2027-01-02T07:00:00.000Z',
+  },
+];
+
 function BlueprintCard({ spec, isEn }: { spec: PageBlueprintSpec; isEn: boolean }) {
   const [miniFilterOpen, setMiniFilterOpen] = useState(false);
   return (
@@ -459,6 +531,45 @@ export function StorybookApp() {
   const [demoV489IconShape, setDemoV489IconShape] = useState<FlashcardRailIconShape>('square');
   const [demoV489InfoTab, setDemoV489InfoTab] = useState<AppearanceGuideTabKey>('theme');
   const [demoV489GraphProbe, setDemoV489GraphProbe] = useState<'clear' | 'bottom-right' | 'top-right'>('bottom-right');
+  // v4.8.12 Showcase interactive states
+  const [demoV4812DoubtActive, setDemoV4812DoubtActive] = useState<boolean>(true);
+  const [demoV4812SelectedTagIds, setDemoV4812SelectedTagIds] = useState<string[]>(['sb-tag-attn']);
+  const [demoV4812CalcOpen, setDemoV4812CalcOpen] = useState<boolean>(true);
+  const [demoV4812CalcFloating, setDemoV4812CalcFloating] = useState<boolean>(false);
+  const [demoV4812CalcLastInsert, setDemoV4812CalcLastInsert] = useState<string | null>(null);
+
+  // Seed demo course tags once for the live QuestionTagPicker showcase
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const existing = await listCourseQuestionTags(STORYBOOK_V4812_COURSE_ID);
+        if (cancelled || existing.length > 0) return;
+        const seeded = await Promise.all([
+          upsertQuestionTag(STORYBOOK_V4812_COURSE_ID, '高频陷阱', 'red'),
+          upsertQuestionTag(STORYBOOK_V4812_COURSE_ID, 'Transformer', 'blue'),
+          upsertQuestionTag(STORYBOOK_V4812_COURSE_ID, '注意力机制', 'yellow'),
+          upsertQuestionTag(STORYBOOK_V4812_COURSE_ID, '边值与界限', 'green'),
+          upsertQuestionTag(STORYBOOK_V4812_COURSE_ID, '公式推导', 'purple'),
+        ]);
+        if (cancelled) return;
+        await setQuestionTags(
+          STORYBOOK_V4812_COURSE_ID,
+          STORYBOOK_V4812_EXAM_ID,
+          STORYBOOK_V4812_QUESTION_ID,
+          [seeded[0].id, seeded[1].id],
+        );
+        if (!cancelled) {
+          invalidateCourseQuestionTagsCache(STORYBOOK_V4812_COURSE_ID);
+        }
+      } catch {
+        // ignore storage errors in restricted environments
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const demoFocusClockRef = useRef<StudyFocusClock | null>(null);
   if (!demoFocusClockRef.current) {
     demoFocusClockRef.current = new StudyFocusClock({
@@ -518,7 +629,7 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.9 · Native Vite 8
+                  v4.8.12 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
@@ -2653,6 +2764,298 @@ export function StorybookApp() {
                     </div>
                   );
                 })()}
+              </section>
+
+              {/* v4.8.12 Exam Workbench, Doubt Flag, 5-Color Tags & Floating Calculator Showcase */}
+              <section
+                data-testid="storybook-v4812-showcase"
+                className="rounded-xl border border-primary/25 bg-surface-subtle/35 p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      {isEn
+                        ? 'v4.8.12 Exam Workbench & 5-Color Question Tag Primitives'
+                        : 'v4.8.12 考试工作台、ACV 存疑三角旗、5 色题目标签与悬浮科学计算器展台'}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {isEn
+                        ? 'Live ACV translucent-red Doubt Flag, Top-10 5-color QuestionTagPicker, 4-stage anti-ghost QuestionTagFilterCombobox, and zero-eval embedded Scientific Calculator.'
+                        : '验证 ACV 浅红半透存疑三角旗（浅色 22% / 深色 28% 填充 + 100% 实心描边）、5 色 Top-10 标签选择器、4 阶段容错防幽灵筛选框及零 eval 科学计算器。'}
+                    </p>
+                  </div>
+                  <Badge size="compact" variant="primary">
+                    v4.8.12 Exam & Retention
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* (a) DoubtTriangleFlagIcon Story */}
+                  <div
+                    data-testid="storybook-v4812-doubt-flag"
+                    className="rounded-xl border border-border/75 bg-surface p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn
+                          ? '(a) DoubtTriangleFlagIcon — ACV Light/Dark Adaptive'
+                          : '(a) DoubtTriangleFlagIcon — ACV 浅红半透三角存疑旗'}
+                      </span>
+                      <Badge size="compact" variant={demoV4812DoubtActive ? 'core' : 'neutral'}>
+                        {demoV4812DoubtActive
+                          ? isEn
+                            ? 'Marked Doubt'
+                            : '已标存疑'
+                          : isEn
+                            ? 'Inactive'
+                            : '未标记'}
+                      </Badge>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/75 bg-background p-3">
+                      <button
+                        type="button"
+                        data-testid="sb-v4812-doubt-toggle"
+                        aria-pressed={demoV4812DoubtActive}
+                        onClick={() => setDemoV4812DoubtActive((v) => !v)}
+                        style={demoV4812DoubtActive ? DOUBT_FLAG_ACTIVE_SURFACE_STYLE : undefined}
+                        className={cn(
+                          'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer',
+                          !demoV4812DoubtActive &&
+                            'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+                        )}
+                      >
+                        <DoubtTriangleFlagIcon
+                          active={demoV4812DoubtActive}
+                          className="h-3.5 w-3.5"
+                        />
+                        <span>
+                          {demoV4812DoubtActive
+                            ? isEn
+                              ? 'Marked Doubt'
+                              : '已标存疑'
+                            : isEn
+                              ? 'Mark Doubt (F)'
+                              : '标记存疑 (F)'}
+                        </span>
+                      </button>
+
+                      {/* Multi-size crisp legibility strip */}
+                      <div className="flex items-center gap-2 border-l border-border/75 pl-3">
+                        {[12, 14, 16, 20].map((px) => (
+                          <span
+                            key={px}
+                            title={`${px}px`}
+                            className="inline-flex flex-col items-center gap-0.5 text-[10px] font-mono text-muted-foreground"
+                          >
+                            <DoubtTriangleFlagIcon
+                              active={demoV4812DoubtActive}
+                              style={{ width: `${px}px`, height: `${px}px` }}
+                            />
+                            <span>{px}</span>
+                          </span>
+                        ))}
+                      </div>
+
+                      {/* Simulated Answer-Card corner badge */}
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <span className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface font-mono text-xs font-semibold text-foreground">
+                          12
+                          {demoV4812DoubtActive && (
+                            <DoubtTriangleFlagIcon
+                              active
+                              className="absolute -top-1 -right-1 h-3 w-3"
+                            />
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {isEn
+                        ? 'Switch between Light, Dark, and purple presets in the top bar to verify translucent --flag-red pennant fill (22% light / 28% dark) with 100% opaque stroke.'
+                        : '在顶部切换浅色、深色或 Dracula 紫色主题，即可实时检验 --flag-red 半透浅红旗面（浅色 22% / 深色 28%）与 100% 不透明清晰轮廓。'}
+                    </p>
+                  </div>
+
+                  {/* (b) QuestionTagPicker Story */}
+                  <div
+                    data-testid="storybook-v4812-tag-picker"
+                    className="rounded-xl border border-border/75 bg-surface p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn
+                          ? '(b) QuestionTagPicker — 5-Color Top-10 Pool & Unicode Gauge'
+                          : '(b) QuestionTagPicker — 5 色 Top-10 候选池与加权长度计'}
+                      </span>
+                      <Badge size="compact" variant="neutral">
+                        max 5/Q · ≤25w
+                      </Badge>
+                    </div>
+
+                    <div className="rounded-lg border border-border/75 bg-background p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <Badge size="compact" variant="neutral">
+                          Q1 · 单选题
+                        </Badge>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          5 分
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="mx-1 h-3.5 w-px bg-border-strong/75"
+                        />
+                        <QuestionTagPicker
+                          courseId={STORYBOOK_V4812_COURSE_ID}
+                          examId={STORYBOOK_V4812_EXAM_ID}
+                          questionId={STORYBOOK_V4812_QUESTION_ID}
+                          locale={locale}
+                          compact
+                          dataTestIdPrefix="sb-v4812-tag-picker"
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {isEn
+                        ? 'Click + to browse the Top-10 usage-sorted tags, pick one of 5 ACV colors, and test Unicode weighted length limits (10 CJK = 25, 25 ASCII = 25, hard cap 5 tags per question).'
+                        : '点击 + 查看按频次排序的 Top-10 标签、切换 5 色 ACV 色卡，并实时体验 Unicode 加权长度校验（10 中文 / 25 英文 = 25，单题最多 5 个标签）。'}
+                    </p>
+                  </div>
+
+                  {/* (c) QuestionTagFilterCombobox Story */}
+                  <div
+                    data-testid="storybook-v4812-tag-combobox"
+                    className="rounded-xl border border-border/75 bg-surface p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn
+                          ? '(c) QuestionTagFilterCombobox — Anti-Ghost 4-Stage Matcher'
+                          : '(c) QuestionTagFilterCombobox — 防幽灵 4 阶段容错筛选器'}
+                      </span>
+                      <Badge size="compact" variant="ok">
+                        usageCount &gt; 0
+                      </Badge>
+                    </div>
+
+                    <div className="rounded-lg border border-border/75 bg-background p-3 space-y-2.5">
+                      <QuestionTagFilterCombobox
+                        tags={DEMO_V4812_REGISTERED_TAGS}
+                        selectedTagIds={demoV4812SelectedTagIds}
+                        onChange={setDemoV4812SelectedTagIds}
+                        locale={locale}
+                        data-testid="sb-v4812-tag-combobox"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-muted-foreground">
+                        <span>
+                          selected:{' '}
+                          {demoV4812SelectedTagIds.length > 0
+                            ? demoV4812SelectedTagIds.join(', ')
+                            : '(none)'}
+                        </span>
+                        <span>ghost(usage=0): auto-blocked</span>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {isEn
+                        ? 'Try searching "注意粒", "trasnformer", or "边界" to verify 4-stage ranking (Exact > Prefix > Substring > Subsequence > Damerau-Levenshtein). Unmatched queries or usage=0 ghost tags cannot be committed on Enter.'
+                        : '试试输入“注意粒”、“trasnformer”或“边界”体验 4 阶段容错排序；0 使用幽灵标签自动隐藏，未命中词按 Enter 绝不产生 0 命中幽灵芯片。'}
+                    </p>
+                  </div>
+
+                  {/* (d) FloatingCalculatorWindow Story */}
+                  <div
+                    data-testid="storybook-v4812-calculator"
+                    className="rounded-xl border border-border/75 bg-surface p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn
+                          ? '(d) FloatingCalculatorWindow — Zero-Eval Scientific Engine'
+                          : '(d) FloatingCalculatorWindow — 零 eval 科学计算器预览'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="2xs"
+                          variant={demoV4812CalcFloating ? 'soft' : 'outline'}
+                          data-testid="sb-v4812-calc-float-toggle"
+                          onClick={() => {
+                            setDemoV4812CalcOpen(true);
+                            setDemoV4812CalcFloating((v) => !v);
+                          }}
+                        >
+                          <Calculator className="h-3 w-3" strokeWidth={1.75} />
+                          <span>
+                            {demoV4812CalcFloating
+                              ? isEn
+                                ? 'Dock Inline'
+                                : '切回内嵌'
+                              : isEn
+                                ? 'Try Floating + Keys'
+                                : '悬浮试键盘联动'}
+                          </span>
+                        </Button>
+                        {!demoV4812CalcOpen && (
+                          <Button
+                            size="2xs"
+                            variant="outline"
+                            data-testid="sb-v4812-calc-reopen"
+                            onClick={() => setDemoV4812CalcOpen(true)}
+                          >
+                            {isEn ? 'Reopen' : '重新打开'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-2.5 rounded-lg border border-border/75 bg-background p-3">
+                      {!demoV4812CalcFloating ? (
+                        <FloatingCalculatorWindow
+                          open={demoV4812CalcOpen}
+                          onClose={() => setDemoV4812CalcOpen(false)}
+                          embedded
+                          scratchpadOpen
+                          onInsertToScratchpad={(txt) => setDemoV4812CalcLastInsert(txt)}
+                        />
+                      ) : (
+                        <div className="py-8 text-center text-xs text-muted-foreground space-y-1">
+                          <p className="font-medium text-foreground">
+                            {isEn
+                              ? 'Floating calculator active in bottom-right viewport.'
+                              : '科学计算器已以独立悬浮窗展开于视口右下角。'}
+                          </p>
+                          <p>
+                            {isEn
+                              ? 'Type 12+34 and press Enter anywhere outside text inputs to test keyboard routing.'
+                              : '在非输入框区域直接键入 12+34 并回车即可体验捕获阶段键盘联动。'}
+                          </p>
+                        </div>
+                      )}
+
+                      {demoV4812CalcLastInsert && (
+                        <div className="w-full rounded-md border border-primary/25 bg-primary-soft/60 px-2.5 py-1.5 font-mono text-[11px] text-primary">
+                          {isEn ? 'Sent to scratchpad: ' : '已触发贴入草稿：'}
+                          {demoV4812CalcLastInsert}
+                        </div>
+                      )}
+                    </div>
+
+                    {demoV4812CalcFloating && (
+                      <FloatingCalculatorWindow
+                        open={demoV4812CalcOpen}
+                        onClose={() => {
+                          setDemoV4812CalcOpen(false);
+                          setDemoV4812CalcFloating(false);
+                        }}
+                        scratchpadOpen
+                        onInsertToScratchpad={(txt) => setDemoV4812CalcLastInsert(txt)}
+                      />
+                    )}
+                  </div>
+                </div>
               </section>
             </div>
           )}

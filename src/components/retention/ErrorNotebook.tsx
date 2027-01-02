@@ -31,7 +31,7 @@ import {
   getAssessmentTypeShort,
   getDifficultyBand,
 } from '@/lib/exam-taxonomy';
-import { listAiMemories, type AiMemoryRecord } from '@/engine/db';
+import { listAiMemories, type AiMemoryRecord, type QuestionTagRecord } from '@/engine/db';
 import { AI_MEMORY_CHANGE_EVENT, AI_WORKSPACE_RELOAD_EVENT } from '@/engine/ai-store';
 import {
   LOCAL_SNAPSHOT_HYDRATE_EVENT,
@@ -39,6 +39,20 @@ import {
   isLocalFileOnlyActive,
 } from '@/engine/local-file-mount';
 import { useStudy } from '@/engine/study-context';
+import { useCourseQuestionTags } from '@/hooks/use-question-tags';
+import {
+  QuestionTagPicker,
+  getQuestionTagBadgeStyle,
+} from '@/components/exam/QuestionTagPicker';
+import {
+  QuestionTagFilterCombobox,
+  type RegisteredTagOption,
+} from '@/components/retention/QuestionTagFilterCombobox';
+import {
+  STUDY_COLORS,
+  getStudyColorShortLabel,
+  type StudyColor,
+} from '@/lib/annotation-colors';
 import { UnifiedDateTimePicker } from '@/components/ui/unified-datetime-picker';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { Badge } from '@/components/ui/badge';
@@ -230,6 +244,83 @@ function formatWeakReasonSummaries(entry: WeakConceptEntry, locale: UiLocale): s
   return summaries;
 }
 
+function TagColorFilterRow({
+  selectedColors,
+  onChange,
+  countsByColor,
+  locale,
+  testIdPrefix,
+}: {
+  selectedColors: readonly StudyColor[];
+  onChange: (next: StudyColor[]) => void;
+  countsByColor: Readonly<Record<StudyColor, number>>;
+  locale: UiLocale;
+  testIdPrefix: string;
+}) {
+  const isEn = locale === 'en';
+  const toggleColor = (color: StudyColor) => {
+    if (selectedColors.includes(color)) {
+      onChange(selectedColors.filter((c) => c !== color));
+    } else {
+      onChange([...selectedColors, color]);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        data-testid={`${testIdPrefix}-all`}
+        aria-pressed={selectedColors.length === 0}
+        onClick={() => onChange([])}
+        className={cn(
+          'inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          selectedColors.length === 0
+            ? 'border-primary/50 bg-primary-soft/55 text-primary'
+            : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+        )}
+      >
+        {isEn ? 'All' : '全部'}
+      </button>
+      {STUDY_COLORS.map((color) => {
+        const active = selectedColors.includes(color);
+        const count = countsByColor[color] ?? 0;
+        const label = getStudyColorShortLabel(color, locale);
+        return (
+          <button
+            key={color}
+            type="button"
+            data-testid={`${testIdPrefix}-${color}`}
+            aria-pressed={active}
+            onClick={() => toggleColor(color)}
+            style={active ? getQuestionTagBadgeStyle(color) : undefined}
+            className={cn(
+              'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] transition-colors cursor-pointer',
+              'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              active
+                ? 'font-semibold'
+                : 'border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+            )}
+          >
+            <span
+              aria-hidden="true"
+              style={{ backgroundColor: `var(--flag-${color})` }}
+              className="h-2 w-2 shrink-0 rounded-full"
+            />
+            <span>{label}</span>
+            {count > 0 && (
+              <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                {count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ErrorNotebook() {
   const { locale, t, pickText } = useI18n();
   const {
@@ -272,11 +363,21 @@ export function ErrorNotebook() {
   const [errorSort, setErrorSort] = useState<ErrorSortMode>('recent');
   const [selectedDiffBands, setSelectedDiffBands] = useState<DifficultyBand[]>([]);
   const [selectedAssessTypes, setSelectedAssessTypes] = useState<AssessmentType[]>([]);
+  const [selectedTagColors, setSelectedTagColors] = useState<StudyColor[]>([]);
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [weakDateFilter, setWeakDateFilter] = useState<DateRangeFilterState>(() => ({
     ...DEFAULT_DATE_RANGE_FILTER,
   }));
   const [weakSort, setWeakSort] = useState<WeakSortMode>('severity');
+  const [selectedWeakTagColors, setSelectedWeakTagColors] = useState<StudyColor[]>([]);
+  const [selectedWeakTagIds, setSelectedWeakTagIds] = useState<string[]>([]);
   const [aiMemories, setAiMemories] = useState<AiMemoryRecord[]>([]);
+
+  const {
+    tags: courseQuestionTags,
+    loaded: questionTagsLoaded,
+    getTagsForQuestion,
+  } = useCourseQuestionTags(activeCourse.meta.id);
 
   // Keep AI memories strictly live for weak-concept aggregation
   useEffect(() => {
@@ -320,9 +421,36 @@ export function ErrorNotebook() {
   // Reset filters when switching course
   useEffect(() => {
     setSelectedReasons([]);
+    setSelectedDiffBands([]);
+    setSelectedAssessTypes([]);
+    setSelectedTagColors([]);
+    setSelectedTagIds([]);
+    setSelectedWeakTagColors([]);
+    setSelectedWeakTagIds([]);
     setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
     setWeakDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
   }, [activeCourse.meta.id]);
+
+  const courseTagById = useMemo(() => {
+    const map = new Map<string, QuestionTagRecord>();
+    for (const tag of courseQuestionTags) {
+      map.set(tag.id, tag);
+    }
+    return map;
+  }, [courseQuestionTags]);
+
+  // Prune any selected tag IDs that were permanently deleted from the course
+  useEffect(() => {
+    if (!questionTagsLoaded) return;
+    setSelectedTagIds((prev) => {
+      const next = prev.filter((id) => courseTagById.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    setSelectedWeakTagIds((prev) => {
+      const next = prev.filter((id) => courseTagById.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [questionTagsLoaded, courseTagById]);
 
   const conceptOrderMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -370,9 +498,58 @@ export function ErrorNotebook() {
       .sort((a, b) => b.count - a.count);
   }, [activeItems, questionLookup]);
 
+  const hasErrorDifficulty = useMemo(
+    () =>
+      activeItems.some((item) => {
+        const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
+        return q?.difficultyScore !== undefined;
+      }),
+    [activeItems, questionLookup],
+  );
+
+  const errorTagColorCounts = useMemo<Record<StudyColor, number>>(() => {
+    const counts: Record<StudyColor, number> = {
+      red: 0,
+      yellow: 0,
+      green: 0,
+      blue: 0,
+      purple: 0,
+    };
+    for (const item of activeItems) {
+      const tags = getTagsForQuestion(item.examId, item.questionId);
+      if (tags.length === 0) continue;
+      const seenColors = new Set<StudyColor>();
+      for (const tag of tags) {
+        if (!seenColors.has(tag.color)) {
+          seenColors.add(tag.color);
+          counts[tag.color] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [activeItems, getTagsForQuestion]);
+
+  const errorComboboxTags = useMemo<RegisteredTagOption[]>(() => {
+    const scopedCounts = new Map<string, number>();
+    for (const item of wrongItems) {
+      const tags = getTagsForQuestion(item.examId, item.questionId);
+      for (const tag of tags) {
+        scopedCounts.set(tag.id, (scopedCounts.get(tag.id) ?? 0) + 1);
+      }
+    }
+    return courseQuestionTags
+      .filter((tag) => tag.usageCount > 0)
+      .map((tag) => ({
+        ...tag,
+        scopedCount: scopedCounts.get(tag.id) ?? 0,
+      }));
+  }, [courseQuestionTags, wrongItems, getTagsForQuestion]);
+
   const filteredActiveItems = useMemo(() => {
     const diffSet = selectedDiffBands.length > 0 ? new Set(selectedDiffBands) : null;
     const typeSet = selectedAssessTypes.length > 0 ? new Set(selectedAssessTypes) : null;
+    const colorSet = selectedTagColors.length > 0 ? new Set(selectedTagColors) : null;
+    const tagIdSet = selectedTagIds.length > 0 ? new Set(selectedTagIds) : null;
     const matched = activeItems.filter((item) => {
       if (!matchesDateRange(item.lastTriggeredAt, errorDateFilter)) return false;
       const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
@@ -382,6 +559,11 @@ export function ErrorNotebook() {
       }
       if (typeSet) {
         if (!q || !q.assessmentType || !typeSet.has(q.assessmentType)) return false;
+      }
+      if (colorSet || tagIdSet) {
+        const itemTags = getTagsForQuestion(item.examId, item.questionId);
+        if (colorSet && !itemTags.some((tag) => colorSet.has(tag.color))) return false;
+        if (tagIdSet && !itemTags.some((tag) => tagIdSet.has(tag.id))) return false;
       }
       return true;
     });
@@ -419,23 +601,40 @@ export function ErrorNotebook() {
     questionLookup,
     selectedDiffBands,
     selectedAssessTypes,
+    selectedTagColors,
+    selectedTagIds,
+    getTagsForQuestion,
   ]);
 
-  const filteredResolvedItems = useMemo(
-    () =>
-      resolvedItems
-        .filter((item) =>
-          matchesDateRange(item.resolvedAt ?? item.lastTriggeredAt, errorDateFilter),
-        )
-        .sort((a, b) =>
-          compareOptionalTimestamps(
-            a.resolvedAt ?? a.lastTriggeredAt,
-            b.resolvedAt ?? b.lastTriggeredAt,
-            'desc',
-          ),
+  const filteredResolvedItems = useMemo(() => {
+    const colorSet = selectedTagColors.length > 0 ? new Set(selectedTagColors) : null;
+    const tagIdSet = selectedTagIds.length > 0 ? new Set(selectedTagIds) : null;
+    return resolvedItems
+      .filter((item) => {
+        if (!matchesDateRange(item.resolvedAt ?? item.lastTriggeredAt, errorDateFilter)) {
+          return false;
+        }
+        if (colorSet || tagIdSet) {
+          const itemTags = getTagsForQuestion(item.examId, item.questionId);
+          if (colorSet && !itemTags.some((tag) => colorSet.has(tag.color))) return false;
+          if (tagIdSet && !itemTags.some((tag) => tagIdSet.has(tag.id))) return false;
+        }
+        return true;
+      })
+      .sort((a, b) =>
+        compareOptionalTimestamps(
+          a.resolvedAt ?? a.lastTriggeredAt,
+          b.resolvedAt ?? b.lastTriggeredAt,
+          'desc',
         ),
-    [resolvedItems, errorDateFilter],
-  );
+      );
+  }, [
+    resolvedItems,
+    errorDateFilter,
+    selectedTagColors,
+    selectedTagIds,
+    getTagsForQuestion,
+  ]);
 
   const weakAggregation = useMemo(
     () =>
@@ -448,11 +647,92 @@ export function ErrorNotebook() {
     [activeCourse, conceptProgress, wrongItems, aiMemories, fsrsCards],
   );
 
+  const tagsByConceptId = useMemo(() => {
+    const map = new Map<string, QuestionTagRecord[]>();
+    const addTagsToConcept = (conceptId: string, tags: readonly QuestionTagRecord[]) => {
+      if (tags.length === 0) return;
+      let list = map.get(conceptId);
+      if (!list) {
+        list = [];
+        map.set(conceptId, list);
+      }
+      for (const tag of tags) {
+        if (!list.some((existing) => existing.id === tag.id)) {
+          list.push(tag);
+        }
+      }
+    };
+    for (const exam of activeCourse.exams) {
+      for (const q of exam.questions) {
+        const qTags = getTagsForQuestion(exam.id, q.id);
+        if (qTags.length === 0) continue;
+        for (const cid of q.conceptIds) {
+          addTagsToConcept(cid, qTags);
+        }
+      }
+    }
+    for (const item of wrongItems) {
+      const qTags = getTagsForQuestion(item.examId, item.questionId);
+      if (qTags.length === 0) continue;
+      for (const cid of item.conceptIds) {
+        addTagsToConcept(cid, qTags);
+      }
+    }
+    return map;
+  }, [activeCourse.exams, wrongItems, getTagsForQuestion]);
+
+  const weakTagColorCounts = useMemo<Record<StudyColor, number>>(() => {
+    const counts: Record<StudyColor, number> = {
+      red: 0,
+      yellow: 0,
+      green: 0,
+      blue: 0,
+      purple: 0,
+    };
+    for (const entry of weakAggregation.entries) {
+      const tags = tagsByConceptId.get(entry.conceptId);
+      if (!tags || tags.length === 0) continue;
+      const seen = new Set<StudyColor>();
+      for (const tag of tags) {
+        if (!seen.has(tag.color)) {
+          seen.add(tag.color);
+          counts[tag.color] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [weakAggregation.entries, tagsByConceptId]);
+
+  const weakComboboxTags = useMemo<RegisteredTagOption[]>(() => {
+    const scopedCounts = new Map<string, number>();
+    for (const entry of weakAggregation.entries) {
+      const tags = tagsByConceptId.get(entry.conceptId);
+      if (!tags) continue;
+      for (const tag of tags) {
+        scopedCounts.set(tag.id, (scopedCounts.get(tag.id) ?? 0) + 1);
+      }
+    }
+    return courseQuestionTags
+      .filter((tag) => tag.usageCount > 0)
+      .map((tag) => ({
+        ...tag,
+        scopedCount: scopedCounts.get(tag.id) ?? 0,
+      }));
+  }, [courseQuestionTags, weakAggregation.entries, tagsByConceptId]);
+
   const filteredWeakEntries = useMemo(() => {
     const reasonSet = selectedReasons.length > 0 ? new Set(selectedReasons) : null;
+    const colorSet =
+      selectedWeakTagColors.length > 0 ? new Set(selectedWeakTagColors) : null;
+    const tagIdSet = selectedWeakTagIds.length > 0 ? new Set(selectedWeakTagIds) : null;
     const matched = weakAggregation.entries.filter((entry) => {
       if (reasonSet && !entry.reasons.some((r) => reasonSet.has(r))) return false;
       if (!matchesDateRange(entry.latestSignalAt, weakDateFilter)) return false;
+      if (colorSet || tagIdSet) {
+        const entryTags = tagsByConceptId.get(entry.conceptId) ?? [];
+        if (colorSet && !entryTags.some((tag) => colorSet.has(tag.color))) return false;
+        if (tagIdSet && !entryTags.some((tag) => tagIdSet.has(tag.id))) return false;
+      }
       return true;
     });
     return [...matched].sort((a, b) => {
@@ -472,7 +752,15 @@ export function ErrorNotebook() {
       }
       return b.severityScore - a.severityScore;
     });
-  }, [weakAggregation.entries, selectedReasons, weakDateFilter, weakSort]);
+  }, [
+    weakAggregation.entries,
+    selectedReasons,
+    weakDateFilter,
+    weakSort,
+    selectedWeakTagColors,
+    selectedWeakTagIds,
+    tagsByConceptId,
+  ]);
 
   const toggleReasonFilter = (reason: WeakConceptReason, checked: boolean) => {
     setSelectedReasons((prev) =>
@@ -839,20 +1127,18 @@ export function ErrorNotebook() {
         ) : (
           <div className="space-y-3">
             {(() => {
-              const hasErrorTaxonomy =
-                availableAssessTypes.length > 0 ||
-                activeItems.some((item) => {
-                  const q = questionLookup.get(`${item.examId}:${item.questionId}`)?.question;
-                  return q?.difficultyScore !== undefined;
-                });
               const errorDateActive = isDateRangeActive(errorDateFilter);
               const hiddenErrorFacets =
                 (selectedDiffBands.length > 0 ? 1 : 0) +
-                (selectedAssessTypes.length > 0 ? 1 : 0);
+                (selectedAssessTypes.length > 0 ? 1 : 0) +
+                selectedTagColors.length +
+                selectedTagIds.length;
               const totalErrorFacets = hiddenErrorFacets + (errorDateActive ? 1 : 0);
               const resetAllErrorFilters = () => {
                 setSelectedDiffBands([]);
                 setSelectedAssessTypes([]);
+                setSelectedTagColors([]);
+                setSelectedTagIds([]);
                 setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
               };
               const datePresets: Array<{ id: DateRangePreset; zh: string; en: string }> = [
@@ -862,24 +1148,27 @@ export function ErrorNotebook() {
                 { id: '30d', zh: '近 30 天', en: '30 days' },
                 { id: 'custom', zh: '自定义', en: 'Custom' },
               ];
+              const hasActiveErrorChips =
+                selectedDiffBands.length > 0 ||
+                selectedAssessTypes.length > 0 ||
+                selectedTagColors.length > 0 ||
+                selectedTagIds.length > 0;
               return (
                 <InlineCollapsibleFilterBar
                   surface="flat"
-                  open={hasErrorTaxonomy && errorsFilterOpen}
-                  onOpenChange={(next) => {
-                    if (hasErrorTaxonomy) setErrorsFilterOpen(next);
-                  }}
+                  open={errorsFilterOpen}
+                  onOpenChange={setErrorsFilterOpen}
                   ariaLabel={locale === 'en' ? 'Wrong items filter bar' : '错题筛选栏'}
                   data-testid="errors-inline-filter-bar"
                   panelTestId="errors-taxonomy-filter-bar"
                   triggerTestId="errors-filter-trigger"
                   resetTestId="errors-reset-all-filters-btn"
-                  triggerLabel={locale === 'en' ? 'More filters' : '难度与题型'}
+                  triggerLabel={locale === 'en' ? 'Tags & filters' : '标签与筛选'}
                   expandedTriggerLabel={locale === 'en' ? 'Collapse' : '收起筛选'}
                   hiddenActiveCount={hiddenErrorFacets}
                   totalActiveCount={totalErrorFacets}
                   onReset={resetAllErrorFilters}
-                  resetLabel={locale === 'en' ? 'Reset all' : '清空筛选'}
+                  resetLabel={locale === 'en' ? 'Reset filters' : '重置筛选'}
                   summary={
                     errorDateActive || hiddenErrorFacets > 0
                       ? locale === 'en'
@@ -888,32 +1177,6 @@ export function ErrorNotebook() {
                       : locale === 'en'
                         ? `${activeItems.length} items`
                         : `共 ${activeItems.length} 题`
-                  }
-                  collapsedActions={
-                    hasErrorTaxonomy ? undefined : (
-                      <>
-                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
-                          {errorDateActive
-                            ? locale === 'en'
-                              ? `${filteredActiveItems.length} / ${activeItems.length}`
-                              : `命中 ${filteredActiveItems.length} / ${activeItems.length}`
-                            : locale === 'en'
-                              ? `${activeItems.length} items`
-                              : `共 ${activeItems.length} 题`}
-                        </span>
-                        {errorDateActive && (
-                          <button
-                            type="button"
-                            data-testid="errors-reset-all-filters-btn"
-                            onClick={resetAllErrorFilters}
-                            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-muted-foreground hover:bg-surface-subtle hover:text-sem-core cursor-pointer"
-                          >
-                            <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                            <span>{locale === 'en' ? 'Reset' : '清空'}</span>
-                          </button>
-                        )}
-                      </>
-                    )
                   }
                   collapsedBar={
                     <div className="flex flex-wrap items-center gap-2">
@@ -1000,8 +1263,62 @@ export function ErrorNotebook() {
                     </div>
                   }
                   activeChipsBar={
-                    selectedDiffBands.length > 0 || selectedAssessTypes.length > 0 ? (
+                    hasActiveErrorChips ? (
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {selectedTagColors.map((color) => (
+                          <span
+                            key={`color-${color}`}
+                            style={getQuestionTagBadgeStyle(color)}
+                            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                          >
+                            <span
+                              aria-hidden="true"
+                              style={{ backgroundColor: `var(--flag-${color})` }}
+                              className="h-1.5 w-1.5 rounded-full"
+                            />
+                            <span>
+                              {locale === 'en'
+                                ? `${getStudyColorShortLabel(color, locale)} tag`
+                                : `${getStudyColorShortLabel(color, locale)}色标签`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedTagColors((prev) => prev.filter((c) => c !== color))
+                              }
+                              className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer"
+                            >
+                              <X className="h-2.5 w-2.5" strokeWidth={2} />
+                            </button>
+                          </span>
+                        ))}
+                        {selectedTagIds.map((tagId) => {
+                          const tag = courseTagById.get(tagId);
+                          if (!tag) return null;
+                          return (
+                            <span
+                              key={`tag-${tagId}`}
+                              style={getQuestionTagBadgeStyle(tag.color)}
+                              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                            >
+                              <span
+                                aria-hidden="true"
+                                style={{ backgroundColor: `var(--flag-${tag.color})` }}
+                                className="h-1.5 w-1.5 rounded-full"
+                              />
+                              <span>{tag.label}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedTagIds((prev) => prev.filter((id) => id !== tagId))
+                                }
+                                className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer"
+                              >
+                                <X className="h-2.5 w-2.5" strokeWidth={2} />
+                              </button>
+                            </span>
+                          );
+                        })}
                         {selectedDiffBands.map((band) => {
                           const meta = DIFFICULTY_BAND_META[band];
                           return (
@@ -1046,28 +1363,56 @@ export function ErrorNotebook() {
                   }
                 >
                   <FilterSection
-                    title={locale === 'en' ? 'Difficulty Band' : '难度档'}
+                    first
+                    title={locale === 'en' ? 'Tag Color' : '标签颜色'}
                   >
-                    {DIFFICULTY_BAND_ORDER.map((band) => {
-                      const meta = DIFFICULTY_BAND_META[band];
-                      return (
-                        <FilterCheckbox
-                          key={band}
-                          data-testid={`errors-diff-${band}`}
-                          checked={selectedDiffBands.includes(band)}
-                          onChange={(checked) =>
-                            setSelectedDiffBands((prev) =>
-                              checked
-                                ? Array.from(new Set([...prev, band]))
-                                : prev.filter((b) => b !== band),
-                            )
-                          }
-                          label={`${meta.rangeLabel} ${locale === 'en' ? meta.labelEn : meta.labelZh}`}
-                          size="sm"
-                        />
-                      );
-                    })}
+                    <TagColorFilterRow
+                      selectedColors={selectedTagColors}
+                      onChange={setSelectedTagColors}
+                      countsByColor={errorTagColorCounts}
+                      locale={locale}
+                      testIdPrefix="errors-tag-color"
+                    />
                   </FilterSection>
+
+                  <FilterSection
+                    title={locale === 'en' ? 'Question Tags' : '指定题目标签'}
+                  >
+                    <QuestionTagFilterCombobox
+                      tags={errorComboboxTags}
+                      selectedTagIds={selectedTagIds}
+                      onChange={setSelectedTagIds}
+                      locale={locale}
+                      compact
+                      data-testid="errors-tag-combobox"
+                    />
+                  </FilterSection>
+
+                  {hasErrorDifficulty && (
+                    <FilterSection
+                      title={locale === 'en' ? 'Difficulty Band' : '难度档'}
+                    >
+                      {DIFFICULTY_BAND_ORDER.map((band) => {
+                        const meta = DIFFICULTY_BAND_META[band];
+                        return (
+                          <FilterCheckbox
+                            key={band}
+                            data-testid={`errors-diff-${band}`}
+                            checked={selectedDiffBands.includes(band)}
+                            onChange={(checked) =>
+                              setSelectedDiffBands((prev) =>
+                                checked
+                                  ? Array.from(new Set([...prev, band]))
+                                  : prev.filter((b) => b !== band),
+                              )
+                            }
+                            label={`${meta.rangeLabel} ${locale === 'en' ? meta.labelEn : meta.labelZh}`}
+                            size="sm"
+                          />
+                        );
+                      })}
+                    </FilterSection>
+                  )}
 
                   {availableAssessTypes.length > 0 && (
                     <FilterSection
@@ -1099,7 +1444,9 @@ export function ErrorNotebook() {
             {filteredActiveItems.length === 0 &&
             (isDateRangeActive(errorDateFilter) ||
               selectedDiffBands.length > 0 ||
-              selectedAssessTypes.length > 0) ? (
+              selectedAssessTypes.length > 0 ||
+              selectedTagColors.length > 0 ||
+              selectedTagIds.length > 0) ? (
               <div
                 data-testid="errors-filtered-empty-state"
                 className="rounded-xl border border-border/75 bg-surface-subtle/25 py-10 px-4 text-center space-y-2.5"
@@ -1117,9 +1464,11 @@ export function ErrorNotebook() {
                     setErrorDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
                     setSelectedDiffBands([]);
                     setSelectedAssessTypes([]);
+                    setSelectedTagColors([]);
+                    setSelectedTagIds([]);
                   }}
                 >
-                  {locale === 'en' ? 'Reset all filters' : '重置全部筛选'}
+                  {locale === 'en' ? 'Reset filters' : '重置筛选'}
                 </Button>
               </div>
             ) : (
@@ -1234,6 +1583,17 @@ export function ErrorNotebook() {
                                 {relDate.short}
                               </span>
                             )}
+                            <span
+                              aria-hidden="true"
+                              className="mx-1 h-3.5 w-px bg-border-strong/75"
+                            />
+                            <QuestionTagPicker
+                              courseId={activeCourse.meta.id}
+                              examId={item.examId}
+                              questionId={item.questionId}
+                              locale={locale}
+                              dataTestIdPrefix={`error-card-tags-${item.id}`}
+                            />
                           </div>
                           <div className="flex items-center gap-2">
                             <Button
@@ -1336,12 +1696,27 @@ export function ErrorNotebook() {
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 py-2.5 px-1 text-xs"
+                        data-testid={`resolved-error-item-${item.id}`}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2.5 px-1 text-xs"
                       >
-                        <span className="truncate">
-                          <strong className="font-mono">{entry.question.id.toUpperCase()}</strong> ·{' '}
-                          {entry.question.stemPlain.slice(0, 75)}…
-                        </span>
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                          <span className="truncate max-w-full sm:max-w-[34rem]">
+                            <strong className="font-mono">{entry.question.id.toUpperCase()}</strong> ·{' '}
+                            {entry.question.stemPlain.slice(0, 75)}…
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="mx-1 h-3.5 w-px shrink-0 bg-border-strong/75"
+                          />
+                          <QuestionTagPicker
+                            courseId={activeCourse.meta.id}
+                            examId={item.examId}
+                            questionId={item.questionId}
+                            locale={locale}
+                            compact
+                            dataTestIdPrefix={`resolved-error-tags-${item.id}`}
+                          />
+                        </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {resolvedDate && (
                             <span
@@ -1374,9 +1749,15 @@ export function ErrorNotebook() {
         <div className="space-y-3">
           {weakAggregation.totalCount > 0 && (() => {
             const weakDateActive = isDateRangeActive(weakDateFilter);
-            const totalWeakFacets = selectedReasons.length + (weakDateActive ? 1 : 0);
+            const hiddenWeakFacets =
+              selectedReasons.length +
+              selectedWeakTagColors.length +
+              selectedWeakTagIds.length;
+            const totalWeakFacets = hiddenWeakFacets + (weakDateActive ? 1 : 0);
             const resetAllWeakFilters = () => {
               setSelectedReasons([]);
+              setSelectedWeakTagColors([]);
+              setSelectedWeakTagIds([]);
               setWeakDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
             };
             const datePresets: Array<{ id: DateRangePreset; zh: string; en: string }> = [
@@ -1386,6 +1767,10 @@ export function ErrorNotebook() {
               { id: '30d', zh: '近 30 天', en: '30 days' },
               { id: 'custom', zh: '自定义', en: 'Custom' },
             ];
+            const hasWeakChips =
+              selectedReasons.length > 0 ||
+              selectedWeakTagColors.length > 0 ||
+              selectedWeakTagIds.length > 0;
             return (
               <InlineCollapsibleFilterBar
                 surface="flat"
@@ -1395,12 +1780,12 @@ export function ErrorNotebook() {
                 data-testid="weak-inline-filter-bar"
                 triggerTestId="weak-filter-trigger"
                 resetTestId="weak-reset-all-filters-btn"
-                triggerLabel={locale === 'en' ? 'Cause filters' : '按归因筛选'}
+                triggerLabel={locale === 'en' ? 'Cause & tags' : '归因与标签'}
                 expandedTriggerLabel={locale === 'en' ? 'Collapse' : '收起筛选'}
-                hiddenActiveCount={selectedReasons.length}
+                hiddenActiveCount={hiddenWeakFacets}
                 totalActiveCount={totalWeakFacets}
                 onReset={resetAllWeakFilters}
-                resetLabel={locale === 'en' ? 'Reset all' : '清空筛选'}
+                resetLabel={locale === 'en' ? 'Reset filters' : '重置筛选'}
                 summary={
                   totalWeakFacets > 0
                     ? locale === 'en'
@@ -1495,8 +1880,66 @@ export function ErrorNotebook() {
                   </div>
                 }
                 activeChipsBar={
-                  selectedReasons.length > 0 ? (
+                  hasWeakChips ? (
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedWeakTagColors.map((color) => (
+                        <span
+                          key={`weak-color-${color}`}
+                          style={getQuestionTagBadgeStyle(color)}
+                          className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                        >
+                          <span
+                            aria-hidden="true"
+                            style={{ backgroundColor: `var(--flag-${color})` }}
+                            className="h-1.5 w-1.5 rounded-full"
+                          />
+                          <span>
+                            {locale === 'en'
+                              ? `${getStudyColorShortLabel(color, locale)} tag`
+                              : `${getStudyColorShortLabel(color, locale)}色标签`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedWeakTagColors((prev) =>
+                                prev.filter((c) => c !== color),
+                              )
+                            }
+                            className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer"
+                          >
+                            <X className="h-2.5 w-2.5" strokeWidth={2} />
+                          </button>
+                        </span>
+                      ))}
+                      {selectedWeakTagIds.map((tagId) => {
+                        const tag = courseTagById.get(tagId);
+                        if (!tag) return null;
+                        return (
+                          <span
+                            key={`weak-tag-${tagId}`}
+                            style={getQuestionTagBadgeStyle(tag.color)}
+                            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                          >
+                            <span
+                              aria-hidden="true"
+                              style={{ backgroundColor: `var(--flag-${tag.color})` }}
+                              className="h-1.5 w-1.5 rounded-full"
+                            />
+                            <span>{tag.label}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedWeakTagIds((prev) =>
+                                  prev.filter((id) => id !== tagId),
+                                )
+                              }
+                              className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer"
+                            >
+                              <X className="h-2.5 w-2.5" strokeWidth={2} />
+                            </button>
+                          </span>
+                        );
+                      })}
                       {selectedReasons.map((reason) => (
                         <span
                           key={reason}
@@ -1517,6 +1960,7 @@ export function ErrorNotebook() {
                 }
               >
                 <FilterSection
+                  first
                   title={locale === 'en' ? 'Weakness Cause' : '按薄弱归因筛选'}
                 >
                   {WEAK_REASON_ORDER.map((reason) => (
@@ -1531,6 +1975,31 @@ export function ErrorNotebook() {
                       tone="neutral"
                     />
                   ))}
+                </FilterSection>
+
+                <FilterSection
+                  title={locale === 'en' ? 'Tag Color' : '标签颜色'}
+                >
+                  <TagColorFilterRow
+                    selectedColors={selectedWeakTagColors}
+                    onChange={setSelectedWeakTagColors}
+                    countsByColor={weakTagColorCounts}
+                    locale={locale}
+                    testIdPrefix="weak-tag-color"
+                  />
+                </FilterSection>
+
+                <FilterSection
+                  title={locale === 'en' ? 'Question Tags' : '指定题目标签'}
+                >
+                  <QuestionTagFilterCombobox
+                    tags={weakComboboxTags}
+                    selectedTagIds={selectedWeakTagIds}
+                    onChange={setSelectedWeakTagIds}
+                    locale={locale}
+                    compact
+                    data-testid="weak-tag-combobox"
+                  />
                 </FilterSection>
               </InlineCollapsibleFilterBar>
             );
@@ -1560,6 +2029,8 @@ export function ErrorNotebook() {
                 variant="outline"
                 onClick={() => {
                   setSelectedReasons([]);
+                  setSelectedWeakTagColors([]);
+                  setSelectedWeakTagIds([]);
                   setWeakDateFilter({ ...DEFAULT_DATE_RANGE_FILTER });
                 }}
               >

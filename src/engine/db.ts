@@ -52,6 +52,12 @@ import {
   normalizeQuestionTelemetry,
   type QuestionTelemetry,
 } from '@/lib/exam-telemetry';
+import {
+  MAX_TAGS_PER_QUESTION,
+  normalizeTagLabel,
+  validateTagLabel,
+} from '@/lib/question-tags';
+import { SCRATCHPAD_TTL_MS } from '@/lib/scratchpad-codec';
 
 export { FLAG_COLORS, normalizeFlagColor, type FlagColor, type StudyColor };
 export type { TextHighlightRecord, PersonalSupplementCard, QuestionTelemetry };
@@ -516,6 +522,74 @@ export interface ExamDraftRecord {
   attemptId: string;
   startedAt: string;
   updatedAt: string;
+}
+
+export interface QuestionTagRecord {
+  id: string; // `${courseId}:qtag_${uuid}`
+  courseId: string;
+  label: string;
+  normalizedLabel: string;
+  color: StudyColor;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuestionTagLinkRecord {
+  /** `${courseId}:${examId}:${questionId}:${tagId}` */
+  id: string;
+  courseId: string;
+  examId: string;
+  questionId: string;
+  tagId: string;
+  createdAt: string;
+}
+
+export interface ExamScratchpadRecord {
+  /** `${courseId}:${examId}:${questionId}:${pageIndex}` */
+  id: string;
+  courseId: string;
+  examId: string;
+  questionId: string;
+  pageIndex: number;
+  /** Compressed binary payload produced by `encodeScratchpadPayload` (NEVER written to localStorage). */
+  payloadBytes: Uint8Array;
+  strokeCount: number;
+  byteLength: number;
+  /** Epoch milliseconds */
+  updatedAt: number;
+  /** Epoch milliseconds (`updatedAt + 86_400_000` by default) */
+  expiresAt: number;
+}
+
+export interface SaveExamScratchpadPageInput {
+  courseId: string;
+  examId: string;
+  questionId: string;
+  pageIndex?: number;
+  payloadBytes: Uint8Array;
+  strokeCount?: number;
+  updatedAt?: number;
+  ttlMs?: number;
+}
+
+export function buildQuestionTagLinkId(
+  courseId: string,
+  examId: string,
+  questionId: string,
+  tagId: string,
+): string {
+  return `${courseId}:${examId}:${questionId}:${tagId}`;
+}
+
+export function buildExamScratchpadId(
+  courseId: string,
+  examId: string,
+  questionId: string,
+  pageIndex: number = 0,
+): string {
+  const safePage = Math.max(0, Math.floor(Number.isFinite(pageIndex) ? pageIndex : 0));
+  return `${courseId}:${examId}:${questionId}:${safePage}`;
 }
 
 export interface ReadingPositionRecord {
@@ -1016,6 +1090,9 @@ class ScholarKitDB extends Dexie {
   fsrsReviewLogs!: Table<FsrsReviewLogRecord, string>;
   dailyStudyStats!: Table<DailyStudyStatRecord, string>;
   studyReports!: Table<StudyReportRecord, string>;
+  questionTags!: Table<QuestionTagRecord, string>;
+  questionTagLinks!: Table<QuestionTagLinkRecord, string>;
+  examScratchpads!: Table<ExamScratchpadRecord, string>;
 
   constructor() {
     super('ScholarKitLocalDB');
@@ -1083,6 +1160,25 @@ class ScholarKitDB extends Dexie {
       dailyStudyStats: 'key, courseId, date',
       studyReports: 'id, [courseId+createdAt]',
     });
+    // Version 6: additive v4.8.12 tables (5-color question tags + compressed exam scratchpads)
+    this.version(6).stores({
+      conceptProgress: 'key, courseId, conceptId, status',
+      fsrsCards: 'id, courseId, cardType, conceptId, dueAt',
+      examAttempts: 'id, examId, courseId, startedAt',
+      wrongItems: 'id, courseId, examId',
+      examDrafts: 'id, courseId, examId, updatedAt',
+      readingPositions: 'key, courseId, moduleId, updatedAt',
+      collections: 'id, courseId, updatedAt',
+      aiThreads: 'id, courseId, [courseId+updatedAt], updatedAt, anchorConceptId',
+      aiMemories: 'id, courseId, kind, updatedAt',
+      userSettings: 'key, scope, kind, updatedAt',
+      fsrsReviewLogs: 'id, [courseId+reviewedAt], [courseId+conceptId], cardId',
+      dailyStudyStats: 'key, courseId, date',
+      studyReports: 'id, [courseId+createdAt]',
+      questionTags: 'id, courseId, [courseId+usageCount]',
+      questionTagLinks: 'id, courseId, [courseId+examId+questionId], tagId',
+      examScratchpads: 'id, courseId, [courseId+examId], updatedAt, expiresAt',
+    });
   }
 }
 
@@ -1097,8 +1193,11 @@ const LS_READING_POS_KEY = 'scholarkit:reading-positions:v1';
 const LS_COLLECTIONS_KEY = 'scholarkit:collections:v1';
 
 // In-memory Tier-2 fallback when IndexedDB is unavailable (e.g. restricted browsers / Node tests).
-// Tier-2 aiThreads NEVER write to LS_FALLBACK_KEY or any Web Storage key.
+// Tier-2 aiThreads and examScratchpads NEVER write to LS_FALLBACK_KEY or any Web Storage key.
 const memoryAiThreadsStore = new Map<string, AiThreadRecord>();
+const memoryQuestionTagsStore = new Map<string, QuestionTagRecord>();
+const memoryQuestionTagLinksStore = new Map<string, QuestionTagLinkRecord>();
+const memoryExamScratchpadsStore = new Map<string, ExamScratchpadRecord>();
 
 const MAX_FULL_REASONING_TURNS = 10;
 
@@ -4346,6 +4445,706 @@ export async function deleteStudyReport(id: string): Promise<void> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 5-Color Question Tags & Question-Tag Links CRUD (Dexie v6 + memory fallback)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function generateQuestionTagId(courseId: string): string {
+  const randomUuid =
+    typeof globalThis !== 'undefined' &&
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return `${courseId}:qtag_${randomUuid}`;
+}
+
+function normalizeQuestionTagRecord(raw: unknown): QuestionTagRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const courseId = typeof obj.courseId === 'string' ? obj.courseId.trim() : '';
+  const rawLabel = typeof obj.label === 'string' ? obj.label : '';
+  const validation = validateTagLabel(rawLabel);
+  if (!id || !courseId || !validation.valid) return null;
+  const color: StudyColor = normalizeStudyColor(obj.color) ?? 'blue';
+  const usageCount =
+    typeof obj.usageCount === 'number' && Number.isFinite(obj.usageCount) && obj.usageCount > 0
+      ? Math.floor(obj.usageCount)
+      : 0;
+  const nowIso = new Date().toISOString();
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt.trim() : nowIso;
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt.trim() ? obj.updatedAt.trim() : createdAt;
+  return {
+    id,
+    courseId,
+    label: validation.cleaned,
+    normalizedLabel: normalizeTagLabel(validation.cleaned),
+    color,
+    usageCount,
+    createdAt,
+    updatedAt,
+  };
+}
+
+function normalizeQuestionTagLinkRecord(raw: unknown): QuestionTagLinkRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const courseId = typeof obj.courseId === 'string' ? obj.courseId.trim() : '';
+  const examId = typeof obj.examId === 'string' ? obj.examId.trim() : '';
+  const questionId = typeof obj.questionId === 'string' ? obj.questionId.trim() : '';
+  const tagId = typeof obj.tagId === 'string' ? obj.tagId.trim() : '';
+  if (!courseId || !examId || !questionId || !tagId) return null;
+  const id =
+    typeof obj.id === 'string' && obj.id.trim()
+      ? obj.id.trim()
+      : buildQuestionTagLinkId(courseId, examId, questionId, tagId);
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt.trim()
+      ? obj.createdAt.trim()
+      : new Date().toISOString();
+  return {
+    id,
+    courseId,
+    examId,
+    questionId,
+    tagId,
+    createdAt,
+  };
+}
+
+function sortQuestionTags(items: readonly QuestionTagRecord[]): QuestionTagRecord[] {
+  return [...items].sort((a, b) => {
+    if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+    if (b.updatedAt !== a.updatedAt) return b.updatedAt.localeCompare(a.updatedAt);
+    if (a.label.length !== b.label.length) return a.label.length - b.label.length;
+    return a.label.localeCompare(b.label);
+  });
+}
+
+function sortQuestionTagLinks(items: readonly QuestionTagLinkRecord[]): QuestionTagLinkRecord[] {
+  return [...items].sort((a, b) => {
+    if (a.createdAt !== b.createdAt) return a.createdAt.localeCompare(b.createdAt);
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export async function listCourseQuestionTags(courseId: string): Promise<QuestionTagRecord[]> {
+  const cleanCourseId = courseId.trim();
+  if (!cleanCourseId) return [];
+  try {
+    const raw = await db.questionTags.where('courseId').equals(cleanCourseId).toArray();
+    const cleaned = raw
+      .map((item) => normalizeQuestionTagRecord(item))
+      .filter((item): item is QuestionTagRecord => item !== null);
+    return sortQuestionTags(cleaned);
+  } catch {
+    const cleaned = Array.from(memoryQuestionTagsStore.values())
+      .filter((item) => item.courseId === cleanCourseId)
+      .map((item) => normalizeQuestionTagRecord(item))
+      .filter((item): item is QuestionTagRecord => item !== null);
+    return sortQuestionTags(cleaned);
+  }
+}
+
+export async function listCourseQuestionTagLinks(
+  courseId: string,
+  filter?: { examId?: string; questionId?: string; tagId?: string },
+): Promise<QuestionTagLinkRecord[]> {
+  const cleanCourseId = courseId.trim();
+  if (!cleanCourseId) return [];
+  const cleanExamId = filter?.examId?.trim();
+  const cleanQuestionId = filter?.questionId?.trim();
+  const cleanTagId = filter?.tagId?.trim();
+
+  const applyRemainingFilters = (rows: readonly QuestionTagLinkRecord[]): QuestionTagLinkRecord[] => {
+    const filtered = rows
+      .map((item) => normalizeQuestionTagLinkRecord(item))
+      .filter((item): item is QuestionTagLinkRecord => {
+        if (!item || item.courseId !== cleanCourseId) return false;
+        if (cleanExamId && item.examId !== cleanExamId) return false;
+        if (cleanQuestionId && item.questionId !== cleanQuestionId) return false;
+        if (cleanTagId && item.tagId !== cleanTagId) return false;
+        return true;
+      });
+    return sortQuestionTagLinks(filtered);
+  };
+
+  try {
+    let raw: QuestionTagLinkRecord[];
+    if (cleanExamId && cleanQuestionId) {
+      raw = await db.questionTagLinks
+        .where('[courseId+examId+questionId]')
+        .equals([cleanCourseId, cleanExamId, cleanQuestionId])
+        .toArray();
+    } else if (cleanTagId) {
+      raw = await db.questionTagLinks.where('tagId').equals(cleanTagId).toArray();
+    } else {
+      raw = await db.questionTagLinks.where('courseId').equals(cleanCourseId).toArray();
+    }
+    return applyRemainingFilters(raw);
+  } catch {
+    return applyRemainingFilters(Array.from(memoryQuestionTagLinksStore.values()));
+  }
+}
+
+export async function upsertQuestionTag(
+  courseId: string,
+  label: string,
+  color: StudyColor,
+  options?: { id?: string; nowIso?: string },
+): Promise<QuestionTagRecord> {
+  const cleanCourseId = courseId.trim();
+  if (!cleanCourseId) {
+    throw new Error('Invalid QuestionTagRecord: missing courseId');
+  }
+  const validation = validateTagLabel(label);
+  if (!validation.valid) {
+    throw new Error(
+      validation.reason === 'empty'
+        ? 'Question tag label cannot be empty'
+        : `Question tag label exceeds max weighted length (${validation.maxWeightedLength})`,
+    );
+  }
+  const safeColor: StudyColor = normalizeStudyColor(color) ?? 'blue';
+  const nowIso = options?.nowIso?.trim() || new Date().toISOString();
+
+  const buildRecord = (existing?: QuestionTagRecord): QuestionTagRecord => {
+    if (existing) {
+      return {
+        ...existing,
+        label: validation.cleaned,
+        normalizedLabel: validation.normalized,
+        color: safeColor,
+        updatedAt: nowIso,
+      };
+    }
+    const id = options?.id?.trim() || generateQuestionTagId(cleanCourseId);
+    return {
+      id,
+      courseId: cleanCourseId,
+      label: validation.cleaned,
+      normalizedLabel: validation.normalized,
+      color: safeColor,
+      usageCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  };
+
+  try {
+    return await db.transaction('rw', [db.questionTags], async () => {
+      const courseTags = await db.questionTags.where('courseId').equals(cleanCourseId).toArray();
+      const byNormalized = courseTags.find(
+        (t) => normalizeTagLabel(t.normalizedLabel || t.label) === validation.normalized,
+      );
+      const byId = options?.id?.trim()
+        ? courseTags.find((t) => t.id === options.id!.trim())
+        : undefined;
+      const next = buildRecord(byNormalized ?? byId);
+      await db.questionTags.put(next);
+      return next;
+    });
+  } catch {
+    let existing: QuestionTagRecord | undefined;
+    for (const item of memoryQuestionTagsStore.values()) {
+      if (item.courseId !== cleanCourseId) continue;
+      if (normalizeTagLabel(item.normalizedLabel || item.label) === validation.normalized) {
+        existing = item;
+        break;
+      }
+      if (options?.id?.trim() && item.id === options.id.trim()) {
+        existing = item;
+      }
+    }
+    const next = buildRecord(existing);
+    memoryQuestionTagsStore.set(next.id, next);
+    return next;
+  }
+}
+
+export async function setQuestionTags(
+  courseId: string,
+  examId: string,
+  questionId: string,
+  tagIds: readonly string[],
+  options?: { nowIso?: string },
+): Promise<{ links: QuestionTagLinkRecord[]; updatedTags: QuestionTagRecord[] }> {
+  const cleanCourseId = courseId.trim();
+  const cleanExamId = examId.trim();
+  const cleanQuestionId = questionId.trim();
+  if (!cleanCourseId || !cleanExamId || !cleanQuestionId) {
+    throw new Error('setQuestionTags requires non-empty courseId, examId, and questionId');
+  }
+  const nowIso = options?.nowIso?.trim() || new Date().toISOString();
+  const dedupedRequested = Array.from(
+    new Set(
+      tagIds
+        .filter((id): id is string => typeof id === 'string')
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  ).slice(0, MAX_TAGS_PER_QUESTION);
+
+  try {
+    return await db.transaction('rw', [db.questionTags, db.questionTagLinks], async () => {
+      const courseTags = await db.questionTags.where('courseId').equals(cleanCourseId).toArray();
+      const tagMap = new Map<string, QuestionTagRecord>();
+      for (const t of courseTags) {
+        const clean = normalizeQuestionTagRecord(t);
+        if (clean) tagMap.set(clean.id, clean);
+      }
+
+      const validTagIds = dedupedRequested.filter((id) => tagMap.has(id));
+      const existingLinks = await db.questionTagLinks
+        .where('[courseId+examId+questionId]')
+        .equals([cleanCourseId, cleanExamId, cleanQuestionId])
+        .toArray();
+      const existingByTagId = new Map<string, QuestionTagLinkRecord>();
+      for (const link of existingLinks) {
+        existingByTagId.set(link.tagId, link);
+      }
+
+      const validTagIdSet = new Set(validTagIds);
+      const removedLinkIds: string[] = [];
+      const affectedTagIds = new Set<string>(validTagIds);
+
+      for (const link of existingLinks) {
+        affectedTagIds.add(link.tagId);
+        if (!validTagIdSet.has(link.tagId)) {
+          removedLinkIds.push(link.id);
+        }
+      }
+
+      const nextLinks: QuestionTagLinkRecord[] = [];
+      const linksToPut: QuestionTagLinkRecord[] = [];
+      for (const tagId of validTagIds) {
+        const existing = existingByTagId.get(tagId);
+        if (existing) {
+          nextLinks.push(existing);
+        } else {
+          const created: QuestionTagLinkRecord = {
+            id: buildQuestionTagLinkId(cleanCourseId, cleanExamId, cleanQuestionId, tagId),
+            courseId: cleanCourseId,
+            examId: cleanExamId,
+            questionId: cleanQuestionId,
+            tagId,
+            createdAt: nowIso,
+          };
+          nextLinks.push(created);
+          linksToPut.push(created);
+        }
+      }
+
+      if (removedLinkIds.length > 0) {
+        await db.questionTagLinks.bulkDelete(removedLinkIds);
+      }
+      if (linksToPut.length > 0) {
+        await db.questionTagLinks.bulkPut(linksToPut);
+      }
+
+      const updatedTags: QuestionTagRecord[] = [];
+      for (const tagId of affectedTagIds) {
+        const tag = tagMap.get(tagId);
+        if (!tag) continue;
+        const nextCount = await db.questionTagLinks
+          .where('tagId')
+          .equals(tagId)
+          .filter((l) => l.courseId === cleanCourseId)
+          .count();
+        const updatedTag: QuestionTagRecord = {
+          ...tag,
+          usageCount: nextCount,
+          updatedAt: tag.usageCount !== nextCount ? nowIso : tag.updatedAt,
+        };
+        await db.questionTags.put(updatedTag);
+        updatedTags.push(updatedTag);
+      }
+
+      return {
+        links: sortQuestionTagLinks(nextLinks),
+        updatedTags: sortQuestionTags(updatedTags),
+      };
+    });
+  } catch {
+    const tagMap = new Map<string, QuestionTagRecord>();
+    for (const t of memoryQuestionTagsStore.values()) {
+      if (t.courseId !== cleanCourseId) continue;
+      const clean = normalizeQuestionTagRecord(t);
+      if (clean) tagMap.set(clean.id, clean);
+    }
+
+    const validTagIds = dedupedRequested.filter((id) => tagMap.has(id));
+    const existingLinks = Array.from(memoryQuestionTagLinksStore.values()).filter(
+      (l) =>
+        l.courseId === cleanCourseId &&
+        l.examId === cleanExamId &&
+        l.questionId === cleanQuestionId,
+    );
+    const existingByTagId = new Map<string, QuestionTagLinkRecord>();
+    for (const link of existingLinks) {
+      existingByTagId.set(link.tagId, link);
+    }
+
+    const validTagIdSet = new Set(validTagIds);
+    const affectedTagIds = new Set<string>(validTagIds);
+    for (const link of existingLinks) {
+      affectedTagIds.add(link.tagId);
+      if (!validTagIdSet.has(link.tagId)) {
+        memoryQuestionTagLinksStore.delete(link.id);
+      }
+    }
+
+    const nextLinks: QuestionTagLinkRecord[] = [];
+    for (const tagId of validTagIds) {
+      const existing = existingByTagId.get(tagId);
+      if (existing) {
+        nextLinks.push(existing);
+      } else {
+        const created: QuestionTagLinkRecord = {
+          id: buildQuestionTagLinkId(cleanCourseId, cleanExamId, cleanQuestionId, tagId),
+          courseId: cleanCourseId,
+          examId: cleanExamId,
+          questionId: cleanQuestionId,
+          tagId,
+          createdAt: nowIso,
+        };
+        memoryQuestionTagLinksStore.set(created.id, created);
+        nextLinks.push(created);
+      }
+    }
+
+    const updatedTags: QuestionTagRecord[] = [];
+    for (const tagId of affectedTagIds) {
+      const tag = tagMap.get(tagId);
+      if (!tag) continue;
+      let nextCount = 0;
+      for (const link of memoryQuestionTagLinksStore.values()) {
+        if (link.courseId === cleanCourseId && link.tagId === tagId) {
+          nextCount++;
+        }
+      }
+      const updatedTag: QuestionTagRecord = {
+        ...tag,
+        usageCount: nextCount,
+        updatedAt: tag.usageCount !== nextCount ? nowIso : tag.updatedAt,
+      };
+      memoryQuestionTagsStore.set(updatedTag.id, updatedTag);
+      updatedTags.push(updatedTag);
+    }
+
+    return {
+      links: sortQuestionTagLinks(nextLinks),
+      updatedTags: sortQuestionTags(updatedTags),
+    };
+  }
+}
+
+export async function deleteQuestionTag(courseId: string, tagId: string): Promise<boolean> {
+  const cleanCourseId = courseId.trim();
+  const cleanTagId = tagId.trim();
+  if (!cleanCourseId || !cleanTagId) return false;
+
+  const deleteFromMemory = (): boolean => {
+    const existing = memoryQuestionTagsStore.get(cleanTagId);
+    const existed = Boolean(existing && existing.courseId === cleanCourseId);
+    if (existed) {
+      memoryQuestionTagsStore.delete(cleanTagId);
+    }
+    for (const [linkId, link] of memoryQuestionTagLinksStore.entries()) {
+      if (link.courseId === cleanCourseId && link.tagId === cleanTagId) {
+        memoryQuestionTagLinksStore.delete(linkId);
+      }
+    }
+    return existed;
+  };
+
+  try {
+    const deleted = await db.transaction(
+      'rw',
+      [db.questionTags, db.questionTagLinks],
+      async () => {
+        const existing = await db.questionTags.get(cleanTagId);
+        if (!existing || existing.courseId !== cleanCourseId) {
+          return false;
+        }
+        const linkIds = await db.questionTagLinks
+          .where('tagId')
+          .equals(cleanTagId)
+          .filter((l) => l.courseId === cleanCourseId)
+          .primaryKeys();
+        if (linkIds.length > 0) {
+          await db.questionTagLinks.bulkDelete(linkIds);
+        }
+        await db.questionTags.delete(cleanTagId);
+        return true;
+      },
+    );
+    deleteFromMemory();
+    return deleted;
+  } catch {
+    return deleteFromMemory();
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Exam Scratchpads CRUD & 24h TTL GC (IndexedDB ONLY, NEVER localStorage)
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function coerceScratchpadBytes(raw: unknown): Promise<Uint8Array | null> {
+  if (raw instanceof Uint8Array) {
+    return raw;
+  }
+  if (raw instanceof ArrayBuffer) {
+    return new Uint8Array(raw);
+  }
+  if (typeof Blob !== 'undefined' && raw instanceof Blob) {
+    return new Uint8Array(await raw.arrayBuffer());
+  }
+  return null;
+}
+
+async function normalizeExamScratchpadRecord(
+  raw: unknown,
+): Promise<ExamScratchpadRecord | null> {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const courseId = typeof obj.courseId === 'string' ? obj.courseId.trim() : '';
+  const examId = typeof obj.examId === 'string' ? obj.examId.trim() : '';
+  const questionId = typeof obj.questionId === 'string' ? obj.questionId.trim() : '';
+  if (!courseId || !examId || !questionId) return null;
+  const pageIndex =
+    typeof obj.pageIndex === 'number' && Number.isFinite(obj.pageIndex) && obj.pageIndex >= 0
+      ? Math.floor(obj.pageIndex)
+      : 0;
+  const payloadBytes = await coerceScratchpadBytes(obj.payloadBytes);
+  if (!payloadBytes) return null;
+  const updatedAt =
+    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
+      ? Math.floor(obj.updatedAt)
+      : Date.now();
+  const expiresAt =
+    typeof obj.expiresAt === 'number' && Number.isFinite(obj.expiresAt)
+      ? Math.floor(obj.expiresAt)
+      : updatedAt + SCRATCHPAD_TTL_MS;
+  const strokeCount =
+    typeof obj.strokeCount === 'number' && Number.isFinite(obj.strokeCount) && obj.strokeCount >= 0
+      ? Math.floor(obj.strokeCount)
+      : 0;
+  const id =
+    typeof obj.id === 'string' && obj.id.trim()
+      ? obj.id.trim()
+      : buildExamScratchpadId(courseId, examId, questionId, pageIndex);
+  return {
+    id,
+    courseId,
+    examId,
+    questionId,
+    pageIndex,
+    payloadBytes,
+    strokeCount,
+    byteLength: payloadBytes.byteLength,
+    updatedAt,
+    expiresAt,
+  };
+}
+
+export async function loadExamScratchpadPage(
+  courseId: string,
+  examId: string,
+  questionId: string,
+  pageIndex: number = 0,
+  nowMs: number = Date.now(),
+): Promise<ExamScratchpadRecord | null> {
+  const cleanCourseId = courseId.trim();
+  const cleanExamId = examId.trim();
+  const cleanQuestionId = questionId.trim();
+  if (!cleanCourseId || !cleanExamId || !cleanQuestionId) return null;
+  const id = buildExamScratchpadId(cleanCourseId, cleanExamId, cleanQuestionId, pageIndex);
+
+  let raw: unknown;
+  let fromIdb = false;
+  try {
+    raw = await db.examScratchpads.get(id);
+    fromIdb = true;
+  } catch {
+    raw = memoryExamScratchpadsStore.get(id);
+  }
+
+  const record = await normalizeExamScratchpadRecord(raw);
+  if (!record) return null;
+
+  if (record.expiresAt <= nowMs) {
+    memoryExamScratchpadsStore.delete(id);
+    if (fromIdb) {
+      try {
+        await db.examScratchpads.delete(id);
+      } catch {
+        // best-effort TTL eviction
+      }
+    }
+    return null;
+  }
+  return record;
+}
+
+export async function listExamScratchpadPages(
+  courseId: string,
+  examId: string,
+  questionId?: string,
+  nowMs: number = Date.now(),
+): Promise<ExamScratchpadRecord[]> {
+  const cleanCourseId = courseId.trim();
+  const cleanExamId = examId.trim();
+  const cleanQuestionId = questionId?.trim();
+  if (!cleanCourseId || !cleanExamId) return [];
+
+  let rawList: unknown[];
+  try {
+    rawList = await db.examScratchpads
+      .where('[courseId+examId]')
+      .equals([cleanCourseId, cleanExamId])
+      .toArray();
+  } catch {
+    rawList = Array.from(memoryExamScratchpadsStore.values()).filter(
+      (rec) => rec.courseId === cleanCourseId && rec.examId === cleanExamId,
+    );
+  }
+
+  const out: ExamScratchpadRecord[] = [];
+  for (const raw of rawList) {
+    const rec = await normalizeExamScratchpadRecord(raw);
+    if (!rec) continue;
+    if (cleanQuestionId && rec.questionId !== cleanQuestionId) continue;
+    if (rec.expiresAt <= nowMs) continue;
+    out.push(rec);
+  }
+
+  return out.sort((a, b) => {
+    if (a.questionId !== b.questionId) return a.questionId.localeCompare(b.questionId);
+    return a.pageIndex - b.pageIndex;
+  });
+}
+
+export async function saveExamScratchpadPage(
+  input: SaveExamScratchpadPageInput,
+): Promise<ExamScratchpadRecord> {
+  const courseId = input.courseId.trim();
+  const examId = input.examId.trim();
+  const questionId = input.questionId.trim();
+  if (!courseId || !examId || !questionId) {
+    throw new Error('saveExamScratchpadPage requires non-empty courseId, examId, and questionId');
+  }
+  const pageIndex = Math.max(
+    0,
+    Math.floor(Number.isFinite(input.pageIndex ?? 0) ? (input.pageIndex ?? 0) : 0),
+  );
+  const updatedAt =
+    typeof input.updatedAt === 'number' && Number.isFinite(input.updatedAt)
+      ? Math.floor(input.updatedAt)
+      : Date.now();
+  const ttlMs =
+    typeof input.ttlMs === 'number' && Number.isFinite(input.ttlMs) && input.ttlMs > 0
+      ? Math.floor(input.ttlMs)
+      : SCRATCHPAD_TTL_MS;
+  const payloadCopy = new Uint8Array(input.payloadBytes.byteLength);
+  payloadCopy.set(input.payloadBytes);
+  const strokeCount =
+    typeof input.strokeCount === 'number' &&
+    Number.isFinite(input.strokeCount) &&
+    input.strokeCount >= 0
+      ? Math.floor(input.strokeCount)
+      : 0;
+
+  const record: ExamScratchpadRecord = {
+    id: buildExamScratchpadId(courseId, examId, questionId, pageIndex),
+    courseId,
+    examId,
+    questionId,
+    pageIndex,
+    payloadBytes: payloadCopy,
+    strokeCount,
+    byteLength: payloadCopy.byteLength,
+    updatedAt,
+    expiresAt: updatedAt + ttlMs,
+  };
+
+  try {
+    await db.examScratchpads.put(record);
+  } catch {
+    // Store strictly in process memory when IndexedDB is unavailable — NEVER in localStorage
+    memoryExamScratchpadsStore.set(record.id, record);
+  }
+  return record;
+}
+
+export async function clearExamScratchpads(
+  courseId: string,
+  examId: string,
+  questionId?: string,
+): Promise<number> {
+  const cleanCourseId = courseId.trim();
+  const cleanExamId = examId.trim();
+  const cleanQuestionId = questionId?.trim();
+  if (!cleanCourseId || !cleanExamId) return 0;
+
+  let memDeleted = 0;
+  for (const [id, rec] of memoryExamScratchpadsStore.entries()) {
+    if (
+      rec.courseId === cleanCourseId &&
+      rec.examId === cleanExamId &&
+      (!cleanQuestionId || rec.questionId === cleanQuestionId)
+    ) {
+      memoryExamScratchpadsStore.delete(id);
+      memDeleted++;
+    }
+  }
+
+  try {
+    const keys = await db.examScratchpads
+      .where('[courseId+examId]')
+      .equals([cleanCourseId, cleanExamId])
+      .filter((rec) => (!cleanQuestionId ? true : rec.questionId === cleanQuestionId))
+      .primaryKeys();
+    if (keys.length > 0) {
+      await db.examScratchpads.bulkDelete(keys);
+    }
+    return keys.length + memDeleted;
+  } catch {
+    return memDeleted;
+  }
+}
+
+export async function purgeExpiredExamScratchpads(
+  nowMs: number = Date.now(),
+): Promise<number> {
+  const cutoff = Number.isFinite(nowMs) ? Math.floor(nowMs) : Date.now();
+  let memDeleted = 0;
+  for (const [id, rec] of memoryExamScratchpadsStore.entries()) {
+    if (rec.expiresAt <= cutoff) {
+      memoryExamScratchpadsStore.delete(id);
+      memDeleted++;
+    }
+  }
+
+  try {
+    const expiredKeys = await db.examScratchpads
+      .where('expiresAt')
+      .belowOrEqual(cutoff)
+      .primaryKeys();
+    if (expiredKeys.length > 0) {
+      await db.examScratchpads.bulkDelete(expiredKeys);
+    }
+    return expiredKeys.length + memDeleted;
+  } catch {
+    return memDeleted;
+  }
+}
+
+/** Alias kept for Spec 01 §1 naming parity. */
+export const purgeExpiredScratchpads = purgeExpiredExamScratchpads;
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Modular Slice Merge & Replace
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -5186,6 +5985,9 @@ export async function replaceAllProgress(
  */
 export async function clearBrowserStudyTables(): Promise<void> {
   memoryAiThreadsStore.clear();
+  memoryQuestionTagsStore.clear();
+  memoryQuestionTagLinksStore.clear();
+  memoryExamScratchpadsStore.clear();
   if (hasLocalStorage()) {
     try {
       localStorage.removeItem(LS_FALLBACK_KEY);
@@ -5222,6 +6024,9 @@ export async function clearBrowserStudyTables(): Promise<void> {
         db.fsrsReviewLogs,
         db.dailyStudyStats,
         db.studyReports,
+        db.questionTags,
+        db.questionTagLinks,
+        db.examScratchpads,
       ],
       async () => {
         await Promise.all([
@@ -5238,6 +6043,9 @@ export async function clearBrowserStudyTables(): Promise<void> {
           db.fsrsReviewLogs.clear(),
           db.dailyStudyStats.clear(),
           db.studyReports.clear(),
+          db.questionTags.clear(),
+          db.questionTagLinks.clear(),
+          db.examScratchpads.clear(),
         ]);
       },
     );

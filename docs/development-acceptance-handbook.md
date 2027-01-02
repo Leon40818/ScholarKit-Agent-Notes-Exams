@@ -30,6 +30,8 @@
 | **弹窗分组区块** | `<FilterSection>` 或顶部 `border-t border-border/70` 发丝线 | 严禁圆角卡片套圆角 `<fieldset>` 或嵌套灰底圆角框 |
 | **弹窗关闭按钮 `×` 避让** | `.sk-modal-header` 或显式 `pr-12` | 严禁在同元素写 `sm:px-5` 覆写 `pr-12` 导致标题/徽标与 `×` 重叠 |
 | **全站模态窗宽度与居中（Contract C13）** | `<DialogContent size="narrow\|standard\|wide\|wider">` 或 `MODAL_SIZE_CLASSES` + `WORKSPACE_MODAL_OVERLAY_CLASS`（扣除 `--sk-left-sidebar-offset` 光学居中） | 严禁各弹窗私造临时宽度（如 `max-w-2xl` / `46rem`）或忽略左侧栏直接按 `100vw` 居中造成左偏 |
+| **可反选单选芯片组**（如题卡自信度 `确定 / 犹豫 / 蒙的`） | `role="radiogroup"` 独立药丸芯片（初态全不选，再点已选项清空回 `undefined`） | 严禁滥用 `<SegmentedControl>` 造成默认强选或滑块无归属感 |
+| **考场存疑临时标记**（`标记存疑 (F)`） | `<DoubtTriangleFlagIcon active />` + `DOUBT_FLAG_ACTIVE_SURFACE_STYLE`（半透浅红旗面 + 100% 不透明描边，交卷自动清零） | 严禁混用知识卡收藏标旗 `<Flag>` 图标或旧「标旗 (F)」文案 |
 
 ---
 
@@ -71,7 +73,7 @@
   - `pnpm run check`（课程/考卷 Schema 与链接 0 警告）
   - `pnpm run compile`（编译产物同步）
   - `pnpm run typecheck`（TypeScript 7 严格 0 错误）
-  - `pnpm run verify:governance`（`audit:ui` Rules 1–12 + `audit:feature-map` Checks 1–8 + `v26` 治理单测全绿）
+  - `pnpm run verify:governance`（`audit:ui` Rules 1–22 + `audit:feature-map` Checks 1–8 + `v26` 治理单测全绿）
   - `pnpm test`（全量单元测试含 `v28` / `v29` / `v30` 回归全绿）
   - `pnpm run build`（Studio + Portable 零 CDN 单文件构建全绿）
   - `pnpm run build:demo`（边缘零内联脚本 CSP `/demo.html` + 离线演示包全绿）
@@ -99,6 +101,12 @@
   - **数据知觉与瑞士排版（V4–V6）**：纯 `tabular-nums` 数字与静音单位分离、目标/增量/虚高语境基线全覆盖、暗舱语义克制用色；
   - **学习行为转化与情感弧线（V7–V9）**：BJ Fogg 一键补救无死胡同数字、考后峰终定律闭环（Peak 高光 + End 收口条）、蔡格尼克开环张力话术；
   - **工效学、直接操控与双主题（V10–V14）**：菲茨粘滞可达、C13 光学居中与 4 档统一、0px 抖动出翼拖拽落点线、加权等宽瀑布流零拦腰截断、明暗双主题语义一致。
+
+### H. v4.8.12 练习与模拟测验工作台专项治理门禁（Rule 22）
+- [ ] **单时钟融合与自适应长思考保护**：`ExamWorkbench.tsx` 严禁挂载独立 `<StudyFocusTimerBadge>` 或硬编码 `45_000` ms 闲置阈值；统一通过 `exam-unified-clock` 单时钟 + `resolveExamQuestionIdleLimitSec`（客观 120–240s / 主观 300–600s）、`90s` 可见失焦宽限与同题作答回溯追认防误扣。
+- [ ] **严格 CBT 全屏模考与原生复制**：切换模考先经 `<ExamBriefingDialog>` 确认再进全屏并置位 `strictExamMode`；`GlobalPreferencesCluster` 自动隐藏 AI 助教并屏蔽 `Alt+A`，`SelectionAskBar` 静默退场且**零 `preventDefault()`** 保障原生划词与 `Ctrl+C` 复制；交卷/退场自动归零。
+- [ ] **题头语义收口与 5 色标签同步**：自信度使用可反选 `role="radiogroup"` 芯片（严禁 `<SegmentedControl>`）；存疑标记统一使用 `<DoubtTriangleFlagIcon>` + `标记存疑 (F)`（交卷自动清零）；五色自定义标签经 `<QuestionTagPicker>` 与 Dexie v6 实时双向同步至 `ErrorNotebook`，错题筛选组合框仅接受已登记 `usageCount > 0` 标签（零幽灵词条）。
+- [ ] **解耦草稿本抽屉 + 悬浮科学计算器**：移除旧 `<Dialog open={scratchpadOpen}>` 弹窗，由右侧可调宽 `<ScratchpadDrawer>`（Fabric v6 + RDP/Delta/Gzip IndexedDB 24h TTL）配合顶部避让导航条（`exam-nav-avoidance-strip`）与零 `eval` `<FloatingCalculatorWindow>`（跨画布自动键盘路由、输入文本 100% 让出焦点）协同作业，全部受 `audit:ui` Rule 22 静态门禁护航。
 
 ---
 
