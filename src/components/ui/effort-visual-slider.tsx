@@ -5,6 +5,7 @@ import type { AiReasoningEffort } from '@/engine/ai-config';
 import type { ThinkingDialLevel } from '@/engine/ai-thinking';
 import {
   applyMagneticDetentRatio,
+  buildAlignedFillTransform,
   computeKnobDeformation,
   generateMeteorParticles,
   getMeteorTierConfig,
@@ -140,14 +141,14 @@ export const DIAL_LEVELS: readonly EffortStopOption<ThinkingDialLevel>[] = [
   },
 ] as const;
 
-/** Progressive capsule gradients: Off -> Minimal Mint -> Low Sky -> Med Indigo -> High Blue-Violet -> Max Neon Blue-Violet */
-const STOP_GRADIENTS: readonly string[] = [
-  'linear-gradient(90deg, #94A3B8 0%, #64748B 100%)',
-  'linear-gradient(90deg, #34D399 0%, #10B981 100%)',
-  'linear-gradient(90deg, #38BDF8 0%, #0EA5E9 100%)',
-  'linear-gradient(90deg, #3B82F6 0%, #6366F1 100%)',
-  'linear-gradient(90deg, #4F46E5 0%, #7C3AED 100%)',
-  'linear-gradient(90deg, #2563EB 0%, #6366F1 42%, #8B5CF6 78%, #A855F7 100%)',
+/** Dual-tuned Light/Dark theme-adaptive CSS gradient tokens defined in `tokens.css` */
+const STOP_GRADIENT_VARS: readonly string[] = [
+  'var(--sk-effort-grad-0)',
+  'var(--sk-effort-grad-1)',
+  'var(--sk-effort-grad-2)',
+  'var(--sk-effort-grad-3)',
+  'var(--sk-effort-grad-4)',
+  'var(--sk-effort-grad-5)',
 ];
 
 export interface EffortVisualSliderProps<T extends string = AiReasoningEffort> {
@@ -169,14 +170,15 @@ export interface EffortVisualSliderProps<T extends string = AiReasoningEffort> {
 }
 
 /**
- * Codex-style 100% compositor-only meteor capsule thinking-effort slider.
+ * Codex-style 100% compositor-only night-sky starry thinking-effort slider.
  * - Zero layout thrashing: `transform: translate3d` + opacity layers + cached `trackRect` on `pointerdown`
- * - Zero inline `data:` URIs: pure CSS gradients & deterministic meteor streaks in `tokens.css`
- * - Tiered dual-side meteor flow (trailing wake + right incoming stream + high-tier outer wings)
- *   whose particle density & velocity ramp monotonically with effort level
+ * - Zero inline `data:` URIs: pure CSS night-sky nebula gradients & circular starlight dots strictly inside the track
+ * - Zero particles below Medium; star particles strictly originate behind the white knob (never ahead of it)
+ * - Flush full-height circular knob (`30px` standard / `25px` compact) whose center aligns 100% with the
+ *   filled capsule's right semicircular cap center and every stop tick (zero gap at intermediate or Max stops)
+ * - Dual-tuned Light (soft twilight) & Dark (deep cosmic) gradients
  * - Magnetic cubic detent gravity + boundary rubber-band overdrag + 60/120Hz rAF spring tracking
- *   + CSS `linear()` damped spring settle & detent snap micro-pulse
- * - +25% tactile track geometry (`30px` normal / `25px` compact) with `>= 44px` coarse-pointer hit area
+ *   + CSS `linear()` damped spring settle & `>= 44px` coarse-pointer hit area
  */
 export function EffortVisualSlider<T extends string = AiReasoningEffort>({
   value,
@@ -193,6 +195,7 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
 }: EffortVisualSliderProps<T>) {
   const { locale } = useI18n();
   const isEn = locale === 'en';
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const knobRailRef = useRef<HTMLDivElement | null>(null);
@@ -206,6 +209,8 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
   const targetPctRef = useRef<number>(0);
   const pendingValueRef = useRef<T>(value);
   const snapTimerRef = useRef<number | null>(null);
+  const handleDragClientXRef = useRef<(clientX: number, commitImmediately: boolean) => void>(() => {});
+  const finishPointerDragRef = useRef<(clientX?: number) => void>(() => {});
 
   const list = (stops ?? (EFFORT_LEVELS as unknown as readonly EffortStopOption<T>[])) as readonly EffortStopOption<T>[];
 
@@ -221,6 +226,11 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
   const activeMeta = list[activeIdx] ?? list[0];
   const settledPct = list.length > 1 ? (activeIdx / (list.length - 1)) * 100 : 0;
 
+  // Flush full-height concentric geometry: knob diameter === track height (zero top/bottom gap)
+  const trackHeightClass = compact ? 'h-[25px]' : 'h-[30px]';
+  const thumbSizePx = compact ? 25 : 30;
+  const tickSizeClass = compact ? 'h-1 w-1' : 'h-1.5 w-1.5';
+
   const [isDragging, setIsDragging] = useState(false);
   const [springDriven, setSpringDriven] = useState(false);
   const [keyboardStep, setKeyboardStep] = useState(false);
@@ -232,23 +242,27 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
   }, []);
 
   /** Directly paint compositor transforms on DOM refs (zero React re-renders & zero CSS var inheritance recalc). */
-  const applyVisualPosition = useCallback((pct: number, overdragPx = 0, velPctPerSec = 0) => {
-    const clampedFillPct = Math.max(12, Math.min(100, pct));
-    const clampedKnobPct = Math.max(-2.4, Math.min(102.4, pct));
-    if (fillRef.current) {
-      fillRef.current.style.transform = `translate3d(${(clampedFillPct - 100).toFixed(3)}%, 0, 0)`;
-    }
-    if (knobRailRef.current) {
-      knobRailRef.current.style.transform = `translate3d(${clampedKnobPct.toFixed(3)}%, 0, 0)`;
-    }
-    if (trackRef.current) {
-      trackRef.current.style.transform = `translate3d(${overdragPx.toFixed(2)}px, 0, 0)`;
-    }
-    if (knobCoreRef.current) {
-      const deform = computeKnobDeformation(velPctPerSec, draggingRef.current);
-      knobCoreRef.current.style.transform = `translate3d(0, -50%, 0) scale(${deform.scaleX}, ${deform.scaleY})`;
-    }
-  }, []);
+  const applyVisualPosition = useCallback(
+    (pct: number, overdragPx = 0, velPctPerSec = 0) => {
+      const clampedPct = Math.max(0, Math.min(100, pct));
+      const clampedKnobPct = Math.max(-2.2, Math.min(102.2, pct));
+      if (fillRef.current) {
+        fillRef.current.style.transform = buildAlignedFillTransform(clampedPct, thumbSizePx);
+        fillRef.current.style.opacity = clampedPct <= 0.35 ? '0' : '1';
+      }
+      if (knobRailRef.current) {
+        knobRailRef.current.style.transform = `translate3d(${clampedKnobPct.toFixed(3)}%, 0, 0)`;
+      }
+      if (shellRef.current) {
+        shellRef.current.style.transform = `translate3d(${overdragPx.toFixed(2)}px, 0, 0)`;
+      }
+      if (knobCoreRef.current) {
+        const deform = computeKnobDeformation(velPctPerSec, draggingRef.current);
+        knobCoreRef.current.style.transform = `translate3d(0, -50%, 0) scale(${deform.scaleX}, ${deform.scaleY})`;
+      }
+    },
+    [thumbSizePx],
+  );
 
   const stopSpringLoop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -257,6 +271,34 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
     }
     lastFrameMsRef.current = null;
   }, []);
+
+  const detachWindowDragListeners = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    window.removeEventListener('pointermove', onWindowPointerMove);
+    window.removeEventListener('pointerup', onWindowPointerUp);
+    window.removeEventListener('pointercancel', onWindowPointerCancel);
+    window.removeEventListener('blur', onWindowBlur);
+  }, []);
+
+  function onWindowPointerMove(e: PointerEvent) {
+    if (!draggingRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    handleDragClientXRef.current(e.clientX, false);
+  }
+  function onWindowPointerUp(e: PointerEvent) {
+    if (!draggingRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    finishPointerDragRef.current(e.clientX);
+  }
+  function onWindowPointerCancel(e: PointerEvent) {
+    if (!draggingRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    finishPointerDragRef.current();
+  }
+  function onWindowBlur() {
+    if (!draggingRef.current) return;
+    finishPointerDragRef.current();
+  }
 
   const triggerDetentFeedback = useCallback((idx: number) => {
     setSnapEvent((prev) => ({ idx, seq: (prev?.seq ?? 0) + 1 }));
@@ -267,7 +309,6 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
       snapTimerRef.current = null;
       setSnapEvent(null);
     }, 260);
-    // Subtle haptic tick on touch devices that support Web Vibration (no-op on desktop)
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(6);
@@ -291,8 +332,6 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
         const dtSec = lastFrameMsRef.current === null ? 0.016 : (now - lastFrameMsRef.current) / 1000;
         lastFrameMsRef.current = now;
 
-        // Higher stiffness & damping while dragging for taut magnetic resistance;
-        // slightly livelier underdamped spring on release for tactile snap-in settle.
         const stiffness = draggingRef.current ? 640 : 460;
         const damping = draggingRef.current ? 40 : 27;
         const { state, settled } = stepSpringScalar(
@@ -334,45 +373,14 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
     if (!draggingRef.current && !springDriven) {
       targetPctRef.current = settledPct;
       springStateRef.current = { pos: settledPct, vel: 0 };
-      if (trackRef.current) {
-        trackRef.current.style.transform = 'translate3d(0px, 0, 0)';
+      if (shellRef.current) {
+        shellRef.current.style.transform = 'translate3d(0px, 0, 0)';
       }
       if (knobCoreRef.current) {
         knobCoreRef.current.style.transform = 'translate3d(0, -50%, 0) scale(1, 1)';
       }
     }
   }, [value, settledPct, springDriven]);
-
-  const handleDragClientXRef = useRef<(clientX: number, commitImmediately: boolean) => void>(() => {});
-  const finishPointerDragRef = useRef<(clientX?: number) => void>(() => {});
-
-  const detachWindowDragListeners = useCallback(() => {
-    if (typeof window === 'undefined') return;
-    window.removeEventListener('pointermove', onWindowPointerMove);
-    window.removeEventListener('pointerup', onWindowPointerUp);
-    window.removeEventListener('pointercancel', onWindowPointerCancel);
-    window.removeEventListener('blur', onWindowBlur);
-  }, []);
-
-  function onWindowPointerMove(e: PointerEvent) {
-    if (!draggingRef.current) return;
-    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
-    handleDragClientXRef.current(e.clientX, false);
-  }
-  function onWindowPointerUp(e: PointerEvent) {
-    if (!draggingRef.current) return;
-    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
-    finishPointerDragRef.current(e.clientX);
-  }
-  function onWindowPointerCancel(e: PointerEvent) {
-    if (!draggingRef.current) return;
-    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
-    finishPointerDragRef.current();
-  }
-  function onWindowBlur() {
-    if (!draggingRef.current) return;
-    finishPointerDragRef.current();
-  }
 
   useEffect(() => {
     return () => {
@@ -413,11 +421,11 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
       const rect = trackRectRef.current ?? trackRef.current?.getBoundingClientRect() ?? null;
       if (!rect || rect.width <= 0) return;
 
-      const rawRatio = (clientX - rect.left) / rect.width;
+      const travelWidth = Math.max(1, rect.width - thumbSizePx);
+      const rawRatio = (clientX - (rect.left + thumbSizePx / 2)) / travelWidth;
       const magnetic = applyMagneticDetentRatio(rawRatio, list.length, 0.58);
       targetPctRef.current = magnetic.visualRatio * 100;
 
-      // Kick smooth rAF physics loop to follow magnetic target with tactile damping
       startSpringLoop();
 
       const resolved = resolveNearestAllowed(rawRatio);
@@ -431,7 +439,7 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
         triggerDetentFeedback(resolved.idx);
       }
     },
-    [disabled, list.length, onChange, resolveNearestAllowed, startSpringLoop, triggerDetentFeedback, value],
+    [disabled, list.length, onChange, resolveNearestAllowed, startSpringLoop, thumbSizePx, triggerDetentFeedback, value],
   );
 
   const finishPointerDrag = useCallback(
@@ -446,7 +454,6 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
       trackRectRef.current = null;
       setIsDragging(false);
 
-      // Compute exact settled stop pct for the committed value and spring-snap cleanly into the detent
       const committedIdx = Math.max(
         0,
         list.findIndex((item) => item.value === pendingValueRef.current),
@@ -479,41 +486,25 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
     }
   };
 
-  // Tiered meteor particle system: higher tier => strictly denser & faster particles on both sides
+  // Tiered inside-track starfield: strictly ZERO below Medium (activeIdx < 3), denser & faster across Medium/High/Max
   const meteorTier = resolveMeteorTier(activeIdx, list.length, disabled);
   const meteorCfg = getMeteorTierConfig(meteorTier);
-  const leftParticles = useMemo(
-    () => generateMeteorParticles(meteorCfg.leftCount, 1, meteorTier),
-    [meteorCfg.leftCount, meteorTier],
-  );
-  const rightParticles = useMemo(
-    () => generateMeteorParticles(meteorCfg.rightCount, 2, meteorTier),
-    [meteorCfg.rightCount, meteorTier],
-  );
-  const wingParticles = useMemo(
-    () => generateMeteorParticles(meteorCfg.wingCount, 3, meteorTier),
-    [meteorCfg.wingCount, meteorTier],
+  const stars = useMemo(
+    () => generateMeteorParticles(meteorCfg.starCount, 1, meteorTier),
+    [meteorCfg.starCount, meteorTier],
   );
 
-  // Ambient stardust activates at medium/high/max (index >= 3) when enabled
-  const starsActive = !disabled && activeIdx >= 3;
-  const highEnergyOpacity = disabled ? 0 : Math.max(0, Math.min(1, (activeIdx - 2) / 3));
-  const gradientBg = STOP_GRADIENTS[Math.min(STOP_GRADIENTS.length - 1, Math.max(0, activeIdx))];
-
-  const trackHeightClass = compact ? 'h-[25px]' : 'h-[30px]';
-  const thumbSizePx = compact ? 19 : 22;
-  const thumbPadPx = compact ? 3 : 4;
-  const tickSizeClass = compact ? 'h-1 w-1' : 'h-1.5 w-1.5';
+  const starsActive = meteorTier >= 1;
+  const isMaxStop = !disabled && list.length > 1 && activeIdx === list.length - 1;
+  const gradientBg = STOP_GRADIENT_VARS[Math.min(STOP_GRADIENT_VARS.length - 1, Math.max(0, activeIdx))];
 
   const knobGlowShadow = disabled
     ? 'none'
-    : meteorTier >= 4
-      ? '0 0 14px rgba(196, 181, 253, 0.95), 0 0 6px rgba(255, 255, 255, 0.95), 0 2px 6px rgba(15, 23, 42, 0.3)'
-      : meteorTier === 3
-        ? '0 0 10px rgba(129, 140, 248, 0.8), 0 0 4px rgba(255, 255, 255, 0.9), 0 2px 5px rgba(15, 23, 42, 0.28)'
-        : meteorTier === 2
-          ? '0 0 7px rgba(96, 165, 250, 0.6), 0 2px 5px rgba(15, 23, 42, 0.24)'
-          : '0 2px 5px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.08)';
+    : meteorTier >= 3
+      ? '0 0 0 1px rgba(148, 163, 184, 0.34), 0 2px 6px rgba(15, 23, 42, 0.14), 0 0 8px rgba(139, 92, 246, 0.28)'
+      : meteorTier === 2
+        ? '0 0 0 1px rgba(148, 163, 184, 0.34), 0 2px 5px rgba(15, 23, 42, 0.13), 0 0 6px rgba(99, 102, 241, 0.22)'
+        : '0 0 0 1px rgba(148, 163, 184, 0.34), 0 2px 4px rgba(15, 23, 42, 0.12)';
 
   return (
     <div
@@ -592,210 +583,156 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
           disabled ? 'cursor-not-allowed' : isDragging ? 'cursor-grabbing' : 'cursor-pointer',
         )}
       >
-        {/* Outer Flanking Meteor Wing Layer (active at tier >= 2; safely contained inside hit-area padding) */}
-        {wingParticles.length > 0 && (
-          <div
-            aria-hidden="true"
-            data-testid={testId ? `${testId}-meteor-wings` : undefined}
-            className="sk-codex-wing-layer"
-          >
-            {wingParticles.map((p) => {
-              const durSec = Number((meteorCfg.baseDurationSec / p.speedFactor).toFixed(2));
-              const delaySec = Number((-p.delayFrac * durSec).toFixed(2));
-              // Spread flank streaks across active energy span & right up to the comet head
-              const minSpan = Math.max(22, settledPct * 0.42);
-              const maxSpan = Math.min(98, Math.max(minSpan + 18, settledPct + 4));
-              const spanFrac = wingParticles.length > 1 ? p.id / (wingParticles.length - 1) : 1;
-              const anchorLeft = Number((minSpan + spanFrac * (maxSpan - minSpan)).toFixed(1));
-              const rimOffset = 1 + (p.id % 3) * 1.5;
-              return (
-                <span
-                  key={`w-${meteorTier}-${p.id}`}
-                  className="sk-codex-wing-streak"
-                  data-variant={p.variant}
-                  style={
-                    {
-                      left: `${anchorLeft}%`,
-                      top: p.flank < 0 ? `${rimOffset}px` : undefined,
-                      bottom: p.flank > 0 ? `${rimOffset}px` : undefined,
-                      width: `${Math.round(p.lengthPx * 1.2)}px`,
-                      height: `${p.sizePx}px`,
-                      '--sk-p-dur': `${durSec}s`,
-                      '--sk-p-delay': `${delaySec}s`,
-                      '--sk-p-alpha': String(p.opacity),
-                      '--sk-wing-travel': `${compact ? 128 : 185}px`,
-                    } as React.CSSProperties
-                  }
-                />
-              );
-            })}
-          </div>
-        )}
-
-        {/* Codex Full-Width Starry Meteor Capsule Track (30px normal / 25px compact) */}
+        {/* Unified Overdrag Shell containing Track + Flush Full-Height Knob */}
         <div
-          ref={trackRef}
-          role="slider"
-          tabIndex={disabled ? -1 : 0}
-          aria-label={isEn ? 'Thinking effort level' : '思考强度档位'}
-          aria-valuemin={0}
-          aria-valuemax={list.length - 1}
-          aria-valuenow={activeIdx}
-          aria-valuetext={isEn ? activeMeta.labelEn : activeMeta.labelZh}
+          ref={shellRef}
           data-dragging={isDragging ? 'true' : 'false'}
-          data-meteor-tier={meteorTier}
-          onKeyDown={(e) => {
-            if (disabled) return;
-            if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              stepDirection(1);
-            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-              e.preventDefault();
-              stepDirection(-1);
-            }
-          }}
-          className={cn(
-            'sk-codex-slider-track relative w-full overflow-hidden rounded-full border border-border-strong/75 bg-surface-subtle/90 shadow-inner touch-none',
-            'focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            trackHeightClass,
-            disabled ? 'cursor-not-allowed' : isDragging ? 'cursor-grabbing' : 'cursor-pointer',
-          )}
+          className={cn('sk-codex-slider-shell relative w-full', trackHeightClass)}
         >
-          {/* Right-Side Incoming Meteor Stream (flows leftward toward the comet knob across the track) */}
-          {rightParticles.length > 0 && (
+          {/* Codex Full-Width Night-Sky Capsule Track (zero border inset so fill height === knob diameter === 30px/25px) */}
+          <div
+            ref={trackRef}
+            role="slider"
+            tabIndex={disabled ? -1 : 0}
+            aria-label={isEn ? 'Thinking effort level' : '思考强度档位'}
+            aria-valuemin={0}
+            aria-valuemax={list.length - 1}
+            aria-valuenow={activeIdx}
+            aria-valuetext={isEn ? activeMeta.labelEn : activeMeta.labelZh}
+            data-dragging={isDragging ? 'true' : 'false'}
+            data-meteor-tier={meteorTier}
+            onKeyDown={(e) => {
+              if (disabled) return;
+              if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                stepDirection(1);
+              } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                stepDirection(-1);
+              }
+            }}
+            className={cn(
+              'sk-codex-slider-track relative h-full w-full overflow-hidden rounded-full bg-surface-subtle/90 ring-1 ring-inset ring-border-strong/70 shadow-inner touch-none',
+              'focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              disabled ? 'cursor-not-allowed' : isDragging ? 'cursor-grabbing' : 'cursor-pointer',
+            )}
+          >
+            {/* Full-Width Translated Night-Sky Fill: right semicircular cap center aligns 100% with knob center & active tick */}
             <div
-              aria-hidden="true"
-              data-testid={testId ? `${testId}-meteor-right` : undefined}
-              className="sk-codex-meteor-layer"
-              style={{ left: `${Math.max(12, settledPct - 4)}%`, right: 0 }}
+              ref={fillRef}
+              className="sk-codex-slider-fill"
+              data-dragging={isDragging ? 'true' : 'false'}
+              data-spring-driven={springDriven ? 'true' : 'false'}
+              data-keyboard-step={keyboardStep ? 'true' : 'false'}
+              style={{
+                ...(isDragging || springDriven
+                  ? {}
+                  : {
+                      transform: buildAlignedFillTransform(settledPct, thumbSizePx),
+                      opacity: settledPct <= 0.35 ? 0 : 1,
+                    }),
+                background: gradientBg,
+              }}
             >
-              {rightParticles.map((p) => {
-                const durSec = Number(((meteorCfg.baseDurationSec * 1.08) / p.speedFactor).toFixed(2));
-                const delaySec = Number((-p.delayFrac * durSec).toFixed(2));
+              {/* Cosmic Nebula Depth Veil (only active at Medium/High/Max) */}
+              {meteorTier >= 1 && (
+                <div
+                  className="sk-codex-nebula-veil"
+                  data-active="true"
+                  style={{ opacity: meteorCfg.nebulaOpacity }}
+                />
+              )}
+
+              {/* Static Pure-CSS Radial-Gradient Twinkling Backdrop Stars (strictly behind knob, zero data: URI) */}
+              <div
+                className="sk-codex-slider-stars pointer-events-none absolute top-0 bottom-0 left-0"
+                style={{ right: thumbSizePx }}
+                data-active={starsActive ? 'true' : 'false'}
+              />
+
+              {/* Inside-Track Circular Starfield Stream (strictly behind the white knob; ZERO below Medium) */}
+              {stars.length > 0 && (
+                <div
+                  aria-hidden="true"
+                  data-testid={testId ? `${testId}-stars` : undefined}
+                  className="sk-codex-star-layer"
+                  style={{ right: thumbSizePx }}
+                >
+                  {stars.map((p) => {
+                    const durSec = Number((meteorCfg.baseDurationSec / p.speedFactor).toFixed(2));
+                    const delaySec = Number((-p.delayFrac * durSec).toFixed(2));
+                    return (
+                      <span
+                        key={`s-${meteorTier}-${p.id}`}
+                        className="sk-codex-star-dot"
+                        data-variant={p.variant}
+                        data-hero={p.heroStar ? 'true' : 'false'}
+                        style={
+                          {
+                            top: `${p.yPct}%`,
+                            right: `${p.startOffsetPct}%`,
+                            width: `${p.sizePx}px`,
+                            height: `${p.sizePx}px`,
+                            '--sk-p-dur': `${durSec}s`,
+                            '--sk-p-delay': `${delaySec}s`,
+                            '--sk-p-alpha': String(p.opacity),
+                            '--sk-star-travel': `${compact ? 210 : 340}px`,
+                          } as React.CSSProperties
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Subtle Stop Ticks + Detent Snap Ping (centered on exact knob centers [R .. W - R]) */}
+            <div
+              className="pointer-events-none absolute inset-y-0 flex items-center justify-between"
+              style={{ left: thumbSizePx / 2, right: thumbSizePx / 2 }}
+            >
+              {list.map((opt, idx) => {
+                const allowed = isStopAllowed(opt.value);
+                const behindKnob = idx < activeIdx;
+                const atKnob = idx === activeIdx;
+                const isSnappedHere = snapEvent?.idx === idx;
+                const hideInPureStarfield = isMaxStop && behindKnob;
                 return (
-                  <span
-                    key={`r-${meteorTier}-${p.id}`}
-                    className="sk-codex-meteor-streak"
-                    data-side="right"
-                    data-variant={p.variant}
-                    style={
-                      {
-                        top: `${p.yPct}%`,
-                        width: `${Math.round(p.lengthPx * 0.92)}px`,
-                        height: `${p.sizePx}px`,
-                        '--sk-p-dur': `${durSec}s`,
-                        '--sk-p-delay': `${delaySec}s`,
-                        '--sk-p-alpha': String(Number((p.opacity * 0.84).toFixed(2))),
-                        '--sk-meteor-right-travel': `${compact ? 118 : 168}px`,
-                      } as React.CSSProperties
-                    }
-                  />
+                  <span key={opt.value || 'default'} className="relative flex items-center justify-center">
+                    <span
+                      data-tick-state={hideInPureStarfield ? 'hidden-max' : behindKnob ? 'behind' : atKnob ? 'active' : 'ahead'}
+                      className={cn(
+                        tickSizeClass,
+                        'rounded-full transition-[opacity,transform,background-color] duration-200',
+                        hideInPureStarfield
+                          ? 'bg-white/30 opacity-0 scale-75'
+                          : !allowed
+                            ? 'bg-muted-foreground/25 opacity-40'
+                            : behindKnob
+                              ? 'bg-white/30'
+                              : atKnob
+                                ? 'bg-white/30 opacity-0'
+                                : 'bg-muted-foreground/40',
+                      )}
+                    />
+                    {isSnappedHere && (
+                      <span
+                        key={`ping-${snapEvent.seq}`}
+                        className="sk-codex-detent-ripple"
+                      />
+                    )}
+                  </span>
                 );
               })}
             </div>
-          )}
-
-          {/* Compositor-Only Translated Energy Fill Layer (translate3d, zero width animation) */}
-          <div
-            ref={fillRef}
-            className="sk-codex-slider-fill"
-            data-dragging={isDragging ? 'true' : 'false'}
-            data-spring-driven={springDriven ? 'true' : 'false'}
-            data-keyboard-step={keyboardStep ? 'true' : 'false'}
-            style={{
-              ...(isDragging || springDriven
-                ? {}
-                : { transform: `translate3d(${Math.max(12, settledPct) - 100}%, 0, 0)` }),
-              background: gradientBg,
-            }}
-          >
-            {/* Secondary High-Energy Opacity Layer */}
-            <div
-              className="pointer-events-none absolute inset-0 transition-opacity duration-200"
-              style={{
-                opacity: highEnergyOpacity,
-                background:
-                  'linear-gradient(90deg, rgba(37,99,235,0.92) 0%, rgba(99,102,241,0.96) 50%, rgba(139,92,246,1) 100%)',
-              }}
-            />
-            {/* Static Pure-CSS Radial-Gradient Stardust Layer (zero data: URI) */}
-            <div
-              className="sk-codex-slider-stars pointer-events-none absolute inset-0"
-              data-active={starsActive ? 'true' : 'false'}
-            />
-            {/* Left-Side Trailing Meteor Wake (streaks leftward behind the circular comet knob) */}
-            {leftParticles.length > 0 && (
-              <div
-                aria-hidden="true"
-                data-testid={testId ? `${testId}-meteor-left` : undefined}
-                className="sk-codex-meteor-layer"
-              >
-                {leftParticles.map((p) => {
-                  const durSec = Number((meteorCfg.baseDurationSec / p.speedFactor).toFixed(2));
-                  const delaySec = Number((-p.delayFrac * durSec).toFixed(2));
-                  // Stagger right-edge launch offset (0..38%) so full track stays alive even on wide containers
-                  const rightOffsetPct = Number(((p.id % 5) * 9.5).toFixed(1));
-                  return (
-                    <span
-                      key={`l-${meteorTier}-${p.id}`}
-                      className="sk-codex-meteor-streak"
-                      data-side="left"
-                      data-variant={p.variant}
-                      style={
-                        {
-                          top: `${p.yPct}%`,
-                          right: `${rightOffsetPct}%`,
-                          width: `${p.lengthPx}px`,
-                          height: `${p.sizePx}px`,
-                          '--sk-p-dur': `${durSec}s`,
-                          '--sk-p-delay': `${delaySec}s`,
-                          '--sk-p-alpha': String(p.opacity),
-                          '--sk-meteor-travel': `${compact ? 210 : 360}px`,
-                        } as React.CSSProperties
-                      }
-                    />
-                  );
-                })}
-              </div>
-            )}
           </div>
 
-          {/* Subtle Stop Ticks + Detent Snap Ping */}
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-3">
-            {list.map((opt, idx) => {
-              const allowed = isStopAllowed(opt.value);
-              const passed = idx <= activeIdx;
-              const isSnappedHere = snapEvent?.idx === idx;
-              return (
-                <span key={opt.value || 'default'} className="relative flex items-center justify-center">
-                  <span
-                    className={cn(
-                      tickSizeClass,
-                      'rounded-full transition-transform duration-150',
-                      !allowed
-                        ? 'bg-muted-foreground/25 opacity-40'
-                        : passed
-                          ? 'bg-white/80 scale-105'
-                          : 'bg-muted-foreground/35',
-                    )}
-                  />
-                  {isSnappedHere && (
-                    <span
-                      key={`ping-${snapEvent.seq}`}
-                      className="sk-codex-detent-ripple"
-                    />
-                  )}
-                </span>
-              );
-            })}
-          </div>
-
-          {/* Pure White Tactile Comet Knob (Positioned via compositor transform inside padded track) */}
+          {/* Flush Full-Height Pure White Circular Knob (same exact height & radius as capsule, zero top/bottom/end gap) */}
           <div
             className="pointer-events-none absolute inset-y-0"
             style={{
-              left: thumbPadPx,
-              right: thumbPadPx + thumbSizePx,
+              left: 0,
+              right: thumbSizePx,
             }}
           >
             <div
@@ -810,18 +747,6 @@ export function EffortVisualSlider<T extends string = AiReasoningEffort>({
                   : { transform: `translate3d(${settledPct}%, 0, 0)` }
               }
             >
-              {/* Directional Comet Tail directly behind the circular knob */}
-              <span
-                aria-hidden="true"
-                className="sk-codex-comet-tail"
-                data-active={meteorTier >= 2 ? 'true' : 'false'}
-                style={{
-                  left: Math.max(-meteorCfg.tailLengthPx, -44) + thumbSizePx * 0.5,
-                  right: 'auto',
-                  width: `${meteorCfg.tailLengthPx}px`,
-                  opacity: meteorCfg.haloOpacity,
-                }}
-              />
               <span
                 ref={knobCoreRef}
                 data-dragging={isDragging ? 'true' : 'false'}

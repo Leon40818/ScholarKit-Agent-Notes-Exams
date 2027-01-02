@@ -13,7 +13,7 @@
 ![React 19](https://img.shields.io/badge/React-19-149eca)
 ![Vite 8](https://img.shields.io/badge/Vite-8-646cff)
 ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-3178c6)
-![Tests](https://img.shields.io/badge/Tests-248_Passing-10b981)
+![Tests](https://img.shields.io/badge/Tests-252_Passing-10b981)
 ![Themes](https://img.shields.io/badge/Themes-22_Curated_ACV-6366f1)
 ![UI Governance](https://img.shields.io/badge/UI_Governance-C1--C13_%C2%B7_21_Rules-0ea5e9)
 
@@ -390,7 +390,7 @@ pnpm run dev
 pnpm run dev:storybook
 
 # 5. Run full release gate (check, compile, typecheck, 21-rule UI governance & feature-map audits,
-#    248 TS tests, and Studio + Portable + Demo + Storybook production builds)
+#    252 TS tests, and Studio + Portable + Demo + Storybook production builds)
 pnpm run verify:release
 ```
 
@@ -456,7 +456,7 @@ $env:SCHOLARKIT_ROOT = "C:\path\to\ScholarKit-Agent-Notes-Exams"
 ```text
 ScholarKit-Agent-Notes-Exams/
 ├── .github/workflows/
-│   ├── ci.yml                     # CI verify: check, typecheck, 21-rule UI governance, 248 TS tests, builds & Python skill tests
+│   ├── ci.yml                     # CI verify: check, typecheck, 21-rule UI governance, 252 TS tests, builds & Python skill tests
 │   └── pages.yml                  # Automated GitHub Pages deployment (Studio + /demo.html + /portable.html + /storybook/)
 ├── courses/
 │   ├── ml-transformer-demo/       # AI301 4-week flagship course (24 concepts) + SVGs + 2 high-sample mock exams (48 Qs)
@@ -480,7 +480,7 @@ ScholarKit-Agent-Notes-Exams/
 │   ├── entries/                   # studio-main.tsx, portable-main.tsx, analytics-demo-main.tsx, storybook-main.tsx
 │   ├── storybook/                 # Native Vite 8 Component & 9-Page Alignment Storybook Studio
 │   └── lib/                       # Mastery, 22 ACV themes, minimal-path patch engine, rule-routed diagnostics, study timer & i18n
-├── tests/                         # 36 test suites (248 passing tests covering v2.0–v4.8.10)
+├── tests/                         # 37 test suites (252 passing tests covering v2.0–v4.8.11)
 ├── NOTICE.md                      # MIT license declaration & clean-room design inspiration attribution
 └── skills/                        # Portable lecture-notes-making & course-exam-making agent skills
 ```

@@ -1,49 +1,44 @@
 /**
- * Physics & deterministic particle field utilities for Codex-style EffortVisualSlider.
+ * Physics & deterministic night-sky starfield particle utilities for Codex-style EffortVisualSlider.
  * - Zero external dependencies, 100% deterministic (SSR/hydration-safe, zero Math.random jitter)
+ * - Strictly inside-track star particles behind the knob ONLY (never ahead of the white knob)
+ * - Zero particles below Medium (index < 3); monotonically denser & faster across Medium / High / Max
  * - Cubic magnetic detent gravity well + asymptotic rubber-band boundary damping
  * - Semi-implicit Euler spring integrator for smooth 60/120Hz velocity-damped knob tracking
- * - Tiered meteor stream density & velocity progression (higher effort = denser & faster)
  */
 
-export type MeteorIntensityTier = 0 | 1 | 2 | 3 | 4;
+export type MeteorIntensityTier = 0 | 1 | 2 | 3;
 
 export interface MeteorTierConfig {
   tier: MeteorIntensityTier;
-  /** Trailing comet-wake particles streaking leftward inside the filled energy bar */
-  leftCount: number;
-  /** Ahead/incoming ambient particles streaming toward the knob on the right track side */
-  rightCount: number;
-  /** Subtle outer wing streaks flanking the top/bottom capsule edges at high effort */
-  wingCount: number;
-  /** Base loop duration in seconds (smaller = faster meteor stream) */
+  /** Circular luminous star particles flowing leftward inside the filled capsule behind the knob */
+  starCount: number;
+  /** Base loop duration in seconds (smaller = faster star stream) */
   baseDurationSec: number;
   /** Relative velocity multiplier for telemetry & visual scaling */
   speedMultiplier: number;
-  /** Comet head halo intensity (0..1) */
-  haloOpacity: number;
-  /** Trailing directional comet tail length behind the circular knob (px) */
-  tailLengthPx: number;
+  /** Subtle internal nebula shimmer intensity (0..1) */
+  nebulaOpacity: number;
 }
 
 export interface MeteorParticleSpec {
   id: number;
-  /** Vertical placement in percentage (14..86) */
+  /** Vertical placement in percentage (14..86) strictly inside the capsule */
   yPct: number;
-  /** Negative phase offset fraction in [0, 1) so particles are already mid-flight on mount */
+  /** Horizontal launch stagger offset in percentage behind the knob (0..62%) */
+  startOffsetPct: number;
+  /** Negative phase offset fraction in [0, 1) so stars are already mid-flight on mount */
   delayFrac: number;
-  /** Streak tail length in px */
-  lengthPx: number;
-  /** Core thickness in px */
+  /** Circular star diameter in px (1.4..3.8) */
   sizePx: number;
-  /** Relative per-particle speed factor for parallax depth */
+  /** Relative per-particle speed factor for parallax depth (brighter/larger stars drift faster) */
   speedFactor: number;
   /** Peak opacity */
   opacity: number;
-  /** Color tint slot */
-  variant: 'core' | 'cyan' | 'violet';
-  /** For outer wing particles: top (-1) or bottom (+1) flank */
-  flank: -1 | 1;
+  /** Starlight tint slot */
+  variant: 'core' | 'ice' | 'lavender';
+  /** Whether this star carries a brighter hero twinkle halo */
+  heroStar: boolean;
 }
 
 export interface MagneticDetentSample {
@@ -70,75 +65,53 @@ export interface KnobDeformation {
 const TIER_CONFIGS: readonly MeteorTierConfig[] = [
   {
     tier: 0,
-    leftCount: 0,
-    rightCount: 0,
-    wingCount: 0,
+    starCount: 0,
     baseDurationSec: 0,
     speedMultiplier: 0,
-    haloOpacity: 0,
-    tailLengthPx: 0,
+    nebulaOpacity: 0,
   },
   {
+    // Medium (均衡): gentle emerging twilight starfield
     tier: 1,
-    leftCount: 4,
-    rightCount: 2,
-    wingCount: 0,
-    baseDurationSec: 2.9,
-    speedMultiplier: 0.65,
-    haloOpacity: 0.22,
-    tailLengthPx: 14,
-  },
-  {
-    tier: 2,
-    leftCount: 9,
-    rightCount: 5,
-    wingCount: 4,
-    baseDurationSec: 1.9,
+    starCount: 12,
+    baseDurationSec: 2.35,
     speedMultiplier: 1.0,
-    haloOpacity: 0.48,
-    tailLengthPx: 22,
+    nebulaOpacity: 0.45,
   },
   {
+    // High (深度): richer faster night-sky starflow
+    tier: 2,
+    starCount: 24,
+    baseDurationSec: 1.4,
+    speedMultiplier: 1.7,
+    nebulaOpacity: 0.78,
+  },
+  {
+    // Max (深度极限): dense brisk Codex cosmic night sky
     tier: 3,
-    leftCount: 15,
-    rightCount: 9,
-    wingCount: 8,
-    baseDurationSec: 1.22,
-    speedMultiplier: 1.6,
-    haloOpacity: 0.76,
-    tailLengthPx: 32,
-  },
-  {
-    tier: 4,
-    leftCount: 22,
-    rightCount: 14,
-    wingCount: 12,
-    baseDurationSec: 0.76,
-    speedMultiplier: 2.4,
-    haloOpacity: 1.0,
-    tailLengthPx: 44,
+    starCount: 38,
+    baseDurationSec: 0.86,
+    speedMultiplier: 2.55,
+    nebulaOpacity: 1.0,
   },
 ] as const;
 
 /**
- * Map a stop index in a multi-stop slider to a monotonic 0..4 meteor energy tier.
- * - Index 0..1 (Off/Auto, Minimal): calm (tier 0)
- * - Index 2 (Low): faint wake (tier 1)
- * - Index 3 (Medium): balanced meteor flow (tier 2)
- * - Index 4 (High): dense high-speed dual-side meteor flow + outer wings (tier 3)
- * - Index >= 5 (Max): peak supernova meteor stream (tier 4)
+ * Map a stop index in a multi-stop slider to a monotonic 0..3 starry energy tier.
+ * - Index < 3 (Off/Auto, Minimal, Low): calm — strictly ZERO particles (tier 0)
+ * - Index 3 (Medium / 均衡): gentle star drift (tier 1)
+ * - Index 4 (High / 深度): dense brisk cosmic starfield (tier 2)
+ * - Index >= 5 (Max / 深度极限): peak Codex night-sky starflow (tier 3)
  */
 export function resolveMeteorTier(
   activeIdx: number,
   totalStops: number,
   disabled: boolean,
 ): MeteorIntensityTier {
-  if (disabled || totalStops <= 1 || activeIdx <= 1) return 0;
-  if (activeIdx >= totalStops - 1 && totalStops >= 5) return 4;
-  if (activeIdx === 2) return 1;
-  if (activeIdx === 3) return 2;
-  if (activeIdx === 4) return 3;
-  return 4;
+  if (disabled || totalStops <= 1 || activeIdx < 3) return 0;
+  if (activeIdx === 3) return 1;
+  if (activeIdx === 4) return 2;
+  return 3;
 }
 
 export function getMeteorTierConfig(tier: MeteorIntensityTier): MeteorTierConfig {
@@ -146,8 +119,23 @@ export function getMeteorTierConfig(tier: MeteorIntensityTier): MeteorTierConfig
 }
 
 export function getTotalMeteorParticleCount(tier: MeteorIntensityTier): number {
-  const cfg = TIER_CONFIGS[tier];
-  return cfg.leftCount + cfg.rightCount + cfg.wingCount;
+  return TIER_CONFIGS[tier].starCount;
+}
+
+/**
+ * Compute pure-GPU CSS `translate3d` expression so the right semicircular end-cap center
+ * of the full-width filled track aligns 100% with the circular knob center and active detent tick:
+ *   rightEdge(p) = D + p * (W - D)  =>  translateX(p) = (p - 1) * (100% - D)
+ * - At p = 0: rightEdge = D, cap center = D/2 (flush under left knob; hidden cleanly via opacity)
+ * - At p = 1: rightEdge = W, cap center = W - D/2 (flush under right knob; zero gap at Max)
+ */
+export function buildAlignedFillTransform(pct: number, knobDiameterPx: number): string {
+  const ratio = Math.max(0, Math.min(1, pct / 100));
+  const delta = Number((ratio - 1).toFixed(5));
+  if (Math.abs(delta) < 1e-5) {
+    return 'translate3d(0px, 0, 0)';
+  }
+  return `translate3d(calc(${delta} * (100% - ${knobDiameterPx}px)), 0, 0)`;
 }
 
 /** Deterministic fractional hash in [0, 1) using golden-ratio Weyl sequences (zero jitter). */
@@ -162,45 +150,51 @@ export function generateMeteorParticles(
 ): MeteorParticleSpec[] {
   if (count <= 0 || tier === 0) return [];
   const particles: MeteorParticleSpec[] = [];
-  const variants: readonly ('core' | 'cyan' | 'violet')[] = ['core', 'cyan', 'violet'];
-  const lengthBoost = 1 + (tier - 1) * 0.24;
+  const variants: readonly ('core' | 'ice' | 'lavender')[] = ['core', 'core', 'ice', 'lavender'];
 
   for (let i = 0; i < count; i++) {
-    const n = i + 1 + seedOffset * 131;
+    const n = i + 1 + seedOffset * 137;
     const u1 = fract(n * 0.61803398875);
-    const u2 = fract(n * 0.75487766625 + 0.17);
-    const u3 = fract(n * 0.56984029099 + 0.43);
-    const u4 = fract(n * 0.41421356237 + 0.29);
+    const u2 = fract(n * 0.75487766625 + 0.19);
+    const u3 = fract(n * 0.56984029099 + 0.41);
+    const u4 = fract(n * 0.41421356237 + 0.27);
+    const u5 = fract(n * 0.32471795724 + 0.63);
 
-    // Stratify vertically across lanes so streaks never clump on one horizontal line
-    const laneY = ((i + 0.5) / count) * 70 + 15;
+    // Stratify vertically across the capsule height (14..86%) so stars sparkle evenly top-to-bottom
+    const laneY = ((i + 0.5) / count) * 68 + 16;
     const yJitter = (u1 - 0.5) * 14;
-    const yPct = Math.max(12, Math.min(88, laneY + yJitter));
+    const yPct = Math.max(14, Math.min(86, laneY + yJitter));
 
-    const baseLen = 5 + u3 * 9;
-    const lengthPx = Number((baseLen * lengthBoost).toFixed(1));
-    const sizePx = Number((1.4 + u4 * 1.4).toFixed(2));
-    const speedFactor = Number((0.76 + u3 * 0.56).toFixed(3));
-    const opacity = Number((0.52 + u4 * 0.46).toFixed(2));
-    const variant = variants[Math.floor(u1 * 3) % 3] ?? 'core';
+    // Distinct star size hierarchy matching Codex night sky: crisp pinpoints (1.4px) + medium (2.2px) + bright hero stars (2.9-3.8px)
+    const heroStar = u4 > 0.78;
+    const sizePx = heroStar
+      ? Number((2.9 + u3 * 0.9).toFixed(2))
+      : Number((1.35 + u4 * 1.35).toFixed(2));
+    // Parallax depth: larger brighter foreground stars stream slightly faster than distant dust
+    const speedFactor = Number((0.72 + (heroStar ? 0.34 : 0) + u3 * 0.44).toFixed(3));
+    const opacity = heroStar
+      ? Number((0.88 + u5 * 0.12).toFixed(2))
+      : Number((0.46 + u5 * 0.44).toFixed(2));
+    const variant = variants[Math.floor(u1 * variants.length) % variants.length] ?? 'core';
+    const startOffsetPct = Number((u5 * 62).toFixed(1));
 
     particles.push({
       id: i,
       yPct: Number(yPct.toFixed(1)),
+      startOffsetPct,
       delayFrac: Number(u2.toFixed(4)),
-      lengthPx,
       sizePx,
       speedFactor,
       opacity,
       variant,
-      flank: i % 2 === 0 ? -1 : 1,
+      heroStar,
     });
   }
   return particles;
 }
 
 /** Asymptotic iOS-style rubber-band resistance for overdrag beyond [0, 1]. */
-export function rubberBandOverdrag(excess: number, limit = 0.048, stiffness = 0.42): number {
+export function rubberBandOverdrag(excess: number, limit = 0.045, stiffness = 0.42): number {
   const abs = Math.abs(excess);
   if (abs === 0) return 0;
   const damped = (abs * stiffness * limit) / (abs * stiffness + limit);
@@ -290,17 +284,17 @@ export function stepSpringScalar(
 
 /**
  * Compute subtle liquid/comet squash-and-stretch deformation from horizontal velocity (% per sec).
- * Kept intentionally restrained (max +13% X / -7% Y) so the knob feels tactile without cartoonish wobble.
+ * Kept intentionally restrained (max +10% X / -5% Y) so the full-height circular knob stays crisp.
  */
 export function computeKnobDeformation(
   velPctPerSec: number,
   isDragging: boolean,
 ): KnobDeformation {
   const speed = Math.abs(velPctPerSec);
-  const stretch = Math.min(0.13, (speed / 650) * 0.13);
-  const dragPressBoost = isDragging ? 0.03 : 0;
+  const stretch = Math.min(0.1, (speed / 680) * 0.1);
+  const dragPressBoost = isDragging ? 0.02 : 0;
   return {
     scaleX: Number((1 + stretch + dragPressBoost).toFixed(4)),
-    scaleY: Number((1 - stretch * 0.55 + dragPressBoost * 0.5).toFixed(4)),
+    scaleY: Number((1 - stretch * 0.5 + dragPressBoost * 0.35).toFixed(4)),
   };
 }
