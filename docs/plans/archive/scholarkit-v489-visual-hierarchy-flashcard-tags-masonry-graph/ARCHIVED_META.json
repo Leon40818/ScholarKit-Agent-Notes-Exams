@@ -1,0 +1,27 @@
+{
+  "planId": "scholarkit-v489-visual-hierarchy-flashcard-tags-masonry-graph",
+  "finalVersion": "v1.2.0",
+  "archivedAt": "2027-01-02T06:42:38Z",
+  "archivedAtEpoch": 1798872158.8066685,
+  "ttlDays": 90,
+  "pin": false,
+  "forced": false,
+  "reason": "All tasks verified and archived cleanly.",
+  "taskSummary": {
+    "has_ledger": true,
+    "total": 14,
+    "done": 14,
+    "skipped": 0,
+    "in_progress": 0,
+    "awaiting_verify": 0,
+    "failed": 0,
+    "blocked": 0,
+    "pending": 0,
+    "unapproved_skips": 0,
+    "paused": false,
+    "all_verified": true,
+    "open_ids": [],
+    "active_work_ids": [],
+    "next_ready_ids": []
+  }
+}
