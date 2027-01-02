@@ -2,6 +2,8 @@ import type { CompiledCourse } from '@schema/index';
 import {
   clearBrowserStudyTables,
   replaceAllProgress,
+  setQuestionTags,
+  upsertQuestionTag,
   type AiMemoryRecord,
   type AiThreadRecord,
   type ConceptCollectionRecord,
@@ -10,9 +12,11 @@ import {
   type StoredFsrsCard,
   type UserSettingRecord,
 } from '@/engine/db';
+import { invalidateCourseQuestionTagsCache } from '@/hooks/use-question-tags';
 import {
   STUDY_COLOR_LEGENDS_SETTING_KEY,
   STUDY_COLOR_LEGENDS_SETTING_KIND,
+  type StudyColor,
   type StudyColorLegends,
 } from '@/lib/annotation-colors';
 import {
@@ -31,7 +35,7 @@ import { State } from 'ts-fsrs';
 import { buildAnalyticsDemoDataset } from './analytics-mock-data';
 
 export const SHOWCASE_SEED_STORAGE_KEY = 'scholarkit:showcase-seed:version';
-export const SHOWCASE_SEED_VERSION = 'v4.8.5-ai301-full-showcase-2';
+export const SHOWCASE_SEED_VERSION = 'v4.8.12-ai301-exam-workbench-1';
 
 /**
  * Sorts compiled courses so the flagship `ml-transformer-demo` (AI301) opens first,
@@ -1119,6 +1123,15 @@ export async function ensureShowcaseDemoSeeded(
     ],
   });
 
+  // Pre-seed v4.8.12 5-color custom question tags across showcase exams & wrong items
+  // so visitors can immediately experience tag badges, 5-color filtering & fuzzy combobox search.
+  try {
+    await seedShowcaseQuestionTags(courses, snapshot);
+    invalidateCourseQuestionTagsCache();
+  } catch {
+    // Non-fatal in restricted storage environments
+  }
+
   // Enable AI thread persistence in demo mode so pre-seeded showcase threads are immediately visible
   try {
     window.sessionStorage.setItem('scholarkit:ai-session-persist-threads:v1', 'true');
@@ -1128,4 +1141,84 @@ export async function ensureShowcaseDemoSeeded(
   }
 
   return true;
+}
+
+async function seedShowcaseQuestionTags(
+  courses: CompiledCourse[],
+  snapshot: ProgressSnapshot,
+): Promise<void> {
+  const ordered = orderShowcaseCourses(courses);
+  const tagSpecsByCourse: Record<string, Array<{ label: string; color: StudyColor }>> = {
+    'ml-transformer-demo': [
+      { label: '公式易漏项', color: 'red' },
+      { label: '边界条件', color: 'yellow' },
+      { label: '高频必考', color: 'green' },
+      { label: '显存与带宽', color: 'blue' },
+      { label: '易混概念', color: 'purple' },
+      { label: '计算陷阱', color: 'red' },
+    ],
+    'database-systems': [
+      { label: '锁与隔离级', color: 'red' },
+      { label: '索引边界', color: 'yellow' },
+      { label: '核心考点', color: 'green' },
+      { label: '执行计划', color: 'blue' },
+      { label: '恢复日志', color: 'purple' },
+    ],
+  };
+
+  for (const course of ordered) {
+    const specs = tagSpecsByCourse[course.meta.id];
+    if (!specs || specs.length === 0) continue;
+
+    const created: Array<{ id: string }> = [];
+    for (const spec of specs) {
+      const rec = await upsertQuestionTag(course.meta.id, spec.label, spec.color);
+      created.push(rec);
+    }
+    if (created.length === 0) continue;
+
+    // Collect prioritized question targets: active wrong items first, then flagship exam questions
+    const seen = new Set<string>();
+    const targets: Array<{ examId: string; questionId: string }> = [];
+    for (const w of snapshot.wrongItems) {
+      if (w.courseId !== course.meta.id) continue;
+      const k = `${w.examId}:${w.questionId}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        targets.push({ examId: w.examId, questionId: w.questionId });
+      }
+    }
+    for (const exam of course.exams) {
+      for (const q of exam.questions.slice(0, 6)) {
+        const k = `${exam.id}:${q.id}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          targets.push({ examId: exam.id, questionId: q.id });
+        }
+      }
+    }
+
+    // Assign graded tag combinations so usage counts descend cleanly across all 5 colors
+    const patterns: number[][] = [
+      [0, 2],
+      [0, 1, 3],
+      [0, 4],
+      [1, 2],
+      [0, 5],
+      [2, 3],
+      [1, 4],
+      [0, 3],
+      [2],
+      [5, 1],
+    ];
+    for (let i = 0; i < Math.min(targets.length, patterns.length); i++) {
+      const target = targets[i];
+      const tagIds = patterns[i]
+        .filter((idx) => idx < created.length)
+        .map((idx) => created[idx].id);
+      if (tagIds.length > 0) {
+        await setQuestionTags(course.meta.id, target.examId, target.questionId, tagIds);
+      }
+    }
+  }
 }

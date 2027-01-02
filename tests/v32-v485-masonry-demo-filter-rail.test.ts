@@ -166,7 +166,7 @@ test('V32-2: Expanded AI301 4-week 24-concept showcase course, 32-question mock 
   );
 
   // Showcase seed produces 5 progressive attempts ending on 32-Q full mock, real IQR intervals & patched system card
-  assert.equal(SHOWCASE_SEED_VERSION, 'v4.8.5-ai301-full-showcase-2');
+  assert.equal(SHOWCASE_SEED_VERSION, 'v4.8.12-ai301-exam-workbench-1');
   const snap = buildFullShowcaseSnapshot(courses, Date.UTC(2027, 0, 1, 12, 0, 0));
   const aiAttempts = snap.examAttempts.filter((a) => a.courseId === 'ml-transformer-demo');
   assert.equal(aiAttempts.length, 5, 'AI301 showcase should pre-seed 5 progressive attempts');
