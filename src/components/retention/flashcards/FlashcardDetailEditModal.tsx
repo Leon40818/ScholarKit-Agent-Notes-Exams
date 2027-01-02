@@ -288,6 +288,18 @@ export function FlashcardDetailEditModal({
                 data-testid="fc-detail-header-badges"
                 className="flex shrink-0 flex-wrap items-center gap-1.5"
               >
+                {importanceTier && tierMeta && tierStyle && (
+                  <span
+                    data-testid="fc-detail-tier-anchor"
+                    title={isEn ? tierMeta.labelEn : tierMeta.labelZh}
+                    className={cn(
+                      'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border font-mono text-[10px] font-bold leading-none tabular-nums',
+                      tierStyle.badgeClass,
+                    )}
+                  >
+                    {importanceTier}
+                  </span>
+                )}
                 <span
                   data-testid="fc-detail-health-badge"
                   data-health-tier={healthMeta.tier}
@@ -301,17 +313,6 @@ export function FlashcardDetailEditModal({
                   <HealthIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span>{healthMeta.label}</span>
                 </span>
-                {importanceTier && tierMeta && tierStyle && (
-                  <span
-                    title={isEn ? tierMeta.labelEn : tierMeta.labelZh}
-                    className={cn(
-                      'inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
-                      tierStyle.badgeClass,
-                    )}
-                  >
-                    {importanceTier}
-                  </span>
-                )}
                 <span
                   data-testid="fc-detail-type-badge"
                   data-card-type-taxonomy={typeMeta.typeKey}

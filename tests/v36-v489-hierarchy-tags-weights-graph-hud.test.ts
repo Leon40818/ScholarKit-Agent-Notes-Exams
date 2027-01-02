@@ -360,11 +360,12 @@ test('V36-2: 5-tier health badge priority, 4-type distinct non-gray hues & share
     assert.ok(src.includes('resolveFlashcardTypeBadgeMeta'));
   }
 
-  // 4) Grid & Masonry render Top-Left order [health -> importance tier -> type] + borderless L4 footer
+  // 4) Grid, Masonry, Immersive & Detail render Top-Left Fixed-Width Tier Anchor + Morphological Pill Cluster [tier -> health -> type] + borderless L4 footer
   for (const spec of [
     {
       rel: 'src/components/retention/flashcards/FlashcardCatalogGrid.tsx',
       identityMarker: 'flashcard-slot-identity-',
+      tierMarker: '{tier && tierMeta && tierStyle',
       healthMarker: 'flashcard-health-badge-',
       typeMarker: 'flashcard-type-badge-',
       footerMarker: 'flashcard-slot-health-',
@@ -372,6 +373,7 @@ test('V36-2: 5-tier health badge priority, 4-type distinct non-gray hues & share
     {
       rel: 'src/components/retention/flashcards/FlashcardMasonrySkimView.tsx',
       identityMarker: 'flashcard-skim-identity-',
+      tierMarker: '{tier && tierMeta && tierStyle',
       healthMarker: 'flashcard-skim-health-badge-',
       typeMarker: 'flashcard-skim-type-badge-',
       footerMarker: 'flashcard-skim-footer-meta-',
@@ -381,12 +383,12 @@ test('V36-2: 5-tier health badge priority, 4-type distinct non-gray hues & share
     const slotIdx = src.indexOf(spec.identityMarker);
     assert.ok(slotIdx !== -1, `${spec.rel} missing Top-Left identity slot`);
     const slotWindow = src.slice(slotIdx, slotIdx + 2400);
+    const tierPos = slotWindow.indexOf(spec.tierMarker);
     const healthPos = slotWindow.indexOf(spec.healthMarker);
-    const tierPos = slotWindow.indexOf('{tier && tierMeta && tierStyle');
     const typePos = slotWindow.indexOf(spec.typeMarker);
     assert.ok(
-      healthPos !== -1 && tierPos !== -1 && typePos !== -1 && healthPos < tierPos && tierPos < typePos,
-      `${spec.rel} Top-Left badges must render strictly in order: health -> importance tier -> type`,
+      tierPos !== -1 && healthPos !== -1 && typePos !== -1 && tierPos < healthPos && healthPos < typePos,
+      `${spec.rel} Top-Left badges must follow Fixed-Width Visual Anchor + Morphological Clustering order: tier -> health -> type`,
     );
 
     const footerIdx = src.indexOf(spec.footerMarker);
@@ -399,6 +401,31 @@ test('V36-2: 5-tier health badge priority, 4-type distinct non-gray hues & share
       `${spec.rel} footer telemetry must remain borderless L4 plain text without duplicate health pills`,
     );
   }
+
+  // Also verify VerticalFeedStage & FlashcardDetailEditModal follow the same [tier -> health -> type] order
+  const feedSrc = stripComments(readRepoFile('src/components/retention/flashcards/VerticalFeedStage.tsx'));
+  const feedHeaderIdx = feedSrc.indexOf('data-testid="feed-card-header-bar"');
+  assert.ok(feedHeaderIdx !== -1);
+  const feedHeaderSlice = feedSrc.slice(feedHeaderIdx, feedHeaderIdx + 360);
+  assert.ok(
+    feedHeaderSlice.indexOf('{importanceNodes}') < feedHeaderSlice.indexOf('{healthBadgeNode}') &&
+      feedHeaderSlice.indexOf('{healthBadgeNode}') < feedHeaderSlice.indexOf('{typeBadgeNode}'),
+    'VerticalFeedStage card header must render importanceNodes -> healthBadgeNode -> typeBadgeNode',
+  );
+
+  const detailSrc = stripComments(readRepoFile('src/components/retention/flashcards/FlashcardDetailEditModal.tsx'));
+  const detailHeaderIdx = detailSrc.indexOf('data-testid="fc-detail-header-badges"');
+  assert.ok(detailHeaderIdx !== -1);
+  const detailHeaderSlice = detailSrc.slice(detailHeaderIdx, detailHeaderIdx + 1600);
+  assert.ok(
+    detailHeaderSlice.indexOf('fc-detail-tier-anchor') < detailHeaderSlice.indexOf('fc-detail-health-badge') &&
+      detailHeaderSlice.indexOf('fc-detail-health-badge') < detailHeaderSlice.indexOf('fc-detail-type-badge'),
+    'FlashcardDetailEditModal header must render tier -> health -> type',
+  );
+
+  // Verify V17 Fixed-Width Visual Anchor & Morphological Clustering is codified in guidelines v1.3
+  const guideSrc = readRepoFile('docs/visual-design-psychology-guidelines.md');
+  assert.ok(guideSrc.includes('v1.3') && guideSrc.includes('V17') && guideSrc.includes('10.4'));
 });
 
 // ---------------------------------------------------------------------------
@@ -732,13 +759,15 @@ test('V36-5: Tab-scoped PageInfoButton (11 hosts + bilingual parity), heatmap sc
   const analyticsSrc = stripComments(readRepoFile('src/components/retention/AnalyticsDashboard.tsx'));
   assert.ok(analyticsSrc.includes('sk-thin-scrollbar'));
 
-  // 5) Visual Design Psychology Guidelines v1.2 (Chapters 10-11 & V15-V16) + Storybook/Docs v2.8 sync
+  // 5) Visual Design Psychology Guidelines v1.3 (Chapters 10-11, 10.4 & V15-V17) + Storybook/Docs v2.9 sync
   const guide = readRepoFile('docs/visual-design-psychology-guidelines.md');
-  assert.ok(guide.includes('v1.2'), 'Guidelines must be bumped to v1.2');
+  assert.ok(guide.includes('v1.3'), 'Guidelines must be bumped to v1.3');
   assert.ok(guide.includes('## 第 10 章'), 'Guidelines missing Chapter 10');
+  assert.ok(guide.includes('### 10.4'), 'Guidelines missing Section 10.4 Fixed-Width Anchor & Form Clustering');
   assert.ok(guide.includes('## 第 11 章'), 'Guidelines missing Chapter 11');
   assert.ok(guide.includes('| **V15** |'), 'Guidelines missing V15 gate');
   assert.ok(guide.includes('| **V16** |'), 'Guidelines missing V16 gate');
+  assert.ok(guide.includes('| **V17** |'), 'Guidelines missing V17 gate');
 
   const sbSrc = readRepoFile('src/storybook/StorybookApp.tsx');
   assert.ok(sbSrc.includes('v4.8.9'));

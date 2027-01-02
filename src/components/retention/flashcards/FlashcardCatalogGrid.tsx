@@ -328,13 +328,29 @@ export function FlashcardCatalogGrid({
               }
             >
               <div className="flex flex-1 flex-col p-3.5 space-y-2.5">
-                {/* Row 1: Slot 1 (Top-Left: [1. Mastery/Health] [2. Tier S-D] [3. Color-Coded Type]) | Slot 2 (Top-Right: Personal Marks ONLY) */}
+                {/* Row 1: Slot 1 (Top-Left: [1. Fixed-Width Tier Anchor] [2. Mastery/Health] [3. Color-Coded Type]) | Slot 2 (Top-Right: Personal Marks ONLY) */}
                 <div className="flex items-start justify-between gap-2 min-h-[22px]">
-                  {/* Slot 1: Strict Learner-First Priority Hierarchy */}
+                  {/* Slot 1: Fixed-Width Left Visual Anchor (S–D) + Morphological Pill Cluster (Health -> Type) */}
                   <div
                     data-testid={`flashcard-slot-identity-${card.id}`}
                     className="flex min-w-0 flex-wrap items-center gap-1.5"
                   >
+                    {tier && tierMeta && tierStyle && (
+                      <span
+                        data-testid={`flashcard-tier-anchor-${card.id}`}
+                        title={
+                          isEn
+                            ? `Importance ${tier} (${importance?.score ?? 0}/100 · ${tierMeta.labelEn})`
+                            : `重要度 ${tier} 级（${importance?.score ?? 0}/100 · ${tierMeta.labelZh}）`
+                        }
+                        className={cn(
+                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border font-mono text-[10px] font-bold leading-none tabular-nums',
+                          tierStyle.badgeClass,
+                        )}
+                      >
+                        {tier}
+                      </span>
+                    )}
                     <span
                       data-testid={`flashcard-health-badge-${card.id}`}
                       data-health-tier={healthMeta.tier}
@@ -348,21 +364,6 @@ export function FlashcardCatalogGrid({
                       <HealthIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       <span>{healthMeta.label}</span>
                     </span>
-                    {tier && tierMeta && tierStyle && (
-                      <span
-                        title={
-                          isEn
-                            ? `Importance ${tier} (${importance?.score ?? 0}/100 · ${tierMeta.labelEn})`
-                            : `重要度 ${tier} 级（${importance?.score ?? 0}/100 · ${tierMeta.labelZh}）`
-                        }
-                        className={cn(
-                          'inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
-                          tierStyle.badgeClass,
-                        )}
-                      >
-                        {tier}
-                      </span>
-                    )}
                     <span
                       data-testid={`flashcard-type-badge-${card.id}`}
                       data-card-type-taxonomy={typeMeta.typeKey}

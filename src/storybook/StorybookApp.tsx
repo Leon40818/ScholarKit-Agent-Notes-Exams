@@ -2345,6 +2345,9 @@ export function StorybookApp() {
                         <div className="rounded-lg border border-border/75 bg-background p-2.5 space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-border bg-surface-subtle font-mono text-[10px] font-bold">
+                                C
+                              </span>
                               <span
                                 className={cn(
                                   'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none',
@@ -2353,9 +2356,6 @@ export function StorybookApp() {
                               >
                                 <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
                                 <span>{healthSamples[0].label}</span>
-                              </span>
-                              <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border border-border bg-surface-subtle px-1.5 font-mono text-[10px] font-bold">
-                                C
                               </span>
                               <span
                                 className={cn(

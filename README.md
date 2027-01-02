@@ -1,10 +1,11 @@
 # ScholarKit — Bilingual Course Notes, Mock Exams & AI Study Workbench
 
-> **Turn dense lecture slides, textbooks, and engineering docs into a zero-CDN bilingual study workbench (`笔记制作` / `双语学习笔记`), university-grade mock-exam platform (`习题制作` / `模拟考卷`), OLAP learning analytics suite, and clean-room BYOK AI Tutor — powered by React 19, Vite 8, Tailwind v4 (OKLCH), KaTeX, Shiki, Mermaid, `ts-fsrs`, and portable AI Agent Skills (`lecture-notes-making` & `course-exam-making`).**
+> **Turn dense lecture slides, textbooks, and engineering docs into a zero-CDN bilingual study workbench (`笔记制作` / `双语学习笔记`), university-grade mock-exam platform (`习题制作` / `模拟考卷`), OLAP learning analytics suite, FSRS active-recall flashcard studio, and clean-room BYOK AI Tutor — powered by React 19, Vite 8, Tailwind v4 (OKLCH), KaTeX, Shiki, Mermaid, `ts-fsrs`, and portable AI Agent Skills (`lecture-notes-making` & `course-exam-making`).**
 
 [![Live Studio Demo](https://img.shields.io/badge/Live_Demo-Full_Studio_Workbench-2563eb?style=for-the-badge)](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/)
 [![Live Analytics Sandbox](https://img.shields.io/badge/Live_Sandbox-3--Persona_Analytics_Reports-10b981?style=for-the-badge)](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/demo.html)
 [![Offline Single-File HTML](https://img.shields.io/badge/Offline_HTML-AI301_Zero--CDN_Portable-f59e0b?style=for-the-badge)](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/portable.html)
+[![Native Storybook](https://img.shields.io/badge/Design_System-Native_Storybook-7c3aed?style=for-the-badge)](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/storybook/)
 
 [![CI](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/ci.yml/badge.svg)](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/ci.yml)
 [![Deploy Pages](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/pages.yml/badge.svg)](https://github.com/Leon40818/ScholarKit-Agent-Notes-Exams/actions/workflows/pages.yml)
@@ -12,33 +13,36 @@
 ![React 19](https://img.shields.io/badge/React-19-149eca)
 ![Vite 8](https://img.shields.io/badge/Vite-8-646cff)
 ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-3178c6)
-![Tests](https://img.shields.io/badge/Tests-197_Passing-10b981)
+![Tests](https://img.shields.io/badge/Tests-248_Passing-10b981)
+![Themes](https://img.shields.io/badge/Themes-22_Curated_ACV-6366f1)
+![UI Governance](https://img.shields.io/badge/UI_Governance-C1--C13_%C2%B7_21_Rules-0ea5e9)
 
 **English** | [简体中文](README.zh-CN.md)
 
 ---
 
 <p align="center">
-  <img src="docs/assets/showcase/01-hero-study-workbench.png" alt="ScholarKit v4.8 Split Bilingual Study Workbench on AI301 showing multi-KB switcher, 1–5 mastery scale, 5-color flags and custom legends, 5-color highlights, inline notes, KaTeX math, active-recall clozes, and 5-color weighted mastery TOC" width="100%" />
+  <img src="docs/assets/showcase/01-hero-study-workbench.png" alt="ScholarKit Split Bilingual Study Workbench on AI301 showing multi-KB switcher, 1-5 mastery scale, 5-color flags, independent relation rows, pinned note bar, pure-CSS annotation bubble, KaTeX math, linked question drawer chips, and resizable collapsible TOC rail" width="100%" />
   <br />
-  <em><strong>Live Browser Capture (v4.8 · AI301 Flagship Course):</strong> Item-aligned Split bilingual concept cards, 5-color highlights &amp; wavy underlines, top-anchored personal note preview bar, <code>1–5</code> numeric mastery scoring, build-time KaTeX math, interactive clozes, and the 5-color weighted mastery TOC rail.</em>
+  <em><strong>Live Browser Capture (AI301 Flagship Course · Split Bilingual Mode):</strong> Item-aligned bilingual concept cards, independent prerequisite/unlock/confusable relation rows, pinned personal note preview, pure-CSS paper-ink annotation bubbles, 5-color highlights &amp; wavy underlines, build-time KaTeX math, in-place single-question drawer chips, and a resizable collapsible 5-color mastery TOC rail.</em>
 </p>
 
-## Live Interactive Demos (Pre-Seeded with Realistic Study & Telemetry Data)
+## Live Interactive Demos (Pre-Seeded with High-Sample Study & Telemetry Data)
 
 Explore every feature immediately in your browser — **100% static, zero backend, zero sign-up**:
 
 | Live Deployment | What You Can Try Right Away |
 | :--- | :--- |
-| **[Full Studio Workbench](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/)** | Complete 3-KB showcase (**`AI301`** 3-week flagship course + **`COMP3021`** Database Systems + **`ADR-OPS`** Engineering ADR KB) pre-seeded with 5-level mastery, 5-color flags &amp; custom legends, highlights/underlines, Cloze Studio personal cards, 3 custom collections, 3 progressive mock-exam attempts, 45-day learning analytics logs, FSRS vertical feed, DAG &amp; VOSviewer bubble graph, and pre-seeded AI Tutor demo threads with `[S#]` citations &amp; inline Mermaid. |
-| **[3-Persona Analytics &amp; Exam Sandbox](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/demo.html)** | Pure in-memory sandbox comparing **3 simulated student profiles** (*Desktop Full-Signal Sprint*, *Touch Zero-Tag Graceful Fallback*, *Pre-Exam Crisis Rescue*) across 4-quadrant Objective × Subjective matrices, difficulty ladders, answer-reversal funnels, hover-dwell telemetry, 30-day FSRS load waves, and archived AI diagnostic reports. |
+| **[Full Studio Workbench](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/)** | Complete 3-KB showcase (**`AI301`** 4-week flagship course with 24 concepts &amp; 48 mock-exam Qs + **`COMP3021`** Database Systems + **`ADR-OPS`** Engineering ADR KB) pre-seeded with Scale Break exam countdown, dual-mode 7-day study plan, 5-level mastery, 5-color ACV-adapted marks, Cloze Studio personal cards, custom collections, 5 progressive mock-exam attempts with longitudinal funnel, 45-day learning analytics &amp; rule-routed diagnostics, FSRS Catalog / Weighted Masonry / Immersive multi-style rail, DAG ⇄ VOSviewer bubble graph, and zero-key AI Tutor demo threads. |
+| **[3-Persona Analytics &amp; Exam Sandbox](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/demo.html)** | Pure in-memory sandbox comparing **3 simulated student profiles** (*Desktop Full-Signal Sprint*, *Touch Zero-Tag Graceful Fallback*, *Pre-Exam Crisis Rescue*) across Objective × Subjective 4-quadrant matrices, difficulty ladders, answer-reversal funnels, interactive pacing histograms, 30-day FSRS load waves, and rule-routed + archived AI diagnostic reports. |
 | **[AI301 Portable Single-File HTML](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/portable.html)** | Self-contained zero-CDN offline HTML artifact with inlined React, KaTeX `.woff2` math fonts, Shiki dual-theme code, Mermaid vector SVGs, and Base64 local architecture diagrams (`Save Page As...` works completely offline via `file://`). |
+| **[Native Component &amp; Page Storybook](https://leon40818.github.io/ScholarKit-Agent-Notes-Exams/storybook/)** | Interactive Vite 8 design-system gallery verifying all atomic primitives, **Contracts `C1–C13`**, 22 Light/Dark ACV themes, 3 responsive viewports (`1440` / `1024` / `390`), and side-by-side 9-page layout alignment. |
 
 ---
 
 ## End-to-End 3-Stage Learning Pipeline
 
-ScholarKit pairs a **strict Zod-validated static compilation engine** with two cross-platform **AI Agent Skills** (`lecture-notes-making` &amp; `course-exam-making`) for **Codex**, **Claude Code**, and **Antigravity**:
+ScholarKit pairs a **strict Zod-validated zero-runtime static compiler** with two cross-platform **AI Agent Skills** (`lecture-notes-making` &amp; `course-exam-making`) for **Codex**, **Claude Code**, and **Antigravity**:
 
 ```mermaid
 flowchart LR
@@ -50,28 +54,40 @@ flowchart LR
 
   subgraph S2["Stage 2 · Study & Active Recall (Study Workbench)"]
     B1["Schema v1.0 Semantic Markdown<br/>modules/*.md + course.yaml"] --> B2["Zero-Runtime Build Pipeline<br/>KaTeX · Shiki · Mermaid · Base64"]
-    B2 --> B3["4-State Bilingual Lens · Cloze Studio<br/>5-Color Annotations · Collections · AI RAG"]
+    B2 --> B3["4-State Bilingual Lens · Cloze Studio<br/>5-Color ACV Marks · Collections · AI RAG"]
   end
 
-  subgraph S3["Stage 3 · Exam, Analytics & FSRS (Retention Loop)"]
+  subgraph S3["Stage 3 · Exam, Diagnostics & FSRS (Retention Loop)"]
     C1["Zod-Validated Exam YAML<br/>8 Question Types + Difficulty/Taxonomy"] --> C2["Practice / Timed Exam Workbench<br/>Split Zoom · Strikethrough · Rubrics"]
-    C2 --> C3["OLAP Diagnostics & Retention<br/>ts-fsrs Feed · Error Notebook · VOSviewer"]
+    C2 --> C3["OLAP & Rule-Routed Diagnostics<br/>FSRS Catalog/Masonry/Immersive · Graphs"]
   end
 
   A4 --> B1
-  B3 -. "conceptIds links & zero-blur Context Drawer" .-> C1
-  C3 -. "Weakness signals & FSRS priority loop" .-> B3
+  B3 -. "conceptIds links & zero-jump Question/Context Drawers" .-> C1
+  C3 -. "Weakness signals, Study Timer & FSRS priority loop" .-> B3
 ```
 
 ---
 
 ## Complete Feature Showcase
 
-> We use **high-resolution static screenshots** across every capability area for crisp inspection, reserving **targeted animated GIFs** strictly for multi-step interactive workflows and UI transitions.
+> We combine **27 verified high-resolution static screenshots** (Light &amp; Dark themes) for crisp pixel-level inspection with **5 focused animated GIFs** (`500 KB–1.1 MB` each) demonstrating real multi-step interactive workflows.
 
-### 1. Bilingual Reading, Active Recall, 5-Color Annotations &amp; Interactive Cloze Studio
+### 1. Course Mastery Overview, Scale-Break Exam Countdown &amp; Dual-Mode Study Plan
 
-Every compiled module separates reading density (`Study` / `Cram`), bilingual rendering (`EN` / `EN+ZH` / `Split` / `ZH`), active-recall clozes (`Alt+C`), and personal annotation layers cleanly:
+Designed with a single clean page-sheet container (eliminating nested card clutter), an asymmetric KPI strip applying the **Zeigarnik Open-Loop** progress indicator, and a high-impact **Scale Break** exam countdown with an inline preset `<UnifiedDateTimePicker>`:
+
+<p align="center">
+  <img src="docs/assets/showcase/12-mastery-dashboard.png" alt="Course Mastery Overview showing Scale Break countdown (08 days 18 hours), built-in preset UnifiedDateTimePicker, unified 4-metric KPI strip with 80% target line, quick mastery/flag jump chips, and Dual-Mode Rule + AI 7-Day Study Plan" width="100%" />
+  <br />
+  <em><strong>Course Mastery Overview (<code>学习总览</code>):</strong> Scale Break exam countdown with dual-track readiness bars (<code>考前窗口推进</code> vs. <code>核心考点就绪度 S/A</code>), custom-styled <code>&lt;UnifiedDateTimePicker&gt;</code> with built-in exam presets, unified 4-column asymmetric KPI strip, 1–5 mastery &amp; 5-color flag quick jumps, and a toggleable <strong>Rule-Routed / Pinned AI 7-Day Study Plan</strong>.</em>
+</p>
+
+---
+
+### 2. Bilingual Reading, Active Recall Clozes, Unified 5-Color Annotations &amp; Collections
+
+Every compiled module cleanly separates reading density (`Study` / `Cram`), 4-state bilingual lens (`EN` / `EN+ZH` / `Split` / `ZH`), 3-mode global &amp; per-card cloze filtering (`All` / `Personal Only` / `Hidden`), active-recall clozes (`Alt+C`), resizable left/right sidebars, and collapsible section TOC:
 
 <table>
   <tr>
@@ -82,45 +98,88 @@ Every compiled module separates reading density (`Study` / `Cram`), bilingual re
       <sub>Paired <code>:::en</code> / <code>:::zh</code> comparison matrices with 1-click <code>[!]</code> key-difference highlighting, faded step-by-step worked traces, collapsible proofs, pitfall alerts, and <code>:term</code> hovercards.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/03-selection-askbar.png" alt="Adaptive SelectionAskBar showing 5-color highlight and wavy underline swatches, quick note, Cloze Studio, search, and 5 AI actions" width="100%" />
+      <img src="docs/assets/showcase/03-selection-askbar.png" alt="Adaptive SelectionAskBar showing 5-color highlight and wavy underline swatches, quick note, Cloze Studio, remove-cloze action, search, and 5 AI actions" width="100%" />
       <br />
-      <strong>v4.8 Adaptive <code>SelectionAskBar</code> &amp; Unified 5-Color System</strong><br />
-      <sub>Highlight any passage to apply neutral <strong>5-color</strong> highlights or wavy underlines (with customizable <code>&lt;= 10</code>-grapheme legends via <code>ColorLegendEditorDialog</code>), create clozes, search notes, or pre-fill <strong>5 AI actions</strong> (zero auto-send).</sub>
+      <strong>Adaptive <code>SelectionAskBar</code> &amp; Pure-CSS Paper-Ink Annotation Bubbles</strong><br />
+      <sub>Select any text (including partial selections across clozes) to apply 5-color highlights/wavy underlines, attach notes with pure-CSS speech bubbles, create or safely batch-delete clozes without accidental hover-<code>x</code> clicks, search notes, or pre-fill <strong>5 AI actions</strong>.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/04-cloze-studio-modal.png" alt="Interactive Cloze Studio Modal with live split preview, 12-format editor toolbar, color-linked highlight conversion, and reversible system cloze toggle" width="100%" />
+      <img src="docs/assets/showcase/04-cloze-studio-modal.png" alt="Interactive Cloze Studio Modal with live split preview, undo/redo history, 12-format editor toolbar, color-linked highlight conversion, and minimal-path system card overlay" width="100%" />
       <br />
-      <strong>v4.8 Interactive Cloze Studio (<code>&lt;ClozeStudioModal&gt;</code>)</strong><br />
-      <sub>Split live preview &amp; 12-format linear editor converting selected highlights into color-fingerprinted <code>{{@red|...}}</code> clozes synced directly to FSRS flashcards, with reversible system-cloze suppression.</sub>
+      <strong>Interactive Cloze Studio (<code>&lt;ClozeStudioModal&gt;</code>) + Undo/Redo</strong><br />
+      <sub>Auto-expanding split live preview, full Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), personal-first cloze manager, highlight-color-linked <code>{{@red|...}}</code> conversion synced to FSRS flashcards, and non-destructive <strong>minimal-path Myers diff overlay</strong> allowing edits and reversible logical deletion on system cards too.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/showcase/05-composable-filter-bar.png" alt="Mouse-first 5-group orthogonal composable linear checkbox filter bar with real-time hit count and scoped action launchers" width="100%" />
       <br />
-      <strong>5-Group Orthogonal Composable Filter Bar (<code>\</code>)</strong><br />
-      <sub>Combine 5-color flags, <code>1–5</code> mastery + unassessed, 0–100 importance tiers, study signals (notes / wrong items / FSRS due), and custom collections — then launch scoped flashcards, exams, or AI reviews directly.</sub>
+      <strong>5-Group Orthogonal Composable Filter Bar (<code>\</code>) &amp; <code>Cmd+K</code> Command Hub</strong><br />
+      <sub>Combine 5-color flags, <code>1–5</code> mastery + unassessed, S/A/B/C/D importance tiers, study signals, and custom collections — paired with a redesigned top-pinned Quick Actions <code>Cmd+K</code> search hub.</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/06-collections-workbench.png" alt="Multi-group custom Collections workbench showing All Collected, All Flagged, default and custom color-coded collections with scoped FSRS and mock-exam launchers" width="100%" />
+  <img src="docs/assets/showcase/06-collections-workbench.png" alt="Multi-group custom Collections workbench with unified page sheet, inline filter bar, split bilingual concept card, independent relation row, pinned personal note preview, and zero-jump launchers" width="100%" />
   <br />
-  <em><strong>Multi-Group Custom Collections Workbench (<code>我的收藏夹</code>):</strong> Organize high-yield concepts into color-coded custom collections (<code>重点收藏</code>, <code>考前必背 · 公式推导</code>, <code>推理系统高频坑</code>) alongside virtual <code>All Collected</code> and <code>All Flagged</code> views, and launch scoped FSRS sessions or mock exams with one click.</em>
+  <em><strong>Multi-Group Custom Collections Workbench (<code>收藏夹</code>):</strong> Single-sheet unified layout with zero duplicate counters, color-coded custom collections (<code>重点收藏</code>, <code>考前必背 · 公式推导</code>, <code>推理系统高频坑</code>, <code>训练显存与后训练对齐</code>), inline collapsible filters, pinned-note priority preview, and 1-click scoped FSRS or mock-exam launchers.</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/showcase/demo-active-recall-and-cloze.gif" alt="Interactive workflow recording: Split bilingual reading, Alt+C global cloze recall, single-cloze reveal, and ClozeStudioModal split preview" width="92%" />
+  <img src="docs/assets/showcase/demo-active-recall-and-cloze.gif" alt="Interactive workflow recording: Split bilingual concept reading, global cloze active recall, and single-cloze inline toggle" width="92%" />
   <br />
-  <em><strong>Interactive Workflow Demo:</strong> Toggle global active-recall clozes (<code>Alt+C</code>) &rarr; reveal individual blanks &rarr; open <code>&lt;ClozeStudioModal&gt;</code> to author and preview custom highlight-linked cloze flashcards live.</em>
+  <em><strong>Interactive Active-Recall Cloze Demo:</strong> Switch to Split bilingual reading &rarr; toggle global active-recall clozes &rarr; click individual blanks to reveal/hide answers while retaining clean boundary-to-boundary text selection.</em>
 </p>
 
 ---
 
-### 2. University-Grade Mock Exam Workbench, Split Zoom &amp; Zero-Blur Context Drawer
+### 3. FSRS Active-Recall Flashcards Suite: Catalog Grid, Weighted Masonry &amp; Immersive Rail
 
-Supports **all 8 question types** (`single_choice`, `multi_choice`, `true_false`, `roman_combo`, multi-blank partial-credit `fill_blank`, `code_trace`, `short_answer`, and multi-part `composite`), Practice &amp; Timed Exam modes, auto-saved drafts, right-click option strikethrough, confidence tagging (`sure` / `unsure` / `guess`), and full keyboard flow:
+Redesigned end-to-end from visual perception &amp; cognitive psychology principles (**Fixed-Width Left Visual Anchor** + **Morphological/Length Clustering** + **Learner-First Masonry Weighting** + **4-Tier Content Width** + **Multi-Style Customizable Sticky Rail**):
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/13-flashcards-setup-catalog.png" alt="Flashcards Setup Catalog Grid showing Fixed-Width Left Visual Anchor [S/A/B/C] followed by Health/Mastery Pill [易忘 ×6] and 4-Color Type Pill [概念], zero-overlap right Star/Flag slots, and 1-click Skim or Immersive Focus launch" width="100%" />
+      <br />
+      <strong>Flashcard Setup Catalog Grid (Visual Anchor + Form Clustering)</strong><br />
+      <sub>Every card aligns a fixed <code>20×20px</code> <strong><code>S/A/B/C/D</code> Tier Anchor</strong> on the left edge followed by adjacent wide pills <code>[Health/Mastery]</code> + <code>[4-Color Type]</code>, with dedicated right-hand Star/Flag slots and 1-click entry into <strong>Pre-Exam Skim</strong> or <strong>Immersive Focus</strong>.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/13b-flashcards-masonry-skim.png" alt="Nord Dark Theme Pre-Exam Weighted Masonry Skim View showing equal-width staggered multi-column cards with both front and back expanded, KaTeX math, ACV dark underlines, and learner-first height weighting" width="100%" />
+      <br />
+      <strong>Pre-Exam Weighted Masonry Skim View (Nord Dark Theme)</strong><br />
+      <sub>Read-only rapid pre-exam sweep with equal-width staggered columns showing front &amp; back together; card visual weight prioritizes <strong>Learner Weakness (65%)</strong> (lapses, low mastery, overdue) over System Importance (35%). Click any card for side-by-side preview &amp; collapsible edit panel.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/13c-flashcards-immersive-rail.png" alt="Immersive Focus Flashcard Stage with 4-tier wide canvas, active study timer, flipped KaTeX back, single-column action rail, 5-step undo memory, and sticky bottom 4-tier FSRS rating bar" width="100%" />
+      <br />
+      <strong>Immersive Focus Stage + Sticky Bottom Rating &amp; Study Timer</strong><br />
+      <sub>Full-page scrolling with sticky bottom FSRS rating tray (<code>Again</code> / <code>Hard</code> / <code>Good</code> / <code>Easy</code>), keyboard/swipe navigation (<code>J/K</code>, <code>←/→</code>, <code>Space</code> flip/unflip, 5-step undo), <strong>5-sector Radial Mastery Ring</strong>, anti-idle study timer, and encouraging exit confirmation modal.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/13d-deck-settings-rail-dnd.png" alt="Optical-centered wide Review Settings modal showing 4 dock positions, 5 rail styles including Square and Circle Minimal Icon Strip, live dual-state preview, zero-jitter outrigger divider DnD, and Tab-Scoped Info button" width="100%" />
+      <br />
+      <strong>Optical-Centered Review Settings, Rail DnD &amp; Tab-Scoped Info</strong><br />
+      <sub>Dock the action rail on <strong>Left / Right / Sticky Top / Sticky Bottom</strong> across 5 styles (single/dual/staggered circles, compact rectangle, <strong>Square &amp; Circle Minimal Icon Strips</strong>); reorder via zero-jitter drag-and-drop &amp; outrigger fold divider (<code>&gt;----&lt;</code>) with live dual-state preview and <strong>Tab-Scoped Info</strong> guidance.</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-flashcards-immersive-masonry.gif" alt="Interactive Flashcards Suite Demo: Catalog Grid -> Weighted Masonry Skim -> Immersive Focus flip -> Review Settings Minimal Icon Rail & Tab-Scoped Info" width="92%" />
+  <br />
+  <em><strong>FSRS Flashcards End-to-End Demo:</strong> Browse filtered Catalog Grid &rarr; sweep cards in Pre-Exam Weighted Masonry &rarr; flip inside Immersive Focus &rarr; customize Minimal Circle Icon Rail &amp; inspect Tab-Scoped Info inside optical-centered Review Settings.</em>
+</p>
+
+---
+
+### 4. University-Grade Mock Exam Workbench, Split Zoom &amp; Scale-Break Diagnostics
+
+Supports **all 8 question types** (`single_choice`, `multi_choice`, `true_false`, `roman_combo`, multi-blank partial-credit `fill_blank`, `code_trace`, `short_answer`, and multi-part `composite`), Practice &amp; Timed Exam modes, auto-saved drafts, right-click strikethrough, confidence tagging (`sure` / `unsure` / `guess`), and **zero-jump single-question review drawers**:
 
 <table>
   <tr>
@@ -140,30 +199,47 @@ Supports **all 8 question types** (`single_choice`, `multi_choice`, `true_false`
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/demo-exam-split-zoom-drawer.gif" alt="Interactive exam flow recording: answering Q2, grading with rationales, opening Left-Right Split Zoom, and resizing the zero-blur ContextDrawer beside Q12" width="92%" />
+  <img src="docs/assets/showcase/09-exam-diagnostic-workspace.png" alt="Scale-Break Peak-End Exam Diagnostic Report showing 77% real score, 70% true mastery, 92s average focus time, highlight banner, loss taxonomy, top-3 actionable insights, and synchronized Assessment-Type + Concept-Petal + Pacing charts" width="100%" />
   <br />
-  <em><strong>Exam Interaction &amp; Drawer Motion Demo:</strong> Grade an illustrated question &rarr; unfurl Left-Right Split Zoom &rarr; switch to a composite Rubric question &rarr; dock and drag-widen the zero-blur <code>ContextDrawer</code> side-by-side.</em>
+  <em><strong>Scale-Break Exam Diagnostic Workspace (<code>考后多维诊断报告</code>):</strong> Peak-End highlight banner, Scale Break primary score (<code>77%</code> vs. <code>70%</code> guess-adjusted true mastery), loss-attribution breakdown, top-3 actionable root-cause findings, cross-linked Assessment-Type / Concept-Petal / Pacing Histogram charts with clickable legend filters, brush-to-slice &amp; 1-click reset, and <strong>zero-jump single-question review drawers</strong>.</em>
 </p>
-
----
-
-### 3. OLAP Exam Diagnostics, Learning Analytics Reports &amp; 3-Persona Sandbox
-
-Built on Kimball-additive atomic telemetry and zero-dependency responsive SVG charts (`OlapCharts.tsx` + `SvgCharts.tsx`), pre-populated with realistic mock data on the live GitHub Pages deployment:
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/09-exam-diagnostic-workspace.png" alt="ExamDiagnosticWorkspace showing 3 progressive mock attempts table and Objective vs Subjective 4-quadrant diagnostic matrix" width="100%" />
+      <img src="docs/assets/showcase/demo-exam-split-zoom-drawer.gif" alt="Exam Split Zoom and ContextDrawer motion demo" width="100%" />
       <br />
-      <strong>Unified Exam Diagnostic Archive &amp; Objective × Subjective 4-Quadrant</strong><br />
-      <sub>Track multi-attempt progression, cross-paper Objective vs. Subjective 4-quadrant mastery gaps, difficulty ladders (<code>1–10</code>), answer-reversal / eliminated-correct alerts, and time-sink triage.</sub>
+      <strong>Exam Split Zoom &amp; Zero-Blur Drawer Demo</strong><br />
+      <sub>Grade an illustrated item &rarr; unfurl Left-Right Split Zoom &rarr; switch to composite Rubric &rarr; drag-widen <code>ContextDrawer</code> side-by-side.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/10-analytics-overview-charts.png" alt="AnalyticsDashboard Global Overview displaying 4 KPI cards, 45-day study activity heatmap, flashcard maturity bars, and 3-Persona Sandbox shortcut" width="100%" />
+      <img src="docs/assets/showcase/demo-exam-report-drilldown.gif" alt="Exam Diagnostic Report drill-down demo from Longitudinal Archive through synchronized charts and pacing breakdown" width="100%" />
       <br />
-      <strong>Learning Analytics Overview (45-Day Heatmap &amp; Readiness KPIs)</strong><br />
-      <sub>Zero-cold-start KPIs, 45-day study heatmap, flashcard maturity distribution, exam readiness forecast, and one-click jump into the 3-Persona Analytics Sandbox.</sub>
+      <strong>Diagnostic Archive &amp; Report Drill-Down Demo</strong><br />
+      <sub>Open any historical mock attempt from the archive &rarr; inspect Scale Break score, synchronized dual charts, and pacing breakdown seamlessly.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+### 5. Learning Analytics, Longitudinal Archive, Weakness Notebook &amp; 3-Persona Sandbox
+
+Built on Kimball-additive atomic telemetry, **anti-idle active study time tracking**, **zero-LLM educational-psychology rule-routed diagnostic interpretations**, and zero-dependency responsive SVG charts (`OlapCharts.tsx` + `SvgCharts.tsx`):
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/10-analytics-overview-charts.png" alt="Learning Analytics Global Overview displaying 4 asymmetric KPI metrics, 5-palette 45-day study activity heatmap with wheel-scroll passthrough, and rule-routed diagnostic insight banner" width="100%" />
+      <br />
+      <strong>Global Analytics Overview + Rule-Routed Insights</strong><br />
+      <sub>Unified 4-metric asymmetric strip, 5-palette 45-day activity heatmap (smooth vertical wheel scroll-chaining), zero-LLM educational-psychology spacing diagnostics, and 1-click jump to the 3-Persona Sandbox.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/showcase/10b-analytics-longitudinal-archive.png" alt="Longitudinal Exam Archive showing 5 progressive attempts, elongated exam selector dropdown, and same-paper multi-attempt progression & error-closure funnel (+24% score gain, 7 errors fixed)" width="100%" />
+      <br />
+      <strong>Longitudinal Exam Archive &amp; Same-Paper Progression Funnel</strong><br />
+      <sub>Compare any 2 attempts side-by-side or track same-paper evolution across 5 attempts (<code>53% → 77%</code>, <code>+24%</code> gain, <code>21s/Q</code> speedup, <code>7</code> historical errors closed) with elongated exam selector dropdowns.</sub>
     </td>
   </tr>
   <tr>
@@ -171,95 +247,80 @@ Built on Kimball-additive atomic telemetry and zero-dependency responsive SVG ch
       <img src="docs/assets/showcase/10b-analytics-retention-dumbbell.png" alt="30-day FSRS review load wave forecast, measured vs predicted retention curves, memory strength distribution, and per-chapter mastery bars" width="100%" />
       <br />
       <strong>30-Day FSRS Load Wave, Retention Curve &amp; Self-vs-Exam Dumbbell</strong><br />
-      <sub>Predict upcoming review peaks, compare measured vs. theoretical FSRS retrievability, spot leech cards, and reveal overestimated blindspots where note self-ratings exceed real exam performance.</sub>
+      <sub>Forecast upcoming review peaks, compare measured vs. theoretical FSRS retrievability, pinpoint leech cards, and expose blindspots where note self-ratings exceed actual exam accuracy.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/11-analytics-3persona-sandbox.png" alt="Standalone 3-Persona Analytics Sandbox (/demo.html) showing simulated profile switcher, 4-highlight guided tour, and full exam diagnostic breakdown" width="100%" />
+      <img src="docs/assets/showcase/11-analytics-3persona-sandbox.png" alt="Standalone 3-Persona Analytics Sandbox (/demo.html) showing simulated profile switcher, 4-highlight guided tour, and full Scale-Break diagnostic workspace" width="100%" />
       <br />
       <strong>Standalone 3-Persona Analytics Sandbox (<code>/demo.html</code>)</strong><br />
-      <sub>Switch instantly between <em>Desktop Full-Signal Sprint</em>, <em>Touch Zero-Tag Graceful Fallback</em>, and <em>Pre-Exam Crisis Rescue</em> profiles with 1-click guided diagnostic jumps and archived AI reports.</sub>
-    </td>
-  </tr>
-</table>
-
----
-
-### 4. Mastery Dashboard, v4.8 Vertical-Feed FSRS Flashcards &amp; Dual-Tab Weakness Notebook
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/assets/showcase/12-mastery-dashboard.png" alt="Mastery Dashboard showing 1-5 and unassessed filter chips, 5-color flag counters, 4 KPI cards, exam countdown, and per-module progress" width="100%" />
-      <br />
-      <strong>Course Mastery Dashboard &amp; Cross-Module Interleaving</strong><br />
-      <sub>One-click <code>1–5 + Unassessed</code> and 5-color flag chips, weighted mastery average, exam sprint countdown, per-module progress bars, and cross-module interleaved practice.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/assets/showcase/13-flashcards-vertical-feed.png" alt="v4.8 VerticalFeedStage FSRS flashcards showing flipped back with KaTeX explanation, 56px single-axis right rail, and bottom 4-tier rating tray" width="100%" />
-      <br />
-      <strong>v4.8 Vertical-Feed FSRS Workbench (<code>&lt;VerticalFeedStage&gt;</code>)</strong><br />
-      <sub>Streamlined full-focus vertical card flow with a <code>56px</code> single-axis right rail, embedded dual-state inline filter bar, sprint rescheduling, and an anti-misclick 4-tier rating tray (<code>Again</code> / <code>Hard</code> / <code>Good</code> / <code>Easy</code>).</sub>
+      <sub>Compare <em>Desktop Full-Signal Sprint</em>, <em>Touch Zero-Tag Graceful Fallback</em>, and <em>Pre-Exam Crisis Rescue</em> across 5 progressive mock attempts with 1-click guided diagnostic highlights.</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/14-error-weakness-notebook.png" alt="Dual-tab Error and Weakness Notebook combining missed/guessed exam items with AI misconception memories, low mastery, and leech FSRS signals" width="100%" />
+  <img src="docs/assets/showcase/14-error-weakness-notebook.png" alt="Dual-tab Error and Weakness Notebook combining missed/guessed exam items with AI misconception memories, low mastery, leech FSRS signals, and active study timer" width="100%" />
   <br />
-  <em><strong>Dual-Tab Error &amp; Weakness Notebook (<code>错题与薄弱点</code>):</strong> Aggregates exam errors &amp; lucky guesses alongside AI misconception memories, low <code>1–3</code> mastery, and high-lapse FSRS signals—boosting FSRS review urgency without mutating underlying <code>cardJson</code> schedules.</em>
+  <em><strong>Dual-Tab Error &amp; Weakness Notebook (<code>错题与薄弱点</code>):</strong> Aggregates missed &amp; lucky-guess exam items alongside AI misconception memories, low <code>1–3</code> mastery, and high-lapse FSRS signals—boosting review urgency non-destructively while tracking real active study duration.</em>
 </p>
 
 ---
 
-### 5. Dual-View Knowledge Graph (DAG ⇄ VOSviewer Bubbles), 13-Theme Studio &amp; Non-Course KBs
+### 6. Dual-View Knowledge Graph, 22-Theme ACV Studio, Non-Course KBs &amp; Native Storybook
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/15-knowledge-graph-dag-dark.png" alt="Nord Dark theme Interactive Prerequisite DAG across 3 weeks and 15 concepts with mastery badges, flag pills, and minimap" width="100%" />
+      <img src="docs/assets/showcase/15-knowledge-graph-dag-dark.png" alt="Nord Dark theme Interactive Prerequisite DAG across 4 weeks and 24 concepts with 36 prerequisite chains, fixed top-right zoom HUD, mastery ramp badges, and minimap" width="100%" />
       <br />
-      <strong>Interactive Prerequisite DAG (Nord Dark Theme)</strong><br />
-      <sub>Pan/zoom topological layers across all modules colored by the 5-step mastery ramp, lock upstream/downstream chains, navigate via minimap, and double-click to dock cards side-by-side.</sub>
+      <strong>Interactive Prerequisite DAG (Nord Dark · 24 Concepts / 36 Edges)</strong><br />
+      <sub>Topological layers colored by the 5-step mastery ramp with a fixed non-overlapping <strong>Top-Right Zoom HUD</strong>, stable bottom locked bar, minimap, upstream/downstream chain locking, and non-accidental isolate-neighbor mode.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/16-semantic-bubble-vosviewer.png" alt="VOSviewer Semantic Bubble Network with 15 bubbles, 32 links, 5 Louvain clusters, minimap, and right-side 0-100 Concept Importance Ranking sidebar" width="100%" />
+      <img src="docs/assets/showcase/16-semantic-bubble-vosviewer.png" alt="VOSviewer Semantic Bubble Network with 24 bubbles, 49 links, 7 Louvain clusters, top-right zero-overlap HUD, bottom locked action bar with safe-pan clearance, minimap, and synced 0-100 Importance Ranking sidebar" width="100%" />
       <br />
-      <strong>VOSviewer Semantic Bubble Network + 0–100 Importance Ranking</strong><br />
-      <sub>Deterministic Louvain clustering + ForceAtlas2/VOS layout over 6 typed semantic relations (<code>prereq</code> / <code>extends</code> / <code>contrasts</code> / <code>implements</code> / <code>relates</code> / <code>supersedes</code>) paired with a live 0–100 S/A/B/C/D importance ranking sidebar.</sub>
+      <strong>VOSviewer Semantic Bubble Network + Safe-Pan &amp; Ranking Sidebar</strong><br />
+      <sub>Deterministic Louvain clustering + ForceAtlas2/VOS over 6 typed relations (<code>prereq</code> / <code>extends</code> / <code>contrasts</code> / <code>implements</code> / <code>relates</code> / <code>supersedes</code>); clicking lower nodes triggers smooth safe-pan above the bottom action bar while syncing the 0–100 S/A/B/C/D ranking sidebar without jumping the outer page.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/19-appearance-13themes-i18n.png" alt="AppearanceDialog showing 13 curated Light and Dark theme presets, custom hex color seed derivation, 3-domain typography, and UI i18n controls" width="100%" />
+      <img src="docs/assets/showcase/19-appearance-22themes-acv.png" alt="AppearanceDialog showing 22 curated Light (10) and Dark (12) zero-FOUC theme presets, ACV 5-color mark tuning tab, 4-tier global Content Width, 3-domain typography, and Tab-Scoped Info" width="100%" />
       <br />
-      <strong>13-Preset Multi-Theme Studio, Custom Seeds &amp; UI i18n</strong><br />
-      <sub>5 Light + 8 Dark curated zero-FOUC themes (Paper, Nord, Tokyo Night, Catppuccin, Dracula, Everforest, Gruvbox, One Dark Pro, Solarized, Vesper), custom hex seed synthesis, 3-domain typography (Body / AI / Code), and decoupled <code>zh-CN</code> / <code>en</code> UI i18n.</sub>
+      <strong>22-Theme Studio, ACV 5-Color Adaptation &amp; 4-Tier Content Width</strong><br />
+      <sub><strong>10 Light + 12 Dark</strong> curated zero-FOUC presets + custom hex seeds, <strong>ACV perceptual 5-color contrast adaptation</strong> with bounded-hue user tuning (keeping red/yellow/green/blue/purple legible on every dark &amp; light theme), <strong>4-tier Content Width</strong> (<code>narrow</code> / <code>standard</code> / <code>wide</code> / <code>full</code>), 3-domain typography, and Tab-Scoped Info.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/showcase/20-adr-noncourse-kb.png" alt="Non-course ADR Knowledge Base (kbType: adr) showing automatic Superseded warning badge on ADR-001, :::adr container, and adaptive exam-free sidebar" width="100%" />
+      <img src="docs/assets/showcase/21-storybook-gallery.png" alt="Native Vite 8 Component and Page Storybook showing 1440/1024/390 viewport toggles, 22-theme live switcher, C1-C13 atomic matrix, pure-CSS annotation bubble, and 9-page skeleton alignment" width="100%" />
       <br />
-      <strong>Non-Course Knowledge Bases (<code>kbType: adr</code> / <code>codebase</code> / <code>research</code>)</strong><br />
-      <sub>Auto-adapts shell chrome for engineering &amp; research KBs with <code>:::adr</code>, <code>:::postmortem</code>, automatic <code>Superseded by</code> warnings via <code>supersedes</code> relations, and cross-KB <code>Cmd+K</code> search.</sub>
+      <strong>Native Vite 8 Component &amp; Page Storybook (<code>/storybook/</code>)</strong><br />
+      <sub>Live interactive specification verifying every shared primitive, <strong>Contracts <code>C1–C13</code></strong>, 22 ACV themes, <code>1440</code>/<code>1024</code>/<code>390</code> responsive viewports, and 9-page cross-surface layout consistency.</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/assets/showcase/demo-graph-vosviewer-and-themes.gif" alt="Interactive transitions demo: VOSviewer bubble network -> Cmd+K bilingual offline search -> Prerequisite DAG -> zero-FOUC multi-theme switching across Paper Light, Nord Dark, and Tokyo Night" width="92%" />
+  <img src="docs/assets/showcase/20-adr-noncourse-kb.png" alt="Non-course ADR Knowledge Base (kbType: adr) showing automatic Superseded warning badge on ADR-001, :::adr container, and adaptive exam-free sidebar" width="100%" />
   <br />
-  <em><strong>Graph Switch, Search &amp; Theme Transition Demo:</strong> Jump via <code>Cmd+K</code> offline bilingual search &rarr; switch seamlessly between VOSviewer Semantic Bubbles and Prerequisite DAG &rarr; preview zero-FOUC themes (Paper Light &rarr; Nord Dark &rarr; Tokyo Night).</em>
+  <em><strong>Non-Course Knowledge Bases (<code>kbType: adr</code> / <code>codebase</code> / <code>research</code>):</strong> Auto-adapts shell chrome for engineering &amp; research KBs with <code>::::adr</code>, <code>::::postmortem</code>, automatic <code>Superseded by</code> warnings via <code>supersedes</code> relations, and cross-KB <code>Cmd+K</code> search.</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase/demo-graph-vosviewer-and-themes.gif" alt="Interactive transitions demo: VOSviewer bubble network isolate neighbors -> Prerequisite DAG -> 22-theme Appearance Studio with ACV 5-color tuning, Tab-Scoped Info, and zero-FOUC Nord Dark switch" width="92%" />
+  <br />
+  <em><strong>Graph Isolation, 22-Theme ACV Studio &amp; Tab-Scoped Info Demo:</strong> Lock a semantic bubble &rarr; isolate direct neighbors &rarr; switch to Prerequisite DAG &rarr; open Appearance Studio to inspect 10 Light / 12 Dark presets, ACV 5-color mark tuning, Tab-Scoped Info, and zero-FOUC Dark switch.</em>
 </p>
 
 ---
 
-### 6. Modern Clean-Room AI Tutor, Industrial Provider Vault &amp; 5-Stage Precision RAG Testbench
+### 7. Modern Clean-Room AI Tutor, Industrial Provider Vault &amp; 5-Stage Precision RAG
 
 100% static BYOK architecture — secrets stay isolated inside an AES-GCM PBKDF2 **7-slot write-only vault (`sk_enc_v2`)** and are never written to IndexedDB or exported snapshots:
 
 <p align="center">
   <img src="docs/assets/showcase/17-ai-tutor-workbench-rag.png" alt="Modern AI Tutor Workbench side-by-side with AI301 lecture showing multi-thread sidebar, inline Mermaid diagram, KaTeX math, clickable [S1]-[S4] source citation pills, and TTFT/tokens-per-sec/cache telemetry" width="100%" />
   <br />
-  <em><strong>Modern AI Tutor Workbench (Zero-Blur Dual-Tab Rail):</strong> Adaptive multi-thread sidebar, inline model switcher + capability-guarded 6-level <code>EffortVisualSlider</code>, 6 Expert Agents × 3 Style Sliders × 6 <code>/</code> Slash Skills, streamed KaTeX + lazy local <strong>inline Mermaid diagrams</strong>, clickable <code>[S1]–[S4]</code> source citations with <code>Alt+Left</code> back-jump, dual-track sanitized auto-memory, and real <code>TTFT</code> / <code>tokens/s</code> / Prompt Cache telemetry.</em>
+  <em><strong>Modern AI Tutor Workbench (Zero-Blur Dual-Tab Rail):</strong> Adaptive multi-thread sidebar, inline model switcher + capability-guarded 6-level <code>EffortVisualSlider</code>, 6 Expert Agents × 3 Style Sliders × 6 <code>/</code> Slash Skills, 1-click Overview Study Plan generation &amp; pinning, streamed KaTeX + lazy local <strong>inline Mermaid diagrams</strong>, clickable <code>[S1]–[S4]</code> source citations with <code>Alt+Left</code> back-jump, dual-track sanitized auto-memory, and real <code>TTFT</code> / <code>tokens/s</code> / Prompt Cache telemetry.</em>
 </p>
 
 <table>
@@ -273,7 +334,7 @@ Built on Kimball-additive atomic telemetry and zero-dependency responsive SVG ch
     <td width="50%" valign="top">
       <img src="docs/assets/showcase/18-ai-settings-rag-sandbox.png" alt="Step 4 Precision RAG and Rerank settings showing the 0ms zero-cost local retrieval hit testbench returning 5 ranked RRF snippets in 14ms" width="100%" />
       <br />
-      <strong>v4.8 5-Stage Precision RAG, Rerank &amp; 0-Cost Hit Testbench</strong><br />
+      <strong>5-Stage Precision RAG, Rerank &amp; 0-Cost Hit Testbench</strong><br />
       <sub>Combines offline BM25+ / multi-hop graph diffusion / MMR, <code>.skemb</code> Int8 vectors, BYOK embeddings, multi-vendor <code>/rerank</code> + <code>0.35</code> abstention guard, bounded local <code>kb_search</code>/<code>kb_read</code> tools, and an instant <strong>zero-billing hit testbench</strong> (<code>14ms</code> RRF preview).</sub>
     </td>
   </tr>
@@ -281,17 +342,18 @@ Built on Kimball-additive atomic telemetry and zero-dependency responsive SVG ch
 
 ---
 
-## Complete Capability Matrix (v1.0 – v4.8)
+## Complete Capability Matrix
 
 | Domain | Implemented Capabilities |
 | :--- | :--- |
-| **Bilingual Reading &amp; Cloze Recall** | 4-state Language Lens (`EN` / `EN+ZH` / `Split` / `ZH`), decoupled **Study / Cram** mode, paired bilingual `::::compare` / `::::example{fade="true"}` / callouts (`::::pitfall`, `::::condition`, `::::intuition`, `::::proof`, `::::note`), global/per-card clozes (`Alt+C`), **v4.8 `<ClozeStudioModal>`** (live split preview, 12-format editor, highlight-color-linked `{{@color|...}}` clozes, reversible system-cloze suppression), **1–5 numeric mastery scale**, top-anchored personal notes, `:term` hovercards, GPU `translate3d` seamless sidebar motion. |
-| **5-Color Annotations, Filters &amp; Collections** | Neutral **5-color `StudyColor`** (`red` / `yellow` / `green` / `blue` / `purple`) across flags, highlights, and wavy underlines + **`<ColorLegendEditorDialog>`** (`<= 10` grapheme IME-safe custom notes); **v4.8 adaptive `<SelectionAskBar>`** (offline annotation + 5 AI pre-fill actions); mouse-first **5-group orthogonal `<ConceptFilterBar>`** (`\`) + embedded dual-state **`<InlineCollapsibleFilterBar>`**; **multi-group custom Collections** launching scoped FSRS or mock exams. |
-| **Mock Exam &amp; OLAP Diagnostics (v4.2–v4.5)** | Single-column paper flow (`layout: above`), **8 question types** (multi-blank partial credit, `composite` multi-part Rubric questions, explicit `difficultyScore` `1–10` &amp; 9 objective / 7 subjective `assessmentType` taxonomy), Practice &amp; Timed modes, auto-saved drafts, right-click strikethrough, 3-level confidence, non-blocking **Split Zoom (`25%–400%`)**, zero-blur resizable **`ContextDrawer`**, and unified **`ExamDiagnosticWorkspace`** (Objective × Subjective 4-quadrant, difficulty ladder, answer-reversal &amp; eliminated-correct funnels, 3-persona adaptive fallback). |
-| **FSRS Spaced Repetition &amp; Analytics** | `ts-fsrs` dual-track scheduler (Anki learning steps, leech detection, exam sprint countdown &amp; inline rescheduling, SRS automation rules), **v4.8 `<VerticalFeedStage>`** (`56px` single-axis rail + anti-misclick 4-tier rating tray), **Dual-Tab Error &amp; Weakness Notebook** (non-destructive priority boost preserving `cardJson`), Dexie v5 telemetry logs, **zero-dependency SVG analytics suite** (45-day heatmap, 30-day load forecast, retention curve, self-vs-exam dumbbell), archived AI diagnostic reports, and standalone **`/demo.html`** 3-persona sandbox. |
-| **Knowledge Graphs &amp; Multi-Domain KBs** | Dual-view **Prerequisite DAG ⇄ VOSviewer Semantic Bubble Network** (deterministic Louvain + ForceAtlas2/VOS, 0–100 S/A/B/C/D importance ranking sidebar, minimap, upstream/downstream lock); 6 typed directed relations (`prereq`, `extends`, `contrasts`, `supersedes`, `implements`, `relates`); non-course **`kbType`** (`course` / `codebase` / `project_log` / `adr` / `research`), `::::adr` &amp; `::::postmortem`, automatic `supersededBy` warnings, and cross-KB 3-tier `Cmd+K` search. |
-| **AI Tutor, 5-Stage RAG &amp; Security Vault (v4.0–v4.8)** | Clean-room MIT Master–Detail `AiSettingsDialog` (4 protocols, 17 presets, `#` override, multi-key pool, `/models` discovery, 4-layer pre-first-token failover), **7-slot write-only `sk_enc_v2` PBKDF2 WebCrypto vault** (lock freezes rerank/search/embedding/key mutations), 6-level `EffortVisualSlider`, 6 Agents × 3 Style Sliders × 6 `/` Skills, multimodal PDF/image attachments &amp; mixed-media gallery, inline Mermaid / privacy-gated PlantUML / two-stage Image Gen, **5-stage precision RAG + `/rerank` + `0.35` abstention + bounded local `kb_search`/`kb_read` tools + 0ms hit testbench**, Byte-0 KV-cache prefix consistency, ACV-inspired structured compaction, and `[S#]` back-jump citations. |
-| **Design System, Storage &amp; Zero-CDN Outputs** | Neutral-first UI hierarchy &amp; 100% Lucide linear icons (Contracts C1–C10 in `docs/component-gallery-and-business-dictionary.md`), **13 curated Light/Dark zero-FOUC themes + custom hex seeds**, 3-domain typography, decoupled `zh-CN`/`en` UI i18n, interactive customizable shortcuts (`?`), Dexie v5 + `localStorage` + **File System Access API Local File Mount** (with Local-File-Only privacy mode) + **3-Tab Export Center** (Modular JSON + filter-scoped AI Markdown Study Packs), **Studio** (`dist/studio/`) + **Portable** zero-CDN single-file HTML (`dist/portable/portable.html`) + module/exam slices. |
+| **Bilingual Reading, Cloze Studio &amp; Notes** | 4-state Language Lens (`EN` / `EN+ZH` / `Split` / `ZH`), decoupled **Study / Cram** mode, paired bilingual `::::compare` / `::::example{fade="true"}` / callouts, independent relation rows (Prerequisites / Unlocks / Confusables), 3-mode global &amp; per-card cloze visibility (`All` / `Personal Only` / `Hidden`), boundary-safe cloze text selection &amp; batch deletion, **`<ClozeStudioModal>`** (Undo/Redo, live split preview, personal-first manager, highlight-linked `{{@color|...}}` clozes), **pure-CSS paper-ink annotation bubbles**, pinned-note priority display, resizable left/right sidebars &amp; collapsible section TOC, and **minimal-path Myers diff overlay** (UTF-16 surrogate-safe + context-anchored monotonic rebase + reversible logical delete) enabling edits on system cards. |
+| **5-Color ACV Marks, Filters &amp; Collections** | **ACV perceptual 5-color engine** (`red` / `yellow` / `green` / `blue` / `purple`) auto-adapting contrast across all 22 themes + bounded-hue user fine-tuning + `<ColorLegendEditorDialog>` (`<= 10` grapheme IME-safe custom legends); adaptive `<SelectionAskBar>` (offline annotation + 5 AI pre-fill actions); top-pinned Quick Actions `Cmd+K` search hub; 5-group orthogonal `<ConceptFilterBar>` (`\`) + `<InlineCollapsibleFilterBar>`; single-sheet custom **Collections** workbench with zero-jump scoped launchers. |
+| **FSRS Flashcards Suite (Catalog · Masonry · Immersive)** | `ts-fsrs` dual-track scheduler (Anki learning steps, leech detection, exam sprint countdown &amp; inline rescheduling, SRS automation rules); **Catalog Grid** with **Fixed-Width Left Visual Anchor** (`[S/A/B/C/D] → [Health/Mastery] → [4-Color Type]`) &amp; form/length clustering; **Pre-Exam Weighted Masonry Skim** (equal-width staggered dual-face cards weighted **65% Learner Weakness + 35% System Importance**); **Immersive Focus Stage** (full-page scroll, sticky bottom 4-tier rating tray, 5-step undo, `J/K`/`←/→`/swipe nav, **5-sector Radial Mastery Ring**, collapsible detail-edit panel, encouraging exit modal); **Customizable Action Rail** (Left / Right / Sticky Top / Sticky Bottom × 5 styles incl. Square &amp; Circle Minimal Icon Strips + zero-jitter outrigger DnD). |
+| **Mock Exam &amp; Scale-Break OLAP Diagnostics** | Single-column paper flow (`layout: above`), **8 question types** (multi-blank partial credit, `composite` multi-part bilingual Rubrics, `difficultyScore: 1–10`, 9 objective / 7 subjective taxonomy), Practice &amp; Timed modes, auto-saved drafts, right-click strikethrough, 3-level confidence, non-blocking **Split Zoom (`25%–400%`)**, zero-blur resizable **`ContextDrawer`**, **zero-jump single-question review drawers**, and **Scale-Break Peak-End `ExamDiagnosticWorkspace`** (synchronized Assessment-Type / Concept-Petal / Pacing Histogram with brush-to-slice, clickable multi-select legends, 1-click reset, and rule-routed diagnostic interpretations). |
+| **Analytics, Longitudinal Archive &amp; Overview** | **Single-sheet Course Mastery Overview** (Scale Break countdown, built-in preset `<UnifiedDateTimePicker>`, asymmetric KPI strip, **Dual-Mode Rule-Routed + Pinned AI 7-Day Study Plan**); **Anti-Idle Active Study Timer** across notes, flashcards, errors &amp; exams; **Longitudinal Exam Archive** (5-attempt table, 2-attempt diff, same-paper progression &amp; error-closure funnel); 45-day 5-palette heatmap with vertical wheel scroll-chaining; 30-day FSRS load wave, retention curve, self-vs-exam dumbbell; **Dual-Tab Error &amp; Weakness Notebook**; and standalone **`/demo.html`** 3-persona sandbox. |
+| **Knowledge Graphs &amp; Multi-Domain KBs** | Dual-view **Prerequisite DAG ⇄ VOSviewer Semantic Bubble Network** (Louvain + ForceAtlas2/VOS over 6 typed relations, fixed non-overlapping **Top-Right Zoom HUD**, stable bottom locked bar with automatic **safe-pan** clearance, non-accidental isolate-neighbor mode, minimap, and sidebar-contained 0–100 S/A/B/C/D importance ranking); non-course **`kbType`** (`course` / `codebase` / `project_log` / `adr` / `research`), `::::adr` &amp; `::::postmortem`, automatic `supersededBy` warnings, and cross-KB search. |
+| **AI Tutor, 5-Stage RAG &amp; `sk_enc_v2` Vault** | Clean-room MIT Master–Detail `AiSettingsDialog` (4 protocols, 17 presets, `#` override, multi-key pool, `/models` discovery, 4-layer pre-first-token failover), **7-slot write-only `sk_enc_v2` PBKDF2 WebCrypto vault**, 6-level `EffortVisualSlider`, 6 Agents × 3 Style Sliders × 6 `/` Skills, multimodal PDF/image attachments, inline Mermaid / privacy-gated PlantUML / two-stage Image Gen, **5-stage precision RAG + `/rerank` + `0.35` abstention + local `kb_search`/`kb_read` tools + 0ms hit testbench**, Byte-0 KV-cache prefix consistency, ACV-inspired compaction, and `[S#]` back-jump citations. |
+| **Design System, Governance &amp; Zero-CDN Builds** | **22 curated Light (10) &amp; Dark (12) zero-FOUC themes** + custom hex seeds, **4-tier global Content Width** (`narrow` / `standard` / `wide` / `full`), 3-domain typography, decoupled `zh-CN`/`en` UI i18n, **Tab-Scoped `PageInfoButton`** across all 11 multi-tab hosts, optical-centered 4-tier modals (`C13`), **Contracts `C1–C13` + 21 automated CI UI audit rules + Visual &amp; Cognitive Design Guidelines (`v1.3`, `V1–V17`)**, **Native Vite 8 Storybook**, Dexie v5 + File System Access API Local File Mount + 3-Tab Export Center, and **Studio** + **Portable zero-CDN HTML** + **Storybook** builds. |
 
 ---
 
@@ -299,7 +361,7 @@ Built on Kimball-additive atomic telemetry and zero-dependency responsive SVG ch
 
 | Directory | Code &amp; Title | Type | Scale &amp; Highlights |
 | :--- | :--- | :--- | :--- |
-| [`courses/ml-transformer-demo`](courses/ml-transformer-demo/course.yaml) | **`AI301`** · *Transformer Architecture &amp; LLM Inference Systems* | `course` (Flagship) | **3 weeks · 15 concepts · 15 terms · 2 full exams (20 Qs, all 8 types, explicit `1–10` difficulty &amp; taxonomy).** Powers the live demo &amp; screenshots; covers Attention, RoPE, Prefill/Decode rooflines, KV-Cache, GQA, FlashAttention, PagedAttention, Continuous Batching, Speculative Decoding, FP8 KV Quantization, RadixAttention &amp; PD Disaggregation. |
+| [`courses/ml-transformer-demo`](courses/ml-transformer-demo/course.yaml) | **`AI301`** · *Transformer Architecture &amp; LLM Inference Systems* | `course` (Flagship) | **4 weeks · 24 atomic concepts · 2 high-sample mock exams (32 Qs + 16 Qs = 48 Qs, all 8 types, explicit `1–10` difficulty &amp; taxonomy).** Powers the live demo &amp; screenshots; spans Attention, RoPE/YaRN/Ring Attention, Prefill/Decode rooflines, KV-Cache, GQA, FlashAttention, PagedAttention, Continuous Batching, Speculative Decoding, FP8 Quantization, MoE All-to-All, BF16/ZeRO Stage 1–3, and RLHF/DPO. |
 | [`courses/database-systems`](courses/database-systems/course.yaml) | **`COMP3021`** · *Database Systems: Transactions &amp; Concurrency* | `course` | **2 weeks · 8 concepts · 5 terms · 1 mock exam (9 Qs, all 8 types).** Covers ACID, Steal/No-Force, WAL recovery timelines, conflict serializability, Strict 2PL &amp; MVCC. |
 | [`courses/llm-serving-adr`](courses/llm-serving-adr/course.yaml) | **`ADR-OPS`** · *LLM Serving Architecture Decisions &amp; Postmortems* | `adr` (Non-Course) | **1 module · 3 ADR/postmortem cards.** Demonstrates adaptive exam-free chrome, `::::adr`, `::::postmortem`, and automatic `Superseded by` warnings via `supersedes` edges. |
 
@@ -327,7 +389,8 @@ pnpm run dev
 # 4. Launch native interactive Component & Page Storybook (side-by-side 9-page alignment)
 pnpm run dev:storybook
 
-# 5. Run full release gate (check, compile, typecheck, governance audits, tests, studio/portable/demo/storybook builds)
+# 5. Run full release gate (check, compile, typecheck, 21-rule UI governance & feature-map audits,
+#    248 TS tests, and Studio + Portable + Demo + Storybook production builds)
 pnpm run verify:release
 ```
 
@@ -393,19 +456,20 @@ $env:SCHOLARKIT_ROOT = "C:\path\to\ScholarKit-Agent-Notes-Exams"
 ```text
 ScholarKit-Agent-Notes-Exams/
 ├── .github/workflows/
-│   ├── ci.yml                     # CI verify: pnpm check, typecheck, 197 TS tests, build & Python skill tests
-│   └── pages.yml                  # Automated GitHub Pages build & deployment (Studio + /demo.html + /portable.html)
+│   ├── ci.yml                     # CI verify: check, typecheck, 21-rule UI governance, 248 TS tests, builds & Python skill tests
+│   └── pages.yml                  # Automated GitHub Pages deployment (Studio + /demo.html + /portable.html + /storybook/)
 ├── courses/
-│   ├── ml-transformer-demo/       # AI301 3-week flagship course + 2 SVG diagrams + 2 full mock exams
-│   ├── database-systems/          # COMP3021 Database Systems course + mock exam
+│   ├── ml-transformer-demo/       # AI301 4-week flagship course (24 concepts) + SVGs + 2 high-sample mock exams (48 Qs)
+│   ├── database-systems/          # COMP3021 Database Systems course (8 concepts) + mock exam (9 Qs)
 │   └── llm-serving-adr/           # ADR-OPS non-course engineering KB (kbType: adr, :::adr, :::postmortem)
 ├── docs/
 │   ├── authoring-guide.md         # Schema v1.0 Markdown & Exam YAML syntax specification
-│   ├── component-gallery-and-business-dictionary.md  # UI primitives, Contracts C1–C10 & domain dictionary (v2.0)
+│   ├── component-gallery-and-business-dictionary.md  # UI primitives, Contracts C1–C13 & domain dictionary (v2.9)
+│   ├── visual-design-psychology-guidelines.md        # 11-chapter visual communication & cognitive UX manual + V1–V17 (v1.3)
 │   ├── feature-ui-dictionary.md   # Atomic bidirectional Feature <-> UI dictionary (synced with feature-ui-registry.json)
-│   ├── development-acceptance-handbook.md            # Stage development rules, decision tree & release checklist
+│   ├── development-acceptance-handbook.md            # Stage development rules, decision tree & CI release checklist
 │   ├── architecture/              # ui-consistency-audit.md, feature-ui-registry.json, feature-ui-orphan-report.md
-│   └── assets/showcase/           # 22 verified full-feature PNG screenshots + 3 focused interaction GIFs
+│   └── assets/showcase/           # 27 verified Light/Dark PNG screenshots + 5 focused interaction GIFs
 ├── packages/
 │   ├── schema/                    # Authoritative Zod schemas & bundle dehydrate/hydrate codec
 │   └── compiler/                  # unified AST compiler, KaTeX/Shiki/Mermaid pre-renderer & 3-layer audits
@@ -413,9 +477,10 @@ ScholarKit-Agent-Notes-Exams/
 │   ├── components/                # ai/, charts/ (OlapCharts + SvgCharts), exam/, retention/ (flashcards/), shell/, study/, ui/
 │   ├── demo/                      # AnalyticsDemoApp (/demo.html), analytics-mock-data.ts & showcase-seed.ts
 │   ├── engine/                    # Dexie v5, Local File Mount, FSRS, hybrid RAG/rerank, 4-protocol AI client & vault
-│   ├── entries/                   # studio-main.tsx, portable-main.tsx, analytics-demo-main.tsx
-│   └── lib/                       # Mastery, 5-color StudyColor, inline clozes, diagnostics, taxonomy, 13 themes & i18n
-├── tests/                         # 29 test suites (197 passing tests covering v2.0–v4.8)
+│   ├── entries/                   # studio-main.tsx, portable-main.tsx, analytics-demo-main.tsx, storybook-main.tsx
+│   ├── storybook/                 # Native Vite 8 Component & 9-Page Alignment Storybook Studio
+│   └── lib/                       # Mastery, 22 ACV themes, minimal-path patch engine, rule-routed diagnostics, study timer & i18n
+├── tests/                         # 36 test suites (248 passing tests covering v2.0–v4.8.10)
 ├── NOTICE.md                      # MIT license declaration & clean-room design inspiration attribution
 └── skills/                        # Portable lecture-notes-making & course-exam-making agent skills
 ```

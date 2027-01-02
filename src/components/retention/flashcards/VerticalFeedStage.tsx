@@ -685,8 +685,8 @@ export function VerticalFeedStage({
           data-testid="feed-card-header-bar"
           className="flex flex-wrap items-center gap-1.5"
         >
-          {healthBadgeNode}
           {importanceNodes}
+          {healthBadgeNode}
           {typeBadgeNode}
           {trailingNodes}
         </div>
